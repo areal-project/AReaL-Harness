@@ -118,14 +118,7 @@ export function BotsWorkspace({
     }
   };
 
-  const selectedActivity = selectedBot ? (model.activityByBot[selectedBot.id] ?? null) : null;
-  const isBusy = selectedBot
-    ? Boolean(
-        model.sendingByBot[selectedBot.id] ||
-        selectedActivity?.active ||
-        model.streamingByBot[selectedBot.id],
-      )
-    : false;
+  const isSending = selectedBot ? Boolean(model.sendingByBot[selectedBot.id]) : false;
   const activeUnknown = selectedBot ? (model.unknownByBot[selectedBot.id] ?? null) : null;
   const blockedByUnknown = Boolean(activeUnknown && !activeUnknown.verifiedAbsent);
 
@@ -385,8 +378,7 @@ export function BotsWorkspace({
           <BotMessages
             bot={selectedBot}
             messages={model.messagesByBot[selectedBot.id] ?? []}
-            streaming={model.streamingByBot[selectedBot.id] ?? null}
-            activity={selectedActivity}
+            timelineStore={model.timelineStore}
             unknownSubmission={activeUnknown}
             reconciling={Boolean(model.reconcilingByBot[selectedBot.id])}
             resolvingApproval={model.resolvingApproval}
@@ -415,13 +407,14 @@ export function BotsWorkspace({
 
           <BotComposer
             key={draftKey}
+            botId={selectedBot.id}
             botName={selectedBot.name}
+            timelineStore={model.timelineStore}
             draft={draft}
             onDraftChange={(next) => setDraftForKey(draftKey, next)}
             chips={chips}
             onChipsChange={(next) => setChipsForKey(draftKey, next)}
-            busy={isBusy}
-            busyLabel={selectedActivity?.label}
+            busy={isSending}
             blockedByUnknown={blockedByUnknown}
             grantedDevices={grantedDevices}
             onSend={(text) => model.sendMessage(selectedBot.id, text)}

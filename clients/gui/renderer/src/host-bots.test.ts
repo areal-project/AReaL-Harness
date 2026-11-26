@@ -155,6 +155,19 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
     expect(hostDropped.ok).toBe(false);
     expect(hostDropped.code).toBe("host_transport_error");
     expect(hostDropped.submissionUnknown).toBe(true);
+
+    mock.workbench.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { approvals: [{ id: "apr_1", botId: "bot_1", status: "pending" }] },
+    });
+    const approvals = await bots.listUserApprovals?.();
+    expect(approvals?.ok).toBe(true);
+    expect(approvals?.data?.approvals).toHaveLength(1);
+    expect(mock.workbench).toHaveBeenCalledWith("bots.read", {
+      operation: "request",
+      path: "/api/v1/approvals?status=pending",
+    });
     dispose();
   });
 

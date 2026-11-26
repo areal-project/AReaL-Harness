@@ -2,8 +2,6 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileText,
   Maximize2,
@@ -12,7 +10,14 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
-import { Badge, FeedbackNotice, Spinner } from "@areal/ui";
+import { Badge, FeedbackNotice, HoverActions, Spinner } from "@areal/ui";
+import {
+  ActivityRow,
+  ActivityRowButton,
+  ActivityRowChevron,
+  ActivityRowStatus,
+  ActivityRowText,
+} from "@areal/ui/compositions";
 import { observeResize } from "@areal/ui/observe-resize";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.js";
@@ -21,6 +26,7 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import { BotMascot } from "./BotMascot.js";
 import { BotApprovalCard, BotPromptCardView, BotSurfaceCardView } from "./BotCards.js";
 import { foldMessageText, shouldShowTimeDivider, stripMarkdown } from "./botReconcile.js";
+import { useBotLiveTimeline, type BotTimelineStore } from "./botTimelineStore.js";
 import {
   computerFriendlyBanner,
   formatMessageTime,
@@ -47,28 +53,32 @@ const STARTER_PROMPTS = [
 function StepsDisclosure({ steps }: { steps: StepSummary[] }) {
   const [open, setOpen] = useState(false);
   if (steps.length === 0) return null;
+  const hasRunning = steps.some((step) => step.status === "running");
+  const failedCount = steps.filter((step) => step.status === "error").length;
   return (
-    <div className="bot-steps-disclosure">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
+    <div className="bot-steps-disclosure" data-testid="bot-steps-disclosure">
+      <ActivityRowButton
+        icon={<Wrench size={14} />}
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <Wrench size={12} />
-        <span>执行过程（{steps.length} 步）</span>
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-      </Button>
+        <ActivityRowText
+          action={`执行过程（${steps.length} 步）`}
+          detail={failedCount > 0 ? `${failedCount} 步失败` : undefined}
+          running={hasRunning}
+        />
+        <ActivityRowChevron open={open} />
+      </ActivityRowButton>
       {open && (
-        <ul className="bot-activity-list">
+        <div className="bot-steps-list">
           {steps.map((step, idx) => (
-            <li key={`${step.label}-${idx}`} className={`bot-activity-item is-${step.status}`}>
-              <span className="bot-activity-dot" aria-hidden="true" />
-              <span className="bot-activity-label">{step.label}</span>
-            </li>
+            <ActivityRow key={`${step.label}-${idx}`}>
+              <ActivityRowText action={step.label} running={step.status === "running"} />
+              {step.status === "error" && <ActivityRowStatus tone="failed">失败</ActivityRowStatus>}
+              {step.status === "running" && <ActivityRowStatus>进行中</ActivityRowStatus>}
+            </ActivityRow>
           ))}
-        </ul>
+        </div>
       )}
     </div>
   );
@@ -81,8 +91,9 @@ function receiptTargetTab(kind: ReceiptChip["kind"]): BotInspectorTab {
 export function BotMessages({
   bot,
   messages,
-  streaming,
-  activity,
+  timelineStore,
+  streaming: streamingProp,
+  activity: activityProp,
   unknownSubmission,
   reconciling,
   resolvingApproval,
@@ -100,8 +111,9 @@ export function BotMessages({
 }: {
   bot: BotItem;
   messages: BotMessage[];
-  streaming: StreamingDraft | null;
-  activity: BotActivityState | null;
+  timelineStore?: BotTimelineStore;
+  streaming?: StreamingDraft | null;
+  activity?: BotActivityState | null;
   unknownSubmission: BotUnknownSubmission | null;
   reconciling: boolean;
   resolvingApproval: Record<string, boolean>;
@@ -132,6 +144,9 @@ export function BotMessages({
   onOpenInspectorTab: (tab: BotInspectorTab) => void;
 }) {
   const { t, locale } = useI18n();
+  const live = useBotLiveTimeline(timelineStore, bot.id);
+  const streaming = streamingProp !== undefined ? streamingProp : live.streaming;
+  const activity = activityProp !== undefined ? activityProp : live.activity;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const contentColumnRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -426,7 +441,7 @@ export function BotMessages({
                       )}
 
                       {msg.content && (
-                        <div className="bot-assistant-actions">
+                        <HoverActions>
                           <Button
                             type="button"
                             variant="ghost-subtle"
@@ -467,7 +482,7 @@ export function BotMessages({
                           >
                             <Maximize2 size={13} />
                           </Button>
-                        </div>
+                        </HoverActions>
                       )}
                     </div>
                   )}

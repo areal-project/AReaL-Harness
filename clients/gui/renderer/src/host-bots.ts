@@ -196,6 +196,7 @@ export interface BotServices {
     params: UploadAttachmentParams,
   ): Promise<GatewayApiResult<{ ok: boolean; message?: BotMessage }>>;
 
+  listUserApprovals?(): Promise<GatewayApiResult<{ approvals: BotApproval[] }>>;
   resolveApproval(
     botId: string,
     approvalId: string,
@@ -637,6 +638,7 @@ export function createHostBots(client: BotsHostClient): {
     uploadAttachment: (botId, params) =>
       mutateApi("POST", `/api/v1/bots/${enc(botId)}/attachments`, params),
 
+    listUserApprovals: () => getApi("/api/v1/approvals?status=pending"),
     resolveApproval: (botId, approvalId, params) =>
       mutateApi("POST", `/api/v1/bots/${enc(botId)}/approvals/${enc(approvalId)}`, {
         decision: params.decision,

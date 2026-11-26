@@ -39,7 +39,6 @@ import type {
   BotUnknownSubmission,
   BotWorkspaceView,
   StepSummary,
-  StreamingDraft,
 } from "./botTypes.js";
 import { detectDeviceTimezone } from "./botTypes.js";
 import {
@@ -47,6 +46,7 @@ import {
   countGlobalPendingApprovals,
   findBotsNeedingApprovalHydration,
 } from "./botApprovalStore.js";
+import { createBotTimelineStore } from "./botTimelineStore.js";
 import {
   isForegroundCompletionMessage,
   isForegroundStreamEvent,
@@ -82,8 +82,11 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [notice, setNotice] = useState<string | null>(null);
 
   const [messagesByBot, setMessagesByBot] = useState<Record<string, BotMessage[]>>({});
-  const [streamingByBot, setStreamingByBot] = useState<Record<string, StreamingDraft | null>>({});
-  const [activityByBot, setActivityByBot] = useState<Record<string, BotActivityState | null>>({});
+  const timelineStoreRef = useRef<ReturnType<typeof createBotTimelineStore> | null>(null);
+  if (!timelineStoreRef.current) {
+    timelineStoreRef.current = createBotTimelineStore();
+  }
+  const timelineStore = timelineStoreRef.current;
   const [sendingByBot, setSendingByBot] = useState<Record<string, boolean>>({});
   const [reconcilingByBot, setReconcilingByBot] = useState<Record<string, boolean>>({});
   const [unknownByBot, setUnknownByBot] = useState<Record<string, BotUnknownSubmission | null>>({});
@@ -98,6 +101,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [libraryByBot, setLibraryByBot] = useState<Record<string, BotLibraryData>>({});
   const [computerByBot, setComputerByBot] = useState<Record<string, BotComputerData>>({});
 
+  const [userApprovals, setUserApprovals] = useState<BotApproval[]>([]);
   const [resolvingApproval, setResolvingApproval] = useState<Record<string, boolean>>({});
   const [hydratingApprovals, setHydratingApprovals] = useState(false);
   const [answeringPrompt, setAnsweringPrompt] = useState<Record<string, boolean>>({});
@@ -125,6 +129,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const inFlightSyncRef = useRef<Record<string, boolean>>({});
   const resolvingApprovalRef = useRef<Record<string, boolean>>({});
   const approvalHydratedKeyRef = useRef("");
+  const userApprovalsUnsupportedRef = useRef(false);
   const lastSyncedTzRef = useRef("");
   const signedInRef = useRef(false);
 
@@ -139,8 +144,11 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     inFlightSyncRef.current = {};
     resolvingApprovalRef.current = {};
     approvalHydratedKeyRef.current = "";
+    userApprovalsUnsupportedRef.current = false;
     reusableClientMsgIdRef.current = {};
     lastSyncedTzRef.current = "";
+    timelineStore.reset();
+    setUserApprovals([]);
     setHydratingApprovals(false);
     setUser(null);
     setIdentities([]);
@@ -148,8 +156,6 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setBots([]);
     setSelectedBotId(null);
     setMessagesByBot({});
-    setStreamingByBot({});
-    setActivityByBot({});
     setSendingByBot({});
     setReconcilingByBot({});
     setUnknownByBot({});
@@ -165,7 +171,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setBotDevicesByBot({});
     setDeviceJobsByBot({});
     setAppPairing(null);
-  }, []);
+  }, [timelineStore]);
 
   const upsertBot = useCallback((item: BotItem) => {
     setBots((prev) => {
@@ -216,6 +222,16 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   }, []);
 
   const updateApprovalInMessages = useCallback((botId: string, approval: BotApproval) => {
+    setUserApprovals((prev) => {
+      if (approval.status !== "pending") {
+        return prev.some((item) => item.id === approval.id)
+          ? prev.filter((item) => item.id !== approval.id)
+          : prev;
+      }
+      const idx = prev.findIndex((item) => item.id === approval.id);
+      if (idx >= 0) return prev.map((item, i) => (i === idx ? approval : item));
+      return [approval, ...prev];
+    });
     setMessagesByBot((prev) => {
       const list = prev[botId];
       if (!list || list.length === 0) return prev;
@@ -418,11 +434,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           }
           if (fresh && res.data.activity !== undefined) {
             if (res.data.activity?.active) {
-              setActivityByBot((prev) => ({ ...prev, [botId]: res.data?.activity ?? null }));
+              timelineStore.setActivity(botId, res.data.activity);
             } else {
-              setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+              timelineStore.clearForeground(botId);
               setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-              setStreamingByBot((prev) => ({ ...prev, [botId]: null }));
             }
           }
           // 仅在用户位于该 Bot 聊天页且非静默扇出拉取时标记已读，避免浏览全局待拍板收件箱误清聊天未读数。
@@ -441,7 +456,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         }
       }
     },
-    [loadExternalThreads, loadRoutines, markRead, service],
+    [loadExternalThreads, loadRoutines, markRead, service, timelineStore],
   );
 
   const refreshMe = useCallback(async () => {
@@ -666,9 +681,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
             case "bot.activity": {
               const p = frame.payload as BotActivityState | undefined;
               if (botId && p) {
-                setActivityByBot((prev) => ({
-                  ...prev,
-                  [botId]: p.active
+                timelineStore.setActivity(
+                  botId,
+                  p.active
                     ? {
                         active: true,
                         phase: p.phase || "thinking",
@@ -676,7 +691,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
                         at: p.at || Date.now(),
                       }
                     : null,
-                }));
+                );
               }
               break;
             }
@@ -720,35 +735,13 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
             case "message.delta": {
               const p = frame.payload as { messageId?: string; delta?: string } | undefined;
               if (!botId || !p?.delta) break;
-              setStreamingByBot((prev) => {
-                const cur = prev[botId];
-                const msgId = p.messageId || cur?.messageId || "stream";
-                return {
-                  ...prev,
-                  [botId]: {
-                    messageId: msgId,
-                    text: (cur && cur.messageId === msgId ? cur.text : "") + p.delta,
-                    steps: cur && cur.messageId === msgId ? cur.steps : [],
-                  },
-                };
-              });
+              timelineStore.appendDelta(botId, p.messageId, p.delta);
               break;
             }
             case "message.step": {
               const p = frame.payload as { messageId?: string; steps?: StepSummary[] } | undefined;
               if (!botId || !p) break;
-              setStreamingByBot((prev) => {
-                const cur = prev[botId];
-                const msgId = p.messageId || cur?.messageId || "stream";
-                return {
-                  ...prev,
-                  [botId]: {
-                    messageId: msgId,
-                    text: cur && cur.messageId === msgId ? cur.text : "",
-                    steps: p.steps ?? [],
-                  },
-                };
-              });
+              timelineStore.setSteps(botId, p.messageId, p.steps ?? []);
               break;
             }
             case "message.completed": {
@@ -756,9 +749,8 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
               if (msg?.botId) {
                 if (isForegroundCompletionMessage(msg)) {
                   lastFgEventMsRef.current[msg.botId] = Date.now();
-                  setStreamingByBot((prev) => ({ ...prev, [msg.botId]: null }));
+                  timelineStore.clearForeground(msg.botId);
                   setSendingByBot((prev) => ({ ...prev, [msg.botId]: false }));
-                  setActivityByBot((prev) => ({ ...prev, [msg.botId]: null }));
                 }
                 mergeSingleMessage(msg.botId, msg);
                 if (selectedBotIdRef.current === msg.botId && activeViewRef.current === "chat") {
@@ -772,9 +764,13 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
               if (prm?.botId) updatePromptInMessages(prm.botId, prm);
               break;
             }
+            case "approval.created":
             case "approval.resolved": {
               const apr = frame.payload as BotApproval | undefined;
-              if (apr?.botId) updateApprovalInMessages(apr.botId, apr);
+              if (apr?.botId) {
+                updateApprovalInMessages(apr.botId, apr);
+                void refreshBots();
+              }
               break;
             }
             case "routine.updated": {
@@ -854,6 +850,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     resetSignedInData,
     service,
     syncBotChat,
+    timelineStore,
     updateApprovalInMessages,
     updatePromptInMessages,
     upsertBot,
@@ -876,7 +873,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     const timer = window.setInterval(() => {
       const id = selectedBotIdRef.current;
       if (!id || !signedInRef.current) return;
-      const busy = Boolean(sendingByBot[id] || activityByBot[id]?.active);
+      const busy = Boolean(sendingByBot[id] || timelineStore.getSnapshot(id).activity?.active);
       if (!busy || inFlightSyncRef.current[id]) return;
       const lastMs = lastFgEventMsRef.current[id] ?? 0;
       if (Date.now() - lastMs >= 15_000) {
@@ -885,7 +882,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       }
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [active, activityByBot, selectedBotId, sendingByBot, signedIn, syncBotChat]);
+  }, [active, selectedBotId, sendingByBot, signedIn, syncBotChat, timelineStore]);
 
   // Inspector 切换 Tab 时按需刷新数据
   useEffect(() => {
@@ -913,18 +910,31 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     signedIn,
   ]);
 
-  // 过渡：到 0.2.0 删 — 在服务端提供用户级 listUserApprovals 前，按需静默扇出拉取有待拍板计数的 Bot 消息，
-  // 且不触发 markRead，确保全局「待你拍板」收件箱立即可用且不误清聊天未读数。
+  // 优先调用用户级权威接口 listUserApprovals；若旧版 Gateway 暂未实现该路由（404/405/501），
+  // 过渡：到 0.2.0 删 — 自动静默回退至按需扇出拉取待拍板 Bot 消息，且不触发 markRead。
   const refreshPendingApprovals = useCallback(
     async (force = false) => {
       if (!service || !signedInRef.current) return;
-      const targets = force
-        ? bots.filter((b) => b.pendingApprovalCount > 0).map((b) => b.id)
-        : findBotsNeedingApprovalHydration(bots, messagesByBot);
-      if (targets.length === 0) return;
       const epoch = accountEpochRef.current;
+      const hasPendingBots = bots.some((b) => b.pendingApprovalCount > 0);
+      if (!force && !hasPendingBots) return;
       setHydratingApprovals(true);
       try {
+        if (service.listUserApprovals && !userApprovalsUnsupportedRef.current) {
+          const res = await service.listUserApprovals();
+          if (epoch !== accountEpochRef.current) return;
+          if (res.ok && res.data && Array.isArray(res.data.approvals)) {
+            setUserApprovals(res.data.approvals);
+            return;
+          }
+          if (res.status === 404 || res.status === 405 || res.status === 501) {
+            userApprovalsUnsupportedRef.current = true;
+          }
+        }
+        const targets = force
+          ? bots.filter((b) => b.pendingApprovalCount > 0).map((b) => b.id)
+          : findBotsNeedingApprovalHydration(bots, messagesByBot);
+        if (targets.length === 0) return;
         await Promise.all(targets.map((botId) => syncBotChat(botId, { silent: true })));
       } finally {
         if (epoch === accountEpochRef.current) {
@@ -1113,21 +1123,18 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       if (res.data.message) {
         mergeSingleMessage(created.id, res.data.message);
       } else if (autoGreet) {
-        setActivityByBot((prev) => ({
-          ...prev,
-          [created.id]: {
-            active: true,
-            phase: "initializing",
-            label: "正在准备中…",
-            at: Date.now(),
-          },
-        }));
+        timelineStore.setActivity(created.id, {
+          active: true,
+          phase: "initializing",
+          label: "正在准备中…",
+          at: Date.now(),
+        });
       }
       setSelectedBotId(created.id);
       setActiveView("chat");
       return created;
     },
-    [mergeSingleMessage, service, upsertBot],
+    [mergeSingleMessage, service, timelineStore, upsertBot],
   );
 
   const updateBot = useCallback(
@@ -1213,10 +1220,12 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       });
       lastFgEventMsRef.current[botId] = Date.now();
       setSendingByBot((prev) => ({ ...prev, [botId]: true }));
-      setActivityByBot((prev) => ({
-        ...prev,
-        [botId]: { active: true, phase: "thinking", label: "正在思考…", at: Date.now() },
-      }));
+      timelineStore.setActivity(botId, {
+        active: true,
+        phase: "thinking",
+        label: "正在思考…",
+        at: Date.now(),
+      });
 
       let res: Awaited<ReturnType<BotServices["sendMessage"]>>;
       try {
@@ -1224,7 +1233,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       } catch {
         if (epoch !== accountEpochRef.current) return "unknown";
         setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        timelineStore.setActivity(botId, null);
         setUnknownByBot((prev) => ({
           ...prev,
           [botId]: {
@@ -1243,7 +1252,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
 
       if (res.submissionUnknown) {
         setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        timelineStore.setActivity(botId, null);
         setUnknownByBot((prev) => ({
           ...prev,
           [botId]: {
@@ -1262,7 +1271,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           [botId]: (prev[botId] ?? []).filter((m) => m.clientMsgId !== clientMsgId),
         }));
         setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        timelineStore.setActivity(botId, null);
         setError(res.error || "发送失败");
         return "failed";
       }
@@ -1271,7 +1280,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       if (res.data?.bot) upsertBot(res.data.bot);
       return "sent";
     },
-    [mergeSingleMessage, service, upsertBot],
+    [mergeSingleMessage, service, timelineStore, upsertBot],
   );
 
   const recoverUnknownSubmission = useCallback((botId: string): string | null => {
@@ -1307,10 +1316,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       if (!service) return;
       await service.interruptBot(botId);
       setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-      setActivityByBot((prev) => ({ ...prev, [botId]: null }));
-      setStreamingByBot((prev) => ({ ...prev, [botId]: null }));
+      timelineStore.clearForeground(botId);
     },
-    [service],
+    [service, timelineStore],
   );
 
   const uploadAttachment = useCallback(
@@ -1318,22 +1326,24 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       if (!service) return false;
       const epoch = accountEpochRef.current;
       setSendingByBot((prev) => ({ ...prev, [botId]: true }));
-      setActivityByBot((prev) => ({
-        ...prev,
-        [botId]: { active: true, phase: "reading", label: "正在消化你上传的资料…", at: Date.now() },
-      }));
+      timelineStore.setActivity(botId, {
+        active: true,
+        phase: "reading",
+        label: "正在消化你上传的资料…",
+        at: Date.now(),
+      });
       const res = await service.uploadAttachment(botId, params);
       if (epoch !== accountEpochRef.current) return false;
       if (!res.ok) {
         setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        timelineStore.setActivity(botId, null);
         setError(res.error || "上传资料失败");
         return false;
       }
       if (res.data?.message) mergeSingleMessage(botId, res.data.message);
       return true;
     },
-    [mergeSingleMessage, service],
+    [mergeSingleMessage, service, timelineStore],
   );
 
   const resolveApproval = useCallback(
@@ -1412,10 +1422,12 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       }
       if (status === "answered") {
         setSendingByBot((prev) => ({ ...prev, [botId]: true }));
-        setActivityByBot((prev) => ({
-          ...prev,
-          [botId]: { active: true, phase: "thinking", label: "正在思考…", at: Date.now() },
-        }));
+        timelineStore.setActivity(botId, {
+          active: true,
+          phase: "thinking",
+          label: "正在思考…",
+          at: Date.now(),
+        });
       }
       const res = await service.resolvePrompt(botId, promptId, {
         status,
@@ -1428,7 +1440,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         if (prevPrompt) updatePromptInMessages(botId, prevPrompt);
         if (status === "answered") {
           setSendingByBot((prev) => ({ ...prev, [botId]: false }));
-          setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+          timelineStore.setActivity(botId, null);
         }
         setError(res.error || "提交选择失败");
         return false;
@@ -1436,7 +1448,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       if (res.data?.prompt) updatePromptInMessages(botId, res.data.prompt);
       return true;
     },
-    [messagesByBot, service, updatePromptInMessages],
+    [messagesByBot, service, timelineStore, updatePromptInMessages],
   );
 
   const toggleRoutine = useCallback(
@@ -1711,8 +1723,8 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   );
 
   const pendingApprovals = useMemo(
-    () => collectPendingApprovals(bots, messagesByBot),
-    [bots, messagesByBot],
+    () => collectPendingApprovals(bots, messagesByBot, userApprovals),
+    [bots, messagesByBot, userApprovals],
   );
 
   const totalPendingApprovals = useMemo(
@@ -1750,8 +1762,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     refreshPendingApprovals,
 
     messagesByBot,
-    streamingByBot,
-    activityByBot,
+    timelineStore,
     sendingByBot,
     reconcilingByBot,
     unknownByBot,

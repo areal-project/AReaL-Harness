@@ -10,6 +10,7 @@ import {
   findBotsNeedingApprovalHydration,
   partitionBotRoster,
 } from "./botApprovalStore.js";
+import { createBotTimelineStore } from "./botTimelineStore.js";
 import {
   classifyApprovalCard,
   foldMessageText,
@@ -127,8 +128,7 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     hydratingApprovals: false,
     refreshPendingApprovals: vi.fn(async () => {}),
     messagesByBot: {},
-    streamingByBot: {},
-    activityByBot: {},
+    timelineStore: createBotTimelineStore(),
     sendingByBot: {},
     reconcilingByBot: {},
     unknownByBot: {},
@@ -645,5 +645,162 @@ describe("Gateway Bot UI surfaces", () => {
     expect(libraryInspectorHtml).not.toContain("大脑文件");
     expect(libraryInspectorHtml).not.toContain("SOUL.md");
     expect(libraryInspectorHtml).not.toContain("AGENTS.md");
+  });
+
+  it("isolates streaming/activity updates per bot in botTimelineStore and merges authoritative approvals", () => {
+    const store = createBotTimelineStore();
+    const botAListener = vi.fn();
+    const botBListener = vi.fn();
+    const unsubA = store.subscribe("bot_a", botAListener);
+    const unsubB = store.subscribe("bot_b", botBListener);
+
+    store.appendDelta("bot_a", "m_stream_1", "你好");
+    store.appendDelta("bot_a", "m_stream_1", "世界");
+    store.setSteps("bot_a", "m_stream_1", [{ label: "读取文档", status: "done" }]);
+    store.setActivity("bot_a", { active: true, phase: "thinking", label: "整理结论中…" });
+
+    expect(botAListener).toHaveBeenCalledTimes(4);
+    expect(botBListener).not.toHaveBeenCalled();
+    expect(store.getSnapshot("bot_a").streaming?.text).toBe("你好世界");
+    expect(store.getSnapshot("bot_a").streaming?.steps).toHaveLength(1);
+    expect(store.getSnapshot("bot_a").activity?.label).toBe("整理结论中…");
+    expect(store.getSnapshot("bot_b").streaming).toBeNull();
+
+    store.clearForeground("bot_a");
+    expect(store.getSnapshot("bot_a").streaming).toBeNull();
+    expect(store.getSnapshot("bot_a").activity).toBeNull();
+    unsubA();
+    unsubB();
+
+    const botA = sampleBot({ id: "bot_a", name: "调研助手", pendingApprovalCount: 1 });
+    const botB = sampleBot({ id: "bot_b", name: "运维助手", pendingApprovalCount: 1 });
+    const merged = collectPendingApprovals(
+      [botA, botB],
+      {
+        bot_a: [
+          {
+            id: "m_resolved",
+            botId: "bot_a",
+            role: "assistant",
+            kind: "approval",
+            content: "",
+            createdAt: 100,
+            approval: {
+              id: "apr_done",
+              botId: "bot_a",
+              actionTitle: "已处理审批",
+              actionDetail: "",
+              impact: "",
+              status: "approved",
+              createdAt: 100,
+            },
+          },
+        ],
+      },
+      [
+        {
+          id: "apr_done",
+          botId: "bot_a",
+          actionTitle: "已处理审批",
+          actionDetail: "",
+          impact: "",
+          status: "pending",
+          createdAt: 100,
+        },
+        {
+          id: "apr_auth",
+          botId: "bot_b",
+          actionTitle: "在本机执行诊断命令",
+          actionDetail: "检查日志",
+          impact: "只读命令",
+          status: "pending",
+          createdAt: 200,
+        },
+      ],
+    );
+    expect(merged.map((i) => i.approval.id)).toEqual(["apr_auth"]);
+    expect(merged[0]?.botName).toBe("运维助手");
+  });
+
+  it("converges BotMessages onto DecisionCard, ActivityRow, HoverActions and BotInspectorPane onto SettingsGroupCard/SettingsRow", () => {
+    const timelineStore = createBotTimelineStore();
+    timelineStore.appendDelta("bot_research", "m_live_1", "实时输出片段");
+    timelineStore.setSteps("bot_research", "m_live_1", [{ label: "检索最新资料", status: "done" }]);
+    timelineStore.setActivity("bot_research", {
+      active: true,
+      phase: "thinking",
+      label: "正在推送流式回复…",
+    });
+
+    const messages: BotMessage[] = [
+      {
+        id: "m_assistant",
+        botId: "bot_research",
+        role: "assistant",
+        kind: "chat",
+        content: "已完成第一轮整理。",
+        createdAt: 1700000000000,
+        steps: [{ label: "读取上下文", status: "done" }],
+      },
+      {
+        id: "m_pending_approval",
+        botId: "bot_research",
+        role: "assistant",
+        kind: "approval",
+        content: "",
+        createdAt: 1700000001000,
+        approval: {
+          id: "apr_dc_1",
+          botId: "bot_research",
+          actionTitle: "发送钉钉单聊给王五",
+          actionDetail: "确认评审时间",
+          proposedAction: "王五你好，下午三点方便评审吗？",
+          editableDraft: true,
+          impact: "单聊外发",
+          status: "pending",
+          createdAt: 1700000001000,
+        },
+      },
+    ];
+
+    const chatHtml = renderZh(
+      createElement(BotMessages, {
+        bot: sampleBot(),
+        messages,
+        timelineStore,
+        unknownSubmission: null,
+        reconciling: false,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
+      }),
+    );
+    expect(chatHtml).toContain("decision-card");
+    expect(chatHtml).toContain('data-slot="hover-actions"');
+    expect(chatHtml).toContain("areal-activity-row");
+    expect(chatHtml).toContain('data-testid="bot-streaming-draft"');
+    expect(chatHtml).toContain("正在推送流式回复…");
+
+    const boundariesHtml = renderZh(
+      createElement(BotInspectorPane, {
+        bot: sampleBot(),
+        model: stubModel(),
+        tab: "overview",
+        onTabChange: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(boundariesHtml).toContain("settings-group-card");
+    expect(boundariesHtml).toContain("settings-field-row");
+    expect(boundariesHtml).toContain("钉钉单聊代发");
   });
 });

@@ -51,38 +51,55 @@ export function partitionBotRoster(bots: BotItem[]): BotRosterGroups {
 }
 
 /**
- * 从各 Bot 的消息快照中按 approvalId 规范化提取所有未决审批，
+ * 从各 Bot 的消息快照与用户级权威待审批列表中按 approvalId 规范化提取所有未决审批，
  * 按创建时间倒序返回全局「待你拍板」收件箱列表。
  */
 export function collectPendingApprovals(
   bots: BotItem[],
   messagesByBot: Record<string, BotMessage[]>,
+  authoritativeApprovals: BotApproval[] = [],
 ): BotApprovalInboxItem[] {
   const botById = new Map<string, BotItem>();
   for (const bot of bots) botById.set(bot.id, bot);
 
   const byApprovalId = new Map<string, BotApprovalInboxItem>();
+  const resolvedIds = new Set<string>();
+
+  const recordApproval = (bot: BotItem, apr: BotApproval, fallbackTimeMs = 0) => {
+    if (apr.status !== "pending") {
+      resolvedIds.add(apr.id);
+      byApprovalId.delete(apr.id);
+      return;
+    }
+    if (resolvedIds.has(apr.id)) return;
+    const meta = classifyApprovalCard(apr);
+    const item: BotApprovalInboxItem = {
+      approval: apr,
+      botId: bot.id,
+      botName: bot.name,
+      avatarShape: bot.avatarShape,
+      avatarColor: bot.avatarColor,
+      messageCreatedAt: apr.createdAt || fallbackTimeMs || 0,
+      category: meta.kind,
+    };
+    const existing = byApprovalId.get(apr.id);
+    if (!existing || item.messageCreatedAt >= existing.messageCreatedAt) {
+      byApprovalId.set(apr.id, item);
+    }
+  };
+
   for (const [botId, messages] of Object.entries(messagesByBot)) {
     const bot = botById.get(botId);
     if (!bot || !messages || messages.length === 0) continue;
     for (const msg of messages) {
-      const apr = msg.approval;
-      if (!apr || apr.status !== "pending") continue;
-      const meta = classifyApprovalCard(apr);
-      const item: BotApprovalInboxItem = {
-        approval: apr,
-        botId: bot.id,
-        botName: bot.name,
-        avatarShape: bot.avatarShape,
-        avatarColor: bot.avatarColor,
-        messageCreatedAt: apr.createdAt || msg.createdAt || 0,
-        category: meta.kind,
-      };
-      const existing = byApprovalId.get(apr.id);
-      if (!existing || item.messageCreatedAt >= existing.messageCreatedAt) {
-        byApprovalId.set(apr.id, item);
-      }
+      if (msg.approval) recordApproval(bot, msg.approval, msg.createdAt);
     }
+  }
+
+  for (const apr of authoritativeApprovals) {
+    const bot = botById.get(apr.botId);
+    if (!bot) continue;
+    recordApproval(bot, apr, apr.createdAt);
   }
 
   return Array.from(byApprovalId.values()).sort((a, b) => b.messageCreatedAt - a.messageCreatedAt);

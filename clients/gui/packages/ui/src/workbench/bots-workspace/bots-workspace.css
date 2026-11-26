@@ -663,7 +663,6 @@
 
 .bot-todo-list,
 .bot-thread-list,
-.bot-activity-list,
 .bot-surface-checklist,
 .bot-builtin-list {
   list-style: none;
@@ -882,8 +881,7 @@
 }
 
 .bot-fold-controls,
-.bot-receipt-chips,
-.bot-assistant-actions {
+.bot-receipt-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -897,28 +895,12 @@
   gap: var(--spacing-1);
 }
 
-.bot-activity-item {
+.bot-steps-list {
   display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  font-size: var(--text-ui-sm);
-  color: var(--color-foreground-subtle);
-}
-
-.bot-activity-dot {
-  width: var(--spacing-2);
-  height: var(--spacing-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-foreground-subtlest);
-  flex-shrink: 0;
-}
-
-.bot-activity-item.is-done .bot-activity-dot {
-  background: var(--color-success);
-}
-
-.bot-activity-item.is-error .bot-activity-dot {
-  background: var(--color-destructive);
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding-left: var(--spacing-4);
+  width: 100%;
 }
 
 .bot-live-activity {
@@ -940,18 +922,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
-}
-
-.bot-approval-card.is-pending.is-tone-warning {
-  border-color: color-mix(in oklab, var(--color-warning) 45%, var(--color-border));
-}
-
-.bot-approval-card.is-pending.is-tone-info {
-  border-color: color-mix(in oklab, var(--color-brand) 45%, var(--color-border));
-}
-
-.bot-approval-card.is-pending.is-tone-success {
-  border-color: color-mix(in oklab, var(--color-success) 45%, var(--color-border));
 }
 
 .bot-card-meta {
@@ -1023,8 +993,7 @@
   color: var(--color-foreground-subtle);
 }
 
-.bot-card-pre,
-.bot-brain-pre {
+.bot-card-pre {
   margin: 0;
   padding: var(--spacing-3);
   border-radius: var(--radius-inset);
@@ -1342,6 +1311,12 @@
   gap: var(--spacing-3);
 }
 
+.bot-inspector-section-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
 .bot-inspector-toolbar {
   display: flex;
   align-items: center;
@@ -1427,7 +1402,6 @@
 .bot-routine-badges,
 .bot-service-title-row,
 .bot-probe-badges,
-.bot-brain-tabs,
 .bot-scope-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1493,11 +1467,6 @@
 .bot-run-manifest {
   font-size: var(--text-ui-xs);
   color: var(--color-foreground-subtle);
-}
-
-.bot-brain-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .bot-inspector-danger-zone {
@@ -1702,21 +1671,4 @@
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-ui-sm);
-}
-
-.bot-boundary-row {
-  border-top: 1px solid var(--color-border-hairline);
-  padding-top: var(--spacing-2);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-3);
-}
-
-.bot-boundary-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
 }

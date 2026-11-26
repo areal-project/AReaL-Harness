@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, ConfirmDialog, EmptyState } from "@areal/ui";
-import { SettingsSegmentedTabs } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSegmentedTabs } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
@@ -294,77 +294,82 @@ export function BotInspectorPane({
               )}
             </div>
 
-            <div className="bot-inspector-card" data-testid="bot-boundaries-card">
+            <div className="bot-inspector-section-group" data-testid="bot-boundaries-card">
               <div className="bot-inspector-card-head">
                 <strong>{t("bots.inspector.boundariesTitle")}</strong>
               </div>
-
-              <div className="bot-boundary-row">
-                <div className="bot-boundary-copy">
-                  <div className="bot-grant-title">
-                    <strong>钉钉单聊代发</strong>
-                    <Badge tone="neutral" size="sm">
-                      账号级
-                    </Badge>
-                  </div>
-                  <p className="bot-row-sub">
-                    {dt.status === "connected"
+              <SettingsGroupCard density="compact">
+                <SettingsRow
+                  label={
+                    <span className="bot-grant-title">
+                      <span>钉钉单聊代发</span>
+                      <Badge tone="neutral" size="sm">
+                        账号级
+                      </Badge>
+                    </span>
+                  }
+                  description={
+                    dt.status === "connected"
                       ? "对外发送前强制停下请你拍板，可内联修改草稿。"
-                      : "未连接钉钉，前往左侧底部「连接服务」完成授权后生效。"}
-                  </p>
-                </div>
-                {dt.status === "connected" ? (
-                  <Switch
-                    checked={hasDtScope("dm_send")}
-                    disabled={dtBusy}
-                    aria-label="允许钉钉单聊代发"
-                    onCheckedChange={() => void handleToggleDingTalkScope("dm_send")}
-                  />
-                ) : (
-                  <Badge tone="neutral">未连接</Badge>
-                )}
-              </div>
-
-              <div className="bot-boundary-row">
-                <div className="bot-boundary-copy">
-                  <div className="bot-grant-title">
-                    <strong>自动读取同事单聊回复</strong>
-                    <Badge tone="neutral" size="sm">
-                      账号级
-                    </Badge>
-                  </div>
-                  <p className="bot-row-sub">静默感知同事回复并汇报进展，无新消息不打扰。</p>
-                </div>
-                {dt.status === "connected" ? (
-                  <Switch
-                    checked={hasDtScope("dm_read")}
-                    disabled={dtBusy}
-                    aria-label="允许自动读取同事单聊回复"
-                    onCheckedChange={() => void handleToggleDingTalkScope("dm_read")}
-                  />
-                ) : (
-                  <Badge tone="neutral">未连接</Badge>
-                )}
-              </div>
-
-              <div className="bot-boundary-row">
-                <div className="bot-boundary-copy">
-                  <div className="bot-grant-title">
-                    <strong>已放行免再问专项</strong>
-                    <Badge tone="neutral" size="sm">
-                      专项级
-                    </Badge>
-                  </div>
-                  <p className="bot-row-sub">
-                    {trustedRoutines.length > 0
+                      : "未连接钉钉，前往左侧底部“连接服务”完成授权后生效。"
+                  }
+                  control={
+                    dt.status === "connected" ? (
+                      <Switch
+                        checked={hasDtScope("dm_send")}
+                        disabled={dtBusy}
+                        aria-label="允许钉钉单聊代发"
+                        onCheckedChange={() => void handleToggleDingTalkScope("dm_send")}
+                      />
+                    ) : (
+                      <Badge tone="neutral">未连接</Badge>
+                    )
+                  }
+                />
+                <SettingsRow
+                  label={
+                    <span className="bot-grant-title">
+                      <span>自动读取同事单聊回复</span>
+                      <Badge tone="neutral" size="sm">
+                        账号级
+                      </Badge>
+                    </span>
+                  }
+                  description="静默感知同事回复并汇报进展，无新消息不打扰。"
+                  control={
+                    dt.status === "connected" ? (
+                      <Switch
+                        checked={hasDtScope("dm_read")}
+                        disabled={dtBusy}
+                        aria-label="允许自动读取同事单聊回复"
+                        onCheckedChange={() => void handleToggleDingTalkScope("dm_read")}
+                      />
+                    ) : (
+                      <Badge tone="neutral">未连接</Badge>
+                    )
+                  }
+                />
+                <SettingsRow
+                  label={
+                    <span className="bot-grant-title">
+                      <span>已放行免再问专项</span>
+                      <Badge tone="neutral" size="sm">
+                        专项级
+                      </Badge>
+                    </span>
+                  }
+                  description={
+                    trustedRoutines.length > 0
                       ? trustedRoutines.map((r) => r.title).join("、")
-                      : "当前无免问放行专项，所有高风险操作均会停下请你拍板。"}
-                  </p>
-                </div>
-                <Badge tone={trustedRoutines.length > 0 ? "info" : "neutral"}>
-                  {trustedRoutines.length} 项
-                </Badge>
-              </div>
+                      : "当前无免问放行专项，所有高风险操作均会停下请你拍板。"
+                  }
+                  control={
+                    <Badge tone={trustedRoutines.length > 0 ? "info" : "neutral"}>
+                      {trustedRoutines.length} 项
+                    </Badge>
+                  }
+                />
+              </SettingsGroupCard>
             </div>
 
             <div className="bot-inspector-card">
@@ -377,7 +382,7 @@ export function BotInspectorPane({
               </div>
               {deviceGrants.length === 0 ? (
                 <p className="bot-row-sub">
-                  尚未绑定个人电脑。前往左侧底部「连接服务」完成配对后可在此按 Bot 授权。
+                  尚未绑定个人电脑。前往左侧底部“连接服务”完成配对后可在此按 Bot 授权。
                 </p>
               ) : (
                 <div className="bot-grant-list">
@@ -462,21 +467,21 @@ export function BotInspectorPane({
               )}
             </div>
 
-            <div className="bot-inspector-card">
-              <div className="bot-toggle-row">
-                <div>
-                  <strong>消息提醒</strong>
-                  <p className="bot-row-sub">任务完成或需要你拍板时发送提醒。</p>
-                </div>
-                <Switch
-                  checked={bot.notificationsEnabled}
-                  aria-label="消息提醒"
-                  onCheckedChange={(checked) =>
-                    void model.updateBot(bot.id, { notificationsEnabled: checked })
-                  }
-                />
-              </div>
-            </div>
+            <SettingsGroupCard density="compact">
+              <SettingsRow
+                label="消息提醒"
+                description="任务完成或需要你拍板时发送提醒。"
+                control={
+                  <Switch
+                    checked={bot.notificationsEnabled}
+                    aria-label="消息提醒"
+                    onCheckedChange={(checked) =>
+                      void model.updateBot(bot.id, { notificationsEnabled: checked })
+                    }
+                  />
+                }
+              />
+            </SettingsGroupCard>
 
             <div className="bot-inspector-danger-zone">
               <Button

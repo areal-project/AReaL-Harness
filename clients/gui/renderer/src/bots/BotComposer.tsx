@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popove
 import { Switch } from "../components/ui/switch.js";
 import { Textarea } from "../components/ui/textarea.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { useBotLiveTimeline, type BotTimelineStore } from "./botTimelineStore.js";
 import type { BotDeviceGrantView, BotSendOutcome, DeviceProjectInfo } from "./botTypes.js";
 import type { UploadAttachmentParams } from "../host-bots.js";
 
@@ -48,7 +49,9 @@ function utf8ByteLength(value: string): number {
 }
 
 export function BotComposer({
+  botId,
   botName,
+  timelineStore,
   draft,
   onDraftChange,
   chips,
@@ -62,7 +65,9 @@ export function BotComposer({
   onInterrupt,
   onUploadAttachment,
 }: {
+  botId?: string;
   botName: string;
+  timelineStore?: BotTimelineStore;
   draft: string;
   onDraftChange: (next: string) => void;
   chips: BotComposerChip[];
@@ -77,6 +82,9 @@ export function BotComposer({
   onUploadAttachment: (params: UploadAttachmentParams) => Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const live = useBotLiveTimeline(timelineStore, botId ?? "");
+  const effectiveBusy = Boolean(busy || live.activity?.active || live.streaming);
+  const effectiveBusyLabel = busyLabel ?? live.activity?.label;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composingRef = useRef(false);
@@ -151,7 +159,7 @@ export function BotComposer({
   const hasContent = Boolean(draft.trim() || chips.length > 0);
   const canSend = Boolean(hasContent && !blockedByUnknown && !sendingLocal);
   // 与主会话 Composer 保持同一交互语法：仅在 Bot 运行中且输入框为空时显示「停止」，有输入即刻切回「发送」以支持实时 Steer / 排队。
-  const showStop = Boolean(busy && !hasContent && !sendingLocal);
+  const showStop = Boolean(effectiveBusy && !hasContent && !sendingLocal);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || composingRef.current || e.keyCode === 229) return;
@@ -311,7 +319,7 @@ export function BotComposer({
         </div>
       )}
 
-      {busy && !blockedByUnknown && (
+      {effectiveBusy && !blockedByUnknown && (
         <div
           className={hasContent ? "bot-live-steer-bar is-steering" : "bot-live-steer-bar"}
           role="status"
@@ -326,7 +334,7 @@ export function BotComposer({
               {hasContent
                 ? t("bots.chat.liveSteerActive")
                 : t("bots.chat.liveSteerHint", {
-                    label: busyLabel?.trim() || t("bots.sidebar.working"),
+                    label: effectiveBusyLabel?.trim() || t("bots.sidebar.working"),
                   })}
             </span>
           </span>
@@ -338,7 +346,7 @@ export function BotComposer({
 
       <div
         className={
-          busy && !blockedByUnknown
+          effectiveBusy && !blockedByUnknown
             ? hasContent
               ? "bot-composer-box has-steer is-steering"
               : "bot-composer-box has-steer"
