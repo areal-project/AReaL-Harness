@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Inbox, Plug, Plus, Search, User, X } from "lucide-react";
 import { Badge } from "@areal/ui";
+import { observeResize } from "@areal/ui/observe-resize";
 import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
@@ -67,6 +68,8 @@ export function BotSidebar({
   const { t, locale } = useI18n();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [fadeEdges, setFadeEdges] = useState({ top: false, bottom: false });
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -81,6 +84,28 @@ export function BotSidebar({
 
   const roster = useMemo(() => partitionBotRoster(filtered), [filtered]);
   const showGroups = !query.trim() && roster.active.length > 0 && roster.standby.length > 0;
+  // 顶部置顶网格展示前 6 个值班运行中的 Bot，高频切换无需拉滚轮；超出部分顺延至列表顶部。
+  const pinnedActiveBots = showGroups ? roster.active.slice(0, 6) : [];
+  const overflowActiveBots = showGroups ? roster.active.slice(6) : [];
+
+  const updateScrollFades = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const nextTop = el.scrollTop > 4;
+    const nextBottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+    setFadeEdges((prev) =>
+      prev.top === nextTop && prev.bottom === nextBottom
+        ? prev
+        : { top: nextTop, bottom: nextBottom },
+    );
+  }, []);
+
+  useEffect(() => {
+    updateScrollFades();
+    const el = listRef.current;
+    if (!el) return;
+    return observeResize(el, updateScrollFades);
+  }, [filtered.length, showGroups, searchOpen, updateScrollFades]);
 
   const streamPhase = gatewayStatus?.streamState.phase ?? "disconnected";
   const dtDotClass =
@@ -170,6 +195,58 @@ export function BotSidebar({
               </div>
             </div>
           </div>
+        </Button>
+      </div>
+    );
+  };
+
+  const renderPinnedTile = (bot: BotItem) => {
+    const selected = activeView === "chat" && bot.id === selectedBotId;
+    const isBusy = bot.computerState === "working" || bot.computerState === "waking";
+    const hasApproval = bot.pendingApprovalCount > 0;
+    const rawPreview = hasApproval
+      ? t("bots.sidebar.awaitingApproval")
+      : bot.computerState === "working"
+        ? bot.computerDetail || t("bots.sidebar.working")
+        : bot.lastPreview || bot.tagline || t("bots.sidebar.defaultPreview");
+    const tooltip = `${bot.name} · ${stripMarkdown(rawPreview).replace(/\s+/g, " ").trim()}`;
+    return (
+      <div
+        key={bot.id}
+        className={hasApproval ? "bot-pinned-tile-wrap is-approval" : "bot-pinned-tile-wrap"}
+      >
+        <Button
+          type="button"
+          variant="row"
+          size="auto"
+          active={selected}
+          role="option"
+          aria-selected={selected}
+          title={tooltip}
+          data-testid={`bot-row-${bot.id}`}
+          className="w-full"
+          onClick={() => onSelectBot(bot.id)}
+        >
+          <span className="bot-pinned-tile-inner">
+            <span className="bot-list-avatar-wrap">
+              <BotMascot
+                shape={bot.avatarShape}
+                color={bot.avatarColor}
+                size={38}
+                animated={isBusy}
+              />
+              {hasApproval ? (
+                <span className="bot-pinned-approval-badge" aria-hidden="true">
+                  {bot.pendingApprovalCount > 9 ? "9+" : bot.pendingApprovalCount}
+                </span>
+              ) : isBusy ? (
+                <span className="bot-status-dot is-working" aria-hidden="true" />
+              ) : bot.activeRoutineCount > 0 ? (
+                <span className="bot-status-dot is-routine" aria-hidden="true" />
+              ) : null}
+            </span>
+            <span className="bot-pinned-tile-name">{bot.name}</span>
+          </span>
         </Button>
       </div>
     );
@@ -328,7 +405,32 @@ export function BotSidebar({
           </div>
         )}
 
-        <div className="bot-list" role="listbox" aria-label={t("bots.navigation.label")}>
+        {signedIn && showGroups && pinnedActiveBots.length > 0 && (
+          <div className="bot-pinned-section" data-testid="bot-pinned-section">
+            <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
+              <span>{t("bots.sidebar.groupActive")}</span>
+              <span>{roster.active.length}</span>
+            </div>
+            <div
+              className="bot-pinned-grid"
+              role="listbox"
+              aria-label={t("bots.sidebar.groupActive")}
+              data-testid="bot-pinned-grid"
+            >
+              {pinnedActiveBots.map(renderPinnedTile)}
+            </div>
+          </div>
+        )}
+
+        <div
+          ref={listRef}
+          className="bot-list scrollbar-on-hover"
+          role="listbox"
+          aria-label={t("bots.navigation.label")}
+          data-fade-top={fadeEdges.top ? "" : undefined}
+          data-fade-bottom={fadeEdges.bottom ? "" : undefined}
+          onScroll={updateScrollFades}
+        >
           {!statusReady && !gatewayStatus ? null : !signedIn ? (
             <div className="bot-list-empty">
               <p className="bot-list-empty-hint">{t("bots.auth.subtitle")}</p>
@@ -339,11 +441,7 @@ export function BotSidebar({
             </div>
           ) : showGroups ? (
             <>
-              <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
-                <span>{t("bots.sidebar.groupActive")}</span>
-                <span>{roster.active.length}</span>
-              </div>
-              {roster.active.map(renderBotRow)}
+              {overflowActiveBots.map(renderBotRow)}
               <div className="bot-roster-group-label" data-testid="bot-roster-group-standby">
                 <span>{t("bots.sidebar.groupStandby")}</span>
                 <span>{roster.standby.length}</span>

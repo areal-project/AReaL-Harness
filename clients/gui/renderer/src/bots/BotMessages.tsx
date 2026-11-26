@@ -8,7 +8,6 @@ import {
   Quote,
   RefreshCw,
   Sparkles,
-  Wrench,
 } from "lucide-react";
 import { Badge, FeedbackNotice, HoverActions, Spinner } from "@areal/ui";
 import {
@@ -49,20 +48,20 @@ const STARTER_PROMPTS = [
   "先记住我的偏好：结论先行、不超过 3 条要点",
 ];
 
-function StepsDisclosure({ steps }: { steps: StepSummary[] }) {
+function StepsDisclosure({ steps, compact = false }: { steps: StepSummary[]; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   if (steps.length === 0) return null;
   const hasRunning = steps.some((step) => step.status === "running");
   const failedCount = steps.filter((step) => step.status === "error").length;
+  const label = hasRunning ? `正在执行（${steps.length} 步）` : `${steps.length} 步过程`;
   return (
-    <div className="bot-steps-disclosure" data-testid="bot-steps-disclosure">
-      <ActivityRowButton
-        icon={<Wrench size={14} />}
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-      >
+    <div
+      className={compact ? "bot-steps-disclosure is-compact" : "bot-steps-disclosure"}
+      data-testid="bot-steps-disclosure"
+    >
+      <ActivityRowButton aria-expanded={open} onClick={() => setOpen((prev) => !prev)}>
         <ActivityRowText
-          action={`执行过程（${steps.length} 步）`}
+          action={label}
           detail={failedCount > 0 ? `${failedCount} 步失败` : undefined}
           running={hasRunning}
         />
@@ -151,13 +150,33 @@ export function BotMessages({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const initialPlacedBotRef = useRef<string | null>(null);
+  const initialPlacementTsRef = useRef(0);
+  const isLiveStreamingRef = useRef(false);
+  const seenIdsByBotRef = useRef<Map<string, Set<string>>>(new Map());
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [expandedMsgs, setExpandedMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const lastStreamLen = streaming?.text.length ?? 0;
+  isLiveStreamingRef.current = Boolean(streaming || activity?.active);
   const messagesLenRef = useRef(messages.length);
   messagesLenRef.current = messages.length;
+
+  // 仅对首次加载后新抵达的消息启用轻落位动效，切换 Bot 时保持瞬时稳定不闪烁。
+  const arrivingIds = new Set<string>();
+  const seenForBot = seenIdsByBotRef.current.get(bot.id);
+  if (!seenForBot) {
+    if (messages.length > 0) {
+      seenIdsByBotRef.current.set(bot.id, new Set(messages.map((m) => m.id)));
+    }
+  } else {
+    for (const m of messages) {
+      if (!seenForBot.has(m.id)) {
+        arrivingIds.add(m.id);
+        seenForBot.add(m.id);
+      }
+    }
+  }
 
   // 切换 Bot 时重置吸附底部状态；若已有缓存消息，绘制前直接瞬时置底，彻底消除从上到下的滚屏动画。
   useIsomorphicLayoutEffect(() => {
@@ -167,6 +186,7 @@ export function BotMessages({
     if (el && messagesLenRef.current > 0) {
       el.scrollTop = el.scrollHeight;
       initialPlacedBotRef.current = bot.id;
+      initialPlacementTsRef.current = Date.now();
     } else {
       initialPlacedBotRef.current = null;
     }
@@ -179,6 +199,7 @@ export function BotMessages({
     if (initialPlacedBotRef.current !== bot.id && messages.length > 0) {
       el.scrollTop = el.scrollHeight;
       initialPlacedBotRef.current = bot.id;
+      initialPlacementTsRef.current = Date.now();
       stickToBottomRef.current = true;
       setShowJumpToLatest(false);
       return;
@@ -188,13 +209,15 @@ export function BotMessages({
     }
   }, [bot.id, messages.length, lastStreamLen, activity?.label]);
 
-  // 监听消息内容列高度变化（Markdown、代码块或内联卡片异步渲染撑高），处于底部吸附状态时瞬时补齐贴底。
+  // 仅在刚切入 Bot 后的初次排版期或正在流式输出时随高度补齐贴底，避免用户手动展开步骤/全文时被强拉回底。
   useEffect(() => {
     const col = contentColumnRef.current;
     if (!col) return;
     return observeResize(col, () => {
       const el = scrollContainerRef.current;
       if (!el || !stickToBottomRef.current) return;
+      const withinInitialWindow = Date.now() - initialPlacementTsRef.current < 500;
+      if (!isLiveStreamingRef.current && !withinInitialWindow) return;
       el.scrollTop = el.scrollHeight;
     });
   }, [bot.id]);
@@ -234,7 +257,7 @@ export function BotMessages({
     <div className="bot-messages-stage">
       <div
         ref={scrollContainerRef}
-        className="bot-messages-scroll"
+        className="bot-messages-scroll scrollbar-on-hover"
         data-testid="bot-messages"
         onScroll={handleScroll}
       >
@@ -335,7 +358,14 @@ export function BotMessages({
                       <span>{msg.content}</span>
                     </div>
                   ) : msg.role === "user" ? (
-                    <div className="bot-msg-row is-user" data-testid={`bot-msg-${msg.id}`}>
+                    <div
+                      className={
+                        arrivingIds.has(msg.id)
+                          ? "bot-msg-row is-user is-arriving"
+                          : "bot-msg-row is-user"
+                      }
+                      data-testid={`bot-msg-${msg.id}`}
+                    >
                       <div className="bot-user-bubble">
                         <p className="bot-user-text">{msg.content}</p>
                         {msg.localPending && (
@@ -348,7 +378,14 @@ export function BotMessages({
                       </div>
                     </div>
                   ) : (
-                    <div className="bot-msg-row is-assistant" data-testid={`bot-msg-${msg.id}`}>
+                    <div
+                      className={
+                        arrivingIds.has(msg.id)
+                          ? "bot-msg-row is-assistant is-arriving"
+                          : "bot-msg-row is-assistant"
+                      }
+                      data-testid={`bot-msg-${msg.id}`}
+                    >
                       {msg.kind === "bg_report" && (
                         <div className="bot-msg-kind-tag">
                           <Badge tone="info">后台进展简报</Badge>
@@ -359,8 +396,6 @@ export function BotMessages({
                           <Badge tone="info">外部协同消息</Badge>
                         </div>
                       )}
-
-                      {msg.steps && msg.steps.length > 0 && <StepsDisclosure steps={msg.steps} />}
 
                       {renderedContent && (
                         <div
@@ -403,20 +438,31 @@ export function BotMessages({
                         </div>
                       )}
 
-                      {msg.receipts && msg.receipts.length > 0 && (
-                        <div className="bot-receipt-chips">
-                          {msg.receipts.map((chip, cIdx) => (
-                            <Button
-                              key={`${chip.kind}-${cIdx}`}
-                              type="button"
-                              variant="surface"
-                              size="chip"
-                              onClick={() => onOpenInspectorTab(receiptTargetTab(chip.kind))}
-                            >
-                              <FileText size={11} />
-                              <span>{chip.label}</span>
-                            </Button>
-                          ))}
+                      {((msg.steps && msg.steps.length > 0) ||
+                        (msg.receipts && msg.receipts.length > 0)) && (
+                        <div className="bot-msg-meta-footer">
+                          {msg.steps && msg.steps.length > 0 && (
+                            <StepsDisclosure steps={msg.steps} compact />
+                          )}
+                          {msg.receipts && msg.receipts.length > 0 && (
+                            <div className="bot-receipt-chips">
+                              {msg.receipts.map((chip, cIdx) => (
+                                <span key={`${chip.kind}-${cIdx}`} className="bot-memory-pill-wrap">
+                                  <Button
+                                    type="button"
+                                    variant="ghost-subtle"
+                                    size="chip"
+                                    shape="pill"
+                                    title={chip.label}
+                                    onClick={() => onOpenInspectorTab(receiptTargetTab(chip.kind))}
+                                  >
+                                    <Check size={11} className="bot-receipt-check" />
+                                    <span className="bot-memory-pill-text">{chip.label}</span>
+                                  </Button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -495,7 +541,6 @@ export function BotMessages({
               className="bot-msg-row is-assistant is-streaming"
               data-testid="bot-streaming-draft"
             >
-              {streaming.steps.length > 0 && <StepsDisclosure steps={streaming.steps} />}
               {streaming.text && (
                 <div className="bot-assistant-bubble">
                   <div className="bot-assistant-prose">
@@ -503,19 +548,24 @@ export function BotMessages({
                   </div>
                 </div>
               )}
+              {streaming.steps.length > 0 && <StepsDisclosure steps={streaming.steps} compact />}
             </div>
           )}
 
           {activity?.active && (
             <div className="bot-live-activity" role="status" data-testid="bot-live-activity">
               <Spinner />
-              <span>{activity.label || "正在处理…"}</span>
+              <span key={activity.label || "working"} className="bot-live-activity-label">
+                {activity.label || "正在处理…"}
+              </span>
             </div>
           )}
 
           <div ref={bottomRef} />
         </div>
       </div>
+
+      <div className="bot-messages-composer-fade" aria-hidden="true" />
 
       {showJumpToLatest && (
         <div className="bot-jump-latest-float">

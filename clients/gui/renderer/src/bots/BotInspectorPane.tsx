@@ -201,7 +201,7 @@ export function BotInspectorPane({
         </Button>
       </header>
 
-      <div className="bot-inspector-body">
+      <div className="bot-inspector-body scrollbar-on-hover">
         {tab === "overview" && (
           <div className="bot-inspector-section-stack">
             <div className="bot-overview-hero">

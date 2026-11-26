@@ -941,4 +941,121 @@ describe("Gateway Bot UI surfaces", () => {
     expect(composerHtml).toContain("bot-composer-toolbar");
     expect(composerHtml).toContain('rows="2"');
   });
+
+  it("renders pinned 3-col active bot grid, footer compact steps/memory pills, pill prompt options, and settled receipt", () => {
+    const activeBot = sampleBot({ id: "bot_active", name: "消息小助手", pendingApprovalCount: 1 });
+    const standbyBot = sampleBot({
+      id: "bot_standby",
+      name: "研报雷达",
+      computerState: "idle",
+      pendingApprovalCount: 0,
+      activeRoutineCount: 0,
+    });
+    const sidebarHtml = renderZh(
+      createElement(BotSidebar, {
+        rail: null,
+        width: 268,
+        onWidthChange: vi.fn(),
+        signedIn: true,
+        user: stubModel().user,
+        gatewayStatus: stubModel().gatewayStatus,
+        dingTalk: stubModel().dingTalkConnector,
+        bots: [activeBot, standbyBot],
+        pendingApprovalTotal: 1,
+        selectedBotId: "bot_active",
+        activeView: "chat",
+        onSelectBot: vi.fn(),
+        onOpenInbox: vi.fn(),
+        onCreate: vi.fn(),
+        onOpenServices: vi.fn(),
+        onOpenAccount: vi.fn(),
+        onReconnectStream: vi.fn(),
+      }),
+    );
+    expect(sidebarHtml).toContain('data-testid="bot-pinned-grid"');
+    expect(sidebarHtml).toContain("bot-list scrollbar-on-hover");
+
+    const chatHtml = renderZh(
+      createElement(BotMessages, {
+        bot: activeBot,
+        messages: [
+          {
+            id: "m_done",
+            botId: "bot_active",
+            role: "assistant",
+            kind: "chat",
+            content: "已按选择收口，不再二次催促。",
+            createdAt: 1700000000000,
+            steps: [
+              { label: "关闭自动轮询", status: "done" },
+              { label: "写入记忆", status: "done" },
+            ],
+            receipts: [{ kind: "memory", label: "已记住：睦昕单聊由你接手" }],
+          },
+          {
+            id: "m_prompt_pending",
+            botId: "bot_active",
+            role: "assistant",
+            kind: "prompt",
+            content: "",
+            createdAt: 1700000001000,
+            prompt: {
+              id: "prm_pill",
+              botId: "bot_active",
+              question: "暂未收到回复，下一步怎么推进？",
+              options: [
+                { key: "self", label: "我自己去沟通" },
+                { key: "nudge", label: "礼貌提醒一次" },
+              ],
+              status: "pending",
+              createdAt: 1700000001000,
+            },
+          },
+          {
+            id: "m_prompt_settled",
+            botId: "bot_active",
+            role: "assistant",
+            kind: "prompt",
+            content: "",
+            createdAt: 1700000002000,
+            prompt: {
+              id: "prm_done",
+              botId: "bot_active",
+              question: "旧问句文本",
+              options: [{ key: "self", label: "我自己去沟通" }],
+              status: "answered",
+              selectedKey: "self",
+              selectedLabel: "我自己去沟通",
+              createdAt: 1700000002000,
+            },
+          },
+        ],
+        unknownSubmission: null,
+        reconciling: false,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
+      }),
+    );
+
+    // 步骤收底在正文气泡之后，不再挂在正文上方
+    expect(chatHtml.indexOf("bot-assistant-bubble")).toBeLessThan(
+      chatHtml.indexOf("bot-msg-meta-footer"),
+    );
+    expect(chatHtml).toContain("2 步过程");
+    expect(chatHtml).toContain("bot-memory-pill-wrap");
+    expect(chatHtml).toContain("bot-messages-composer-fade");
+    expect(chatHtml).toContain("bot-prompt-options is-pill-row");
+    expect(chatHtml).toContain("bot-prompt-settled is-answered");
+    expect(chatHtml).toContain("查看原问题");
+  });
 });

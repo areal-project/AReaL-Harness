@@ -85,12 +85,19 @@ export function BotApprovalCard({
   if (approval.status !== "pending") {
     return (
       <div
-        className={`bot-card bot-approval-card is-${approval.status}`}
+        className={`bot-card bot-approval-card bot-approval-settled is-${approval.status}`}
         data-testid={`approval-card-${approval.id}`}
       >
         <div className="bot-card-meta">
-          <Badge tone={meta.tone} icon={<IconComp size={12} />}>
-            {meta.tagLabel}
+          <Badge tone={approval.status === "approved" ? "success" : "neutral"}>
+            {approval.status === "approved" && (
+              <Check size={11} className="bot-receipt-check" aria-hidden="true" />
+            )}
+            {approval.status === "approved"
+              ? approval.decisionScope === "routine"
+                ? "已批准（本专项免再问）"
+                : "已批准执行"
+              : "已拒绝"}
           </Badge>
           {timeLabel && (
             <span className="bot-card-time">
@@ -101,18 +108,11 @@ export function BotApprovalCard({
         </div>
         <h3 className="bot-card-title">{approval.actionTitle}</h3>
         {approval.proposedAction && <pre className="bot-card-pre">{approval.proposedAction}</pre>}
-        <div className="bot-card-resolved">
-          <Badge tone={approval.status === "approved" ? "success" : "neutral"}>
-            {approval.status === "approved"
-              ? approval.decisionScope === "routine"
-                ? "已批准（本专项免再问）"
-                : "已批准执行"
-              : "已拒绝"}
-          </Badge>
-          {approval.decisionNote && (
+        {approval.decisionNote && (
+          <div className="bot-card-resolved">
             <span className="bot-card-resolved-note">{approval.decisionNote}</span>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -158,6 +158,7 @@ export function BotApprovalCard({
                   type="button"
                   variant="outline"
                   size="sm"
+                  shape="pill"
                   disabled={resolving}
                   onClick={() => setRejecting(false)}
                 >
@@ -167,6 +168,7 @@ export function BotApprovalCard({
                   type="button"
                   variant="destructive"
                   size="sm"
+                  shape="pill"
                   disabled={resolving}
                   onClick={() => onResolve("rejected", rejectNote.trim(), "once")}
                   data-testid={`approval-confirm-reject-${approval.id}`}
@@ -181,6 +183,7 @@ export function BotApprovalCard({
                 type="button"
                 variant="outline"
                 size="sm"
+                shape="pill"
                 disabled={resolving}
                 onClick={() => setRejecting(true)}
                 data-testid={`approval-reject-${approval.id}`}
@@ -193,6 +196,7 @@ export function BotApprovalCard({
                   type="button"
                   variant="secondary"
                   size="sm"
+                  shape="pill"
                   disabled={resolving}
                   onClick={() =>
                     onResolve("approved", "", "routine", draftDirty ? draftText.trim() : undefined)
@@ -205,6 +209,7 @@ export function BotApprovalCard({
               <Button
                 type="button"
                 size="sm"
+                shape="pill"
                 disabled={resolving}
                 onClick={() =>
                   onResolve("approved", "", "once", draftDirty ? draftText.trim() : undefined)
@@ -314,6 +319,7 @@ export function BotPromptCardView({
   const [customOpen, setCustomOpen] = useState(false);
   const [customOption, setCustomOption] = useState<BotPromptOption | null>(null);
   const [customText, setCustomText] = useState("");
+  const [showSettledQuestion, setShowSettledQuestion] = useState(false);
 
   if (prompt.status !== "pending") {
     const answerText =
@@ -321,19 +327,83 @@ export function BotPromptCardView({
       prompt.selectedLabel ||
       (prompt.status === "dismissed" ? "已跳过" : "已回答");
     return (
-      <div className="bot-prompt-collapsed" data-testid={`prompt-card-${prompt.id}`}>
-        <span className="bot-prompt-collapsed-q">{prompt.question}</span>
-        <Badge tone={prompt.status === "answered" ? "success" : "neutral"}>{answerText}</Badge>
+      <div className="bot-prompt-settled-wrap" data-testid={`prompt-card-${prompt.id}`}>
+        <div
+          className={
+            prompt.status === "answered" ? "bot-prompt-settled is-answered" : "bot-prompt-settled"
+          }
+        >
+          {prompt.status === "answered" && (
+            <Check size={12} className="bot-receipt-check" aria-hidden="true" />
+          )}
+          <span className="bot-prompt-settled-copy">
+            {prompt.status === "answered" ? (
+              <>
+                已选择 <strong>「{answerText}」</strong>
+              </>
+            ) : (
+              answerText
+            )}
+          </span>
+          {prompt.question && (
+            <Button
+              type="button"
+              variant="ghost-subtle"
+              size="chip"
+              aria-expanded={showSettledQuestion}
+              onClick={() => setShowSettledQuestion((prev) => !prev)}
+            >
+              {showSettledQuestion ? "收起问题" : "查看原问题"}
+            </Button>
+          )}
+        </div>
+        {showSettledQuestion && prompt.question && (
+          <p className="bot-prompt-settled-question">{prompt.question}</p>
+        )}
       </div>
     );
   }
 
+  // 无补充说明且选项精简时采用 Grok Bot 胶囊按钮横排，首项为主动作权重；带说明或选项较多时保持纵排可读性。
+  const usePillRow =
+    prompt.options.length > 0 &&
+    prompt.options.length <= 4 &&
+    prompt.options.every((opt) => !opt.hint && opt.label.length <= 16);
+
   return (
     <div className="bot-card bot-prompt-card" data-testid={`prompt-card-${prompt.id}`}>
+      <span className="bot-card-eyebrow">待你选择</span>
       <p className="bot-card-title">{prompt.question}</p>
-      <div className="bot-prompt-options">
+      <div className={usePillRow ? "bot-prompt-options is-pill-row" : "bot-prompt-options"}>
         {prompt.options.map((opt, idx) => {
           const isCustom = isCustomPromptOption(prompt, opt, idx);
+          if (usePillRow) {
+            return (
+              <Button
+                key={opt.key}
+                type="button"
+                variant={idx === 0 ? "default" : "outline"}
+                size="sm"
+                shape="pill"
+                disabled={answering}
+                data-testid={`prompt-option-${prompt.id}-${opt.key}`}
+                onClick={() => {
+                  if (isCustom) {
+                    setCustomOption(opt);
+                    setCustomOpen(true);
+                  } else {
+                    onAnswer({
+                      status: "answered",
+                      selectedKey: opt.key,
+                      selectedLabel: opt.label,
+                    });
+                  }
+                }}
+              >
+                {opt.label}
+              </Button>
+            );
+          }
           return (
             <Button
               key={opt.key}
