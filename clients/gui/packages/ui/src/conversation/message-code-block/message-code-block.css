@@ -3,8 +3,8 @@
   width: 100%;
   overflow: hidden;
   margin-block: calc(var(--text-conversation) * 1.25);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-panel);
+  border: var(--border-width-default) solid var(--color-border-hairline);
+  border-radius: var(--radius-dialog);
   background: var(--color-surface-elevated);
 }
 .conversation-markdown > .conversation-code-block:not(:last-child) {
@@ -13,13 +13,14 @@
 .conversation-code-header {
   display: flex;
   align-items: center;
-  min-height: calc(var(--spacing-inline) * 6);
+  min-height: calc(var(--spacing-control) + var(--spacing-inline));
   gap: var(--spacing-inline);
-  padding: calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 3 / 4)
-    calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 5 / 2);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline) calc(var(--spacing-inline) / 2)
+    var(--spacing-field);
+  color: var(--color-foreground-subtle);
   font-family: var(--font-sans);
   font-size: var(--text-ui-caption);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .conversation-code-header > span {
   flex: 1;
@@ -29,17 +30,18 @@
 }
 .conversation-code-actions {
   display: flex;
-  gap: var(--border-width-default);
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 4);
   flex-shrink: 0;
 }
 .conversation-code-actions > button {
-  width: calc(var(--spacing-inline) * 9 / 2);
-  height: calc(var(--spacing-inline) * 9 / 2);
+  width: var(--spacing-control);
+  height: var(--spacing-control);
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
 }
 .conversation-code-content {
-  padding: 0 calc(var(--spacing-inline) * 5 / 2) calc(var(--spacing-inline) * 3 / 2);
+  padding: 0 var(--spacing-field) var(--spacing-field);
 }
 @media (max-width: 767px) {
   .conversation-code-header {

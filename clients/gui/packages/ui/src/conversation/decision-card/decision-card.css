@@ -1,4 +1,5 @@
 .decision-card {
+  container: decision-card / inline-size;
   margin-bottom: var(--spacing-inline);
   padding: var(--spacing-field);
   border: var(--border-width-default) solid var(--color-border-hairline);
@@ -55,14 +56,16 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--spacing-inline);
-  margin-top: var(--spacing-inline);
+  margin-top: var(--composer-inset);
 }
 .decision-card .decision-button,
 .decision-card-footer [data-slot="button"] {
   height: var(--spacing-control);
-  padding: 0 var(--spacing-inline);
+  padding: 0 var(--composer-inset);
+  gap: calc(var(--spacing-inline) * 3 / 4);
   border-radius: var(--radius-pill);
-  font-size: var(--text-ui-base);
+  font-size: var(--text-ui-caption);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-ui);
 }
 .decision-card .decision-primary {
@@ -125,21 +128,24 @@
   margin: var(--spacing-inline) 0 0;
 }
 .approval-split {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--color-primary);
 }
 .decision-card .approval-split .decision-primary,
 .decision-card .approval-split > [data-slot="button"]:first-child {
-  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
-  padding-right: calc(var(--spacing-inline) / 2);
+  border-radius: 0;
+  padding: 0 var(--spacing-inline) 0 var(--composer-inset);
 }
 .decision-card .approval-split .approval-scope-trigger,
 .decision-card .approval-split > [data-slot="button"]:last-child {
   width: calc(var(--spacing-inline) * 13 / 4);
-  padding: 0 calc(var(--spacing-inline) * 3 / 4) 0 calc(var(--spacing-inline) / 4);
-  border-left: var(--border-width-default) solid var(--color-border);
-  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  padding: 0 calc(var(--spacing-inline) * 3 / 4) 0 calc(var(--spacing-inline) / 2);
+  border-left: var(--border-width-default) solid
+    color-mix(in oklab, var(--color-primary-foreground) 22%, transparent);
+  border-radius: 0;
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
@@ -157,6 +163,14 @@
 .approval-scope-menu small {
   color: var(--color-foreground-subtle);
   font-size: var(--text-ui-sm);
+}
+@container decision-card (max-width: 440px) {
+  .decision-card-footer {
+    flex-wrap: wrap;
+  }
+  .decision-card-footer kbd {
+    display: none;
+  }
 }
 @media (max-width: 600px) {
   .decision-card-footer {
@@ -203,7 +217,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
-  padding: var(--spacing-inline);
+  padding: var(--spacing-inline) var(--composer-inset);
+  border: var(--border-width-default) solid var(--color-border-hairline);
   background: var(--color-surface);
   color: var(--color-foreground-subtle);
   border-radius: var(--radius-inset);
