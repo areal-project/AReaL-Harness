@@ -4,6 +4,13 @@ import { createIntl, createIntlCache, IntlProvider } from "react-intl";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { catalogs } from "../i18n/messages.js";
 import {
+  collectPendingApprovals,
+  countGlobalPendingApprovals,
+  filterApprovalInboxItems,
+  findBotsNeedingApprovalHydration,
+  partitionBotRoster,
+} from "./botApprovalStore.js";
+import {
   classifyApprovalCard,
   foldMessageText,
   formatSubmittedCardFields,
@@ -17,12 +24,14 @@ import {
   type BotRoutine,
   type SurfaceCard,
 } from "./botTypes.js";
+import { BotApprovalInbox } from "./BotApprovalInbox.js";
 import { BotAuthGate } from "./BotAuthGate.js";
 import { BotComposer } from "./BotComposer.js";
 import { BotMessages } from "./BotMessages.js";
 import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotInspectorPane } from "./BotInspectorPane.js";
 import { BotServicesView } from "./BotServicesView.js";
+import { BotSidebar } from "./BotSidebar.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
 const testIntl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] }, createIntlCache());
@@ -113,6 +122,10 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     clearError: vi.fn(),
     notice: null,
     clearNotice: vi.fn(),
+    pendingApprovals: [],
+    totalPendingApprovals: 0,
+    hydratingApprovals: false,
+    refreshPendingApprovals: vi.fn(async () => {}),
     messagesByBot: {},
     streamingByBot: {},
     activityByBot: {},
@@ -513,6 +526,7 @@ describe("Gateway Bot UI surfaces", () => {
         chips: [],
         onChipsChange: vi.fn(),
         busy: true,
+        busyLabel: "正在整理竞品对比",
         grantedDevices: [],
         onSend: vi.fn(async () => "sent" as const),
         onInterrupt: vi.fn(),
@@ -521,5 +535,115 @@ describe("Gateway Bot UI surfaces", () => {
     );
     expect(steerSendHtml).toContain('data-testid="bot-send-button"');
     expect(steerSendHtml).not.toContain('data-testid="bot-stop-button"');
+    expect(steerSendHtml).toContain('data-testid="bot-live-steer-bar"');
+    expect(steerSendHtml).toContain("实时纠偏模式");
+  });
+
+  it("partitions bot roster into on-duty vs standby, aggregates pending approvals, and hides brain files", () => {
+    const activeBot = sampleBot({
+      id: "bot_dt",
+      name: "蚂蚁钉工作管家",
+      computerState: "working",
+      pendingApprovalCount: 1,
+      activeRoutineCount: 1,
+    });
+    const standbyBot = sampleBot({
+      id: "bot_digest",
+      name: "每日情报整理",
+      computerState: "idle",
+      pendingApprovalCount: 0,
+      activeRoutineCount: 0,
+    });
+    const roster = partitionBotRoster([standbyBot, activeBot]);
+    expect(roster.active.map((b) => b.id)).toEqual(["bot_dt"]);
+    expect(roster.standby.map((b) => b.id)).toEqual(["bot_digest"]);
+
+    const msgWithApproval: BotMessage = {
+      id: "m_apr",
+      botId: "bot_dt",
+      role: "assistant",
+      kind: "approval",
+      content: "",
+      createdAt: 1700000005000,
+      approval: {
+        id: "apr_dt_1",
+        botId: "bot_dt",
+        actionTitle: "发送钉钉单聊给林骁",
+        actionDetail: "确认发版窗口",
+        proposedAction: "林骁你好，今晚能合主干吗？",
+        editableDraft: true,
+        impact: "发送一条钉钉单聊",
+        status: "pending",
+        createdAt: 1700000005000,
+      },
+    };
+    expect(findBotsNeedingApprovalHydration([activeBot, standbyBot], {})).toEqual(["bot_dt"]);
+    const items = collectPendingApprovals([activeBot, standbyBot], { bot_dt: [msgWithApproval] });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.category).toBe("dingtalk");
+    expect(countGlobalPendingApprovals([activeBot, standbyBot], items)).toBe(1);
+    expect(filterApprovalInboxItems(items, "dingtalk")).toHaveLength(1);
+    expect(filterApprovalInboxItems(items, "device")).toHaveLength(0);
+
+    const inboxHtml = renderZh(
+      createElement(BotApprovalInbox, {
+        items,
+        totalPending: 1,
+        hydrating: false,
+        resolvingApproval: {},
+        hasAnyBot: true,
+        onRefresh: vi.fn(),
+        onSelectBot: vi.fn(),
+        onBackToChat: vi.fn(),
+        onResolveApproval: vi.fn(),
+      }),
+    );
+    expect(inboxHtml).toContain("待你拍板");
+    expect(inboxHtml).toContain("蚂蚁钉工作管家");
+    expect(inboxHtml).toContain("查看原对话");
+
+    const quietSidebarHtml = renderZh(
+      createElement(BotSidebar, {
+        rail: null,
+        width: 268,
+        onWidthChange: vi.fn(),
+        signedIn: true,
+        user: stubModel().user,
+        gatewayStatus: stubModel().gatewayStatus,
+        dingTalk: stubModel().dingTalkConnector,
+        bots: [activeBot, standbyBot],
+        pendingApprovalTotal: 0,
+        selectedBotId: "bot_dt",
+        activeView: "chat",
+        onSelectBot: vi.fn(),
+        onOpenInbox: vi.fn(),
+        onCreate: vi.fn(),
+        onOpenServices: vi.fn(),
+        onOpenAccount: vi.fn(),
+        onReconnectStream: vi.fn(),
+      }),
+    );
+    expect(quietSidebarHtml).toContain("待拍板已清空");
+    expect(quietSidebarHtml).toContain("值班运行中");
+    expect(quietSidebarHtml).toContain("静默待命");
+
+    const libraryInspectorHtml = renderZh(
+      createElement(BotInspectorPane, {
+        bot: activeBot,
+        model: stubModel({
+          libraryByBot: {
+            bot_dt: { memories: [], artifacts: [], agentsMd: "# hidden", soulMd: "# hidden" },
+          },
+        }),
+        tab: "library",
+        onTabChange: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(libraryInspectorHtml).toContain("记忆 (0)");
+    expect(libraryInspectorHtml).toContain("产物 (0)");
+    expect(libraryInspectorHtml).not.toContain("大脑文件");
+    expect(libraryInspectorHtml).not.toContain("SOUL.md");
+    expect(libraryInspectorHtml).not.toContain("AGENTS.md");
   });
 });

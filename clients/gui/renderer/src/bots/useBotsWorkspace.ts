@@ -43,6 +43,11 @@ import type {
 } from "./botTypes.js";
 import { detectDeviceTimezone } from "./botTypes.js";
 import {
+  collectPendingApprovals,
+  countGlobalPendingApprovals,
+  findBotsNeedingApprovalHydration,
+} from "./botApprovalStore.js";
+import {
   isForegroundCompletionMessage,
   isForegroundStreamEvent,
   mergeMessageSnapshots,
@@ -94,6 +99,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [computerByBot, setComputerByBot] = useState<Record<string, BotComputerData>>({});
 
   const [resolvingApproval, setResolvingApproval] = useState<Record<string, boolean>>({});
+  const [hydratingApprovals, setHydratingApprovals] = useState(false);
   const [answeringPrompt, setAnsweringPrompt] = useState<Record<string, boolean>>({});
 
   const [dingTalkConnector, setDingTalkConnector] =
@@ -117,6 +123,8 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const botSeqRef = useRef<Record<string, number>>({});
   const lastFgEventMsRef = useRef<Record<string, number>>({});
   const inFlightSyncRef = useRef<Record<string, boolean>>({});
+  const resolvingApprovalRef = useRef<Record<string, boolean>>({});
+  const approvalHydratedKeyRef = useRef("");
   const lastSyncedTzRef = useRef("");
   const signedInRef = useRef(false);
 
@@ -129,8 +137,11 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     botSeqRef.current = {};
     lastFgEventMsRef.current = {};
     inFlightSyncRef.current = {};
+    resolvingApprovalRef.current = {};
+    approvalHydratedKeyRef.current = "";
     reusableClientMsgIdRef.current = {};
     lastSyncedTzRef.current = "";
+    setHydratingApprovals(false);
     setUser(null);
     setIdentities([]);
     setActiveSessions(0);
@@ -348,14 +359,18 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   );
 
   const syncBotChat = useCallback(
-    async (botId: string, opts?: { resetSeqBaseline?: boolean }) => {
+    async (botId: string, opts?: { resetSeqBaseline?: boolean; silent?: boolean }) => {
       if (!service || !botId || !signedInRef.current || inFlightSyncRef.current[botId]) return;
       const epoch = accountEpochRef.current;
       inFlightSyncRef.current[botId] = true;
-      setReconcilingByBot((prev) => ({ ...prev, [botId]: true }));
+      if (!opts?.silent) {
+        setReconcilingByBot((prev) => ({ ...prev, [botId]: true }));
+      }
       try {
-        void loadRoutines(botId);
-        void loadExternalThreads(botId);
+        if (!opts?.silent) {
+          void loadRoutines(botId);
+          void loadExternalThreads(botId);
+        }
         const res = await service.listMessages(botId, 80);
         if (epoch !== accountEpochRef.current) return;
         if (res.ok && res.data) {
@@ -388,7 +403,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
                     ...cur,
                     verifiedAbsent: true,
                     notice:
-                      "已核对最新消息记录，暂未查到上条发送记录。可继续刷新确认，或点击「恢复草稿重试」（复用原消息 ID 防重复）。",
+                      "已查看最新消息记录，暂未查到上条发送记录。可继续刷新确认，或点击「恢复草稿重试」（复用原消息 ID 防重复）。",
                   },
                 };
               });
@@ -410,13 +425,20 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
               setStreamingByBot((prev) => ({ ...prev, [botId]: null }));
             }
           }
-          if (selectedBotIdRef.current === botId && activeViewRef.current === "chat") {
+          // 仅在用户位于该 Bot 聊天页且非静默扇出拉取时标记已读，避免浏览全局待拍板收件箱误清聊天未读数。
+          if (
+            !opts?.silent &&
+            selectedBotIdRef.current === botId &&
+            activeViewRef.current === "chat"
+          ) {
             void markRead(botId);
           }
         }
       } finally {
         inFlightSyncRef.current[botId] = false;
-        setReconcilingByBot((prev) => ({ ...prev, [botId]: false }));
+        if (!opts?.silent) {
+          setReconcilingByBot((prev) => ({ ...prev, [botId]: false }));
+        }
       }
     },
     [loadExternalThreads, loadRoutines, markRead, service],
@@ -870,12 +892,19 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     if (!active || !signedIn || !inspectorOpen || !selectedBotId) return;
     if (inspectorTab === "routines") void loadRoutines(selectedBotId);
     if (inspectorTab === "library") void loadLibrary(selectedBotId);
-    if (inspectorTab === "computer") void loadComputer(selectedBotId);
-    if (inspectorTab === "overview") void loadBotDevices(selectedBotId);
+    if (inspectorTab === "computer") {
+      void loadComputer(selectedBotId);
+      void loadBotDeviceJobs(selectedBotId);
+    }
+    if (inspectorTab === "overview") {
+      void loadBotDevices(selectedBotId);
+      void loadRoutines(selectedBotId);
+    }
   }, [
     active,
     inspectorOpen,
     inspectorTab,
+    loadBotDeviceJobs,
     loadBotDevices,
     loadComputer,
     loadLibrary,
@@ -883,6 +912,41 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     selectedBotId,
     signedIn,
   ]);
+
+  // 过渡：到 0.2.0 删 — 在服务端提供用户级 listUserApprovals 前，按需静默扇出拉取有待拍板计数的 Bot 消息，
+  // 且不触发 markRead，确保全局「待你拍板」收件箱立即可用且不误清聊天未读数。
+  const refreshPendingApprovals = useCallback(
+    async (force = false) => {
+      if (!service || !signedInRef.current) return;
+      const targets = force
+        ? bots.filter((b) => b.pendingApprovalCount > 0).map((b) => b.id)
+        : findBotsNeedingApprovalHydration(bots, messagesByBot);
+      if (targets.length === 0) return;
+      const epoch = accountEpochRef.current;
+      setHydratingApprovals(true);
+      try {
+        await Promise.all(targets.map((botId) => syncBotChat(botId, { silent: true })));
+      } finally {
+        if (epoch === accountEpochRef.current) {
+          setHydratingApprovals(false);
+        }
+      }
+    },
+    [bots, messagesByBot, service, syncBotChat],
+  );
+
+  useEffect(() => {
+    if (!active || !signedIn) return;
+    const targets = findBotsNeedingApprovalHydration(bots, messagesByBot);
+    if (targets.length === 0) return;
+    const key = `${accountEpochRef.current}:${targets.join(",")}:${bots
+      .filter((b) => targets.includes(b.id))
+      .map((b) => `${b.id}:${b.pendingApprovalCount}`)
+      .join("|")}`;
+    if (approvalHydratedKeyRef.current === key) return;
+    approvalHydratedKeyRef.current = key;
+    void refreshPendingApprovals(false);
+  }, [active, bots, messagesByBot, refreshPendingApprovals, signedIn]);
 
   const selectBot = useCallback((botId: string) => {
     setSelectedBotId(botId);
@@ -1281,20 +1345,38 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       scope: ApprovalScope = "once",
       editedAction?: string,
     ) => {
-      if (!service) return;
+      if (!service || resolvingApprovalRef.current[approvalId]) return;
+      const epoch = accountEpochRef.current;
+      resolvingApprovalRef.current[approvalId] = true;
       setResolvingApproval((prev) => ({ ...prev, [approvalId]: true }));
-      const res = await service.resolveApproval(botId, approvalId, {
-        decision,
-        scope,
-        note,
-        editedAction,
-      });
-      setResolvingApproval((prev) => ({ ...prev, [approvalId]: false }));
-      if (res.ok && res.data?.approval) {
-        updateApprovalInMessages(botId, res.data.approval);
-        void refreshBots();
-      } else if (res.error) {
-        setError(res.error);
+      try {
+        const res = await service.resolveApproval(botId, approvalId, {
+          decision,
+          scope,
+          note,
+          editedAction,
+        });
+        if (epoch !== accountEpochRef.current) return;
+        if (res.ok && res.data?.approval) {
+          updateApprovalInMessages(botId, res.data.approval);
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId && b.pendingApprovalCount > 0
+                ? { ...b, pendingApprovalCount: Math.max(0, b.pendingApprovalCount - 1) }
+                : b,
+            ),
+          );
+          void refreshBots();
+        } else if (res.submissionUnknown) {
+          setError("网络中断，尚不确定审批结果是否生效。请刷新消息确认后再决定是否重试。");
+        } else if (res.error) {
+          setError(res.error);
+        }
+      } finally {
+        delete resolvingApprovalRef.current[approvalId];
+        if (epoch === accountEpochRef.current) {
+          setResolvingApproval((prev) => ({ ...prev, [approvalId]: false }));
+        }
       }
     },
     [refreshBots, service, updateApprovalInMessages],
@@ -1628,6 +1710,16 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     [bots, selectedBotId],
   );
 
+  const pendingApprovals = useMemo(
+    () => collectPendingApprovals(bots, messagesByBot),
+    [bots, messagesByBot],
+  );
+
+  const totalPendingApprovals = useMemo(
+    () => countGlobalPendingApprovals(bots, pendingApprovals),
+    [bots, pendingApprovals],
+  );
+
   return {
     available: Boolean(service?.available()),
     gatewayStatus,
@@ -1651,6 +1743,11 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     clearError: () => setError(null),
     notice,
     clearNotice: () => setNotice(null),
+
+    pendingApprovals,
+    totalPendingApprovals,
+    hydratingApprovals,
+    refreshPendingApprovals,
 
     messagesByBot,
     streamingByBot,

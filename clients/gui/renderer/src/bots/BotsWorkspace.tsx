@@ -1,5 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, ChevronRight, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import {
+  Bot,
+  ChevronRight,
+  Laptop,
+  MessageSquare,
+  Monitor,
+  PanelRight,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
 import { Badge, EmptyState, FeedbackNotice } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -11,6 +20,7 @@ import { BotSidebar } from "./BotSidebar.js";
 import { BotAuthGate } from "./BotAuthGate.js";
 import { BotAccountView } from "./BotAccountView.js";
 import { BotServicesView } from "./BotServicesView.js";
+import { BotApprovalInbox } from "./BotApprovalInbox.js";
 import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotMessages } from "./BotMessages.js";
 import { BotComposer, type BotComposerChip } from "./BotComposer.js";
@@ -108,10 +118,11 @@ export function BotsWorkspace({
     }
   };
 
+  const selectedActivity = selectedBot ? (model.activityByBot[selectedBot.id] ?? null) : null;
   const isBusy = selectedBot
     ? Boolean(
         model.sendingByBot[selectedBot.id] ||
-        model.activityByBot[selectedBot.id]?.active ||
+        selectedActivity?.active ||
         model.streamingByBot[selectedBot.id],
       )
     : false;
@@ -145,6 +156,28 @@ export function BotsWorkspace({
           model={model}
           onSelectBot={(id) => model.selectBot(id)}
           onOpenExternal={onOpenExternal}
+        />
+      );
+    }
+
+    if (model.activeView === "inbox") {
+      return (
+        <BotApprovalInbox
+          items={model.pendingApprovals}
+          totalPending={model.totalPendingApprovals}
+          hydrating={model.hydratingApprovals}
+          resolvingApproval={model.resolvingApproval}
+          hasAnyBot={model.bots.length > 0}
+          onRefresh={() => void model.refreshPendingApprovals(true)}
+          onSelectBot={(id) => model.selectBot(id)}
+          onBackToChat={() => {
+            if (selectedBot) model.selectBot(selectedBot.id);
+            else if (model.bots[0]) model.selectBot(model.bots[0].id);
+            else model.setActiveView("chat");
+          }}
+          onResolveApproval={(botId, approvalId, decision, note, scope, edited) =>
+            void model.resolveApproval(botId, approvalId, decision, note, scope, edited)
+          }
         />
       );
     }
@@ -197,6 +230,10 @@ export function BotsWorkspace({
       );
     }
 
+    const computerLive =
+      selectedBot.computerState === "ready" || selectedBot.computerState === "working";
+    const primaryDevice = grantedDevices[0]?.device ?? null;
+
     return (
       <div className="bots-stage">
         <div className="bots-chat-column">
@@ -205,7 +242,7 @@ export function BotsWorkspace({
               <BotMascot
                 shape={selectedBot.avatarShape}
                 color={selectedBot.avatarColor}
-                size={32}
+                size={28}
                 animated={
                   selectedBot.computerState === "working" || selectedBot.computerState === "waking"
                 }
@@ -232,6 +269,61 @@ export function BotsWorkspace({
             </div>
 
             <div className="bot-header-actions">
+              <div
+                className="bot-header-caps"
+                aria-label={t("bots.header.capabilitiesLabel")}
+                data-testid="bot-header-caps"
+              >
+                <Button
+                  type="button"
+                  variant={computerLive ? "surface" : "ghost"}
+                  size="chip"
+                  title={t("bots.header.capCloudTitle", {
+                    state: t(`bots.state.${selectedBot.computerState}`),
+                  })}
+                  onClick={() => model.openInspector("computer")}
+                  data-testid="bot-cap-cloud"
+                >
+                  {computerLive && <span className="bot-cap-dot is-ok" aria-hidden="true" />}
+                  <Monitor size={12} />
+                  <span>{t("bots.header.capCloud")}</span>
+                </Button>
+                {model.dingTalkConnector.status === "connected" && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="chip"
+                    title={t("bots.header.capDingtalkTitle")}
+                    onClick={() => model.openInspector("overview")}
+                    data-testid="bot-cap-dingtalk"
+                  >
+                    <MessageSquare size={12} />
+                    <span>{t("bots.header.capDingtalk")}</span>
+                  </Button>
+                )}
+                {primaryDevice && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="chip"
+                    title={primaryDevice.name}
+                    onClick={() => model.openInspector("overview")}
+                    data-testid="bot-cap-device"
+                  >
+                    <span
+                      className={primaryDevice.online ? "bot-cap-dot is-ok" : "bot-cap-dot"}
+                      aria-hidden="true"
+                    />
+                    <Laptop size={12} />
+                    <span className="bot-cap-device-name">
+                      {grantedDevices.length > 1
+                        ? t("bots.header.capDeviceCount", { count: grantedDevices.length })
+                        : primaryDevice.name}
+                    </span>
+                  </Button>
+                )}
+              </div>
+
               <Button
                 type="button"
                 variant="ghost"
@@ -253,7 +345,7 @@ export function BotsWorkspace({
                 onClick={() => model.setInspectorOpen((open) => !open)}
                 data-testid="bot-inspector-toggle"
               >
-                <SlidersHorizontal size={16} />
+                <PanelRight size={16} />
               </Button>
             </div>
           </header>
@@ -294,7 +386,7 @@ export function BotsWorkspace({
             bot={selectedBot}
             messages={model.messagesByBot[selectedBot.id] ?? []}
             streaming={model.streamingByBot[selectedBot.id] ?? null}
-            activity={model.activityByBot[selectedBot.id] ?? null}
+            activity={selectedActivity}
             unknownSubmission={activeUnknown}
             reconciling={Boolean(model.reconcilingByBot[selectedBot.id])}
             resolvingApproval={model.resolvingApproval}
@@ -329,6 +421,7 @@ export function BotsWorkspace({
             chips={chips}
             onChipsChange={(next) => setChipsForKey(draftKey, next)}
             busy={isBusy}
+            busyLabel={selectedActivity?.label}
             blockedByUnknown={blockedByUnknown}
             grantedDevices={grantedDevices}
             onSend={(text) => model.sendMessage(selectedBot.id, text)}
@@ -362,9 +455,14 @@ export function BotsWorkspace({
         gatewayStatus={model.gatewayStatus}
         dingTalk={model.dingTalkConnector}
         bots={model.bots}
+        pendingApprovalTotal={model.totalPendingApprovals}
         selectedBotId={selectedBot?.id ?? null}
         activeView={model.activeView}
         onSelectBot={model.selectBot}
+        onOpenInbox={() => {
+          model.setActiveView("inbox");
+          void model.refreshPendingApprovals(false);
+        }}
         onCreate={() => setCreateOpen(true)}
         onOpenServices={() => model.setActiveView("services")}
         onOpenAccount={() => model.setActiveView("account")}

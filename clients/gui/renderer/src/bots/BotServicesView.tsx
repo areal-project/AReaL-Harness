@@ -530,8 +530,8 @@ export function BotServicesView({
             </p>
             <ul className="bot-builtin-list">
               <li>
-                <strong>持久化大脑与记忆</strong>
-                <span>自动维护 SOUL.md、AGENTS.md、MEMORY.md 与任务断点交接文件。</span>
+                <strong>持久化记忆与上下文</strong>
+                <span>自动沉淀个人偏好、长期记忆与任务断点上下文，跨设备持续接力。</span>
               </li>
               <li>
                 <strong>异步委托与周期巡检</strong>

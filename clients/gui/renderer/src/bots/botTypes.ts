@@ -512,7 +512,7 @@ export interface StreamingDraft {
   steps: StepSummary[];
 }
 
-export type BotWorkspaceView = "chat" | "services" | "account";
+export type BotWorkspaceView = "chat" | "inbox" | "services" | "account";
 export type BotInspectorTab = "overview" | "routines" | "library" | "computer";
 
 export interface QuickBotTemplate {

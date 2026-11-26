@@ -54,6 +54,7 @@ export function BotComposer({
   chips,
   onChipsChange,
   busy,
+  busyLabel,
   blockedByUnknown,
   disabled,
   grantedDevices,
@@ -67,6 +68,7 @@ export function BotComposer({
   chips: BotComposerChip[];
   onChipsChange: (next: BotComposerChip[]) => void;
   busy: boolean;
+  busyLabel?: string;
   blockedByUnknown?: boolean;
   disabled?: boolean;
   grantedDevices: BotDeviceGrantView[];
@@ -309,7 +311,40 @@ export function BotComposer({
         </div>
       )}
 
-      <div className="bot-composer-box">
+      {busy && !blockedByUnknown && (
+        <div
+          className={hasContent ? "bot-live-steer-bar is-steering" : "bot-live-steer-bar"}
+          role="status"
+          data-testid="bot-live-steer-bar"
+        >
+          <span className="bot-live-steer-copy">
+            <span
+              className={hasContent ? "bot-live-steer-dot is-steering" : "bot-live-steer-dot"}
+              aria-hidden="true"
+            />
+            <span>
+              {hasContent
+                ? t("bots.chat.liveSteerActive")
+                : t("bots.chat.liveSteerHint", {
+                    label: busyLabel?.trim() || t("bots.sidebar.working"),
+                  })}
+            </span>
+          </span>
+          <span className="bot-live-steer-key">
+            {hasContent ? t("bots.chat.liveSteerKeySend") : t("bots.chat.liveSteerKeyStop")}
+          </span>
+        </div>
+      )}
+
+      <div
+        className={
+          busy && !blockedByUnknown
+            ? hasContent
+              ? "bot-composer-box has-steer is-steering"
+              : "bot-composer-box has-steer"
+            : "bot-composer-box"
+        }
+      >
         <div className="bot-composer-leading">
           <div className="bot-hidden-file-input">
             <Input

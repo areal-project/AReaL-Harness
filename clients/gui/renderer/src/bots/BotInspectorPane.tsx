@@ -116,14 +116,10 @@ export function BotInspectorPane({
   const [pendingDeleteRoutine, setPendingDeleteRoutine] = useState<BotRoutine | null>(null);
   const [pendingDeleteMemory, setPendingDeleteMemory] = useState<BotMemoryItem | null>(null);
 
-  const [librarySection, setLibrarySection] = useState<"memories" | "artifacts" | "brain">(
-    "memories",
-  );
-  const [brainFile, setBrainFile] = useState<
-    "soul" | "agents" | "stakeholders" | "memory" | "skills"
-  >("agents");
+  const [librarySection, setLibrarySection] = useState<"memories" | "artifacts">("memories");
   const [previewArtifact, setPreviewArtifact] = useState<BotArtifact | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [dtBusy, setDtBusy] = useState(false);
 
   useEffect(() => {
     setEditing(false);
@@ -133,10 +129,22 @@ export function BotInspectorPane({
   }, [bot.id, bot.name, bot.avatarShape, bot.avatarColor]);
 
   const routines = model.routinesByBot[bot.id] ?? [];
+  const trustedRoutines = routines.filter((r) => Boolean(r.trustScope));
   const library = model.libraryByBot[bot.id];
   const computer = model.computerByBot[bot.id];
   const deviceGrants = model.botDevicesByBot[bot.id] ?? [];
   const deviceJobs = model.deviceJobsByBot[bot.id] ?? [];
+  const dt = model.dingTalkConnector;
+  const hasDtScope = (scope: string) => (dt.scopes ?? []).includes(scope);
+
+  const handleToggleDingTalkScope = async (scope: string) => {
+    if (dtBusy || dt.status !== "connected") return;
+    setDtBusy(true);
+    const cur = dt.scopes ?? [];
+    const next = cur.includes(scope) ? cur.filter((x) => x !== scope) : [...cur, scope];
+    await model.updateDingTalkScopes(next);
+    setDtBusy(false);
+  };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,22 +171,6 @@ export function BotInspectorPane({
     });
   };
 
-  const brainContent = (() => {
-    if (!library) return "";
-    switch (brainFile) {
-      case "soul":
-        return library.soulMd || "";
-      case "agents":
-        return library.agentsMd || "";
-      case "stakeholders":
-        return library.stakeholdersMd || "";
-      case "memory":
-        return library.memoryMd || "";
-      case "skills":
-        return library.skillsIndex || "";
-    }
-  })();
-
   return (
     <aside className="bot-inspector-pane" data-testid="bot-inspector-pane">
       <header className="bot-inspector-header">
@@ -187,14 +179,14 @@ export function BotInspectorPane({
             <TabsTrigger value="overview" data-testid="inspector-tab-overview">
               {t("bots.inspector.overview")}
             </TabsTrigger>
+            <TabsTrigger value="computer" data-testid="inspector-tab-computer">
+              {t("bots.inspector.computer")}
+            </TabsTrigger>
             <TabsTrigger value="routines" data-testid="inspector-tab-routines">
               {t("bots.inspector.routines")}
             </TabsTrigger>
             <TabsTrigger value="library" data-testid="inspector-tab-library">
               {t("bots.inspector.library")}
-            </TabsTrigger>
-            <TabsTrigger value="computer" data-testid="inspector-tab-computer">
-              {t("bots.inspector.computer")}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -302,19 +294,76 @@ export function BotInspectorPane({
               )}
             </div>
 
-            <div className="bot-inspector-card">
-              <div className="bot-toggle-row">
-                <div>
-                  <strong>消息提醒</strong>
-                  <p className="bot-row-sub">任务完成或需要你确认时发送提醒。</p>
+            <div className="bot-inspector-card" data-testid="bot-boundaries-card">
+              <div className="bot-inspector-card-head">
+                <strong>{t("bots.inspector.boundariesTitle")}</strong>
+              </div>
+
+              <div className="bot-boundary-row">
+                <div className="bot-boundary-copy">
+                  <div className="bot-grant-title">
+                    <strong>钉钉单聊代发</strong>
+                    <Badge tone="neutral" size="sm">
+                      账号级
+                    </Badge>
+                  </div>
+                  <p className="bot-row-sub">
+                    {dt.status === "connected"
+                      ? "对外发送前强制停下请你拍板，可内联修改草稿。"
+                      : "未连接钉钉，前往左侧底部「连接服务」完成授权后生效。"}
+                  </p>
                 </div>
-                <Switch
-                  checked={bot.notificationsEnabled}
-                  aria-label="消息提醒"
-                  onCheckedChange={(checked) =>
-                    void model.updateBot(bot.id, { notificationsEnabled: checked })
-                  }
-                />
+                {dt.status === "connected" ? (
+                  <Switch
+                    checked={hasDtScope("dm_send")}
+                    disabled={dtBusy}
+                    aria-label="允许钉钉单聊代发"
+                    onCheckedChange={() => void handleToggleDingTalkScope("dm_send")}
+                  />
+                ) : (
+                  <Badge tone="neutral">未连接</Badge>
+                )}
+              </div>
+
+              <div className="bot-boundary-row">
+                <div className="bot-boundary-copy">
+                  <div className="bot-grant-title">
+                    <strong>自动读取同事单聊回复</strong>
+                    <Badge tone="neutral" size="sm">
+                      账号级
+                    </Badge>
+                  </div>
+                  <p className="bot-row-sub">静默感知同事回复并汇报进展，无新消息不打扰。</p>
+                </div>
+                {dt.status === "connected" ? (
+                  <Switch
+                    checked={hasDtScope("dm_read")}
+                    disabled={dtBusy}
+                    aria-label="允许自动读取同事单聊回复"
+                    onCheckedChange={() => void handleToggleDingTalkScope("dm_read")}
+                  />
+                ) : (
+                  <Badge tone="neutral">未连接</Badge>
+                )}
+              </div>
+
+              <div className="bot-boundary-row">
+                <div className="bot-boundary-copy">
+                  <div className="bot-grant-title">
+                    <strong>已放行免再问专项</strong>
+                    <Badge tone="neutral" size="sm">
+                      专项级
+                    </Badge>
+                  </div>
+                  <p className="bot-row-sub">
+                    {trustedRoutines.length > 0
+                      ? trustedRoutines.map((r) => r.title).join("、")
+                      : "当前无免问放行专项，所有高风险操作均会停下请你拍板。"}
+                  </p>
+                </div>
+                <Badge tone={trustedRoutines.length > 0 ? "info" : "neutral"}>
+                  {trustedRoutines.length} 项
+                </Badge>
               </div>
             </div>
 
@@ -322,6 +371,9 @@ export function BotInspectorPane({
               <div className="bot-inspector-card-head">
                 <Laptop size={15} />
                 <strong>已授权个人电脑</strong>
+                <Badge tone="neutral" size="sm">
+                  本 Bot 级
+                </Badge>
               </div>
               {deviceGrants.length === 0 ? (
                 <p className="bot-row-sub">
@@ -408,31 +460,22 @@ export function BotInspectorPane({
                   ))}
                 </div>
               )}
+            </div>
 
-              {deviceJobs.length > 0 && (
-                <div className="bot-device-jobs">
-                  <span className="bot-field-label">近期本机执行记录</span>
-                  {deviceJobs.slice(0, 5).map((job) => (
-                    <div key={job.id} className="bot-device-job-row">
-                      <div className="bot-device-job-copy">
-                        <strong>{job.projectName}</strong>
-                        <small>{job.lastStep || job.status}</small>
-                      </div>
-                      {(job.status === "running" || job.status === "pending_approval") && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void model.stopBotDeviceJob(bot.id, job.id)}
-                        >
-                          <Square size={12} />
-                          停止
-                        </Button>
-                      )}
-                    </div>
-                  ))}
+            <div className="bot-inspector-card">
+              <div className="bot-toggle-row">
+                <div>
+                  <strong>消息提醒</strong>
+                  <p className="bot-row-sub">任务完成或需要你拍板时发送提醒。</p>
                 </div>
-              )}
+                <Switch
+                  checked={bot.notificationsEnabled}
+                  aria-label="消息提醒"
+                  onCheckedChange={(checked) =>
+                    void model.updateBot(bot.id, { notificationsEnabled: checked })
+                  }
+                />
+              </div>
             </div>
 
             <div className="bot-inspector-danger-zone">
@@ -545,7 +588,6 @@ export function BotInspectorPane({
               items={[
                 { value: "memories", label: `记忆 (${library?.memories.length ?? 0})` },
                 { value: "artifacts", label: `产物 (${library?.artifacts.length ?? 0})` },
-                { value: "brain", label: "大脑文件" },
               ]}
             />
 
@@ -605,50 +647,6 @@ export function BotInspectorPane({
                   </Button>
                 ))
               ))}
-
-            {librarySection === "brain" && (
-              <div className="bot-inspector-card">
-                <div className="bot-brain-tabs">
-                  {(
-                    [
-                      ["agents", "AGENTS.md"],
-                      ["soul", "SOUL.md"],
-                      ["memory", "MEMORY.md"],
-                      ["stakeholders", "STAKEHOLDERS.md"],
-                      ["skills", "Skills"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <Button
-                      key={key}
-                      type="button"
-                      size="chip"
-                      variant={brainFile === key ? "secondary" : "ghost"}
-                      onClick={() => setBrainFile(key)}
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-                {brainContent ? (
-                  <>
-                    <div className="bot-brain-actions">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => copyContent(brainFile, brainContent)}
-                      >
-                        {copiedKey === brainFile ? <Check size={12} /> : <Copy size={12} />}
-                        {copiedKey === brainFile ? "已复制" : "复制原文"}
-                      </Button>
-                    </div>
-                    <pre className="bot-brain-pre">{brainContent}</pre>
-                  </>
-                ) : (
-                  <p className="bot-row-sub">该文件当前为空，Bot 会在工作过程中按需维护。</p>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -713,8 +711,38 @@ export function BotInspectorPane({
               </div>
             </div>
 
+            {deviceJobs.length > 0 && (
+              <div className="bot-inspector-card">
+                <div className="bot-inspector-card-head">
+                  <Laptop size={15} />
+                  <strong>近期本机执行记录</strong>
+                </div>
+                <div className="bot-device-jobs">
+                  {deviceJobs.slice(0, 5).map((job) => (
+                    <div key={job.id} className="bot-device-job-row">
+                      <div className="bot-device-job-copy">
+                        <strong>{job.projectName}</strong>
+                        <small>{job.lastStep || job.status}</small>
+                      </div>
+                      {(job.status === "running" || job.status === "pending_approval") && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void model.stopBotDeviceJob(bot.id, job.id)}
+                        >
+                          <Square size={12} />
+                          停止
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="bot-inspector-card">
-              <strong>近期执行记录</strong>
+              <strong>近期云端执行记录</strong>
               {!computer || computer.runs.length === 0 ? (
                 <p className="bot-row-sub">暂无执行记录。</p>
               ) : (

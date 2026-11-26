@@ -59,6 +59,102 @@ export const botMessages = {
     "zh-CN": "{count} 进行中",
     en: "{count} active",
   },
+  "bots.sidebar.groupActive": {
+    "zh-CN": "值班运行中",
+    en: "On duty",
+  },
+  "bots.sidebar.groupStandby": {
+    "zh-CN": "静默待命",
+    en: "Standby",
+  },
+  "bots.inbox.navLabel": {
+    "zh-CN": "待你拍板",
+    en: "Needs your OK",
+  },
+  "bots.inbox.navQuiet": {
+    "zh-CN": "待拍板已清空",
+    en: "All caught up",
+  },
+  "bots.inbox.title": {
+    "zh-CN": "待你拍板",
+    en: "Needs your OK",
+  },
+  "bots.inbox.subtitle": {
+    "zh-CN": "集中处理各 Bot 触发对外发送或本机写入边界的操作，清零后自动恢复安静。",
+    en: "Review outbound messages and local write actions across all bots in one place.",
+  },
+  "bots.inbox.filterAll": {
+    "zh-CN": "全部（{count}）",
+    en: "All ({count})",
+  },
+  "bots.inbox.filterDingtalk": {
+    "zh-CN": "钉钉代发（{count}）",
+    en: "DingTalk ({count})",
+  },
+  "bots.inbox.filterDevice": {
+    "zh-CN": "本机执行（{count}）",
+    en: "Local device ({count})",
+  },
+  "bots.inbox.refresh": {
+    "zh-CN": "刷新",
+    en: "Refresh",
+  },
+  "bots.inbox.loading": {
+    "zh-CN": "正在同步各 Bot 的待拍板事项…",
+    en: "Syncing pending approvals…",
+  },
+  "bots.inbox.emptyTitle": {
+    "zh-CN": "待拍板已清空",
+    en: "All caught up",
+  },
+  "bots.inbox.emptyDesc": {
+    "zh-CN": "当前没有需要拍板的高风险操作，团队正在后台静默推进。",
+    en: "No actions are waiting for your approval right now.",
+  },
+  "bots.inbox.filterEmptyTitle": {
+    "zh-CN": "当前分类暂无待拍板项",
+    en: "Nothing in this filter",
+  },
+  "bots.inbox.filterEmptyDesc": {
+    "zh-CN": "切换回“全部”可查看其他类型的待确认事项。",
+    en: "Switch back to All to inspect remaining pending items.",
+  },
+  "bots.inbox.showAll": {
+    "zh-CN": "查看全部",
+    en: "Show all",
+  },
+  "bots.inbox.backToChat": {
+    "zh-CN": "返回对话",
+    en: "Back to chat",
+  },
+  "bots.inbox.openChat": {
+    "zh-CN": "查看原对话",
+    en: "Open chat",
+  },
+  "bots.header.capabilitiesLabel": {
+    "zh-CN": "已启用能力",
+    en: "Enabled capabilities",
+  },
+  "bots.header.capCloud": {
+    "zh-CN": "云端",
+    en: "Cloud",
+  },
+  "bots.header.capCloudTitle": {
+    "zh-CN": "专属云端电脑 · {state}",
+    en: "Cloud computer · {state}",
+  },
+  "bots.header.capDingtalk": {
+    "zh-CN": "钉钉",
+    en: "DingTalk",
+  },
+  "bots.header.capDingtalkTitle": {
+    "zh-CN": "钉钉已连接 · 查看外发边界",
+    en: "DingTalk connected · View boundaries",
+  },
+  "bots.header.capDeviceCount": {
+    "zh-CN": "{count} 台电脑",
+    en: "{count} devices",
+  },
   "bots.auth.subtitle": {
     "zh-CN": "登录你的专属账号，在手机与电脑间同步 Bot、记忆与后台任务。",
     en: "Sign in to sync your bots, memory, and background tasks across mobile and desktop.",
@@ -343,25 +439,49 @@ export const botMessages = {
     "zh-CN": "刷新最新消息",
     en: "Refresh messages",
   },
+  "bots.chat.jumpLatest": {
+    "zh-CN": "回到底部",
+    en: "Jump to latest",
+  },
+  "bots.chat.liveSteerHint": {
+    "zh-CN": "{label} · 直接输入可中途纠偏",
+    en: "{label} · Type to steer live",
+  },
+  "bots.chat.liveSteerActive": {
+    "zh-CN": "实时纠偏模式 · 发送将直接补充给正在执行的 Bot",
+    en: "Live steering · Sending updates the active run",
+  },
+  "bots.chat.liveSteerKeyStop": {
+    "zh-CN": "Esc 停止",
+    en: "Esc to stop",
+  },
+  "bots.chat.liveSteerKeySend": {
+    "zh-CN": "Enter 发送",
+    en: "Enter to steer",
+  },
   "bots.inspector.toggle": {
     "zh-CN": "Bot 详情与面板",
     en: "Bot inspector",
   },
   "bots.inspector.overview": {
-    "zh-CN": "概览",
-    en: "Overview",
+    "zh-CN": "边界",
+    en: "Boundaries",
+  },
+  "bots.inspector.boundariesTitle": {
+    "zh-CN": "真实生效边界",
+    en: "Active boundaries",
   },
   "bots.inspector.routines": {
-    "zh-CN": "后台任务",
+    "zh-CN": "任务",
     en: "Routines",
   },
   "bots.inspector.library": {
-    "zh-CN": "资料与记忆",
+    "zh-CN": "资料",
     en: "Library",
   },
   "bots.inspector.computer": {
-    "zh-CN": "云端电脑",
-    en: "Computer",
+    "zh-CN": "实况",
+    en: "Live",
   },
   "bots.services.title": {
     "zh-CN": "连接服务",
