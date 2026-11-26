@@ -2,9 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   Check,
+  ChevronDown,
   Copy,
   FileText,
-  Maximize2,
   Quote,
   RefreshCw,
   Sparkles,
@@ -20,7 +20,6 @@ import {
 } from "@areal/ui/compositions";
 import { observeResize } from "@areal/ui/observe-resize";
 import { Button } from "../components/ui/button.js";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotMascot } from "./BotMascot.js";
@@ -155,7 +154,6 @@ export function BotMessages({
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [expandedMsgs, setExpandedMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [readerMsg, setReaderMsg] = useState<BotMessage | null>(null);
 
   const lastStreamLen = streaming?.text.length ?? 0;
   const messagesLenRef = useRef(messages.length);
@@ -365,32 +363,43 @@ export function BotMessages({
                       {msg.steps && msg.steps.length > 0 && <StepsDisclosure steps={msg.steps} />}
 
                       {renderedContent && (
-                        <div className="bot-assistant-prose">
-                          <MessageResponse>{renderedContent}</MessageResponse>
-                        </div>
-                      )}
-
-                      {fold.folded && (
-                        <div className="bot-fold-controls">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              setExpandedMsgs((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
-                            }
-                          >
-                            {isExpanded ? t("bots.chat.collapse") : t("bots.chat.expand")}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setReaderMsg(msg)}
-                          >
-                            <Maximize2 size={12} />
-                            {t("bots.chat.fullscreen")}
-                          </Button>
+                        <div
+                          className={
+                            fold.folded && !isExpanded
+                              ? "bot-assistant-bubble is-folded"
+                              : "bot-assistant-bubble"
+                          }
+                        >
+                          <div className="bot-assistant-prose">
+                            <MessageResponse>{renderedContent}</MessageResponse>
+                          </div>
+                          {fold.folded && (
+                            <div className="bot-fold-controls">
+                              <Button
+                                type="button"
+                                variant="ghost-subtle"
+                                size="sm"
+                                aria-expanded={isExpanded}
+                                data-testid={`bot-fold-toggle-${msg.id}`}
+                                onClick={() =>
+                                  setExpandedMsgs((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                                }
+                              >
+                                <span>
+                                  {isExpanded ? t("bots.chat.collapse") : t("bots.chat.expand")}
+                                </span>
+                                <ChevronDown
+                                  size={13}
+                                  className={
+                                    isExpanded
+                                      ? "rotate-180 transition-transform"
+                                      : "transition-transform"
+                                  }
+                                  aria-hidden="true"
+                                />
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -472,16 +481,6 @@ export function BotMessages({
                           >
                             <Quote size={13} />
                           </Button>
-                          <Button
-                            type="button"
-                            variant="ghost-subtle"
-                            size="icon-sm"
-                            aria-label={t("bots.chat.fullscreen")}
-                            title={t("bots.chat.fullscreen")}
-                            onClick={() => setReaderMsg(msg)}
-                          >
-                            <Maximize2 size={13} />
-                          </Button>
                         </HoverActions>
                       )}
                     </div>
@@ -498,8 +497,10 @@ export function BotMessages({
             >
               {streaming.steps.length > 0 && <StepsDisclosure steps={streaming.steps} />}
               {streaming.text && (
-                <div className="bot-assistant-prose">
-                  <MessageResponse>{streaming.text}</MessageResponse>
+                <div className="bot-assistant-bubble">
+                  <div className="bot-assistant-prose">
+                    <MessageResponse>{streaming.text}</MessageResponse>
+                  </div>
                 </div>
               )}
             </div>
@@ -520,28 +521,18 @@ export function BotMessages({
         <div className="bot-jump-latest-float">
           <Button
             type="button"
-            size="sm"
+            size="icon"
             variant="outline"
             shape="pill"
+            aria-label={t("bots.chat.jumpLatest")}
+            title={t("bots.chat.jumpLatest")}
             onClick={jumpToLatest}
             data-testid="bot-jump-latest-btn"
           >
-            <ArrowDown size={13} />
-            {t("bots.chat.jumpLatest")}
+            <ArrowDown size={15} />
           </Button>
         </div>
       )}
-
-      <Dialog open={Boolean(readerMsg)} onOpenChange={(open) => !open && setReaderMsg(null)}>
-        <DialogContent data-testid="bot-fullscreen-reader">
-          <DialogHeader>
-            <DialogTitle>{bot.name}</DialogTitle>
-          </DialogHeader>
-          <div className="bot-reader-body">
-            {readerMsg && <MessageResponse>{readerMsg.content}</MessageResponse>}
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

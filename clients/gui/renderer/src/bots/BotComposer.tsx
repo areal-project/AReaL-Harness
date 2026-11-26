@@ -119,7 +119,7 @@ export function BotComposer({
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
 
   const updateDraft = (next: string) => {
@@ -353,156 +353,160 @@ export function BotComposer({
             : "bot-composer-box"
         }
       >
-        <div className="bot-composer-leading">
-          <div className="bot-hidden-file-input">
-            <Input
-              ref={fileInputRef}
-              type="file"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) queueFileForUpload(file);
-                e.target.value = "";
-              }}
-            />
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("bots.chat.attachFile")}
-            title={t("bots.chat.attachFile")}
-            disabled={disabled || uploading || blockedByUnknown}
-            onClick={() => fileInputRef.current?.click()}
-            data-testid="bot-upload-file-btn"
-          >
-            <Paperclip size={15} />
-          </Button>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="新建文本资料"
-            title="新建文本资料"
-            disabled={disabled || uploading || blockedByUnknown}
-            onClick={() => setNoteDialogOpen(true)}
-            data-testid="bot-upload-note-btn"
-          >
-            <FileText size={15} />
-          </Button>
-
-          {grantedDevices.length > 0 && (
-            <Popover open={deviceMenuOpen} onOpenChange={setDeviceMenuOpen}>
-              <PopoverTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("bots.chat.pickDevice")}
-                    title={t("bots.chat.pickDevice")}
-                    disabled={disabled || blockedByUnknown}
-                    data-testid="bot-pick-device-btn"
-                  >
-                    <Laptop size={15} />
-                  </Button>
-                }
-              />
-              <PopoverContent align="start" side="top">
-                <div className="bot-device-picker">
-                  <p className="bot-device-picker-title">指定本次对话使用的本机电脑</p>
-                  {grantedDevices.map((grant) => (
-                    <div key={grant.device.id} className="bot-device-picker-group">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        align="start"
-                        className="w-full"
-                        onClick={() => selectDeviceTarget(grant)}
-                      >
-                        <Laptop size={13} />
-                        <span>{grant.device.name}</span>
-                        <Badge tone={grant.device.online ? "success" : "neutral"}>
-                          {grant.device.online ? "在线" : "离线"}
-                        </Badge>
-                      </Button>
-                      {grant.device.projects.length > 0 && (
-                        <div className="bot-device-picker-projects">
-                          {grant.device.projects.map((proj) => (
-                            <Button
-                              key={proj.path}
-                              type="button"
-                              variant="surface"
-                              size="chip"
-                              onClick={() => selectDeviceTarget(grant, proj)}
-                            >
-                              {proj.name}
-                            </Button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </PopoverContent>
-            </Popover>
-          )}
+        <div className="bot-composer-editor">
+          <Textarea
+            ref={inputRef}
+            variant="bare"
+            rows={2}
+            value={draft}
+            disabled={disabled || sendingLocal}
+            placeholder={
+              blockedByUnknown
+                ? "请先点击上方「刷新核对消息」确认上条发送状态，再继续发送"
+                : t("bots.chat.placeholder", { name: botName })
+            }
+            onChange={(e) => updateDraft(e.target.value)}
+            onPaste={handlePaste}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            onKeyDown={handleKeyDown}
+            data-testid="bot-chat-input"
+          />
         </div>
 
-        <Textarea
-          ref={inputRef}
-          variant="bare"
-          rows={1}
-          value={draft}
-          disabled={disabled || sendingLocal}
-          placeholder={
-            blockedByUnknown
-              ? "请先点击上方「刷新核对消息」确认上条发送状态，再继续发送"
-              : t("bots.chat.placeholder", { name: botName })
-          }
-          onChange={(e) => updateDraft(e.target.value)}
-          onPaste={handlePaste}
-          onCompositionStart={() => {
-            composingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-          }}
-          onKeyDown={handleKeyDown}
-          data-testid="bot-chat-input"
-        />
+        <div className="bot-composer-toolbar">
+          <div className="bot-composer-leading">
+            <div className="bot-hidden-file-input">
+              <Input
+                ref={fileInputRef}
+                type="file"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) queueFileForUpload(file);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="ghost-subtle"
+              size="icon"
+              aria-label={t("bots.chat.attachFile")}
+              title={t("bots.chat.attachFile")}
+              disabled={disabled || uploading || blockedByUnknown}
+              onClick={() => fileInputRef.current?.click()}
+              data-testid="bot-upload-file-btn"
+            >
+              <Paperclip size={16} />
+            </Button>
 
-        <div className="bot-composer-actions">
-          {showStop ? (
             <Button
               type="button"
+              variant="ghost-subtle"
               size="icon"
-              variant="secondary"
-              shape="pill"
-              className="size-8"
-              aria-label={t("bots.chat.stop")}
-              title={`${t("bots.chat.stop")} (Esc)`}
-              onClick={onInterrupt}
-              data-testid="bot-stop-button"
+              aria-label="新建文本资料"
+              title="新建文本资料"
+              disabled={disabled || uploading || blockedByUnknown}
+              onClick={() => setNoteDialogOpen(true)}
+              data-testid="bot-upload-note-btn"
             >
-              <Square size={14} />
+              <FileText size={16} />
             </Button>
-          ) : (
-            <Button
-              type="button"
-              size="icon"
-              shape="pill"
-              className="size-8"
-              aria-label={t("bots.chat.send")}
-              title={t("bots.chat.send")}
-              disabled={!canSend || disabled || uploading}
-              onClick={() => void handleSend()}
-              data-testid="bot-send-button"
-            >
-              <ArrowUp size={16} />
-            </Button>
-          )}
+
+            {grantedDevices.length > 0 && (
+              <Popover open={deviceMenuOpen} onOpenChange={setDeviceMenuOpen}>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost-subtle"
+                      size="icon"
+                      aria-label={t("bots.chat.pickDevice")}
+                      title={t("bots.chat.pickDevice")}
+                      disabled={disabled || blockedByUnknown}
+                      data-testid="bot-pick-device-btn"
+                    >
+                      <Laptop size={16} />
+                    </Button>
+                  }
+                />
+                <PopoverContent align="start" side="top">
+                  <div className="bot-device-picker">
+                    <p className="bot-device-picker-title">指定本次对话使用的本机电脑</p>
+                    {grantedDevices.map((grant) => (
+                      <div key={grant.device.id} className="bot-device-picker-group">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          align="start"
+                          className="w-full"
+                          onClick={() => selectDeviceTarget(grant)}
+                        >
+                          <Laptop size={13} />
+                          <span>{grant.device.name}</span>
+                          <Badge tone={grant.device.online ? "success" : "neutral"}>
+                            {grant.device.online ? "在线" : "离线"}
+                          </Badge>
+                        </Button>
+                        {grant.device.projects.length > 0 && (
+                          <div className="bot-device-picker-projects">
+                            {grant.device.projects.map((proj) => (
+                              <Button
+                                key={proj.path}
+                                type="button"
+                                variant="surface"
+                                size="chip"
+                                onClick={() => selectDeviceTarget(grant, proj)}
+                              >
+                                {proj.name}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            )}
+          </div>
+
+          <div className="bot-composer-actions">
+            {showStop ? (
+              <Button
+                type="button"
+                size="icon"
+                variant="secondary"
+                shape="pill"
+                className="size-8"
+                aria-label={t("bots.chat.stop")}
+                title={`${t("bots.chat.stop")} (Esc)`}
+                onClick={onInterrupt}
+                data-testid="bot-stop-button"
+              >
+                <Square size={14} />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="icon"
+                shape="pill"
+                className="size-8"
+                aria-label={t("bots.chat.send")}
+                title={t("bots.chat.send")}
+                disabled={!canSend || disabled || uploading}
+                onClick={() => void handleSend()}
+                data-testid="bot-send-button"
+              >
+                <ArrowUp size={16} />
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 

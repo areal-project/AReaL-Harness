@@ -883,4 +883,62 @@ describe("Gateway Bot UI surfaces", () => {
     );
     expect(hiddenWorkspace).toContain('data-testid="bots-workspace" hidden=""');
   });
+
+  it("renders Dots-style assistant bubbles with inline expand only (no fullscreen modal) and two-row composer", () => {
+    const longContent = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行：进展汇报详情`).join(
+      "\n",
+    );
+    const html = renderZh(
+      createElement(BotMessages, {
+        bot: sampleBot(),
+        messages: [
+          {
+            id: "m_long",
+            botId: "bot_research",
+            role: "assistant",
+            kind: "chat",
+            content: longContent,
+            createdAt: 1700000000000,
+          },
+        ],
+        unknownSubmission: null,
+        reconciling: false,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
+      }),
+    );
+    expect(html).toContain("bot-assistant-bubble");
+    expect(html).toContain('data-testid="bot-fold-toggle-m_long"');
+    expect(html).not.toContain("bot-fullscreen-reader");
+    expect(html).not.toContain("全屏阅读");
+
+    const composerHtml = renderZh(
+      createElement(BotComposer, {
+        botName: "深研助手",
+        draft: "",
+        onDraftChange: vi.fn(),
+        chips: [],
+        onChipsChange: vi.fn(),
+        busy: true,
+        busyLabel: "正在思考并处理中…",
+        grantedDevices: [],
+        onSend: vi.fn(async () => "sent" as const),
+        onInterrupt: vi.fn(),
+        onUploadAttachment: vi.fn(async () => true),
+      }),
+    );
+    expect(composerHtml).toContain("bot-composer-editor");
+    expect(composerHtml).toContain("bot-composer-toolbar");
+    expect(composerHtml).toContain('rows="2"');
+  });
 });

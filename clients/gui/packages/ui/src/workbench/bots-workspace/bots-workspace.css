@@ -748,7 +748,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--spacing-4);
+  padding: var(--spacing-5) var(--spacing-6) var(--spacing-6);
 }
 
 .bot-jump-latest-float {
@@ -821,6 +821,7 @@
 .bot-time-divider {
   display: flex;
   justify-content: center;
+  padding: var(--spacing-2) 0 var(--spacing-1);
 }
 
 .bot-time-divider span {
@@ -843,15 +844,18 @@
   gap: var(--spacing-2);
 }
 
+.bot-msg-row.is-assistant {
+  align-items: flex-start;
+}
+
 .bot-msg-row.is-user {
   align-items: flex-end;
 }
 
 .bot-user-bubble {
   max-width: 82%;
-  border-radius: var(--radius-message);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-composer);
+  background: var(--color-surface-elevated);
   padding: var(--spacing-3) var(--spacing-4);
   display: flex;
   flex-direction: column;
@@ -863,7 +867,7 @@
   white-space: pre-wrap;
   word-break: break-word;
   font-size: var(--text-conversation);
-  line-height: var(--line-height-ui);
+  line-height: var(--conversation-line);
 }
 
 .bot-user-pending {
@@ -876,14 +880,47 @@
   display: flex;
 }
 
-.bot-assistant-prose {
-  font-size: var(--text-conversation);
-  line-height: var(--line-height-ui);
-  letter-spacing: var(--tracking-conversation);
-  color: var(--color-foreground);
+/* 参照 Dots 对话气泡模式：助手回复收敛在柔和无边框圆角卡片内，表格或代码块自动撑满阅读列。 */
+.bot-assistant-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-composer);
+  background: var(--color-surface-fog);
+  padding: var(--spacing-3) var(--spacing-4);
 }
 
-.bot-fold-controls,
+.bot-assistant-bubble:has(table, pre, .conversation-code-block) {
+  width: 100%;
+}
+
+.bot-assistant-prose {
+  font-size: var(--text-conversation);
+  line-height: var(--conversation-line);
+  letter-spacing: var(--tracking-conversation);
+  color: var(--color-foreground);
+  min-width: 0;
+}
+
+.bot-assistant-prose > :first-child {
+  margin-top: 0;
+}
+
+.bot-assistant-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.bot-fold-controls {
+  display: flex;
+  align-items: center;
+  padding-top: var(--spacing-2);
+  border-top: 1px solid var(--color-border-hairline);
+  margin-inline: calc(-1 * var(--spacing-2));
+}
+
 .bot-receipt-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1119,10 +1156,10 @@
   width: 100%;
   max-width: var(--reading-width);
   margin: 0 auto;
-  padding: var(--spacing-2) var(--spacing-4) var(--spacing-4);
+  padding: var(--spacing-2) var(--spacing-6) var(--spacing-5);
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-2);
+  gap: 0;
   flex-shrink: 0;
 }
 
@@ -1134,6 +1171,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-2);
+  margin-bottom: var(--spacing-2);
 }
 
 .bot-composer-chip {
@@ -1147,17 +1185,18 @@
   font-size: var(--text-ui-xs);
 }
 
+/* 台阶式实时纠偏托盘：内缩贴合下方圆角输入表面，不遮挡圆角过渡。 */
 .bot-live-steer-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-2);
-  padding: var(--spacing-2) var(--spacing-3);
+  margin-inline: var(--spacing-4);
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-3);
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   background: var(--color-surface-fog);
-  border: 1px solid var(--color-border);
-  border-bottom: none;
-  margin-bottom: calc(var(--spacing-2) * -1);
+  border: 1px solid var(--color-border-hairline);
+  border-bottom: 0;
   font-size: var(--text-ui-xs);
   color: var(--color-foreground-subtle);
 }
@@ -1199,22 +1238,44 @@
 
 .bot-composer-box {
   display: flex;
-  align-items: flex-end;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2) var(--spacing-3);
+  flex-direction: column;
+  gap: 0;
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-2);
   border-radius: var(--radius-composer);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-hairline);
   background: var(--color-surface-composer);
-  box-shadow: var(--shadow-subtle);
+  box-shadow: var(--shadow-composer);
+  transition:
+    box-shadow var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 
-.bot-composer-box.has-steer {
-  border-top-left-radius: var(--radius-panel);
-  border-top-right-radius: var(--radius-panel);
+.bot-composer-box:focus-within {
+  border-color: var(--color-border-hover);
 }
 
 .bot-composer-box.is-steering {
   border-color: color-mix(in oklab, var(--color-brand) 48%, var(--color-border));
+}
+
+.bot-composer-editor {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--spacing-1) var(--spacing-2);
+}
+
+.bot-composer-editor textarea {
+  min-height: calc(var(--spacing-inline) * 6);
+  font-size: var(--text-conversation);
+  line-height: var(--conversation-line);
+}
+
+.bot-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  min-height: var(--spacing-8);
 }
 
 .bot-composer-leading,
@@ -1608,14 +1669,6 @@
 .bot-builtin-list span {
   font-size: var(--text-ui-sm);
   color: var(--color-foreground-subtle);
-}
-
-.bot-reader-body {
-  max-height: 68vh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
 }
 
 /* Global Approval Inbox & Boundaries */
