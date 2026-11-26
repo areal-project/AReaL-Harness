@@ -2829,3 +2829,326 @@ async fn native_attachment_reads_original_lifecycle_without_replaying_legacy_unk
         host.schedules.connections.frontend_disconnect("native-recovery");
     }).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn task_catalog_ignores_cloud_session_virtual_projects() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    tokio::task::LocalSet::new().run_until(async {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (mut host, input, source) = resumable_host(&root);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            .unwrap()
+            .vault = crate::vault::Vault::isolated_files(&host.home);
+        storage::private_dir(&host.home.join("host/projects")).unwrap();
+
+        let options = frontend_options(&host, &source, input.options, None).unwrap();
+        host.schedules
+            .connections
+            .frontend_subscribe(&host, "cloud-task-catalog", &source, options, None)
+            .unwrap();
+        let workspace = root.join("workspace");
+        storage::private_dir(&workspace).unwrap();
+        let alias = super::super::worktree_catalog::add_project(
+            &host,
+            &source,
+            json!({"root": workspace}),
+        )
+        .await
+        .unwrap()["projectId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let registration = super::super::worktree_catalog::project(&host, &source, &alias).unwrap();
+        storage::private_dir(&registration.data_dir).unwrap();
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace.canonicalize().unwrap(),
+        )
+        .unwrap();
+
+        // 同时构造 1 个在线 Cloud 会话与 1 个离线 Cloud 会话，挂载在同一本地逻辑项目下。
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        host.gateway
+            .workbench
+            .cloud
+            .settings(
+                &host,
+                &source,
+                &json!({"operation":"save","baseURL":format!("ws://{addr}/app-server/"),"token":"synthetic-cloud-token"}),
+            )
+            .await
+            .unwrap();
+        let live_id = uuid::Uuid::new_v4().to_string();
+        let cold_id = uuid::Uuid::new_v4().to_string();
+        let live_virtual = format!("cloud-session:{source}:{live_id}");
+        let cold_virtual = format!("cloud-session:{source}:{cold_id}");
+        let home = super::super::library_store::source_home(&host, &source).unwrap();
+        storage::write(
+            &home.join("cloud-sessions.json"),
+            &json!([
+                {
+                    "id": live_id,
+                    "projectId": alias,
+                    "title": "Cloud · 在线会话",
+                    "createdAt": 1700000001,
+                    "updatedAt": 1700000002,
+                    "nativeAdmission": true,
+                    "binding": {
+                        "baseURL": format!("ws://{addr}/app-server/{live_id}/"),
+                        "workspace": live_id,
+                        "createId": live_id,
+                        "threadRequestId": live_id,
+                        "threadId": "live-cloud-thread",
+                        "cwd": "/home/workspace"
+                    }
+                },
+                {
+                    "id": cold_id,
+                    "projectId": alias,
+                    "title": "Cloud · 离线会话",
+                    "createdAt": 1700000003,
+                    "updatedAt": 1700000004,
+                    "nativeAdmission": true,
+                    "binding": {
+                        "baseURL": format!("ws://{addr}/app-server/{cold_id}/"),
+                        "workspace": cold_id,
+                        "createId": cold_id,
+                        "threadRequestId": cold_id,
+                        "threadId": "cold-cloud-thread",
+                        "cwd": "/home/workspace"
+                    }
+                }
+            ]),
+        )
+        .unwrap();
+
+        let live_pending_request = uuid::Uuid::new_v4().to_string();
+        let live_pending_digest = storage::digest(
+            &serde_json::to_vec(&json!({"requestId": live_pending_request, "taskId": "cloud-task", "expectedRevision": 1, "expectedRunId": "cloud-run"}))
+                .unwrap(),
+        );
+        let live_pending_request_server = live_pending_request.clone();
+        let live_pending_digest_server = live_pending_digest.clone();
+        let server = tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let thread = json!({
+                "id": "live-cloud-thread",
+                "turns": [],
+                "status": {"type": "idle"},
+                "desktop": {"archived": false, "configuration": {"revision": 0}}
+            });
+            while let Some(frame) = socket.next().await {
+                let raw = match frame {
+                    Ok(Message::Text(raw)) => raw,
+                    Ok(Message::Close(_)) => break,
+                    Ok(_) => continue,
+                    Err(_) => break,
+                };
+                let request: Value = serde_json::from_str(&raw).unwrap();
+                if request.get("id").is_none() {
+                    continue;
+                }
+                let result = match request["method"].as_str().unwrap() {
+                    "initialize" => json!({}),
+                    "areal/capabilities" => json!({
+                        "apiVersion": "areal.core.v1",
+                        "methods": ["thread/read", "areal/thread/observe", "areal/request/read"],
+                        "features": {"conversationObservation": true}
+                    }),
+                    "thread/read" | "areal/thread/observe" => json!({"thread": thread}),
+                    "areal/request/read" => {
+                        if request["params"]["requestId"] == live_pending_request_server {
+                            json!({"data": [{
+                                "requestId": live_pending_request_server,
+                                "method": "areal/task/stopRun",
+                                "identity": "desktop-owner",
+                                "digest": live_pending_digest_server,
+                                "status": "completed",
+                                "result": {"stopped": true}
+                            }]})
+                        } else {
+                            json!({"data": []})
+                        }
+                    }
+                    other => panic!("Cloud session must not receive task catalog RPC: {other}"),
+                };
+                socket
+                    .send(Message::Text(
+                        json!({"jsonrpc":"2.0","id":request["id"],"result":result})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let mut gateway =
+            crate::server::gateway_owner::LocalSession::new(host.clone(), "cloud-task-reader".into())
+                .unwrap();
+        gateway
+            .request(&json!({
+                "id": "open-live-cloud",
+                "method": "session.open",
+                "context": {"projectId": live_virtual},
+                "params": {"threadId": "live-cloud-thread", "view": "conversation", "mode": "auto"}
+            }))
+            .await
+            .unwrap();
+        assert!(host.schedules.connections.shared_identity(&host, &live_virtual).is_ok());
+
+        for operation in ["observe", "list", "preview"] {
+            let scoped = super::super::task_catalog::read(
+                &host,
+                "local",
+                &json!({"sourceId": source, "projectId": alias, "operation": operation}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(scoped["errors"], json!([]), "operation={operation}");
+            assert_eq!(scoped["owners"].as_array().unwrap().len(), 1);
+            assert_eq!(scoped["owners"][0]["projectId"], alias);
+            assert_eq!(scoped["owners"][0]["status"], "unobserved");
+            assert_eq!(scoped["owners"][0]["source"], "published");
+            assert_eq!(scoped["owners"][0]["coverage"]["kind"], "empty");
+
+            let all = super::super::task_catalog::read(
+                &host,
+                "local",
+                &json!({"sourceId": source, "operation": operation}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(all["errors"], json!([]), "all operation={operation}");
+        }
+
+        let preview = super::super::task_catalog::preview(
+            &host,
+            &json!({"sourceId": source, "projectId": alias, "limit": 30}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview["coverage"]["kind"], "empty");
+
+        assert_eq!(
+            super::super::task_catalog::resolve_project(
+                &host,
+                &json!({"sourceId": source, "projectId": alias}),
+            )
+            .await
+            .unwrap(),
+            registration.project_id
+        );
+        for invalid in [
+            live_virtual.as_str(),
+            cold_virtual.as_str(),
+            live_id.as_str(),
+            cold_id.as_str(),
+        ] {
+            assert_eq!(
+                super::super::task_catalog::resolve_project(
+                    &host,
+                    &json!({"sourceId": source, "projectId": invalid}),
+                )
+                .await
+                .unwrap_err()
+                .to_string(),
+                "RESOURCE_UNAVAILABLE"
+            );
+        }
+
+        // 历史已准入的 pending 云端任务命令仍保留只读回执核对与 UNKNOWN 语义，且不可跨项目探测。
+        let cold_pending_request = uuid::Uuid::new_v4().to_string();
+        let scope = format!("tasks-{}", storage::digest(b"local"));
+        let (journal_rev, mut journal_snapshot) = host.journal.native_snapshot(&scope).unwrap();
+        journal_snapshot["pending"].as_array_mut().unwrap().push(json!({
+            "requestId": live_pending_request,
+            "operationId": live_pending_request,
+            "method": "areal/task/stopRun",
+            "params": {
+                "sourceId": source,
+                "projectId": alias,
+                "executionProjectId": live_id,
+                "operation": "taskStopRun",
+                "requestId": live_pending_request,
+                "taskId": "cloud-task",
+                "expectedRevision": 1,
+                "expectedRunId": "cloud-run"
+            },
+            "semanticDigest": "live-cloud-pending"
+        }));
+        journal_snapshot["pending"].as_array_mut().unwrap().push(json!({
+            "requestId": cold_pending_request,
+            "operationId": cold_pending_request,
+            "method": "areal/task/stopRun",
+            "params": {
+                "sourceId": source,
+                "projectId": alias,
+                "executionProjectId": cold_id,
+                "operation": "taskStopRun",
+                "requestId": cold_pending_request,
+                "taskId": "cloud-task",
+                "expectedRevision": 1,
+                "expectedRunId": "cloud-run"
+            },
+            "semanticDigest": "cold-cloud-pending"
+        }));
+        host.journal
+            .native_replace(&scope, journal_rev, journal_snapshot)
+            .unwrap();
+
+        assert_eq!(
+            super::super::task_catalog::native_receipt(
+                &host,
+                "local",
+                &json!({"sourceId": source, "projectId": alias, "requestId": live_pending_request}),
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "FORBIDDEN"
+        );
+        let settled = super::super::task_catalog::native_receipt(
+            &host,
+            "local",
+            &json!({"sourceId": source, "projectId": alias, "executionProjectId": live_id, "requestId": live_pending_request}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(settled["submissionUnknown"], false);
+        assert_eq!(settled["receipt"], json!({"stopped": true}));
+
+        assert_eq!(
+            super::super::task_catalog::native_receipt(
+                &host,
+                "local",
+                &json!({"sourceId": source, "projectId": alias, "executionProjectId": live_id, "requestId": cold_pending_request}),
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "FORBIDDEN"
+        );
+        let unknown = super::super::task_catalog::native_receipt(
+            &host,
+            "local",
+            &json!({"sourceId": source, "projectId": alias, "executionProjectId": cold_id, "requestId": cold_pending_request}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(unknown["submissionUnknown"], true);
+
+        drop(gateway);
+        host.gateway.workbench.cloud.sessions.close_all(&host);
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .expect("mock cloud server should exit after closing leases")
+            .unwrap();
+        host.schedules.connections.frontend_disconnect("cloud-task-catalog");
+    })
+    .await;
+}

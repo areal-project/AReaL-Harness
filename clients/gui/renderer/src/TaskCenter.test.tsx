@@ -2,7 +2,7 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { Translate } from "./i18n/IntlProvider.js";
-import { TaskCatalogNotice } from "./TaskCatalogNotice.js";
+import { formatTaskCatalogErrors, TaskCatalogNotice } from "./TaskCatalogNotice.js";
 
 vi.mock("./i18n/IntlProvider.js", async () => {
   const { createIntl } = await import("react-intl");
@@ -46,5 +46,37 @@ describe("TaskCenter catalog diagnosis", () => {
     expect(render({ disabled: true, error: "Catalog read failed: denied" })).toContain(
       'disabled=""',
     );
+  });
+
+  it("deduplicates identical catalog errors and preserves distinct translated lines", () => {
+    vi.stubGlobal("document", { documentElement: { lang: "en" } });
+    try {
+      const duplicateEn = formatTaskCatalogErrors([
+        { code: "TASK_CATALOG_READ_FAILED", message: "failed 1" },
+        { code: "TASK_CATALOG_READ_FAILED", message: "failed 2" },
+      ]);
+      expect(duplicateEn).toBe("Couldn't load the task list. Please try again.");
+
+      const distinctEn = formatTaskCatalogErrors([
+        { code: "TASK_CATALOG_READ_FAILED", message: "failed 1" },
+        { code: "CORE_UNAVAILABLE", message: "core offline" },
+        { code: "TASK_CATALOG_READ_FAILED", message: "failed 2" },
+      ]);
+      expect(distinctEn).toBe(
+        [
+          "Couldn't load the task list. Please try again.",
+          "The project isn't responding right now. Your work is kept. Try again in a moment.",
+        ].join("\n"),
+      );
+      expect(render({ error: distinctEn })).toContain("whitespace-pre-line");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const trimmed = formatTaskCatalogErrors(
+      ["  First reason  ", "", "   ", "Second reason", "First reason"],
+      (entry) => String(entry),
+    );
+    expect(trimmed).toBe("First reason\nSecond reason");
   });
 });
