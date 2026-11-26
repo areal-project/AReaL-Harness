@@ -1,0 +1,725 @@
+export type AvatarShape =
+  | "cloud"
+  | "blob"
+  | "house"
+  | "pumpkin"
+  | "drop"
+  | "berry"
+  | "star"
+  | "mint";
+
+export type BotStreamPhase = "disconnected" | "connecting" | "connected" | "error";
+
+export interface BotStreamState {
+  phase: BotStreamPhase;
+  error: string;
+}
+
+export type BotGatewayUrlSource = "saved" | "env" | "unconfigured";
+
+export interface BotUser {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  status: string;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+  timezone?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface BotUserIdentity {
+  id: string;
+  userId: string;
+  provider: string;
+  externalId: string;
+  verified: boolean;
+}
+
+export interface BotGatewayStatus {
+  gatewayUrl: string;
+  gatewayUrlSource: BotGatewayUrlSource;
+  hasApiToken: boolean;
+  signedIn: boolean;
+  user: BotUser | null;
+  streamState: BotStreamState;
+  authEpoch?: number;
+}
+
+export type BotSendOutcome = "sent" | "failed" | "unknown";
+
+export interface BotUnknownSubmission {
+  clientMsgId: string;
+  commandId: string;
+  content: string;
+  notice: string;
+  verifiedAbsent: boolean;
+}
+
+export interface BotProbeResult {
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  version: string;
+  arenaEnabled: boolean;
+  modelEnabled: boolean;
+  mcpEnabled: boolean;
+  boardEnabled: boolean;
+  pushEnabled: boolean;
+  keepAliveMode: string;
+  message: string;
+}
+
+export interface UsernameCheckResult {
+  username: string;
+  exists: boolean;
+  unclaimed: boolean;
+  botCount: number;
+}
+
+export interface BotItem {
+  id: string;
+  ownerUserId?: string;
+  conversationId?: string;
+  name: string;
+  avatarShape: AvatarShape;
+  avatarColor: string;
+  tagline: string;
+  workspace: string;
+  activeThreadId?: string;
+  computerState: "idle" | "waking" | "ready" | "working" | "error";
+  computerStage: string;
+  computerDetail: string;
+  arenaProviderState: string;
+  notificationsEnabled: boolean;
+  keepAlive: boolean;
+  lastPreview: string;
+  unreadCount: number;
+  activeRoutineCount: number;
+  pendingApprovalCount: number;
+  archived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StepSummary {
+  label: string;
+  status: "running" | "done" | "error";
+}
+
+export interface ReceiptChip {
+  kind: "memory" | "routine" | "async_task" | "library";
+  label: string;
+  targetId?: string;
+}
+
+export type ApprovalScope = "once" | "routine" | "bot_rule";
+
+export interface BotApproval {
+  id: string;
+  botId: string;
+  routineId?: string;
+  messageId?: string;
+  actionTitle: string;
+  actionDetail: string;
+  proposedAction?: string;
+  editableDraft?: boolean;
+  draftLabel?: string;
+  impact: string;
+  status: "pending" | "approved" | "rejected";
+  decisionScope?: ApprovalScope;
+  decisionNote?: string;
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+export interface BotPromptOption {
+  key: string;
+  label: string;
+  hint?: string;
+}
+
+export interface BotPromptCard {
+  id: string;
+  botId: string;
+  messageId?: string;
+  question: string;
+  options: BotPromptOption[];
+  allowCustom?: boolean;
+  dismissible?: boolean;
+  status: "pending" | "answered" | "dismissed";
+  selectedKey?: string;
+  selectedLabel?: string;
+  customText?: string;
+  createdAt: number;
+  answeredAt?: number;
+}
+
+export interface BotActivityState {
+  active: boolean;
+  phase: string;
+  label: string;
+  at?: number;
+}
+
+export type CardTone = "neutral" | "info" | "success" | "warning" | "danger";
+
+export interface CardKeyValue {
+  label: string;
+  value: string;
+  tone?: CardTone;
+}
+
+export interface CardChecklistItem {
+  id: string;
+  label: string;
+  status: "pending" | "in_progress" | "done" | "blocked";
+  detail?: string;
+}
+
+export interface CardField {
+  key: string;
+  label: string;
+  value: string;
+  placeholder?: string;
+  multiline?: boolean;
+  required?: boolean;
+  readOnly?: boolean;
+}
+
+export type CardBlockType =
+  | "summary"
+  | "key_values"
+  | "checklist"
+  | "code_diff"
+  | "editable_fields"
+  | "notice";
+
+export interface CardBlock {
+  type: CardBlockType;
+  title?: string;
+  text?: string;
+  description?: string;
+  tone?: CardTone;
+  summary?: string;
+  diff?: string;
+  items?: CardKeyValue[];
+  checks?: CardChecklistItem[];
+  fields?: CardField[];
+}
+
+export interface CardAction {
+  id: string;
+  label: string;
+  variant?: "primary" | "secondary" | "destructive";
+  kind: "reply" | "submit_fields" | "open_url";
+  promptText?: string;
+  url?: string;
+}
+
+export interface SurfaceCard {
+  version: string;
+  cardId: string;
+  title: string;
+  subtitle?: string;
+  tone?: CardTone;
+  blocks: CardBlock[];
+  actions?: CardAction[];
+}
+
+export interface BotMessage {
+  id: string;
+  botId: string;
+  role: "user" | "assistant" | "system";
+  kind: "chat" | "progress" | "bg_report" | "approval" | "prompt" | "card" | "inbound" | "error";
+  content: string;
+  steps?: StepSummary[];
+  receipts?: ReceiptChip[];
+  approval?: BotApproval | null;
+  prompt?: BotPromptCard | null;
+  card?: SurfaceCard | null;
+  clientMsgId?: string;
+  createdAt: number;
+  localPending?: boolean;
+}
+
+export interface BotTodoItem {
+  id: string;
+  title: string;
+  status: "pending" | "in_progress" | "blocked" | "done";
+  detail?: string;
+  owner?: string;
+  updatedAt?: number;
+}
+
+export interface BotRoutine {
+  id: string;
+  botId: string;
+  title: string;
+  goal: string;
+  doneCriteria?: string;
+  kind: "async_once" | "followup_at" | "recurring";
+  scheduleLabel: string;
+  intervalSec: number;
+  timeOfDay?: string;
+  timezone?: string;
+  weekdays?: number[];
+  autonomyLevel?: "L1_digest" | "L2_ask" | "L3_auto";
+  cooldownSec?: number;
+  lastReportAt?: number;
+  maxRunsPerDay?: number;
+  runsToday?: number;
+  runsDayKey?: string;
+  trustScope?: string;
+  status: "active" | "running" | "waiting_external" | "paused" | "done" | "cancelled";
+  phase?: string;
+  todoItems?: BotTodoItem[];
+  consecutiveErrors?: number;
+  maxSilentSec?: number;
+  lastObservedAt?: number;
+  nextCheckReason?: string;
+  boardId?: string;
+  boardUrl?: string;
+  probeCommand?: string;
+  nextRunAt: number;
+  lastRunAt: number;
+  lastSummary: string;
+  runCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BotExternalThread {
+  id: string;
+  botId: string;
+  routineId?: string;
+  channel: string;
+  peerName: string;
+  peerId?: string;
+  role?: string;
+  boardId?: string;
+  purpose: string;
+  urgency?: string;
+  status: "awaiting_reply" | "replied" | "escalated" | "closed";
+  replySummary?: string;
+  sentAt: number;
+  lastCheckedAt?: number;
+  nextCheckAt?: number;
+  updatedAt: number;
+}
+
+export interface UserExternalThread extends BotExternalThread {
+  botName: string;
+}
+
+export type BotMemoryScope =
+  | "goal"
+  | "done_criteria"
+  | "process"
+  | "anti_job"
+  | "truth_priority"
+  | "stakeholder"
+  | "identity"
+  | "preference"
+  | "fact"
+  | "rule";
+
+export interface BotMemoryItem {
+  id: string;
+  botId: string;
+  scope: BotMemoryScope;
+  summary: string;
+  content: string;
+  filePath: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BotArtifact {
+  id: string;
+  botId: string;
+  routineId?: string;
+  title: string;
+  mimeType: string;
+  summary: string;
+  content?: string;
+  createdAt: number;
+}
+
+export interface BotLibraryData {
+  memories: BotMemoryItem[];
+  artifacts: BotArtifact[];
+  soulMd?: string;
+  agentsMd: string;
+  stakeholdersMd?: string;
+  memoryMd?: string;
+  skillsIndex?: string;
+}
+
+export interface BotRunManifest {
+  runtime?: string;
+  model?: string;
+  reasoningEffort?: string;
+  soulSha256?: string;
+  agentsSha256?: string;
+  stakeholdersSha256?: string;
+  memorySha256?: string;
+  skillsCount?: number;
+  mcpEnabled?: boolean;
+  boardEnabled?: boolean;
+  dingTalkScopes?: string[];
+  autonomyLevel?: string;
+  trustScope?: string;
+  runsToday?: number;
+  maxRunsPerDay?: number;
+  snapshotAt?: number;
+}
+
+export interface BotComputerRun {
+  id: string;
+  botId: string;
+  taskId?: string;
+  trigger: string;
+  title: string;
+  outcome: string;
+  steps?: StepSummary[];
+  summary: string;
+  durationMs: number;
+  manifest?: BotRunManifest;
+  createdAt: number;
+}
+
+export interface BotComputerData {
+  bot: BotItem;
+  runs: BotComputerRun[];
+  arenaEnabled: boolean;
+  keepAliveMode: string;
+}
+
+export interface DingTalkPendingAuth {
+  verificationUrl?: string;
+  userCode?: string;
+  rawPrompt?: string;
+  startedAt: number;
+  expiresAt: number;
+}
+
+export interface DingTalkConnectorState {
+  provider: string;
+  available: boolean;
+  status: "disconnected" | "pending_auth" | "connected" | "expired" | "error";
+  accountName?: string;
+  externalUserId?: string;
+  orgName?: string;
+  scopes: string[];
+  lastError?: string;
+  connectedAt?: number;
+  lastVerifiedAt?: number;
+  pendingAuth?: DingTalkPendingAuth | null;
+}
+
+export type DeviceSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
+
+export interface DeviceProjectInfo {
+  name: string;
+  path: string;
+  branch?: string;
+  dirty?: boolean;
+  kind?: string;
+}
+
+export interface UserDevice {
+  id: string;
+  userId: string;
+  name: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  maxSandboxMode: DeviceSandboxMode;
+  allowedDirs: string[];
+  projects: DeviceProjectInfo[];
+  codexVersion?: string;
+  online: boolean;
+  lastSeenAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BotDeviceGrantView {
+  device: UserDevice;
+  granted: boolean;
+  sandboxMode: DeviceSandboxMode;
+  effectiveMode: DeviceSandboxMode;
+  defaultProject?: string;
+}
+
+export interface DeviceCodexJob {
+  id: string;
+  botId: string;
+  deviceId: string;
+  routineId?: string;
+  projectName: string;
+  projectPath: string;
+  prompt: string;
+  sandboxMode: DeviceSandboxMode;
+  effort?: string;
+  codexThreadId?: string;
+  codexTurnId?: string;
+  status:
+    | "queued_offline"
+    | "pending_approval"
+    | "running"
+    | "awaiting_approval"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "cancelled";
+  lastStep?: string;
+  outputText?: string;
+  diffStat?: string;
+  diffArtifactId?: string;
+  errorText?: string;
+  createdAt: number;
+  updatedAt: number;
+  completedAt?: number;
+}
+
+export interface DevicePairingAppInit {
+  pairingId: string;
+  code: string;
+  command: string;
+  installCommand?: string;
+  oneLineCommand?: string;
+  expiresAt: number;
+}
+
+export interface DevicePairingPreview {
+  code: string;
+  deviceName: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  allowedDirs: string[];
+  maxSandboxMode: DeviceSandboxMode;
+  expiresAt: number;
+}
+
+export interface StreamingDraft {
+  messageId: string;
+  text: string;
+  steps: StepSummary[];
+}
+
+export type BotWorkspaceView = "chat" | "services" | "account";
+export type BotInspectorTab = "overview" | "routines" | "library" | "computer";
+
+export interface QuickBotTemplate {
+  key: string;
+  title: string;
+  subtitle: string;
+  shape: AvatarShape;
+  color: string;
+  requiresDingTalk?: boolean;
+}
+
+export const AVATAR_SHAPES: readonly AvatarShape[] = [
+  "cloud",
+  "blob",
+  "house",
+  "pumpkin",
+  "drop",
+  "berry",
+  "star",
+  "mint",
+];
+
+export const AVATAR_COLORS: readonly string[] = [
+  "#FF6B1A",
+  "#10B981",
+  "#0A84FF",
+  "#F97316",
+  "#EF4444",
+  "#EC4899",
+  "#8B5CF6",
+  "#14B8A6",
+];
+
+export const QUICK_BOT_TEMPLATES: readonly QuickBotTemplate[] = [
+  {
+    key: "dingtalk-assistant",
+    title: "蚂蚁钉工作管家",
+    subtitle: "帮我联系同事、跟进答复与推进跨团队协作",
+    shape: "cloud",
+    color: "#0A84FF",
+    requiresDingTalk: true,
+  },
+  {
+    key: "research",
+    title: "深度调研助手",
+    subtitle: "丢给它主题，后台调研并产出结构化简报",
+    shape: "cloud",
+    color: "#FF6B1A",
+  },
+  {
+    key: "watch",
+    title: "持续跟进观察员",
+    subtitle: "盯住某件事，没变化保持安静，有进展立刻通知",
+    shape: "blob",
+    color: "#10B981",
+  },
+  {
+    key: "digest",
+    title: "每日情报整理",
+    subtitle: "沉淀你的关注偏好，定期整理核心动态",
+    shape: "house",
+    color: "#8B5CF6",
+  },
+];
+
+export function detectDeviceTimezone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions()?.timeZone;
+    if (typeof tz === "string") {
+      const clean = tz.trim();
+      if (clean === "UTC" || clean.includes("/")) return clean;
+    }
+  } catch {
+    // Ignore Intl limitations in headless test environments.
+  }
+  return "";
+}
+
+export function formatRelativeTime(ms: number, locale = "zh-CN"): string {
+  if (!ms) return "";
+  const now = Date.now();
+  const diffSec = Math.max(0, Math.floor((now - ms) / 1000));
+  if (diffSec < 60) return locale === "zh-CN" ? "刚刚" : "now";
+  const d = new Date(ms);
+  const nowDate = new Date(now);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const sameDay =
+    d.getFullYear() === nowDate.getFullYear() &&
+    d.getMonth() === nowDate.getMonth() &&
+    d.getDate() === nowDate.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const yesterday = new Date(now - 86_400_000);
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate();
+  if (isYesterday) return locale === "zh-CN" ? "昨天" : "Yesterday";
+  if (diffSec < 7 * 86_400) {
+    const days =
+      locale === "zh-CN"
+        ? ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return days[d.getDay()] ?? `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+  return locale === "zh-CN"
+    ? `${d.getMonth() + 1}月${d.getDate()}日`
+    : `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+export function formatMessageTime(ms: number, locale = "zh-CN"): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const nowDate = new Date();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const sameDay =
+    d.getFullYear() === nowDate.getFullYear() &&
+    d.getMonth() === nowDate.getMonth() &&
+    d.getDate() === nowDate.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const yesterday = new Date(nowDate.getTime() - 86_400_000);
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate();
+  if (isYesterday) return locale === "zh-CN" ? `昨天 ${hh}:${mm}` : `Yesterday ${hh}:${mm}`;
+  if (d.getFullYear() === nowDate.getFullYear()) {
+    return locale === "zh-CN"
+      ? `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`
+      : `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+}
+
+export function formatNextRunTime(ms: number, nowMs = Date.now(), locale = "zh-CN"): string {
+  if (!ms || ms <= 0) return "";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const nowDate = new Date(nowMs);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const sameDay =
+    d.getFullYear() === nowDate.getFullYear() &&
+    d.getMonth() === nowDate.getMonth() &&
+    d.getDate() === nowDate.getDate();
+  if (sameDay) return locale === "zh-CN" ? `今天 ${hh}:${mm}` : `Today ${hh}:${mm}`;
+  const tomorrow = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1);
+  const isTomorrow =
+    d.getFullYear() === tomorrow.getFullYear() &&
+    d.getMonth() === tomorrow.getMonth() &&
+    d.getDate() === tomorrow.getDate();
+  if (isTomorrow) return locale === "zh-CN" ? `明天 ${hh}:${mm}` : `Tomorrow ${hh}:${mm}`;
+  if (d.getFullYear() === nowDate.getFullYear()) {
+    return locale === "zh-CN"
+      ? `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`
+      : `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+}
+
+export function computerFriendlyBanner(bot: BotItem | null | undefined, locale = "zh-CN"): string {
+  if (!bot) return "";
+  if (bot.computerState === "waking") {
+    if (bot.computerStage === "still_booting") {
+      return locale === "zh-CN"
+        ? "专属电脑还在准备中，你可以先忙别的，准备好后我会在后台继续处理"
+        : "Dedicated computer is still starting. You can leave and I will continue in the background.";
+    }
+    if (bot.computerStage === "loading_memory") {
+      return locale === "zh-CN" ? "正在翻看之前的记忆…" : "Loading previous memory…";
+    }
+    return bot.computerDetail || (locale === "zh-CN" ? "正在打开专属电脑…" : "Waking computer…");
+  }
+  if (bot.computerState === "working") {
+    return (
+      bot.computerDetail ||
+      (locale === "zh-CN" ? "正在后台处理中，你可以随时切换页面…" : "Working in the background…")
+    );
+  }
+  return "";
+}
+
+export function resolveDingTalkAuthUrls(
+  verificationUrl?: string,
+  userCode?: string,
+): { webUrl: string; appUrl: string } {
+  let webUrl = (verificationUrl ?? "").trim();
+  const code = (userCode ?? "").trim();
+  if (!/^https?:\/\//i.test(webUrl)) {
+    return { webUrl: "", appUrl: "" };
+  }
+  if (
+    code &&
+    /^https:\/\/login\.dingtalk\.com\/oauth2\/device\/verify\.htm(?:[?#]|$)/i.test(webUrl) &&
+    !/[?&](?:user_code|code)=/i.test(webUrl)
+  ) {
+    const hashIdx = webUrl.indexOf("#");
+    const base = hashIdx >= 0 ? webUrl.slice(0, hashIdx) : webUrl;
+    const hash = hashIdx >= 0 ? webUrl.slice(hashIdx) : "";
+    const sep = base.includes("?") ? "&" : "?";
+    webUrl = `${base}${sep}user_code=${encodeURIComponent(code)}${hash}`;
+  }
+  const isDingTalkHost = /^https:\/\/([a-z0-9-]+\.)*dingtalk\.com(?:[:/]|$)/i.test(webUrl);
+  const appUrl = isDingTalkHost
+    ? `dingtalk://dingtalkclient/page/link?url=${encodeURIComponent(webUrl)}`
+    : "";
+  return { webUrl, appUrl };
+}

@@ -1606,74 +1606,78 @@ async fn loopback_bots_command_read_and_event_push() {
             assert!(methods.contains(&json!("bots.read")));
             assert!(methods.contains(&json!("bots.command")));
 
-            // 1. bots.command create -> 产生注册表更新并推送 bots.event (registryChanged)
+            // 1. bots.command configureGateway -> 持久化 Gateway 地址并推送 bots.event (configChanged)
             write(
                 &mut socket,
                 json!({
                     "version": 1,
-                    "id": "bot-create",
+                    "id": "bot-config",
                     "method": "bots.command",
                     "commandId": uuid::Uuid::new_v4().to_string(),
                     "params": {
-                        "operation": "create",
-                        "name": "Loopback Bot",
-                        "workspace": "loopback-bot-1"
+                        "operation": "configureGateway",
+                        "gatewayUrl": "https://bot-gateway.example.com"
                     }
                 }),
             )
             .await;
 
-            let mut saw_create_reply = false;
+            let mut saw_config_reply = false;
             let mut saw_event = false;
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let msg = read(&mut socket).await;
-                if msg.get("id") == Some(&json!("bot-create")) {
+                if msg.get("id") == Some(&json!("bot-config")) {
                     assert_eq!(msg["result"]["admissionState"], "accepted");
                     assert_eq!(
-                        msg["result"]["receipt"]["bot"]["workspace"],
-                        "loopback-bot-1"
+                        msg["result"]["receipt"]["status"]["gatewayUrl"],
+                        "https://bot-gateway.example.com"
                     );
-                    saw_create_reply = true;
-                } else if msg.get("method") == Some(&json!("bots.event")) {
+                    saw_config_reply = true;
+                } else if msg.get("method") == Some(&json!("bots.event"))
+                    && msg["params"]["notification"]["kind"] == "configChanged"
+                {
                     assert_eq!(msg["params"]["event"], "bots.event");
-                    assert_eq!(msg["params"]["notification"]["kind"], "registryChanged");
                     saw_event = true;
                 }
-                if saw_create_reply && saw_event {
+                if saw_config_reply && saw_event {
                     break;
                 }
             }
-            assert!(saw_create_reply && saw_event);
+            assert!(saw_config_reply && saw_event);
 
-            // 2. bots.read list -> 读回刚创建的 Bot
+            // 2. bots.read status -> 读回刚保存的 Gateway 配置
             write(
                 &mut socket,
                 json!({
                     "version": 1,
-                    "id": "bot-list",
+                    "id": "bot-status",
                     "method": "bots.read",
-                    "params": { "operation": "list" }
+                    "params": { "operation": "status" }
                 }),
             )
             .await;
-            let list_reply = read(&mut socket).await;
-            assert_eq!(list_reply["id"], "bot-list");
-            assert_eq!(list_reply["result"]["bots"][0]["name"], "Loopback Bot");
+            let status_reply = read(&mut socket).await;
+            assert_eq!(status_reply["id"], "bot-status");
+            assert_eq!(
+                status_reply["result"]["gatewayUrl"],
+                "https://bot-gateway.example.com"
+            );
+            assert_eq!(status_reply["result"]["signedIn"], false);
 
-            // 3. 查询不存在的 Bot -> 返回 NOT_FOUND 且 submissionUnknown == false
+            // 3. 拦截非法路径代理 -> 返回 INVALID_PARAMS 且 submissionUnknown == false
             write(
                 &mut socket,
                 json!({
                     "version": 1,
-                    "id": "bot-missing",
+                    "id": "bot-bad-path",
                     "method": "bots.read",
-                    "params": { "operation": "get", "id": "non-existent" }
+                    "params": { "operation": "request", "path": "/api/v1/bots/../secret" }
                 }),
             )
             .await;
-            let missing = read(&mut socket).await;
-            assert_eq!(missing["error"]["code"], "NOT_FOUND");
-            assert_eq!(missing["error"]["submissionUnknown"], false);
+            let bad_path = read(&mut socket).await;
+            assert_eq!(bad_path["error"]["code"], "INVALID_PARAMS");
+            assert_eq!(bad_path["error"]["submissionUnknown"], false);
         })
         .await;
 }

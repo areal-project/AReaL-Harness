@@ -1,0 +1,572 @@
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowUp, FileText, Laptop, Paperclip, Square, Upload, X } from "lucide-react";
+import { Badge, Callout } from "@areal/ui";
+import { Button } from "../components/ui/button.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog.js";
+import { Input } from "../components/ui/input.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import { Switch } from "../components/ui/switch.js";
+import { Textarea } from "../components/ui/textarea.js";
+import { useI18n } from "../i18n/IntlProvider.js";
+import type { BotDeviceGrantView, BotSendOutcome, DeviceProjectInfo } from "./botTypes.js";
+import type { UploadAttachmentParams } from "../host-bots.js";
+
+// Host 本地 WS 帧上限为 1 MiB；base64 膨胀约 4/3，因此单次上传原始内容与编码后 JSON 载荷均需严格约束在安全阈值内。
+const MAX_RAW_UPLOAD_BYTES = 680 * 1024;
+const MAX_ENCODED_PAYLOAD_BYTES = 920 * 1024;
+const LONG_PASTE_THRESHOLD = 600;
+
+export interface BotComposerChip {
+  id: string;
+  kind: "paste" | "device";
+  label: string;
+  content: string;
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("读取本地文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+export function BotComposer({
+  botName,
+  draft,
+  onDraftChange,
+  chips,
+  onChipsChange,
+  busy,
+  blockedByUnknown,
+  disabled,
+  grantedDevices,
+  onSend,
+  onInterrupt,
+  onUploadAttachment,
+}: {
+  botName: string;
+  draft: string;
+  onDraftChange: (next: string) => void;
+  chips: BotComposerChip[];
+  onChipsChange: (next: BotComposerChip[]) => void;
+  busy: boolean;
+  blockedByUnknown?: boolean;
+  disabled?: boolean;
+  grantedDevices: BotDeviceGrantView[];
+  onSend: (composedText: string) => Promise<BotSendOutcome>;
+  onInterrupt: () => void;
+  onUploadAttachment: (params: UploadAttachmentParams) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composingRef = useRef(false);
+  const chipSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const draftRevRef = useRef(0);
+
+  const [sendingLocal, setSendingLocal] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const [noteDialogOpen, setNoteDialogOpen] = useState(false);
+  const [noteFilename, setNoteFilename] = useState("");
+  const [noteContent, setNoteContent] = useState("");
+  const [noteRemark, setNoteRemark] = useState("");
+  const [noteSyncBoard, setNoteSyncBoard] = useState(false);
+
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [fileNote, setFileNote] = useState("");
+  const [fileSyncBoard, setFileSyncBoard] = useState(false);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [draft]);
+
+  const updateDraft = (next: string) => {
+    draftRevRef.current += 1;
+    onDraftChange(next);
+  };
+
+  const updateChips = (next: BotComposerChip[]) => {
+    draftRevRef.current += 1;
+    onChipsChange(next);
+  };
+
+  const handleSend = async () => {
+    if (sendingLocal || blockedByUnknown || disabled) return;
+    const trimmed = draft.trim();
+    const chipParts = chips.map((c) => c.content.trim()).filter(Boolean);
+    const composed = [...chipParts, trimmed].filter(Boolean).join("\n\n");
+    if (!composed) return;
+
+    const sendRev = draftRevRef.current;
+    setSendingLocal(true);
+    try {
+      const outcome = await onSend(composed);
+      // 仅在原草稿版本未改动、当前组件仍挂载且服务端明确确认已送达时清空输入框；
+      // 失败或未知提交状态保留原草稿与标签，避免丢失输入或引发盲目重发。
+      if (mountedRef.current && outcome === "sent" && draftRevRef.current === sendRev) {
+        onDraftChange("");
+        onChipsChange([]);
+      }
+    } catch {
+      // 捕获通道异常，保留草稿不变。
+    } finally {
+      if (mountedRef.current) setSendingLocal(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || composingRef.current || e.keyCode === 229) return;
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!busy && !disabled && !blockedByUnknown && !sendingLocal) void handleSend();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length > 0) {
+      e.preventDefault();
+      queueFileForUpload(files[0]!);
+      return;
+    }
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text.trim().length >= LONG_PASTE_THRESHOLD) {
+      e.preventDefault();
+      const id = `paste-${++chipSeqRef.current}`;
+      updateChips([
+        ...chips,
+        {
+          id,
+          kind: "paste",
+          label: `粘贴内容 · ${text.trim().length} 字`,
+          content: text.trim(),
+        },
+      ]);
+    }
+  };
+
+  const queueFileForUpload = (file: File) => {
+    setUploadError(null);
+    if (file.size > MAX_RAW_UPLOAD_BYTES) {
+      setUploadError(
+        "单个文件不能超过 680 KB（受本机实时代理单帧 1 MiB 上限约束），请压缩或拆分后重试。",
+      );
+      return;
+    }
+    setPendingFile(file);
+    setFileNote("");
+    setFileSyncBoard(false);
+  };
+
+  const handleConfirmFileUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingFile || uploading) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const contentBase64 = await readFileAsBase64(pendingFile);
+      const payload: UploadAttachmentParams = {
+        filename: pendingFile.name,
+        contentBase64,
+        mimeType: pendingFile.type || "application/octet-stream",
+        note: fileNote.trim() || undefined,
+        syncToBoard: fileSyncBoard,
+      };
+      if (utf8ByteLength(JSON.stringify(payload)) > MAX_ENCODED_PAYLOAD_BYTES) {
+        setUploadError("编码后的文件载荷超过本机代理单帧上限，请压缩文件后重试。");
+        return;
+      }
+      const ok = await onUploadAttachment(payload);
+      if (mountedRef.current && ok) setPendingFile(null);
+    } catch (err) {
+      if (mountedRef.current) {
+        setUploadError(err instanceof Error ? err.message : "上传失败");
+      }
+    } finally {
+      if (mountedRef.current) setUploading(false);
+    }
+  };
+
+  const handleConfirmTextNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (uploading || !noteContent.trim()) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const payload: UploadAttachmentParams = {
+        filename: noteFilename.trim() || "note.md",
+        textContent: noteContent,
+        mimeType: "text/markdown",
+        note: noteRemark.trim() || undefined,
+        syncToBoard: noteSyncBoard,
+      };
+      if (utf8ByteLength(JSON.stringify(payload)) > MAX_ENCODED_PAYLOAD_BYTES) {
+        setUploadError("文本资料超过单次传输上限（约 900 KB），请拆分后上传。");
+        return;
+      }
+      const ok = await onUploadAttachment(payload);
+      if (mountedRef.current && ok) {
+        setNoteDialogOpen(false);
+        setNoteFilename("");
+        setNoteContent("");
+        setNoteRemark("");
+        setNoteSyncBoard(false);
+      }
+    } finally {
+      if (mountedRef.current) setUploading(false);
+    }
+  };
+
+  const selectDeviceTarget = (grant: BotDeviceGrantView, project?: DeviceProjectInfo) => {
+    const id = `dev-${++chipSeqRef.current}`;
+    const label = project ? `${grant.device.name} · ${project.name}` : grant.device.name;
+    const content = project
+      ? `[指定本机电脑：${grant.device.name} (${grant.device.id}) | 指定项目：${project.name} (${project.path})]`
+      : `[指定本机电脑：${grant.device.name} (${grant.device.id})]`;
+    updateChips([
+      ...chips.filter((c) => c.kind !== "device"),
+      { id, kind: "device", label, content },
+    ]);
+    setDeviceMenuOpen(false);
+  };
+
+  const canSend = Boolean((draft.trim() || chips.length > 0) && !blockedByUnknown && !sendingLocal);
+
+  return (
+    <div
+      className={dragging ? "bot-composer-wrap is-dragging" : "bot-composer-wrap"}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        const file = e.dataTransfer?.files?.[0];
+        if (file) queueFileForUpload(file);
+      }}
+    >
+      {uploadError && <Callout tone="danger">{uploadError}</Callout>}
+
+      {chips.length > 0 && (
+        <div className="bot-composer-chips">
+          {chips.map((chip) => (
+            <span key={chip.id} className="bot-composer-chip">
+              {chip.kind === "device" ? <Laptop size={12} /> : <FileText size={12} />}
+              <span>{chip.label}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="移除标签"
+                onClick={() => updateChips(chips.filter((c) => c.id !== chip.id))}
+              >
+                <X size={11} />
+              </Button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="bot-composer-box">
+        <div className="bot-composer-leading">
+          <div className="bot-hidden-file-input">
+            <Input
+              ref={fileInputRef}
+              type="file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) queueFileForUpload(file);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("bots.chat.attachFile")}
+            title={t("bots.chat.attachFile")}
+            disabled={disabled || uploading || blockedByUnknown}
+            onClick={() => fileInputRef.current?.click()}
+            data-testid="bot-upload-file-btn"
+          >
+            <Paperclip size={15} />
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="新建文本资料"
+            title="新建文本资料"
+            disabled={disabled || uploading || blockedByUnknown}
+            onClick={() => setNoteDialogOpen(true)}
+            data-testid="bot-upload-note-btn"
+          >
+            <FileText size={15} />
+          </Button>
+
+          {grantedDevices.length > 0 && (
+            <Popover open={deviceMenuOpen} onOpenChange={setDeviceMenuOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("bots.chat.pickDevice")}
+                    title={t("bots.chat.pickDevice")}
+                    disabled={disabled || blockedByUnknown}
+                    data-testid="bot-pick-device-btn"
+                  >
+                    <Laptop size={15} />
+                  </Button>
+                }
+              />
+              <PopoverContent align="start" side="top">
+                <div className="bot-device-picker">
+                  <p className="bot-device-picker-title">指定本次对话使用的本机电脑</p>
+                  {grantedDevices.map((grant) => (
+                    <div key={grant.device.id} className="bot-device-picker-group">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        align="start"
+                        className="w-full"
+                        onClick={() => selectDeviceTarget(grant)}
+                      >
+                        <Laptop size={13} />
+                        <span>{grant.device.name}</span>
+                        <Badge tone={grant.device.online ? "success" : "neutral"}>
+                          {grant.device.online ? "在线" : "离线"}
+                        </Badge>
+                      </Button>
+                      {grant.device.projects.length > 0 && (
+                        <div className="bot-device-picker-projects">
+                          {grant.device.projects.map((proj) => (
+                            <Button
+                              key={proj.path}
+                              type="button"
+                              variant="surface"
+                              size="chip"
+                              onClick={() => selectDeviceTarget(grant, proj)}
+                            >
+                              {proj.name}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
+
+        <Textarea
+          ref={inputRef}
+          variant="bare"
+          rows={1}
+          value={draft}
+          disabled={disabled || sendingLocal}
+          placeholder={
+            blockedByUnknown
+              ? "请先点击上方「刷新核对消息」确认上条发送状态，再继续发送"
+              : t("bots.chat.placeholder", { name: botName })
+          }
+          onChange={(e) => updateDraft(e.target.value)}
+          onPaste={handlePaste}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+          }}
+          onKeyDown={handleKeyDown}
+          data-testid="bot-chat-input"
+        />
+
+        <div className="bot-composer-actions">
+          {busy ? (
+            <Button
+              type="button"
+              size="icon"
+              variant="secondary"
+              shape="pill"
+              className="size-8"
+              aria-label={t("bots.chat.stop")}
+              title={t("bots.chat.stop")}
+              onClick={onInterrupt}
+              data-testid="bot-stop-button"
+            >
+              <Square size={14} />
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon"
+              shape="pill"
+              className="size-8"
+              aria-label={t("bots.chat.send")}
+              title={t("bots.chat.send")}
+              disabled={!canSend || disabled || uploading}
+              onClick={() => void handleSend()}
+              data-testid="bot-send-button"
+            >
+              <ArrowUp size={16} />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <Dialog open={Boolean(pendingFile)} onOpenChange={(open) => !open && setPendingFile(null)}>
+        <DialogContent data-testid="bot-file-upload-dialog">
+          <DialogHeader>
+            <DialogTitle>上传文件给 {botName}</DialogTitle>
+            <DialogDescription>
+              文件将保存到该 Bot 的工作区中，并立即在对话里通知它处理。
+            </DialogDescription>
+          </DialogHeader>
+          {pendingFile && (
+            <form className="bot-form-stack" onSubmit={(e) => void handleConfirmFileUpload(e)}>
+              <div className="bot-file-summary">
+                <Upload size={15} />
+                <span>{pendingFile.name}</span>
+                <Badge tone="neutral">{Math.max(1, Math.round(pendingFile.size / 1024))} KB</Badge>
+              </div>
+              <label className="bot-field">
+                <span className="bot-field-label">附言说明（可选）</span>
+                <Input
+                  value={fileNote}
+                  onChange={(e) => setFileNote(e.target.value)}
+                  placeholder="告诉 Bot 这份文件需要怎么处理"
+                />
+              </label>
+              <div className="bot-toggle-row">
+                <span>同步托管到关联 Board（如有）</span>
+                <Switch
+                  checked={fileSyncBoard}
+                  onCheckedChange={setFileSyncBoard}
+                  aria-label="同步托管到关联 Board"
+                />
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={uploading}
+                  onClick={() => setPendingFile(null)}
+                >
+                  放弃上传
+                </Button>
+                <Button type="submit" disabled={uploading} data-testid="bot-file-upload-confirm">
+                  {uploading ? "上传中…" : "确认上传"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={noteDialogOpen} onOpenChange={setNoteDialogOpen}>
+        <DialogContent data-testid="bot-note-upload-dialog">
+          <DialogHeader>
+            <DialogTitle>上传文本资料给 {botName}</DialogTitle>
+            <DialogDescription>
+              适合粘贴长文档、需求说明或参考资料，保存到 Bot 工作区供后续任务反复查阅。
+            </DialogDescription>
+          </DialogHeader>
+          <form className="bot-form-stack" onSubmit={(e) => void handleConfirmTextNote(e)}>
+            <label className="bot-field">
+              <span className="bot-field-label">文件名</span>
+              <Input
+                value={noteFilename}
+                onChange={(e) => setNoteFilename(e.target.value)}
+                placeholder="例如：brief.md"
+              />
+            </label>
+            <label className="bot-field">
+              <span className="bot-field-label">正文内容</span>
+              <Textarea
+                rows={6}
+                value={noteContent}
+                onChange={(e) => setNoteContent(e.target.value)}
+                placeholder="粘贴或输入资料内容"
+                data-testid="bot-note-content-input"
+              />
+            </label>
+            <label className="bot-field">
+              <span className="bot-field-label">附言（可选）</span>
+              <Input
+                value={noteRemark}
+                onChange={(e) => setNoteRemark(e.target.value)}
+                placeholder="例如：请结合这份文档整理风险点"
+              />
+            </label>
+            <div className="bot-toggle-row">
+              <span>同步托管到关联 Board（如有）</span>
+              <Switch
+                checked={noteSyncBoard}
+                onCheckedChange={setNoteSyncBoard}
+                aria-label="同步托管到关联 Board"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={uploading}
+                onClick={() => setNoteDialogOpen(false)}
+              >
+                暂不上传
+              </Button>
+              <Button
+                type="submit"
+                disabled={uploading || !noteContent.trim()}
+                data-testid="bot-note-upload-confirm"
+              >
+                {uploading ? "上传中…" : "保存并发送"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

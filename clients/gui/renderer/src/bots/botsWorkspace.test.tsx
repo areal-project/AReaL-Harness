@@ -3,10 +3,26 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createIntl, createIntlCache, IntlProvider } from "react-intl";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { catalogs } from "../i18n/messages.js";
-import type { BotRecord } from "../host-bots.js";
-import { extractTimelineFromThread } from "./botTimeline.js";
+import {
+  classifyApprovalCard,
+  foldMessageText,
+  formatSubmittedCardFields,
+  isForegroundCompletionMessage,
+  mergeMessageSnapshots,
+} from "./botReconcile.js";
+import {
+  resolveDingTalkAuthUrls,
+  type BotItem,
+  type BotMessage,
+  type BotRoutine,
+  type SurfaceCard,
+} from "./botTypes.js";
+import { BotAuthGate } from "./BotAuthGate.js";
 import { BotMessages } from "./BotMessages.js";
-import { BotSettingsPane } from "./BotSettingsPane.js";
+import { BotProgressStrip } from "./BotProgressStrip.js";
+import { BotInspectorPane } from "./BotInspectorPane.js";
+import { BotServicesView } from "./BotServicesView.js";
+import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
 const testIntl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] }, createIntlCache());
 
@@ -29,278 +45,444 @@ function renderZh(node: ReactNode): string {
   );
 }
 
-function sampleBot(overrides: Partial<BotRecord> = {}): BotRecord {
+function sampleBot(overrides: Partial<BotItem> = {}): BotItem {
   return {
-    id: "bot_weekly",
-    name: "周报助手",
-    avatar: "📝",
-    description: "梳理本周进展与风险",
-    workspace: "bot-weekly",
-    starterPrompts: ["帮我整理本周工作重点", "生成下周计划"],
-    systemPromptMode: "personalAgent",
-    preferences: "用中文要点回复",
-    preferencesRevision: 2,
-    syncedPreferencesRevision: 2,
-    preferencesDirty: false,
-    providerSyncMode: "auto",
-    threadRequestId: "test-request",
-    createdAt: 1700000000,
-    updatedAt: 1700000100,
-    lastActiveAt: 1700000100,
-    lastMessagePreview: "本周重点已整理",
-    connectionState: { kind: "ready" },
+    id: "bot_research",
+    name: "深度调研助手",
+    avatarShape: "cloud",
+    avatarColor: "#FF6B1A",
+    tagline: "后台调研并产出结构化简报",
+    workspace: "bot-research",
+    computerState: "ready",
+    computerStage: "",
+    computerDetail: "",
+    arenaProviderState: "ready",
+    notificationsEnabled: true,
+    keepAlive: true,
+    lastPreview: "已完成首轮调研",
+    unreadCount: 0,
+    activeRoutineCount: 1,
+    pendingApprovalCount: 1,
+    createdAt: 1700000000000,
+    updatedAt: 1700000100000,
     ...overrides,
   };
 }
 
-describe("extractTimelineFromThread", () => {
-  it("projects user messages, assistant replies, collapsed tool steps, and pending interactions", () => {
-    const timeline = extractTimelineFromThread({
-      turns: [
-        {
-          id: "turn_1",
-          status: "completed",
-          items: [
-            { id: "u1", type: "userMessage", content: [{ type: "text", text: "总结本周进展" }] },
-            { id: "r1", type: "reasoning", text: "internal thought" },
-            { id: "t1", type: "commandExecution", command: "cat notes.md", status: "completed" },
-            {
-              id: "a1",
-              type: "agentMessage",
-              text: "本周完成了三项核心交付。",
-              status: "completed",
-            },
-          ],
-        },
-      ],
-      desktop: {
-        pendingInteractions: [
-          {
-            requestId: "req_1",
-            turnId: "turn_1",
-            toolName: "write_file",
-            summary: "Update AGENTS.md memory",
-          },
-        ],
+function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceModel {
+  return {
+    available: true,
+    gatewayStatus: {
+      gatewayUrl: "https://pa.example.com",
+      gatewayUrlSource: "saved",
+      hasApiToken: false,
+      signedIn: true,
+      user: {
+        id: "u_1",
+        username: "zc",
+        displayName: "程毅",
+        avatarColor: "#FF6B1A",
+        status: "active",
       },
-    });
+      streamState: { phase: "connected", error: "" },
+    },
+    loadingStatus: false,
+    signedIn: true,
+    user: {
+      id: "u_1",
+      username: "zc",
+      displayName: "程毅",
+      avatarColor: "#FF6B1A",
+      status: "active",
+    },
+    identities: [],
+    activeSessions: 2,
+    bots: [sampleBot()],
+    loadingBots: false,
+    selectedBot: sampleBot(),
+    selectedBotId: "bot_research",
+    activeView: "chat",
+    setActiveView: vi.fn(),
+    inspectorOpen: true,
+    setInspectorOpen: vi.fn(),
+    inspectorTab: "overview",
+    setInspectorTab: vi.fn(),
+    openInspector: vi.fn(),
+    error: null,
+    clearError: vi.fn(),
+    notice: null,
+    clearNotice: vi.fn(),
+    messagesByBot: {},
+    streamingByBot: {},
+    activityByBot: {},
+    sendingByBot: {},
+    reconcilingByBot: {},
+    unknownByBot: {},
+    lastConfirmedSubmission: null,
+    routinesByBot: {},
+    threadsByBot: {},
+    libraryByBot: {},
+    computerByBot: {},
+    resolvingApproval: {},
+    answeringPrompt: {},
+    dingTalkConnector: {
+      provider: "dingtalk",
+      available: true,
+      status: "connected",
+      accountName: "程毅",
+      orgName: "蚂蚁集团",
+      scopes: ["dm_send", "dm_read"],
+    },
+    userDingTalkThreads: [],
+    userDevices: [],
+    botDevicesByBot: {},
+    deviceJobsByBot: {},
+    appPairing: null,
+    refreshStatus: vi.fn(async () => {}),
+    configureGateway: vi.fn(async () => true),
+    probeGateway: vi.fn(async () => null),
+    checkUsername: vi.fn(async () => null),
+    login: vi.fn(async () => ({ ok: true, status: 200 })),
+    register: vi.fn(async () => ({ ok: true, status: 201 })),
+    logout: vi.fn(async () => {}),
+    updateProfile: vi.fn(async () => true),
+    reconnectStream: vi.fn(async () => {}),
+    refreshBots: vi.fn(async () => {}),
+    selectBot: vi.fn(),
+    syncBotChat: vi.fn(async () => {}),
+    createBot: vi.fn(async () => sampleBot()),
+    updateBot: vi.fn(async () => sampleBot()),
+    deleteBot: vi.fn(async () => true),
+    sendMessage: vi.fn(async () => "sent" as const),
+    recoverUnknownSubmission: vi.fn(() => null),
+    dismissUnknownSubmission: vi.fn(),
+    interruptBot: vi.fn(async () => {}),
+    uploadAttachment: vi.fn(async () => true),
+    resolveApproval: vi.fn(async () => {}),
+    answerPrompt: vi.fn(async () => true),
+    loadRoutines: vi.fn(async () => {}),
+    toggleRoutine: vi.fn(async () => {}),
+    runRoutineNow: vi.fn(async () => {}),
+    deleteRoutine: vi.fn(async () => {}),
+    checkExternalThreadNow: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
+    closeExternalThread: vi.fn(async () => true),
+    loadLibrary: vi.fn(async () => {}),
+    forgetMemory: vi.fn(async () => {}),
+    loadArtifact: vi.fn(async () => null),
+    loadComputer: vi.fn(async () => {}),
+    wakeComputer: vi.fn(async () => {}),
+    sleepComputer: vi.fn(async () => {}),
+    loadDingTalkConnector: vi.fn(async () => null),
+    loadUserDingTalkThreads: vi.fn(async () => {}),
+    startDingTalkConnect: vi.fn(async () => null),
+    updateDingTalkScopes: vi.fn(async () => true),
+    disconnectDingTalk: vi.fn(async () => true),
+    loadUserDevices: vi.fn(async () => {}),
+    startAppPairing: vi.fn(async () => null),
+    lookupDevicePairing: vi.fn(async () => ({ ok: false })),
+    confirmDevicePairing: vi.fn(async () => ({ ok: false })),
+    revokeDevice: vi.fn(async () => true),
+    loadBotDevices: vi.fn(async () => {}),
+    grantBotDevice: vi.fn(async () => true),
+    revokeBotDevice: vi.fn(async () => true),
+    stopBotDeviceJob: vi.fn(async () => true),
+    ...overrides,
+  };
+}
 
-    expect(timeline.messages).toHaveLength(2);
-    expect(timeline.messages[0]).toMatchObject({ role: "user", text: "总结本周进展" });
-    expect(timeline.messages[1]).toMatchObject({
-      role: "assistant",
-      text: "本周完成了三项核心交付。",
-      streaming: false,
-      activities: [{ id: "t1", label: "cat notes.md", status: "completed" }],
-    });
-    expect(timeline.pendingInteractions).toEqual([
+describe("botReconcile & helpers", () => {
+  it("preserves resolved approvals and localPending messages when merging older HTTP snapshots", () => {
+    const existing: BotMessage[] = [
       {
-        requestId: "req_1",
-        turnId: "turn_1",
-        title: "write_file",
-        detail: "Update AGENTS.md memory",
-        argumentsDigest: undefined,
+        id: "m1",
+        botId: "b1",
+        role: "assistant",
+        kind: "approval",
+        content: "",
+        createdAt: 100,
+        approval: {
+          id: "a1",
+          botId: "b1",
+          actionTitle: "发钉钉消息给张三",
+          actionDetail: "催一下审批",
+          impact: "发送单聊",
+          status: "approved",
+          createdAt: 100,
+        },
       },
-    ]);
+      {
+        id: "gui-local",
+        botId: "b1",
+        role: "user",
+        kind: "chat",
+        content: "继续跟进",
+        clientMsgId: "gui-local",
+        createdAt: 200,
+        localPending: true,
+      },
+    ];
+    const incoming: BotMessage[] = [
+      {
+        id: "m1",
+        botId: "b1",
+        role: "assistant",
+        kind: "approval",
+        content: "",
+        createdAt: 100,
+        approval: {
+          id: "a1",
+          botId: "b1",
+          actionTitle: "发钉钉消息给张三",
+          actionDetail: "催一下审批",
+          impact: "发送单聊",
+          status: "pending",
+          createdAt: 100,
+        },
+      },
+    ];
+
+    const merged = mergeMessageSnapshots(existing, incoming);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]?.approval?.status).toBe("approved");
+    expect(merged[1]?.localPending).toBe(true);
   });
 
-  it("attaches failed turn errors and suppresses empty assistant items", () => {
-    const timeline = extractTimelineFromThread({
-      turns: [
+  it("classifies DingTalk approval cards, folds unclosed code fences safely, and builds DingTalk deep links", () => {
+    const meta = classifyApprovalCard({
+      id: "a1",
+      botId: "b1",
+      actionTitle: "发送钉钉消息给张三",
+      actionDetail: "确认进度（参考上下文：上次说周三给反馈）",
+      proposedAction: "你好张三，请问最新进展如何？",
+      editableDraft: true,
+      impact: "单聊消息",
+      status: "pending",
+      createdAt: 100,
+    });
+    expect(meta.kind).toBe("dingtalk");
+    expect(meta.contextText).toBe("上次说周三给反馈");
+
+    const longCode = `\`\`\`ts\n${Array.from({ length: 40 }, (_, i) => `const line${i} = ${i};`).join("\n")}\n\`\`\``;
+    const folded = foldMessageText(longCode, 300, 8);
+    expect(folded.folded).toBe(true);
+    expect((folded.preview.match(/^```/gm) ?? []).length % 2).toBe(0);
+
+    const urls = resolveDingTalkAuthUrls(
+      "https://login.dingtalk.com/oauth2/device/verify.htm",
+      "ABCD-1234",
+    );
+    expect(urls.webUrl).toContain("user_code=ABCD-1234");
+    expect(urls.appUrl).toContain("dingtalk://dingtalkclient/page/link");
+
+    expect(
+      isForegroundCompletionMessage({
+        id: "bg",
+        botId: "b1",
+        role: "assistant",
+        kind: "bg_report",
+        content: "进展",
+        createdAt: 10,
+      }),
+    ).toBe(false);
+
+    const card: SurfaceCard = {
+      version: "1",
+      cardId: "c1",
+      title: "补充项目信息",
+      blocks: [
         {
-          id: "turn_fail",
-          status: "failed",
-          error: { message: "model HTTP status 401 Unauthorized" },
-          items: [
-            { id: "u1", type: "userMessage", content: [{ type: "text", text: "1" }] },
-            { id: "a1", type: "agentMessage", text: "", status: "completed" },
-          ],
-        },
-        {
-          id: "turn_blank",
-          status: "completed",
-          items: [
-            { id: "u2", type: "userMessage", content: [{ type: "text", text: "2" }] },
-            { id: "a2", type: "agentMessage", text: "   ", status: "completed" },
-          ],
+          type: "editable_fields",
+          fields: [{ key: "owner", label: "负责人", value: "张三" }],
         },
       ],
-    });
-
-    expect(timeline.messages).toHaveLength(3);
-    expect(timeline.messages[0]).toMatchObject({ role: "user", text: "1" });
-    expect(timeline.messages[1]).toMatchObject({
-      role: "assistant",
-      text: "",
-      error: "model HTTP status 401 Unauthorized",
-      streaming: false,
-    });
-    expect(timeline.messages[2]).toMatchObject({ role: "user", text: "2" });
+    };
+    const formatted = formatSubmittedCardFields(
+      card,
+      { id: "act1", label: "提交", kind: "submit_fields" },
+      { owner: "李四" },
+    );
+    expect(formatted).toContain("负责人：李四");
   });
 });
 
-describe("BotMessages", () => {
-  const noop = () => {};
+describe("Gateway Bot UI surfaces", () => {
+  it("renders BotAuthGate with gateway notice when gateway URL is unconfigured", () => {
+    const html = renderZh(
+      createElement(BotAuthGate, {
+        model: stubModel({
+          signedIn: false,
+          user: null,
+          gatewayStatus: {
+            gatewayUrl: "",
+            gatewayUrlSource: "unconfigured",
+            hasApiToken: false,
+            signedIn: false,
+            user: null,
+            streamState: { phase: "disconnected", error: "" },
+          },
+        }),
+        onOpenGatewayConfig: vi.fn(),
+      }),
+    );
+    expect(html).toContain("请先配置 Bot 服务地址");
+    expect(html).toContain("登录");
+    expect(html).toContain("注册新账号");
+  });
 
-  it("renders empty Personal Agent welcome with starter prompt chips", () => {
+  it("renders BotMessages with ApprovalCard, PromptCard, SurfaceCard, and unknown notice", () => {
+    const messages: BotMessage[] = [
+      {
+        id: "m_approval",
+        botId: "bot_research",
+        role: "assistant",
+        kind: "approval",
+        content: "",
+        createdAt: 1700000001000,
+        approval: {
+          id: "apr_1",
+          botId: "bot_research",
+          routineId: "rt_1",
+          actionTitle: "发送钉钉单聊给王五",
+          actionDetail: "确认需求评审时间",
+          proposedAction: "王五你好，方便确认一下评审时间吗？",
+          editableDraft: true,
+          impact: "向同事发送一条钉钉消息",
+          status: "pending",
+          createdAt: 1700000001000,
+        },
+      },
+      {
+        id: "m_prompt",
+        botId: "bot_research",
+        role: "assistant",
+        kind: "prompt",
+        content: "",
+        createdAt: 1700000002000,
+        prompt: {
+          id: "prm_1",
+          botId: "bot_research",
+          question: "希望每天几点汇总？",
+          options: [
+            { key: "morning", label: "早上 9:00" },
+            { key: "evening", label: "晚上 18:00" },
+          ],
+          status: "pending",
+          createdAt: 1700000002000,
+        },
+      },
+      {
+        id: "m_card",
+        botId: "bot_research",
+        role: "assistant",
+        kind: "card",
+        content: "",
+        createdAt: 1700000003000,
+        card: {
+          version: "1",
+          cardId: "card_1",
+          title: "调研结论概览",
+          blocks: [
+            { type: "summary", text: "核心对比已完成" },
+            { type: "key_values", items: [{ label: "样本数", value: "12" }] },
+          ],
+          actions: [{ id: "ok", label: "归档报告", kind: "reply" }],
+        },
+      },
+    ];
+
     const html = renderZh(
       createElement(BotMessages, {
         bot: sampleBot(),
-        messages: [],
-        pendingInteractions: [],
-        providerHealth: { status: "ready" },
-        reconciling: false,
-        onStarterPrompt: noop,
-        onReconcile: noop,
-        onRespondInteraction: noop,
-        onOpenProviderSettings: noop,
-      }),
-    );
-
-    expect(html).toContain("周报助手");
-    expect(html).toContain("帮我整理本周工作重点");
-    expect(html).toContain("生成下周计划");
-  });
-
-  it("renders collapsed tool activity, unconfirmed banner, provider warning, and approval card", () => {
-    const html = renderZh(
-      createElement(BotMessages, {
-        bot: sampleBot({
-          connectionState: { kind: "waking" },
-          pendingSubmission: {
-            requestId: "cmd_pending",
-            threadId: "thread",
-            digest: "fixture",
-            preview: "hello",
-            createdAt: 1700000100,
-          },
-        }),
-        messages: [
-          { id: "m1", role: "user", text: "整理一下今日安排" },
-          {
-            id: "m2",
-            role: "assistant",
-            text: "已为你排好时间块。",
-            activities: [{ id: "act_1", label: "read_calendar", status: "completed" }],
-          },
-        ],
-        pendingInteractions: [
-          {
-            requestId: "req_42",
-            turnId: "turn_9",
-            title: "发送提醒",
-            detail: "将在下午 3 点发送提醒",
-          },
-        ],
-        providerHealth: {
-          status: "authFailed",
-          message: "API key invalid",
+        messages,
+        streaming: null,
+        activity: { active: true, phase: "thinking", label: "正在整理要点…" },
+        unknownSubmission: {
+          clientMsgId: "gui-1",
+          commandId: "11111111-1111-4111-8111-111111111111",
+          content: "hello",
+          notice: "网络中断，尚不确定消息是否送达。",
+          verifiedAbsent: true,
         },
         reconciling: false,
-        onStarterPrompt: noop,
-        onReconcile: noop,
-        onRespondInteraction: noop,
-        onOpenProviderSettings: noop,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
       }),
     );
 
-    expect(html).toContain("正在唤醒云端沙箱");
-    expect(html).toContain("bot-provider-warning");
-    expect(html).toContain("API key invalid");
-    expect(html).toContain("bot-unknown-banner");
-    expect(html).toContain("bot-reconcile-button");
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("执行了 1 项内部操作");
-    expect(html).toContain("bot-interaction-req_42");
-    expect(html).toContain("允许");
-    expect(html).toContain("拒绝");
+    expect(html).toContain("钉钉外发确认");
+    expect(html).toContain("修改草稿");
+    expect(html).toContain("批准且本专项免再问");
+    expect(html).toContain("希望每天几点汇总？");
+    expect(html).toContain("调研结论概览");
+    expect(html).toContain("正在整理要点…");
+    expect(html).toContain("刷新最新消息");
   });
 
-  it("renders failed turn error cards with provider shortcut and filters empty assistant bubbles", () => {
-    const html = renderZh(
-      createElement(BotMessages, {
+  it("renders BotProgressStrip, BotInspectorPane, and BotServicesView", () => {
+    const routine: BotRoutine = {
+      id: "rt_1",
+      botId: "bot_research",
+      title: "3D 建模专项",
+      goal: "完成白桦树资产验收",
+      kind: "followup_at",
+      scheduleLabel: "每 30 分钟",
+      intervalSec: 1800,
+      status: "active",
+      todoItems: [
+        { id: "t1", title: "收集参考图", status: "done" },
+        { id: "t2", title: "等待美术验收", status: "in_progress" },
+      ],
+      nextRunAt: Date.now() + 600_000,
+      lastRunAt: Date.now() - 600_000,
+      lastSummary: "已提交初版产物",
+      runCount: 2,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const stripHtml = renderZh(
+      createElement(BotProgressStrip, {
+        routines: [routine],
+        threads: [],
+        onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
+        onCloseThread: vi.fn(async () => true),
+        onDraftFollowUp: vi.fn(),
+        onOpenRoutinesTab: vi.fn(),
+      }),
+    );
+    expect(stripHtml).toContain("1/2 已完成");
+    expect(stripHtml).toContain("等待美术验收");
+
+    const inspectorHtml = renderZh(
+      createElement(BotInspectorPane, {
         bot: sampleBot(),
-        messages: [
-          { id: "u1", role: "user", text: "1" },
-          { id: "a_empty", role: "assistant", text: "", streaming: false },
-          {
-            id: "a_err",
-            role: "assistant",
-            text: "",
-            error: "model HTTP status 401 Unauthorized",
-            streaming: false,
-          },
-        ],
-        pendingInteractions: [],
-        providerHealth: { status: "authFailed" },
-        reconciling: false,
-        onStarterPrompt: noop,
-        onReconcile: noop,
-        onRespondInteraction: noop,
-        onOpenProviderSettings: noop,
-      }),
-    );
-
-    expect(html).toContain("bot-turn-error");
-    expect(html).toContain("model HTTP status 401 Unauthorized");
-    expect(html).toContain("检查模型通道");
-    expect(html.match(/data-role="assistant"/g)).toHaveLength(1);
-  });
-});
-
-describe("BotSettingsPane", () => {
-  it("shows synced vs pending preference badge, capability notice, and sandbox controls", () => {
-    const syncedHtml = renderZh(
-      createElement(BotSettingsPane, {
-        bot: sampleBot({
-          preferencesRevision: 2,
-          syncedPreferencesRevision: 2,
-          preferencesDirty: false,
-        }),
-        models: [{ id: "gpt-5-mini", providerId: "openai", displayName: "GPT-5 Mini" }],
-        providerHealth: { status: "ready", supportsCredentialRegistration: true },
-        expandProviderForm: false,
+        model: stubModel({ routinesByBot: { bot_research: [routine] } }),
+        tab: "routines",
+        onTabChange: vi.fn(),
         onClose: vi.fn(),
-        onUpdate: vi.fn(async () => sampleBot()),
-        onConnect: vi.fn(async () => {}),
-        onDisconnect: vi.fn(async () => {}),
-        onCompact: vi.fn(async () => {}),
-        onResetConversation: vi.fn(async () => {}),
-        onRemove: vi.fn(async () => true),
-        onUpsertProvider: vi.fn(async () => true),
       }),
     );
-    expect(syncedHtml).toContain("已实时同步到沙箱");
-    expect(syncedHtml).toContain("GPT-5 Mini");
-    expect(syncedHtml).toContain("bot-weekly");
+    expect(inspectorHtml).toContain("3D 建模专项");
+    expect(inspectorHtml).toContain("稍后跟进");
 
-    const dirtyHtml = renderZh(
-      createElement(BotSettingsPane, {
-        bot: sampleBot({
-          preferencesRevision: 3,
-          syncedPreferencesRevision: 2,
-          preferencesDirty: true,
-        }),
-        models: [],
-        harnessModels: [{ providerId: "team", modelId: "model-a", displayName: "Team Model" }],
-        onOpenModelServices: vi.fn(),
-        providerHealth: { status: "authFailed", supportsCredentialRegistration: false },
-        expandProviderForm: true,
-        onClose: vi.fn(),
-        onUpdate: vi.fn(async () => sampleBot()),
-        onConnect: vi.fn(async () => {}),
-        onDisconnect: vi.fn(async () => {}),
-        onCompact: vi.fn(async () => {}),
-        onResetConversation: vi.fn(async () => {}),
-        onRemove: vi.fn(async () => true),
-        onUpsertProvider: vi.fn(async () => true),
+    const servicesHtml = renderZh(
+      createElement(BotServicesView, {
+        model: stubModel(),
+        onSelectBot: vi.fn(),
       }),
     );
-    expect(dirtyHtml).toContain("待下次唤醒时同步");
-    expect(dirtyHtml).toContain("bot-provider-apply");
-    expect(dirtyHtml).toContain('value="custom"');
-    expect(dirtyHtml).toContain("bot-capability-callout");
-    expect(dirtyHtml).toContain("Harness · Team Model（team）");
-    expect(dirtyHtml).toContain("打开模型设置");
+    expect(servicesHtml).toContain("钉钉");
+    expect(servicesHtml).toContain("个人电脑");
+    expect(servicesHtml).toContain("配对新电脑");
   });
 });

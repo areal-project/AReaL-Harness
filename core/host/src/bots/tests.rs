@@ -1,1503 +1,902 @@
-use super::pool::{
-    BotService, ConfigureArenaInput, CreateBotInput, PERSONAL_AGENT_BASE_PROMPT, UpdateBotInput,
+use super::{
+    BotGatewayService, dispatch,
+    store::{GatewayConfigStore, validate_api_path, validate_gateway_url},
 };
-use super::store::{
-    BotModelRef, BotStore, ProviderSyncMode, SystemPromptMode, parse_arena_toml_profile,
-    validate_workspace_id,
+use axum::{
+    Json, Router,
+    extract::{
+        State,
+        ws::{Message as AxumWsMessage, WebSocketUpgrade},
+    },
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, patch, post},
 };
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
     net::SocketAddr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-use tokio::{
-    net::TcpListener,
-    sync::{broadcast, mpsc},
-};
-use tokio_tungstenite::tungstenite::Message;
+use tokio::sync::broadcast;
 
-/// 可编程的本地 Mock EnvArena app-server（说标准 `areal.core.v1` JSON-RPC 2.0）。
-struct MockArenaState {
-    connections: AtomicUsize,
-    expected_token: Option<String>,
-    handshake_delay_ms: u64,
-    probe_auth_failed: AtomicBool,
-    supports_credential_registration: AtomicBool,
-    drop_on_submit: AtomicBool,
-    admit_before_drop: AtomicBool,
-    hide_receipts_in_observe: AtomicBool,
-    request_read_returns_error: AtomicBool,
-    /// workspace -> list of RPC methods received (method, params)
-    calls: Mutex<Vec<(String, String, Value)>>,
-    /// workspace -> threads (thread_id -> thread json)
-    threads: Mutex<BTreeMap<String, Vec<Value>>>,
-    /// (thread_id, request_id) -> receipt
-    receipts: Mutex<HashMap<(String, String), Value>>,
-    /// active server push channels per workspace
-    push_tx: broadcast::Sender<(String, Value)>,
-    next_thread_seq: AtomicUsize,
-    next_turn_seq: AtomicUsize,
+#[derive(Clone)]
+struct MockGatewayState {
+    expected_api_token: Option<String>,
+    valid_session_token: Arc<Mutex<String>>,
+    force_401: Arc<AtomicBool>,
+    ws_tx: broadcast::Sender<String>,
+    ws_auth_headers: Arc<Mutex<Vec<(Option<String>, Option<String>, String)>>>,
+    logout_called: Arc<AtomicBool>,
 }
 
-impl MockArenaState {
-    fn new() -> Arc<Self> {
-        let (push_tx, _) = broadcast::channel(128);
-        Arc::new(Self {
-            connections: AtomicUsize::new(0),
-            expected_token: Some("test-arena-token".into()),
-            handshake_delay_ms: 0,
-            probe_auth_failed: AtomicBool::new(false),
-            supports_credential_registration: AtomicBool::new(false),
-            drop_on_submit: AtomicBool::new(false),
-            admit_before_drop: AtomicBool::new(false),
-            hide_receipts_in_observe: AtomicBool::new(false),
-            request_read_returns_error: AtomicBool::new(false),
-            calls: Mutex::new(Vec::new()),
-            threads: Mutex::new(BTreeMap::new()),
-            receipts: Mutex::new(HashMap::new()),
-            push_tx,
-            next_thread_seq: AtomicUsize::new(1),
-            next_turn_seq: AtomicUsize::new(1),
-        })
+impl MockGatewayState {
+    fn new(api_token: Option<&str>) -> Self {
+        let (ws_tx, _) = broadcast::channel(64);
+        Self {
+            expected_api_token: api_token.map(str::to_owned),
+            valid_session_token: Arc::new(Mutex::new("sess-token-1".into())),
+            force_401: Arc::new(AtomicBool::new(false)),
+            ws_tx,
+            ws_auth_headers: Arc::new(Mutex::new(Vec::new())),
+            logout_called: Arc::new(AtomicBool::new(false)),
+        }
     }
 
-    fn calls_for(&self, method: &str) -> Vec<(String, Value)> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, m, _)| m == method)
-            .map(|(ws, _, p)| (ws.clone(), p.clone()))
-            .collect()
+    fn check_gateway_token(&self, headers: &HeaderMap) -> bool {
+        let Some(ref expected) = self.expected_api_token else {
+            return true;
+        };
+        headers
+            .get("x-gateway-token")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == expected)
     }
 
-    fn push_notification(&self, workspace: &str, method: &str, params: Value) {
-        let _ = self.push_tx.send((
-            workspace.to_owned(),
-            json!({
-                "jsonrpc": "2.0",
-                "method": method,
-                "params": params,
+    fn check_session(&self, headers: &HeaderMap) -> bool {
+        if self.force_401.load(Ordering::SeqCst) {
+            return false;
+        }
+        let expected = self.valid_session_token.lock().unwrap().clone();
+        headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == format!("Bearer {expected}"))
+    }
+}
+
+async fn start_mock_gateway(state: MockGatewayState) -> (String, tokio::task::JoinHandle<()>) {
+    let app = Router::new()
+        .route(
+            "/healthz",
+            get(
+                |State(st): State<MockGatewayState>, headers: HeaderMap| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "ok": true,
+                            "version": "0.3.0-test",
+                            "arenaEnabled": true,
+                            "modelEnabled": true,
+                            "mcpEnabled": true,
+                            "boardEnabled": true,
+                            "pushEnabled": false,
+                            "keepAliveMode": "smart"
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/auth/check",
+            get(
+                |State(st): State<MockGatewayState>, headers: HeaderMap| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "username": "alice",
+                            "exists": true,
+                            "unclaimed": true,
+                            "botCount": 2
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/auth/login",
+            post(
+                |State(st): State<MockGatewayState>,
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    let username = body["username"].as_str().unwrap_or("");
+                    if username == "migrated_user" {
+                        return (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "error": "检测到历史迁移账号，请认领",
+                                "code": "account_unclaimed"
+                            })),
+                        );
+                    }
+                    if body["password"].as_str() != Some("secret123") {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({
+                                "error": "用户名或密码错误",
+                                "code": "invalid_credentials"
+                            })),
+                        );
+                    }
+                    let tok = st.valid_session_token.lock().unwrap().clone();
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "token": tok,
+                            "user": {
+                                "id": "u_alice",
+                                "username": username,
+                                "displayName": "Alice",
+                                "avatarColor": "#FF6B1A",
+                                "status": "active"
+                            }
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/auth/register",
+            post(
+                |State(st): State<MockGatewayState>,
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    let tok = st.valid_session_token.lock().unwrap().clone();
+                    (
+                        StatusCode::CREATED,
+                        Json(json!({
+                            "token": tok,
+                            "claimed": body["username"] == "migrated_user",
+                            "user": {
+                                "id": "u_reg",
+                                "username": body["username"],
+                                "displayName": body["displayName"].as_str().unwrap_or("New User"),
+                                "avatarColor": "#0A84FF",
+                                "status": "active"
+                            }
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/auth/logout",
+            post(|State(st): State<MockGatewayState>| async move {
+                st.logout_called.store(true, Ordering::SeqCst);
+                (StatusCode::OK, Json(json!({"ok": true})))
             }),
-        ));
-    }
-}
-
-async fn start_mock_arena(state: Arc<MockArenaState>) -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr: SocketAddr = listener.local_addr().unwrap();
-    let base_url = format!("ws://{addr}/arena/v1/app-server");
-    let handle = tokio::spawn(async move {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                break;
-            };
-            let state = state.clone();
-            tokio::spawn(async move {
-                let mut workspace = String::new();
-                let mut auth_ok = true;
-                let expected = state.expected_token.clone();
-                #[allow(clippy::result_large_err)]
-                let ws = tokio_tungstenite::accept_hdr_async(
-                    stream,
-                    |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
-                     resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
-                        let path = req.uri().path();
-                        workspace = path
-                            .trim_end_matches('/')
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or("unknown")
-                            .to_owned();
-                        if let Some(ref exp) = expected {
-                            let header = req
-                                .headers()
-                                .get("authorization")
-                                .and_then(|v| v.to_str().ok())
-                                .unwrap_or("");
-                            if header != format!("Bearer {exp}") {
-                                auth_ok = false;
+        )
+        .route(
+            "/api/v1/bots",
+            get(
+                |State(st): State<MockGatewayState>, headers: HeaderMap| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    if !st.check_session(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "请先登录账号", "code": "unauthorized"})),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "bots": [
+                                {
+                                    "id": "bot_1",
+                                    "name": "调研助手",
+                                    "avatarShape": "cloud",
+                                    "avatarColor": "#FF6B1A"
+                                }
+                            ]
+                        })),
+                    )
+                },
+            )
+            .post(
+                |State(st): State<MockGatewayState>,
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    if !st.check_session(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "请先登录账号", "code": "unauthorized"})),
+                        );
+                    }
+                    (
+                        StatusCode::CREATED,
+                        Json(json!({
+                            "bot": {
+                                "id": "bot_created",
+                                "name": body["name"].as_str().unwrap_or("新 Bot"),
+                                "avatarShape": body["avatarShape"].as_str().unwrap_or("cloud"),
+                                "avatarColor": body["avatarColor"].as_str().unwrap_or("#FF6B1A")
+                            }
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/me",
+            patch(
+                |State(st): State<MockGatewayState>,
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        );
+                    }
+                    if !st.check_session(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "请先登录账号", "code": "unauthorized"})),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "user": {
+                                "id": "u_alice",
+                                "username": "alice",
+                                "displayName": body["displayName"].as_str().unwrap_or("Alice"),
+                                "avatarColor": "#10B981",
+                                "status": "active",
+                                "timezone": body["timezone"].as_str().unwrap_or("Asia/Shanghai")
+                            }
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/stream",
+            get(
+                |ws: WebSocketUpgrade,
+                 State(st): State<MockGatewayState>,
+                 headers: HeaderMap,
+                 uri: axum::http::Uri| async move {
+                    st.ws_auth_headers.lock().unwrap().push((
+                        headers
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned),
+                        headers
+                            .get("x-gateway-token")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned),
+                        uri.to_string(),
+                    ));
+                    if !st.check_gateway_token(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "invalid gateway token"})),
+                        )
+                            .into_response();
+                    }
+                    if !st.check_session(&headers) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "请先登录账号", "code": "unauthorized"})),
+                        )
+                            .into_response();
+                    }
+                    let mut rx = st.ws_tx.subscribe();
+                    ws.on_upgrade(move |mut socket| async move {
+                        let _ = socket
+                            .send(AxumWsMessage::Text(
+                                json!({"type": "connected", "payload": {"version": "0.3.0-test"}})
+                                    .to_string()
+                                    .into(),
+                            ))
+                            .await;
+                        while let Ok(msg) = rx.recv().await {
+                            if socket.send(AxumWsMessage::Text(msg.into())).await.is_err() {
+                                break;
                             }
                         }
-                        Ok(resp)
-                    },
-                )
-                .await;
-                let Ok(ws) = ws else {
-                    return;
-                };
-                if !auth_ok {
-                    return;
-                }
-                if state.handshake_delay_ms > 0 {
-                    tokio::time::sleep(Duration::from_millis(state.handshake_delay_ms)).await;
-                }
-                state.connections.fetch_add(1, Ordering::SeqCst);
-                let (mut sink, mut stream) = ws.split();
-                let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
-                let mut push_rx = state.push_tx.subscribe();
-                let ws_for_push = workspace.clone();
-                let out_tx_push = out_tx.clone();
-                let push_task = tokio::spawn(async move {
-                    while let Ok((target_ws, payload)) = push_rx.recv().await {
-                        if target_ws == ws_for_push || target_ws == "*" {
-                            let _ = out_tx_push.send(payload.to_string());
-                        }
-                    }
-                });
-                let write_task = tokio::spawn(async move {
-                    while let Some(text) = out_rx.recv().await {
-                        if sink.send(Message::Text(text.into())).await.is_err() {
-                            break;
-                        }
-                    }
-                });
+                    })
+                    .into_response()
+                },
+            ),
+        )
+        .with_state(state);
 
-                while let Some(Ok(frame)) = stream.next().await {
-                    let Message::Text(text) = frame else {
-                        if matches!(frame, Message::Close(_)) {
-                            break;
-                        }
-                        continue;
-                    };
-                    let Ok(msg) = serde_json::from_str::<Value>(&text) else {
-                        continue;
-                    };
-                    let Some(method) = msg["method"].as_str() else {
-                        continue;
-                    };
-                    let id = msg.get("id").cloned();
-                    let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
-                    state.calls.lock().unwrap().push((
-                        workspace.clone(),
-                        method.to_owned(),
-                        params.clone(),
-                    ));
-
-                    let Some(id) = id else {
-                        // Notification (e.g. initialized)
-                        continue;
-                    };
-
-                    let mut should_drop = false;
-                    let response = handle_mock_rpc(
-                        &state,
-                        &workspace,
-                        method,
-                        &params,
-                        &out_tx,
-                        &mut should_drop,
-                    );
-                    if should_drop {
-                        break;
-                    }
-                    let envelope = match response {
-                        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                        Err((code, message)) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": code, "message": message },
-                        }),
-                    };
-                    let _ = out_tx.send(envelope.to_string());
-                }
-                push_task.abort();
-                drop(out_tx);
-                let _ = write_task.await;
-            });
-        }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
     });
-    (base_url, handle)
-}
-
-fn handle_mock_rpc(
-    state: &MockArenaState,
-    workspace: &str,
-    method: &str,
-    params: &Value,
-    out_tx: &mpsc::UnboundedSender<String>,
-    should_drop: &mut bool,
-) -> std::result::Result<Value, (i64, String)> {
-    match method {
-        "initialize" => Ok(json!({ "userAgent": "mock-arena/0.1" })),
-        "areal/capabilities" => {
-            let mut methods = vec![
-                "areal/capabilities",
-                "areal/profile/list",
-                "areal/model/list",
-                "areal/provider/list",
-                "areal/provider/probe",
-                "areal/provider/upsert",
-                "areal/thread/start",
-                "areal/thread/inspect",
-                "areal/thread/configure",
-                "areal/thread/observe",
-                "areal/turn/submit",
-                "areal/request/read",
-                "turn/interrupt",
-                "areal/interaction/respond",
-                "areal/context/compact",
-                "thread/list",
-            ];
-            if state
-                .supports_credential_registration
-                .load(Ordering::SeqCst)
-            {
-                methods.push("areal/plugin/credentials/register");
-            }
-            Ok(json!({
-                "apiVersion": "areal.core.v1",
-                "version": "0.1.7-mock",
-                "methods": methods,
-            }))
-        }
-        "areal/plugin/credentials/register" => {
-            if !state
-                .supports_credential_registration
-                .load(Ordering::SeqCst)
-            {
-                return Err((
-                    -32602,
-                    "workgroups require a trusted deployment policy".into(),
-                ));
-            }
-            Ok(json!({ "ok": true }))
-        }
-        "areal/model/list" => Ok(json!({
-            "data": [
-                {
-                    "id": "arena/mock-flash",
-                    "providerId": "arena",
-                    "modelId": "mock-flash",
-                    "displayName": "Mock Flash"
-                }
-            ]
-        })),
-        "areal/provider/list" => Ok(json!({
-            "data": [
-                {
-                    "id": "arena",
-                    "revision": 1,
-                    "endpoint": "https://mock.arena.local/v1/chat/completions",
-                    "protocol": "chatCompletions",
-                    "models": ["mock-flash"],
-                    "credentialRef": "ARENA_MODEL_API_KEY",
-                    "credentialState": "available",
-                    "connectionState": "unchecked"
-                }
-            ]
-        })),
-        "areal/provider/probe" => {
-            if state.probe_auth_failed.load(Ordering::SeqCst) {
-                Ok(json!({
-                    "state": "failed",
-                    "error": "API_PROBE_FAILED",
-                    "modelId": "mock-flash"
-                }))
-            } else {
-                Ok(json!({
-                    "state": "connected",
-                    "modelId": "mock-flash",
-                    "latencyMs": 12
-                }))
-            }
-        }
-        "areal/provider/upsert" => {
-            if params["provider"]["id"].as_str() == Some("arena") {
-                return Err((
-                    -32602,
-                    "CONFIGURATION_MANAGED: edit the shared model configuration".into(),
-                ));
-            }
-            state.probe_auth_failed.store(false, Ordering::SeqCst);
-            Ok(json!({ "ok": true, "provider": params["provider"] }))
-        }
-        "thread/list" => {
-            let threads = state
-                .threads
-                .lock()
-                .unwrap()
-                .get(workspace)
-                .cloned()
-                .unwrap_or_default();
-            Ok(json!({ "data": threads }))
-        }
-        "areal/thread/start" => {
-            let seq = state.next_thread_seq.fetch_add(1, Ordering::SeqCst);
-            let tid = format!("thr-{workspace}-{seq}");
-            let thread = json!({
-                "id": tid,
-                "workspace": workspace,
-                "options": params["options"],
-                "turns": [],
-                "desktop": { "receipts": [], "configuration": { "revision": 1 } }
-            });
-            state
-                .threads
-                .lock()
-                .unwrap()
-                .entry(workspace.to_owned())
-                .or_default()
-                .push(thread.clone());
-            Ok(json!({ "thread": thread }))
-        }
-        "areal/thread/inspect" => Ok(json!({
-            "threadId": params["threadId"],
-            "configuration": { "revision": 1 },
-        })),
-        "areal/thread/configure" => {
-            let Some(expected_rev) = params["expectedRevision"].as_u64() else {
-                return Err((-32602, "missing field `expectedRevision`".into()));
-            };
-            Ok(json!({
-                "threadId": params["threadId"],
-                "revision": expected_rev + 1,
-                "options": params["options"],
-            }))
-        }
-        "areal/thread/observe" => {
-            let tid = params["threadId"].as_str().unwrap_or("");
-            let receipts: Vec<Value> = state
-                .receipts
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|((t, _), _)| t == tid)
-                .map(|(_, v)| v.clone())
-                .collect();
-            let desktop = if state.hide_receipts_in_observe.load(Ordering::SeqCst) {
-                json!({ "configuration": { "revision": 1 } })
-            } else {
-                json!({ "receipts": receipts, "configuration": { "revision": 1 } })
-            };
-            Ok(json!({
-                "thread": {
-                    "id": tid,
-                    "turns": [],
-                    "desktop": desktop
-                }
-            }))
-        }
-        "areal/turn/submit" => {
-            if params["expectedConfigRevision"].as_u64().is_none() {
-                return Err((-32602, "missing field `expectedConfigRevision`".into()));
-            }
-            if params["intent"]["type"].as_str() != Some("message") {
-                return Err((-32602, "missing field `intent`".into()));
-            }
-            let tid = params["threadId"].as_str().unwrap_or("").to_owned();
-            let rid = params["requestId"].as_str().unwrap_or("").to_owned();
-            let turn_seq = state.next_turn_seq.fetch_add(1, Ordering::SeqCst);
-            let turn_id = format!("turn-{turn_seq}");
-            let receipt = json!({
-                "requestId": rid,
-                "threadId": tid,
-                "turn": { "id": turn_id },
-                "status": "admitted"
-            });
-            if state.drop_on_submit.load(Ordering::SeqCst) {
-                if state.admit_before_drop.load(Ordering::SeqCst) {
-                    state.receipts.lock().unwrap().insert((tid, rid), receipt);
-                }
-                *should_drop = true;
-                return Ok(Value::Null);
-            }
-            state
-                .receipts
-                .lock()
-                .unwrap()
-                .insert((tid.clone(), rid), receipt.clone());
-
-            // 模拟异步流式推送，不阻塞本次回执返回
-            let out_tx = out_tx.clone();
-            let tid_push = tid.clone();
-            let turn_push = turn_id.clone();
-            let user_text = params["intent"]["input"][0]["text"]
-                .as_str()
-                .unwrap_or("ok")
-                .to_owned();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(15)).await;
-                let reply = format!("Echo: {user_text}");
-                let frames = vec![
-                    json!({"jsonrpc":"2.0","method":"turn/started","params":{"threadId":tid_push,"turn":{"id":turn_push}}}),
-                    json!({"jsonrpc":"2.0","method":"item/started","params":{"threadId":tid_push,"turnId":turn_push,"item":{"id":"item-1","type":"agentMessage"}}}),
-                    json!({"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"threadId":tid_push,"turnId":turn_push,"itemId":"item-1","delta":reply}}),
-                    json!({"jsonrpc":"2.0","method":"item/completed","params":{"threadId":tid_push,"turnId":turn_push,"item":{"id":"item-1","type":"agentMessage","text":reply}}}),
-                    json!({"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":tid_push,"turn":{"id":turn_push,"status":"completed"}}}),
-                ];
-                for f in frames {
-                    let _ = out_tx.send(f.to_string());
-                }
-            });
-            Ok(receipt)
-        }
-        "areal/request/read" => {
-            if state.request_read_returns_error.load(Ordering::SeqCst) {
-                return Err((-32603, "internal error".into()));
-            }
-            let tid = params["threadId"].as_str().unwrap_or("").to_owned();
-            let rid = params["requestId"].as_str().unwrap_or("").to_owned();
-            if let Some(receipt) = state.receipts.lock().unwrap().get(&(tid, rid)).cloned() {
-                Ok(json!({ "found": true, "receipt": receipt }))
-            } else {
-                Ok(json!({ "found": false, "receipt": Value::Null }))
-            }
-        }
-        "turn/interrupt" => Ok(json!({ "interrupted": true })),
-        "areal/interaction/respond" => {
-            if params["requestId"].as_str().is_none()
-                || params["threadId"].as_str().is_none()
-                || params["turnId"].as_str().is_none()
-            {
-                return Err((-32602, "missing interaction respond fields".into()));
-            }
-            Ok(json!({ "resolved": true }))
-        }
-        "areal/context/compact" => Ok(json!({ "compacted": true })),
-        _ => Err((-32601, format!("method not found: {method}"))),
-    }
-}
-
-fn new_test_service(base_url: &str, token: Option<&str>) -> (tempfile::TempDir, BotService) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = BotStore::with_arena_config_path(dir.path(), None);
-    let service = BotService::load_with_timeout(store, Duration::from_secs(5)).unwrap();
-    service
-        .configure_arena(ConfigureArenaInput {
-            base_url: Some(Some(base_url.to_owned())),
-            profile: None,
-            token: token.map(str::to_owned),
-            clear_token: false,
-        })
-        .unwrap();
-    (dir, service)
+    (format!("http://{addr}"), handle)
 }
 
 #[test]
-fn store_credentials_isolation_toml_and_validation() {
+fn validates_gateway_urls_and_api_paths_strictly() {
+    assert_eq!(
+        validate_gateway_url("https://PA.EXAMPLE.COM:443/").unwrap(),
+        "https://pa.example.com"
+    );
+    assert!(validate_gateway_url("ws://pa.example.com").is_err());
+    assert!(validate_gateway_url("https://user:pass@pa.example.com").is_err());
+    assert!(validate_gateway_url("https://pa.example.com?token=abc").is_err());
+
+    assert_eq!(
+        validate_api_path("GET", "/api/v1/bots?limit=20").unwrap(),
+        "/api/v1/bots?limit=20"
+    );
+    assert!(validate_api_path("GET", "/api/v1/auth/check?username=alice").is_ok());
+    assert!(validate_api_path("POST", "/api/v1/auth/check?username=alice").is_err());
+    // 禁止通过原始或百分号编码变体绕过专用认证处理器
+    assert!(validate_api_path("POST", "/api/v1/auth/login").is_err());
+    assert!(validate_api_path("POST", "/api/v1/%61uth/login").is_err());
+    assert!(validate_api_path("POST", "/api/v1/auth/%6cogin").is_err());
+    assert!(validate_api_path("POST", "/api/v1/auth/register").is_err());
+    assert!(validate_api_path("POST", "/api/v1/%61uth/register").is_err());
+    assert!(validate_api_path("GET", "/api/v1/%61uth/check?username=alice").is_err());
+    assert!(validate_api_path("GET", "/api/v1/bots/../secret").is_err());
+    assert!(validate_api_path("GET", "/api/v1/bots/%2e%2e/secret").is_err());
+    assert!(validate_api_path("GET", "/api/v1/bots/foo%2fbar").is_err());
+    assert!(validate_api_path("GET", "/healthz").is_err());
+    assert!(validate_api_path("POST", "/api/v1/unknown/route").is_err());
+}
+
+#[tokio::test]
+async fn gateway_config_probe_login_proxy_stream_and_logout_lifecycle() {
     let dir = tempfile::tempdir().unwrap();
-    let store = BotStore::with_arena_config_path(dir.path(), None);
-    let service = BotService::load(store).unwrap();
+    let mock_state = MockGatewayState::new(Some("gw-secret-key"));
+    let (base_url, server_task) = start_mock_gateway(mock_state.clone()).await;
 
-    service
-        .configure_arena(ConfigureArenaInput {
-            base_url: Some(Some("wss://arena.example.test/v1/app-server/".into())),
-            profile: None,
-            token: Some("super-secret-token-xyz".into()),
-            clear_token: false,
-        })
-        .unwrap();
+    let store = GatewayConfigStore::with_env_gateway_url(dir.path(), None);
+    let service = BotGatewayService::load(store).unwrap();
+    let mut events = service.subscribe_events();
 
-    // Token 绝不可出现在公开设置或 registry.json 中
-    let settings = service.settings().unwrap();
-    assert!(settings.ready);
-    assert!(settings.has_token);
-    let settings_json = serde_json::to_string(&settings).unwrap();
-    assert!(!settings_json.contains("super-secret-token-xyz"));
-
-    let registry_raw = std::fs::read_to_string(dir.path().join("bots/registry.json")).unwrap();
-    assert!(!registry_raw.contains("super-secret-token-xyz"));
-    let creds_raw = std::fs::read_to_string(dir.path().join("bots/credentials.json")).unwrap();
-    assert!(creds_raw.contains("super-secret-token-xyz"));
-
-    // Clear token
-    service
-        .configure_arena(ConfigureArenaInput {
-            base_url: None,
-            profile: None,
-            token: None,
-            clear_token: true,
-        })
-        .unwrap();
-    assert!(!service.settings().unwrap().has_token);
-    assert!(!service.settings().unwrap().ready);
-
-    // TOML parser handles sections, comments, quotes
-    let toml = r#"
-[dev]
-base_url = "https://dev.example.test/api"
-token = "dev-tok"
-
-[prod]
-# comment
-baseurl = "https://prod.example.test/arena/v1/app-server"
-token = "prod-tok"
-"#;
-    let (prod_url, prod_tok) = parse_arena_toml_profile(toml, "prod").unwrap();
-    assert_eq!(prod_url, "https://prod.example.test/arena/v1/app-server");
-    assert_eq!(prod_tok, "prod-tok");
-    let (_, dev_tok) = parse_arena_toml_profile(toml, "dev").unwrap();
-    assert_eq!(dev_tok, "dev-tok");
-
-    // Workspace validator rejects traversal & invalid characters
-    assert!(validate_workspace_id("bot-weekly_1").is_ok());
-    assert!(validate_workspace_id("../etc").is_err());
-    assert!(validate_workspace_id("-leading-dash").is_err());
-    assert!(validate_workspace_id("has space").is_err());
-    assert!(validate_workspace_id("").is_err());
-    assert!(validate_workspace_id(&"a".repeat(65)).is_err());
-
-    // CRUD + optimistic concurrency
-    let created = service
-        .create(CreateBotInput {
-            name: "周报助手".into(),
-            avatar: Some("📝".into()),
-            description: Some("整理周报".into()),
-            workspace: Some("weekly-helper".into()),
-            starter_prompts: vec!["汇总本周进展".into()],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: "用中文要点输出".into(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-    let rev = created["revision"].as_u64().unwrap();
-    assert_eq!(created["bot"]["workspace"], "weekly-helper");
-
-    // Duplicate workspace rejected
-    assert!(
-        service
-            .create(CreateBotInput {
-                name: "重复".into(),
-                avatar: None,
-                description: None,
-                workspace: Some("weekly-helper".into()),
-                starter_prompts: vec![],
-                system_prompt_mode: SystemPromptMode::PersonalAgent,
-                preferences: String::new(),
-                model_override: None,
-                provider_sync_mode: ProviderSyncMode::Auto,
-            })
-            .is_err()
-    );
-
-    // Wrong expectedRevision rejected on remove
-    let err = service.remove(&bot_id, Some(rev + 99)).unwrap_err();
-    assert_eq!(err.to_string(), "TARGET_CHANGED");
-
-    service.remove(&bot_id, Some(rev)).unwrap();
-    assert_eq!(service.list().unwrap()["bots"].as_array().unwrap().len(), 0);
-}
-
-#[tokio::test]
-async fn wake_single_flight_prompt_injection_and_provider_health() {
-    let mut state = MockArenaState::new();
-    Arc::get_mut(&mut state).unwrap().handshake_delay_ms = 60;
-    state.probe_auth_failed.store(true, Ordering::SeqCst);
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
-
-    let created = service
-        .create(CreateBotInput {
-            name: "日程助手".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("calendar-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: "偏好上午安排深度工作".into(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-
-    // 4 个并发 connect 必须合并为 1 次 WS 建连
-    let (r1, r2, r3, r4) = tokio::join!(
-        service.connect(&bot_id),
-        service.connect(&bot_id),
-        service.connect(&bot_id),
-        service.connect(&bot_id),
-    );
-    let res = r1.unwrap();
-    assert!(r2.is_ok() && r3.is_ok() && r4.is_ok());
-    assert_eq!(state.connections.load(Ordering::SeqCst), 1);
-
-    // 验证 Personal Agent systemPrompt 与 appendInstructions 均注入到了 areal/thread/start
-    let starts = state.calls_for("areal/thread/start");
-    assert_eq!(starts.len(), 1);
-    assert_eq!(
-        starts[0].1["options"]["systemPrompt"],
-        json!(PERSONAL_AGENT_BASE_PROMPT)
-    );
-    assert_eq!(
-        starts[0].1["options"]["appendInstructions"],
-        json!("偏好上午安排深度工作")
-    );
-
-    // 探测 401 应准确上报 authFailed
-    assert_eq!(res["providerHealth"]["status"], "authFailed");
-    assert_eq!(
-        res["providerHealth"]["supportsCredentialRegistration"],
-        false
-    );
-
-    // 尝试覆盖受管内置 arena provider 应返回 PROVIDER_MANAGED
-    let managed_err = service
-        .upsert_provider(
-            &bot_id,
-            json!({
-                "id": "arena",
-                "baseUrl": "https://custom.local/v1",
-                "protocol": "responses",
-                "models": ["gpt-6.1-terra"]
-            }),
-            None,
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(managed_err.to_string(), "PROVIDER_MANAGED");
-
-    // 远端不支持 areal/plugin/credentials/register 时，传入 apiKey 必须诚实报错 REMOTE_CREDENTIAL_UNSUPPORTED
-    let cred_err = service
-        .upsert_provider(
-            &bot_id,
-            json!({
-                "id": "custom",
-                "baseUrl": "https://custom.local/v1",
-                "protocol": "responses",
-                "apiKey": "secret-token-value",
-                "models": ["gpt-6.1-terra"]
-            }),
-            None,
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(cred_err.to_string(), "REMOTE_CREDENTIAL_UNSUPPORTED");
-
-    // 调用 upsertProvider（无自定义 apiKey）应将 baseUrl 规范化为 /responses，热同步 modelOverride 并返回 bot
-    let upserted = service
-        .upsert_provider(
-            &bot_id,
-            json!({
-                "id": "custom",
-                "baseUrl": "https://custom.local/v1",
-                "apiStyle": "openai-responses"
-            }),
-            None,
-            Some(BotModelRef {
-                provider_id: Some("custom".into()),
-                model_id: "gpt-6.1-terra".into(),
-            }),
-        )
+    // 1. 初始状态未配置
+    let initial = dispatch(&service, "bots.read", &json!({"operation": "status"}))
         .await
         .unwrap();
-    assert_eq!(upserted["providerHealth"]["status"], "ready");
-    assert_eq!(upserted["bot"]["id"], bot_id);
-    assert_eq!(upserted["bot"]["modelOverride"]["providerId"], "custom");
-    assert_eq!(upserted["bot"]["modelOverride"]["modelId"], "gpt-6.1-terra");
-    let upsert_calls = state.calls_for("areal/provider/upsert");
-    let last_wire = &upsert_calls.last().unwrap().1["provider"];
-    assert_eq!(last_wire["endpoint"], "https://custom.local/v1/responses");
-    assert_eq!(last_wire["protocol"], "responses");
-    assert_eq!(last_wire["models"], json!(["gpt-6.1-terra"]));
+    assert_eq!(initial["gatewayUrlSource"], "unconfigured");
+    assert_eq!(initial["signedIn"], false);
+    assert_eq!(initial["hasApiToken"], false);
 
-    server.abort();
-}
+    // 2. 保存前先 probe 验证
+    let probe = dispatch(
+        &service,
+        "bots.read",
+        &json!({
+            "operation": "probe",
+            "gatewayUrl": base_url,
+            "apiToken": "gw-secret-key"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(probe["ok"], true);
+    assert_eq!(probe["arenaEnabled"], true);
 
-#[tokio::test]
-async fn dynamic_preferences_hot_sync_sleeping_and_ready() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
+    // 3. 保存配置：明文 token 不出现在 status 响应里
+    let configured = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "gatewayUrl": base_url,
+            "apiToken": "gw-secret-key"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(configured["status"]["gatewayUrlSource"], "saved");
+    assert_eq!(configured["status"]["hasApiToken"], true);
+    assert!(!configured.to_string().contains("gw-secret-key"));
 
-    let created = service
-        .create(CreateBotInput {
-            name: "写作助手".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("writer-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: "第一版偏好".into(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
+    // 4. 公开检查用户名
+    let checked = dispatch(
+        &service,
+        "bots.read",
+        &json!({
+            "operation": "request",
+            "path": "/api/v1/auth/check?username=alice"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(checked["ok"], true);
+    assert_eq!(checked["body"]["unclaimed"], true);
 
-    // 首次 connect 创建线程并同步 v1
-    service.connect(&bot_id).await.unwrap();
-    assert_eq!(state.calls_for("areal/thread/configure").len(), 0);
+    // 5. 历史未认领账号返回 409 account_unclaimed 且不标为 UNKNOWN
+    let unclaimed = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "migrated_user",
+            "password": "secret123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unclaimed["ok"], false);
+    assert_eq!(unclaimed["status"], 409);
+    assert_eq!(unclaimed["code"], "account_unclaimed");
+    assert!(!unclaimed["submissionUnknown"].as_bool().unwrap_or(false));
 
-    // Ready 状态直接更新偏好 -> 立即触发 areal/thread/configure
-    let updated = service
-        .update(UpdateBotInput {
-            id: bot_id.clone(),
-            expected_revision: None,
-            name: None,
-            avatar: None,
-            description: None,
-            starter_prompts: None,
-            system_prompt_mode: None,
-            preferences: Some("第二版偏好：短句输出".into()),
-            model_override: None,
-            provider_sync_mode: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(updated["bot"]["preferencesDirty"], false);
-    let configs = state.calls_for("areal/thread/configure");
-    assert_eq!(configs.len(), 1);
-    assert_eq!(
-        configs[0].1["options"]["appendInstructions"],
-        json!("第二版偏好：短句输出")
-    );
+    // 6. 正常登录：Host 截留 token 落盘、剥离返回、建立 WS 流（使用 Header 而非 Query）
+    let logged_in = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "alice",
+            "password": "secret123",
+            "clientType": "desktop",
+            "deviceName": "AReaL GUI"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(logged_in["ok"], true);
+    assert_eq!(logged_in["user"]["username"], "alice");
+    assert!(!logged_in.to_string().contains("sess-token-1"));
 
-    // 断开进入 Sleeping 后修改偏好 -> 标脏，不立刻建连
-    service.disconnect(&bot_id).unwrap();
-    let dirty = service
-        .update(UpdateBotInput {
-            id: bot_id.clone(),
-            expected_revision: None,
-            name: None,
-            avatar: None,
-            description: None,
-            starter_prompts: None,
-            system_prompt_mode: None,
-            preferences: Some("第三版偏好：英文回复".into()),
-            model_override: None,
-            provider_sync_mode: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(dirty["bot"]["preferencesDirty"], true);
-    assert_eq!(state.calls_for("areal/thread/configure").len(), 1);
-
-    // 下次 observe 唤醒时自动补同步 areal/thread/configure
-    let observed = service.observe(&bot_id).await.unwrap();
-    assert_eq!(observed["bot"]["preferencesDirty"], false);
-    let configs = state.calls_for("areal/thread/configure");
-    assert_eq!(configs.len(), 2);
-    assert_eq!(
-        configs[1].1["options"]["appendInstructions"],
-        json!("第三版偏好：英文回复")
-    );
-
-    server.abort();
-}
-
-#[tokio::test]
-async fn send_streaming_events_preview_and_control_ops() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
-
-    let created = service
-        .create(CreateBotInput {
-            name: "测试助手".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("stream-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: String::new(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-    let mut rx = service.subscribe_events();
-
-    let sent = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "你好 Bot"})],
-            "req-stream-1",
-        )
-        .await
-        .unwrap();
-    assert_eq!(sent["admissionState"], "accepted");
-    assert_eq!(sent["submissionUnknown"], false);
-
-    // 收集流式事件直到 turnCompleted
-    let mut kinds = Vec::new();
+    // 等待 WS 连接成功并收到推送事件
+    let mut saw_connected = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await
-            && ev["botId"].as_str() == Some(&bot_id)
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await
+            && ev["kind"] == "streamStateChanged"
+            && ev["state"]["phase"] == "connected"
         {
-            let kind = ev["kind"].as_str().unwrap_or("").to_owned();
-            kinds.push(kind.clone());
-            if kind == "turnCompleted" {
-                break;
-            }
-        }
-    }
-    assert!(kinds.contains(&"turnStarted".to_owned()), "kinds={kinds:?}");
-    assert!(
-        kinds.contains(&"messageDelta".to_owned()),
-        "kinds={kinds:?}"
-    );
-    assert!(
-        kinds.contains(&"itemCompleted".to_owned()),
-        "kinds={kinds:?}"
-    );
-    assert!(
-        kinds.contains(&"turnCompleted".to_owned()),
-        "kinds={kinds:?}"
-    );
-
-    // 摘要应更新为 Agent 回复
-    let detail = service.get(&bot_id).unwrap();
-    assert_eq!(detail["bot"]["lastMessagePreview"], "Echo: 你好 Bot");
-    let first_thread = detail["bot"]["activeThreadId"].as_str().unwrap().to_owned();
-
-    // interrupt / respondInteraction / compact / resetConversation
-    assert_eq!(
-        service.interrupt(&bot_id).await.unwrap()["interrupted"],
-        true
-    );
-    service
-        .respond_interaction(
-            &bot_id,
-            "int-1",
-            json!({"turnId": "turn-1", "decision": "approve"}),
-        )
-        .await
-        .unwrap();
-    service.compact(&bot_id).await.unwrap();
-    let reset = service.reset_conversation(&bot_id).await.unwrap();
-    let second_thread = reset["bot"]["activeThreadId"].as_str().unwrap().to_owned();
-    assert_ne!(first_thread, second_thread);
-    assert_eq!(reset["bot"]["workspace"], "stream-bot");
-
-    server.abort();
-}
-
-#[tokio::test]
-async fn unknown_submission_never_replays_and_reconciles_authoritatively() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
-
-    let created = service
-        .create(CreateBotInput {
-            name: "可靠性助手".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("reconcile-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: String::new(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-
-    // Case A: 远端受理后立刻断连 -> UNKNOWN，不得重放，reconcile 后收敛为 admitted
-    state.drop_on_submit.store(true, Ordering::SeqCst);
-    state.admit_before_drop.store(true, Ordering::SeqCst);
-    let unknown = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "转账 100"})],
-            "req-unknown-a",
-        )
-        .await
-        .unwrap();
-    assert_eq!(unknown["admissionState"], "unknown");
-    assert_eq!(unknown["submissionUnknown"], true);
-    assert_eq!(state.calls_for("areal/turn/submit").len(), 1);
-
-    // 同一 requestId + 相同内容再次 send：直接返回 unknown，绝不重发 RPC
-    let same = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "转账 100"})],
-            "req-unknown-a",
-        )
-        .await
-        .unwrap();
-    assert_eq!(same["admissionState"], "unknown");
-    assert_eq!(state.calls_for("areal/turn/submit").len(), 1);
-
-    // 不同内容 send：必须被 SUBMISSION_PENDING 拦住
-    let blocked = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "另一条消息"})],
-            "req-other",
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(blocked.to_string(), "SUBMISSION_PENDING");
-
-    // reconcile 查回执 -> admitted 并解除 pendingSubmission
-    state.drop_on_submit.store(false, Ordering::SeqCst);
-    let rec_a = service.reconcile(&bot_id).await.unwrap();
-    assert_eq!(rec_a["status"], "admitted");
-    assert_eq!(rec_a["pending"], false);
-    assert!(service.get(&bot_id).unwrap()["bot"]["pendingSubmission"].is_null());
-
-    // Case B: 远端未受理即断连，且 observe 缺少权威 receipts 且 request/read 失败 -> 保持 unknown
-    state.drop_on_submit.store(true, Ordering::SeqCst);
-    state.admit_before_drop.store(false, Ordering::SeqCst);
-    let _ = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "测试未受理"})],
-            "req-unknown-b",
-        )
-        .await
-        .unwrap();
-    state.drop_on_submit.store(false, Ordering::SeqCst);
-    state
-        .request_read_returns_error
-        .store(true, Ordering::SeqCst);
-    state.hide_receipts_in_observe.store(true, Ordering::SeqCst);
-    let rec_still_unknown = service.reconcile(&bot_id).await.unwrap();
-    assert_eq!(rec_still_unknown["status"], "unknown");
-    assert_eq!(rec_still_unknown["pending"], true);
-
-    // 恢复权威证据 -> reconcile 明确收敛为 notAdmitted
-    state
-        .request_read_returns_error
-        .store(false, Ordering::SeqCst);
-    state
-        .hide_receipts_in_observe
-        .store(false, Ordering::SeqCst);
-    let rec_b = service.reconcile(&bot_id).await.unwrap();
-    assert_eq!(rec_b["status"], "notAdmitted");
-    assert_eq!(rec_b["pending"], false);
-
-    server.abort();
-}
-
-#[tokio::test]
-async fn draining_transitions_to_sleeping_and_auto_wakes_on_next_send() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
-
-    let created = service
-        .create(CreateBotInput {
-            name: "休眠测试".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("drain-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: String::new(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-    let mut rx = service.subscribe_events();
-
-    service.connect(&bot_id).await.unwrap();
-    assert_eq!(
-        service.get(&bot_id).unwrap()["bot"]["connectionState"]["kind"],
-        "ready"
-    );
-    assert_eq!(state.connections.load(Ordering::SeqCst), 1);
-
-    // 模拟 Arena 发送 areal/server/draining
-    state.push_notification(
-        "drain-bot",
-        "areal/server/draining",
-        json!({ "reason": "idle" }),
-    );
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    let mut saw_sleeping = false;
-    while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
-            && ev["kind"] == "stateChanged"
-            && ev["botId"] == bot_id
-            && ev["state"]["kind"] == "sleeping"
-        {
-            saw_sleeping = true;
+            saw_connected = true;
             break;
         }
     }
-    assert!(
-        saw_sleeping,
-        "expected draining to transition bot to sleeping"
-    );
+    assert!(saw_connected, "expected WS stream to reach connected phase");
 
-    // 下次 send 自动重新建连并成功
-    let sent = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "醒来干活"})],
-            "req-after-drain",
-        )
-        .await
-        .unwrap();
-    assert_eq!(sent["admissionState"], "accepted");
-    assert_eq!(state.connections.load(Ordering::SeqCst), 2);
-
-    server.abort();
-}
-
-#[tokio::test]
-async fn lru_eviction_preserves_bot_with_active_turn() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
-
-    let mut ids = Vec::new();
-    for i in 1..=6 {
-        let created = service
-            .create(CreateBotInput {
-                name: format!("Bot {i}"),
-                avatar: None,
-                description: None,
-                workspace: Some(format!("pool-bot-{i}")),
-                starter_prompts: vec![],
-                system_prompt_mode: SystemPromptMode::PersonalAgent,
-                preferences: String::new(),
-                model_override: None,
-                provider_sync_mode: ProviderSyncMode::Auto,
-            })
-            .unwrap();
-        ids.push(created["bot"]["id"].as_str().unwrap().to_owned());
+    // 核验 WS 鉴权全部通过 HTTP Header，URL 中不含 token
+    {
+        let headers = mock_state.ws_auth_headers.lock().unwrap();
+        assert!(!headers.is_empty());
+        let (auth, gw, uri) = &headers[0];
+        assert_eq!(auth.as_deref(), Some("Bearer sess-token-1"));
+        assert_eq!(gw.as_deref(), Some("gw-secret-key"));
+        assert!(!uri.contains("sess-token-1"));
     }
 
-    // 依次连接前 5 个 Bot（填满连接池上限 5）
-    for id in &ids[..5] {
-        service.connect(id).await.unwrap();
-    }
-    // 标记 Bot 1 正在运行 turn（未结束）
-    state.push_notification(
-        "pool-bot-1",
-        "turn/started",
-        json!({ "turn": { "id": "busy-turn-1" } }),
-    );
-    tokio::time::sleep(Duration::from_millis(40)).await;
-    assert_eq!(
-        service.get(&ids[0]).unwrap()["bot"]["activeTurnId"],
-        json!("busy-turn-1")
-    );
-
-    // 连接第 6 个 Bot，应驱逐某个空闲 Bot，而绝不能驱逐正在跑 turn 的 Bot 1
-    service.connect(&ids[5]).await.unwrap();
-    assert_eq!(
-        service.get(&ids[0]).unwrap()["bot"]["connectionState"]["kind"],
-        "ready"
-    );
-    assert_eq!(
-        service.get(&ids[5]).unwrap()["bot"]["connectionState"]["kind"],
-        "ready"
-    );
-
-    let sleeping_idle = ids[1..5]
-        .iter()
-        .filter(|id| service.get(id).unwrap()["bot"]["connectionState"]["kind"] == "sleeping")
-        .count();
-    assert_eq!(sleeping_idle, 1, "expected exactly 1 idle bot evicted");
-
-    server.abort();
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn host_gateway_validates_fields_and_propagates_unknown_admission() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let dir = tempfile::tempdir().unwrap();
-    let host = crate::server::schedules::tests::fixture(dir.path());
-
-    // 未知字段必须被拒绝
-    let bad = super::gateway(
-        &host,
-        "bots.read",
-        &json!({"params": {"operation": "list", "unexpectedField": 1}}),
-    )
-    .await;
-    assert!(bad.is_err());
-
-    // bots.read 不允许携带 commandId
-    let bad_cmd = super::gateway(
-        &host,
-        "bots.read",
-        &json!({"commandId": "01234567-89ab-cdef-0123-456789abcdef", "params": {"operation": "list"}}),
-    )
-    .await;
-    assert!(bad_cmd.is_err());
-
-    // 配置 Arena + 创建 Bot + 触发 UNKNOWN
-    let cmd_id = uuid::Uuid::new_v4().to_string();
-    let cfg = super::gateway(
-        &host,
-        "bots.command",
-        &json!({
-            "commandId": cmd_id,
-            "params": {
-                "operation": "configureArena",
-                "baseUrl": base_url,
-                "token": "test-arena-token"
-            }
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(cfg["admissionState"], "accepted");
-
-    let created = super::gateway(
-        &host,
-        "bots.command",
-        &json!({
-            "commandId": uuid::Uuid::new_v4().to_string(),
-            "params": {
-                "operation": "create",
-                "name": "网关测试 Bot",
-                "workspace": "gw-bot"
-            }
-        }),
-    )
-    .await
-    .unwrap();
-    let bot_id = created["receipt"]["bot"]["id"].as_str().unwrap().to_owned();
-
-    state.drop_on_submit.store(true, Ordering::SeqCst);
-    let send_res = super::gateway(
-        &host,
-        "bots.command",
-        &json!({
-            "commandId": uuid::Uuid::new_v4().to_string(),
-            "params": {
-                "operation": "send",
-                "id": bot_id,
-                "text": "断网测试"
-            }
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(send_res["admissionState"], "unknown");
-    assert_eq!(send_res["submissionUnknown"], true);
-
-    server.abort();
-}
-
-#[tokio::test]
-async fn shared_model_requires_matching_remote_provider_and_live_authorization() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
-    let created = service
-        .create(CreateBotInput {
-            name: "Harness model".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("harness-model".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: String::new(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
+    // 推送自定义事件并验证透传为 bots.event gatewayEvent
+    let _ = mock_state.ws_tx.send(
+        json!({
+            "type": "message.delta",
+            "botId": "bot_1",
+            "payload": {"messageId": "m1", "delta": "你好"}
         })
-        .unwrap();
-    let id = created["bot"]["id"].as_str().unwrap();
-    let model = BotModelRef {
-        provider_id: Some("arena".into()),
-        model_id: "mock-flash".into(),
-    };
-    let provider = json!({"endpoint":"https://mock.arena.local/v1/chat/completions", "protocol":"chat-completions"});
-    let wrong = json!({"endpoint":"https://other.example/v1/chat/completions", "protocol":"chat-completions"});
-    assert_eq!(
-        service
-            .check_harness_model(id, &model, &wrong, true)
-            .await
-            .unwrap_err()
-            .to_string(),
-        "BOT_MODEL_AUTH_REQUIRED"
+        .to_string(),
     );
-    state.probe_auth_failed.store(true, Ordering::SeqCst);
-    assert_eq!(
-        service
-            .check_harness_model(id, &model, &provider, true)
-            .await
-            .unwrap_err()
-            .to_string(),
-        "BOT_MODEL_AUTH_REQUIRED"
-    );
-    assert!(state.calls_for("areal/turn/submit").is_empty());
-    state.probe_auth_failed.store(false, Ordering::SeqCst);
-    service
-        .check_harness_model(id, &model, &provider, true)
-        .await
-        .unwrap();
-    assert_eq!(
-        state.calls_for("areal/provider/probe").last().unwrap().1["model"],
-        "mock-flash"
-    );
-    let sent = service
-        .send(
-            id,
-            vec![json!({"type":"text","text":"Shared model test"})],
-            "shared-model-test",
-        )
-        .await
-        .unwrap();
-    assert_eq!(sent["admissionState"], "accepted");
-    assert_eq!(state.calls_for("areal/turn/submit").len(), 1);
-    assert!(
-        state
-            .calls_for("areal/plugin/credentials/register")
-            .is_empty()
-    );
-    assert!(state.calls_for("areal/provider/upsert").is_empty());
-    server.abort();
-}
-
-/// 真实 EnvArena `[prod]` 端到端冒烟验证（隔离 tempdir，不触碰真实 `~/.areal`）。
-/// 运行命令：`TMPDIR=/tmp .agents/scripts/with-ci-env.sh cargo test -p areal-host live_env_arena_prod_smoke -- --ignored --nocapture`
-#[tokio::test]
-#[ignore]
-async fn live_env_arena_prod_smoke() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = BotStore::new(dir.path());
-    let service = BotService::load(store).unwrap();
-
-    // 使用 ~/.arena-online-gateway/config.toml 中的 [prod] 配置
-    let settings = service.settings().unwrap();
-    assert!(
-        settings.ready && settings.has_token,
-        "Expected ~/.arena-online-gateway/config.toml to provide Arena credentials"
-    );
-
-    let workspace = std::env::var("ARENA_SMOKE_WORKSPACE").unwrap_or_else(|_| {
-        format!(
-            "bot-model-smoke-{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..12]
-        )
-    });
-    let created = service
-        .create(CreateBotInput {
-            name: "Phase1 Live Smoke Bot".into(),
-            avatar: Some("🧪".into()),
-            description: Some("Host Stage 1 live smoke test".into()),
-            workspace: Some(workspace),
-            starter_prompts: vec!["汇报当前状态".into()],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: "请始终用简短中文回复。".into(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-
-    let connected = service.connect(&bot_id).await.unwrap();
-    println!(
-        "LIVE CONNECT OK: state={}, models={}, providers={}, providerHealth={}",
-        connected["bot"]["connectionState"],
-        connected["models"].as_array().map(|a| a.len()).unwrap_or(0),
-        connected["providers"]
-            .as_array()
-            .map(|a| a.len())
-            .unwrap_or(0),
-        connected["providerHealth"]
-    );
-    assert_eq!(connected["bot"]["connectionState"]["kind"], "ready");
-    assert!(connected["bot"]["activeThreadId"].as_str().is_some());
-
-    // 验证偏好热更新（areal/thread/configure）
-    let updated = service
-        .update(UpdateBotInput {
-            id: bot_id.clone(),
-            expected_revision: None,
-            name: None,
-            avatar: None,
-            description: None,
-            starter_prompts: None,
-            system_prompt_mode: None,
-            preferences: Some("请始终用简短中文回复，并附带日期。".into()),
-            model_override: None,
-            provider_sync_mode: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(updated["bot"]["preferencesDirty"], false);
-
-    // 验证 observe + models + disconnect
-    let observed = service.observe(&bot_id).await.unwrap();
-    assert!(observed["thread"]["id"].as_str().is_some());
-    let models = service.models(&bot_id).await.unwrap();
-    assert!(!models["models"].as_array().unwrap().is_empty());
-
-    let request = uuid::Uuid::new_v4().to_string();
-    let marker = "AREAL_BOT_SMOKE_OK";
-    let sent = service
-        .send(
-            &bot_id,
-            vec![json!({
-                "type":"text", "text":format!("Reply with exactly {marker}.")
-            })],
-            &request,
-        )
-        .await
-        .unwrap();
-    assert_eq!(sent["admissionState"], "accepted");
-    let turn_id = sent["receipt"]["turn"]["id"]
-        .as_str()
-        .or_else(|| sent["receipt"]["turnId"].as_str())
-        .expect("remote receipt has a turn ID");
-    tokio::time::timeout(std::time::Duration::from_secs(90), async {
-        loop {
-            let view = service.observe(&bot_id).await.unwrap();
-            let turns = view["thread"]["turns"].as_array().unwrap();
-            if let Some(turn) = turns.iter().find(|turn| turn["id"] == turn_id) {
-                let status = turn["status"].as_str().unwrap_or("");
-                if status == "completed" {
-                    assert!(turn["items"].as_array().unwrap().iter().any(|item| {
-                        item["type"] == "agentMessage"
-                            && item["text"]
-                                .as_str()
-                                .is_some_and(|text| text.contains(marker))
-                    }));
-                    assert_eq!(turns.iter().filter(|turn| turn["id"] == turn_id).count(), 1);
-                    break;
-                }
-                assert_ne!(status, "failed", "remote inference failed");
-                assert_ne!(status, "interrupted");
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let mut saw_delta = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await
+            && ev["kind"] == "gatewayEvent"
+            && ev["event"]["type"] == "message.delta"
+            && ev["event"]["payload"]["delta"] == "你好"
+        {
+            saw_delta = true;
+            break;
         }
-    })
+    }
+    assert!(saw_delta, "expected gatewayEvent message.delta");
+
+    // 7. 代理读取与写入 + PATCH /api/v1/me 同步更新本地缓存用户
+    let bots_resp = dispatch(
+        &service,
+        "bots.read",
+        &json!({
+            "operation": "request",
+            "path": "/api/v1/bots"
+        }),
+    )
     .await
-    .expect("remote turn did not complete");
-    println!("LIVE SEND OK: original remote turn completed and returned the marker");
+    .unwrap();
+    assert_eq!(bots_resp["ok"], true);
+    assert_eq!(bots_resp["body"]["bots"][0]["name"], "调研助手");
 
-    let disc = service.disconnect(&bot_id).unwrap();
-    assert_eq!(disc["bot"]["connectionState"]["kind"], "sleeping");
+    let created_bot = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "request",
+            "method": "POST",
+            "path": "/api/v1/bots",
+            "body": {"name": "新助手", "avatarShape": "star", "avatarColor": "#10B981"}
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created_bot["ok"], true);
+    assert_eq!(created_bot["body"]["bot"]["name"], "新助手");
+
+    let updated_me = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "request",
+            "method": "PATCH",
+            "path": "/api/v1/me",
+            "body": {"displayName": "Alice Chen", "timezone": "Asia/Shanghai"}
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated_me["ok"], true);
+    let st_after_patch = dispatch(&service, "bots.read", &json!({"operation": "status"}))
+        .await
+        .unwrap();
+    assert_eq!(st_after_patch["user"]["displayName"], "Alice Chen");
+
+    // 8. 退出登录清空凭据并通知远端
+    let logged_out = dispatch(&service, "bots.command", &json!({"operation": "logout"}))
+        .await
+        .unwrap();
+    assert_eq!(logged_out["ok"], true);
+    assert!(mock_state.logout_called.load(Ordering::SeqCst));
+    let st_after_logout = dispatch(&service, "bots.read", &json!({"operation": "status"}))
+        .await
+        .unwrap();
+    assert_eq!(st_after_logout["signedIn"], false);
+
+    server_task.abort();
 }
 
 #[tokio::test]
-async fn upsert_provider_registers_credentials_when_supported_and_resyncs_on_wake() {
-    let state = MockArenaState::new();
-    state
-        .supports_credential_registration
-        .store(true, Ordering::SeqCst);
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
+async fn session_401_clears_credentials_and_transport_error_marks_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mock_state = MockGatewayState::new(None);
+    let (base_url, server_task) = start_mock_gateway(mock_state.clone()).await;
 
-    let created = service
-        .create(CreateBotInput {
-            name: "Credential Bot".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("cred-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: String::new(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-    let connected = service.connect(&bot_id).await.unwrap();
-    assert_eq!(
-        connected["providerHealth"]["supportsCredentialRegistration"],
-        true
-    );
+    let store = GatewayConfigStore::with_env_gateway_url(dir.path(), Some(base_url));
+    let service = BotGatewayService::load(store).unwrap();
+    let mut events = service.subscribe_events();
 
-    let upserted = service
-        .upsert_provider(
-            &bot_id,
-            json!({
-                "id": "gateway",
-                "endpoint": "https://gateway.example/api/v1",
-                "protocol": "chatCompletions",
-                "apiKey": "fake-provider-key-for-test",
-                "models": ["model-a"]
-            }),
-            None,
-            Some(BotModelRef {
-                provider_id: Some("gateway".into()),
-                model_id: "model-a".into(),
-            }),
-        )
+    // 环境变量回退生效
+    let st = dispatch(&service, "bots.read", &json!({"operation": "status"}))
         .await
         .unwrap();
-    assert_eq!(upserted["providerHealth"]["status"], "ready");
-    let reg_calls = state.calls_for("areal/plugin/credentials/register");
-    assert_eq!(reg_calls.len(), 1);
-    assert_eq!(
-        reg_calls[0].1["credentials"]["bot_provider_gateway"],
-        "fake-provider-key-for-test"
-    );
-    let upsert_calls = state.calls_for("areal/provider/upsert");
-    assert_eq!(
-        upsert_calls[0].1["provider"]["endpoint"],
-        "https://gateway.example/api/v1/chat/completions"
-    );
-    assert_eq!(
-        upsert_calls[0].1["provider"]["credentialRef"],
-        "bot_provider_gateway"
-    );
+    assert_eq!(st["gatewayUrlSource"], "env");
 
-    // 断连重连后应自动重同步凭据与自定义 Provider
-    service.disconnect(&bot_id).unwrap();
-    service.connect(&bot_id).await.unwrap();
-    assert_eq!(
-        state.calls_for("areal/plugin/credentials/register").len(),
-        2
-    );
-    assert_eq!(state.calls_for("areal/provider/upsert").len(), 2);
+    // 登录成功
+    let login = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "alice",
+            "password": "secret123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(login["ok"], true);
 
-    server.abort();
+    // 模拟服务端令 session 失效 -> 下一次请求收到 401 时自动清态并广播 sessionExpired
+    mock_state.force_401.store(true, Ordering::SeqCst);
+    let expired_resp = dispatch(
+        &service,
+        "bots.read",
+        &json!({"operation": "request", "path": "/api/v1/bots"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(expired_resp["status"], 401);
+
+    let mut saw_expired = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), events.recv()).await
+            && ev["kind"] == "authChanged"
+            && ev["signedIn"] == false
+            && ev["reason"] == "sessionExpired"
+        {
+            saw_expired = true;
+            break;
+        }
+    }
+    assert!(saw_expired);
+
+    // 恢复登录，随后关闭服务器模拟写操作传输中断 -> submissionUnknown == true
+    mock_state.force_401.store(false, Ordering::SeqCst);
+    let relogin = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "alice",
+            "password": "secret123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(relogin["ok"], true);
+
+    server_task.abort();
+    // 指向本地未监听端口，确保必定触发传输错误
+    let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead_listener.local_addr().unwrap();
+    drop(dead_listener);
+    let _ = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "gatewayUrl": format!("http://{dead_addr}")
+        }),
+    )
+    .await
+    .unwrap();
+    let failed_login = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "alice",
+            "password": "secret123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(failed_login["ok"], false);
+    assert_eq!(failed_login["submissionUnknown"], true);
 }
 
 #[tokio::test]
-async fn observe_and_turn_completed_prevent_stuck_active_turn_id() {
-    let state = MockArenaState::new();
-    let (base_url, server) = start_mock_arena(state.clone()).await;
-    let (_dir, service) = new_test_service(&base_url, Some("test-arena-token"));
+async fn cross_origin_credentials_isolated_and_existing_arena_file_does_not_block() {
+    let dir = tempfile::tempdir().unwrap();
+    // 1. 写入旧 Arena 的 bots/credentials.json（含旧字段 token/providerKeys），新 Gateway 凭据文件不应被其阻塞
+    let bots_dir = dir.path().join("bots");
+    areal_local_service::storage::private_dir(&bots_dir).unwrap();
+    std::fs::write(
+        bots_dir.join("credentials.json"),
+        r#"{"token":"old-arena-tok","providerKeys":{"openai":"sk-old"}}"#,
+    )
+    .unwrap();
 
-    let created = service
-        .create(CreateBotInput {
-            name: "Turn State Bot".into(),
-            avatar: None,
-            description: None,
-            workspace: Some("turn-state-bot".into()),
-            starter_prompts: vec![],
-            system_prompt_mode: SystemPromptMode::PersonalAgent,
-            preferences: String::new(),
-            model_override: None,
-            provider_sync_mode: ProviderSyncMode::Auto,
-        })
-        .unwrap();
-    let bot_id = created["bot"]["id"].as_str().unwrap().to_owned();
-    service.connect(&bot_id).await.unwrap();
+    let state_a = MockGatewayState::new(Some("token-a"));
+    let (url_a, task_a) = start_mock_gateway(state_a).await;
 
-    // 发送后 activeTurnId 被设置
-    let sent = service
-        .send(
-            &bot_id,
-            vec![json!({"type": "text", "text": "ping"})],
-            "req-turn-1",
-        )
+    // Gateway B 校验收到的 X-Gateway-Token，用于断言绝不会泄露 A 的 token
+    let seen_b_tokens: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_b_clone = seen_b_tokens.clone();
+    let app_b = Router::new().route(
+        "/healthz",
+        get(move |headers: HeaderMap| {
+            let seen = seen_b_clone.clone();
+            async move {
+                seen.lock().unwrap().push(
+                    headers
+                        .get("x-gateway-token")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned),
+                );
+                (StatusCode::OK, Json(json!({"ok": true, "version": "b"})))
+            }
+        }),
+    );
+    let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url_b = format!("http://{}", listener_b.local_addr().unwrap());
+    let task_b = tokio::spawn(async move {
+        let _ = axum::serve(listener_b, app_b).await;
+    });
+
+    let store = GatewayConfigStore::with_env_gateway_url(dir.path(), None);
+    let service = BotGatewayService::load(store.clone()).unwrap();
+
+    // 旧文件存在时 status 正常可用
+    let initial = dispatch(&service, "bots.read", &json!({"operation": "status"}))
         .await
         .unwrap();
-    let turn_id = sent["receipt"]["turn"]["id"]
-        .as_str()
-        .or_else(|| sent["receipt"]["turnId"].as_str())
-        .unwrap()
-        .to_owned();
-    assert_eq!(sent["bot"]["activeTurnId"], turn_id);
+    assert_eq!(initial["gatewayUrlSource"], "unconfigured");
 
-    // 即使 observe 观察到线程已回到 idle，也必须清空残留的 activeTurnId
-    let observed = service.observe(&bot_id).await.unwrap();
-    assert!(observed["bot"]["activeTurnId"].is_null());
+    // 保存 Gateway A + token-a
+    dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "gatewayUrl": url_a,
+            "apiToken": "token-a"
+        }),
+    )
+    .await
+    .unwrap();
 
-    // 模拟 fast-fail 竞态：turn/completed 先到达，后续再 set_active_turn 不得重新锁死
-    service.mark_turn_completed(&bot_id, Some("turn-fast-fail"));
-    service.set_active_turn(&bot_id, Some("turn-fast-fail".into()));
-    assert!(service.get(&bot_id).unwrap()["bot"]["activeTurnId"].is_null());
+    // 探测 Gateway B（不填 apiToken）时，绝对不能携带 Gateway A 的 token-a
+    let probe_b = dispatch(
+        &service,
+        "bots.read",
+        &json!({
+            "operation": "probe",
+            "gatewayUrl": url_b
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(probe_b["ok"], true);
+    assert_eq!(seen_b_tokens.lock().unwrap().as_slice(), &[None]);
 
-    server.abort();
+    // 切换到 Gateway B（未传新 apiToken）必须清除 Gateway A 的 apiToken
+    let switched = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "gatewayUrl": url_b
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched["status"]["hasApiToken"], false);
+    assert_eq!(switched["status"]["signedIn"], false);
+
+    // 模拟崩溃导致 gateway.json 与 gateway-credentials.json 指向不同 Origin：resolve 不得泄露旧凭据
+    let mut mismatched_creds = store.load_credentials().unwrap();
+    mismatched_creds.gateway_url = Some(url_a.clone());
+    mismatched_creds.api_token = Some("token-a".into());
+    mismatched_creds.session_token = Some("sess-a".into());
+    store.save_credentials(&mismatched_creds).unwrap();
+    let resolved = store.resolve().unwrap();
+    assert_eq!(resolved.api_token, None);
+    assert_eq!(resolved.session_token, None);
+
+    task_a.abort();
+    task_b.abort();
+}
+
+#[tokio::test]
+async fn gateway_api_token_401_preserves_session_and_command_id_deduplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let mock_state = MockGatewayState::new(Some("good-gw-token"));
+    let (base_url, server_task) = start_mock_gateway(mock_state).await;
+
+    let store = GatewayConfigStore::with_env_gateway_url(dir.path(), None);
+    let service = BotGatewayService::load(store).unwrap();
+
+    dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "gatewayUrl": base_url,
+            "apiToken": "good-gw-token"
+        }),
+    )
+    .await
+    .unwrap();
+
+    let login = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "alice",
+            "password": "secret123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(login["ok"], true);
+
+    // 替换为错误的 Gateway API Token（同一地址）：HTTP 与 WS 收到 401 invalid gateway token 不得擦除用户登录态
+    dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "apiToken": "wrong-gw-token"
+        }),
+    )
+    .await
+    .unwrap();
+
+    let bad_gw_resp = dispatch(
+        &service,
+        "bots.read",
+        &json!({"operation": "request", "path": "/api/v1/bots"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bad_gw_resp["status"], 401);
+
+    // 稍等 WS 握手收到 401 后，确认 signedIn 仍然为 true
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let st_after_bad_gw = dispatch(&service, "bots.read", &json!({"operation": "status"}))
+        .await
+        .unwrap();
+    assert_eq!(st_after_bad_gw["signedIn"], true);
+
+    // 恢复正确 API Token 后，无需重新登录即可直接访问
+    dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "apiToken": "good-gw-token"
+        }),
+    )
+    .await
+    .unwrap();
+    let ok_again = dispatch(
+        &service,
+        "bots.read",
+        &json!({"operation": "request", "path": "/api/v1/bots"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok_again["ok"], true);
+
+    // 同一 commandId 重试写入返回原缓存回执（幂等受理）
+    let cmd_params = json!({
+        "operation": "request",
+        "method": "POST",
+        "path": "/api/v1/bots",
+        "body": {"name": "幂等助手"}
+    });
+    let first = service
+        .execute_command_with_id("11111111-1111-4111-8111-111111111111", &cmd_params)
+        .await
+        .unwrap();
+    let second = service
+        .execute_command_with_id("11111111-1111-4111-8111-111111111111", &cmd_params)
+        .await
+        .unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first["receipt"]["body"]["bot"]["name"], "幂等助手");
+
+    server_task.abort();
 }

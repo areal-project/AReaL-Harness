@@ -1,32 +1,22 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  ArrowUp,
-  Bot,
-  Minimize2,
-  MoreHorizontal,
-  Plus,
-  Power,
-  RotateCcw,
-  SlidersHorizontal,
-  Square,
-  X,
-} from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Bot, ChevronRight, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Badge, EmptyState, FeedbackNotice } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
-import { Textarea } from "../components/ui/textarea.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import type { BotModelOption, BotServices } from "../host-bots.js";
+import type { BotServices } from "../host-bots.js";
+import { QUICK_BOT_TEMPLATES, type QuickBotTemplate } from "./botTypes.js";
 import { useBotsWorkspace } from "./useBotsWorkspace.js";
-import { BotAvatar, BotSidebar } from "./BotSidebar.js";
+import { BotMascot } from "./BotMascot.js";
+import { BotSidebar } from "./BotSidebar.js";
+import { BotAuthGate } from "./BotAuthGate.js";
+import { BotAccountView } from "./BotAccountView.js";
+import { BotServicesView } from "./BotServicesView.js";
+import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotMessages } from "./BotMessages.js";
-import { BotSettingsPane } from "./BotSettingsPane.js";
-import { ArenaConfigDialog, CreateBotDialog } from "./BotDialogs.js";
+import { BotComposer, type BotComposerChip } from "./BotComposer.js";
+import { BotInspectorPane } from "./BotInspectorPane.js";
+import { CreateBotDialog, GatewayConfigDialog } from "./BotDialogs.js";
+import { stripMarkdown } from "./botReconcile.js";
 
 export function BotsWorkspace({
   service,
@@ -35,8 +25,8 @@ export function BotsWorkspace({
   sidebarWidth,
   onSidebarWidthChange,
   active,
-  onOpenModelServices,
   drafts,
+  onOpenExternal,
 }: {
   service: BotServices | undefined;
   chrome?: React.ReactNode;
@@ -44,87 +34,321 @@ export function BotsWorkspace({
   sidebarWidth: number;
   onSidebarWidthChange: (width: number) => void;
   active: boolean;
-  onOpenModelServices?: () => void;
   drafts: Map<string, string>;
+  onOpenExternal?: (url: string) => Promise<void> | void;
 }) {
   const { t } = useI18n();
   const model = useBotsWorkspace(service, active);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [harnessModels, setHarnessModels] = useState<BotModelOption[]>([]);
-  useEffect(() => {
-    if (!active || !settingsOpen || !service?.harnessModels) return;
-    let cancelled = false;
-    void service.harnessModels().then(
-      (models) => {
-        if (!cancelled) setHarnessModels(models);
-      },
-      () => {
-        if (!cancelled) setHarnessModels([]);
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [active, settingsOpen, service]);
-  const [expandProviderForm, setExpandProviderForm] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [arenaOpen, setArenaOpen] = useState(false);
-  const [, refreshDraft] = useState(0);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const composingRef = useRef(false);
+  const [gatewayDialogOpen, setGatewayDialogOpen] = useState(false);
+  const [creatingTemplate, setCreatingTemplate] = useState(false);
+  const [, bumpDraft] = useState(0);
+  const chipsByKeyRef = useRef<Map<string, BotComposerChip[]>>(new Map());
 
   const selectedBot = model.selectedBot;
-  const conversation = model.selectedConversation;
-  const draft = selectedBot ? (drafts.get(selectedBot.id) ?? "") : "";
-  function setDraft(id: string, text: string) {
-    if (text) drafts.set(id, text);
-    else drafts.delete(id);
-    refreshDraft((revision) => revision + 1);
-  }
+  // 按（Gateway 地址 + 当前用户 ID + Bot ID）隔离输入框草稿与附加标签，切换账号或切换 Bot 绝不串台。
+  const accountScopeKey = `${model.gatewayStatus?.gatewayUrl ?? ""}::${model.user?.id ?? ""}`;
+  const draftKey = selectedBot ? `${accountScopeKey}::${selectedBot.id}` : "";
+  const draft = draftKey ? (drafts.get(draftKey) ?? "") : "";
+  const chips = draftKey ? (chipsByKeyRef.current.get(draftKey) ?? []) : [];
 
-  // Reset provider auto-expand when switching bots
+  const setDraftForKey = (key: string, nextText: string) => {
+    if (!key) return;
+    if (nextText) drafts.set(key, nextText);
+    else drafts.delete(key);
+    bumpDraft((rev) => rev + 1);
+  };
+
+  const setChipsForKey = (key: string, nextChips: BotComposerChip[]) => {
+    if (!key) return;
+    if (nextChips.length > 0) chipsByKeyRef.current.set(key, nextChips);
+    else chipsByKeyRef.current.delete(key);
+    bumpDraft((rev) => rev + 1);
+  };
+
+  // 当一条此前未知状态的发送经权威历史/WS 确认为已送达时，若输入框仍保留该原草稿，自动清空避免重复发送。
   useEffect(() => {
-    setExpandProviderForm(false);
-  }, [selectedBot?.id]);
+    const confirmed = model.lastConfirmedSubmission;
+    if (!confirmed) return;
+    const confirmedKey = `${accountScopeKey}::${confirmed.botId}`;
+    const currentDraft = drafts.get(confirmedKey) ?? "";
+    const currentChips = chipsByKeyRef.current.get(confirmedKey) ?? [];
+    const composed = [
+      ...currentChips.map((c) => c.content.trim()).filter(Boolean),
+      currentDraft.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    if (composed === confirmed.content) {
+      drafts.delete(confirmedKey);
+      chipsByKeyRef.current.delete(confirmedKey);
+      bumpDraft((rev) => rev + 1);
+    }
+  }, [accountScopeKey, drafts, model.lastConfirmedSubmission]);
 
-  // Auto-resize composer textarea cleanly
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [draft, selectedBot?.id]);
+  const grantedDevices = useMemo(
+    () =>
+      selectedBot ? (model.botDevicesByBot[selectedBot.id] ?? []).filter((g) => g.granted) : [],
+    [model.botDevicesByBot, selectedBot],
+  );
 
-  const handleSend = async (textOverride?: string) => {
-    if (!selectedBot) return;
-    const text = (textOverride ?? draft).trim();
-    if (!text) return;
-    if (!textOverride) setDraft(selectedBot.id, "");
-    const ok = await model.sendMessage(selectedBot.id, text);
-    if (!ok && !textOverride && !drafts.has(selectedBot.id)) {
-      setDraft(selectedBot.id, text);
+  const handleQuickTemplate = async (tpl: QuickBotTemplate) => {
+    if (creatingTemplate) return;
+    setCreatingTemplate(true);
+    try {
+      await model.createBot({
+        name: tpl.title,
+        avatarShape: tpl.shape,
+        avatarColor: tpl.color,
+        tagline: tpl.subtitle,
+        autoGreet: true,
+      });
+    } finally {
+      setCreatingTemplate(false);
     }
   };
 
-  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || composingRef.current || e.keyCode === 229) return;
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (selectedBot && !selectedBot.activeTurnId && !selectedBot.pendingSubmission) {
-        void handleSend();
-      }
-    }
-  };
+  const isBusy = selectedBot
+    ? Boolean(
+        model.sendingByBot[selectedBot.id] ||
+        model.activityByBot[selectedBot.id]?.active ||
+        model.streamingByBot[selectedBot.id],
+      )
+    : false;
+  const activeUnknown = selectedBot ? (model.unknownByBot[selectedBot.id] ?? null) : null;
+  const blockedByUnknown = Boolean(activeUnknown && !activeUnknown.verifiedAbsent);
 
-  const isRunning = Boolean(selectedBot?.activeTurnId);
-  const isSending = selectedBot ? model.sendingBotId === selectedBot.id : false;
-  const isLockedByUnknown = Boolean(selectedBot?.pendingSubmission);
-  const effectiveProviderHealth =
-    conversation.providerHealth ?? selectedBot?.providerHealth ?? null;
-  const modelUnavailable =
-    model.modelAuthorizationRequired ||
-    effectiveProviderHealth?.status === "authFailed" ||
-    effectiveProviderHealth?.status === "unavailable";
+  const renderMainStage = () => {
+    if (!model.available) {
+      return (
+        <div className="bots-center-empty">
+          <EmptyState
+            icon={<Bot size={28} />}
+            title={t("bots.title")}
+            description={t("bots.unavailable")}
+          />
+        </div>
+      );
+    }
+
+    if (model.activeView === "account") {
+      return <BotAccountView model={model} />;
+    }
+
+    if (!model.signedIn) {
+      return <BotAuthGate model={model} onOpenGatewayConfig={() => setGatewayDialogOpen(true)} />;
+    }
+
+    if (model.activeView === "services") {
+      return (
+        <BotServicesView
+          model={model}
+          onSelectBot={(id) => model.selectBot(id)}
+          onOpenExternal={onOpenExternal}
+        />
+      );
+    }
+
+    if (!selectedBot) {
+      return (
+        <div className="bots-center-empty">
+          <div className="bot-empty-templates-card">
+            <div className="bot-auth-hero">
+              <BotMascot shape="mint" color="#FF6B1A" size={56} />
+              <h2>{t("bots.emptyList")}</h2>
+              <p className="bot-auth-subtitle">
+                {model.bots.length === 0 ? t("bots.emptyListHint") : t("bots.selectPrompt")}
+              </p>
+            </div>
+            <div className="bot-template-list">
+              {QUICK_BOT_TEMPLATES.map((tpl) => (
+                <Button
+                  key={tpl.key}
+                  type="button"
+                  variant="surface"
+                  size="auto"
+                  align="start"
+                  disabled={creatingTemplate}
+                  className="w-full gap-3"
+                  data-testid={`bot-empty-tpl-${tpl.key}`}
+                  onClick={() => void handleQuickTemplate(tpl)}
+                >
+                  <BotMascot shape={tpl.shape} color={tpl.color} size={36} />
+                  <div className="bot-template-copy">
+                    <strong>{tpl.title}</strong>
+                    <span>{tpl.subtitle}</span>
+                  </div>
+                  <ChevronRight size={15} />
+                </Button>
+              ))}
+            </div>
+            <div className="bot-auth-actions">
+              <Button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                data-testid="bot-empty-create"
+              >
+                <Plus size={15} />
+                {t("bots.new")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="bots-stage">
+        <div className="bots-chat-column">
+          <header className="bot-header">
+            <div className="bot-header-identity">
+              <BotMascot
+                shape={selectedBot.avatarShape}
+                color={selectedBot.avatarColor}
+                size={32}
+                animated={
+                  selectedBot.computerState === "working" || selectedBot.computerState === "waking"
+                }
+              />
+              <div className="bot-header-titles">
+                <h1 className="bot-header-name" data-testid="bot-active-name">
+                  {selectedBot.name}
+                </h1>
+                <Badge
+                  tone={
+                    selectedBot.computerState === "ready"
+                      ? "success"
+                      : selectedBot.computerState === "error"
+                        ? "danger"
+                        : selectedBot.computerState === "working" ||
+                            selectedBot.computerState === "waking"
+                          ? "warning"
+                          : "neutral"
+                  }
+                >
+                  {t(`bots.state.${selectedBot.computerState}`)}
+                </Badge>
+              </div>
+            </div>
+
+            <div className="bot-header-actions">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={t("bots.chat.refreshMessages")}
+                title={t("bots.chat.refreshMessages")}
+                onClick={() => void model.syncBotChat(selectedBot.id)}
+              >
+                <RefreshCw size={15} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                active={model.inspectorOpen}
+                aria-label={t("bots.inspector.toggle")}
+                title={t("bots.inspector.toggle")}
+                aria-pressed={model.inspectorOpen}
+                onClick={() => model.setInspectorOpen((open) => !open)}
+                data-testid="bot-inspector-toggle"
+              >
+                <SlidersHorizontal size={16} />
+              </Button>
+            </div>
+          </header>
+
+          {model.error && (
+            <FeedbackNotice
+              tone="error"
+              message={model.error}
+              onDismiss={model.clearError}
+              dismissLabel={t("common.close")}
+            />
+          )}
+
+          {model.notice && (
+            <FeedbackNotice
+              tone="info"
+              message={model.notice}
+              onDismiss={model.clearNotice}
+              dismissLabel={t("common.close")}
+            />
+          )}
+
+          <BotProgressStrip
+            routines={model.routinesByBot[selectedBot.id] ?? []}
+            threads={model.threadsByBot[selectedBot.id] ?? []}
+            onCheckThread={(tid) => model.checkExternalThreadNow(selectedBot.id, tid)}
+            onCloseThread={(tid) => model.closeExternalThread(selectedBot.id, tid)}
+            onDraftFollowUp={(peerName, replied) =>
+              setDraftForKey(
+                draftKey,
+                replied ? `帮我拟一条回复给 ${peerName}：` : `帮我跟 ${peerName} 再沟通一下：`,
+              )
+            }
+            onOpenRoutinesTab={() => model.openInspector("routines")}
+          />
+
+          <BotMessages
+            bot={selectedBot}
+            messages={model.messagesByBot[selectedBot.id] ?? []}
+            streaming={model.streamingByBot[selectedBot.id] ?? null}
+            activity={model.activityByBot[selectedBot.id] ?? null}
+            unknownSubmission={activeUnknown}
+            reconciling={Boolean(model.reconcilingByBot[selectedBot.id])}
+            resolvingApproval={model.resolvingApproval}
+            answeringPrompt={model.answeringPrompt}
+            onStarterPrompt={(text) => void model.sendMessage(selectedBot.id, text)}
+            onRefreshMessages={() => void model.syncBotChat(selectedBot.id)}
+            onRecoverUnknown={() => {
+              const recovered = model.recoverUnknownSubmission(selectedBot.id);
+              if (recovered) setDraftForKey(draftKey, recovered);
+            }}
+            onDismissUnknown={() => model.dismissUnknownSubmission(selectedBot.id)}
+            onQuote={(text) => {
+              const snippet = stripMarkdown(text).split("\n")[0]?.slice(0, 80) ?? "";
+              if (snippet) setDraftForKey(draftKey, `> ${snippet}\n\n${draft}`);
+            }}
+            onSendReply={(text) => model.sendMessage(selectedBot.id, text)}
+            onOpenExternal={onOpenExternal}
+            onResolveApproval={(approvalId, decision, note, scope, edited) =>
+              void model.resolveApproval(selectedBot.id, approvalId, decision, note, scope, edited)
+            }
+            onAnswerPrompt={(promptId, opts) =>
+              void model.answerPrompt(selectedBot.id, promptId, opts)
+            }
+            onOpenInspectorTab={(tab) => model.openInspector(tab)}
+          />
+
+          <BotComposer
+            key={draftKey}
+            botName={selectedBot.name}
+            draft={draft}
+            onDraftChange={(next) => setDraftForKey(draftKey, next)}
+            chips={chips}
+            onChipsChange={(next) => setChipsForKey(draftKey, next)}
+            busy={isBusy}
+            blockedByUnknown={blockedByUnknown}
+            grantedDevices={grantedDevices}
+            onSend={(text) => model.sendMessage(selectedBot.id, text)}
+            onInterrupt={() => void model.interruptBot(selectedBot.id)}
+            onUploadAttachment={(params) => model.uploadAttachment(selectedBot.id, params)}
+          />
+        </div>
+
+        {model.inspectorOpen && (
+          <BotInspectorPane
+            bot={selectedBot}
+            model={model}
+            tab={model.inspectorTab}
+            onTabChange={model.setInspectorTab}
+            onClose={() => model.setInspectorOpen(false)}
+          />
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="bots-workspace-root" data-testid="bots-workspace">
@@ -133,245 +357,36 @@ export function BotsWorkspace({
         rail={rail}
         width={sidebarWidth}
         onWidthChange={onSidebarWidthChange}
+        signedIn={model.signedIn}
+        user={model.user}
+        gatewayStatus={model.gatewayStatus}
+        dingTalk={model.dingTalkConnector}
         bots={model.bots}
         selectedBotId={selectedBot?.id ?? null}
-        arena={model.arena}
-        onSelect={model.selectBot}
+        activeView={model.activeView}
+        onSelectBot={model.selectBot}
         onCreate={() => setCreateOpen(true)}
-        onConfigureArena={() => setArenaOpen(true)}
+        onOpenServices={() => model.setActiveView("services")}
+        onOpenAccount={() => model.setActiveView("account")}
+        onReconnectStream={() => void model.reconnectStream()}
       />
 
-      <main className="bots-main">
-        {!model.available ? (
-          <div className="bots-center-empty">
-            <Bot size={36} strokeWidth={1.5} />
-            <p>{t("bots.unavailable")}</p>
-          </div>
-        ) : !selectedBot ? (
-          <div className="bots-center-empty">
-            <div className="bots-empty-icon">
-              <Bot size={32} strokeWidth={1.5} />
-            </div>
-            <h2>{t("bots.title")}</h2>
-            <p>{model.bots.length === 0 ? t("bots.emptyListHint") : t("bots.selectPrompt")}</p>
-            <div className="bots-empty-actions">
-              <Button onClick={() => setCreateOpen(true)} data-testid="bot-empty-create">
-                <Plus size={15} />
-                {t("bots.new")}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="bots-stage">
-            <div className="bots-chat-column">
-              <header className="bot-header">
-                <div className="bot-header-identity">
-                  <BotAvatar avatar={selectedBot.avatar} name={selectedBot.name} size="sm" />
-                  <div className="bot-header-titles">
-                    <h1 className="bot-header-name" data-testid="bot-active-name">
-                      {selectedBot.name}
-                    </h1>
-                    <span
-                      className={`bot-header-status is-${modelUnavailable ? "error" : selectedBot.connectionState.kind}`}
-                    >
-                      <span className="bot-header-status-dot" aria-hidden="true" />
-                      {modelUnavailable
-                        ? t("bots.settings.providerHealthUnavailable")
-                        : t(`bots.state.${selectedBot.connectionState.kind}`)}
-                    </span>
-                  </div>
-                </div>
+      <main className="bots-main">{renderMainStage()}</main>
 
-                <div className="bot-header-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    active={settingsOpen}
-                    aria-label={t("bots.actions.settings")}
-                    title={t("bots.actions.settings")}
-                    aria-pressed={settingsOpen}
-                    onClick={() => {
-                      setExpandProviderForm(false);
-                      setSettingsOpen((open) => !open);
-                    }}
-                    data-testid="bot-settings-toggle"
-                  >
-                    <SlidersHorizontal size={16} />
-                  </Button>
+      <CreateBotDialog
+        open={createOpen}
+        initialCount={model.bots.length}
+        onOpenChange={setCreateOpen}
+        onCreate={model.createBot}
+      />
 
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t("bots.actions.more")}
-                          title={t("bots.actions.more")}
-                        >
-                          <MoreHorizontal size={16} />
-                        </Button>
-                      }
-                    />
-                    <DropdownMenuContent align="end">
-                      {selectedBot.connectionState.kind === "ready" ? (
-                        <DropdownMenuItem onClick={() => void model.disconnectBot(selectedBot.id)}>
-                          <Power size={14} />
-                          {t("bots.actions.sleep")}
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem onClick={() => void model.connectBot(selectedBot.id)}>
-                          <Power size={14} />
-                          {t("bots.actions.wake")}
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuItem
-                        disabled={isLockedByUnknown}
-                        onClick={() => void model.compactBot(selectedBot.id)}
-                      >
-                        <Minimize2 size={14} />
-                        {t("bots.actions.compact")}
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        disabled={isLockedByUnknown}
-                        onClick={() => void model.resetConversation(selectedBot.id)}
-                      >
-                        <RotateCcw size={14} />
-                        {t("bots.actions.reset")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </header>
-
-              {model.error && (
-                <div className="bot-error-bar" role="alert" data-testid="bot-error-bar">
-                  <span>{model.error}</span>
-                  {onOpenModelServices && model.modelAuthorizationRequired && (
-                    <Button variant="ghost" size="sm" onClick={onOpenModelServices}>
-                      {t("bots.settings.openModelServices")}
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("common.close")}
-                    onClick={model.clearError}
-                  >
-                    <X size={14} />
-                  </Button>
-                </div>
-              )}
-
-              <BotMessages
-                bot={selectedBot}
-                messages={conversation.messages}
-                pendingInteractions={conversation.pendingInteractions}
-                providerHealth={effectiveProviderHealth}
-                reconciling={model.reconcilingBotId === selectedBot.id}
-                onStarterPrompt={(prompt) => void handleSend(prompt)}
-                onReconcile={() => void model.reconcileBot(selectedBot.id)}
-                onOpenProviderSettings={() => {
-                  setExpandProviderForm(true);
-                  setSettingsOpen(true);
-                }}
-                onRespondInteraction={(interaction, decision) =>
-                  void model.respondInteraction(selectedBot.id, interaction, decision)
-                }
-              />
-
-              <div className="bot-composer-wrap">
-                <div className="bot-composer-box">
-                  <Textarea
-                    ref={inputRef}
-                    variant="bare"
-                    rows={1}
-                    value={draft}
-                    disabled={isLockedByUnknown}
-                    placeholder={t("bots.chat.placeholder", {
-                      name: selectedBot.name,
-                    })}
-                    onChange={(e) => setDraft(selectedBot.id, e.target.value)}
-                    onCompositionStart={() => {
-                      composingRef.current = true;
-                    }}
-                    onCompositionEnd={() => {
-                      composingRef.current = false;
-                    }}
-                    onKeyDown={handleComposerKeyDown}
-                    data-testid="bot-chat-input"
-                  />
-                  <div className="bot-composer-actions">
-                    {isRunning ? (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="secondary"
-                        shape="pill"
-                        className="size-8"
-                        aria-label={t("bots.chat.stop")}
-                        title={t("bots.chat.stop")}
-                        onClick={() => void model.interruptBot(selectedBot.id)}
-                        data-testid="bot-stop-button"
-                      >
-                        <Square size={14} />
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="icon"
-                        shape="pill"
-                        className="size-8"
-                        aria-label={t("bots.chat.send")}
-                        title={t("bots.chat.send")}
-                        disabled={!draft.trim() || isSending || isLockedByUnknown}
-                        onClick={() => void handleSend()}
-                        data-testid="bot-send-button"
-                      >
-                        <ArrowUp size={16} />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                {selectedBot.connectionState.kind === "sleeping" && !isLockedByUnknown && (
-                  <p className="bot-composer-footnote">{t("bots.banner.sleeping")}</p>
-                )}
-              </div>
-            </div>
-
-            {settingsOpen && (
-              <BotSettingsPane
-                bot={selectedBot}
-                models={conversation.models}
-                harnessModels={harnessModels}
-                onOpenModelServices={onOpenModelServices}
-                providerHealth={effectiveProviderHealth}
-                expandProviderForm={expandProviderForm}
-                onClose={() => setSettingsOpen(false)}
-                onUpdate={model.updateBot}
-                onConnect={() => model.connectBot(selectedBot.id)}
-                onDisconnect={() => model.disconnectBot(selectedBot.id)}
-                onCompact={() => model.compactBot(selectedBot.id)}
-                onResetConversation={() => model.resetConversation(selectedBot.id)}
-                onRemove={async () => {
-                  const ok = await model.removeBot(selectedBot.id);
-                  if (ok) setSettingsOpen(false);
-                  return ok;
-                }}
-                onUpsertProvider={model.upsertProvider}
-              />
-            )}
-          </div>
-        )}
-      </main>
-
-      <CreateBotDialog open={createOpen} onOpenChange={setCreateOpen} onSubmit={model.createBot} />
-
-      <ArenaConfigDialog
-        open={arenaOpen}
-        arena={model.arena}
-        onOpenChange={setArenaOpen}
-        onSubmit={model.configureArena}
+      <GatewayConfigDialog
+        open={gatewayDialogOpen}
+        initialUrl={model.gatewayStatus?.gatewayUrl ?? ""}
+        hasApiToken={Boolean(model.gatewayStatus?.hasApiToken)}
+        onOpenChange={setGatewayDialogOpen}
+        onSave={model.configureGateway}
+        onProbe={model.probeGateway}
       />
     </div>
   );

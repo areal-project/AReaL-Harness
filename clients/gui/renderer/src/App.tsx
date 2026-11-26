@@ -606,7 +606,7 @@ function AppContent({ services }: { services: PlatformServices }) {
                 sidebarWidth={sidebarWidth}
                 onSidebarWidthChange={setSidebarWidth}
                 active={botsOpen}
-                onOpenModelServices={openModelSettings}
+                onOpenExternal={services.openExternal}
               />
             ) : (
               <main

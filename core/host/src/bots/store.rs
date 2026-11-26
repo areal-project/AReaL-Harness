@@ -1,566 +1,198 @@
-//! Bot 注册表与凭据持久化：注册表与凭据分文件存储，测试隔离目录不触碰真实 `~/.areal`。
+//! Bot Gateway 配置与凭据持久化：公开配置与敏感凭据分文件存储，凭据按规范化的 Gateway Origin 严格绑定，测试隔离目录不触碰真实 `~/.areal`。
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub(crate) const MAX_BOTS: usize = 64;
-pub(crate) const MAX_NAME_LEN: usize = 80;
-pub(crate) const MAX_AVATAR_LEN: usize = 32;
-pub(crate) const MAX_DESCRIPTION_LEN: usize = 512;
-pub(crate) const MAX_PREFERENCES_LEN: usize = 16 * 1024;
-pub(crate) const MAX_STARTER_PROMPTS: usize = 6;
-pub(crate) const MAX_STARTER_PROMPT_LEN: usize = 200;
-pub(crate) const MAX_PREVIEW_LEN: usize = 240;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum SystemPromptMode {
-    #[default]
-    PersonalAgent,
-    Default,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum ProviderSyncMode {
-    #[default]
-    Auto,
-    ArenaOnly,
-    HostSync,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct BotModelRef {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider_id: Option<String>,
-    pub model_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct BotCustomProvider {
-    pub id: String,
-    pub endpoint: String,
-    pub protocol: String,
-    pub models: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub credential_ref: Option<String>,
-}
-
-/// 发送前持久化未决提交身份；断线或响应丢失后只能核对原 requestId，禁止盲目重放。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PendingSubmission {
-    pub request_id: String,
-    pub thread_id: String,
-    pub digest: String,
-    pub preview: String,
-    pub created_at: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct BotRecord {
-    pub id: String,
-    pub name: String,
-    pub avatar: String,
-    pub description: String,
-    pub workspace: String,
-    #[serde(default)]
-    pub starter_prompts: Vec<String>,
-    #[serde(default)]
-    pub system_prompt_mode: SystemPromptMode,
-    #[serde(default)]
-    pub preferences: String,
-    #[serde(default = "default_revision_one")]
-    pub preferences_revision: u64,
-    #[serde(default)]
-    pub synced_preferences_revision: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_override: Option<BotModelRef>,
-    #[serde(default)]
-    pub provider_sync_mode: ProviderSyncMode,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub custom_providers: Vec<BotCustomProvider>,
-    pub thread_request_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_thread_id: Option<String>,
-    #[serde(default)]
-    pub last_message_preview: String,
-    #[serde(default)]
-    pub last_active_at: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_submission: Option<PendingSubmission>,
-}
-
-fn default_revision_one() -> u64 {
-    1
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ArenaSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    /// 未显式配置 token 时，可按需读取 `~/.arena-online-gateway/config.toml` 中对应 profile。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
-}
+pub(crate) const ENV_GATEWAY_URL: &str = "AREAL_BOT_GATEWAY_URL";
+const MAX_URL_LEN: usize = 2048;
+const MAX_TOKEN_LEN: usize = 16384;
+const MAX_PATH_LEN: usize = 4096;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct BotRegistry {
-    #[serde(default = "default_version_one")]
+pub(crate) struct GatewayState {
+    #[serde(default = "default_version_two")]
     pub version: u32,
-    #[serde(default)]
-    pub revision: u64,
-    #[serde(default)]
-    pub arena: ArenaSettings,
-    #[serde(default)]
-    pub bots: Vec<BotRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<Value>,
 }
 
-fn default_version_one() -> u32 {
+fn default_version_two() -> u32 {
+    2
+}
+
+fn default_cred_version() -> u32 {
     1
 }
 
-impl Default for BotRegistry {
+impl Default for GatewayState {
     fn default() -> Self {
         Self {
-            version: 1,
-            revision: 0,
-            arena: ArenaSettings::default(),
-            bots: Vec::new(),
+            version: 2,
+            gateway_url: None,
+            user: None,
         }
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// 独立的 Gateway 凭据文件（`gateway-credentials.json`），与旧 Arena `credentials.json` 完全隔离；
+/// 所有凭据显式绑定规范化后的 `gateway_url`，避免跨源泄露或崩溃中断后的错配发送。
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ArenaCredentials {
+pub(crate) struct GatewayCredentials {
+    #[serde(default = "default_cred_version")]
+    pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    token: Option<String>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    provider_keys: std::collections::BTreeMap<String, String>,
+    pub gateway_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
+}
+
+impl Default for GatewayCredentials {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            gateway_url: None,
+            api_token: None,
+            session_token: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ResolvedArenaConfig {
-    pub ws_base_url: String,
-    pub token: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PublicArenaSettings {
-    pub base_url: Option<String>,
-    pub profile: Option<String>,
-    pub has_token: bool,
-    pub source: &'static str,
-    pub ready: bool,
+pub(crate) struct ResolvedGateway {
+    pub gateway_url: Option<String>,
+    pub gateway_url_source: &'static str,
+    pub api_token: Option<String>,
+    pub session_token: Option<String>,
+    pub user: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct BotStore {
+pub(crate) struct GatewayConfigStore {
     root: PathBuf,
-    arena_config_path: Option<PathBuf>,
+    env_gateway_url: Option<String>,
 }
 
-impl BotStore {
+impl GatewayConfigStore {
     pub(crate) fn new(host_home: &Path) -> Self {
-        let arena_config_path =
-            std::env::home_dir().map(|dir| dir.join(".arena-online-gateway").join("config.toml"));
+        let env_gateway_url = std::env::var(ENV_GATEWAY_URL)
+            .ok()
+            .and_then(|raw| validate_gateway_url(&raw).ok());
         Self {
             root: host_home.join("bots"),
-            arena_config_path,
+            env_gateway_url,
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn with_arena_config_path(
-        host_home: &Path,
-        arena_config_path: Option<PathBuf>,
-    ) -> Self {
+    pub(crate) fn with_env_gateway_url(host_home: &Path, env_gateway_url: Option<String>) -> Self {
         Self {
             root: host_home.join("bots"),
-            arena_config_path,
+            env_gateway_url: env_gateway_url.and_then(|raw| validate_gateway_url(&raw).ok()),
         }
     }
 
-    fn registry_path(&self) -> PathBuf {
-        self.root.join("registry.json")
+    fn state_path(&self) -> PathBuf {
+        self.root.join("gateway.json")
     }
 
     fn credentials_path(&self) -> PathBuf {
-        self.root.join("credentials.json")
+        self.root.join("gateway-credentials.json")
     }
 
-    pub(crate) fn load(&self) -> Result<BotRegistry> {
-        let registry =
-            storage::read_optional::<BotRegistry>(&self.registry_path())?.unwrap_or_default();
-        Ok(registry)
+    pub(crate) fn load_state(&self) -> Result<GatewayState> {
+        Ok(storage::read_optional::<GatewayState>(&self.state_path())?.unwrap_or_default())
     }
 
-    pub(crate) fn save(&self, registry: &BotRegistry) -> Result<()> {
+    pub(crate) fn save_state(&self, state: &GatewayState) -> Result<()> {
         storage::private_dir(&self.root)?;
-        storage::write(&self.registry_path(), registry)
+        storage::write(&self.state_path(), state)
     }
 
-    pub(crate) fn save_token(&self, token: Option<&str>) -> Result<()> {
+    pub(crate) fn load_credentials(&self) -> Result<GatewayCredentials> {
+        Ok(
+            storage::read_optional::<GatewayCredentials>(&self.credentials_path())?
+                .unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn save_credentials(&self, creds: &GatewayCredentials) -> Result<()> {
         storage::private_dir(&self.root)?;
-        let mut creds = storage::read_optional::<ArenaCredentials>(&self.credentials_path())?
-            .unwrap_or_default();
-        creds.token = match token {
-            Some(value) => {
-                validate_token(value)?;
-                Some(value.to_owned())
-            }
-            None => None,
-        };
-        storage::write(&self.credentials_path(), &creds)
+        storage::write(&self.credentials_path(), creds)
     }
 
-    pub(crate) fn save_provider_key(&self, credential_ref: &str, api_key: &str) -> Result<()> {
-        validate_token(api_key)?;
-        storage::private_dir(&self.root)?;
-        let mut creds = storage::read_optional::<ArenaCredentials>(&self.credentials_path())?
-            .unwrap_or_default();
-        creds
-            .provider_keys
-            .insert(credential_ref.to_owned(), api_key.to_owned());
-        storage::write(&self.credentials_path(), &creds)
+    /// 原子顺序提交凭据与公开状态：始终先落盘绑定目标 Origin 的凭据，再写公开状态，
+    /// 即使进程在两次落盘之间崩溃，重启后的 `resolve` 也会因 Origin 不匹配拒绝发送旧凭据。
+    pub(crate) fn commit(&self, state: &GatewayState, creds: &GatewayCredentials) -> Result<()> {
+        self.save_credentials(creds)?;
+        self.save_state(state)?;
+        Ok(())
     }
 
-    pub(crate) fn load_provider_key(&self, credential_ref: &str) -> Result<Option<String>> {
-        let creds = storage::read_optional::<ArenaCredentials>(&self.credentials_path())?;
-        Ok(creds
-            .and_then(|c| c.provider_keys.get(credential_ref).cloned())
-            .filter(|v| !v.is_empty()))
-    }
-
-    fn saved_token(&self) -> Result<Option<String>> {
-        let creds = storage::read_optional::<ArenaCredentials>(&self.credentials_path())?;
-        Ok(creds.and_then(|c| c.token).filter(|t| !t.is_empty()))
-    }
-
-    pub(crate) fn public_arena_settings(
+    pub(crate) fn effective_gateway_url(
         &self,
-        settings: &ArenaSettings,
-    ) -> Result<PublicArenaSettings> {
-        let saved_token = self.saved_token()?;
-        if let (Some(base), Some(_)) = (settings.base_url.as_ref(), saved_token.as_ref()) {
-            return Ok(PublicArenaSettings {
-                base_url: Some(base.clone()),
-                profile: settings.profile.clone(),
-                has_token: true,
-                source: "saved",
-                ready: true,
-            });
-        }
-        let profile_name = settings.profile.as_deref().unwrap_or("prod");
-        if let Some((profile_base, _)) = self.load_arena_cli_profile(profile_name)? {
-            let effective_base = settings.base_url.clone().or(Some(profile_base));
-            return Ok(PublicArenaSettings {
-                base_url: effective_base,
-                profile: Some(profile_name.to_owned()),
-                has_token: true,
-                source: if saved_token.is_some() {
-                    "saved"
-                } else {
-                    "arenaCliConfig"
-                },
-                ready: true,
-            });
-        }
-        Ok(PublicArenaSettings {
-            base_url: settings.base_url.clone(),
-            profile: settings.profile.clone(),
-            has_token: saved_token.is_some(),
-            source: if saved_token.is_some() || settings.base_url.is_some() {
-                "saved"
-            } else {
-                "unconfigured"
+        state: &GatewayState,
+    ) -> (Option<String>, &'static str) {
+        match state
+            .gateway_url
+            .as_deref()
+            .and_then(|raw| validate_gateway_url(raw).ok())
+        {
+            Some(url) => (Some(url), "saved"),
+            None => match &self.env_gateway_url {
+                Some(url) => (Some(url.clone()), "env"),
+                None => (None, "unconfigured"),
             },
-            ready: false,
-        })
+        }
     }
 
-    pub(crate) fn resolve_arena_config(
-        &self,
-        settings: &ArenaSettings,
-    ) -> Result<ResolvedArenaConfig> {
-        let saved_token = self.saved_token()?;
-        let profile_name = settings.profile.as_deref().unwrap_or("prod");
-        let cli_profile = if settings.base_url.is_none() || saved_token.is_none() {
-            self.load_arena_cli_profile(profile_name)?
+    pub(crate) fn resolve(&self) -> Result<ResolvedGateway> {
+        let state = self.load_state()?;
+        let creds = self.load_credentials()?;
+        let (gateway_url, gateway_url_source) = self.effective_gateway_url(&state);
+        let cred_bound_url = creds
+            .gateway_url
+            .as_deref()
+            .and_then(|raw| validate_gateway_url(raw).ok());
+        // 仅当凭据文件显式绑定的规范化 Gateway 地址与当前生效地址完全一致时，才解析 apiToken/sessionToken。
+        let origin_matches = gateway_url.is_some() && cred_bound_url == gateway_url;
+        let api_token = if origin_matches {
+            creds.api_token.filter(|v| !v.is_empty())
         } else {
             None
         };
-
-        let raw_base = settings
-            .base_url
-            .clone()
-            .or_else(|| cli_profile.as_ref().map(|(base, _)| base.clone()))
-            .context("ARENA_NOT_CONFIGURED")?;
-        let token = saved_token
-            .or_else(|| cli_profile.as_ref().map(|(_, tok)| tok.clone()))
-            .context("ARENA_NOT_CONFIGURED")?;
-        validate_token(&token)?;
-        let ws_base_url = to_ws_base_url(&raw_base)?;
-        Ok(ResolvedArenaConfig { ws_base_url, token })
-    }
-
-    /// 解析 `~/.arena-online-gateway/config.toml` 中指定 `[profile]` 的 `baseurl` 与 `token`。
-    fn load_arena_cli_profile(&self, profile: &str) -> Result<Option<(String, String)>> {
-        let Some(path) = &self.arena_config_path else {
-            return Ok(None);
+        let session_token = if origin_matches {
+            creds.session_token.filter(|v| !v.is_empty())
+        } else {
+            None
         };
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let text = match std::fs::read_to_string(path) {
-            Ok(content) => content,
-            Err(_) => return Ok(None),
+        let user = if session_token.is_some() {
+            state.user
+        } else {
+            None
         };
-        Ok(parse_arena_toml_profile(&text, profile))
+        Ok(ResolvedGateway {
+            gateway_url,
+            gateway_url_source,
+            api_token,
+            session_token,
+            user,
+        })
     }
 }
 
-pub(crate) fn parse_arena_toml_profile(content: &str, profile: &str) -> Option<(String, String)> {
-    let header = format!("[{profile}]");
-    let mut in_section = false;
-    let mut base_url: Option<String> = None;
-    let mut token: Option<String> = None;
-    for raw_line in content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            in_section = line == header;
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        let value = value.trim();
-        let unquoted = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-            .unwrap_or(value)
-            .trim();
-        if unquoted.is_empty() {
-            continue;
-        }
-        match key {
-            "baseurl" | "base_url" | "url" => base_url = Some(unquoted.to_owned()),
-            "token" | "api_key" => token = Some(unquoted.to_owned()),
-            _ => {}
-        }
-    }
-    match (base_url, token) {
-        (Some(base), Some(tok)) => Some((base, tok)),
-        _ => None,
-    }
-}
-
-pub(crate) fn validate_base_url(raw: &str) -> Result<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
+/// 校验并规范化 Gateway URL（scheme/host 小写、去除默认端口与末尾斜杠），用于同源比对与请求拼接。
+pub(crate) fn validate_gateway_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
     ensure!(
-        !trimmed.is_empty() && trimmed.len() <= 2048,
-        "INVALID_PARAMS"
-    );
-    let url = url::Url::parse(trimmed).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
-    ensure!(
-        matches!(url.scheme(), "http" | "https" | "ws" | "wss")
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none(),
-        "INVALID_PARAMS"
-    );
-    Ok(trimmed.to_owned())
-}
-
-pub(crate) fn to_ws_base_url(raw: &str) -> Result<String> {
-    let normalized = validate_base_url(raw)?;
-    let ws = if let Some(rest) = normalized.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = normalized.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
-        normalized
-    };
-    Ok(ws)
-}
-
-pub(crate) fn build_workspace_ws_url(ws_base_url: &str, workspace: &str) -> Result<String> {
-    validate_workspace_id(workspace)?;
-    let base = ws_base_url.trim_end_matches('/');
-    if base.ends_with("/app-server") {
-        Ok(format!("{base}/{workspace}/"))
-    } else {
-        Ok(format!("{base}/app-server/{workspace}/"))
-    }
-}
-
-pub(crate) fn validate_token(token: &str) -> Result<()> {
-    ensure!(
-        !token.is_empty()
-            && token.len() <= 16384
-            && !token.contains(['\r', '\n', '\0'])
-            && token.bytes().all(|b| (0x20..=0x7e).contains(&b)),
-        "INVALID_PARAMS"
-    );
-    Ok(())
-}
-
-/// EnvArena 要求 workspace 满足 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`。
-pub(crate) fn validate_workspace_id(workspace: &str) -> Result<()> {
-    ensure!(
-        !workspace.is_empty() && workspace.len() <= 64,
-        "INVALID_PARAMS"
-    );
-    let bytes = workspace.as_bytes();
-    ensure!(bytes[0].is_ascii_alphanumeric(), "INVALID_PARAMS");
-    ensure!(
-        bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-'),
-        "INVALID_PARAMS"
-    );
-    Ok(())
-}
-
-pub(crate) fn generate_workspace_id(name: &str) -> String {
-    let mut slug = String::from("bot-");
-    let mut prev_dash = true;
-    for ch in name.chars() {
-        if slug.len() >= 32 {
-            break;
-        }
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && (ch.is_whitespace() || ch == '-' || ch == '_') {
-            slug.push('-');
-            prev_dash = true;
-        }
-    }
-    while slug.ends_with('-') {
-        slug.pop();
-    }
-    if slug.is_empty() || slug == "bot" {
-        slug = String::from("bot");
-    }
-    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
-    format!("{slug}-{suffix}")
-}
-
-pub(crate) fn validate_name(name: &str) -> Result<String> {
-    let trimmed = name.trim();
-    ensure!(
-        !trimmed.is_empty() && trimmed.chars().count() <= MAX_NAME_LEN && !trimmed.contains('\0'),
-        "INVALID_PARAMS"
-    );
-    Ok(trimmed.to_owned())
-}
-
-pub(crate) fn validate_avatar(avatar: &str) -> Result<String> {
-    let trimmed = avatar.trim();
-    ensure!(
-        !trimmed.is_empty()
-            && trimmed.chars().count() <= MAX_AVATAR_LEN
-            && !trimmed.contains(['\0', '\r', '\n']),
-        "INVALID_PARAMS"
-    );
-    Ok(trimmed.to_owned())
-}
-
-pub(crate) fn validate_description(description: &str) -> Result<String> {
-    let trimmed = description.trim();
-    ensure!(
-        trimmed.chars().count() <= MAX_DESCRIPTION_LEN && !trimmed.contains('\0'),
-        "INVALID_PARAMS"
-    );
-    Ok(trimmed.to_owned())
-}
-
-pub(crate) fn validate_preferences(preferences: &str) -> Result<String> {
-    ensure!(
-        preferences.len() <= MAX_PREFERENCES_LEN && !preferences.contains('\0'),
-        "INVALID_PARAMS"
-    );
-    Ok(preferences.to_owned())
-}
-
-pub(crate) fn validate_starter_prompts(prompts: Vec<String>) -> Result<Vec<String>> {
-    ensure!(prompts.len() <= MAX_STARTER_PROMPTS, "INVALID_PARAMS");
-    let mut out = Vec::with_capacity(prompts.len());
-    for prompt in prompts {
-        let trimmed = prompt.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        ensure!(
-            trimmed.chars().count() <= MAX_STARTER_PROMPT_LEN && !trimmed.contains('\0'),
-            "INVALID_PARAMS"
-        );
-        out.push(trimmed.to_owned());
-    }
-    Ok(out)
-}
-
-pub(crate) fn truncate_preview(text: &str) -> String {
-    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out = String::new();
-    for (idx, ch) in compact.chars().enumerate() {
-        if idx >= MAX_PREVIEW_LEN {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
-}
-
-pub(crate) fn now_secs() -> i64 {
-    chrono::Utc::now().timestamp()
-}
-
-/// 将外部协议别名规范为 Core `Provider.protocol` 合法枚举（`responses` | `chatCompletions`）。
-pub(crate) fn normalize_provider_protocol(raw: Option<&str>) -> Result<&'static str> {
-    match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        None | Some("responses" | "response" | "openai-responses" | "openai.responses") => {
-            Ok("responses")
-        }
-        Some(
-            "chatCompletions"
-            | "chat-completions"
-            | "chat_completions"
-            | "chat"
-            | "openai-chat"
-            | "openai.chat_completions",
-        ) => Ok("chatCompletions"),
-        Some(_) => anyhow::bail!("INVALID_PARAMS"),
-    }
-}
-
-/// 将 Base URL（如 `https://.../v1`）或完整路径规范为 Core 要求的完整 API Endpoint。
-pub(crate) fn normalize_provider_endpoint(raw: &str, protocol: &str) -> Result<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    ensure!(
-        !trimmed.is_empty() && trimmed.len() <= 2048,
+        !trimmed.is_empty() && trimmed.len() <= MAX_URL_LEN,
         "INVALID_PARAMS"
     );
     let parsed = url::Url::parse(trimmed).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
@@ -569,16 +201,168 @@ pub(crate) fn normalize_provider_endpoint(raw: &str, protocol: &str) -> Result<S
             && parsed.host_str().is_some()
             && parsed.username().is_empty()
             && parsed.password().is_none()
+            && parsed.query().is_none()
             && parsed.fragment().is_none(),
         "INVALID_PARAMS"
     );
-    let suffix = if protocol == "responses" {
-        "/responses"
+    let origin = parsed.origin().ascii_serialization();
+    ensure!(origin != "null", "INVALID_PARAMS");
+    let path = parsed.path().trim_end_matches('/');
+    if path.is_empty() {
+        Ok(origin)
     } else {
-        "/chat/completions"
-    };
-    if trimmed.ends_with("/responses") || trimmed.ends_with("/chat/completions") {
-        return Ok(trimmed.to_owned());
+        Ok(format!("{origin}{path}"))
     }
-    Ok(format!("{trimmed}{suffix}"))
+}
+
+pub(crate) fn validate_token(token: &str) -> Result<()> {
+    ensure!(
+        !token.is_empty()
+            && token.len() <= MAX_TOKEN_LEN
+            && !token.contains(['\r', '\n', '\0'])
+            && token.bytes().all(|b| (0x20..=0x7e).contains(&b)),
+        "INVALID_PARAMS"
+    );
+    Ok(())
+}
+
+fn decode_path_segment(raw_segment: &str) -> Result<String> {
+    let bytes = raw_segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            ensure!(i + 2 < bytes.len(), "INVALID_PARAMS");
+            let hi = (bytes[i + 1] as char)
+                .to_digit(16)
+                .context("INVALID_PARAMS")?;
+            let lo = (bytes[i + 2] as char)
+                .to_digit(16)
+                .context("INVALID_PARAMS")?;
+            let decoded = ((hi << 4) | lo) as u8;
+            // 禁止在单段路径内编码斜杠、反斜杠或控制字符，防止 Go ServeMux 路径规避与穿越。
+            ensure!(
+                decoded >= 0x20 && decoded != 0x7f && decoded != b'/' && decoded != b'\\',
+                "INVALID_PARAMS"
+            );
+            out.push(decoded);
+            i += 3;
+        } else {
+            ensure!(bytes[i] >= 0x20 && bytes[i] != 0x7f, "INVALID_PARAMS");
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let decoded = String::from_utf8(out).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
+    ensure!(
+        !decoded.is_empty() && decoded != "." && decoded != "..",
+        "INVALID_PARAMS"
+    );
+    Ok(decoded)
+}
+
+fn is_allowed_route(method: &str, segs: &[&str]) -> bool {
+    match (method, segs) {
+        ("GET", ["auth", "check"]) => true,
+        ("GET" | "PATCH", ["me"]) => true,
+        ("GET" | "POST", ["bots"]) => true,
+        ("GET" | "PATCH" | "DELETE", ["bots", _]) => true,
+        ("POST", ["bots", _, "prewarm" | "interrupt" | "read" | "attachments"]) => true,
+        ("GET" | "POST", ["bots", _, "messages"]) => true,
+        ("POST", ["bots", _, "approvals", _]) => true,
+        ("POST", ["bots", _, "prompts", _]) => true,
+        ("GET", ["bots", _, "routines"]) => true,
+        ("POST", ["bots", _, "routines", _, "pause" | "resume" | "run"]) => true,
+        ("DELETE", ["bots", _, "routines", _]) => true,
+        ("GET", ["bots", _, "threads"]) => true,
+        ("POST", ["bots", _, "threads", _, "check" | "close"]) => true,
+        ("GET", ["bots", _, "library"]) => true,
+        ("DELETE", ["bots", _, "memories", _]) => true,
+        ("GET", ["bots", _, "artifacts", _]) => true,
+        ("GET", ["bots", _, "computer"]) => true,
+        ("POST", ["bots", _, "computer", "wake" | "sleep"]) => true,
+        ("GET" | "DELETE", ["connectors", "dingtalk"]) => true,
+        ("POST", ["connectors", "dingtalk", "connect"]) => true,
+        ("PATCH", ["connectors", "dingtalk", "scopes"]) => true,
+        ("GET", ["connectors", "dingtalk", "threads"]) => true,
+        ("GET", ["devices"]) => true,
+        ("POST", ["devices", "pair", "app-init" | "confirm"]) => true,
+        ("GET", ["devices", "pair", "lookup"]) => true,
+        ("PATCH" | "DELETE", ["devices", _]) => true,
+        ("GET", ["bots", _, "devices"]) => true,
+        ("PUT" | "DELETE", ["bots", _, "devices", _]) => true,
+        ("GET", ["bots", _, "device-jobs"]) => true,
+        ("POST", ["bots", _, "device-jobs", _, "stop"]) => true,
+        _ => false,
+    }
+}
+
+/// 严格校验转发给 `bot-gateway` 的相对 API 路径与 HTTP 方法：
+/// 先对所有段执行严格百分号解码并阻断路径穿越，再按 `(method, canonical decoded path)` 白名单放行，
+/// 彻底封堵通过 `%61uth/login` 等编码形式绕过专用登录处理器窃取 bearer token 的通道。
+pub(crate) fn validate_api_path(method: &str, raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    ensure!(
+        trimmed.starts_with('/')
+            && trimmed.len() <= MAX_PATH_LEN
+            && !trimmed.contains(['\0', '\r', '\n', '\t', '\\'])
+            && !trimmed.contains('#'),
+        "INVALID_PARAMS"
+    );
+    let (path_only, query_opt) = match trimmed.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (trimmed, None),
+    };
+    ensure!(!path_only.contains("//"), "INVALID_PARAMS");
+    let raw_segments: Vec<&str> = path_only.trim_start_matches('/').split('/').collect();
+    ensure!(raw_segments.len() >= 3, "INVALID_PARAMS");
+
+    let mut decoded_segments = Vec::with_capacity(raw_segments.len());
+    for seg in &raw_segments {
+        decoded_segments.push(decode_path_segment(seg)?);
+    }
+
+    ensure!(
+        decoded_segments[0] == "api" && decoded_segments[1] == "v1",
+        "INVALID_PARAMS"
+    );
+    // 静态前缀 `/api/v1/` 不允许百分号编码变体。
+    ensure!(
+        raw_segments[0] == "api" && raw_segments[1] == "v1",
+        "INVALID_PARAMS"
+    );
+
+    let rest_decoded: Vec<&str> = decoded_segments[2..].iter().map(String::as_str).collect();
+    if rest_decoded.first().copied() == Some("auth") {
+        ensure!(
+            method == "GET"
+                && rest_decoded.as_slice() == ["auth", "check"]
+                && path_only == "/api/v1/auth/check",
+            "FORBIDDEN"
+        );
+    }
+    ensure!(is_allowed_route(method, &rest_decoded), "FORBIDDEN");
+
+    if let Some(query) = query_opt {
+        ensure!(
+            query.bytes().all(|b| (0x21..=0x7e).contains(&b)),
+            "INVALID_PARAMS"
+        );
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub(crate) fn to_ws_stream_url(base_url: &str) -> Result<String> {
+    let normalized = validate_gateway_url(base_url)?;
+    let full = format!("{normalized}/api/v1/stream");
+    let mut parsed = url::Url::parse(&full).context("INVALID_PARAMS")?;
+    let scheme = match parsed.scheme() {
+        "https" => "wss",
+        "http" => "ws",
+        _ => anyhow::bail!("INVALID_PARAMS"),
+    };
+    parsed
+        .set_scheme(scheme)
+        .map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
+    Ok(parsed.to_string())
 }

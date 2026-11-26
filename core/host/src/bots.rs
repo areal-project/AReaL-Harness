@@ -1,88 +1,765 @@
-//! Personal Agent（Bot）Host 领域入口：承接注册表、EnvArena 沙箱连接池与事件流。
-//! 对外统一经 `bots.read` / `bots.command` 与 `bots.event` 提供给 GUI、网页、CLI 及远程端。
-#[path = "bots/arena.rs"]
-pub(crate) mod arena;
-#[path = "bots/events.rs"]
-mod events;
-#[path = "bots/pool.rs"]
-pub(crate) mod pool;
+//! Personal Agent（Bot）Host 领域入口：托管 `bot-gateway` 配置与凭据，并提供受控 HTTP/WS 薄代理。
+//! 对外统一经 `bots.read` / `bots.command` 与 `bots.event` 提供给桌面 GUI 与共享网页端。
+#[path = "bots/client.rs"]
+mod client;
 #[path = "bots/store.rs"]
 pub(crate) mod store;
+#[path = "bots/stream.rs"]
+mod stream;
 #[cfg(test)]
 #[path = "bots/tests.rs"]
 mod tests;
 
 use super::Host;
 use anyhow::{Context, Result, ensure};
-use pool::{BotService, ConfigureArenaInput, CreateBotInput, UpdateBotInput};
+use client::GatewayHttpClient;
+use reqwest::Method;
 use serde_json::{Value, json};
-use std::path::Path;
-use store::{BotModelRef, BotStore, ProviderSyncMode, SystemPromptMode};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use store::{
+    GatewayConfigStore, GatewayCredentials, validate_api_path, validate_gateway_url, validate_token,
+};
+use stream::{GatewayStreamController, StreamTarget};
 use tokio::sync::broadcast;
 
 pub(super) const METHODS: &[&str] = &["bots.read", "bots.command"];
 
-const READS: &[&str] = &["list", "get", "settings", "observe", "models", "reconcile"];
+const READS: &[&str] = &["status", "probe", "request"];
 const WRITES: &[&str] = &[
-    "configureArena",
-    "create",
-    "update",
-    "remove",
-    "connect",
-    "disconnect",
-    "send",
-    "interrupt",
-    "respondInteraction",
-    "compact",
-    "resetConversation",
-    "upsertProvider",
+    "configureGateway",
+    "login",
+    "register",
+    "logout",
+    "request",
+    "reconnectStream",
 ];
+const EVENT_CHANNEL_CAPACITY: usize = 512;
+const MAX_COMMAND_RECEIPTS: usize = 256;
 
 fn allowed_fields(operation: &str) -> Option<&'static [&'static str]> {
     Some(match operation {
-        "list" | "settings" => &[],
-        "get" | "observe" | "models" | "reconcile" | "connect" | "disconnect" | "interrupt"
-        | "compact" | "resetConversation" => &["id"],
-        "configureArena" => &["baseUrl", "profile", "token", "clearToken"],
-        "create" => &[
-            "name",
-            "avatar",
-            "description",
-            "workspace",
-            "starterPrompts",
-            "systemPromptMode",
-            "preferences",
-            "modelOverride",
-            "providerSyncMode",
+        "status" | "logout" | "reconnectStream" => &[],
+        "probe" => &["gatewayUrl", "apiToken"],
+        "configureGateway" => &["gatewayUrl", "apiToken", "clearApiToken"],
+        "login" => &[
+            "username",
+            "password",
+            "clientType",
+            "deviceName",
+            "timezone",
         ],
-        "update" => &[
-            "id",
-            "expectedRevision",
-            "name",
-            "avatar",
-            "description",
-            "starterPrompts",
-            "systemPromptMode",
-            "preferences",
-            "modelOverride",
-            "providerSyncMode",
+        "register" => &[
+            "username",
+            "password",
+            "displayName",
+            "clientType",
+            "deviceName",
+            "timezone",
         ],
-        "remove" => &["id", "expectedRevision"],
-        "send" => &["id", "text", "input", "requestId"],
-        "respondInteraction" => &["id", "interactionId", "response"],
-        "upsertProvider" => &["id", "provider", "expectedRevision", "modelOverride"],
+        "request" => &["method", "path", "body"],
         _ => return None,
     })
 }
 
+#[derive(Clone)]
+enum CommandEntry {
+    InFlight,
+    Settled(Value),
+}
+
+#[derive(Default)]
+struct CommandLedger {
+    entries: HashMap<String, CommandEntry>,
+    order: VecDeque<String>,
+}
+
+impl CommandLedger {
+    fn admit(&mut self, command_id: &str) -> Result<Option<Value>> {
+        if let Some(existing) = self.entries.get(command_id) {
+            return match existing {
+                CommandEntry::InFlight => Ok(Some(command_envelope(
+                    command_id,
+                    unknown_transport_receipt(
+                        "相同 commandId 的变更仍在执行中，请勿重复提交".into(),
+                        Some("command_in_flight"),
+                    ),
+                ))),
+                CommandEntry::Settled(envelope) => Ok(Some(envelope.clone())),
+            };
+        }
+        self.entries
+            .insert(command_id.to_owned(), CommandEntry::InFlight);
+        self.order.push_back(command_id.to_owned());
+        while self.order.len() > MAX_COMMAND_RECEIPTS {
+            if let Some(oldest) = self.order.pop_front()
+                && !matches!(self.entries.get(&oldest), Some(CommandEntry::InFlight))
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        Ok(None)
+    }
+
+    fn settle(&mut self, command_id: &str, envelope: Value) {
+        self.entries
+            .insert(command_id.to_owned(), CommandEntry::Settled(envelope));
+    }
+
+    fn cancel_before_side_effect(&mut self, command_id: &str) {
+        if matches!(self.entries.get(command_id), Some(CommandEntry::InFlight)) {
+            self.entries.remove(command_id);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct BotGatewayService {
+    store: GatewayConfigStore,
+    http: GatewayHttpClient,
+    stream: GatewayStreamController,
+    events: broadcast::Sender<Value>,
+    session_epoch: Arc<AtomicU64>,
+    state_lock: Arc<Mutex<()>>,
+    command_ledger: Arc<Mutex<CommandLedger>>,
+}
+
+impl BotGatewayService {
+    pub(crate) fn load(store: GatewayConfigStore) -> Result<Self> {
+        let http = GatewayHttpClient::new()?;
+        let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
+        let stream = GatewayStreamController::new(events.clone());
+        let service = Self {
+            store,
+            http,
+            stream,
+            events,
+            session_epoch: Arc::new(AtomicU64::new(1)),
+            state_lock: Arc::new(Mutex::new(())),
+            command_ledger: Arc::new(Mutex::new(CommandLedger::default())),
+        };
+        service.ensure_stream_synced();
+        Ok(service)
+    }
+
+    pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<Value> {
+        self.ensure_stream_synced();
+        self.events.subscribe()
+    }
+
+    fn emit(&self, payload: Value) {
+        let _ = self.events.send(payload);
+    }
+
+    fn current_epoch(&self) -> u64 {
+        self.session_epoch.load(Ordering::SeqCst)
+    }
+
+    fn ensure_stream_synced(&self) {
+        let Ok(resolved) = self.store.resolve() else {
+            return;
+        };
+        let (Some(gateway_url), Some(session_token)) =
+            (resolved.gateway_url, resolved.session_token)
+        else {
+            return;
+        };
+        let target = StreamTarget {
+            gateway_url,
+            api_token: resolved.api_token,
+            session_token,
+            session_epoch: self.current_epoch(),
+        };
+        if self.stream.is_running_for(&target) {
+            return;
+        }
+        let service = self.clone();
+        self.stream.connect(
+            target,
+            Arc::new(move |expired_epoch| {
+                service.handle_session_expired(expired_epoch);
+            }),
+        );
+    }
+
+    fn restart_stream(&self) {
+        let Ok(resolved) = self.store.resolve() else {
+            self.stream.stop();
+            return;
+        };
+        let (Some(gateway_url), Some(session_token)) =
+            (resolved.gateway_url, resolved.session_token)
+        else {
+            self.stream.stop();
+            return;
+        };
+        let target = StreamTarget {
+            gateway_url,
+            api_token: resolved.api_token,
+            session_token,
+            session_epoch: self.current_epoch(),
+        };
+        let service = self.clone();
+        self.stream.connect(
+            target,
+            Arc::new(move |expired_epoch| {
+                service.handle_session_expired(expired_epoch);
+            }),
+        );
+    }
+
+    fn handle_session_expired(&self, expired_epoch: u64) {
+        let expired_next_epoch = {
+            let _guard = self.state_lock.lock().unwrap();
+            if self.current_epoch() != expired_epoch {
+                return;
+            }
+            let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut creds = self.store.load_credentials().unwrap_or_default();
+            let had_session = creds.session_token.take().is_some();
+            let mut state = self.store.load_state().unwrap_or_default();
+            state.user = None;
+            let _ = self.store.commit(&state, &creds);
+            if had_session { Some(next_epoch) } else { None }
+        };
+        self.stream.stop();
+        if let Some(auth_epoch) = expired_next_epoch {
+            self.emit(json!({
+                "kind": "authChanged",
+                "signedIn": false,
+                "user": Value::Null,
+                "reason": "sessionExpired",
+                "authEpoch": auth_epoch,
+            }));
+        }
+    }
+
+    pub(crate) fn status(&self) -> Result<Value> {
+        self.ensure_stream_synced();
+        let resolved = self.store.resolve()?;
+        let signed_in = resolved.gateway_url.is_some() && resolved.session_token.is_some();
+        Ok(json!({
+            "gatewayUrl": resolved.gateway_url.unwrap_or_default(),
+            "gatewayUrlSource": resolved.gateway_url_source,
+            "hasApiToken": resolved.api_token.is_some(),
+            "signedIn": signed_in,
+            "user": if signed_in { resolved.user.unwrap_or(Value::Null) } else { Value::Null },
+            "streamState": self.stream.state(),
+            "authEpoch": self.current_epoch(),
+        }))
+    }
+
+    pub(crate) async fn probe(
+        &self,
+        gateway_url_override: Option<&str>,
+        api_token_override: Option<&str>,
+    ) -> Result<Value> {
+        let resolved = self.store.resolve()?;
+        let override_url = match gateway_url_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => Some(validate_gateway_url(raw)?),
+            None => None,
+        };
+        let effective_url = match &override_url {
+            Some(url) => url.clone(),
+            None => resolved
+                .gateway_url
+                .clone()
+                .context("BOT_GATEWAY_NOT_CONFIGURED")?,
+        };
+        // 同源保护：探测其他 Gateway 地址时绝不回退携带当前已保存的 apiToken。
+        let same_origin_as_saved = resolved.gateway_url.as_deref() == Some(effective_url.as_str());
+        let effective_token = match api_token_override.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(tok) => {
+                validate_token(tok)?;
+                Some(tok.to_owned())
+            }
+            None if same_origin_as_saved => resolved.api_token,
+            None => None,
+        };
+        Ok(self
+            .http
+            .probe(&effective_url, effective_token.as_deref())
+            .await)
+    }
+
+    pub(crate) fn configure_gateway(
+        &self,
+        gateway_url: Option<Option<String>>,
+        api_token: Option<String>,
+        clear_api_token: bool,
+    ) -> Result<Value> {
+        let (server_changed, token_changed, auth_epoch) = {
+            let _guard = self.state_lock.lock().unwrap();
+            let prev_resolved = self.store.resolve()?;
+            let mut state = self.store.load_state()?;
+            let mut creds = self.store.load_credentials()?;
+
+            if let Some(url_opt) = gateway_url {
+                state.gateway_url = match url_opt {
+                    Some(raw) if !raw.trim().is_empty() => Some(validate_gateway_url(&raw)?),
+                    _ => None,
+                };
+            }
+
+            let (next_effective_url, _) = self.store.effective_gateway_url(&state);
+            let server_changed = prev_resolved.gateway_url != next_effective_url;
+
+            if server_changed {
+                // 切换目标网关（或清空地址）时必须同步清除旧源的 sessionToken、apiToken 与缓存用户。
+                creds = GatewayCredentials {
+                    version: 1,
+                    gateway_url: next_effective_url.clone(),
+                    api_token: None,
+                    session_token: None,
+                };
+                state.user = None;
+            } else {
+                creds.gateway_url = next_effective_url.clone();
+                if creds.gateway_url.is_none() {
+                    creds.api_token = None;
+                    creds.session_token = None;
+                    state.user = None;
+                }
+            }
+
+            let mut token_changed = false;
+            if let Some(tok) = api_token {
+                let trimmed = tok.trim();
+                if !trimmed.is_empty() {
+                    validate_token(trimmed)?;
+                    if next_effective_url.is_some() {
+                        creds.api_token = Some(trimmed.to_owned());
+                        token_changed = true;
+                    }
+                }
+            } else if clear_api_token {
+                creds.api_token = None;
+                token_changed = true;
+            }
+
+            let next_epoch = if server_changed {
+                self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1
+            } else {
+                self.current_epoch()
+            };
+
+            self.store.commit(&state, &creds)?;
+            (server_changed, token_changed, next_epoch)
+        };
+
+        if server_changed {
+            self.stream.stop();
+            self.emit(json!({
+                "kind": "authChanged",
+                "signedIn": false,
+                "user": Value::Null,
+                "reason": "gatewayChanged",
+                "authEpoch": auth_epoch,
+            }));
+        } else if token_changed {
+            self.restart_stream();
+        }
+
+        let status = self.status()?;
+        self.emit(json!({
+            "kind": "configChanged",
+            "status": status,
+        }));
+        Ok(json!({ "status": status }))
+    }
+
+    pub(crate) async fn auth(&self, is_register: bool, payload: Value) -> Result<Value> {
+        let (start_epoch, base_url, api_token) = {
+            let _guard = self.state_lock.lock().unwrap();
+            let resolved = self.store.resolve()?;
+            let url = resolved.gateway_url.context("BOT_GATEWAY_NOT_CONFIGURED")?;
+            (self.current_epoch(), url, resolved.api_token)
+        };
+        let path = if is_register {
+            "/api/v1/auth/register"
+        } else {
+            "/api/v1/auth/login"
+        };
+
+        let resp = match self
+            .http
+            .request(
+                Method::POST,
+                &base_url,
+                path,
+                api_token.as_deref(),
+                None,
+                Some(&payload),
+                None,
+            )
+            .await
+        {
+            Ok(resp) => resp,
+            Err(err) => return Ok(unknown_transport_receipt(err.0, None)),
+        };
+
+        if !resp.ok {
+            return Ok(json!({
+                "ok": false,
+                "status": resp.status,
+                "error": resp.error.unwrap_or_else(|| format!("HTTP {}", resp.status)),
+                "code": resp.code,
+            }));
+        }
+
+        let token = resp
+            .body
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .context("INVALID_RESPONSE")?
+            .to_owned();
+        validate_token(&token)?;
+        let user = resp
+            .body
+            .get("user")
+            .cloned()
+            .filter(Value::is_object)
+            .context("INVALID_RESPONSE")?;
+        let claimed = resp
+            .body
+            .get("claimed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let committed_epoch = {
+            let _guard = self.state_lock.lock().unwrap();
+            let current_resolved = self.store.resolve()?;
+            // 若登录期间网关地址或认证代际已变更，绝不将旧目标签发的 token 覆盖到新目标/新会话下。
+            if self.current_epoch() != start_epoch
+                || current_resolved.gateway_url.as_deref() != Some(base_url.as_str())
+            {
+                return Ok(json!({
+                    "ok": false,
+                    "status": 409,
+                    "code": "stale_auth_response",
+                    "error": "网关配置或登录状态已变化，请重新提交",
+                }));
+            }
+            let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut creds = self.store.load_credentials()?;
+            creds.gateway_url = Some(base_url.clone());
+            creds.session_token = Some(token);
+            let mut state = self.store.load_state()?;
+            state.user = Some(user.clone());
+            self.store.commit(&state, &creds)?;
+            next_epoch
+        };
+
+        self.restart_stream();
+        let status = self.status()?;
+        self.emit(json!({
+            "kind": "authChanged",
+            "signedIn": true,
+            "user": user,
+            "reason": if is_register { "register" } else { "login" },
+            "authEpoch": committed_epoch,
+        }));
+
+        Ok(json!({
+            "ok": true,
+            "status": resp.status,
+            "user": user,
+            "claimed": claimed,
+            "gatewayStatus": status,
+        }))
+    }
+
+    pub(crate) async fn logout(&self) -> Result<Value> {
+        let (base_url, api_token, old_session, logout_epoch) = {
+            let _guard = self.state_lock.lock().unwrap();
+            let resolved = self.store.resolve()?;
+            let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut creds = self.store.load_credentials()?;
+            let old = creds.session_token.take();
+            let mut state = self.store.load_state()?;
+            state.user = None;
+            self.store.commit(&state, &creds)?;
+            (resolved.gateway_url, resolved.api_token, old, next_epoch)
+        };
+
+        self.stream.stop();
+        // 先本地落盘并立即广播登出事件，避免远端注销耗时期间被后续新登录穿插并误发迟到登出事件。
+        self.emit(json!({
+            "kind": "authChanged",
+            "signedIn": false,
+            "user": Value::Null,
+            "reason": "logout",
+            "authEpoch": logout_epoch,
+        }));
+
+        if let (Some(url), Some(tok)) = (base_url, old_session) {
+            let _ = self
+                .http
+                .request(
+                    Method::POST,
+                    &url,
+                    "/api/v1/auth/logout",
+                    api_token.as_deref(),
+                    Some(&tok),
+                    None,
+                    Some(Duration::from_secs(5)),
+                )
+                .await;
+        }
+
+        let status = self.status()?;
+        Ok(json!({
+            "ok": true,
+            "status": status,
+        }))
+    }
+
+    pub(crate) async fn proxy_read(&self, raw_path: &str) -> Result<Value> {
+        let path = validate_api_path("GET", raw_path)?;
+        let (req_epoch, base_url, api_token, session_token) = {
+            let _guard = self.state_lock.lock().unwrap();
+            let resolved = self.store.resolve()?;
+            let url = resolved.gateway_url.context("BOT_GATEWAY_NOT_CONFIGURED")?;
+            (
+                self.current_epoch(),
+                url,
+                resolved.api_token,
+                resolved.session_token,
+            )
+        };
+        let is_public_check = path.starts_with("/api/v1/auth/check");
+        if !is_public_check && session_token.is_none() {
+            return Ok(json!({
+                "ok": false,
+                "status": 401,
+                "code": "unauthorized",
+                "error": "请先登录账号",
+                "body": Value::Null,
+            }));
+        }
+        match self
+            .http
+            .request(
+                Method::GET,
+                &base_url,
+                &path,
+                api_token.as_deref(),
+                if is_public_check {
+                    None
+                } else {
+                    session_token.as_deref()
+                },
+                None,
+                None,
+            )
+            .await
+        {
+            Ok(resp) => {
+                // 仅当 Gateway 明确返回用户会话失效码 `unauthorized` 时才清态；Gateway API Token 401 不擦除用户登录态。
+                if resp.status == 401
+                    && !is_public_check
+                    && resp.code.as_deref() == Some("unauthorized")
+                {
+                    self.handle_session_expired(req_epoch);
+                } else if resp.ok
+                    && path == "/api/v1/me"
+                    && let Some(user) = resp.body.get("user").filter(|v| v.is_object())
+                {
+                    let _ = self.cache_user_if_current(req_epoch, &base_url, user.clone());
+                }
+                Ok(json!({
+                    "ok": resp.ok,
+                    "status": resp.status,
+                    "body": resp.body,
+                    "error": resp.error,
+                    "code": resp.code,
+                }))
+            }
+            Err(err) => Ok(json!({
+                "ok": false,
+                "status": 0,
+                "body": Value::Null,
+                "error": err.0,
+                "code": "transport_error",
+            })),
+        }
+    }
+
+    pub(crate) async fn proxy_command(
+        &self,
+        method_str: &str,
+        raw_path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let method = match method_str {
+            "POST" => Method::POST,
+            "PUT" => Method::PUT,
+            "PATCH" => Method::PATCH,
+            "DELETE" => Method::DELETE,
+            _ => anyhow::bail!("INVALID_PARAMS"),
+        };
+        let path = validate_api_path(method_str, raw_path)?;
+        let (req_epoch, base_url, api_token, session_token) = {
+            let _guard = self.state_lock.lock().unwrap();
+            let resolved = self.store.resolve()?;
+            let url = resolved.gateway_url.context("BOT_GATEWAY_NOT_CONFIGURED")?;
+            (
+                self.current_epoch(),
+                url,
+                resolved.api_token,
+                resolved.session_token,
+            )
+        };
+        let Some(session_token) = session_token else {
+            return Ok(json!({
+                "ok": false,
+                "status": 401,
+                "code": "unauthorized",
+                "error": "请先登录账号",
+                "body": Value::Null,
+            }));
+        };
+        match self
+            .http
+            .request(
+                method.clone(),
+                &base_url,
+                &path,
+                api_token.as_deref(),
+                Some(&session_token),
+                body,
+                None,
+            )
+            .await
+        {
+            Ok(resp) => {
+                if resp.status == 401 && resp.code.as_deref() == Some("unauthorized") {
+                    self.handle_session_expired(req_epoch);
+                } else if resp.ok
+                    && method == Method::PATCH
+                    && path == "/api/v1/me"
+                    && let Some(user) = resp.body.get("user").filter(|v| v.is_object())
+                    && self.cache_user_if_current(req_epoch, &base_url, user.clone())
+                {
+                    self.emit(json!({
+                        "kind": "authChanged",
+                        "signedIn": true,
+                        "user": user,
+                        "reason": "profileUpdated",
+                        "authEpoch": req_epoch,
+                    }));
+                }
+                Ok(json!({
+                    "ok": resp.ok,
+                    "status": resp.status,
+                    "body": resp.body,
+                    "error": resp.error,
+                    "code": resp.code,
+                }))
+            }
+            Err(err) => Ok(unknown_transport_receipt(err.0, Some("transport_error"))),
+        }
+    }
+
+    pub(crate) fn reconnect_stream(&self) -> Result<Value> {
+        self.restart_stream();
+        Ok(json!({
+            "ok": true,
+            "streamState": self.stream.state(),
+        }))
+    }
+
+    fn cache_user_if_current(&self, expected_epoch: u64, expected_url: &str, user: Value) -> bool {
+        let _guard = self.state_lock.lock().unwrap();
+        if self.current_epoch() != expected_epoch {
+            return false;
+        }
+        let Ok(resolved) = self.store.resolve() else {
+            return false;
+        };
+        if resolved.gateway_url.as_deref() != Some(expected_url) || resolved.session_token.is_none()
+        {
+            return false;
+        }
+        if let Ok(mut state) = self.store.load_state() {
+            state.user = Some(user);
+            let _ = self.store.save_state(&state);
+            return true;
+        }
+        false
+    }
+
+    /// 绑定 `commandId` 的写入去重入口：相同 `commandId` 的重试直接返回原受理回执，不会重复执行远端副作用。
+    pub(crate) async fn execute_command_with_id(
+        &self,
+        command_id: &str,
+        params: &Value,
+    ) -> Result<Value> {
+        if let Some(existing) = self.command_ledger.lock().unwrap().admit(command_id)? {
+            return Ok(existing);
+        }
+        match dispatch(self, "bots.command", params).await {
+            Ok(receipt) => {
+                let envelope = command_envelope(command_id, receipt);
+                self.command_ledger
+                    .lock()
+                    .unwrap()
+                    .settle(command_id, envelope.clone());
+                Ok(envelope)
+            }
+            Err(err) => {
+                self.command_ledger
+                    .lock()
+                    .unwrap()
+                    .cancel_before_side_effect(command_id);
+                Err(err)
+            }
+        }
+    }
+}
+
+fn unknown_transport_receipt(error: String, code: Option<&str>) -> Value {
+    json!({
+        "ok": false,
+        "status": 0,
+        "body": Value::Null,
+        "error": error,
+        "code": code,
+        "submissionUnknown": true,
+    })
+}
+
+fn command_envelope(command_id: &str, receipt: Value) -> Value {
+    let is_unknown = receipt["submissionUnknown"].as_bool().unwrap_or(false);
+    let admission_state = if is_unknown { "unknown" } else { "accepted" };
+    json!({
+        "commandId": command_id,
+        "method": "bots.command",
+        "admissionState": admission_state,
+        "submissionUnknown": is_unknown,
+        "receipt": receipt,
+    })
+}
+
 pub(crate) struct Bots {
-    service: BotService,
+    service: BotGatewayService,
 }
 
 impl Bots {
     pub(crate) fn load(host_home: &Path) -> Result<Self> {
-        let store = BotStore::new(host_home);
-        let service = BotService::load(store)?;
+        let store = GatewayConfigStore::new(host_home);
+        let service = BotGatewayService::load(store)?;
         Ok(Self { service })
     }
 
@@ -91,8 +768,7 @@ impl Bots {
     }
 }
 
-/// Host 网关入口（Loopback / Web / GUI）：读直接返回，写返回标准回执信封。
-/// 若远端发送发生传输中断，如实透出 `admissionState: "unknown", submissionUnknown: true`。
+/// Host 网关入口（Loopback / Web / GUI）：读直接返回，写按 `commandId` 幂等受理并返回标准回执信封；远端传输中断时透出未知态。
 pub(super) async fn gateway(host: &Host, method: &str, request: &Value) -> Result<Value> {
     let params = &request["params"];
     if method == "bots.read" {
@@ -103,58 +779,20 @@ pub(super) async fn gateway(host: &Host, method: &str, request: &Value) -> Resul
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 128)
         .context("INVALID_PARAMS")?;
-    let receipt = self::request_with_command_id(host, method, params, Some(command)).await?;
-    let submission_unknown = receipt["submissionUnknown"].as_bool().unwrap_or(false);
-    let admission_state = if submission_unknown {
-        "unknown"
-    } else {
-        "accepted"
-    };
-    Ok(json!({
-        "commandId": command,
-        "method": method,
-        "admissionState": admission_state,
-        "submissionUnknown": submission_unknown,
-        "receipt": receipt,
-    }))
-}
-
-fn harness_provider(host: &Host, model: &BotModelRef) -> Result<Value> {
-    let workbench = &host.gateway.workbench;
-    workbench.restore_source(host)?;
-    let source = workbench
-        .active_source()
-        .context("BOT_MODEL_AUTH_REQUIRED")?;
-    let options = workbench.utility_options(&source)?;
-    super::provider_config::import_saved_configuration(host, &source, &options)?;
-    let catalog = super::workbench_utility::models_catalog(host, &source, &options)?;
-    let id = model.provider_id.as_deref().context("INVALID_PARAMS")?;
-    catalog["data"]
-        .as_array()
-        .and_then(|providers| {
-            providers.iter().find(|provider| {
-                provider["id"] == id
-                    && provider["enabled"] == true
-                    && provider["models"].as_array().is_some_and(|models| {
-                        models
-                            .iter()
-                            .any(|entry| entry["id"] == model.model_id && entry["enabled"] == true)
-                    })
-            })
-        })
-        .cloned()
-        .context("BOT_MODEL_AUTH_REQUIRED")
+    host.bots
+        .service
+        .execute_command_with_id(command, params)
+        .await
 }
 
 pub(super) async fn request(host: &Host, method: &str, params: &Value) -> Result<Value> {
-    request_with_command_id(host, method, params, None).await
+    dispatch(&host.bots.service, method, params).await
 }
 
-async fn request_with_command_id(
-    host: &Host,
+pub(crate) async fn dispatch(
+    service: &BotGatewayService,
     method: &str,
     params: &Value,
-    command_id: Option<&str>,
 ) -> Result<Value> {
     let obj = params.as_object().context("INVALID_PARAMS")?;
     let operation = obj
@@ -176,140 +814,56 @@ async fn request_with_command_id(
         "INVALID_PARAMS"
     );
 
-    let service = &host.bots.service;
     match operation {
-        "list" => service.list(),
-        "settings" => Ok(serde_json::to_value(service.settings()?)?),
-        "get" => service.get(req_str(params, "id")?),
-        "observe" => service.observe(req_str(params, "id")?).await,
-        "models" => service.models(req_str(params, "id")?).await,
-        "reconcile" => service.reconcile(req_str(params, "id")?).await,
-        "configureArena" => {
-            let input = ConfigureArenaInput {
-                base_url: opt_nullable_str(params, "baseUrl")?,
-                profile: opt_nullable_str(params, "profile")?,
-                token: opt_str(params, "token")?.map(str::to_owned),
-                clear_token: params
-                    .get("clearToken")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            };
-            service.configure_arena(input)
-        }
-        "create" => {
-            let input = CreateBotInput {
-                name: req_str(params, "name")?.to_owned(),
-                avatar: opt_str(params, "avatar")?.map(str::to_owned),
-                description: opt_str(params, "description")?.map(str::to_owned),
-                workspace: opt_str(params, "workspace")?.map(str::to_owned),
-                starter_prompts: opt_string_vec(params, "starterPrompts")?.unwrap_or_default(),
-                system_prompt_mode: opt_enum(params, "systemPromptMode")?.unwrap_or_default(),
-                preferences: opt_str(params, "preferences")?
-                    .unwrap_or_default()
-                    .to_owned(),
-                model_override: opt_model_ref(params, "modelOverride")?,
-                provider_sync_mode: opt_enum(params, "providerSyncMode")?.unwrap_or_default(),
-            };
-            service.create(input)
-        }
-        "update" => {
-            let model_override = if let Some(val) = params.get("modelOverride") {
-                if val.is_null() {
-                    Some(None)
-                } else {
-                    Some(Some(parse_model_ref(val)?))
-                }
-            } else {
-                None
-            };
-            let input = UpdateBotInput {
-                id: req_str(params, "id")?.to_owned(),
-                expected_revision: opt_u64(params, "expectedRevision")?,
-                name: opt_str(params, "name")?.map(str::to_owned),
-                avatar: opt_str(params, "avatar")?.map(str::to_owned),
-                description: opt_str(params, "description")?.map(str::to_owned),
-                starter_prompts: opt_string_vec(params, "starterPrompts")?,
-                system_prompt_mode: opt_enum::<SystemPromptMode>(params, "systemPromptMode")?,
-                preferences: opt_str(params, "preferences")?.map(str::to_owned),
-                model_override,
-                provider_sync_mode: opt_enum::<ProviderSyncMode>(params, "providerSyncMode")?,
-            };
-            let existing = service.find_bot(&input.id)?;
-            if input
-                .provider_sync_mode
-                .unwrap_or(existing.provider_sync_mode)
-                == ProviderSyncMode::HostSync
-                && (input.provider_sync_mode.is_some() || input.model_override.is_some())
-            {
-                let model = input
-                    .model_override
-                    .as_ref()
-                    .unwrap_or(&existing.model_override)
-                    .as_ref()
-                    .context("INVALID_PARAMS")?;
-                let provider = harness_provider(host, model)?;
-                service
-                    .check_harness_model(&input.id, model, &provider, true)
-                    .await?;
-                ensure!(harness_provider(host, model)? == provider, "TARGET_CHANGED");
-            }
-            service.update(input).await
-        }
-        "remove" => service.remove(req_str(params, "id")?, opt_u64(params, "expectedRevision")?),
-        "connect" => service.connect(req_str(params, "id")?).await,
-        "disconnect" => service.disconnect(req_str(params, "id")?),
-        "send" => {
-            let bot_id = req_str(params, "id")?;
-            let request_id = opt_str(params, "requestId")?
-                .or(command_id)
-                .map(str::to_owned)
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let input = parse_send_input(params)?;
-            let bot = service.find_bot(bot_id)?;
-            if bot.provider_sync_mode == ProviderSyncMode::HostSync
-                && bot.pending_submission.is_none()
-            {
-                let model = bot
-                    .model_override
-                    .as_ref()
-                    .context("BOT_MODEL_AUTH_REQUIRED")?;
-                let provider = harness_provider(host, model)?;
-                service
-                    .check_harness_model(bot_id, model, &provider, false)
-                    .await?;
-                let current = service.find_bot(bot_id)?;
-                ensure!(
-                    current.model_override == bot.model_override
-                        && current.provider_sync_mode == bot.provider_sync_mode
-                        && harness_provider(host, model)? == provider,
-                    "TARGET_CHANGED"
-                );
-            }
-            service.send(bot_id, input, &request_id).await
-        }
-        "interrupt" => service.interrupt(req_str(params, "id")?).await,
-        "respondInteraction" => {
-            let bot_id = req_str(params, "id")?;
-            let interaction_id = req_str(params, "interactionId")?;
-            let response = params.get("response").cloned().context("INVALID_PARAMS")?;
+        "status" => service.status(),
+        "probe" => {
             service
-                .respond_interaction(bot_id, interaction_id, response)
+                .probe(opt_str(params, "gatewayUrl")?, opt_str(params, "apiToken")?)
                 .await
         }
-        "compact" => service.compact(req_str(params, "id")?).await,
-        "resetConversation" => service.reset_conversation(req_str(params, "id")?).await,
-        "upsertProvider" => {
-            let bot_id = req_str(params, "id")?;
-            let provider = params.get("provider").cloned().context("INVALID_PARAMS")?;
-            ensure!(provider.is_object(), "INVALID_PARAMS");
-            service
-                .upsert_provider(
-                    bot_id,
-                    provider,
-                    opt_u64(params, "expectedRevision")?,
-                    opt_model_ref(params, "modelOverride")?,
-                )
-                .await
+        "configureGateway" => {
+            let gateway_url = opt_nullable_str(params, "gatewayUrl")?;
+            let api_token = opt_str(params, "apiToken")?.map(str::to_owned);
+            let clear_api_token = params
+                .get("clearApiToken")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            service.configure_gateway(gateway_url, api_token, clear_api_token)
+        }
+        "login" | "register" => {
+            let username = req_str(params, "username")?;
+            let password = req_str(params, "password")?;
+            let mut payload = json!({
+                "username": username.trim(),
+                "password": password,
+                "clientType": opt_str(params, "clientType")?.unwrap_or("desktop"),
+                "deviceName": opt_str(params, "deviceName")?.unwrap_or("AReaL GUI"),
+            });
+            if operation == "register"
+                && let Some(display_name) = opt_str(params, "displayName")?
+            {
+                payload["displayName"] = json!(display_name.trim());
+            }
+            if let Some(tz) = opt_str(params, "timezone")?.filter(|s| !s.trim().is_empty()) {
+                payload["timezone"] = json!(tz.trim());
+            }
+            service.auth(operation == "register", payload).await
+        }
+        "logout" => service.logout().await,
+        "reconnectStream" => service.reconnect_stream(),
+        "request" if method == "bots.read" => {
+            let path = req_str(params, "path")?;
+            ensure!(
+                params.get("method").is_none() && params.get("body").is_none(),
+                "INVALID_PARAMS"
+            );
+            service.proxy_read(path).await
+        }
+        "request" => {
+            let http_method = req_str(params, "method")?;
+            let path = req_str(params, "path")?;
+            let body = params.get("body");
+            service.proxy_command(http_method, path, body).await
         }
         _ => anyhow::bail!("INVALID_PARAMS"),
     }
@@ -338,71 +892,4 @@ fn opt_nullable_str(params: &Value, key: &str) -> Result<Option<Option<String>>>
         Some(Value::String(s)) if !s.contains('\0') => Ok(Some(Some(s.clone()))),
         _ => anyhow::bail!("INVALID_PARAMS"),
     }
-}
-
-fn opt_u64(params: &Value, key: &str) -> Result<Option<u64>> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => Ok(Some(v.as_u64().context("INVALID_PARAMS")?)),
-    }
-}
-
-fn opt_string_vec(params: &Value, key: &str) -> Result<Option<Vec<String>>> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(items)) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(item.as_str().context("INVALID_PARAMS")?.to_owned());
-            }
-            Ok(Some(out))
-        }
-        _ => anyhow::bail!("INVALID_PARAMS"),
-    }
-}
-
-fn opt_enum<T: serde::de::DeserializeOwned>(params: &Value, key: &str) -> Result<Option<T>> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(val) => Ok(Some(
-            serde_json::from_value(val.clone()).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?,
-        )),
-    }
-}
-
-fn opt_model_ref(params: &Value, key: &str) -> Result<Option<BotModelRef>> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(val) => Ok(Some(parse_model_ref(val)?)),
-    }
-}
-
-fn parse_model_ref(val: &Value) -> Result<BotModelRef> {
-    let model_ref: BotModelRef =
-        serde_json::from_value(val.clone()).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
-    ensure!(
-        !model_ref.model_id.is_empty() && model_ref.model_id.len() <= 256,
-        "INVALID_PARAMS"
-    );
-    if let Some(pid) = &model_ref.provider_id {
-        ensure!(!pid.is_empty() && pid.len() <= 128, "INVALID_PARAMS");
-    }
-    Ok(model_ref)
-}
-
-fn parse_send_input(params: &Value) -> Result<Vec<Value>> {
-    if let Some(input) = params.get("input") {
-        let arr = input.as_array().context("INVALID_PARAMS")?;
-        ensure!(!arr.is_empty() && arr.len() <= 32, "INVALID_PARAMS");
-        return Ok(arr.clone());
-    }
-    let text = params
-        .get("text")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty() && s.len() <= 65536 && !s.contains('\0'))
-        .context("INVALID_PARAMS")?;
-    Ok(vec![json!({
-        "type": "text",
-        "text": text,
-    })])
 }

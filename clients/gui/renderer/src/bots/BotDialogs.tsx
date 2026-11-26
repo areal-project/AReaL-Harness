@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { Check, ChevronRight } from "lucide-react";
+import { Callout } from "@areal/ui";
+import { SettingsSegmentedTabs } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
 import {
   Dialog,
@@ -9,300 +12,298 @@ import {
   DialogTitle,
 } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
-import { Textarea } from "../components/ui/textarea.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import type { ArenaSettingsView, ConfigureArenaParams, CreateBotParams } from "../host-bots.js";
-
-const BOT_TEMPLATE_IDS = [
-  {
-    id: "weekly",
-    avatar: "📝",
-    nameKey: "bots.templates.weekly.name",
-    descriptionKey: "bots.templates.weekly.description",
-    preferencesKey: "bots.templates.weekly.preferences",
-    starterKeys: ["bots.templates.weekly.starter1", "bots.templates.weekly.starter2"],
-  },
-  {
-    id: "planner",
-    avatar: "🗓️",
-    nameKey: "bots.templates.planner.name",
-    descriptionKey: "bots.templates.planner.description",
-    preferencesKey: "bots.templates.planner.preferences",
-    starterKeys: ["bots.templates.planner.starter1", "bots.templates.planner.starter2"],
-  },
-  {
-    id: "memory",
-    avatar: "🧠",
-    nameKey: "bots.templates.memory.name",
-    descriptionKey: "bots.templates.memory.description",
-    preferencesKey: "bots.templates.memory.preferences",
-    starterKeys: ["bots.templates.memory.starter1", "bots.templates.memory.starter2"],
-  },
-] as const;
+import { BotMascot } from "./BotMascot.js";
+import {
+  AVATAR_COLORS,
+  AVATAR_SHAPES,
+  QUICK_BOT_TEMPLATES,
+  type AvatarShape,
+  type BotProbeResult,
+  type QuickBotTemplate,
+} from "./botTypes.js";
+import type { ConfigureGatewayParams, CreateBotParams } from "../host-bots.js";
 
 export function CreateBotDialog({
   open,
+  initialCount,
   onOpenChange,
-  onSubmit,
+  onCreate,
 }: {
   open: boolean;
+  initialCount: number;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (params: CreateBotParams) => Promise<unknown>;
+  onCreate: (params: CreateBotParams) => Promise<unknown>;
 }) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<"custom" | "templates">("custom");
   const [name, setName] = useState("");
-  const [avatar, setAvatar] = useState("🤖");
-  const [description, setDescription] = useState("");
-  const [preferences, setPreferences] = useState("");
-  const [starterPrompts, setStarterPrompts] = useState<string[]>([]);
-  const [workspace, setWorkspace] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [shape, setShape] = useState<AvatarShape>("cloud");
+  const [color, setColor] = useState<string>(AVATAR_COLORS[0]!);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setTab("custom");
     setName("");
-    setAvatar("🤖");
-    setDescription("");
-    setPreferences("");
-    setStarterPrompts([]);
-    setWorkspace("");
-    setSubmitting(false);
-  }, [open]);
+    setShape(AVATAR_SHAPES[initialCount % AVATAR_SHAPES.length] ?? "cloud");
+    setColor(AVATAR_COLORS[initialCount % AVATAR_COLORS.length] ?? AVATAR_COLORS[0]!);
+  }, [initialCount, open]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmitCustom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || submitting) return;
-    setSubmitting(true);
+    if (creating) return;
+    setCreating(true);
     try {
-      const created = await onSubmit({
-        name: name.trim(),
-        avatar: avatar.trim() || "🤖",
-        description: description.trim(),
-        preferences,
-        starterPrompts,
-        systemPromptMode: "personalAgent",
-        ...(workspace.trim() ? { workspace: workspace.trim() } : {}),
+      const created = await onCreate({
+        name: name.trim() || undefined,
+        avatarShape: shape,
+        avatarColor: color,
+        autoGreet: true,
       });
       if (created) onOpenChange(false);
     } finally {
-      setSubmitting(false);
+      setCreating(false);
+    }
+  };
+
+  const handleSelectTemplate = async (tpl: QuickBotTemplate) => {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const created = await onCreate({
+        name: tpl.title,
+        avatarShape: tpl.shape,
+        avatarColor: tpl.color,
+        tagline: tpl.subtitle,
+        autoGreet: true,
+      });
+      if (created) onOpenChange(false);
+    } finally {
+      setCreating(false);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="bot-create-dialog">
+      <DialogContent data-testid="create-bot-dialog">
         <DialogHeader>
           <DialogTitle>{t("bots.create.title")}</DialogTitle>
           <DialogDescription>{t("bots.create.subtitle")}</DialogDescription>
         </DialogHeader>
 
-        <div className="bot-template-strip">
-          <span className="bot-template-label">{t("bots.create.templates")}</span>
-          <div className="bot-template-chips">
-            {BOT_TEMPLATE_IDS.map((tpl) => {
-              const tplName = t(tpl.nameKey);
-              return (
-                <Button
-                  key={tpl.id}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  shape="pill"
-                  onClick={() => {
-                    setName(tplName);
-                    setAvatar(tpl.avatar);
-                    setDescription(t(tpl.descriptionKey));
-                    setPreferences(t(tpl.preferencesKey));
-                    setStarterPrompts(tpl.starterKeys.map((key) => t(key)));
-                  }}
-                >
-                  <span>{tpl.avatar}</span>
-                  <span>{tplName}</span>
-                </Button>
-              );
-            })}
-          </div>
-        </div>
+        <SettingsSegmentedTabs
+          value={tab}
+          onValueChange={setTab}
+          ariaLabel={t("bots.create.title")}
+          items={[
+            { value: "custom", label: t("bots.create.tabCustom") },
+            { value: "templates", label: t("bots.create.tabTemplates") },
+          ]}
+        />
 
-        <form className="bot-dialog-form" onSubmit={handleSubmit}>
-          <div className="bot-settings-row-pair">
-            <label className="bot-field bot-field-avatar">
-              <span>{t("bots.settings.avatar")}</span>
-              <Input value={avatar} onChange={(e) => setAvatar(e.target.value)} maxLength={12} />
-            </label>
-            <label className="bot-field bot-field-grow">
-              <span>{t("bots.settings.name")}</span>
+        {tab === "custom" ? (
+          <form className="bot-form-stack" onSubmit={(e) => void handleSubmitCustom(e)}>
+            <div className="bot-create-preview">
+              <BotMascot shape={shape} color={color} size={56} />
+            </div>
+
+            <label className="bot-field">
+              <span className="bot-field-label">{t("bots.create.nameLabel")}</span>
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                maxLength={80}
-                required
+                placeholder={t("bots.create.namePlaceholder")}
                 autoFocus
-                data-testid="bot-create-name"
+                data-testid="create-bot-name-input"
               />
             </label>
-          </div>
-          <label className="bot-field">
-            <span>{t("bots.settings.description")}</span>
-            <Input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              maxLength={512}
-            />
-          </label>
-          <label className="bot-field">
-            <span>{t("bots.settings.sectionPreferences")}</span>
-            <Textarea
-              value={preferences}
-              onChange={(e) => setPreferences(e.target.value)}
-              rows={3}
-              placeholder={t("bots.settings.preferencesPlaceholder")}
-            />
-          </label>
-          <label className="bot-field">
-            <span>{t("bots.create.workspaceOptional")}</span>
-            <Input
-              value={workspace}
-              onChange={(e) => setWorkspace(e.target.value)}
-              placeholder={t("bots.create.workspacePlaceholder")}
-            />
-          </label>
 
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              {t("common.navigation.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              disabled={!name.trim() || submitting}
-              data-testid="bot-create-submit"
-            >
-              {submitting ? t("bots.create.creating") : t("bots.create.submit")}
-            </Button>
-          </DialogFooter>
-        </form>
+            <div className="bot-field">
+              <span className="bot-field-label">{t("bots.create.shapeLabel")}</span>
+              <div className="bot-shape-grid">
+                {AVATAR_SHAPES.map((sh) => (
+                  <Button
+                    key={sh}
+                    type="button"
+                    variant={shape === sh ? "outline" : "ghost"}
+                    size="icon"
+                    aria-label={sh}
+                    aria-pressed={shape === sh}
+                    onClick={() => setShape(sh)}
+                  >
+                    <BotMascot shape={sh} color={color} size={26} />
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bot-field">
+              <span className="bot-field-label">{t("bots.create.colorLabel")}</span>
+              <div className="bot-color-grid">
+                {AVATAR_COLORS.map((col) => (
+                  <Button
+                    key={col}
+                    type="button"
+                    variant={color === col ? "outline" : "ghost"}
+                    size="icon"
+                    aria-label={col}
+                    aria-pressed={color === col}
+                    onClick={() => setColor(col)}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                      <circle cx="10" cy="10" r="8" fill={col} />
+                    </svg>
+                    {color === col && <Check size={12} />}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={creating}
+                onClick={() => onOpenChange(false)}
+              >
+                暂不创建
+              </Button>
+              <Button type="submit" disabled={creating} data-testid="create-bot-submit">
+                {creating ? t("bots.create.creating") : t("bots.create.submit")}
+              </Button>
+            </DialogFooter>
+          </form>
+        ) : (
+          <div className="bot-template-list">
+            {QUICK_BOT_TEMPLATES.map((tpl) => (
+              <Button
+                key={tpl.key}
+                type="button"
+                variant="surface"
+                size="auto"
+                align="start"
+                disabled={creating}
+                className="w-full gap-3"
+                data-testid={`create-bot-template-${tpl.key}`}
+                onClick={() => void handleSelectTemplate(tpl)}
+              >
+                <BotMascot shape={tpl.shape} color={tpl.color} size={36} />
+                <div className="bot-template-copy">
+                  <strong>{tpl.title}</strong>
+                  <span>{tpl.subtitle}</span>
+                </div>
+                <ChevronRight size={15} />
+              </Button>
+            ))}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-export function ArenaConfigDialog({
+export function GatewayConfigDialog({
   open,
-  arena,
+  initialUrl,
+  hasApiToken,
   onOpenChange,
-  onSubmit,
+  onSave,
+  onProbe,
 }: {
   open: boolean;
-  arena: ArenaSettingsView | null;
+  initialUrl: string;
+  hasApiToken: boolean;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (params: ConfigureArenaParams) => Promise<boolean>;
+  onSave: (params: ConfigureGatewayParams) => Promise<boolean>;
+  onProbe: (params: { gatewayUrl?: string; apiToken?: string }) => Promise<BotProbeResult | null>;
 }) {
   const { t } = useI18n();
-  const [baseUrl, setBaseUrl] = useState(arena?.baseUrl ?? "");
-  const [profile, setProfile] = useState(arena?.profile ?? "prod");
-  const [token, setToken] = useState("");
+  const [url, setUrl] = useState(initialUrl);
+  const [apiToken, setApiToken] = useState("");
+  const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [probeResult, setProbeResult] = useState<BotProbeResult | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setBaseUrl(arena?.baseUrl ?? "");
-    setProfile(arena?.profile ?? "prod");
-    setToken("");
-    setSaving(false);
-  }, [arena, open]);
+    setUrl(initialUrl);
+    setApiToken("");
+    setProbeResult(null);
+  }, [initialUrl, open]);
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleProbe = async () => {
+    if (probing || !url.trim()) return;
+    setProbing(true);
+    const res = await onProbe({
+      gatewayUrl: url.trim(),
+      apiToken: apiToken.trim() || undefined,
+    });
+    setProbeResult(res);
+    setProbing(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
     setSaving(true);
-    try {
-      const ok = await onSubmit({
-        baseUrl: baseUrl.trim() || null,
-        profile: profile.trim() || null,
-        ...(token.trim() ? { token: token.trim() } : {}),
-      });
-      if (ok) onOpenChange(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleClearToken = async () => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      await onSubmit({ clearToken: true });
-      setToken("");
-    } finally {
-      setSaving(false);
-    }
+    const ok = await onSave({
+      gatewayUrl: url.trim() || null,
+      ...(apiToken.trim() ? { apiToken: apiToken.trim() } : {}),
+    });
+    setSaving(false);
+    if (ok) onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="bot-arena-dialog">
+      <DialogContent data-testid="bot-gateway-dialog">
         <DialogHeader>
-          <DialogTitle>{t("bots.arena.title")}</DialogTitle>
-          <DialogDescription>{t("bots.arena.subtitle")}</DialogDescription>
+          <DialogTitle>{t("bots.gateway.title")}</DialogTitle>
+          <DialogDescription>{t("bots.gateway.desc")}</DialogDescription>
         </DialogHeader>
 
-        <form className="bot-dialog-form" onSubmit={handleSave}>
+        <form className="bot-form-stack" onSubmit={(e) => void handleSubmit(e)}>
           <label className="bot-field">
-            <span>{t("bots.arena.baseUrl")}</span>
+            <span className="bot-field-label">{t("bots.gateway.urlLabel")}</span>
             <Input
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder={t("bots.arena.baseUrlPlaceholder")}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={t("bots.gateway.urlPlaceholder")}
+              autoFocus
+              data-testid="bot-gateway-dialog-url"
             />
           </label>
 
           <label className="bot-field">
-            <span>{t("bots.arena.profile")}</span>
-            <Input
-              value={profile}
-              onChange={(e) => setProfile(e.target.value)}
-              placeholder={t("bots.arena.profilePlaceholder")}
-            />
-            <span className="bot-settings-hint">{t("bots.arena.profileHint")}</span>
-          </label>
-
-          <label className="bot-field">
-            <span>{t("bots.arena.token")}</span>
+            <span className="bot-field-label">{t("bots.gateway.tokenLabel")}</span>
             <Input
               type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
+              value={apiToken}
+              onChange={(e) => setApiToken(e.target.value)}
               placeholder={
-                arena?.hasToken ? t("bots.arena.tokenConfigured") : t("bots.arena.tokenPlaceholder")
+                hasApiToken ? t("bots.gateway.tokenConfigured") : t("bots.gateway.tokenPlaceholder")
               }
-              autoComplete="off"
-              data-testid="bot-arena-token-input"
+              data-testid="bot-gateway-dialog-token"
             />
-            {arena?.tokenSource === "host" && (
-              <span className="bot-settings-hint">{t("bots.arena.sourceHost")}</span>
-            )}
-            {arena?.tokenSource === "toml" && (
-              <span className="bot-settings-hint">{t("bots.arena.sourceToml")}</span>
-            )}
           </label>
 
+          {probeResult && (
+            <Callout tone={probeResult.ok ? "info" : "danger"}>{probeResult.message}</Callout>
+          )}
+
           <DialogFooter>
-            {arena?.tokenSource === "host" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={saving}
-                onClick={() => void handleClearToken()}
-              >
-                {t("bots.arena.clearToken")}
-              </Button>
-            )}
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              {t("common.navigation.cancel")}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={probing || !url.trim()}
+              onClick={() => void handleProbe()}
+              data-testid="bot-gateway-dialog-probe"
+            >
+              {probing ? t("bots.gateway.probing") : t("bots.gateway.probe")}
             </Button>
-            <Button type="submit" disabled={saving} data-testid="bot-arena-save">
-              {saving ? t("bots.settings.saving") : t("bots.settings.save")}
+            <Button type="submit" disabled={saving} data-testid="bot-gateway-dialog-save">
+              {t("bots.gateway.save")}
             </Button>
           </DialogFooter>
         </form>

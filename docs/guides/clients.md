@@ -189,11 +189,11 @@ areal exec --endpoint ws://127.0.0.1:18457/ --auth-file /private/remote-auth.jso
 
 远端 CLI 与 GUI Cloud 恢复线程时按能力选择 `areal/thread/observe`；旧 Core 使用 `thread/read` 读取状态（GUI 显式读取完整 Turn 历史），提交新 Turn 时订阅事件，不通过 `thread/resume` 接管已有桌面工具宿主。旧版读取与订阅不是原子快照；权限或网络错误不会触发降级重试。
 
-## Bot 的模型服务
+## Bot 网关与账号
 
-在 Bot 设置中可以选择 Harness「模型服务」中已启用的模型。Host 会核对当前沙箱的供应商、地址、协议和模型 ID，保存时从沙箱测试回复。Bot 记录只保存模型引用。共享选择不把本机凭据发送给沙箱。
+在设置 → Labs 启用 Bot 工作台后，所有 Bot 对话、审批卡片、例行任务、资料库与连接服务均通过本机 Host 受控代理接入 Bot Gateway。服务地址默认留空，可在 Bot 工作台内配置并探测 `/healthz`，也可通过环境变量 `AREAL_BOT_GATEWAY_URL` 提供默认地址。
 
-如果沙箱没有同一供应商或凭据不可用，Bot 会提示打开「模型服务」。请核对本机模型配置，并在 EnvArena 的部署配置中为沙箱启用同一模型服务。完成后返回 Bot 设置重新保存。
+Bot 工作台使用与移动端一致的统一账号体系，支持用户名密码登录、新用户注册以及历史迁移账号认领。Host 将 Gateway 访问密钥与用户会话令牌保存在独立的 `bots/gateway-credentials.json` 中并按规范化 Gateway Origin 绑定，不向渲染层或共享网页端暴露明文令牌；所有 `/api/v1/stream` 实时流连接均由 Host 经 HTTP Header 鉴权并复用到已连接客户端。
 
 ## Cloud
 

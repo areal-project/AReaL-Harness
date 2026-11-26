@@ -1,742 +1,1730 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ArenaSettingsView,
+  ApprovalScope,
+  AuthActionResult,
+  AuthCredentialsParams,
+  BotActivityState,
+  BotApproval,
+  BotArtifact,
+  BotComputerData,
+  BotDeviceGrantView,
   BotEventNotification,
-  BotModelsResponse,
-  BotRecord,
+  BotExternalThread,
+  BotGatewayStatus,
+  BotItem,
+  BotLibraryData,
+  BotMessage,
+  BotProbeResult,
+  BotPromptCard,
+  BotRoutine,
   BotServices,
-  ConfigureArenaParams,
+  BotUser,
+  BotUserIdentity,
+  ConfigureGatewayParams,
   CreateBotParams,
+  DeviceCodexJob,
+  DevicePairingAppInit,
+  DevicePairingPreview,
+  DeviceSandboxMode,
+  DingTalkConnectorState,
   UpdateBotParams,
-  UpsertBotProviderParams,
+  UploadAttachmentParams,
+  UserDevice,
+  UserExternalThread,
+  UsernameCheckResult,
 } from "../host-bots.js";
-import { errorCode, presentError } from "../errors/errorCopy.js";
-import { useI18n } from "../i18n/IntlProvider.js";
+import type {
+  BotInspectorTab,
+  BotSendOutcome,
+  BotUnknownSubmission,
+  BotWorkspaceView,
+  StepSummary,
+  StreamingDraft,
+} from "./botTypes.js";
+import { detectDeviceTimezone } from "./botTypes.js";
 import {
-  emptyConversation,
-  extractTimelineFromThread,
-  extractTextFromContent,
-  extractTurnError,
-  isRecord,
-  summarizeToolItem,
-  type BotChatMessage,
-  type BotConversationState,
-  type BotPendingInteraction,
-  type BotToolActivity,
-} from "./botTimeline.js";
+  isForegroundCompletionMessage,
+  isForegroundStreamEvent,
+  mergeMessageSnapshots,
+} from "./botReconcile.js";
 
-export {
-  extractTimelineFromThread,
-  type BotChatMessage,
-  type BotConversationState,
-  type BotPendingInteraction,
-  type BotToolActivity,
+const DEFAULT_DINGTALK: DingTalkConnectorState = {
+  provider: "dingtalk",
+  available: false,
+  status: "disconnected",
+  scopes: ["dm_send", "dm_read"],
+  pendingAuth: null,
 };
 
-export function useBotsWorkspace(service: BotServices | undefined, active: boolean) {
-  const { t } = useI18n();
-  const [bots, setBots] = useState<BotRecord[]>([]);
-  const [revision, setRevision] = useState(0);
-  const [arena, setArena] = useState<ArenaSettingsView | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
-  const [conversations, setConversations] = useState<Record<string, BotConversationState>>({});
-  const [sendingBotId, setSendingBotId] = useState<string | null>(null);
-  const [reconcilingBotId, setReconcilingBotId] = useState<string | null>(null);
+function sortBots(list: BotItem[]): BotItem[] {
+  return [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
 
+export function useBotsWorkspace(service: BotServices | undefined, active: boolean) {
+  const [gatewayStatus, setGatewayStatus] = useState<BotGatewayStatus | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(false);
+  const [user, setUser] = useState<BotUser | null>(null);
+  const [identities, setIdentities] = useState<BotUserIdentity[]>([]);
+  const [activeSessions, setActiveSessions] = useState(1);
+
+  const [bots, setBots] = useState<BotItem[]>([]);
+  const [loadingBots, setLoadingBots] = useState(false);
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<BotWorkspaceView>("chat");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<BotInspectorTab>("overview");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [messagesByBot, setMessagesByBot] = useState<Record<string, BotMessage[]>>({});
+  const [streamingByBot, setStreamingByBot] = useState<Record<string, StreamingDraft | null>>({});
+  const [activityByBot, setActivityByBot] = useState<Record<string, BotActivityState | null>>({});
+  const [sendingByBot, setSendingByBot] = useState<Record<string, boolean>>({});
+  const [reconcilingByBot, setReconcilingByBot] = useState<Record<string, boolean>>({});
+  const [unknownByBot, setUnknownByBot] = useState<Record<string, BotUnknownSubmission | null>>({});
+  const [lastConfirmedSubmission, setLastConfirmedSubmission] = useState<{
+    botId: string;
+    content: string;
+    seq: number;
+  } | null>(null);
+
+  const [routinesByBot, setRoutinesByBot] = useState<Record<string, BotRoutine[]>>({});
+  const [threadsByBot, setThreadsByBot] = useState<Record<string, BotExternalThread[]>>({});
+  const [libraryByBot, setLibraryByBot] = useState<Record<string, BotLibraryData>>({});
+  const [computerByBot, setComputerByBot] = useState<Record<string, BotComputerData>>({});
+
+  const [resolvingApproval, setResolvingApproval] = useState<Record<string, boolean>>({});
+  const [answeringPrompt, setAnsweringPrompt] = useState<Record<string, boolean>>({});
+
+  const [dingTalkConnector, setDingTalkConnector] =
+    useState<DingTalkConnectorState>(DEFAULT_DINGTALK);
+  const [userDingTalkThreads, setUserDingTalkThreads] = useState<UserExternalThread[]>([]);
+
+  const [userDevices, setUserDevices] = useState<UserDevice[]>([]);
+  const [botDevicesByBot, setBotDevicesByBot] = useState<Record<string, BotDeviceGrantView[]>>({});
+  const [deviceJobsByBot, setDeviceJobsByBot] = useState<Record<string, DeviceCodexJob[]>>({});
+  const [appPairing, setAppPairing] = useState<DevicePairingAppInit | null>(null);
+
+  const accountEpochRef = useRef(0);
+  const lastAuthIdentityRef = useRef("");
+  const unknownByBotRef = useRef<Record<string, BotUnknownSubmission | null>>({});
+  unknownByBotRef.current = unknownByBot;
+  const reusableClientMsgIdRef = useRef<Record<string, string | undefined>>({});
   const selectedBotIdRef = useRef<string | null>(null);
   selectedBotIdRef.current = selectedBotId;
-  const completedTurnIdsRef = useRef<Set<string>>(new Set());
+  const activeViewRef = useRef<BotWorkspaceView>(activeView);
+  activeViewRef.current = activeView;
+  const botSeqRef = useRef<Record<string, number>>({});
+  const lastFgEventMsRef = useRef<Record<string, number>>({});
+  const inFlightSyncRef = useRef<Record<string, boolean>>({});
+  const lastSyncedTzRef = useRef("");
+  const signedInRef = useRef(false);
 
-  const upsertBotRecord = useCallback((record: BotRecord | undefined) => {
-    if (!record) return;
-    const normalized =
-      record.activeTurnId && completedTurnIdsRef.current.has(record.activeTurnId)
-        ? { ...record, activeTurnId: null }
-        : record;
+  const signedIn = Boolean(gatewayStatus?.signedIn && user);
+  signedInRef.current = signedIn;
+
+  const resetSignedInData = useCallback(() => {
+    accountEpochRef.current += 1;
+    lastAuthIdentityRef.current = "";
+    botSeqRef.current = {};
+    lastFgEventMsRef.current = {};
+    inFlightSyncRef.current = {};
+    reusableClientMsgIdRef.current = {};
+    lastSyncedTzRef.current = "";
+    setUser(null);
+    setIdentities([]);
+    setActiveSessions(0);
+    setBots([]);
+    setSelectedBotId(null);
+    setMessagesByBot({});
+    setStreamingByBot({});
+    setActivityByBot({});
+    setSendingByBot({});
+    setReconcilingByBot({});
+    setUnknownByBot({});
+    setRoutinesByBot({});
+    setThreadsByBot({});
+    setLibraryByBot({});
+    setComputerByBot({});
+    setResolvingApproval({});
+    setAnsweringPrompt({});
+    setDingTalkConnector(DEFAULT_DINGTALK);
+    setUserDingTalkThreads([]);
+    setUserDevices([]);
+    setBotDevicesByBot({});
+    setDeviceJobsByBot({});
+    setAppPairing(null);
+  }, []);
+
+  const upsertBot = useCallback((item: BotItem) => {
     setBots((prev) => {
-      const idx = prev.findIndex((b) => b.id === normalized.id);
+      const idx = prev.findIndex((b) => b.id === item.id);
       const next =
         idx >= 0
-          ? [...prev.slice(0, idx), normalized, ...prev.slice(idx + 1)]
-          : [normalized, ...prev];
-      return [...next].sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0));
+          ? [...prev.slice(0, idx), { ...prev[idx], ...item }, ...prev.slice(idx + 1)]
+          : [item, ...prev];
+      return sortBots(next);
     });
   }, []);
 
-  const updateConversation = useCallback(
-    (botId: string, updater: (prev: BotConversationState) => BotConversationState) => {
-      setConversations((prev) => ({
-        ...prev,
-        [botId]: updater(prev[botId] ?? emptyConversation()),
-      }));
-    },
-    [],
-  );
+  const mergeSingleMessage = useCallback((botId: string, msg: BotMessage) => {
+    setMessagesByBot((prev) => {
+      const list = [...(prev[botId] ?? [])];
+      const existingIdx = list.findIndex(
+        (m) =>
+          m.id === msg.id ||
+          (msg.clientMsgId && m.clientMsgId && m.clientMsgId === msg.clientMsgId),
+      );
+      if (existingIdx >= 0) {
+        list[existingIdx] = { ...msg, localPending: false };
+      } else {
+        list.push({ ...msg, localPending: false });
+        list.sort((a, b) => a.createdAt - b.createdAt);
+      }
+      return { ...prev, [botId]: list };
+    });
+  }, []);
 
-  const [modelAuthorizationError, setModelAuthorizationError] = useState(false);
-  const reportError = useCallback(
-    (cause: unknown) => {
-      setModelAuthorizationError(errorCode(cause) === "BOT_MODEL_AUTH_REQUIRED");
-      setError(presentError(t, cause).message);
-    },
-    [t],
-  );
-
-  const refreshList = useCallback(async () => {
-    if (!service || !service.available()) return;
-    setLoading(true);
-    try {
-      const res = await service.list();
-      setRevision(res.revision);
-      setArena(res.arena);
-      setBots(res.bots);
-      setSelectedBotId((current) => {
-        if (current && res.bots.some((b) => b.id === current)) return current;
-        return res.bots[0]?.id ?? null;
+  const updatePromptInMessages = useCallback((botId: string, prompt: BotPromptCard) => {
+    setMessagesByBot((prev) => {
+      const list = prev[botId];
+      if (!list || list.length === 0) return prev;
+      let changed = false;
+      const next = list.map((m) => {
+        if (
+          (m.prompt && m.prompt.id === prompt.id) ||
+          (prompt.messageId && m.id === prompt.messageId)
+        ) {
+          changed = true;
+          return { ...m, prompt };
+        }
+        return m;
       });
-      setError(null);
-    } catch (cause) {
-      reportError(cause);
-    } finally {
-      setLoading(false);
+      return changed ? { ...prev, [botId]: next } : prev;
+    });
+  }, []);
+
+  const updateApprovalInMessages = useCallback((botId: string, approval: BotApproval) => {
+    setMessagesByBot((prev) => {
+      const list = prev[botId];
+      if (!list || list.length === 0) return prev;
+      return {
+        ...prev,
+        [botId]: list.map((m) =>
+          m.approval && m.approval.id === approval.id ? { ...m, approval } : m,
+        ),
+      };
+    });
+  }, []);
+
+  const upsertDevice = useCallback((dev: UserDevice) => {
+    setUserDevices((prev) => {
+      const idx = prev.findIndex((d) => d.id === dev.id);
+      return idx >= 0 ? prev.map((d, i) => (i === idx ? dev : d)) : [dev, ...prev];
+    });
+    setBotDevicesByBot((prev) => {
+      let changed = false;
+      const next: Record<string, BotDeviceGrantView[]> = { ...prev };
+      for (const botId of Object.keys(next)) {
+        const list = next[botId] ?? [];
+        if (list.some((g) => g.device.id === dev.id)) {
+          next[botId] = list.map((g) => (g.device.id === dev.id ? { ...g, device: dev } : g));
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const removeDeviceLocal = useCallback((deviceId: string) => {
+    setUserDevices((prev) => prev.filter((d) => d.id !== deviceId));
+    setBotDevicesByBot((prev) => {
+      const next: Record<string, BotDeviceGrantView[]> = {};
+      for (const [botId, list] of Object.entries(prev)) {
+        next[botId] = list.filter((g) => g.device.id !== deviceId);
+      }
+      return next;
+    });
+  }, []);
+
+  const upsertDeviceJob = useCallback((botId: string, job: DeviceCodexJob) => {
+    setDeviceJobsByBot((prev) => {
+      const cur = prev[botId] ?? [];
+      const idx = cur.findIndex((j) => j.id === job.id);
+      const next = idx >= 0 ? cur.map((j, i) => (i === idx ? job : j)) : [job, ...cur].slice(0, 20);
+      return { ...prev, [botId]: next };
+    });
+  }, []);
+
+  const loadRoutines = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const epoch = accountEpochRef.current;
+      const res = await service.listRoutines(botId);
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        setRoutinesByBot((prev) => ({ ...prev, [botId]: res.data?.routines ?? [] }));
+      }
+    },
+    [service],
+  );
+
+  const loadExternalThreads = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const epoch = accountEpochRef.current;
+      const res = await service.listExternalThreads(botId);
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        const activeThreads = (res.data.threads ?? []).filter((t) => t.status !== "closed");
+        setThreadsByBot((prev) => ({ ...prev, [botId]: activeThreads }));
+      }
+    },
+    [service],
+  );
+
+  const loadLibrary = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const epoch = accountEpochRef.current;
+      const res = await service.getLibrary(botId);
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        setLibraryByBot((prev) => ({ ...prev, [botId]: res.data! }));
+      }
+    },
+    [service],
+  );
+
+  const loadComputer = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const epoch = accountEpochRef.current;
+      const res = await service.getComputer(botId);
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        setComputerByBot((prev) => ({ ...prev, [botId]: res.data! }));
+        if (res.data.bot) upsertBot(res.data.bot);
+      }
+    },
+    [service, upsertBot],
+  );
+
+  const loadBotDevices = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const epoch = accountEpochRef.current;
+      const res = await service.listBotDevices(botId);
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        setBotDevicesByBot((prev) => ({ ...prev, [botId]: res.data?.devices ?? [] }));
+      }
+    },
+    [service],
+  );
+
+  const loadBotDeviceJobs = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const epoch = accountEpochRef.current;
+      const res = await service.listBotDeviceJobs(botId);
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        setDeviceJobsByBot((prev) => ({ ...prev, [botId]: res.data?.jobs ?? [] }));
+      }
+    },
+    [service],
+  );
+
+  const markRead = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      setBots((prev) =>
+        prev.map((b) => (b.id === botId && b.unreadCount > 0 ? { ...b, unreadCount: 0 } : b)),
+      );
+      await service.markRead(botId);
+    },
+    [service],
+  );
+
+  const syncBotChat = useCallback(
+    async (botId: string, opts?: { resetSeqBaseline?: boolean }) => {
+      if (!service || !botId || !signedInRef.current || inFlightSyncRef.current[botId]) return;
+      const epoch = accountEpochRef.current;
+      inFlightSyncRef.current[botId] = true;
+      setReconcilingByBot((prev) => ({ ...prev, [botId]: true }));
+      try {
+        void loadRoutines(botId);
+        void loadExternalThreads(botId);
+        const res = await service.listMessages(botId, 80);
+        if (epoch !== accountEpochRef.current) return;
+        if (res.ok && res.data) {
+          const incoming = res.data.messages ?? [];
+          setMessagesByBot((prev) => ({
+            ...prev,
+            [botId]: mergeMessageSnapshots(prev[botId] ?? [], incoming),
+          }));
+          // 依据权威历史消息中的原始 clientMsgId 结算未知提交，绝不在未查到记录时盲目清空告警。
+          const pendingUnknown = unknownByBotRef.current[botId];
+          if (pendingUnknown) {
+            const confirmedInHistory = incoming.some(
+              (m) => m.clientMsgId && m.clientMsgId === pendingUnknown.clientMsgId,
+            );
+            if (confirmedInHistory) {
+              delete reusableClientMsgIdRef.current[botId];
+              setUnknownByBot((prev) => ({ ...prev, [botId]: null }));
+              setLastConfirmedSubmission((prev) => ({
+                botId,
+                content: pendingUnknown.content,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+            } else {
+              setUnknownByBot((prev) => {
+                const cur = prev[botId];
+                if (!cur || cur.clientMsgId !== pendingUnknown.clientMsgId) return prev;
+                return {
+                  ...prev,
+                  [botId]: {
+                    ...cur,
+                    verifiedAbsent: true,
+                    notice:
+                      "已核对最新消息记录，暂未查到上条发送记录。可继续刷新确认，或点击「恢复草稿重试」（复用原消息 ID 防重复）。",
+                  },
+                };
+              });
+            }
+          }
+          const knownSeq = opts?.resetSeqBaseline ? 0 : (botSeqRef.current[botId] ?? 0);
+          const serverSeq = res.data.botSeq;
+          const hasSeq = typeof serverSeq === "number";
+          const fresh = opts?.resetSeqBaseline || !hasSeq || serverSeq >= knownSeq;
+          if (hasSeq && (opts?.resetSeqBaseline || serverSeq > knownSeq)) {
+            botSeqRef.current[botId] = serverSeq;
+          }
+          if (fresh && res.data.activity !== undefined) {
+            if (res.data.activity?.active) {
+              setActivityByBot((prev) => ({ ...prev, [botId]: res.data?.activity ?? null }));
+            } else {
+              setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+              setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+              setStreamingByBot((prev) => ({ ...prev, [botId]: null }));
+            }
+          }
+          if (selectedBotIdRef.current === botId && activeViewRef.current === "chat") {
+            void markRead(botId);
+          }
+        }
+      } finally {
+        inFlightSyncRef.current[botId] = false;
+        setReconcilingByBot((prev) => ({ ...prev, [botId]: false }));
+      }
+    },
+    [loadExternalThreads, loadRoutines, markRead, service],
+  );
+
+  const refreshMe = useCallback(async () => {
+    if (!service || !signedInRef.current) return;
+    const epoch = accountEpochRef.current;
+    const res = await service.getMe();
+    if (epoch !== accountEpochRef.current || !res.ok || !res.data?.user) return;
+    const nextUser = res.data.user;
+    setUser(nextUser);
+    setIdentities(res.data.identities ?? []);
+    setActiveSessions(res.data.activeSessions ?? 1);
+    const deviceTz = detectDeviceTimezone();
+    const syncKey = `${nextUser.id}:${deviceTz}`;
+    if (deviceTz && !nextUser.timezone && lastSyncedTzRef.current !== syncKey) {
+      lastSyncedTzRef.current = syncKey;
+      void service.updateMe({ timezone: deviceTz }).then((updated) => {
+        if (epoch === accountEpochRef.current && updated.ok && updated.data?.user) {
+          setUser(updated.data.user);
+        }
+      });
     }
-  }, [reportError, service]);
+  }, [service]);
+
+  const refreshBots = useCallback(async () => {
+    if (!service || !signedInRef.current) return;
+    const epoch = accountEpochRef.current;
+    setLoadingBots(true);
+    try {
+      const res = await service.listBots();
+      if (epoch !== accountEpochRef.current) return;
+      if (res.ok && res.data) {
+        const list = sortBots(res.data.bots ?? []);
+        setBots(list);
+        setSelectedBotId((cur) => {
+          if (cur && list.some((b) => b.id === cur)) return cur;
+          return list[0]?.id ?? null;
+        });
+        setError(null);
+      } else if (res.error && res.status !== 401) {
+        setError(res.error);
+      }
+    } finally {
+      if (epoch === accountEpochRef.current) setLoadingBots(false);
+    }
+  }, [service]);
+
+  const loadDingTalkConnector = useCallback(
+    async (verify = false) => {
+      if (!service || !signedInRef.current) return null;
+      const epoch = accountEpochRef.current;
+      const res = await service.getDingTalkConnector(verify);
+      if (epoch !== accountEpochRef.current) return null;
+      if (res.ok && res.data) {
+        setDingTalkConnector(res.data);
+        return res.data;
+      }
+      return null;
+    },
+    [service],
+  );
+
+  const loadUserDingTalkThreads = useCallback(async () => {
+    if (!service || !signedInRef.current) return;
+    const epoch = accountEpochRef.current;
+    const res = await service.listUserDingTalkThreads();
+    if (epoch !== accountEpochRef.current) return;
+    if (res.ok && res.data) {
+      setUserDingTalkThreads((res.data.threads ?? []).filter((t) => t.status !== "closed"));
+    }
+  }, [service]);
+
+  const loadUserDevices = useCallback(async () => {
+    if (!service || !signedInRef.current) return;
+    const epoch = accountEpochRef.current;
+    const res = await service.listUserDevices();
+    if (epoch !== accountEpochRef.current) return;
+    if (res.ok && res.data) {
+      setUserDevices(res.data.devices ?? []);
+    }
+  }, [service]);
+
+  const refreshStatus = useCallback(async () => {
+    if (!service || !service.available()) return;
+    setLoadingStatus(true);
+    try {
+      const st = await service.status();
+      setGatewayStatus(st);
+      if (st.signedIn && st.user) {
+        const nextIdentity = `${st.gatewayUrl}::${st.user.id}::${st.authEpoch ?? 0}`;
+        if (lastAuthIdentityRef.current && lastAuthIdentityRef.current !== nextIdentity) {
+          resetSignedInData();
+        }
+        lastAuthIdentityRef.current = nextIdentity;
+        setUser(st.user);
+        signedInRef.current = true;
+        void refreshBots();
+        void refreshMe();
+        void loadDingTalkConnector(false);
+      } else {
+        resetSignedInData();
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoadingStatus(false);
+    }
+  }, [loadDingTalkConnector, refreshBots, refreshMe, resetSignedInData, service]);
 
   useEffect(() => {
     if (!active || !service || !service.available()) return;
-    void refreshList();
-  }, [active, refreshList, service]);
+    void refreshStatus();
+  }, [active, refreshStatus, service]);
 
-  const observeBot = useCallback(
-    async (botId: string, refreshCatalog = false) => {
-      if (!service || !service.available()) return;
-      updateConversation(botId, (prev) => ({ ...prev, observing: true }));
-      try {
-        const res = await service.observe(botId);
-        upsertBotRecord(res.bot);
-        const timeline = extractTimelineFromThread(res.thread);
-        let catalog: BotModelsResponse | undefined;
-        if (refreshCatalog) {
-          try {
-            catalog = await service.models(botId);
-            upsertBotRecord(catalog.bot);
-          } catch {
-            // Catalog refresh is best-effort; observe already succeeded.
-          }
-        }
-        updateConversation(botId, (prev) => ({
-          ...prev,
-          messages: timeline.messages,
-          pendingInteractions: timeline.pendingInteractions,
-          models: catalog?.models ?? res.models ?? prev.models,
-          providers: catalog?.providers ?? res.providers ?? prev.providers,
-          providerHealth:
-            catalog?.providerHealth ??
-            res.providerHealth ??
-            res.bot.providerHealth ??
-            prev.providerHealth,
-          observed: true,
-          observing: false,
-        }));
-      } catch (cause) {
-        updateConversation(botId, (prev) => ({ ...prev, observing: false }));
-        reportError(cause);
-      }
-    },
-    [reportError, service, updateConversation, upsertBotRecord],
-  );
-
-  // Subscribe to real-time bots.event stream from Host
+  // 订阅 Host 推送的实时事件（网关流状态、认证变化、Bot 消息与任务推送）
   useEffect(() => {
     if (!service) return;
-    return service.onEvent((event: BotEventNotification) => {
-      if (event.kind === "registryChanged") {
-        void refreshList();
-        return;
-      }
-      const botId = event.botId;
-      if (!botId) return;
-
-      if (event.kind === "stateChanged" && event.state) {
-        const nextState = event.state;
-        setBots((prev) =>
-          prev.map((b) =>
-            b.id === botId
-              ? {
-                  ...b,
-                  connectionState: nextState,
-                  ...(nextState.kind === "sleeping" ? { activeTurnId: null } : {}),
-                }
-              : b,
-          ),
-        );
-        return;
-      }
-
-      const payload = isRecord(event.payload) ? event.payload : {};
-
-      if (event.kind === "turnStarted") {
-        const turnId =
-          (isRecord(payload.turn) && typeof payload.turn.id === "string" && payload.turn.id) ||
-          (typeof payload.turnId === "string" && payload.turnId) ||
-          undefined;
-        setBots((prev) =>
-          prev.map((b) => (b.id === botId ? { ...b, activeTurnId: turnId ?? b.activeTurnId } : b)),
-        );
-        return;
-      }
-
-      if (event.kind === "itemStarted") {
-        const item = isRecord(payload.item) ? payload.item : undefined;
-        const turnId = typeof payload.turnId === "string" ? payload.turnId : undefined;
-        if (!item) return;
-        const itemId = typeof item.id === "string" ? item.id : crypto.randomUUID();
-        const type = typeof item.type === "string" ? item.type : "";
-        if (type === "agentMessage") {
-          updateConversation(botId, (prev) => {
-            if (prev.messages.some((m) => m.id === itemId)) return prev;
-            return {
-              ...prev,
-              messages: [
-                ...prev.messages,
-                { id: itemId, role: "assistant", text: "", turnId, streaming: true },
-              ],
-            };
-          });
-        } else if (type && type !== "userMessage" && type !== "reasoning") {
-          const activity = summarizeToolItem({ ...item, status: "running" });
-          updateConversation(botId, (prev) => {
-            const next = [...prev.messages];
-            const last = next[next.length - 1];
-            if (last && last.role === "assistant" && last.turnId === turnId) {
-              const existing = last.activities ?? [];
-              next[next.length - 1] = {
-                ...last,
-                activities: [...existing.filter((a) => a.id !== activity.id), activity],
-              };
-            } else {
-              next.push({
-                id: `activity-${turnId ?? itemId}`,
-                role: "assistant",
-                text: "",
-                turnId,
-                streaming: true,
-                activities: [activity],
-              });
-            }
-            return { ...prev, messages: next };
-          });
-        }
-        return;
-      }
-
-      if (event.kind === "messageDelta") {
-        const itemId = typeof payload.itemId === "string" ? payload.itemId : "streaming";
-        const turnId = typeof payload.turnId === "string" ? payload.turnId : undefined;
-        const delta = typeof payload.delta === "string" ? payload.delta : "";
-        if (!delta) return;
-        updateConversation(botId, (prev) => {
-          const next = [...prev.messages];
-          const idx = next.findIndex((m) => m.id === itemId);
-          if (idx >= 0) {
-            next[idx] = { ...next[idx], text: next[idx].text + delta, streaming: true };
+    return service.onEvent((ev: BotEventNotification) => {
+      switch (ev.kind) {
+        case "configChanged": {
+          const nextStatus = ev.status;
+          setGatewayStatus(nextStatus);
+          if (!nextStatus.signedIn || !nextStatus.user) {
+            resetSignedInData();
           } else {
-            next.push({ id: itemId, role: "assistant", text: delta, turnId, streaming: true });
-          }
-          return { ...prev, messages: next };
-        });
-        return;
-      }
-
-      if (event.kind === "itemCompleted") {
-        const item = isRecord(payload.item) ? payload.item : undefined;
-        const turnId = typeof payload.turnId === "string" ? payload.turnId : undefined;
-        if (!item) return;
-        const itemId = typeof item.id === "string" ? item.id : crypto.randomUUID();
-        const type = typeof item.type === "string" ? item.type : "";
-        if (type === "agentMessage") {
-          const text =
-            (typeof item.text === "string" && item.text) || extractTextFromContent(item.content);
-          updateConversation(botId, (prev) => {
-            const next = [...prev.messages];
-            const idx = next.findIndex((m) => m.id === itemId);
-            if (idx >= 0) {
-              next[idx] = {
-                ...next[idx],
-                text: text || next[idx].text,
-                streaming: false,
-              };
-            } else if (text) {
-              next.push({ id: itemId, role: "assistant", text, turnId, streaming: false });
+            const nextIdentity = `${nextStatus.gatewayUrl}::${nextStatus.user.id}::${nextStatus.authEpoch ?? 0}`;
+            if (lastAuthIdentityRef.current && lastAuthIdentityRef.current !== nextIdentity) {
+              resetSignedInData();
+              lastAuthIdentityRef.current = nextIdentity;
+              setUser(nextStatus.user);
+              signedInRef.current = true;
+              void refreshBots();
+              void refreshMe();
+              void loadDingTalkConnector(false);
             }
-            return { ...prev, messages: next };
-          });
-          if (text) {
-            setBots((prev) =>
-              prev.map((b) =>
-                b.id === botId
-                  ? {
-                      ...b,
-                      lastMessagePreview: text.slice(0, 120),
-                      lastActiveAt: Math.floor(Date.now() / 1000),
-                    }
-                  : b,
-              ),
-            );
           }
-        } else if (type && type !== "userMessage" && type !== "reasoning") {
-          const activity = summarizeToolItem({ ...item, status: item.status ?? "completed" });
-          updateConversation(botId, (prev) => ({
-            ...prev,
-            messages: prev.messages.map((m) =>
-              m.role === "assistant" && m.activities?.some((a) => a.id === activity.id)
-                ? {
-                    ...m,
-                    activities: m.activities.map((a) => (a.id === activity.id ? activity : a)),
-                  }
-                : m,
-            ),
-          }));
+          return;
         }
-        return;
-      }
-
-      if (event.kind === "interactionRequested") {
-        const requestId =
-          (typeof payload.requestId === "string" && payload.requestId) ||
-          (typeof payload.id === "string" && payload.id) ||
-          "";
-        if (!requestId) return;
-        const interaction: BotPendingInteraction = {
-          requestId,
-          turnId: typeof payload.turnId === "string" ? payload.turnId : "",
-          title:
-            (typeof payload.title === "string" && payload.title) ||
-            (typeof payload.toolName === "string" && payload.toolName) ||
-            t("bots.chat.interactionTitle"),
-          detail:
-            (typeof payload.summary === "string" && payload.summary) ||
-            (typeof payload.prompt === "string" && payload.prompt) ||
-            undefined,
-          argumentsDigest:
-            typeof payload.argumentsDigest === "string" ? payload.argumentsDigest : undefined,
-        };
-        updateConversation(botId, (prev) => ({
-          ...prev,
-          pendingInteractions: [
-            ...prev.pendingInteractions.filter((i) => i.requestId !== requestId),
-            interaction,
-          ],
-        }));
-        return;
-      }
-
-      if (event.kind === "interactionResolved") {
-        const requestId =
-          (typeof payload.requestId === "string" && payload.requestId) ||
-          (typeof payload.id === "string" && payload.id) ||
-          "";
-        if (!requestId) return;
-        updateConversation(botId, (prev) => ({
-          ...prev,
-          pendingInteractions: prev.pendingInteractions.filter((i) => i.requestId !== requestId),
-        }));
-        return;
-      }
-
-      if (event.kind === "turnCompleted") {
-        const turnObj = isRecord(payload.turn) ? payload.turn : payload;
-        const turnId =
-          (typeof turnObj.id === "string" && turnObj.id) ||
-          (typeof payload.turnId === "string" && payload.turnId) ||
-          undefined;
-        if (turnId) {
-          completedTurnIdsRef.current.add(turnId);
-          if (completedTurnIdsRef.current.size > 64) {
-            const first = completedTurnIdsRef.current.values().next().value;
-            if (first) completedTurnIdsRef.current.delete(first);
+        case "streamStateChanged":
+          setGatewayStatus((prev) => (prev ? { ...prev, streamState: ev.state } : prev));
+          if (ev.state.phase === "connected" && signedInRef.current) {
+            // 重连或 Gateway 重启后服务端内存 botSeq 会归零，重置本地序列基线以确保能接收新空闲快照。
+            botSeqRef.current = {};
+            void refreshBots();
+            const cur = selectedBotIdRef.current;
+            if (cur) void syncBotChat(cur, { resetSeqBaseline: true });
           }
-        }
-        const turnError = extractTurnError(turnObj) ?? extractTurnError(payload);
-        setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, activeTurnId: null } : b)));
-        updateConversation(botId, (prev) => {
-          const next = prev.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m));
-          if (turnError) {
-            let targetIdx = -1;
-            for (let i = next.length - 1; i >= 0; i -= 1) {
-              const candidate = next[i];
-              if (candidate.role === "assistant" && (!turnId || candidate.turnId === turnId)) {
-                targetIdx = i;
-                break;
+          return;
+        case "authChanged":
+          setGatewayStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  signedIn: ev.signedIn,
+                  user: ev.user,
+                  ...(ev.authEpoch !== undefined ? { authEpoch: ev.authEpoch } : {}),
+                }
+              : prev,
+          );
+          if (!ev.signedIn) {
+            resetSignedInData();
+            if (ev.reason === "sessionExpired") {
+              setError("登录状态已失效，请重新登录账号。你的云端 Bot 数据完好无损。");
+            }
+          } else if (ev.user) {
+            if (ev.reason === "profileUpdated") {
+              setUser(ev.user);
+            } else {
+              // 另一端或当前端发生新登录/账号切换时重置旧账号状态，防止串号残留。
+              const nextIdentity = `::${ev.user.id}::${ev.authEpoch ?? 0}`;
+              if (!lastAuthIdentityRef.current.endsWith(nextIdentity)) {
+                resetSignedInData();
+                lastAuthIdentityRef.current = nextIdentity;
+                setUser(ev.user);
+                signedInRef.current = true;
+                void refreshBots();
+                void refreshMe();
+                void loadDingTalkConnector(false);
+              } else {
+                setUser(ev.user);
               }
             }
-            if (targetIdx >= 0) {
-              next[targetIdx] = { ...next[targetIdx], streaming: false, error: turnError };
-            } else {
-              next.push({
-                id: `${turnId ?? crypto.randomUUID()}-error`,
-                role: "assistant",
-                text: "",
-                turnId,
-                streaming: false,
-                error: turnError,
-              });
-            }
           }
-          const cleaned = next.filter(
-            (m) =>
-              m.role === "user" ||
-              Boolean(m.text.trim()) ||
-              Boolean(m.streaming) ||
-              Boolean(m.error) ||
-              Boolean(m.activities && m.activities.length > 0),
-          );
-          return { ...prev, messages: cleaned };
-        });
+          return;
+        case "gatewayEvent": {
+          const frame = ev.event;
+          const botId = frame.botId ?? "";
+          if (
+            botId &&
+            typeof frame.botSeq === "number" &&
+            frame.botSeq > (botSeqRef.current[botId] ?? 0)
+          ) {
+            botSeqRef.current[botId] = frame.botSeq;
+          }
+          if (botId && isForegroundStreamEvent(frame.type)) {
+            lastFgEventMsRef.current[botId] = Date.now();
+          }
+          switch (frame.type) {
+            case "connected": {
+              botSeqRef.current = {};
+              break;
+            }
+            case "bot.created":
+            case "bot.updated": {
+              const item = frame.payload as BotItem | undefined;
+              if (item?.id) upsertBot(item);
+              break;
+            }
+            case "bot.deleted": {
+              const p = frame.payload as { id?: string } | undefined;
+              const delId = p?.id || botId;
+              if (delId) {
+                setBots((prev) => {
+                  const next = prev.filter((b) => b.id !== delId);
+                  if (selectedBotIdRef.current === delId) {
+                    setSelectedBotId(next[0]?.id ?? null);
+                  }
+                  return next;
+                });
+              }
+              break;
+            }
+            case "bot.activity": {
+              const p = frame.payload as BotActivityState | undefined;
+              if (botId && p) {
+                setActivityByBot((prev) => ({
+                  ...prev,
+                  [botId]: p.active
+                    ? {
+                        active: true,
+                        phase: p.phase || "thinking",
+                        label: p.label || "正在处理…",
+                        at: p.at || Date.now(),
+                      }
+                    : null,
+                }));
+              }
+              break;
+            }
+            case "computer.state": {
+              const p = frame.payload as (Partial<BotItem> & { botId?: string }) | undefined;
+              const targetId = p?.botId || botId;
+              if (targetId && p) {
+                setBots((prev) =>
+                  prev.map((b) =>
+                    b.id === targetId
+                      ? {
+                          ...b,
+                          computerState: p.computerState ?? b.computerState,
+                          computerStage: p.computerStage ?? b.computerStage,
+                          computerDetail: p.computerDetail ?? b.computerDetail,
+                          arenaProviderState: p.arenaProviderState ?? b.arenaProviderState,
+                        }
+                      : b,
+                  ),
+                );
+              }
+              break;
+            }
+            case "message.created": {
+              const msg = frame.payload as BotMessage | undefined;
+              if (msg?.botId) {
+                mergeSingleMessage(msg.botId, msg);
+                const pendingUnknown = unknownByBotRef.current[msg.botId];
+                if (pendingUnknown && msg.clientMsgId === pendingUnknown.clientMsgId) {
+                  delete reusableClientMsgIdRef.current[msg.botId];
+                  setUnknownByBot((prev) => ({ ...prev, [msg.botId]: null }));
+                  setLastConfirmedSubmission((prev) => ({
+                    botId: msg.botId,
+                    content: pendingUnknown.content,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                }
+              }
+              break;
+            }
+            case "message.delta": {
+              const p = frame.payload as { messageId?: string; delta?: string } | undefined;
+              if (!botId || !p?.delta) break;
+              setStreamingByBot((prev) => {
+                const cur = prev[botId];
+                const msgId = p.messageId || cur?.messageId || "stream";
+                return {
+                  ...prev,
+                  [botId]: {
+                    messageId: msgId,
+                    text: (cur && cur.messageId === msgId ? cur.text : "") + p.delta,
+                    steps: cur && cur.messageId === msgId ? cur.steps : [],
+                  },
+                };
+              });
+              break;
+            }
+            case "message.step": {
+              const p = frame.payload as { messageId?: string; steps?: StepSummary[] } | undefined;
+              if (!botId || !p) break;
+              setStreamingByBot((prev) => {
+                const cur = prev[botId];
+                const msgId = p.messageId || cur?.messageId || "stream";
+                return {
+                  ...prev,
+                  [botId]: {
+                    messageId: msgId,
+                    text: cur && cur.messageId === msgId ? cur.text : "",
+                    steps: p.steps ?? [],
+                  },
+                };
+              });
+              break;
+            }
+            case "message.completed": {
+              const msg = frame.payload as BotMessage | undefined;
+              if (msg?.botId) {
+                if (isForegroundCompletionMessage(msg)) {
+                  lastFgEventMsRef.current[msg.botId] = Date.now();
+                  setStreamingByBot((prev) => ({ ...prev, [msg.botId]: null }));
+                  setSendingByBot((prev) => ({ ...prev, [msg.botId]: false }));
+                  setActivityByBot((prev) => ({ ...prev, [msg.botId]: null }));
+                }
+                mergeSingleMessage(msg.botId, msg);
+                if (selectedBotIdRef.current === msg.botId && activeViewRef.current === "chat") {
+                  void markRead(msg.botId);
+                }
+              }
+              break;
+            }
+            case "prompt.updated": {
+              const prm = frame.payload as BotPromptCard | undefined;
+              if (prm?.botId) updatePromptInMessages(prm.botId, prm);
+              break;
+            }
+            case "approval.resolved": {
+              const apr = frame.payload as BotApproval | undefined;
+              if (apr?.botId) updateApprovalInMessages(apr.botId, apr);
+              break;
+            }
+            case "routine.updated": {
+              const rt = frame.payload as BotRoutine | undefined;
+              if (rt?.botId) {
+                setRoutinesByBot((prev) => {
+                  const list = [...(prev[rt.botId] ?? [])];
+                  const idx = list.findIndex((r) => r.id === rt.id);
+                  if (idx >= 0) list[idx] = rt;
+                  else list.unshift(rt);
+                  return { ...prev, [rt.botId]: list };
+                });
+              }
+              break;
+            }
+            case "routine.deleted": {
+              const p = frame.payload as { id?: string } | undefined;
+              if (botId && p?.id) {
+                setRoutinesByBot((prev) => ({
+                  ...prev,
+                  [botId]: (prev[botId] ?? []).filter((r) => r.id !== p.id),
+                }));
+              }
+              break;
+            }
+            case "thread.updated": {
+              const th = frame.payload as BotExternalThread | undefined;
+              if (th?.botId) {
+                setThreadsByBot((prev) => {
+                  const cur = (prev[th.botId] ?? []).filter((t) => t.id !== th.id);
+                  if (th.status !== "closed") cur.unshift(th);
+                  return { ...prev, [th.botId]: cur };
+                });
+                if (th.status === "closed") {
+                  setUserDingTalkThreads((prev) => prev.filter((t) => t.id !== th.id));
+                }
+              }
+              break;
+            }
+            case "memory.updated":
+            case "artifact.created":
+              if (botId) void loadLibrary(botId);
+              break;
+            case "device.updated": {
+              const dev = frame.payload as UserDevice | undefined;
+              if (dev?.id) upsertDevice(dev);
+              break;
+            }
+            case "device.revoked": {
+              const p = frame.payload as { deviceId?: string } | undefined;
+              if (p?.deviceId) removeDeviceLocal(p.deviceId);
+              break;
+            }
+            case "device.job.updated": {
+              const job = frame.payload as DeviceCodexJob | undefined;
+              const target = job?.botId || botId;
+              if (target && job?.id) upsertDeviceJob(target, job);
+              break;
+            }
+            default:
+              break;
+          }
+          return;
+        }
+        default: {
+          const _exhaustive: never = ev;
+          return _exhaustive;
+        }
       }
     });
-  }, [refreshList, service, t, updateConversation]);
+  }, [
+    loadLibrary,
+    markRead,
+    mergeSingleMessage,
+    refreshBots,
+    removeDeviceLocal,
+    resetSignedInData,
+    service,
+    syncBotChat,
+    updateApprovalInMessages,
+    updatePromptInMessages,
+    upsertBot,
+    upsertDevice,
+    upsertDeviceJob,
+  ]);
 
-  // Auto-observe when selecting a bot that is already connected or has an active thread & Arena is ready
+  // 选中 Bot 时自动预热云端电脑、拉取对话与设备授权
+  useEffect(() => {
+    if (!active || !signedIn || !selectedBotId || !service) return;
+    void service.prewarmBot(selectedBotId);
+    void syncBotChat(selectedBotId);
+    void loadBotDevices(selectedBotId);
+    void loadBotDeviceJobs(selectedBotId);
+  }, [active, loadBotDeviceJobs, loadBotDevices, selectedBotId, service, signedIn, syncBotChat]);
+
+  // 活跃前台轮次 15 秒无事件看门狗：自动拉取最新消息防止漏帧
+  useEffect(() => {
+    if (!active || !signedIn || !selectedBotId) return;
+    const timer = window.setInterval(() => {
+      const id = selectedBotIdRef.current;
+      if (!id || !signedInRef.current) return;
+      const busy = Boolean(sendingByBot[id] || activityByBot[id]?.active);
+      if (!busy || inFlightSyncRef.current[id]) return;
+      const lastMs = lastFgEventMsRef.current[id] ?? 0;
+      if (Date.now() - lastMs >= 15_000) {
+        lastFgEventMsRef.current[id] = Date.now();
+        void syncBotChat(id);
+      }
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [active, activityByBot, selectedBotId, sendingByBot, signedIn, syncBotChat]);
+
+  // Inspector 切换 Tab 时按需刷新数据
+  useEffect(() => {
+    if (!active || !signedIn || !inspectorOpen || !selectedBotId) return;
+    if (inspectorTab === "routines") void loadRoutines(selectedBotId);
+    if (inspectorTab === "library") void loadLibrary(selectedBotId);
+    if (inspectorTab === "computer") void loadComputer(selectedBotId);
+    if (inspectorTab === "overview") void loadBotDevices(selectedBotId);
+  }, [
+    active,
+    inspectorOpen,
+    inspectorTab,
+    loadBotDevices,
+    loadComputer,
+    loadLibrary,
+    loadRoutines,
+    selectedBotId,
+    signedIn,
+  ]);
+
+  const selectBot = useCallback((botId: string) => {
+    setSelectedBotId(botId);
+    setActiveView("chat");
+    setError(null);
+  }, []);
+
+  const openInspector = useCallback((tab: BotInspectorTab) => {
+    setInspectorTab(tab);
+    setInspectorOpen(true);
+  }, []);
+
+  const configureGateway = useCallback(
+    async (params: ConfigureGatewayParams): Promise<boolean> => {
+      if (!service) return false;
+      setError(null);
+      try {
+        const res = await service.configureGateway(params);
+        setGatewayStatus(res.status);
+        if (!res.status.signedIn) resetSignedInData();
+        return true;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
+      }
+    },
+    [resetSignedInData, service],
+  );
+
+  const probeGateway = useCallback(
+    async (params?: { gatewayUrl?: string; apiToken?: string }): Promise<BotProbeResult | null> => {
+      if (!service) return null;
+      try {
+        return await service.probe(params);
+      } catch (cause) {
+        return {
+          ok: false,
+          status: 0,
+          latencyMs: 0,
+          version: "",
+          arenaEnabled: false,
+          modelEnabled: false,
+          mcpEnabled: false,
+          boardEnabled: false,
+          pushEnabled: false,
+          keepAliveMode: "",
+          message: cause instanceof Error ? cause.message : String(cause),
+        };
+      }
+    },
+    [service],
+  );
+
+  const checkUsername = useCallback(
+    async (username: string): Promise<UsernameCheckResult | null> => {
+      if (!service) return null;
+      return service.checkUsername(username);
+    },
+    [service],
+  );
+
+  const completeAuth = useCallback(
+    (res: AuthActionResult) => {
+      if (res.ok && res.user) {
+        const gwUrl = res.gatewayStatus?.gatewayUrl ?? "";
+        const authEpoch = res.gatewayStatus?.authEpoch ?? 0;
+        const suffix = `::${res.user.id}::${authEpoch}`;
+        const alreadyLoaded = lastAuthIdentityRef.current.endsWith(suffix);
+        if (!alreadyLoaded) {
+          resetSignedInData();
+        }
+        lastAuthIdentityRef.current = `${gwUrl}${suffix}`;
+        setUser(res.user);
+        setGatewayStatus(
+          (prev) =>
+            res.gatewayStatus ?? (prev ? { ...prev, signedIn: true, user: res.user! } : prev),
+        );
+        signedInRef.current = true;
+        setError(null);
+        setActiveView("chat");
+        if (!alreadyLoaded) {
+          void refreshBots();
+          void refreshMe();
+          void loadDingTalkConnector(false);
+        }
+      }
+    },
+    [loadDingTalkConnector, refreshBots, refreshMe, resetSignedInData],
+  );
+
+  const login = useCallback(
+    async (params: AuthCredentialsParams): Promise<AuthActionResult> => {
+      if (!service) return { ok: false, status: 0, error: "Bot 服务暂不可用" };
+      const res = await service.login({
+        ...params,
+        timezone: params.timezone ?? detectDeviceTimezone(),
+        clientType: "desktop",
+        deviceName: "AReaL GUI",
+      });
+      completeAuth(res);
+      return res;
+    },
+    [completeAuth, service],
+  );
+
+  const register = useCallback(
+    async (params: AuthCredentialsParams): Promise<AuthActionResult> => {
+      if (!service) return { ok: false, status: 0, error: "Bot 服务暂不可用" };
+      const res = await service.register({
+        ...params,
+        timezone: params.timezone ?? detectDeviceTimezone(),
+        clientType: "desktop",
+        deviceName: "AReaL GUI",
+      });
+      completeAuth(res);
+      return res;
+    },
+    [completeAuth, service],
+  );
+
+  const logout = useCallback(async () => {
+    if (!service) return;
+    const res = await service.logout();
+    resetSignedInData();
+    if (res.status) setGatewayStatus(res.status);
+    else setGatewayStatus((prev) => (prev ? { ...prev, signedIn: false, user: null } : prev));
+    setActiveView("chat");
+    setError(null);
+  }, [resetSignedInData, service]);
+
+  const updateProfile = useCallback(
+    async (patch: {
+      displayName?: string;
+      avatarColor?: string;
+      quietHoursStart?: string;
+      quietHoursEnd?: string;
+      timezone?: string;
+    }) => {
+      if (!service) return false;
+      const res = await service.updateMe(patch);
+      if (res.ok && res.data?.user) {
+        setUser(res.data.user);
+        setNotice("个人资料已更新");
+        return true;
+      }
+      if (res.error) setError(res.error);
+      return false;
+    },
+    [service],
+  );
+
+  const createBot = useCallback(
+    async (params: CreateBotParams): Promise<BotItem | null> => {
+      if (!service) return null;
+      const hasInitialPrompt = Boolean(params.initialPrompt?.trim());
+      const autoGreet = !hasInitialPrompt && params.autoGreet !== false;
+      const res = await service.createBot({ ...params, autoGreet });
+      if (!res.ok || !res.data?.bot) {
+        setError(res.error || "创建 Bot 失败");
+        return null;
+      }
+      const created = res.data.bot;
+      upsertBot(created);
+      if (res.data.message) {
+        mergeSingleMessage(created.id, res.data.message);
+      } else if (autoGreet) {
+        setActivityByBot((prev) => ({
+          ...prev,
+          [created.id]: {
+            active: true,
+            phase: "initializing",
+            label: "正在准备中…",
+            at: Date.now(),
+          },
+        }));
+      }
+      setSelectedBotId(created.id);
+      setActiveView("chat");
+      return created;
+    },
+    [mergeSingleMessage, service, upsertBot],
+  );
+
+  const updateBot = useCallback(
+    async (botId: string, patch: UpdateBotParams): Promise<BotItem | null> => {
+      if (!service) return null;
+      const res = await service.updateBot(botId, patch);
+      if (res.ok && res.data?.bot) {
+        upsertBot(res.data.bot);
+        return res.data.bot;
+      }
+      if (res.error) setError(res.error);
+      return null;
+    },
+    [service, upsertBot],
+  );
+
+  const deleteBot = useCallback(
+    async (botId: string): Promise<boolean> => {
+      if (!service) return false;
+      const res = await service.deleteBot(botId);
+      if (!res.ok) {
+        setError(res.error || "删除 Bot 失败");
+        return false;
+      }
+      setBots((prev) => {
+        const next = prev.filter((b) => b.id !== botId);
+        if (selectedBotIdRef.current === botId) {
+          setSelectedBotId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+      setInspectorOpen(false);
+      return true;
+    },
+    [service],
+  );
+
+  const sendMessage = useCallback(
+    async (botId: string, rawText: string): Promise<BotSendOutcome> => {
+      if (!service) return "failed";
+      const content = rawText.trim();
+      if (!content) return "failed";
+      // 未核对完成的未知提交期间阻止盲目新发，避免重复入队。
+      const pendingUnknown = unknownByBotRef.current[botId];
+      if (pendingUnknown && !pendingUnknown.verifiedAbsent) {
+        return "unknown";
+      }
+
+      // 立即折叠待回答的问答卡，避免重复点击
+      setMessagesByBot((prev) => {
+        const list = prev[botId];
+        if (!list) return prev;
+        let changed = false;
+        const next = list.map((m) => {
+          if (m.prompt && m.prompt.status === "pending") {
+            changed = true;
+            return {
+              ...m,
+              prompt: { ...m.prompt, status: "dismissed" as const, answeredAt: Date.now() },
+            };
+          }
+          return m;
+        });
+        return changed ? { ...prev, [botId]: next } : prev;
+      });
+
+      const epoch = accountEpochRef.current;
+      const clientMsgId =
+        reusableClientMsgIdRef.current[botId] ||
+        `gui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      delete reusableClientMsgIdRef.current[botId];
+      const commandId = crypto.randomUUID();
+
+      mergeSingleMessage(botId, {
+        id: clientMsgId,
+        botId,
+        role: "user",
+        kind: "chat",
+        content,
+        clientMsgId,
+        createdAt: Date.now(),
+        localPending: true,
+      });
+      lastFgEventMsRef.current[botId] = Date.now();
+      setSendingByBot((prev) => ({ ...prev, [botId]: true }));
+      setActivityByBot((prev) => ({
+        ...prev,
+        [botId]: { active: true, phase: "thinking", label: "正在思考…", at: Date.now() },
+      }));
+
+      let res: Awaited<ReturnType<BotServices["sendMessage"]>>;
+      try {
+        res = await service.sendMessage(botId, content, clientMsgId, commandId);
+      } catch {
+        if (epoch !== accountEpochRef.current) return "unknown";
+        setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        setUnknownByBot((prev) => ({
+          ...prev,
+          [botId]: {
+            clientMsgId,
+            commandId,
+            content,
+            verifiedAbsent: false,
+            notice:
+              "本地服务通信中断，尚不确定消息是否送达。请先点击「刷新最新消息」核对，避免重复发送。",
+          },
+        }));
+        return "unknown";
+      }
+
+      if (epoch !== accountEpochRef.current) return res.ok ? "sent" : "failed";
+
+      if (res.submissionUnknown) {
+        setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        setUnknownByBot((prev) => ({
+          ...prev,
+          [botId]: {
+            clientMsgId,
+            commandId,
+            content,
+            verifiedAbsent: false,
+            notice: "网络中断，尚不确定消息是否送达。请先点击「刷新最新消息」核对，避免重复发送。",
+          },
+        }));
+        return "unknown";
+      }
+      if (!res.ok) {
+        setMessagesByBot((prev) => ({
+          ...prev,
+          [botId]: (prev[botId] ?? []).filter((m) => m.clientMsgId !== clientMsgId),
+        }));
+        setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        setError(res.error || "发送失败");
+        return "failed";
+      }
+      setUnknownByBot((prev) => (prev[botId] ? { ...prev, [botId]: null } : prev));
+      if (res.data?.message) mergeSingleMessage(botId, res.data.message);
+      if (res.data?.bot) upsertBot(res.data.bot);
+      return "sent";
+    },
+    [mergeSingleMessage, service, upsertBot],
+  );
+
+  const recoverUnknownSubmission = useCallback((botId: string): string | null => {
+    const pending = unknownByBotRef.current[botId];
+    if (!pending) return null;
+    // 复用原 clientMsgId：若远端稍后恰好落库，Gateway 侧仍可按 clientMsgId 幂等去重。
+    reusableClientMsgIdRef.current[botId] = pending.clientMsgId;
+    setMessagesByBot((prev) => ({
+      ...prev,
+      [botId]: (prev[botId] ?? []).filter(
+        (m) => !(m.localPending && m.clientMsgId === pending.clientMsgId),
+      ),
+    }));
+    setUnknownByBot((prev) => ({ ...prev, [botId]: null }));
+    return pending.content;
+  }, []);
+
+  const dismissUnknownSubmission = useCallback((botId: string) => {
+    const pending = unknownByBotRef.current[botId];
+    if (!pending) return;
+    delete reusableClientMsgIdRef.current[botId];
+    setMessagesByBot((prev) => ({
+      ...prev,
+      [botId]: (prev[botId] ?? []).filter(
+        (m) => !(m.localPending && m.clientMsgId === pending.clientMsgId),
+      ),
+    }));
+    setUnknownByBot((prev) => ({ ...prev, [botId]: null }));
+  }, []);
+
+  const interruptBot = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      await service.interruptBot(botId);
+      setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+      setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+      setStreamingByBot((prev) => ({ ...prev, [botId]: null }));
+    },
+    [service],
+  );
+
+  const uploadAttachment = useCallback(
+    async (botId: string, params: UploadAttachmentParams): Promise<boolean> => {
+      if (!service) return false;
+      const epoch = accountEpochRef.current;
+      setSendingByBot((prev) => ({ ...prev, [botId]: true }));
+      setActivityByBot((prev) => ({
+        ...prev,
+        [botId]: { active: true, phase: "reading", label: "正在消化你上传的资料…", at: Date.now() },
+      }));
+      const res = await service.uploadAttachment(botId, params);
+      if (epoch !== accountEpochRef.current) return false;
+      if (!res.ok) {
+        setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+        setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        setError(res.error || "上传资料失败");
+        return false;
+      }
+      if (res.data?.message) mergeSingleMessage(botId, res.data.message);
+      return true;
+    },
+    [mergeSingleMessage, service],
+  );
+
+  const resolveApproval = useCallback(
+    async (
+      botId: string,
+      approvalId: string,
+      decision: "approved" | "rejected",
+      note?: string,
+      scope: ApprovalScope = "once",
+      editedAction?: string,
+    ) => {
+      if (!service) return;
+      setResolvingApproval((prev) => ({ ...prev, [approvalId]: true }));
+      const res = await service.resolveApproval(botId, approvalId, {
+        decision,
+        scope,
+        note,
+        editedAction,
+      });
+      setResolvingApproval((prev) => ({ ...prev, [approvalId]: false }));
+      if (res.ok && res.data?.approval) {
+        updateApprovalInMessages(botId, res.data.approval);
+        void refreshBots();
+      } else if (res.error) {
+        setError(res.error);
+      }
+    },
+    [refreshBots, service, updateApprovalInMessages],
+  );
+
+  const answerPrompt = useCallback(
+    async (
+      botId: string,
+      promptId: string,
+      opts: {
+        status?: "answered" | "dismissed";
+        selectedKey?: string;
+        selectedLabel?: string;
+        customText?: string;
+      },
+    ): Promise<boolean> => {
+      if (!service) return false;
+      const status =
+        opts.status ??
+        (opts.selectedKey || opts.selectedLabel || opts.customText ? "answered" : "dismissed");
+      setAnsweringPrompt((prev) => ({ ...prev, [promptId]: true }));
+      const prevMsg = (messagesByBot[botId] ?? []).find((m) => m.prompt?.id === promptId);
+      const prevPrompt = prevMsg?.prompt ?? null;
+      if (prevPrompt) {
+        updatePromptInMessages(botId, {
+          ...prevPrompt,
+          status,
+          selectedKey: opts.selectedKey ?? prevPrompt.selectedKey,
+          selectedLabel: opts.selectedLabel ?? prevPrompt.selectedLabel,
+          customText: opts.customText ?? prevPrompt.customText,
+          answeredAt: Date.now(),
+        });
+      }
+      if (status === "answered") {
+        setSendingByBot((prev) => ({ ...prev, [botId]: true }));
+        setActivityByBot((prev) => ({
+          ...prev,
+          [botId]: { active: true, phase: "thinking", label: "正在思考…", at: Date.now() },
+        }));
+      }
+      const res = await service.resolvePrompt(botId, promptId, {
+        status,
+        selectedKey: opts.selectedKey,
+        selectedLabel: opts.selectedLabel,
+        customText: opts.customText,
+      });
+      setAnsweringPrompt((prev) => ({ ...prev, [promptId]: false }));
+      if (!res.ok) {
+        if (prevPrompt) updatePromptInMessages(botId, prevPrompt);
+        if (status === "answered") {
+          setSendingByBot((prev) => ({ ...prev, [botId]: false }));
+          setActivityByBot((prev) => ({ ...prev, [botId]: null }));
+        }
+        setError(res.error || "提交选择失败");
+        return false;
+      }
+      if (res.data?.prompt) updatePromptInMessages(botId, res.data.prompt);
+      return true;
+    },
+    [messagesByBot, service, updatePromptInMessages],
+  );
+
+  const toggleRoutine = useCallback(
+    async (botId: string, routine: BotRoutine) => {
+      if (!service) return;
+      const res =
+        routine.status === "paused"
+          ? await service.resumeRoutine(botId, routine.id)
+          : await service.pauseRoutine(botId, routine.id);
+      if (res.ok && res.data?.routine) {
+        const updated = res.data.routine;
+        setRoutinesByBot((prev) => ({
+          ...prev,
+          [botId]: (prev[botId] ?? []).map((r) => (r.id === routine.id ? updated : r)),
+        }));
+        void refreshBots();
+      }
+    },
+    [refreshBots, service],
+  );
+
+  const runRoutineNow = useCallback(
+    async (botId: string, routineId: string) => {
+      if (!service) return;
+      await service.runRoutineNow(botId, routineId);
+      void loadRoutines(botId);
+    },
+    [loadRoutines, service],
+  );
+
+  const deleteRoutine = useCallback(
+    async (botId: string, routineId: string) => {
+      if (!service) return;
+      const res = await service.deleteRoutine(botId, routineId);
+      if (res.ok) {
+        setRoutinesByBot((prev) => ({
+          ...prev,
+          [botId]: (prev[botId] ?? []).filter((r) => r.id !== routineId),
+        }));
+        void refreshBots();
+      }
+    },
+    [refreshBots, service],
+  );
+
+  const checkExternalThreadNow = useCallback(
+    async (botId: string, threadId: string) => {
+      if (!service) return { ok: false, foundReply: false, message: "" };
+      const res = await service.checkExternalThreadNow(botId, threadId);
+      if (res.ok && res.data) {
+        if (res.data.thread) {
+          const th = res.data.thread;
+          setThreadsByBot((prev) => {
+            const cur = (prev[botId] ?? []).filter((t) => t.id !== th.id);
+            if (th.status !== "closed") cur.unshift(th);
+            return { ...prev, [botId]: cur };
+          });
+        }
+        return {
+          ok: true,
+          foundReply: Boolean(res.data.foundReply),
+          message: res.data.message || "已检查最新单聊",
+        };
+      }
+      return { ok: false, foundReply: false, message: res.error || "检查失败，请稍后重试" };
+    },
+    [service],
+  );
+
+  const closeExternalThread = useCallback(
+    async (botId: string, threadId: string) => {
+      if (!service) return false;
+      const res = await service.closeExternalThread(botId, threadId);
+      if (res.ok) {
+        setThreadsByBot((prev) => ({
+          ...prev,
+          [botId]: (prev[botId] ?? []).filter((t) => t.id !== threadId),
+        }));
+        setUserDingTalkThreads((prev) => prev.filter((t) => t.id !== threadId));
+        return true;
+      }
+      return false;
+    },
+    [service],
+  );
+
+  const forgetMemory = useCallback(
+    async (botId: string, memoryId: string) => {
+      if (!service) return;
+      const res = await service.deleteMemory(botId, memoryId);
+      if (res.ok) void loadLibrary(botId);
+    },
+    [loadLibrary, service],
+  );
+
+  const loadArtifact = useCallback(
+    async (botId: string, artifactId: string): Promise<BotArtifact | null> => {
+      if (!service) return null;
+      const res = await service.getArtifact(botId, artifactId);
+      return res.ok && res.data?.artifact ? res.data.artifact : null;
+    },
+    [service],
+  );
+
+  const wakeComputer = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const res = await service.wakeComputer(botId);
+      if (res.ok && res.data?.bot) {
+        upsertBot(res.data.bot);
+        void loadComputer(botId);
+      }
+    },
+    [loadComputer, service, upsertBot],
+  );
+
+  const sleepComputer = useCallback(
+    async (botId: string) => {
+      if (!service) return;
+      const res = await service.sleepComputer(botId);
+      if (res.ok && res.data?.bot) {
+        upsertBot(res.data.bot);
+        void loadComputer(botId);
+      }
+    },
+    [loadComputer, service, upsertBot],
+  );
+
+  const startDingTalkConnect = useCallback(async () => {
+    if (!service) return null;
+    const res = await service.startDingTalkConnect();
+    if (res.ok && res.data) {
+      setDingTalkConnector(res.data);
+      return res.data;
+    }
+    setDingTalkConnector((prev) => ({
+      ...prev,
+      status: "error",
+      lastError: res.error || "发起钉钉连接失败",
+    }));
+    return null;
+  }, [service]);
+
+  const updateDingTalkScopes = useCallback(
+    async (scopes: string[]) => {
+      if (!service) return false;
+      const res = await service.updateDingTalkScopes(scopes);
+      if (res.ok && res.data) {
+        setDingTalkConnector(res.data);
+        return true;
+      }
+      return false;
+    },
+    [service],
+  );
+
+  const disconnectDingTalk = useCallback(async () => {
+    if (!service) return false;
+    const res = await service.disconnectDingTalk();
+    if (res.ok) {
+      setDingTalkConnector((prev) => ({ ...DEFAULT_DINGTALK, available: prev.available }));
+      return true;
+    }
+    return false;
+  }, [service]);
+
+  const startAppPairing = useCallback(async () => {
+    if (!service) return null;
+    const res = await service.startAppPairing();
+    if (res.ok && res.data) {
+      setAppPairing(res.data);
+      return res.data;
+    }
+    setError(res.error || "生成配对命令失败");
+    return null;
+  }, [service]);
+
+  const lookupDevicePairing = useCallback(
+    async (
+      code: string,
+    ): Promise<{ ok: boolean; preview?: DevicePairingPreview; error?: string }> => {
+      if (!service) return { ok: false, error: "Bot 服务不可用" };
+      const res = await service.lookupDevicePairing(code);
+      if (res.ok && res.data?.pairing) return { ok: true, preview: res.data.pairing };
+      return { ok: false, error: res.error || "配对码无效或已过期" };
+    },
+    [service],
+  );
+
+  const confirmDevicePairing = useCallback(
+    async (
+      code: string,
+      deviceName?: string,
+    ): Promise<{ ok: boolean; deviceName?: string; error?: string }> => {
+      if (!service) return { ok: false, error: "Bot 服务不可用" };
+      const res = await service.confirmDevicePairing(code, deviceName);
+      if (res.ok) {
+        window.setTimeout(() => void loadUserDevices(), 1500);
+        return { ok: true, deviceName: res.data?.pairing?.deviceName };
+      }
+      return { ok: false, error: res.error || "确认配对失败" };
+    },
+    [loadUserDevices, service],
+  );
+
+  const revokeDevice = useCallback(
+    async (deviceId: string) => {
+      if (!service) return false;
+      const res = await service.revokeDevice(deviceId);
+      if (res.ok) {
+        removeDeviceLocal(deviceId);
+        return true;
+      }
+      setError(res.error || "解绑电脑失败");
+      return false;
+    },
+    [removeDeviceLocal, service],
+  );
+
+  const grantBotDevice = useCallback(
+    async (
+      botId: string,
+      deviceId: string,
+      sandboxMode: DeviceSandboxMode = "workspace-write",
+      defaultProject = "",
+    ) => {
+      if (!service) return false;
+      const res = await service.grantBotDevice(botId, deviceId, sandboxMode, defaultProject);
+      if (res.ok) {
+        await loadBotDevices(botId);
+        return true;
+      }
+      return false;
+    },
+    [loadBotDevices, service],
+  );
+
+  const revokeBotDevice = useCallback(
+    async (botId: string, deviceId: string) => {
+      if (!service) return false;
+      const res = await service.revokeBotDevice(botId, deviceId);
+      if (res.ok) {
+        await loadBotDevices(botId);
+        return true;
+      }
+      return false;
+    },
+    [loadBotDevices, service],
+  );
+
+  const stopBotDeviceJob = useCallback(
+    async (botId: string, jobId: string) => {
+      if (!service) return false;
+      const res = await service.stopBotDeviceJob(botId, jobId);
+      if (res.ok && res.data?.job) {
+        upsertDeviceJob(botId, res.data.job);
+        return true;
+      }
+      return false;
+    },
+    [service, upsertDeviceJob],
+  );
+
+  const reconnectStream = useCallback(async () => {
+    if (!service) return;
+    await service.reconnectStream();
+  }, [service]);
+
   const selectedBot = useMemo(
     () => bots.find((b) => b.id === selectedBotId) ?? null,
     [bots, selectedBotId],
   );
-  const selectedConversation = useMemo(
-    () =>
-      selectedBotId ? (conversations[selectedBotId] ?? emptyConversation()) : emptyConversation(),
-    [conversations, selectedBotId],
-  );
-
-  useEffect(() => {
-    if (!active || !selectedBot || !service?.available()) return;
-    const conv = conversations[selectedBot.id];
-    if (conv?.observed || conv?.observing) return;
-    if (selectedBot.connectionState.kind === "ready") {
-      void observeBot(selectedBot.id, true);
-    }
-  }, [active, conversations, observeBot, selectedBot, service]);
-
-  const selectBot = useCallback((id: string) => {
-    setSelectedBotId(id);
-    setError(null);
-  }, []);
-
-  const connectBot = useCallback(
-    async (id: string) => {
-      if (!service) return;
-      setError(null);
-      try {
-        const res = await service.connect(id);
-        upsertBotRecord(res.bot);
-        updateConversation(id, (prev) => ({
-          ...prev,
-          models: res.models,
-          providers: res.providers,
-          providerHealth: res.providerHealth ?? res.bot.providerHealth ?? null,
-        }));
-        await observeBot(id, false);
-      } catch (cause) {
-        reportError(cause);
-      }
-    },
-    [observeBot, reportError, service, updateConversation, upsertBotRecord],
-  );
-
-  const disconnectBot = useCallback(
-    async (id: string) => {
-      if (!service) return;
-      setError(null);
-      try {
-        const res = await service.disconnect(id);
-        upsertBotRecord(res.bot);
-      } catch (cause) {
-        reportError(cause);
-      }
-    },
-    [reportError, service, upsertBotRecord],
-  );
-
-  const sendMessage = useCallback(
-    async (id: string, rawText: string) => {
-      if (!service) return false;
-      const text = rawText.trim();
-      if (!text) return false;
-      setError(null);
-      setSendingBotId(id);
-      const optimisticId = `local-${crypto.randomUUID()}`;
-      updateConversation(id, (prev) => ({
-        ...prev,
-        messages: [...prev.messages, { id: optimisticId, role: "user", text }],
-      }));
-      try {
-        const res = await service.send(id, text);
-        if (res.bot) upsertBotRecord(res.bot);
-        if (res.admissionState === "unknown" || res.submissionUnknown) {
-          // Keep pendingSubmission banner visible; do NOT replay!
-          return true;
-        }
-        // If catalog hasn't been fetched yet, fetch models quietly so right pane has model list
-        const conv = conversations[id];
-        if (!conv || conv.models.length === 0) {
-          void service
-            .models(id)
-            .then((m) => {
-              upsertBotRecord(m.bot);
-              updateConversation(id, (prev) => ({
-                ...prev,
-                models: m.models,
-                providers: m.providers,
-                providerHealth: m.providerHealth ?? m.bot?.providerHealth ?? prev.providerHealth,
-              }));
-            })
-            .catch(() => {});
-        }
-        return true;
-      } catch (cause) {
-        // Remove optimistic user bubble on definite rejection
-        updateConversation(id, (prev) => ({
-          ...prev,
-          messages: prev.messages.filter((m) => m.id !== optimisticId),
-        }));
-        reportError(cause);
-        return false;
-      } finally {
-        setSendingBotId((cur) => (cur === id ? null : cur));
-      }
-    },
-    [conversations, reportError, service, updateConversation, upsertBotRecord],
-  );
-
-  const reconcileBot = useCallback(
-    async (id: string) => {
-      if (!service) return;
-      setError(null);
-      setReconcilingBotId(id);
-      try {
-        const res = await service.reconcile(id);
-        upsertBotRecord(res.bot);
-        if (res.thread) {
-          const timeline = extractTimelineFromThread(res.thread);
-          updateConversation(id, (prev) => ({
-            ...prev,
-            messages: timeline.messages,
-            pendingInteractions: timeline.pendingInteractions,
-            observed: true,
-          }));
-        }
-      } catch (cause) {
-        reportError(cause);
-      } finally {
-        setReconcilingBotId((cur) => (cur === id ? null : cur));
-      }
-    },
-    [reportError, service, updateConversation, upsertBotRecord],
-  );
-
-  const interruptBot = useCallback(
-    async (id: string) => {
-      if (!service) return;
-      try {
-        const res = await service.interrupt(id);
-        upsertBotRecord(res.bot ? { ...res.bot, activeTurnId: null } : undefined);
-        setBots((prev) => prev.map((b) => (b.id === id ? { ...b, activeTurnId: null } : b)));
-      } catch (cause) {
-        reportError(cause);
-      }
-    },
-    [reportError, service, upsertBotRecord],
-  );
-
-  const respondInteraction = useCallback(
-    async (id: string, interaction: BotPendingInteraction, decision: "approve" | "deny") => {
-      if (!service) return;
-      try {
-        const res = await service.respondInteraction(id, interaction.requestId, {
-          turnId: interaction.turnId,
-          decision,
-          ...(interaction.argumentsDigest ? { argumentsDigest: interaction.argumentsDigest } : {}),
-        });
-        upsertBotRecord(res.bot);
-        updateConversation(id, (prev) => ({
-          ...prev,
-          pendingInteractions: prev.pendingInteractions.filter(
-            (item) => item.requestId !== interaction.requestId,
-          ),
-        }));
-      } catch (cause) {
-        reportError(cause);
-      }
-    },
-    [reportError, service, updateConversation, upsertBotRecord],
-  );
-
-  const compactBot = useCallback(
-    async (id: string) => {
-      if (!service) return;
-      setError(null);
-      try {
-        const res = await service.compact(id);
-        upsertBotRecord(res.bot);
-      } catch (cause) {
-        reportError(cause);
-      }
-    },
-    [reportError, service, upsertBotRecord],
-  );
-
-  const resetConversation = useCallback(
-    async (id: string) => {
-      if (!service) return;
-      setError(null);
-      try {
-        const res = await service.resetConversation(id);
-        setRevision(res.revision);
-        upsertBotRecord(res.bot);
-        updateConversation(id, (prev) => ({
-          ...prev,
-          messages: [],
-          pendingInteractions: [],
-          observed: true,
-        }));
-      } catch (cause) {
-        reportError(cause);
-      }
-    },
-    [reportError, service, updateConversation, upsertBotRecord],
-  );
-
-  const createBot = useCallback(
-    async (params: CreateBotParams) => {
-      if (!service) return null;
-      setError(null);
-      try {
-        const res = await service.create(params);
-        setRevision(res.revision);
-        upsertBotRecord(res.bot);
-        setSelectedBotId(res.bot.id);
-        return res.bot;
-      } catch (cause) {
-        reportError(cause);
-        return null;
-      }
-    },
-    [reportError, service, upsertBotRecord],
-  );
-
-  const updateBot = useCallback(
-    async (params: UpdateBotParams) => {
-      if (!service) return null;
-      setError(null);
-      try {
-        const res = await service.update({ expectedRevision: revision, ...params });
-        setRevision(res.revision);
-        upsertBotRecord(res.bot);
-        return res.bot;
-      } catch (cause) {
-        reportError(cause);
-        return null;
-      }
-    },
-    [reportError, revision, service, upsertBotRecord],
-  );
-
-  const removeBot = useCallback(
-    async (id: string) => {
-      if (!service) return false;
-      setError(null);
-      try {
-        const res = await service.remove(id, revision);
-        setRevision(res.revision);
-        setBots((prev) => {
-          const next = prev.filter((b) => b.id !== id);
-          if (selectedBotIdRef.current === id) {
-            setSelectedBotId(next[0]?.id ?? null);
-          }
-          return next;
-        });
-        setConversations((prev) => {
-          const copy = { ...prev };
-          delete copy[id];
-          return copy;
-        });
-        return true;
-      } catch (cause) {
-        reportError(cause);
-        return false;
-      }
-    },
-    [reportError, revision, service],
-  );
-
-  const configureArena = useCallback(
-    async (params: ConfigureArenaParams) => {
-      if (!service) return false;
-      setError(null);
-      try {
-        const res = await service.configureArena(params);
-        setArena(res.arena);
-        return true;
-      } catch (cause) {
-        reportError(cause);
-        return false;
-      }
-    },
-    [reportError, service],
-  );
-
-  const upsertProvider = useCallback(
-    async (params: UpsertBotProviderParams) => {
-      if (!service) return false;
-      setError(null);
-      try {
-        const res = await service.upsertProvider(params);
-        upsertBotRecord(res.bot);
-        updateConversation(params.id, (prev) => ({
-          ...prev,
-          models: res.models,
-          providers: res.providers,
-          providerHealth: res.providerHealth ?? res.bot.providerHealth ?? null,
-        }));
-        return true;
-      } catch (cause) {
-        reportError(cause);
-        return false;
-      }
-    },
-    [reportError, service, updateConversation, upsertBotRecord],
-  );
 
   return {
     available: Boolean(service?.available()),
+    gatewayStatus,
+    loadingStatus,
+    signedIn,
+    user,
+    identities,
+    activeSessions,
     bots,
-    revision,
-    arena,
-    loading,
-    error,
-    modelAuthorizationRequired: !!error && modelAuthorizationError,
-    clearError: () => setError(null),
+    loadingBots,
     selectedBot,
-    selectedConversation,
-    sendingBotId,
-    reconcilingBotId,
-    refreshList,
+    selectedBotId,
+    activeView,
+    setActiveView,
+    inspectorOpen,
+    setInspectorOpen,
+    inspectorTab,
+    setInspectorTab,
+    openInspector,
+    error,
+    clearError: () => setError(null),
+    notice,
+    clearNotice: () => setNotice(null),
+
+    messagesByBot,
+    streamingByBot,
+    activityByBot,
+    sendingByBot,
+    reconcilingByBot,
+    unknownByBot,
+    lastConfirmedSubmission,
+    routinesByBot,
+    threadsByBot,
+    libraryByBot,
+    computerByBot,
+    resolvingApproval,
+    answeringPrompt,
+
+    dingTalkConnector,
+    userDingTalkThreads,
+    userDevices,
+    botDevicesByBot,
+    deviceJobsByBot,
+    appPairing,
+
+    refreshStatus,
+    configureGateway,
+    probeGateway,
+    checkUsername,
+    login,
+    register,
+    logout,
+    updateProfile,
+    reconnectStream,
+
+    refreshBots,
     selectBot,
-    connectBot,
-    disconnectBot,
-    observeBot,
-    sendMessage,
-    reconcileBot,
-    interruptBot,
-    respondInteraction,
-    compactBot,
-    resetConversation,
+    syncBotChat,
     createBot,
     updateBot,
-    removeBot,
-    configureArena,
-    upsertProvider,
+    deleteBot,
+    sendMessage,
+    recoverUnknownSubmission,
+    dismissUnknownSubmission,
+    interruptBot,
+    uploadAttachment,
+    resolveApproval,
+    answerPrompt,
+
+    loadRoutines,
+    toggleRoutine,
+    runRoutineNow,
+    deleteRoutine,
+    checkExternalThreadNow,
+    closeExternalThread,
+    loadLibrary,
+    forgetMemory,
+    loadArtifact,
+    loadComputer,
+    wakeComputer,
+    sleepComputer,
+
+    loadDingTalkConnector,
+    loadUserDingTalkThreads,
+    startDingTalkConnect,
+    updateDingTalkScopes,
+    disconnectDingTalk,
+    loadUserDevices,
+    startAppPairing,
+    lookupDevicePairing,
+    confirmDevicePairing,
+    revokeDevice,
+    loadBotDevices,
+    grantBotDevice,
+    revokeBotDevice,
+    stopBotDeviceJob,
   };
 }
+
+export type BotsWorkspaceModel = ReturnType<typeof useBotsWorkspace>;

@@ -189,11 +189,11 @@ Credentials use the native security/auth.json shape, with `principals[0].token`.
 
 Remote CLI and GUI Cloud resume select `areal/thread/observe` when advertised. With older Core versions they read state through `thread/read` (GUI explicitly requests complete Turn history) and subscribe when submitting the next turn, without taking over an existing desktop tool host through `thread/resume`. The legacy read and subscription are not atomic; permission and network failures do not trigger fallback retries.
 
-## Bot model services
+## Bot Gateway and account
 
-Bot settings can select enabled models from Harness Model Services. The Host checks the sandbox provider, endpoint, protocol, and model ID, then probes the model from the sandbox when the selection is saved. The Bot stores only the model reference. Selecting a shared model leaves local credentials on the Host.
+After enabling the Bot workbench in Settings → Labs, all Bot chats, approval cards, routines, library items, and connected services connect to Bot Gateway through the local Host proxy. The Gateway URL starts empty and can be configured and probed against `/healthz` inside the Bot workbench, or supplied through the `AREAL_BOT_GATEWAY_URL` environment variable.
 
-If the sandbox lacks the matching provider or usable credentials, the Bot offers a link to Model Services. Check the local model configuration and enable the same model service in the EnvArena deployment before saving the Bot selection again.
+The Bot workbench shares the same unified account system as the mobile app, supporting username/password sign-in, registration, and claiming historical migrated accounts. The Host stores the Gateway API token and user session token in a dedicated `bots/gateway-credentials.json` file bound to the canonical Gateway origin, never exposing plaintext tokens to the renderer or shared web client; all `/api/v1/stream` WebSocket connections are authenticated by the Host via HTTP headers and multiplexed to connected clients.
 
 ## Cloud
 

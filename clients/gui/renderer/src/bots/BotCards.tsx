@@ -1,0 +1,739 @@
+import React, { useEffect, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  ExternalLink,
+  Pencil,
+  Send,
+  ShieldAlert,
+  Terminal,
+  X,
+} from "lucide-react";
+import { Badge, Callout } from "@areal/ui";
+import { Button } from "../components/ui/button.js";
+import { Input } from "../components/ui/input.js";
+import { Textarea } from "../components/ui/textarea.js";
+import { useI18n } from "../i18n/IntlProvider.js";
+import { classifyApprovalCard, formatSubmittedCardFields } from "./botReconcile.js";
+import {
+  formatMessageTime,
+  type ApprovalScope,
+  type BotApproval,
+  type BotPromptCard,
+  type BotPromptOption,
+  type BotSendOutcome,
+  type CardAction,
+  type CardBlock,
+  type CardChecklistItem,
+  type SurfaceCard,
+} from "./botTypes.js";
+
+const ALLOWED_SURFACE_BLOCKS = new Set([
+  "summary",
+  "key_values",
+  "checklist",
+  "code_diff",
+  "editable_fields",
+  "notice",
+]);
+
+function isCustomPromptOption(prompt: BotPromptCard, opt: BotPromptOption, index: number): boolean {
+  if (!prompt.allowCustom) return false;
+  if (index !== prompt.options.length - 1) return false;
+  const label = opt.label.toLowerCase();
+  return (
+    label.includes("其他") ||
+    label.includes("其它") ||
+    label.includes("自定义") ||
+    label.includes("别的") ||
+    label.includes("else") ||
+    label.includes("other") ||
+    label.includes("custom")
+  );
+}
+
+export function BotApprovalCard({
+  approval,
+  fallbackTimeMs,
+  resolving,
+  onResolve,
+}: {
+  approval: BotApproval;
+  fallbackTimeMs?: number;
+  resolving: boolean;
+  onResolve: (
+    decision: "approved" | "rejected",
+    note: string,
+    scope: ApprovalScope,
+    editedAction?: string,
+  ) => void;
+}) {
+  const { locale } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const [editingDraft, setEditingDraft] = useState(false);
+  const [draftText, setDraftText] = useState(approval.proposedAction ?? "");
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
+
+  useEffect(() => {
+    setDraftText(approval.proposedAction ?? "");
+  }, [approval.id, approval.proposedAction]);
+
+  const meta = classifyApprovalCard(approval);
+  const timeLabel = formatMessageTime(approval.createdAt || fallbackTimeMs || 0, locale);
+  const canEditDraft =
+    approval.status === "pending" && Boolean(approval.editableDraft && approval.proposedAction);
+  const draftDirty =
+    Boolean(approval.editableDraft) &&
+    Boolean(draftText.trim()) &&
+    draftText.trim() !== (approval.proposedAction ?? "").trim();
+
+  const IconComp =
+    meta.kind === "dingtalk" ? Send : meta.kind === "device" ? Terminal : ShieldAlert;
+
+  return (
+    <div
+      className={`bot-card bot-approval-card is-${approval.status} is-tone-${meta.tone}`}
+      data-testid={`approval-card-${approval.id}`}
+    >
+      <div className="bot-card-meta">
+        <Badge tone={meta.tone} icon={<IconComp size={12} />}>
+          {meta.tagLabel}
+        </Badge>
+        {timeLabel && (
+          <span className="bot-card-time">
+            <Clock size={11} aria-hidden="true" />
+            {timeLabel}
+          </span>
+        )}
+      </div>
+
+      <h3 className="bot-card-title">{approval.actionTitle}</h3>
+
+      {meta.contextText && (
+        <Callout tone="info">
+          <span className="bot-card-context-text">参考上下文：{meta.contextText}</span>
+        </Callout>
+      )}
+
+      {editingDraft ? (
+        <div className="bot-card-draft-editor">
+          <span className="bot-field-label">{approval.draftLabel || meta.sectionLabel}</span>
+          <Textarea
+            rows={4}
+            value={draftText}
+            onChange={(e) => setDraftText(e.target.value)}
+            data-testid={`approval-draft-input-${approval.id}`}
+          />
+          <div className="bot-card-inline-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setDraftText(approval.proposedAction ?? "");
+                setEditingDraft(false);
+              }}
+            >
+              还原原文
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setEditingDraft(false)}
+            >
+              完成编辑
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="bot-card-body-copy">
+          {approval.proposedAction && (
+            <div className="bot-card-proposed">
+              <div className="bot-card-proposed-head">
+                <span className="bot-field-label">{approval.draftLabel || meta.sectionLabel}</span>
+                {canEditDraft && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setEditingDraft(true)}
+                    data-testid={`approval-edit-btn-${approval.id}`}
+                  >
+                    <Pencil size={12} />
+                    修改草稿
+                  </Button>
+                )}
+              </div>
+              <pre className="bot-card-pre">{draftDirty ? draftText : approval.proposedAction}</pre>
+              {draftDirty && <Badge tone="info">已修改草稿</Badge>}
+            </div>
+          )}
+
+          {(!approval.proposedAction || expanded) && approval.actionDetail && (
+            <p className="bot-card-detail">{approval.actionDetail}</p>
+          )}
+          {expanded && approval.impact && (
+            <p className="bot-card-impact">影响范围：{approval.impact}</p>
+          )}
+
+          {meta.hasExtraDetails && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {expanded ? "收起详情" : "查看完整说明"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {approval.status === "pending" ? (
+        <div className="bot-card-footer">
+          {rejecting ? (
+            <div className="bot-card-reject-box">
+              <Input
+                value={rejectNote}
+                onChange={(e) => setRejectNote(e.target.value)}
+                placeholder="补充拒绝原因（可选）"
+                data-testid={`approval-reject-note-${approval.id}`}
+              />
+              <div className="bot-card-actions">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={resolving}
+                  onClick={() => setRejecting(false)}
+                >
+                  返回审批
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={resolving}
+                  onClick={() => onResolve("rejected", rejectNote.trim(), "once")}
+                  data-testid={`approval-confirm-reject-${approval.id}`}
+                >
+                  确认拒绝
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="bot-card-actions">
+              <Button
+                type="button"
+                size="sm"
+                disabled={resolving}
+                onClick={() =>
+                  onResolve("approved", "", "once", draftDirty ? draftText.trim() : undefined)
+                }
+                data-testid={`approval-approve-${approval.id}`}
+              >
+                <Check size={13} />
+                {draftDirty ? "按修改后草稿批准" : "批准执行"}
+              </Button>
+              {approval.routineId && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={resolving}
+                  onClick={() =>
+                    onResolve("approved", "", "routine", draftDirty ? draftText.trim() : undefined)
+                  }
+                  data-testid={`approval-approve-routine-${approval.id}`}
+                >
+                  批准且本专项免再问
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={resolving}
+                onClick={() => setRejecting(true)}
+                data-testid={`approval-reject-${approval.id}`}
+              >
+                <X size={13} />
+                拒绝
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="bot-card-resolved">
+          <Badge tone={approval.status === "approved" ? "success" : "neutral"}>
+            {approval.status === "approved"
+              ? approval.decisionScope === "routine"
+                ? "已批准（本专项免再问）"
+                : "已批准执行"
+              : "已拒绝"}
+          </Badge>
+          {approval.decisionNote && (
+            <span className="bot-card-resolved-note">{approval.decisionNote}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BotPromptCardView({
+  prompt,
+  answering,
+  onAnswer,
+}: {
+  prompt: BotPromptCard;
+  answering: boolean;
+  onAnswer: (opts: {
+    status?: "answered" | "dismissed";
+    selectedKey?: string;
+    selectedLabel?: string;
+    customText?: string;
+  }) => void;
+}) {
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customOption, setCustomOption] = useState<BotPromptOption | null>(null);
+  const [customText, setCustomText] = useState("");
+
+  if (prompt.status !== "pending") {
+    const answerText =
+      prompt.customText ||
+      prompt.selectedLabel ||
+      (prompt.status === "dismissed" ? "已跳过" : "已回答");
+    return (
+      <div className="bot-prompt-collapsed" data-testid={`prompt-card-${prompt.id}`}>
+        <span className="bot-prompt-collapsed-q">{prompt.question}</span>
+        <Badge tone={prompt.status === "answered" ? "success" : "neutral"}>{answerText}</Badge>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bot-card bot-prompt-card" data-testid={`prompt-card-${prompt.id}`}>
+      <p className="bot-card-title">{prompt.question}</p>
+      <div className="bot-prompt-options">
+        {prompt.options.map((opt, idx) => {
+          const isCustom = isCustomPromptOption(prompt, opt, idx);
+          return (
+            <Button
+              key={opt.key}
+              type="button"
+              variant="surface"
+              size="auto"
+              align="start"
+              disabled={answering}
+              className="w-full"
+              data-testid={`prompt-option-${prompt.id}-${opt.key}`}
+              onClick={() => {
+                if (isCustom) {
+                  setCustomOption(opt);
+                  setCustomOpen(true);
+                } else {
+                  onAnswer({
+                    status: "answered",
+                    selectedKey: opt.key,
+                    selectedLabel: opt.label,
+                  });
+                }
+              }}
+            >
+              <span className="bot-prompt-option-inner">
+                <span className="bot-prompt-option-label">{opt.label}</span>
+                {opt.hint && <span className="bot-prompt-option-hint">{opt.hint}</span>}
+              </span>
+            </Button>
+          );
+        })}
+      </div>
+
+      {prompt.allowCustom && !customOpen && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={answering}
+          onClick={() => {
+            setCustomOption(null);
+            setCustomOpen(true);
+          }}
+        >
+          填写其他回复…
+        </Button>
+      )}
+
+      {customOpen && (
+        <div className="bot-prompt-custom-box">
+          <Input
+            value={customText}
+            onChange={(e) => setCustomText(e.target.value)}
+            placeholder="输入你的补充说明"
+            autoFocus
+            data-testid={`prompt-custom-input-${prompt.id}`}
+          />
+          <div className="bot-card-actions">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCustomOpen(false);
+                setCustomText("");
+              }}
+            >
+              返回选项
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={answering || !customText.trim()}
+              onClick={() =>
+                onAnswer({
+                  status: "answered",
+                  selectedKey: customOption?.key ?? "custom",
+                  selectedLabel: customOption?.label ?? "自定义",
+                  customText: customText.trim(),
+                })
+              }
+              data-testid={`prompt-custom-submit-${prompt.id}`}
+            >
+              提交回复
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {prompt.dismissible && (
+        <div className="bot-prompt-dismiss">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={answering}
+            onClick={() => onAnswer({ status: "dismissed" })}
+          >
+            暂不回答
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function checklistTone(status: CardChecklistItem["status"]) {
+  switch (status) {
+    case "done":
+      return { tone: "success" as const, label: "已完成" };
+    case "in_progress":
+      return { tone: "info" as const, label: "进行中" };
+    case "blocked":
+      return { tone: "danger" as const, label: "已阻塞" };
+    default:
+      return { tone: "neutral" as const, label: "待处理" };
+  }
+}
+
+export function BotSurfaceCardView({
+  card,
+  fallbackTimeMs,
+  disabled,
+  onSendReply,
+  onOpenExternal,
+}: {
+  card: SurfaceCard;
+  fallbackTimeMs?: number;
+  disabled?: boolean;
+  onSendReply: (text: string) => Promise<BotSendOutcome>;
+  onOpenExternal?: (url: string) => Promise<void> | void;
+}) {
+  const { locale } = useI18n();
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const blk of card.blocks ?? []) {
+      if (blk.type !== "editable_fields" || !blk.fields) continue;
+      for (const f of blk.fields) out[f.key] = f.value ?? "";
+    }
+    return out;
+  });
+  const [expandedDiffs, setExpandedDiffs] = useState<Record<number, boolean>>({});
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [failedExternalUrl, setFailedExternalUrl] = useState<string | null>(null);
+  const [submittingActionId, setSubmittingActionId] = useState<string | null>(null);
+  const [submissionOutcome, setSubmissionOutcome] = useState<{
+    status: "sent" | "unknown";
+    label: string;
+  } | null>(null);
+
+  const safeBlocks = (card.blocks ?? []).filter((b) => ALLOWED_SURFACE_BLOCKS.has(b.type));
+  const timeLabel = fallbackTimeMs ? formatMessageTime(fallbackTimeMs, locale) : "";
+
+  const handleAction = async (action: CardAction) => {
+    if (disabled || submittingActionId !== null) return;
+    setValidationError(null);
+    setFailedExternalUrl(null);
+    if (action.kind === "open_url") {
+      const url = (action.url ?? "").trim();
+      if (!url.startsWith("https://") && !url.startsWith("http://")) {
+        setValidationError("该链接地址不受支持，仅允许 http/https 链接。");
+        return;
+      }
+      try {
+        if (onOpenExternal) {
+          await onOpenExternal(url);
+        } else {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } catch (cause) {
+        setFailedExternalUrl(url);
+        setValidationError(
+          cause instanceof Error
+            ? `打开外部链接失败（${cause.message}），可复制链接手动打开。`
+            : "打开外部链接失败，可复制链接手动打开。",
+        );
+      }
+      return;
+    }
+
+    if (submissionOutcome !== null) return;
+
+    let replyText = "";
+    if (action.kind === "submit_fields") {
+      for (const blk of safeBlocks) {
+        if (blk.type !== "editable_fields" || !blk.fields) continue;
+        for (const f of blk.fields) {
+          if (f.required && !(fieldValues[f.key] ?? f.value ?? "").trim()) {
+            setValidationError(`请先填写“${f.label}”`);
+            return;
+          }
+        }
+      }
+      replyText = formatSubmittedCardFields(card, action, fieldValues);
+    } else {
+      replyText = (action.promptText || action.label).trim();
+    }
+    if (!replyText) return;
+
+    setSubmittingActionId(action.id);
+    try {
+      const outcome = await onSendReply(replyText);
+      if (outcome === "sent") {
+        setSubmissionOutcome({ status: "sent", label: action.label });
+      } else if (outcome === "unknown") {
+        setSubmissionOutcome({ status: "unknown", label: action.label });
+      } else {
+        setValidationError("提交失败，请检查网络或状态后重试。");
+      }
+    } catch {
+      setValidationError("提交状态未知，请刷新消息确认是否送达。");
+      setSubmissionOutcome({ status: "unknown", label: action.label });
+    } finally {
+      setSubmittingActionId(null);
+    }
+  };
+
+  const renderBlock = (blk: CardBlock, idx: number) => {
+    switch (blk.type) {
+      case "summary":
+        return (
+          <div key={idx} className="bot-surface-block">
+            {blk.title && <span className="bot-field-label">{blk.title}</span>}
+            <p className="bot-surface-summary">{blk.text ?? ""}</p>
+          </div>
+        );
+      case "key_values":
+        return (
+          <div key={idx} className="bot-surface-block">
+            {blk.title && <span className="bot-field-label">{blk.title}</span>}
+            <dl className="bot-surface-kv-list">
+              {(blk.items ?? []).map((it, i) => (
+                <div key={i} className="bot-surface-kv-row">
+                  <dt>{it.label}</dt>
+                  <dd className={it.tone ? `is-tone-${it.tone}` : undefined}>{it.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        );
+      case "checklist":
+        return (
+          <div key={idx} className="bot-surface-block">
+            {blk.title && <span className="bot-field-label">{blk.title}</span>}
+            <ul className="bot-surface-checklist">
+              {(blk.checks ?? []).map((item, i) => {
+                const meta = checklistTone(item.status);
+                return (
+                  <li key={item.id || i} className="bot-surface-check-item">
+                    <div className="bot-surface-check-copy">
+                      <span>{item.label}</span>
+                      {item.detail && <small>{item.detail}</small>}
+                    </div>
+                    <Badge tone={meta.tone}>{meta.label}</Badge>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      case "code_diff": {
+        const raw = blk.diff ?? "";
+        const lines = raw.split("\n");
+        const isLong = lines.length > 10;
+        const expanded = Boolean(expandedDiffs[idx]);
+        const shown = isLong && !expanded ? `${lines.slice(0, 10).join("\n")}\n…` : raw;
+        return (
+          <div key={idx} className="bot-surface-block">
+            <div className="bot-surface-diff-head">
+              <span className="bot-field-label">{blk.title || "代码变更摘要"}</span>
+              {blk.summary && <span className="bot-surface-diff-stat">{blk.summary}</span>}
+            </div>
+            <pre className="bot-card-pre">{shown}</pre>
+            {isLong && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setExpandedDiffs((prev) => ({ ...prev, [idx]: !prev[idx] }))}
+              >
+                {expanded ? "收起差异" : `展开全部 ${lines.length} 行`}
+              </Button>
+            )}
+          </div>
+        );
+      }
+      case "editable_fields":
+        return (
+          <div key={idx} className="bot-surface-block">
+            {blk.title && <span className="bot-field-label">{blk.title}</span>}
+            <div className="bot-form-stack">
+              {(blk.fields ?? []).map((f) => (
+                <label key={f.key} className="bot-field">
+                  <span className="bot-field-label">
+                    {f.label}
+                    {f.required ? " *" : ""}
+                  </span>
+                  {f.multiline ? (
+                    <Textarea
+                      rows={3}
+                      value={fieldValues[f.key] ?? ""}
+                      readOnly={f.readOnly}
+                      placeholder={f.placeholder}
+                      onChange={(e) => {
+                        setValidationError(null);
+                        setFieldValues((prev) => ({ ...prev, [f.key]: e.target.value }));
+                      }}
+                    />
+                  ) : (
+                    <Input
+                      value={fieldValues[f.key] ?? ""}
+                      readOnly={f.readOnly}
+                      placeholder={f.placeholder}
+                      onChange={(e) => {
+                        setValidationError(null);
+                        setFieldValues((prev) => ({ ...prev, [f.key]: e.target.value }));
+                      }}
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+          </div>
+        );
+      case "notice":
+        return (
+          <Callout
+            key={idx}
+            tone={blk.tone === "danger" ? "danger" : blk.tone === "warning" ? "warning" : "info"}
+          >
+            {blk.title && <strong>{blk.title}</strong>}
+            {(blk.description || blk.text) && <p>{blk.description || blk.text}</p>}
+          </Callout>
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div
+      className={`bot-card bot-surface-card is-tone-${card.tone ?? "neutral"}`}
+      data-testid={`surface-card-${card.cardId}`}
+    >
+      <div className="bot-card-meta">
+        <div className="bot-surface-header-copy">
+          <h3 className="bot-card-title">{card.title}</h3>
+          {card.subtitle && <p className="bot-surface-subtitle">{card.subtitle}</p>}
+        </div>
+        {timeLabel && <span className="bot-card-time">{timeLabel}</span>}
+      </div>
+
+      <div className="bot-surface-blocks">{safeBlocks.map(renderBlock)}</div>
+
+      {validationError && (
+        <Callout tone="danger">
+          <p>{validationError}</p>
+          {failedExternalUrl && (
+            <div className="bot-card-actions">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void navigator.clipboard?.writeText(failedExternalUrl)}
+              >
+                复制链接
+              </Button>
+            </div>
+          )}
+        </Callout>
+      )}
+
+      {card.actions && card.actions.length > 0 && (
+        <div className="bot-card-actions">
+          {card.actions.map((action) => {
+            const actionDisabled =
+              disabled ||
+              submittingActionId !== null ||
+              (action.kind !== "open_url" && submissionOutcome !== null);
+            return (
+              <Button
+                key={action.id}
+                type="button"
+                size="sm"
+                variant={
+                  action.variant === "destructive"
+                    ? "destructive"
+                    : action.variant === "secondary"
+                      ? "outline"
+                      : "default"
+                }
+                disabled={actionDisabled}
+                data-testid={`surface-action-${card.cardId}-${action.id}`}
+                onClick={() => void handleAction(action)}
+              >
+                {action.kind === "open_url" && <ExternalLink size={12} />}
+                {submittingActionId === action.id ? "提交中…" : action.label}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+
+      {submissionOutcome && (
+        <div className="bot-card-resolved">
+          <Badge tone={submissionOutcome.status === "sent" ? "success" : "warning"}>
+            {submissionOutcome.status === "sent"
+              ? `已提交：${submissionOutcome.label}`
+              : `待确认：${submissionOutcome.label}（请刷新消息核对）`}
+          </Badge>
+        </div>
+      )}
+    </div>
+  );
+}
