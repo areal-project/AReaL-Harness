@@ -1,9 +1,9 @@
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useRef, useState } from "react";
-import { Callout, Kbd } from "@areal/ui";
+import { Callout } from "@areal/ui";
 import { Button } from "./components/ui/button.js";
 import { DecisionCard } from "./DecisionCard.js";
-import { ChevronDown, CornerDownLeft, Globe, SquareTerminal } from "lucide-react";
+import { ChevronDown, Globe, SquareTerminal } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -302,12 +302,10 @@ export function ApprovalRequest({
               type="button"
               variant="outline"
               size="sm"
-              aria-label={t("decision.denyShortcut", { label: t("decision.deny") })}
               disabled={locked}
               onClick={() => void respond("deny")}
             >
               {t("decision.deny")}
-              <Kbd variant="secondary">Esc</Kbd>
             </Button>
             {canRemember ? (
               <div className="approval-split">
@@ -319,9 +317,6 @@ export function ApprovalRequest({
                   onClick={() => void respond("allowOnce")}
                 >
                   {busy ? "提交中…" : "允许一次"}
-                  <Kbd variant="primary">
-                    <CornerDownLeft size={12} />
-                  </Kbd>
                 </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -376,9 +371,6 @@ export function ApprovalRequest({
                 onClick={() => void respond("allowOnce")}
               >
                 {busy ? "提交中…" : "允许一次"}
-                <Kbd variant="primary">
-                  <CornerDownLeft size={12} />
-                </Kbd>
               </Button>
             )}
           </>

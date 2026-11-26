@@ -1683,16 +1683,19 @@ export function TaskCenter({
       projects.find((owner) => owner.id === row.projectId),
       t,
     );
+    const pausedGroupRow = row.paused && !row.cancelled && !finished(row);
     const text =
       row.deletedAt != null
         ? scheduledTaskStatus(row, t)
         : state.kind === "attention"
           ? `${t("operations.schedules.attention")} · ${state.reason}`
-          : state.kind === "paused" || state.kind === "finished"
-            ? taskStatus(row, t)
-            : row.nextRunAt != null
-              ? `${describeMoment(row.nextRunAt, t, scheduleZone(row))} · ${describeSchedule(row, t)}`
-              : taskStatus(row, t);
+          : pausedGroupRow
+            ? describeSchedule(row, t)
+            : state.kind === "finished"
+              ? taskStatus(row, t)
+              : row.nextRunAt != null
+                ? `${describeMoment(row.nextRunAt, t, scheduleZone(row))} · ${describeSchedule(row, t)}`
+                : taskStatus(row, t);
     return cached ? `${text} · ${t("operations.schedules.cached")}` : text;
   };
   // 常显短列表（R-CHECK-019）：需要处理的运行排在前面，默认只列最近几次。

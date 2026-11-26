@@ -392,7 +392,6 @@ export const commonMessages = {
     en: "Historical changes for {count} files could not be fully verified and are excluded from this comparison",
   },
   "decision.deny": { "zh-CN": "拒绝", en: "Deny" },
-  "decision.denyShortcut": { "zh-CN": "{label} Esc", en: "{label} Esc" },
   "content.imageFallback": { "zh-CN": "[图片：{description}]", en: "[Image: {description}]" },
   "content.workspaceImage.loading": { "zh-CN": "读取图片…", en: "Loading image…" },
   "content.workspaceImage.preview": { "zh-CN": "预览图片 {name}", en: "Preview image {name}" },

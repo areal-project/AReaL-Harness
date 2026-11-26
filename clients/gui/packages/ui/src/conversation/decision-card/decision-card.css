@@ -168,9 +168,6 @@
   .decision-card-footer {
     flex-wrap: wrap;
   }
-  .decision-card-footer kbd {
-    display: none;
-  }
 }
 @media (max-width: 600px) {
   .decision-card-footer {

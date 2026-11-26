@@ -269,7 +269,7 @@ export async function runProductCandidate(page, scratch, report) {
   await reset();
   await send("这次不允许写入文件。");
   await waitForState("awaiting-approval");
-  await page.getByRole("button", { name: "拒绝 Esc", exact: true }).focus();
+  await page.getByRole("button", { name: "拒绝", exact: true }).focus();
   await page.keyboard.press("Escape");
   await waitForState("denied");
   assert.equal(await shell.getByTestId("candidate-deliverable").count(), 0);
@@ -284,7 +284,7 @@ export async function runProductCandidate(page, scratch, report) {
   await reset();
   await send("使用鼠标拒绝这次演示。");
   await waitForState("awaiting-approval");
-  await page.getByRole("button", { name: "拒绝 Esc", exact: true }).click();
+  await page.getByRole("button", { name: "拒绝", exact: true }).click();
   await waitForState("denied");
   await scenario("明确失败");
   await send("演示明确失败后安全开始新尝试。");
