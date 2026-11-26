@@ -18,6 +18,7 @@ import {
   type SurfaceCard,
 } from "./botTypes.js";
 import { BotAuthGate } from "./BotAuthGate.js";
+import { BotComposer } from "./BotComposer.js";
 import { BotMessages } from "./BotMessages.js";
 import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotInspectorPane } from "./BotInspectorPane.js";
@@ -484,5 +485,41 @@ describe("Gateway Bot UI surfaces", () => {
     expect(servicesHtml).toContain("钉钉");
     expect(servicesHtml).toContain("个人电脑");
     expect(servicesHtml).toContain("配对新电脑");
+  });
+
+  it("shows stop only when busy with empty draft, and switches back to send as soon as user types", () => {
+    const idleStopHtml = renderZh(
+      createElement(BotComposer, {
+        botName: "深度调研助手",
+        draft: "",
+        onDraftChange: vi.fn(),
+        chips: [],
+        onChipsChange: vi.fn(),
+        busy: true,
+        grantedDevices: [],
+        onSend: vi.fn(async () => "sent" as const),
+        onInterrupt: vi.fn(),
+        onUploadAttachment: vi.fn(async () => true),
+      }),
+    );
+    expect(idleStopHtml).toContain('data-testid="bot-stop-button"');
+    expect(idleStopHtml).not.toContain('data-testid="bot-send-button"');
+
+    const steerSendHtml = renderZh(
+      createElement(BotComposer, {
+        botName: "深度调研助手",
+        draft: "改成先对比方案 B",
+        onDraftChange: vi.fn(),
+        chips: [],
+        onChipsChange: vi.fn(),
+        busy: true,
+        grantedDevices: [],
+        onSend: vi.fn(async () => "sent" as const),
+        onInterrupt: vi.fn(),
+        onUploadAttachment: vi.fn(async () => true),
+      }),
+    );
+    expect(steerSendHtml).toContain('data-testid="bot-send-button"');
+    expect(steerSendHtml).not.toContain('data-testid="bot-stop-button"');
   });
 });

@@ -146,11 +146,21 @@ export function BotComposer({
     }
   };
 
+  const hasContent = Boolean(draft.trim() || chips.length > 0);
+  const canSend = Boolean(hasContent && !blockedByUnknown && !sendingLocal);
+  // 与主会话 Composer 保持同一交互语法：仅在 Bot 运行中且输入框为空时显示「停止」，有输入即刻切回「发送」以支持实时 Steer / 排队。
+  const showStop = Boolean(busy && !hasContent && !sendingLocal);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || composingRef.current || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (!busy && !disabled && !blockedByUnknown && !sendingLocal) void handleSend();
+      if (canSend && !disabled && !uploading) void handleSend();
+      return;
+    }
+    if (e.key === "Escape" && showStop && !disabled) {
+      e.preventDefault();
+      onInterrupt();
     }
   };
 
@@ -261,8 +271,6 @@ export function BotComposer({
     ]);
     setDeviceMenuOpen(false);
   };
-
-  const canSend = Boolean((draft.trim() || chips.length > 0) && !blockedByUnknown && !sendingLocal);
 
   return (
     <div
@@ -423,7 +431,7 @@ export function BotComposer({
         />
 
         <div className="bot-composer-actions">
-          {busy ? (
+          {showStop ? (
             <Button
               type="button"
               size="icon"
@@ -431,7 +439,7 @@ export function BotComposer({
               shape="pill"
               className="size-8"
               aria-label={t("bots.chat.stop")}
-              title={t("bots.chat.stop")}
+              title={`${t("bots.chat.stop")} (Esc)`}
               onClick={onInterrupt}
               data-testid="bot-stop-button"
             >
