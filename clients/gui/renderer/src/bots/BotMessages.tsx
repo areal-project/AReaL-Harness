@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   Check,
@@ -13,6 +13,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Badge, FeedbackNotice, Spinner } from "@areal/ui";
+import { observeResize } from "@areal/ui/observe-resize";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
@@ -34,6 +35,8 @@ import {
   type StepSummary,
   type StreamingDraft,
 } from "./botTypes.js";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const STARTER_PROMPTS = [
   "帮我后台深度调研一个主题，做好后把精炼结论发给我",
@@ -130,31 +133,64 @@ export function BotMessages({
 }) {
   const { t, locale } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const contentColumnRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const initialPlacedBotRef = useRef<string | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [expandedMsgs, setExpandedMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [readerMsg, setReaderMsg] = useState<BotMessage | null>(null);
 
   const lastStreamLen = streaming?.text.length ?? 0;
+  const messagesLenRef = useRef(messages.length);
+  messagesLenRef.current = messages.length;
 
-  // 切换 Bot 时重置吸附底部状态
-  useEffect(() => {
+  // 切换 Bot 时重置吸附底部状态；若已有缓存消息，绘制前直接瞬时置底，彻底消除从上到下的滚屏动画。
+  useIsomorphicLayoutEffect(() => {
     stickToBottomRef.current = true;
     setShowJumpToLatest(false);
-    bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    const el = scrollContainerRef.current;
+    if (el && messagesLenRef.current > 0) {
+      el.scrollTop = el.scrollHeight;
+      initialPlacedBotRef.current = bot.id;
+    } else {
+      initialPlacedBotRef.current = null;
+    }
   }, [bot.id]);
 
-  // 仅当用户当前位于底部附近时跟随流式增量滚动，避免把正在回看历史的读者强行拽回底部。
+  // 首次加载完某 Bot 的历史消息，或在用户位于底部时有新消息/流式增量到达：同步瞬时贴底，不触发 smooth 动画。
+  useIsomorphicLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (initialPlacedBotRef.current !== bot.id && messages.length > 0) {
+      el.scrollTop = el.scrollHeight;
+      initialPlacedBotRef.current = bot.id;
+      stickToBottomRef.current = true;
+      setShowJumpToLatest(false);
+      return;
+    }
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [bot.id, messages.length, lastStreamLen, activity?.label]);
+
+  // 监听消息内容列高度变化（Markdown、代码块或内联卡片异步渲染撑高），处于底部吸附状态时瞬时补齐贴底。
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, lastStreamLen, activity?.label]);
+    const col = contentColumnRef.current;
+    if (!col) return;
+    return observeResize(col, () => {
+      const el = scrollContainerRef.current;
+      if (!el || !stickToBottomRef.current) return;
+      el.scrollTop = el.scrollHeight;
+    });
+  }, [bot.id]);
 
   const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    // 尚未完成该 Bot 首次历史落位前，忽略空白占位态产生的滚动事件。
+    if (initialPlacedBotRef.current !== bot.id && messages.length === 0) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom <= 80;
     stickToBottomRef.current = nearBottom;
@@ -164,7 +200,9 @@ export function BotMessages({
   const jumpToLatest = () => {
     stickToBottomRef.current = true;
     setShowJumpToLatest(false);
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const el = scrollContainerRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    else bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   };
 
   const copyText = (msgId: string, raw: string, plain: boolean) => {
@@ -186,7 +224,7 @@ export function BotMessages({
       data-testid="bot-messages"
       onScroll={handleScroll}
     >
-      <div className="bot-messages-column">
+      <div ref={contentColumnRef} className="bot-messages-column">
         {coldBanner && (
           <div className="bot-banner is-info" role="status">
             <Spinner />

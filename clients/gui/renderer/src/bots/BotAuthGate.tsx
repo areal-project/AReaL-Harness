@@ -281,6 +281,7 @@ export function BotAuthGate({
           <div className="bot-auth-actions">
             <Button
               type="submit"
+              className="w-full"
               disabled={submitting || !hasGateway}
               data-testid="bot-auth-submit"
             >
@@ -290,10 +291,16 @@ export function BotAuthGate({
         </form>
 
         <div className="bot-auth-footer">
-          <span className="bot-auth-gateway-host">
-            {hasGateway
-              ? gatewayUrl.replace(/^https?:\/\//, "")
-              : t("bots.auth.gatewayMissingTitle")}
+          <span className="bot-auth-gateway-pill">
+            <span
+              className={hasGateway ? "bot-sidebar-dot is-ok" : "bot-sidebar-dot is-warn"}
+              aria-hidden="true"
+            />
+            <span className="bot-auth-gateway-host">
+              {hasGateway
+                ? gatewayUrl.replace(/^https?:\/\//, "")
+                : t("bots.auth.gatewayMissingTitle")}
+            </span>
           </span>
           <Button
             type="button"

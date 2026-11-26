@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotMascot } from "./BotMascot.js";
+import { stripMarkdown } from "./botReconcile.js";
 import {
   formatRelativeTime,
   type BotItem,
@@ -13,6 +14,11 @@ import {
   type DingTalkConnectorState,
 } from "./botTypes.js";
 import type { BotGatewayStatus, BotUser } from "../host-bots.js";
+
+function userInitial(user: BotUser | null): string {
+  const raw = (user?.displayName || user?.username || "").trim();
+  return raw ? raw.slice(0, 1).toUpperCase() : "U";
+}
 
 export function BotSidebar({
   chrome,
@@ -65,12 +71,20 @@ export function BotSidebar({
   }, [bots, query]);
 
   const streamPhase = gatewayStatus?.streamState.phase ?? "disconnected";
-  const dtTone =
+  const dtDotClass =
     dingTalk.status === "connected"
-      ? "success"
+      ? "bot-sidebar-dot is-ok"
       : dingTalk.status === "pending_auth" || dingTalk.status === "expired"
-        ? "warning"
+        ? "bot-sidebar-dot is-warn"
         : null;
+  const servicesTitle =
+    dingTalk.status === "connected"
+      ? `${t("bots.sidebar.services")} · 钉钉已连接`
+      : dingTalk.status === "pending_auth"
+        ? `${t("bots.sidebar.services")} · 钉钉待确认`
+        : t("bots.sidebar.services");
+  const accountLabel =
+    signedIn && user ? user.displayName || user.username : t("bots.sidebar.account");
 
   return (
     <NavigationSidebar
@@ -81,54 +95,48 @@ export function BotSidebar({
       aria-label={t("bots.navigation.label")}
       className="bot-sidebar"
       footer={
+        // 方案 A：单行 44px 底栏（左账号头像+名 / 右连接服务按钮），严格贴合 NavigationSidebar .sidebar-footer 高度，绝不遮挡列表末项。
         <div className="bot-sidebar-footer">
-          {signedIn && streamPhase === "error" && (
+          <div className="bot-sidebar-account-slot">
             <Button
               type="button"
-              variant="surface"
+              variant={activeView === "account" ? "secondary" : "ghost"}
               size="sm"
               align="start"
               className="w-full"
-              onClick={onReconnectStream}
-              data-testid="bot-sidebar-reconnect-btn"
+              title={accountLabel}
+              onClick={onOpenAccount}
+              data-testid="bot-account-nav-btn"
             >
-              <AlertCircle size={14} />
-              <span>{t("bots.sidebar.disconnected")}</span>
-            </Button>
-          )}
-          {signedIn && (
-            <Button
-              type="button"
-              variant={activeView === "services" ? "secondary" : "surface"}
-              size="sm"
-              align="start"
-              className="w-full"
-              onClick={onOpenServices}
-              data-testid="bot-services-nav-btn"
-            >
-              <Plug size={14} />
-              <span className="bot-sidebar-footer-label">{t("bots.sidebar.services")}</span>
-              {dtTone && (
-                <Badge tone={dtTone} size="sm">
-                  {dingTalk.status === "connected" ? "钉钉" : "待确认"}
-                </Badge>
+              {signedIn && user ? (
+                <span className="bot-sidebar-avatar" aria-hidden="true">
+                  {userInitial(user)}
+                </span>
+              ) : (
+                <User size={14} />
               )}
+              <span className="bot-sidebar-footer-label">{accountLabel}</span>
             </Button>
+          </div>
+          {signedIn && (
+            <div className="bot-sidebar-services-slot">
+              <Button
+                type="button"
+                variant={activeView === "services" ? "secondary" : "surface"}
+                size="sm"
+                title={servicesTitle}
+                onClick={onOpenServices}
+                data-testid="bot-services-nav-btn"
+              >
+                {dtDotClass ? (
+                  <span className={dtDotClass} aria-hidden="true" />
+                ) : (
+                  <Plug size={13} />
+                )}
+                <span>{t("bots.sidebar.services")}</span>
+              </Button>
+            </div>
           )}
-          <Button
-            type="button"
-            variant={activeView === "account" ? "secondary" : "surface"}
-            size="sm"
-            align="start"
-            className="w-full"
-            onClick={onOpenAccount}
-            data-testid="bot-account-nav-btn"
-          >
-            <User size={14} />
-            <span className="bot-sidebar-footer-label">
-              {signedIn && user ? user.displayName || user.username : t("bots.sidebar.account")}
-            </span>
-          </Button>
         </div>
       }
     >
@@ -176,6 +184,23 @@ export function BotSidebar({
           </div>
         )}
 
+        {signedIn && streamPhase === "error" && (
+          <div className="bot-sidebar-banner">
+            <Button
+              type="button"
+              variant="surface"
+              size="sm"
+              align="start"
+              className="w-full"
+              onClick={onReconnectStream}
+              data-testid="bot-sidebar-reconnect-btn"
+            >
+              <AlertCircle size={14} />
+              <span>{t("bots.sidebar.disconnected")}</span>
+            </Button>
+          </div>
+        )}
+
         <div className="bot-list" role="listbox" aria-label={t("bots.navigation.label")}>
           {!signedIn ? (
             <div className="bot-list-empty">
@@ -190,11 +215,14 @@ export function BotSidebar({
               const selected = activeView === "chat" && bot.id === selectedBotId;
               const isBusy = bot.computerState === "working" || bot.computerState === "waking";
               const hasApproval = bot.pendingApprovalCount > 0;
-              const preview = hasApproval
+              const rawPreview = hasApproval
                 ? t("bots.sidebar.awaitingApproval")
                 : bot.computerState === "working"
                   ? bot.computerDetail || t("bots.sidebar.working")
                   : bot.lastPreview || bot.tagline || t("bots.sidebar.defaultPreview");
+              const preview = hasApproval
+                ? rawPreview
+                : stripMarkdown(rawPreview).replace(/\s+/g, " ").trim();
               const time = formatRelativeTime(bot.updatedAt, locale);
               return (
                 <div
