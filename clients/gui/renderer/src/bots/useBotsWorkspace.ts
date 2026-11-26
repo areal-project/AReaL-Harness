@@ -67,12 +67,14 @@ function sortBots(list: BotItem[]): BotItem[] {
 
 export function useBotsWorkspace(service: BotServices | undefined, active: boolean) {
   const [gatewayStatus, setGatewayStatus] = useState<BotGatewayStatus | null>(null);
+  const [statusReady, setStatusReady] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [user, setUser] = useState<BotUser | null>(null);
   const [identities, setIdentities] = useState<BotUserIdentity[]>([]);
   const [activeSessions, setActiveSessions] = useState(1);
 
   const [bots, setBots] = useState<BotItem[]>([]);
+  const [botsReady, setBotsReady] = useState(false);
   const [loadingBots, setLoadingBots] = useState(false);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<BotWorkspaceView>("chat");
@@ -154,6 +156,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setIdentities([]);
     setActiveSessions(0);
     setBots([]);
+    setBotsReady(false);
     setSelectedBotId(null);
     setMessagesByBot({});
     setSendingByBot({});
@@ -499,7 +502,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         setError(res.error);
       }
     } finally {
-      if (epoch === accountEpochRef.current) setLoadingBots(false);
+      if (epoch === accountEpochRef.current) {
+        setBotsReady(true);
+        setLoadingBots(false);
+      }
     }
   }, [service]);
 
@@ -561,6 +567,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      setStatusReady(true);
       setLoadingStatus(false);
     }
   }, [loadDingTalkConnector, refreshBots, refreshMe, resetSignedInData, service]);
@@ -578,6 +585,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         case "configChanged": {
           const nextStatus = ev.status;
           setGatewayStatus(nextStatus);
+          setStatusReady(true);
           if (!nextStatus.signedIn || !nextStatus.user) {
             resetSignedInData();
           } else {
@@ -1735,12 +1743,14 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   return {
     available: Boolean(service?.available()),
     gatewayStatus,
+    statusReady,
     loadingStatus,
     signedIn,
     user,
     identities,
     activeSessions,
     bots,
+    botsReady,
     loadingBots,
     selectedBot,
     selectedBotId,

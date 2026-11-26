@@ -9,6 +9,9 @@
   background: var(--color-background);
   color: var(--color-foreground);
 }
+.bots-workspace-root[hidden] {
+  display: none;
+}
 
 .bots-main {
   flex: 1;

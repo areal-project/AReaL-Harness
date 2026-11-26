@@ -27,6 +27,8 @@ export function BotSidebar({
   width,
   onWidthChange,
   signedIn,
+  statusReady = true,
+  botsReady = true,
   user,
   gatewayStatus,
   dingTalk,
@@ -46,6 +48,8 @@ export function BotSidebar({
   width: number;
   onWidthChange: (width: number) => void;
   signedIn: boolean;
+  statusReady?: boolean;
+  botsReady?: boolean;
   user: BotUser | null;
   gatewayStatus: BotGatewayStatus | null;
   dingTalk: DingTalkConnectorState;
@@ -325,11 +329,11 @@ export function BotSidebar({
         )}
 
         <div className="bot-list" role="listbox" aria-label={t("bots.navigation.label")}>
-          {!signedIn ? (
+          {!statusReady && !gatewayStatus ? null : !signedIn ? (
             <div className="bot-list-empty">
               <p className="bot-list-empty-hint">{t("bots.auth.subtitle")}</p>
             </div>
-          ) : filtered.length === 0 ? (
+          ) : !botsReady && bots.length === 0 ? null : filtered.length === 0 ? (
             <div className="bot-list-empty">
               <p className="bot-list-empty-title">{t("bots.emptyList")}</p>
             </div>

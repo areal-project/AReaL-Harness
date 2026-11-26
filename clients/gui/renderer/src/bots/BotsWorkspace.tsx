@@ -9,8 +9,9 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import { Badge, EmptyState, FeedbackNotice } from "@areal/ui";
+import { Badge, DelayedVisible, EmptyState, FeedbackNotice } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
+import { Spinner } from "../components/ui/spinner.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotServices } from "../host-bots.js";
 import { QUICK_BOT_TEMPLATES, type QuickBotTemplate } from "./botTypes.js";
@@ -139,6 +140,17 @@ export function BotsWorkspace({
       return <BotAccountView model={model} />;
     }
 
+    // 首次状态探测返回前不误显登录门禁，避免已登录用户切入 Bot 时闪一帧登录框。
+    if (!model.statusReady && !model.gatewayStatus) {
+      return (
+        <div className="bots-center-empty" aria-busy="true">
+          <DelayedVisible active>
+            <Spinner />
+          </DelayedVisible>
+        </div>
+      );
+    }
+
     if (!model.signedIn) {
       return <BotAuthGate model={model} onOpenGatewayConfig={() => setGatewayDialogOpen(true)} />;
     }
@@ -176,6 +188,16 @@ export function BotsWorkspace({
     }
 
     if (!selectedBot) {
+      // 首次拉取 Bot 列表返回前不误显空列表模板页，避免切入时连闪。
+      if (!model.botsReady && model.bots.length === 0) {
+        return (
+          <div className="bots-center-empty" aria-busy="true">
+            <DelayedVisible active>
+              <Spinner />
+            </DelayedVisible>
+          </div>
+        );
+      }
       return (
         <div className="bots-center-empty">
           <div className="bot-empty-templates-card">
@@ -437,13 +459,15 @@ export function BotsWorkspace({
   };
 
   return (
-    <div className="bots-workspace-root" data-testid="bots-workspace">
+    <div className="bots-workspace-root" data-testid="bots-workspace" hidden={!active}>
       <BotSidebar
         chrome={chrome}
         rail={rail}
         width={sidebarWidth}
         onWidthChange={onSidebarWidthChange}
         signedIn={model.signedIn}
+        statusReady={model.statusReady}
+        botsReady={model.botsReady}
         user={model.user}
         gatewayStatus={model.gatewayStatus}
         dingTalk={model.dingTalkConnector}

@@ -53,7 +53,7 @@ import {
 } from "./views/WorkbenchChrome.js";
 import { WorkbenchPlugins } from "./views/WorkbenchPlugins.js";
 import { WorkbenchSettings } from "./views/LazyWorkbenchSettings.js";
-import { LazyBotsWorkspace } from "./bots/LazyBotsWorkspace.js";
+import { LazyBotsWorkspace, preloadBotsWorkspace } from "./bots/LazyBotsWorkspace.js";
 import { WorkspacePanelContent } from "./views/LazyWorkspacePanelContent.js";
 import { WorkspacePanels } from "./views/WorkspacePanels.js";
 import { WorkspaceFileTree } from "./workspace-file-tree/WorkspaceFileTree.js";
@@ -211,9 +211,18 @@ function AppContent({ services }: { services: PlatformServices }) {
     workspacePanels.reconcileTerminals(terminalState.ids);
   }, [terminalState.ids]);
   const botsEnabled = useLabsFeature("bots");
+  const [botsMounted, setBotsMounted] = React.useState(false);
   useEffect(() => {
-    if (!botsEnabled && botsOpen) surfaces.leaveBots();
+    if (!botsEnabled) {
+      if (botsOpen) surfaces.leaveBots();
+      setBotsMounted(false);
+      return;
+    }
+    preloadBotsWorkspace();
   }, [botsEnabled, botsOpen, surfaces]);
+  useEffect(() => {
+    if (botsEnabled && botsOpen) setBotsMounted(true);
+  }, [botsEnabled, botsOpen]);
   const observation = useConversationObservation(
     session,
     action,
@@ -597,7 +606,7 @@ function AppContent({ services }: { services: PlatformServices }) {
                 tasks.openCatalog(pid);
               }}
             />
-            {botsOpen ? (
+            {botsEnabled && (botsOpen || botsMounted) && (
               <LazyBotsWorkspace
                 service={services.bots}
                 drafts={botDrafts.current}
@@ -608,7 +617,8 @@ function AppContent({ services }: { services: PlatformServices }) {
                 active={botsOpen}
                 onOpenExternal={services.openExternal}
               />
-            ) : (
+            )}
+            {!botsOpen && (
               <main
                 className={`work-area ${settingsOpen ? "settings-open" : ""}`}
                 data-workspace-view={

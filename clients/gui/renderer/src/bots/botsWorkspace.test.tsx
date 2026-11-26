@@ -33,6 +33,8 @@ import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotInspectorPane } from "./BotInspectorPane.js";
 import { BotServicesView } from "./BotServicesView.js";
 import { BotSidebar } from "./BotSidebar.js";
+import { BotsWorkspace } from "./BotsWorkspace.js";
+import type { BotServices } from "../host-bots.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
 const testIntl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] }, createIntlCache());
@@ -98,6 +100,7 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
       streamState: { phase: "connected", error: "" },
     },
     loadingStatus: false,
+    statusReady: true,
     signedIn: true,
     user: {
       id: "u_1",
@@ -109,6 +112,7 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     identities: [],
     activeSessions: 2,
     bots: [sampleBot()],
+    botsReady: true,
     loadingBots: false,
     selectedBot: sampleBot(),
     selectedBotId: "bot_research",
@@ -802,5 +806,81 @@ describe("Gateway Bot UI surfaces", () => {
     expect(boundariesHtml).toContain("settings-group-card");
     expect(boundariesHtml).toContain("settings-field-row");
     expect(boundariesHtml).toContain("钉钉单聊代发");
+  });
+
+  it("suppresses auth and empty-list flicker before initial status and bot list resolve", () => {
+    const baseSidebarProps = {
+      rail: createElement("div"),
+      width: 260,
+      onWidthChange: vi.fn(),
+      signedIn: false,
+      user: null,
+      gatewayStatus: null,
+      dingTalk: {
+        provider: "dingtalk" as const,
+        available: false,
+        status: "disconnected" as const,
+        scopes: [],
+        pendingAuth: null,
+      },
+      bots: [],
+      pendingApprovalTotal: 0,
+      selectedBotId: null,
+      activeView: "chat" as const,
+      onSelectBot: vi.fn(),
+      onOpenInbox: vi.fn(),
+      onCreate: vi.fn(),
+      onOpenServices: vi.fn(),
+      onOpenAccount: vi.fn(),
+      onReconnectStream: vi.fn(),
+    };
+
+    const pendingStatusSidebar = renderZh(
+      createElement(BotSidebar, { ...baseSidebarProps, statusReady: false, botsReady: false }),
+    );
+    expect(pendingStatusSidebar).not.toContain("bot-list-empty-hint");
+    expect(pendingStatusSidebar).not.toContain("bot-list-empty-title");
+
+    const pendingBotsSidebar = renderZh(
+      createElement(BotSidebar, {
+        ...baseSidebarProps,
+        signedIn: true,
+        statusReady: true,
+        botsReady: false,
+      }),
+    );
+    expect(pendingBotsSidebar).not.toContain("bot-list-empty-title");
+
+    const pendingService = {
+      available: () => true,
+      status: vi.fn(() => new Promise(() => {})),
+      onEvent: vi.fn(() => () => {}),
+    } as unknown as BotServices;
+
+    const initialWorkspace = renderZh(
+      createElement(BotsWorkspace, {
+        service: pendingService,
+        rail: createElement("div"),
+        sidebarWidth: 260,
+        onSidebarWidthChange: vi.fn(),
+        active: true,
+        drafts: new Map(),
+      }),
+    );
+    expect(initialWorkspace).toContain('aria-busy="true"');
+    expect(initialWorkspace).not.toContain("bot-auth-card");
+    expect(initialWorkspace).not.toContain("bot-empty-templates-card");
+
+    const hiddenWorkspace = renderZh(
+      createElement(BotsWorkspace, {
+        service: pendingService,
+        rail: createElement("div"),
+        sidebarWidth: 260,
+        onSidebarWidthChange: vi.fn(),
+        active: false,
+        drafts: new Map(),
+      }),
+    );
+    expect(hiddenWorkspace).toContain('data-testid="bots-workspace" hidden=""');
   });
 });
