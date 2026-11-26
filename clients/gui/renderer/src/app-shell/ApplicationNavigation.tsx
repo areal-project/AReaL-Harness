@@ -87,7 +87,13 @@ export function SidebarSectionToggle({
       onClick={onToggle}
     >
       <span className="truncate">{label}</span>
-      <FileMenuChevronIcon size={14} aria-hidden="true" />
+      <FileMenuChevronIcon
+        size={12}
+        className={
+          expanded ? "size-3 transition-transform" : "size-3 -rotate-90 transition-transform"
+        }
+        aria-hidden="true"
+      />
     </Button>
   );
 }

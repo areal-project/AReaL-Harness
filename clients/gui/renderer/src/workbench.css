@@ -224,33 +224,13 @@ kbd {
   justify-content: space-between;
   min-height: var(--spacing-control-sm);
   height: var(--spacing-control-sm);
-  padding: 0 calc(var(--spacing-inline) / 2) 0 var(--spacing-inline);
+  padding: 0;
   margin-top: var(--spacing-inline);
   margin-bottom: calc(var(--spacing-inline) / 4);
   font-size: var(--text-ui-xs);
   font-weight: var(--font-weight-medium);
   letter-spacing: var(--tracking-ui-subtle);
   color: var(--color-foreground-subtle);
-}
-.section-action-btn {
-  width: calc(var(--spacing-control-xs) + var(--spacing-inline) / 4);
-  height: calc(var(--spacing-control-xs) + var(--spacing-inline) / 4);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-control);
-  color: var(--color-foreground-subtle);
-  background: transparent;
-  border: 0;
-  cursor: var(--interactive-cursor, pointer);
-  flex-shrink: 0;
-  transition:
-    color var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard);
-}
-.section-action-btn:hover {
-  color: var(--color-foreground);
-  background: var(--color-hover);
 }
 .project-row {
   position: relative;
@@ -259,7 +239,7 @@ kbd {
   justify-content: space-between;
   height: var(--navigation-row-height);
   min-height: var(--navigation-row-height);
-  padding: 0 calc(var(--spacing-inline) / 2) 0 var(--spacing-inline);
+  padding: 0;
   border-radius: var(--radius-navigation);
   color: var(--color-foreground);
   transition: background-color var(--motion-fast) var(--ease-standard);
@@ -268,83 +248,14 @@ kbd {
   padding-bottom: calc(var(--spacing-inline) * 3 / 4);
   margin-bottom: calc(var(--spacing-inline) * 3 / 4);
 }
-.project-row:hover,
-.project-row:has([data-popup-open]),
-.project-row:has(> .project-label[aria-current="page"]) {
+.project-row:has([data-popup-open]) {
   background: var(--color-sidebar-item);
 }
-/* 显隐交给 HoverActions；绝对定位让锚点不随悬停移动，标题只在悬停时让出空间。 */
-.project-actions {
-  position: absolute;
-  right: calc(var(--spacing-inline) / 2);
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1;
-  gap: var(--spacing-inline);
-}
-.project-row:is(:hover, :has(:focus-visible), :has([data-popup-open])) > .project-label {
-  padding-right: calc(var(--spacing-control-xs) * 2 + var(--spacing-inline) * 3 / 2);
-}
-.project-actions .icon-button {
-  width: var(--spacing-control-xs);
-  height: var(--spacing-control-xs);
-  flex-shrink: 0;
-}
-.project-label {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-inline);
-  min-width: 0;
-  flex: 1;
-  height: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  font-size: var(--text-ui-caption);
-  font-weight: var(--ui-font-weight);
-  color: var(--color-foreground);
-  cursor: var(--interactive-cursor, pointer);
-}
-.project-label > svg,
 .header-context > svg {
   width: var(--icon-size-control);
   height: var(--icon-size-control);
   flex-shrink: 0;
   color: var(--color-foreground-subtle);
-}
-
-.project-label span {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: clip;
-  mask-image: linear-gradient(
-    to right,
-    currentColor calc(100% - var(--spacing-field)),
-    transparent 100%
-  );
-}
-.project-show-more {
-  display: block;
-  width: 100%;
-  height: var(--spacing-control);
-  padding: 0 var(--spacing-inline) 0 calc(var(--spacing-inline) * 2 + var(--icon-size-control));
-  text-align: left;
-  font-size: var(--text-ui-caption);
-  color: var(--color-foreground-subtle);
-  border-radius: var(--radius-navigation);
-  background: transparent;
-  border: 0;
-  cursor: var(--interactive-cursor, pointer);
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
-}
-.project-show-more:hover {
-  background: var(--color-sidebar-item, var(--color-hover));
-  color: var(--color-foreground);
 }
 .empty-tasks {
   padding: var(--spacing-inline) calc(var(--spacing-inline) * 2 + var(--icon-size-control));
@@ -373,6 +284,7 @@ kbd {
 }
 .header-tools {
   display: flex;
+  align-items: center;
   gap: calc(var(--spacing-inline) / 4);
   margin-left: auto;
 }

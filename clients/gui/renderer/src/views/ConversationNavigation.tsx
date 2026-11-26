@@ -270,7 +270,11 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
             setProjectVisibleCounts((current) => ({ ...current, [owner.id]: 5 }));
           }}
         >
-          {collapsed ? <ProjectFolderIcon /> : <ProjectOpenFolderIcon />}
+          {collapsed ? (
+            <ProjectFolderIcon className="size-4" />
+          ) : (
+            <ProjectOpenFolderIcon className="size-4" />
+          )}
           <span className="min-w-0 flex-1 truncate">
             {library.projects?.[owner.id]?.title || owner.root.split("/").pop()}
           </span>
@@ -288,7 +292,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                       project: library.projects?.[owner.id]?.title || owner.root.split("/").pop(),
                     })}
                   >
-                    <MoreOptionsIcon size={16} />
+                    <MoreOptionsIcon className="size-3.5" />
                   </Button>
                 }
               />
@@ -402,7 +406,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                 })}
                 onClick={() => newTask(owner.id)}
               >
-                <ProjectNewChatIcon />
+                <ProjectNewChatIcon className="size-3.5" />
               </Button>
             )}
           </HoverActions>
@@ -421,7 +425,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
             size="sm"
             align="start"
             type="button"
-            className="w-full"
+            className="w-full gap-2"
             onClick={() =>
               setProjectVisibleCounts((current) => ({
                 ...current,
@@ -429,7 +433,9 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
               }))
             }
           >
-            {t("common.navigation.showMore")}
+            {/* 占位对齐上方会话行的 16px 状态图标列，使“显示更多”与会话标题左对齐。 */}
+            <span className="size-4 shrink-0" aria-hidden="true" />
+            <span>{t("common.navigation.showMore")}</span>
           </Button>
         )}
       </div>
@@ -544,12 +550,12 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                     <Button
                       type="button"
                       variant="ghost-subtle"
-                      size="icon-xs"
+                      size="icon-sm"
                       aria-label={t("settings.openProject")}
                       title={t("settings.openProject")}
                       onClick={() => void requestNavigation(() => void choose())}
                     >
-                      <ComposerPlusIcon width={16} height={16} />
+                      <ComposerPlusIcon className="size-3.5" />
                     </Button>
                   )}
                   {(!libraryReadOnly || onUpgradeHistory) && (
@@ -558,10 +564,10 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                         render={
                           <Button
                             variant="ghost-subtle"
-                            size="icon-xs"
+                            size="icon-sm"
                             aria-label={t("common.navigation.organize")}
                           >
-                            <MoreOptionsIcon size={16} />
+                            <MoreOptionsIcon className="size-3.5" />
                           </Button>
                         }
                       />

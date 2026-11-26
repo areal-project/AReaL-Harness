@@ -58,7 +58,6 @@ export function TaskResourcesPopover({
       setOpen(false);
       callback(value);
     };
-  const hasChanges = changes.additions > 0 || changes.deletions > 0;
   return (
     <Popover
       open={open}
@@ -77,23 +76,16 @@ export function TaskResourcesPopover({
         <PopoverTrigger
           render={
             <Button
-              variant={hasChanges ? "surface" : "ghost-subtle"}
-              size={hasChanges ? "chip" : "icon"}
+              variant="ghost-subtle"
+              size="icon"
               active={open}
               type="button"
               ref={trigger}
-              data-has-changes={hasChanges || undefined}
               aria-label={t("chat.resources.trigger")}
             />
           }
         >
           <TaskSummaryIcon />
-          {hasChanges && (
-            <span className="task-resources-diff-summary" aria-hidden="true">
-              <span className="added">+{changes.additions}</span>
-              <span className="deleted">-{changes.deletions}</span>
-            </span>
-          )}
         </PopoverTrigger>
       </TitleTooltip>
       <PopoverContent

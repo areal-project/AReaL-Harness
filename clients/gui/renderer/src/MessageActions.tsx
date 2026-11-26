@@ -49,13 +49,17 @@ export function CopyTextAction({
       <ControlHintTooltip title={hint}>
         <span className={className || undefined}>
           <Button
-            variant="ghost"
+            variant="ghost-subtle"
             size="icon-sm"
             type="button"
             aria-label={label}
             onClick={() => void copy()}
           >
-            {result === "copied" ? <CopiedIcon size={iconSize} /> : <MessageCopy size={iconSize} />}
+            {result === "copied" ? (
+              <CopiedIcon size={iconSize} className={iconSize <= 14 ? "size-3.5" : "size-4"} />
+            ) : (
+              <MessageCopy size={iconSize} className={iconSize <= 14 ? "size-3.5" : "size-4"} />
+            )}
           </Button>
         </span>
       </ControlHintTooltip>

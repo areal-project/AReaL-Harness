@@ -1088,7 +1088,7 @@ export function Messages({
                         <Button
                           type="button"
                           variant="ghost-subtle"
-                          size="xs"
+                          size="sm"
                           disabled={forking || !!forkReason}
                           title={forkReason || undefined}
                           aria-label="从此轮创建聊天分支"
