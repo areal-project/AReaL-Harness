@@ -54,6 +54,9 @@ struct Owner {
     independent: bool,
 }
 async fn owners(host: &Host, params: &Value) -> Result<Vec<Owner>> {
+    owners_with_cloud(host, params, false).await
+}
+async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> Result<Vec<Owner>> {
     let view = host.read_models.shell(host).await?;
     let native_projects =
         super::worktree_catalog::saved_projects(&host.home.join("workbench/native"))?;
@@ -70,6 +73,13 @@ async fn owners(host: &Host, params: &Value) -> Result<Vec<Owner>> {
     };
     let mut result = Vec::new();
     for project in &view.projects {
+        // 云端会话在 ShellView 中以虚拟项目呈现，仅承载远端对话，不拥有本地任务目录或执行槽位。
+        if !include_cloud
+            && (project.kind.as_deref() == Some("cloud")
+                || super::cloud_sessions::CloudSessions::is_virtual(&project.project_id))
+        {
+            continue;
+        }
         if source.is_some()
             && project
                 .alias
@@ -140,11 +150,18 @@ fn owner_home(host: &Host, params: &Value) -> Result<std::path::PathBuf> {
     super::library_store::source_home(host, params["sourceId"].as_str().unwrap_or("host"))
 }
 pub(super) async fn resolve_project(host: &Host, params: &Value) -> Result<String> {
+    resolve_project_with_cloud(host, params, false).await
+}
+async fn resolve_project_with_cloud(
+    host: &Host,
+    params: &Value,
+    include_cloud: bool,
+) -> Result<String> {
     let requested = params["executionProjectId"]
         .as_str()
         .or_else(|| params["projectId"].as_str())
         .context("INVALID_PARAMS")?;
-    let candidates = owners(host, params).await?;
+    let candidates = owners_with_cloud(host, params, include_cloud).await?;
     let selected: Vec<_> = candidates
         .iter()
         .filter(|owner| {
@@ -956,8 +973,50 @@ pub(super) async fn native_receipt(
         return Ok(json!({"requestId":request,"submissionUnknown":true}));
     };
     let original_params = &original["params"];
-    let project = resolve_project(host, original_params).await?;
-    ensure!(resolve_project(host, params).await? == project, "FORBIDDEN");
+    let project = match resolve_project(host, original_params).await {
+        Ok(project) => {
+            ensure!(resolve_project(host, params).await? == project, "FORBIDDEN");
+            project
+        }
+        Err(local_error) => {
+            // 仅对历史已准入的 pending 云端目标保留只读回执核对；离线或已移除时保留 UNKNOWN，且不放宽跨目标授权。
+            match resolve_project_with_cloud(host, original_params, true).await {
+                Ok(project) if super::cloud_sessions::CloudSessions::is_virtual(&project) => {
+                    let requested = resolve_project_with_cloud(host, params, true)
+                        .await
+                        .map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
+                    ensure!(requested == project, "FORBIDDEN");
+                    if host
+                        .schedules
+                        .connections
+                        .shared_identity(host, &project)
+                        .is_err()
+                    {
+                        return Ok(json!({"requestId":request,"submissionUnknown":true}));
+                    }
+                    project
+                }
+                _ => {
+                    let original_target = original_params["executionProjectId"]
+                        .as_str()
+                        .or_else(|| original_params["projectId"].as_str());
+                    let requested_target = params["executionProjectId"]
+                        .as_str()
+                        .or_else(|| params["projectId"].as_str());
+                    if original_target.is_some_and(super::cloud_sessions::CloudSessions::is_virtual)
+                    {
+                        ensure!(
+                            requested_target == original_target
+                                && params["sourceId"] == original_params["sourceId"],
+                            "FORBIDDEN"
+                        );
+                        return Ok(json!({"requestId":request,"submissionUnknown":true}));
+                    }
+                    return Err(local_error);
+                }
+            }
+        }
+    };
     let receipts = rpc(
         host,
         &project,

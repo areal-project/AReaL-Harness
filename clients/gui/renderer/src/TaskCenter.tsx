@@ -56,7 +56,7 @@ import {
 import { ScheduledTaskConversation } from "./ScheduledTaskConversation.js";
 import { stageComposerDraft } from "./composerDraftStorage.js";
 import "./TaskCenter.css";
-import { TaskCatalogNotice } from "./TaskCatalogNotice.js";
+import { formatTaskCatalogErrors, TaskCatalogNotice } from "./TaskCatalogNotice.js";
 import type { Action, Data } from "./services.js";
 import type { ObservedCatalogOwner } from "./services.js";
 import { GoalUsageSummary } from "./GoalUsage.js";
@@ -1196,7 +1196,7 @@ export function TaskCenter({
                   [owner.id]: {
                     status: "error",
                     identity,
-                    message: result.errors.map((error) => currentErrorText(error)).join("\n"),
+                    message: formatTaskCatalogErrors(result.errors),
                     previous: result.data.length
                       ? {
                           source: "retained",
