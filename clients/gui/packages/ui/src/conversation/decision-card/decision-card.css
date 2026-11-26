@@ -200,6 +200,31 @@
 .decision-card-details {
   margin-top: calc(var(--spacing-inline) / 2);
 }
+.decision-card-details > summary {
+  justify-content: flex-start;
+  width: fit-content;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  margin-inline-start: calc(-1 * var(--spacing-inline));
+  border-radius: var(--radius-control);
+  color: var(--color-foreground-subtle);
+}
+.decision-card-details > summary:hover {
+  background: var(--color-hover);
+  color: var(--color-foreground);
+}
+.decision-card-details > summary .settings-disclosure-action {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-ui-xs);
+  opacity: 0.75;
+}
+.decision-card-details > summary:hover .settings-disclosure-action {
+  background: transparent;
+  opacity: 1;
+}
 .decision-card-details > div {
   padding-top: calc(var(--spacing-inline) / 2);
 }
