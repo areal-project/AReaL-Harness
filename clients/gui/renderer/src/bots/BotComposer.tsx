@@ -12,10 +12,10 @@ import {
 } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
-import { Switch } from "../components/ui/switch.js";
 import { Textarea } from "../components/ui/textarea.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useBotLiveTimeline, type BotTimelineStore } from "./botTimelineStore.js";
+import { humanizeBotActivity } from "./botUserCopy.js";
 import type { BotDeviceGrantView, BotSendOutcome, DeviceProjectInfo } from "./botTypes.js";
 import type { UploadAttachmentParams } from "../host-bots.js";
 
@@ -84,7 +84,10 @@ export function BotComposer({
   const { t } = useI18n();
   const live = useBotLiveTimeline(timelineStore, botId ?? "");
   const effectiveBusy = Boolean(busy || live.activity?.active || live.streaming);
-  const effectiveBusyLabel = busyLabel ?? live.activity?.label;
+  const rawBusyLabel = busyLabel ?? live.activity?.label;
+  const effectiveBusyLabel = rawBusyLabel
+    ? humanizeBotActivity(rawBusyLabel, live.activity?.phase)
+    : undefined;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composingRef = useRef(false);
@@ -101,11 +104,9 @@ export function BotComposer({
   const [noteFilename, setNoteFilename] = useState("");
   const [noteContent, setNoteContent] = useState("");
   const [noteRemark, setNoteRemark] = useState("");
-  const [noteSyncBoard, setNoteSyncBoard] = useState(false);
 
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [fileNote, setFileNote] = useState("");
-  const [fileSyncBoard, setFileSyncBoard] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -207,7 +208,6 @@ export function BotComposer({
     }
     setPendingFile(file);
     setFileNote("");
-    setFileSyncBoard(false);
   };
 
   const handleConfirmFileUpload = async (e: React.FormEvent) => {
@@ -222,7 +222,6 @@ export function BotComposer({
         contentBase64,
         mimeType: pendingFile.type || "application/octet-stream",
         note: fileNote.trim() || undefined,
-        syncToBoard: fileSyncBoard,
       };
       if (utf8ByteLength(JSON.stringify(payload)) > MAX_ENCODED_PAYLOAD_BYTES) {
         setUploadError("编码后的文件载荷超过本机代理单帧上限，请压缩文件后重试。");
@@ -250,7 +249,6 @@ export function BotComposer({
         textContent: noteContent,
         mimeType: "text/markdown",
         note: noteRemark.trim() || undefined,
-        syncToBoard: noteSyncBoard,
       };
       if (utf8ByteLength(JSON.stringify(payload)) > MAX_ENCODED_PAYLOAD_BYTES) {
         setUploadError("文本资料超过单次传输上限（约 900 KB），请拆分后上传。");
@@ -262,7 +260,6 @@ export function BotComposer({
         setNoteFilename("");
         setNoteContent("");
         setNoteRemark("");
-        setNoteSyncBoard(false);
       }
     } finally {
       if (mountedRef.current) setUploading(false);
@@ -533,14 +530,6 @@ export function BotComposer({
                   placeholder="告诉 Bot 这份文件需要怎么处理"
                 />
               </label>
-              <div className="bot-toggle-row">
-                <span>同步托管到关联 Board（如有）</span>
-                <Switch
-                  checked={fileSyncBoard}
-                  onCheckedChange={setFileSyncBoard}
-                  aria-label="同步托管到关联 Board"
-                />
-              </div>
               <DialogFooter>
                 <Button
                   type="button"
@@ -594,14 +583,6 @@ export function BotComposer({
                 placeholder="例如：请结合这份文档整理风险点"
               />
             </label>
-            <div className="bot-toggle-row">
-              <span>同步托管到关联 Board（如有）</span>
-              <Switch
-                checked={noteSyncBoard}
-                onCheckedChange={setNoteSyncBoard}
-                aria-label="同步托管到关联 Board"
-              />
-            </div>
             <DialogFooter>
               <Button
                 type="button"

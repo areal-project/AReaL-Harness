@@ -6,6 +6,7 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import { BotApprovalCard } from "./BotCards.js";
 import { BotMascot } from "./BotMascot.js";
 import {
+  collectApprovalInboxCategories,
   filterApprovalInboxItems,
   type ApprovalInboxCategory,
   type BotApprovalInboxItem,
@@ -43,15 +44,7 @@ export function BotApprovalInbox({
   const { t } = useI18n();
   const [category, setCategory] = useState<ApprovalInboxCategory>("all");
 
-  const counts = useMemo(() => {
-    let dingtalk = 0;
-    let device = 0;
-    for (const item of items) {
-      if (item.category === "dingtalk") dingtalk += 1;
-      else if (item.category === "device") device += 1;
-    }
-    return { all: items.length, dingtalk, device };
-  }, [items]);
+  const categoryChips = useMemo(() => collectApprovalInboxCategories(items), [items]);
 
   const filtered = useMemo(() => filterApprovalInboxItems(items, category), [category, items]);
 
@@ -76,30 +69,20 @@ export function BotApprovalInbox({
                 onClick={() => setCategory("all")}
                 data-testid="bot-inbox-filter-all"
               >
-                {t("bots.inbox.filterAll", { count: counts.all })}
+                {t("bots.inbox.filterAll", { count: items.length })}
               </Button>
-              {counts.dingtalk > 0 && (
+              {categoryChips.map((chip) => (
                 <Button
+                  key={chip.key}
                   type="button"
                   size="chip"
-                  variant={category === "dingtalk" ? "secondary" : "ghost"}
-                  onClick={() => setCategory("dingtalk")}
-                  data-testid="bot-inbox-filter-dingtalk"
+                  variant={category === chip.key ? "secondary" : "ghost"}
+                  onClick={() => setCategory(chip.key)}
+                  data-testid={`bot-inbox-filter-${chip.key}`}
                 >
-                  {t("bots.inbox.filterDingtalk", { count: counts.dingtalk })}
+                  {chip.label}（{chip.count}）
                 </Button>
-              )}
-              {counts.device > 0 && (
-                <Button
-                  type="button"
-                  size="chip"
-                  variant={category === "device" ? "secondary" : "ghost"}
-                  onClick={() => setCategory("device")}
-                  data-testid="bot-inbox-filter-device"
-                >
-                  {t("bots.inbox.filterDevice", { count: counts.device })}
-                </Button>
-              )}
+              ))}
             </div>
           )}
 

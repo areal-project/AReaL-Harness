@@ -200,9 +200,8 @@ export function BotAccountView({ model }: { model: BotsWorkspaceModel }) {
                 {probeResult.ok && (
                   <div className="bot-probe-badges">
                     {probeResult.version && <Badge tone="neutral">v{probeResult.version}</Badge>}
-                    {probeResult.arenaEnabled && <Badge tone="success">云端电脑</Badge>}
+                    {probeResult.arenaEnabled && <Badge tone="success">云端助手</Badge>}
                     {probeResult.mcpEnabled && <Badge tone="success">MCP 工具</Badge>}
-                    {probeResult.boardEnabled && <Badge tone="success">Board 托管</Badge>}
                     {probeResult.keepAliveMode && (
                       <Badge tone="neutral">保活：{probeResult.keepAliveMode}</Badge>
                     )}

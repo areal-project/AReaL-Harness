@@ -5,6 +5,7 @@ import type {
   BotActivityState,
   BotApproval,
   BotArtifact,
+  BotAsyncWatch,
   BotComputerData,
   BotDeviceGrantView,
   BotExternalThread,
@@ -18,15 +19,18 @@ import type {
   BotRoutine,
   BotStreamPhase,
   BotStreamState,
+  BotToolOp,
+  BotToolOpsSummary,
   BotUser,
   BotUserIdentity,
+  ConnectorAuthMode,
   DeviceCodexJob,
   DevicePairingAppInit,
   DevicePairingPreview,
   DeviceSandboxMode,
-  DingTalkConnectorState,
+  OAuthCLIConnectorState,
+  PlatformConnectorProvider,
   UserDevice,
-  UserExternalThread,
   UsernameCheckResult,
 } from "./bots/botTypes.js";
 
@@ -36,6 +40,7 @@ export type {
   BotActivityState,
   BotApproval,
   BotArtifact,
+  BotAsyncWatch,
   BotComputerData,
   BotDeviceGrantView,
   BotExternalThread,
@@ -47,15 +52,18 @@ export type {
   BotPromptCard,
   BotRoutine,
   BotStreamState,
+  BotToolOp,
+  BotToolOpsSummary,
   BotUser,
   BotUserIdentity,
+  ConnectorAuthMode,
   DeviceCodexJob,
   DevicePairingAppInit,
   DevicePairingPreview,
   DeviceSandboxMode,
-  DingTalkConnectorState,
+  OAuthCLIConnectorState,
+  PlatformConnectorProvider,
   UserDevice,
-  UserExternalThread,
   UsernameCheckResult,
 };
 
@@ -137,7 +145,6 @@ export interface UploadAttachmentParams {
   mimeType?: string;
   note?: string;
   taskId?: string;
-  syncToBoard?: boolean;
 }
 
 export interface BotServices {
@@ -230,19 +237,21 @@ export interface BotServices {
   runRoutineNow(botId: string, routineId: string): Promise<GatewayApiResult<{ ok?: boolean }>>;
   deleteRoutine(botId: string, routineId: string): Promise<GatewayApiResult<{ ok?: boolean }>>;
 
-  listExternalThreads(botId: string): Promise<GatewayApiResult<{ threads: BotExternalThread[] }>>;
-  checkExternalThreadNow(
+  getBotToolOps(botId: string, provider?: string): Promise<GatewayApiResult<BotToolOpsSummary>>;
+  checkBotAsyncWatchNow(
     botId: string,
-    threadId: string,
+    watchId: string,
   ): Promise<
     GatewayApiResult<{
-      foundReply: boolean;
-      softCommitment?: boolean;
+      foundActivity: boolean;
       message: string;
-      thread?: BotExternalThread;
+      watch?: BotAsyncWatch;
     }>
   >;
-  closeExternalThread(botId: string, threadId: string): Promise<GatewayApiResult<{ ok: boolean }>>;
+  stopBotAsyncWatch(
+    botId: string,
+    watchId: string,
+  ): Promise<GatewayApiResult<{ ok: boolean; watch?: BotAsyncWatch }>>;
 
   getLibrary(botId: string): Promise<GatewayApiResult<BotLibraryData>>;
   deleteMemory(botId: string, memoryId: string): Promise<GatewayApiResult<{ ok?: boolean }>>;
@@ -255,11 +264,28 @@ export interface BotServices {
   wakeComputer(botId: string): Promise<GatewayApiResult<{ bot: BotItem }>>;
   sleepComputer(botId: string): Promise<GatewayApiResult<{ bot: BotItem }>>;
 
-  getDingTalkConnector(verify?: boolean): Promise<GatewayApiResult<DingTalkConnectorState>>;
-  startDingTalkConnect(): Promise<GatewayApiResult<DingTalkConnectorState>>;
-  updateDingTalkScopes(scopes: string[]): Promise<GatewayApiResult<DingTalkConnectorState>>;
-  disconnectDingTalk(): Promise<GatewayApiResult<{ ok: boolean }>>;
-  listUserDingTalkThreads(): Promise<GatewayApiResult<{ threads: UserExternalThread[] }>>;
+  getOAuthConnector(
+    provider: string,
+    verify?: boolean,
+  ): Promise<GatewayApiResult<OAuthCLIConnectorState>>;
+  startOAuthConnector(
+    provider: string,
+    expectedAuthEpoch?: number,
+  ): Promise<GatewayApiResult<OAuthCLIConnectorState>>;
+  connectOAuthConnectorWithToken(
+    provider: string,
+    token: string,
+    expectedAuthEpoch?: number,
+  ): Promise<GatewayApiResult<OAuthCLIConnectorState>>;
+  updateOAuthConnectorScopes(
+    provider: string,
+    scopes: string[],
+    expectedAuthEpoch?: number,
+  ): Promise<GatewayApiResult<OAuthCLIConnectorState>>;
+  disconnectOAuthConnector(
+    provider: string,
+    expectedAuthEpoch?: number,
+  ): Promise<GatewayApiResult<OAuthCLIConnectorState>>;
 
   listUserDevices(): Promise<GatewayApiResult<{ devices: UserDevice[] }>>;
   startAppPairing(): Promise<GatewayApiResult<DevicePairingAppInit>>;
@@ -373,7 +399,6 @@ function parseProbeResult(raw: unknown): BotProbeResult {
       arenaEnabled: false,
       modelEnabled: false,
       mcpEnabled: false,
-      boardEnabled: false,
       pushEnabled: false,
       keepAliveMode: "",
       message: "探测响应格式异常",
@@ -387,7 +412,6 @@ function parseProbeResult(raw: unknown): BotProbeResult {
     arenaEnabled: raw.arenaEnabled === true,
     modelEnabled: raw.modelEnabled === true,
     mcpEnabled: raw.mcpEnabled === true,
-    boardEnabled: raw.boardEnabled === true,
     pushEnabled: raw.pushEnabled === true,
     keepAliveMode: typeof raw.keepAliveMode === "string" ? raw.keepAliveMode : "",
     message: typeof raw.message === "string" ? raw.message : "",
@@ -521,6 +545,7 @@ export function createHostBots(client: BotsHostClient): {
     path: string,
     body?: unknown,
     commandId?: string,
+    expectedAuthEpoch?: number,
   ): Promise<GatewayApiResult<T>> => {
     const { receipt, unknown } = await commandOp(
       {
@@ -528,6 +553,7 @@ export function createHostBots(client: BotsHostClient): {
         method,
         path,
         ...(body !== undefined ? { body } : {}),
+        ...(typeof expectedAuthEpoch === "number" ? { expectedAuthEpoch } : {}),
       },
       commandId,
     );
@@ -666,11 +692,16 @@ export function createHostBots(client: BotsHostClient): {
     deleteRoutine: (botId, routineId) =>
       mutateApi("DELETE", `/api/v1/bots/${enc(botId)}/routines/${enc(routineId)}`),
 
-    listExternalThreads: (botId) => getApi(`/api/v1/bots/${enc(botId)}/threads`),
-    checkExternalThreadNow: (botId, threadId) =>
-      mutateApi("POST", `/api/v1/bots/${enc(botId)}/threads/${enc(threadId)}/check`, {}),
-    closeExternalThread: (botId, threadId) =>
-      mutateApi("POST", `/api/v1/bots/${enc(botId)}/threads/${enc(threadId)}/close`, {}),
+    getBotToolOps: (botId, provider) =>
+      getApi(
+        provider
+          ? `/api/v1/bots/${enc(botId)}/tool-ops?provider=${enc(provider)}`
+          : `/api/v1/bots/${enc(botId)}/tool-ops`,
+      ),
+    checkBotAsyncWatchNow: (botId, watchId) =>
+      mutateApi("POST", `/api/v1/bots/${enc(botId)}/tool-ops/watches/${enc(watchId)}/check`, {}),
+    stopBotAsyncWatch: (botId, watchId) =>
+      mutateApi("DELETE", `/api/v1/bots/${enc(botId)}/tool-ops/watches/${enc(watchId)}`),
 
     getLibrary: (botId) => getApi(`/api/v1/bots/${enc(botId)}/library`),
     deleteMemory: (botId, memoryId) =>
@@ -682,13 +713,44 @@ export function createHostBots(client: BotsHostClient): {
     wakeComputer: (botId) => mutateApi("POST", `/api/v1/bots/${enc(botId)}/computer/wake`, {}),
     sleepComputer: (botId) => mutateApi("POST", `/api/v1/bots/${enc(botId)}/computer/sleep`, {}),
 
-    getDingTalkConnector: (verify = false) =>
-      getApi(verify ? "/api/v1/connectors/dingtalk?verify=1" : "/api/v1/connectors/dingtalk"),
-    startDingTalkConnect: () => mutateApi("POST", "/api/v1/connectors/dingtalk/connect", {}),
-    updateDingTalkScopes: (scopes) =>
-      mutateApi("PATCH", "/api/v1/connectors/dingtalk/scopes", { scopes }),
-    disconnectDingTalk: () => mutateApi("DELETE", "/api/v1/connectors/dingtalk"),
-    listUserDingTalkThreads: () => getApi("/api/v1/connectors/dingtalk/threads"),
+    getOAuthConnector: (provider, verify = false) =>
+      getApi(
+        verify
+          ? `/api/v1/oauth-connectors/${enc(provider)}?verify=1`
+          : `/api/v1/oauth-connectors/${enc(provider)}`,
+      ),
+    startOAuthConnector: (provider, expectedAuthEpoch) =>
+      mutateApi(
+        "POST",
+        `/api/v1/oauth-connectors/${enc(provider)}/connect`,
+        {},
+        undefined,
+        expectedAuthEpoch,
+      ),
+    connectOAuthConnectorWithToken: (provider, token, expectedAuthEpoch) =>
+      mutateApi(
+        "POST",
+        `/api/v1/oauth-connectors/${enc(provider)}/connect`,
+        { token },
+        undefined,
+        expectedAuthEpoch,
+      ),
+    updateOAuthConnectorScopes: (provider, scopes, expectedAuthEpoch) =>
+      mutateApi(
+        "PATCH",
+        `/api/v1/oauth-connectors/${enc(provider)}/scopes`,
+        { scopes },
+        undefined,
+        expectedAuthEpoch,
+      ),
+    disconnectOAuthConnector: (provider, expectedAuthEpoch) =>
+      mutateApi(
+        "DELETE",
+        `/api/v1/oauth-connectors/${enc(provider)}`,
+        undefined,
+        undefined,
+        expectedAuthEpoch,
+      ),
 
     listUserDevices: () => getApi("/api/v1/devices"),
     startAppPairing: () => mutateApi("POST", "/api/v1/devices/pair/app-init", {}),

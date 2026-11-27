@@ -64,7 +64,7 @@ fn allowed_fields(operation: &str) -> Option<&'static [&'static str]> {
             "deviceName",
             "timezone",
         ],
-        "request" => &["method", "path", "body"],
+        "request" => &["method", "path", "body", "expectedAuthEpoch"],
         _ => return None,
     })
 }
@@ -601,6 +601,7 @@ impl BotGatewayService {
         method_str: &str,
         raw_path: &str,
         body: Option<&Value>,
+        expected_auth_epoch: Option<u64>,
     ) -> Result<Value> {
         let method = match method_str {
             "POST" => Method::POST,
@@ -610,12 +611,24 @@ impl BotGatewayService {
             _ => anyhow::bail!("INVALID_PARAMS"),
         };
         let path = validate_api_path(method_str, raw_path)?;
+        let submitted_secrets = extract_submitted_secrets(&path, body);
         let (req_epoch, base_url, api_token, session_token) = {
             let _guard = self.state_lock.lock().unwrap();
+            let current_epoch = self.current_epoch();
+            if expected_auth_epoch.is_some_and(|expected| expected != current_epoch) {
+                return Ok(json!({
+                    "ok": false,
+                    "status": 409,
+                    "code": "auth_epoch_mismatch",
+                    "error": "账号状态已变化，请确认当前账号后重试",
+                    "body": Value::Null,
+                    "authEpoch": current_epoch,
+                }));
+            }
             let resolved = self.store.resolve()?;
             let url = resolved.gateway_url.context("BOT_GATEWAY_NOT_CONFIGURED")?;
             (
-                self.current_epoch(),
+                current_epoch,
                 url,
                 resolved.api_token,
                 resolved.session_token,
@@ -660,15 +673,27 @@ impl BotGatewayService {
                         "authEpoch": req_epoch,
                     }));
                 }
+                let (safe_body, safe_error) = if submitted_secrets.is_empty() {
+                    (resp.body, resp.error)
+                } else {
+                    sanitize_credential_response(resp.ok, resp.body, resp.error, &submitted_secrets)
+                };
                 Ok(json!({
                     "ok": resp.ok,
                     "status": resp.status,
-                    "body": resp.body,
-                    "error": resp.error,
+                    "body": safe_body,
+                    "error": safe_error,
                     "code": resp.code,
                 }))
             }
-            Err(err) => Ok(unknown_transport_receipt(err.0, Some("transport_error"))),
+            Err(err) => {
+                let safe_err = if submitted_secrets.is_empty() {
+                    err.0
+                } else {
+                    redact_secrets_in_str(&err.0, &submitted_secrets)
+                };
+                Ok(unknown_transport_receipt(safe_err, Some("transport_error")))
+            }
         }
     }
 
@@ -738,6 +763,82 @@ fn unknown_transport_receipt(error: String, code: Option<&str>) -> Value {
         "code": code,
         "submissionUnknown": true,
     })
+}
+
+/// 从凭据类接口（如 PAT 绑定）请求体中提取提交的敏感明文，用于脱敏可能回显凭据的上游响应与缓存回执。
+fn extract_submitted_secrets(path: &str, body: Option<&Value>) -> Vec<String> {
+    let base = path.split('?').next().unwrap_or(path);
+    if !base.starts_with("/api/v1/oauth-connectors/") || !base.ends_with("/connect") {
+        return Vec::new();
+    }
+    let Some(token) = body
+        .and_then(|v| v.get("token"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Vec::new();
+    };
+    let mut out = vec![token.to_owned()];
+    let trimmed = token.trim();
+    if trimmed != token {
+        out.push(trimmed.to_owned());
+    }
+    out
+}
+
+fn redact_secrets_in_str(text: &str, secrets: &[String]) -> String {
+    let mut out = text.to_owned();
+    for secret in secrets {
+        if secret.len() >= 4 && out.contains(secret.as_str()) {
+            out = out.replace(secret.as_str(), "[REDACTED]");
+        }
+    }
+    out
+}
+
+fn redact_secrets_in_value(value: Value, secrets: &[String]) -> Value {
+    match value {
+        Value::String(s) => Value::String(redact_secrets_in_str(&s, secrets)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| redact_secrets_in_value(item, secrets))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "token" | "accessToken" | "refreshToken" | "privateToken"
+                    )
+                })
+                .map(|(k, v)| (k, redact_secrets_in_value(v, secrets)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn sanitize_credential_response(
+    ok: bool,
+    body: Value,
+    error: Option<String>,
+    secrets: &[String],
+) -> (Value, Option<String>) {
+    let safe_error = error.map(|raw| {
+        let redacted = redact_secrets_in_str(&raw, secrets);
+        if redacted != raw || redacted.trim().is_empty() {
+            "访问令牌验证失败，请确认令牌有效且具备对应权限".to_owned()
+        } else {
+            redacted
+        }
+    });
+    if !ok {
+        // 凭据提交失败时丢弃原始上游响应体，防止反射令牌或敏感响应头进入缓存回执与技术详情。
+        return (Value::Null, safe_error);
+    }
+    (redact_secrets_in_value(body, secrets), safe_error)
 }
 
 fn command_envelope(command_id: &str, receipt: Value) -> Value {
@@ -863,7 +964,13 @@ pub(crate) async fn dispatch(
             let http_method = req_str(params, "method")?;
             let path = req_str(params, "path")?;
             let body = params.get("body");
-            service.proxy_command(http_method, path, body).await
+            let expected_auth_epoch = match params.get("expectedAuthEpoch") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().context("INVALID_PARAMS")?),
+            };
+            service
+                .proxy_command(http_method, path, body, expected_auth_epoch)
+                .await
         }
         _ => anyhow::bail!("INVALID_PARAMS"),
     }

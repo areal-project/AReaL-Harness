@@ -1,4 +1,11 @@
-import type { BotApproval, BotMessage, CardAction, CardTone, SurfaceCard } from "./botTypes.js";
+import type {
+  ApprovalSummaryField,
+  BotApproval,
+  BotMessage,
+  CardAction,
+  CardTone,
+  SurfaceCard,
+} from "./botTypes.js";
 
 /**
  * 单调消息合流器：合并 HTTP 拉取结果与内存流式状态，避免迟到响应覆盖较新的
@@ -73,13 +80,43 @@ export function shouldShowTimeDivider(
 }
 
 export interface ApprovalCardClassification {
-  kind: "dingtalk" | "device" | "general";
+  kind: "dingtalk" | "device" | "general" | "danger";
+  providerKey: string;
+  providerLabel: string;
+  icon: "send" | "shield" | "terminal";
   tone: CardTone;
   tagLabel: string;
   sectionLabel: string;
   summaryText: string;
   contextText: string;
   hasExtraDetails: boolean;
+  summaryFields: ApprovalSummaryField[];
+  warnings: string[];
+  isHighRisk: boolean;
+}
+
+function normalizeApprovalTone(raw?: string, riskLevel?: string): CardTone {
+  switch (raw) {
+    case "info":
+    case "success":
+    case "warning":
+    case "danger":
+    case "neutral":
+      return raw;
+    default:
+      return riskLevel === "high" ? "danger" : "warning";
+  }
+}
+
+function normalizeApprovalIcon(raw?: string): "send" | "shield" | "terminal" {
+  switch (raw) {
+    case "send":
+    case "shield":
+    case "terminal":
+      return raw;
+    default:
+      return "shield";
+  }
 }
 
 export function extractApprovalContext(detail?: string): string {
@@ -98,19 +135,6 @@ export function extractApprovalContext(detail?: string): string {
 export function classifyApprovalCard(approval: BotApproval): ApprovalCardClassification {
   const title = (approval.actionTitle ?? "").trim();
   const impact = (approval.impact ?? "").trim();
-  const hay =
-    `${title} ${approval.actionDetail ?? ""} ${approval.proposedAction ?? ""}`.toLowerCase();
-  const isDingTalkOrSend =
-    hay.includes("钉钉") ||
-    hay.includes("dingtalk") ||
-    hay.includes("发送消息") ||
-    hay.includes("发钉钉") ||
-    hay.includes("群消息") ||
-    hay.includes("通知") ||
-    hay.includes("催审");
-  const isLocalDevice =
-    !isDingTalkOrSend &&
-    (title.startsWith("本机 Codex") || (impact.includes("设备：") && impact.includes("项目：")));
   const summaryText = (
     approval.proposedAction?.trim() ||
     approval.actionDetail?.trim() ||
@@ -125,36 +149,86 @@ export function classifyApprovalCard(approval: BotApproval): ApprovalCardClassif
     summaryText.length > 68;
   const contextText = extractApprovalContext(approval.actionDetail);
 
-  if (isDingTalkOrSend) {
+  // 第一优先级：消费服务端下发的结构化 presentation 契约，避免前端按关键字硬编码猜测。
+  const pres = approval.presentation;
+  if (pres) {
+    const tone = normalizeApprovalTone(pres.tone, pres.riskLevel);
+    const icon = normalizeApprovalIcon(pres.icon);
+    const summaryFields = Array.isArray(pres.summaryFields)
+      ? pres.summaryFields.filter((f) => Boolean(f?.label && f?.value))
+      : [];
+    const warnings = Array.isArray(pres.warnings)
+      ? pres.warnings.map((w) => w.trim()).filter(Boolean)
+      : [];
+    const isHighRisk = pres.riskLevel === "high" || tone === "danger";
+    const providerKey = (pres.provider ?? "").trim().toLowerCase() || "general";
+    const tagLabel =
+      pres.tagLabel?.trim() ||
+      pres.providerLabel?.trim() ||
+      (isHighRisk ? "高危操作确认" : "操作确认");
+    const providerLabel = pres.providerLabel?.trim() || tagLabel;
+    const kind: ApprovalCardClassification["kind"] = isHighRisk
+      ? "danger"
+      : providerKey === "dingtalk"
+        ? "dingtalk"
+        : providerKey === "device"
+          ? "device"
+          : "general";
     return {
-      kind: "dingtalk",
-      tone: "info",
-      tagLabel: "钉钉外发确认",
-      sectionLabel: "待发送内容",
+      kind,
+      providerKey,
+      providerLabel,
+      icon,
+      tone,
+      tagLabel,
+      sectionLabel: pres.sectionLabel?.trim() || "执行参数",
       summaryText,
       contextText,
-      hasExtraDetails,
+      hasExtraDetails:
+        hasExtraDetails || Boolean(approval.proposedAction) || summaryFields.length > 0,
+      summaryFields,
+      warnings,
+      isHighRisk,
     };
   }
+
+  // 无 presentation 时的最小兜底：仅识别本机设备操作，其余归为通用操作确认。
+  const isLocalDevice =
+    title.startsWith("本机 Codex") ||
+    title.startsWith("你的电脑") ||
+    (impact.includes("设备：") && impact.includes("项目："));
+
   if (isLocalDevice) {
     return {
       kind: "device",
+      providerKey: "device",
+      providerLabel: "本机执行",
+      icon: "terminal",
       tone: "success",
       tagLabel: "本机操作确认",
       sectionLabel: "待执行内容",
       summaryText,
       contextText,
       hasExtraDetails,
+      summaryFields: [],
+      warnings: [],
+      isHighRisk: false,
     };
   }
   return {
     kind: "general",
+    providerKey: "general",
+    providerLabel: "通用确认",
+    icon: "shield",
     tone: "warning",
     tagLabel: "操作确认",
     sectionLabel: "已准备好的方案",
     summaryText,
     contextText,
     hasExtraDetails,
+    summaryFields: [],
+    warnings: [],
+    isHighRisk: false,
   };
 }
 

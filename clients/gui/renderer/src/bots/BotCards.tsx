@@ -79,8 +79,7 @@ export function BotApprovalCard({
     Boolean(draftText.trim()) &&
     draftText.trim() !== (approval.proposedAction ?? "").trim();
 
-  const IconComp =
-    meta.kind === "dingtalk" ? Send : meta.kind === "device" ? Terminal : ShieldAlert;
+  const IconComp = meta.icon === "send" ? Send : meta.icon === "terminal" ? Terminal : ShieldAlert;
 
   if (approval.status !== "pending") {
     return (
@@ -96,7 +95,9 @@ export function BotApprovalCard({
             {approval.status === "approved"
               ? approval.decisionScope === "routine"
                 ? "已批准（本专项免再问）"
-                : "已批准执行"
+                : approval.decisionScope === "bot_rule"
+                  ? "已批准（长期规则）"
+                  : "已批准执行"
               : "已拒绝"}
           </Badge>
           {timeLabel && (
@@ -107,6 +108,24 @@ export function BotApprovalCard({
           )}
         </div>
         <h3 className="bot-card-title">{approval.actionTitle}</h3>
+        {meta.summaryFields.length > 0 && (
+          <dl className="bot-approval-fields" data-testid={`approval-fields-${approval.id}`}>
+            {meta.summaryFields.map((field, idx) => (
+              <div key={`${idx}:${field.label}`} className="bot-approval-field-row">
+                <dt>{field.label}</dt>
+                <dd
+                  className={
+                    field.highlight
+                      ? "bot-approval-field-val is-highlight"
+                      : "bot-approval-field-val"
+                  }
+                >
+                  {field.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {approval.proposedAction && <pre className="bot-card-pre">{approval.proposedAction}</pre>}
         {approval.decisionNote && (
           <div className="bot-card-resolved">
@@ -225,6 +244,37 @@ export function BotApprovalCard({
       >
         <div className="bot-card-body-copy">
           <h3 className="bot-card-title">{approval.actionTitle}</h3>
+
+          {meta.warnings.length > 0 && (
+            <div data-testid={`approval-warnings-${approval.id}`}>
+              <Callout tone={meta.isHighRisk ? "danger" : "warning"}>
+                <div className="bot-approval-warnings">
+                  {meta.warnings.map((warn, idx) => (
+                    <p key={`${idx}:${warn}`}>{warn}</p>
+                  ))}
+                </div>
+              </Callout>
+            </div>
+          )}
+
+          {meta.summaryFields.length > 0 && (
+            <dl className="bot-approval-fields" data-testid={`approval-fields-${approval.id}`}>
+              {meta.summaryFields.map((field, idx) => (
+                <div key={`${idx}:${field.label}`} className="bot-approval-field-row">
+                  <dt>{field.label}</dt>
+                  <dd
+                    className={
+                      field.highlight
+                        ? "bot-approval-field-val is-highlight"
+                        : "bot-approval-field-val"
+                    }
+                  >
+                    {field.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
 
           {meta.contextText && (
             <Callout tone="info">

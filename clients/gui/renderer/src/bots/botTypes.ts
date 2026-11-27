@@ -1,3 +1,5 @@
+import { humanizeBotActivity } from "./botUserCopy.js";
+
 export type AvatarShape =
   | "cloud"
   | "blob"
@@ -66,7 +68,6 @@ export interface BotProbeResult {
   arenaEnabled: boolean;
   modelEnabled: boolean;
   mcpEnabled: boolean;
-  boardEnabled: boolean;
   pushEnabled: boolean;
   keepAliveMode: string;
   message: string;
@@ -117,6 +118,24 @@ export interface ReceiptChip {
 
 export type ApprovalScope = "once" | "routine" | "bot_rule";
 
+export interface ApprovalSummaryField {
+  label: string;
+  value: string;
+  highlight?: boolean;
+}
+
+export interface ApprovalPresentation {
+  provider?: string;
+  providerLabel?: string;
+  riskLevel?: "low" | "normal" | "high" | string;
+  tone?: CardTone | string;
+  icon?: "send" | "shield" | "terminal" | string;
+  tagLabel?: string;
+  sectionLabel?: string;
+  summaryFields?: ApprovalSummaryField[];
+  warnings?: string[];
+}
+
 export interface BotApproval {
   id: string;
   botId: string;
@@ -127,6 +146,8 @@ export interface BotApproval {
   proposedAction?: string;
   editableDraft?: boolean;
   draftLabel?: string;
+  actionKind?: string;
+  presentation?: ApprovalPresentation | null;
   impact: string;
   status: "pending" | "approved" | "rejected";
   decisionScope?: ApprovalScope;
@@ -280,8 +301,6 @@ export interface BotRoutine {
   maxSilentSec?: number;
   lastObservedAt?: number;
   nextCheckReason?: string;
-  boardId?: string;
-  boardUrl?: string;
   probeCommand?: string;
   nextRunAt: number;
   lastRunAt: number;
@@ -299,19 +318,14 @@ export interface BotExternalThread {
   peerName: string;
   peerId?: string;
   role?: string;
-  boardId?: string;
   purpose: string;
   urgency?: string;
-  status: "awaiting_reply" | "replied" | "escalated" | "closed";
+  status: "awaiting_reply" | "watching" | "replied" | "escalated" | "closed";
   replySummary?: string;
   sentAt: number;
   lastCheckedAt?: number;
   nextCheckAt?: number;
   updatedAt: number;
-}
-
-export interface UserExternalThread extends BotExternalThread {
-  botName: string;
 }
 
 export type BotMemoryScope =
@@ -368,7 +382,6 @@ export interface BotRunManifest {
   memorySha256?: string;
   skillsCount?: number;
   mcpEnabled?: boolean;
-  boardEnabled?: boolean;
   dingTalkScopes?: string[];
   autonomyLevel?: string;
   trustScope?: string;
@@ -398,26 +411,243 @@ export interface BotComputerData {
   keepAliveMode: string;
 }
 
-export interface DingTalkPendingAuth {
+export const ANTCODE_PAT_SETTINGS_URL = "https://code.alipay.com/profile/personal_access_tokens";
+
+export type ConnectorAuthMode = "oauth_browser" | "oauth_device" | "pat";
+
+export type PlatformConnectorProvider = "dingtalk" | "antcode" | "arena" | "jiuzhou";
+
+export const PLATFORM_CONNECTOR_PROVIDERS: readonly PlatformConnectorProvider[] = [
+  "dingtalk",
+  "antcode",
+  "arena",
+  "jiuzhou",
+];
+
+export function isPlatformConnectorProvider(value: unknown): value is PlatformConnectorProvider {
+  return value === "dingtalk" || value === "antcode" || value === "arena" || value === "jiuzhou";
+}
+
+export interface OAuthCLIPendingAuth {
+  loginId?: string;
   verificationUrl?: string;
   userCode?: string;
   rawPrompt?: string;
   startedAt: number;
   expiresAt: number;
+  authGeneration?: number;
 }
 
-export interface DingTalkConnectorState {
+export interface OAuthCLIConnectorState {
   provider: string;
+  authMode?: ConnectorAuthMode;
   available: boolean;
   status: "disconnected" | "pending_auth" | "connected" | "expired" | "error";
   accountName?: string;
   externalUserId?: string;
   orgName?: string;
-  scopes: string[];
+  email?: string;
+  baseUrl?: string;
+  tokenHint?: string;
+  scopes?: string[];
   lastError?: string;
   connectedAt?: number;
   lastVerifiedAt?: number;
-  pendingAuth?: DingTalkPendingAuth | null;
+  pendingAuth?: OAuthCLIPendingAuth | null;
+}
+
+export interface BotToolOp {
+  id: string;
+  botId: string;
+  provider: string;
+  opId: string;
+  approvalId?: string;
+  targetSummary?: string;
+  externalRefId?: string;
+  externalSubRefId?: string;
+  status: "awaiting_approval" | "dispatched" | "succeeded" | "failed" | "unknown" | "cancelled";
+  errorMsg?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BotAsyncWatch {
+  id: string;
+  botId: string;
+  ownerUserId: string;
+  provider: string;
+  watchKind: string;
+  externalRefId: string;
+  externalSubRefId?: string;
+  scopeKey?: string;
+  targetSummary?: string;
+  metaJson?: string;
+  lastStatus?: string;
+  lastCursor?: string;
+  lastCheckedAt?: number;
+  pollIntervalSec?: number;
+  nextPollAt?: number;
+  revision?: number;
+  active: boolean;
+  startedAt: number;
+  updatedAt: number;
+  expiresAt: number;
+}
+
+/**
+ * 按网关 revision / updatedAt 合并同一条异步监听记录，防止过期轮询或延迟快照把已停止的监听复活为 active。
+ */
+export function mergeWatchEntry(
+  existing: BotAsyncWatch | undefined,
+  incoming: BotAsyncWatch,
+): BotAsyncWatch {
+  if (!existing) return incoming;
+  const exRev = typeof existing.revision === "number" ? existing.revision : null;
+  const inRev = typeof incoming.revision === "number" ? incoming.revision : null;
+  if (exRev !== null && inRev !== null) {
+    if (inRev > exRev) return incoming;
+    if (inRev < exRev) return existing;
+    if (!existing.active && incoming.active) return existing;
+    if (existing.active && !incoming.active) return incoming;
+    return incoming.updatedAt >= existing.updatedAt ? incoming : existing;
+  }
+  if (incoming.updatedAt > existing.updatedAt) return incoming;
+  if (incoming.updatedAt < existing.updatedAt) return existing;
+  if (!existing.active && incoming.active) return existing;
+  return incoming;
+}
+
+/**
+ * 严格校验外部授权/配置链接：仅允许 HTTPS 或精确回环 HTTP（localhost / 127.0.0.1 / [::1]），并拒绝含 userinfo 的 URL。
+ */
+export function validateSafeExternalAuthUrl(rawUrl?: string | null): string | null {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password) return null;
+  if (parsed.protocol === "https:") {
+    return parsed.hostname ? parsed.toString() : null;
+  }
+  if (parsed.protocol === "http:") {
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1") {
+      return parsed.toString();
+    }
+  }
+  return null;
+}
+
+export interface BotToolOpsSummary {
+  provider?: string;
+  watches: BotAsyncWatch[];
+  ops: BotToolOp[];
+}
+
+export function createDefaultConnectorState(
+  provider: PlatformConnectorProvider,
+): OAuthCLIConnectorState {
+  switch (provider) {
+    case "dingtalk":
+      return {
+        provider: "dingtalk",
+        authMode: "oauth_device",
+        available: true,
+        status: "disconnected",
+        scopes: ["dm_send", "dm_read"],
+        pendingAuth: null,
+      };
+    case "antcode":
+      return {
+        provider: "antcode",
+        authMode: "pat",
+        available: true,
+        status: "disconnected",
+        pendingAuth: null,
+      };
+    case "arena":
+      return {
+        provider: "arena",
+        authMode: "pat",
+        available: true,
+        status: "disconnected",
+        pendingAuth: null,
+      };
+    case "jiuzhou":
+      return {
+        provider: "jiuzhou",
+        authMode: "oauth_browser",
+        available: true,
+        status: "disconnected",
+        pendingAuth: null,
+      };
+  }
+}
+
+export function createDefaultConnectorsMap(): Record<
+  PlatformConnectorProvider,
+  OAuthCLIConnectorState
+> {
+  return {
+    dingtalk: createDefaultConnectorState("dingtalk"),
+    antcode: createDefaultConnectorState("antcode"),
+    arena: createDefaultConnectorState("arena"),
+    jiuzhou: createDefaultConnectorState("jiuzhou"),
+  };
+}
+
+/** 将统一异步监听记录投影为钉钉协同跟进视图模型（兼容单聊与群聊监控）。 */
+export function asyncWatchToExternalThread(w: BotAsyncWatch): BotExternalThread {
+  let meta: {
+    peerName?: string;
+    groupName?: string;
+    role?: string;
+    purpose?: string;
+    urgency?: string;
+    routineId?: string;
+    sentAt?: number;
+    replySummary?: string;
+  } = {};
+  if (w.metaJson) {
+    try {
+      meta = JSON.parse(w.metaJson) as typeof meta;
+    } catch {
+      // 忽略格式异常的 metaJson
+    }
+  }
+  const isGroupWatch = w.watchKind === "group_watch";
+  const rawStatus = (w.lastStatus || "").toLowerCase();
+  const status: BotExternalThread["status"] =
+    !w.active && (isGroupWatch || (rawStatus !== "replied" && rawStatus !== "escalated"))
+      ? "closed"
+      : rawStatus === "replied"
+        ? "replied"
+        : rawStatus === "escalated"
+          ? "escalated"
+          : rawStatus === "watching" || isGroupWatch
+            ? "watching"
+            : "awaiting_reply";
+  return {
+    id: w.id,
+    botId: w.botId,
+    routineId: meta.routineId || w.scopeKey || undefined,
+    channel: w.watchKind === "group_watch" ? "dingtalk_group_watch" : "dingtalk_dm",
+    peerName: meta.peerName || meta.groupName || w.targetSummary || w.externalRefId || "同事",
+    peerId: w.externalRefId,
+    role: meta.role,
+    purpose: meta.purpose || w.targetSummary || "钉钉跟进",
+    urgency: meta.urgency,
+    status,
+    replySummary: meta.replySummary,
+    sentAt: meta.sentAt || w.startedAt,
+    lastCheckedAt: w.lastCheckedAt,
+    nextCheckAt: w.nextPollAt,
+    updatedAt: w.updatedAt,
+  };
 }
 
 export type DeviceSandboxMode = "read-only" | "workspace-write" | "danger-full-access";
@@ -680,19 +910,24 @@ export function computerFriendlyBanner(bot: BotItem | null | undefined, locale =
   if (bot.computerState === "waking") {
     if (bot.computerStage === "still_booting") {
       return locale === "zh-CN"
-        ? "专属电脑还在准备中，你可以先忙别的，准备好后我会在后台继续处理"
-        : "Dedicated computer is still starting. You can leave and I will continue in the background.";
+        ? "还在准备中，你可以先忙别的，好了我直接继续并通知你"
+        : "Still getting ready. You can switch away and I will continue in the background.";
     }
     if (bot.computerStage === "loading_memory") {
-      return locale === "zh-CN" ? "正在翻看之前的记忆…" : "Loading previous memory…";
+      return locale === "zh-CN" ? "正在回顾之前的记忆…" : "Loading previous memory…";
     }
-    return bot.computerDetail || (locale === "zh-CN" ? "正在打开专属电脑…" : "Waking computer…");
+    if (locale === "zh-CN") {
+      return humanizeBotActivity(bot.computerDetail, "initializing") || "正在准备中…";
+    }
+    return bot.computerDetail || "Getting ready…";
   }
   if (bot.computerState === "working") {
-    return (
-      bot.computerDetail ||
-      (locale === "zh-CN" ? "正在后台处理中，你可以随时切换页面…" : "Working in the background…")
-    );
+    if (locale === "zh-CN") {
+      return (
+        humanizeBotActivity(bot.computerDetail, "working") || "正在后台处理中，你可以随时切换页面…"
+      );
+    }
+    return bot.computerDetail || "Working in the background…";
   }
   return "";
 }

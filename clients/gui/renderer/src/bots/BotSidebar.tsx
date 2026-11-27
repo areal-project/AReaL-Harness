@@ -9,11 +9,13 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import { partitionBotRoster } from "./botApprovalStore.js";
 import { BotMascot } from "./BotMascot.js";
 import { stripMarkdown } from "./botReconcile.js";
+import { humanizeBotActivity } from "./botUserCopy.js";
 import {
   formatRelativeTime,
   type BotItem,
   type BotWorkspaceView,
-  type DingTalkConnectorState,
+  type OAuthCLIConnectorState,
+  type PlatformConnectorProvider,
 } from "./botTypes.js";
 import type { BotGatewayStatus, BotUser } from "../host-bots.js";
 
@@ -33,6 +35,7 @@ export function BotSidebar({
   user,
   gatewayStatus,
   dingTalk,
+  connectors,
   bots,
   pendingApprovalTotal,
   selectedBotId,
@@ -53,7 +56,8 @@ export function BotSidebar({
   botsReady?: boolean;
   user: BotUser | null;
   gatewayStatus: BotGatewayStatus | null;
-  dingTalk: DingTalkConnectorState;
+  dingTalk: OAuthCLIConnectorState;
+  connectors?: Record<PlatformConnectorProvider, OAuthCLIConnectorState>;
   bots: BotItem[];
   pendingApprovalTotal: number;
   selectedBotId: string | null;
@@ -108,18 +112,21 @@ export function BotSidebar({
   }, [filtered.length, showGroups, searchOpen, updateScrollFades]);
 
   const streamPhase = gatewayStatus?.streamState.phase ?? "disconnected";
-  const dtDotClass =
-    dingTalk.status === "connected"
+  const allConnectorStates = connectors ? Object.values(connectors) : [dingTalk];
+  const connectedCount = allConnectorStates.filter((c) => c.status === "connected").length;
+  const hasAttention = allConnectorStates.some(
+    (c) => c.status === "pending_auth" || c.status === "expired",
+  );
+  const dtDotClass = hasAttention
+    ? "bot-sidebar-dot is-warn"
+    : connectedCount > 0
       ? "bot-sidebar-dot is-ok"
-      : dingTalk.status === "pending_auth" || dingTalk.status === "expired"
-        ? "bot-sidebar-dot is-warn"
-        : null;
-  const servicesTitle =
-    dingTalk.status === "connected"
-      ? `${t("bots.sidebar.services")} · 钉钉已连接`
-      : dingTalk.status === "pending_auth"
-        ? `${t("bots.sidebar.services")} · 钉钉待确认`
-        : t("bots.sidebar.services");
+      : null;
+  const servicesTitle = hasAttention
+    ? `${t("bots.sidebar.services")} · 有待确认授权`
+    : connectedCount > 0
+      ? `${t("bots.sidebar.services")} · 已连接 ${connectedCount} 项服务`
+      : t("bots.sidebar.services");
   const accountLabel =
     signedIn && user ? user.displayName || user.username : t("bots.sidebar.account");
 
@@ -130,7 +137,7 @@ export function BotSidebar({
     const rawPreview = hasApproval
       ? t("bots.sidebar.awaitingApproval")
       : bot.computerState === "working"
-        ? bot.computerDetail || t("bots.sidebar.working")
+        ? humanizeBotActivity(bot.computerDetail, "working") || t("bots.sidebar.working")
         : bot.lastPreview || bot.tagline || t("bots.sidebar.defaultPreview");
     const preview = hasApproval
       ? rawPreview
@@ -207,7 +214,7 @@ export function BotSidebar({
     const rawPreview = hasApproval
       ? t("bots.sidebar.awaitingApproval")
       : bot.computerState === "working"
-        ? bot.computerDetail || t("bots.sidebar.working")
+        ? humanizeBotActivity(bot.computerDetail, "working") || t("bots.sidebar.working")
         : bot.lastPreview || bot.tagline || t("bots.sidebar.defaultPreview");
     const tooltip = `${bot.name} · ${stripMarkdown(rawPreview).replace(/\s+/g, " ").trim()}`;
     return (

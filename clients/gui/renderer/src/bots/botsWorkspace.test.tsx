@@ -4,13 +4,21 @@ import { createIntl, createIntlCache, IntlProvider } from "react-intl";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { catalogs } from "../i18n/messages.js";
 import {
+  collectApprovalInboxCategories,
   collectPendingApprovals,
   countGlobalPendingApprovals,
   filterApprovalInboxItems,
   findBotsNeedingApprovalHydration,
   partitionBotRoster,
 } from "./botApprovalStore.js";
+import { formatUserError } from "./botErrorCopy.js";
 import { createBotTimelineStore } from "./botTimelineStore.js";
+import {
+  formatAssistantWaitHint,
+  humanizeBotActivity,
+  humanizeErrorMessage,
+  humanizeStepLabel,
+} from "./botUserCopy.js";
 import {
   classifyApprovalCard,
   foldMessageText,
@@ -19,16 +27,23 @@ import {
   mergeMessageSnapshots,
 } from "./botReconcile.js";
 import {
+  asyncWatchToExternalThread,
+  createDefaultConnectorsMap,
+  mergeWatchEntry,
   resolveDingTalkAuthUrls,
+  validateSafeExternalAuthUrl,
+  type BotAsyncWatch,
   type BotItem,
   type BotMessage,
   type BotRoutine,
   type SurfaceCard,
 } from "./botTypes.js";
+import { openInBrowser } from "../host-workbench.js";
 import { BotApprovalInbox } from "./BotApprovalInbox.js";
 import { BotAuthGate } from "./BotAuthGate.js";
 import { BotComposer } from "./BotComposer.js";
 import { BotMessages } from "./BotMessages.js";
+import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
 import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotInspectorPane } from "./BotInspectorPane.js";
 import { BotServicesView } from "./BotServicesView.js";
@@ -83,6 +98,18 @@ function sampleBot(overrides: Partial<BotItem> = {}): BotItem {
 }
 
 function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceModel {
+  const defaultConnectors = {
+    ...createDefaultConnectorsMap(),
+    dingtalk: {
+      provider: "dingtalk",
+      authMode: "oauth_device" as const,
+      available: true,
+      status: "connected" as const,
+      accountName: "程毅",
+      orgName: "蚂蚁集团",
+      scopes: ["dm_send", "dm_read"],
+    },
+  };
   return {
     available: true,
     gatewayStatus: {
@@ -138,20 +165,15 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     unknownByBot: {},
     lastConfirmedSubmission: null,
     routinesByBot: {},
+    toolOpsByBot: {},
+    activeWatchesByBot: {},
     threadsByBot: {},
     libraryByBot: {},
     computerByBot: {},
     resolvingApproval: {},
     answeringPrompt: {},
-    dingTalkConnector: {
-      provider: "dingtalk",
-      available: true,
-      status: "connected",
-      accountName: "程毅",
-      orgName: "蚂蚁集团",
-      scopes: ["dm_send", "dm_read"],
-    },
-    userDingTalkThreads: [],
+    connectors: defaultConnectors,
+    dingTalkConnector: defaultConnectors.dingtalk,
     userDevices: [],
     botDevicesByBot: {},
     deviceJobsByBot: {},
@@ -182,19 +204,22 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     toggleRoutine: vi.fn(async () => {}),
     runRoutineNow: vi.fn(async () => {}),
     deleteRoutine: vi.fn(async () => {}),
-    checkExternalThreadNow: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
-    closeExternalThread: vi.fn(async () => true),
+    loadBotToolOps: vi.fn(async () => null),
+    loadAllBotsToolOps: vi.fn(async () => {}),
+    checkWatchNow: vi.fn(async () => ({ ok: true, foundActivity: false, message: "" })),
+    stopWatch: vi.fn(async () => ({ ok: true })),
     loadLibrary: vi.fn(async () => {}),
     forgetMemory: vi.fn(async () => {}),
     loadArtifact: vi.fn(async () => null),
     loadComputer: vi.fn(async () => {}),
     wakeComputer: vi.fn(async () => {}),
     sleepComputer: vi.fn(async () => {}),
-    loadDingTalkConnector: vi.fn(async () => null),
-    loadUserDingTalkThreads: vi.fn(async () => {}),
-    startDingTalkConnect: vi.fn(async () => null),
-    updateDingTalkScopes: vi.fn(async () => true),
-    disconnectDingTalk: vi.fn(async () => true),
+    loadConnector: vi.fn(async () => null),
+    loadAllConnectors: vi.fn(async () => {}),
+    startConnectorConnect: vi.fn(async () => ({ ok: true, error: "" })),
+    connectConnectorWithToken: vi.fn(async () => ({ ok: true, error: "" })),
+    updateConnectorScopes: vi.fn(async () => true),
+    disconnectConnector: vi.fn(async () => ({ ok: true, error: "" })),
     loadUserDevices: vi.fn(async () => {}),
     startAppPairing: vi.fn(async () => null),
     lookupDevicePairing: vi.fn(async () => ({ ok: false })),
@@ -265,7 +290,7 @@ describe("botReconcile & helpers", () => {
     expect(merged[1]?.localPending).toBe(true);
   });
 
-  it("classifies DingTalk approval cards, folds unclosed code fences safely, and builds DingTalk deep links", () => {
+  it("classifies server-driven approval cards, folds unclosed code fences safely, and builds DingTalk auth URLs", () => {
     const meta = classifyApprovalCard({
       id: "a1",
       botId: "b1",
@@ -276,9 +301,59 @@ describe("botReconcile & helpers", () => {
       impact: "单聊消息",
       status: "pending",
       createdAt: 100,
+      presentation: {
+        provider: "dingtalk",
+        providerLabel: "钉钉",
+        tone: "info",
+        icon: "send",
+        tagLabel: "钉钉外发确认",
+        sectionLabel: "待发送内容",
+        summaryFields: [{ label: "接收人", value: "张三", highlight: true }],
+      },
     });
     expect(meta.kind).toBe("dingtalk");
+    expect(meta.providerKey).toBe("dingtalk");
+    expect(meta.summaryFields).toHaveLength(1);
     expect(meta.contextText).toBe("上次说周三给反馈");
+
+    const jzMeta = classifyApprovalCard({
+      id: "a2",
+      botId: "b1",
+      actionTitle: "触发九州生产发布",
+      actionDetail: "发布主站服务",
+      impact: "生产环境变更",
+      status: "pending",
+      createdAt: 101,
+      presentation: {
+        provider: "jiuzhou",
+        providerLabel: "九州发布",
+        riskLevel: "high",
+        tone: "danger",
+        icon: "shield",
+        tagLabel: "高危发布确认",
+        warnings: ["即将影响生产环境流量，请确认灰度已完成。"],
+        summaryFields: [
+          { label: "应用", value: "areal-web", highlight: true },
+          { label: "环境", value: "PROD" },
+        ],
+      },
+    });
+    expect(jzMeta.kind).toBe("danger");
+    expect(jzMeta.isHighRisk).toBe(true);
+    expect(jzMeta.providerKey).toBe("jiuzhou");
+    expect(jzMeta.warnings).toHaveLength(1);
+
+    const fallbackDevice = classifyApprovalCard({
+      id: "a3",
+      botId: "b1",
+      actionTitle: "你的电脑：运行构建脚本",
+      actionDetail: "pnpm build",
+      impact: "设备：MacBook · 项目：AReaL",
+      status: "pending",
+      createdAt: 102,
+    });
+    expect(fallbackDevice.kind).toBe("device");
+    expect(fallbackDevice.providerKey).toBe("device");
 
     const longCode = `\`\`\`ts\n${Array.from({ length: 40 }, (_, i) => `const line${i} = ${i};`).join("\n")}\n\`\`\``;
     const folded = foldMessageText(longCode, 300, 8);
@@ -367,6 +442,16 @@ describe("Gateway Bot UI surfaces", () => {
           impact: "向同事发送一条钉钉消息",
           status: "pending",
           createdAt: 1700000001000,
+          presentation: {
+            provider: "dingtalk",
+            providerLabel: "钉钉",
+            tone: "info",
+            icon: "send",
+            tagLabel: "钉钉外发确认",
+            sectionLabel: "待发送内容",
+            summaryFields: [{ label: "接收人", value: "王五", highlight: true }],
+            warnings: ["发送后消息将带有 AI 代发标识。"],
+          },
         },
       },
       {
@@ -438,6 +523,8 @@ describe("Gateway Bot UI surfaces", () => {
     );
 
     expect(html).toContain("钉钉外发确认");
+    expect(html).toContain('data-testid="approval-warnings-apr_1"');
+    expect(html).toContain('data-testid="approval-fields-apr_1"');
     expect(html).toContain("修改草稿");
     expect(html).toContain("批准且本专项免再问");
     expect(html).toContain("希望每天几点汇总？");
@@ -473,7 +560,7 @@ describe("Gateway Bot UI surfaces", () => {
         routines: [routine],
         threads: [],
         onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
-        onCloseThread: vi.fn(async () => true),
+        onCloseThread: vi.fn(async () => ({ ok: true })),
         onDraftFollowUp: vi.fn(),
         onOpenRoutinesTab: vi.fn(),
       }),
@@ -500,8 +587,15 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
     expect(servicesHtml).toContain("钉钉");
+    expect(servicesHtml).toContain("AntCode 蚂蚁代码");
+    expect(servicesHtml).toContain("Arena 评测平台");
+    expect(servicesHtml).toContain("九州发布");
     expect(servicesHtml).toContain("个人电脑");
     expect(servicesHtml).toContain("配对新电脑");
+    expect(servicesHtml).toContain('data-testid="bot-connector-dingtalk-menu-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-antcode-connect-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-arena-connect-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-jiuzhou-connect-btn"');
   });
 
   it("shows stop only when busy with empty draft, and switches back to send as soon as user types", () => {
@@ -579,15 +673,25 @@ describe("Gateway Bot UI surfaces", () => {
         impact: "发送一条钉钉单聊",
         status: "pending",
         createdAt: 1700000005000,
+        presentation: {
+          provider: "dingtalk",
+          providerLabel: "钉钉",
+          tone: "info",
+          icon: "send",
+          tagLabel: "钉钉外发确认",
+        },
       },
     };
     expect(findBotsNeedingApprovalHydration([activeBot, standbyBot], {})).toEqual(["bot_dt"]);
     const items = collectPendingApprovals([activeBot, standbyBot], { bot_dt: [msgWithApproval] });
     expect(items).toHaveLength(1);
-    expect(items[0]?.category).toBe("dingtalk");
+    expect(items[0]?.providerKey).toBe("dingtalk");
+    expect(collectApprovalInboxCategories(items)).toEqual([
+      { key: "dingtalk", label: "钉钉", count: 1 },
+    ]);
     expect(countGlobalPendingApprovals([activeBot, standbyBot], items)).toBe(1);
     expect(filterApprovalInboxItems(items, "dingtalk")).toHaveLength(1);
-    expect(filterApprovalInboxItems(items, "device")).toHaveLength(0);
+    expect(filterApprovalInboxItems(items, "jiuzhou")).toHaveLength(0);
 
     const inboxHtml = renderZh(
       createElement(BotApprovalInbox, {
@@ -800,12 +904,17 @@ describe("Gateway Bot UI surfaces", () => {
         model: stubModel(),
         tab: "overview",
         onTabChange: vi.fn(),
+        onOpenServices: vi.fn(),
         onClose: vi.fn(),
       }),
     );
     expect(boundariesHtml).toContain("settings-group-card");
     expect(boundariesHtml).toContain("settings-field-row");
     expect(boundariesHtml).toContain("钉钉单聊代发");
+    expect(boundariesHtml).toContain("AntCode 蚂蚁代码");
+    expect(boundariesHtml).toContain("Arena 评测平台");
+    expect(boundariesHtml).toContain("九州发布");
+    expect(boundariesHtml).toContain("管理连接服务");
   });
 
   it("suppresses auth and empty-list flicker before initial status and bot list resolve", () => {
@@ -1057,5 +1166,251 @@ describe("Gateway Bot UI surfaces", () => {
     expect(chatHtml).toContain("bot-prompt-options is-pill-row");
     expect(chatHtml).toContain("bot-prompt-settled is-answered");
     expect(chatHtml).toContain("查看原问题");
+  });
+
+  it("humanizes technical activity/steps/errors, formats three-part errors, and renders multi-platform watches", () => {
+    expect(humanizeBotActivity("正在调用网关工具 jiuzhou_deploy_status")).toBe(
+      "正在查看九州发布进度…",
+    );
+    expect(humanizeBotActivity("连接云端沙箱 pa-sandboxd")).toBe("正在准备中…");
+    expect(humanizeStepLabel("调用网关工具 antcode_create_pr")).toBe("处理代码仓库");
+    expect(humanizeErrorMessage("context deadline exceeded", 3)).toContain("已完成 3 步操作");
+    expect(humanizeErrorMessage("HTTP 429 TPM rate limit")).toContain("短暂限流");
+    expect(formatAssistantWaitHint(8)).toBe("");
+    expect(formatAssistantWaitHint(25)).toContain("已进行 25 秒");
+    expect(formatAssistantWaitHint(75)).toContain("1 分 15 秒");
+
+    const errCopy = formatUserError("HTTP 503 Bad Gateway");
+    expect(errCopy.summary).toBe("服务端暂时繁忙");
+    expect(errCopy.guidance).toContain("数据安全");
+    expect(errCopy.detail).toBe("HTTP 503 Bad Gateway");
+
+    const jzWatch: BotAsyncWatch = {
+      id: "w_jz_1",
+      botId: "bot_research",
+      ownerUserId: "u_1",
+      provider: "jiuzhou",
+      watchKind: "deploy_release",
+      externalRefId: "RDPY-20261127",
+      targetSummary: "areal-web 灰度发布",
+      lastStatus: "WAIT_GRAY_CONFIRM",
+      active: true,
+      startedAt: 1000,
+      updatedAt: 2000,
+      expiresAt: 9999999999999,
+    };
+    const dtWatch: BotAsyncWatch = {
+      id: "w_dt_1",
+      botId: "bot_research",
+      ownerUserId: "u_1",
+      provider: "dingtalk",
+      watchKind: "group_watch",
+      externalRefId: "cid_123",
+      targetSummary: "发版群",
+      lastStatus: "watching",
+      active: true,
+      startedAt: 1000,
+      updatedAt: 2000,
+      expiresAt: 9999999999999,
+    };
+    const projected = asyncWatchToExternalThread(dtWatch);
+    expect(projected.status).toBe("watching");
+    expect(projected.channel).toBe("dingtalk_group_watch");
+
+    const stripHtml = renderZh(
+      createElement(BotProgressStrip, {
+        routines: [],
+        threads: [projected],
+        watches: [dtWatch, jzWatch],
+        onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
+        onCloseThread: vi.fn(async () => ({ ok: true })),
+        onCheckWatch: vi.fn(async () => ({ ok: true, foundActivity: false, message: "" })),
+        onStopWatch: vi.fn(async () => ({ ok: true })),
+        onDraftFollowUp: vi.fn(),
+        onOpenRoutinesTab: vi.fn(),
+      }),
+    );
+    expect(stripHtml).toContain("九州发布监听中");
+    expect(stripHtml).toContain("areal-web 灰度发布");
+
+    const errorMsgHtml = renderZh(
+      createElement(BotMessages, {
+        bot: sampleBot(),
+        messages: [
+          {
+            id: "m_err",
+            botId: "bot_research",
+            role: "assistant",
+            kind: "error",
+            content: "context deadline exceeded",
+            steps: [{ label: "调用网关工具 antcode_push", status: "done" }],
+            createdAt: 1700000000000,
+          },
+        ],
+        activity: { active: true, phase: "working", label: "连接云端沙箱 pa-sandboxd" },
+        unknownSubmission: null,
+        reconciling: false,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
+      }),
+    );
+    expect(errorMsgHtml).toContain("已完成 1 步操作");
+    expect(errorMsgHtml).not.toContain("context deadline exceeded");
+    expect(errorMsgHtml).toContain("正在准备中…");
+    expect(errorMsgHtml).not.toContain("pa-sandboxd");
+  });
+
+  it("enforces strict external auth URL validation, watch revision merging, and replied/escalated DingTalk follow-ups", async () => {
+    expect(validateSafeExternalAuthUrl("https://login.dingtalk.com/oauth2?x=1")).toBe(
+      "https://login.dingtalk.com/oauth2?x=1",
+    );
+    expect(validateSafeExternalAuthUrl("http://localhost:8080/cb")).toBe(
+      "http://localhost:8080/cb",
+    );
+    expect(validateSafeExternalAuthUrl("http://127.0.0.1:3000/cb")).toBe(
+      "http://127.0.0.1:3000/cb",
+    );
+    expect(validateSafeExternalAuthUrl("http://[::1]:8080/cb")).toBe("http://[::1]:8080/cb");
+    expect(validateSafeExternalAuthUrl("http://localhost.evil.com/auth")).toBeNull();
+    expect(validateSafeExternalAuthUrl("http://127.0.0.1.attacker.test/auth")).toBeNull();
+    expect(validateSafeExternalAuthUrl("https://user:pass@example.com/auth")).toBeNull();
+    expect(validateSafeExternalAuthUrl("dingtalk://dingtalkclient/page/link?url=x")).toBeNull();
+    await expect(openInBrowser("http://localhost.evil.com/auth")).rejects.toThrow("HTTPS");
+
+    // 非法授权链接不得提供打开或复制入口，且应展示安全提示
+    const unsafeModel = stubModel({
+      connectors: {
+        ...createDefaultConnectorsMap(),
+        jiuzhou: {
+          provider: "jiuzhou",
+          authMode: "oauth_browser",
+          available: true,
+          status: "pending_auth",
+          pendingAuth: {
+            verificationUrl: "http://localhost.evil.com/steal",
+            startedAt: 1,
+            expiresAt: 9999999999999,
+          },
+        },
+      },
+    });
+    const unsafeCardHtml = renderZh(
+      createElement(BotOAuthConnectorCard, {
+        model: unsafeModel,
+        provider: "jiuzhou",
+        authMode: "oauth_browser",
+        testIdPrefix: "bot-connector-jiuzhou",
+        title: "九州发布",
+        iconKind: "jiuzhou",
+        disconnectedDescription: "desc",
+        disconnectTitle: "disconnect",
+        disconnectDescription: "desc",
+        disconnectConfirmLabel: "confirm",
+        onSelectBot: vi.fn(),
+      }),
+    );
+    expect(unsafeCardHtml).not.toContain('data-testid="bot-connector-jiuzhou-open-url-btn"');
+    expect(unsafeCardHtml).not.toContain('data-testid="bot-connector-jiuzhou-copy-url-btn"');
+    expect(unsafeCardHtml).toContain("不符合 HTTPS 安全策略");
+
+    // Watch revision 合并：已停止的高版本记录不被旧轮询响应复活
+    const stoppedWatch: BotAsyncWatch = {
+      id: "w_race",
+      botId: "bot_research",
+      ownerUserId: "u_1",
+      provider: "jiuzhou",
+      watchKind: "deploy_release",
+      externalRefId: "jz-100",
+      lastStatus: "closed",
+      active: false,
+      revision: 3,
+      startedAt: 100,
+      updatedAt: 300,
+      expiresAt: 9999999999999,
+    };
+    const staleActiveWatch: BotAsyncWatch = {
+      ...stoppedWatch,
+      lastStatus: "RUNNING",
+      active: true,
+      revision: 2,
+      updatedAt: 250,
+    };
+    const merged = mergeWatchEntry(stoppedWatch, staleActiveWatch);
+    expect(merged.active).toBe(false);
+    expect(merged.revision).toBe(3);
+
+    // 钉钉单聊 replied / escalated 即使网关标为 active=false 仍保留跟进动作，而关闭的群监控不保留
+    const repliedDm: BotAsyncWatch = {
+      id: "w_dm_replied",
+      botId: "bot_research",
+      ownerUserId: "u_1",
+      provider: "dingtalk",
+      watchKind: "dm_reply",
+      externalRefId: "peer_1",
+      targetSummary: "同步上线时间",
+      metaJson: JSON.stringify({ peerName: "王明", replySummary: "确认今晚 8 点发布" }),
+      lastStatus: "replied",
+      active: false,
+      startedAt: 100,
+      updatedAt: 400,
+      expiresAt: 9999999999999,
+    };
+    const escalatedDm: BotAsyncWatch = {
+      id: "w_dm_escalated",
+      botId: "bot_research",
+      ownerUserId: "u_1",
+      provider: "dingtalk",
+      watchKind: "dm_reply",
+      externalRefId: "peer_2",
+      targetSummary: "催办审批",
+      metaJson: JSON.stringify({ peerName: "李华", purpose: "催办上线审批" }),
+      lastStatus: "escalated",
+      active: false,
+      startedAt: 100,
+      updatedAt: 350,
+      expiresAt: 9999999999999,
+    };
+    const closedGroup: BotAsyncWatch = {
+      id: "w_grp_closed",
+      botId: "bot_research",
+      ownerUserId: "u_1",
+      provider: "dingtalk",
+      watchKind: "group_watch",
+      externalRefId: "grp_1",
+      lastStatus: "stopped",
+      active: false,
+      startedAt: 100,
+      updatedAt: 360,
+      expiresAt: 9999999999999,
+    };
+    const repliedThread = asyncWatchToExternalThread(repliedDm);
+    const escalatedThread = asyncWatchToExternalThread(escalatedDm);
+    const closedGroupThread = asyncWatchToExternalThread(closedGroup);
+    expect(repliedThread.status).toBe("replied");
+    expect(escalatedThread.status).toBe("escalated");
+    expect(closedGroupThread.status).toBe("closed");
+
+    const stripHtml = renderZh(
+      createElement(BotProgressStrip, {
+        routines: [],
+        threads: [repliedThread, escalatedThread, closedGroupThread],
+        watches: [],
+        onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
+        onCloseThread: vi.fn(async () => ({ ok: true })),
+        onDraftFollowUp: vi.fn(),
+        onOpenRoutinesTab: vi.fn(),
+      }),
+    );
+    expect(stripHtml).toContain("等 李华 回复");
   });
 });

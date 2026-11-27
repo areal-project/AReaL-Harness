@@ -6,6 +6,7 @@ import type {
   BotActivityState,
   BotApproval,
   BotArtifact,
+  BotAsyncWatch,
   BotComputerData,
   BotDeviceGrantView,
   BotEventNotification,
@@ -18,6 +19,7 @@ import type {
   BotPromptCard,
   BotRoutine,
   BotServices,
+  BotToolOpsSummary,
   BotUser,
   BotUserIdentity,
   ConfigureGatewayParams,
@@ -26,11 +28,11 @@ import type {
   DevicePairingAppInit,
   DevicePairingPreview,
   DeviceSandboxMode,
-  DingTalkConnectorState,
+  OAuthCLIConnectorState,
+  PlatformConnectorProvider,
   UpdateBotParams,
   UploadAttachmentParams,
   UserDevice,
-  UserExternalThread,
   UsernameCheckResult,
 } from "../host-bots.js";
 import type {
@@ -40,7 +42,15 @@ import type {
   BotWorkspaceView,
   StepSummary,
 } from "./botTypes.js";
-import { detectDeviceTimezone } from "./botTypes.js";
+import {
+  asyncWatchToExternalThread,
+  createDefaultConnectorsMap,
+  createDefaultConnectorState,
+  detectDeviceTimezone,
+  isPlatformConnectorProvider,
+  mergeWatchEntry,
+  PLATFORM_CONNECTOR_PROVIDERS,
+} from "./botTypes.js";
 import {
   collectPendingApprovals,
   countGlobalPendingApprovals,
@@ -52,14 +62,6 @@ import {
   isForegroundStreamEvent,
   mergeMessageSnapshots,
 } from "./botReconcile.js";
-
-const DEFAULT_DINGTALK: DingTalkConnectorState = {
-  provider: "dingtalk",
-  available: false,
-  status: "disconnected",
-  scopes: ["dm_send", "dm_read"],
-  pendingAuth: null,
-};
 
 function sortBots(list: BotItem[]): BotItem[] {
   return [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -99,7 +101,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   } | null>(null);
 
   const [routinesByBot, setRoutinesByBot] = useState<Record<string, BotRoutine[]>>({});
-  const [threadsByBot, setThreadsByBot] = useState<Record<string, BotExternalThread[]>>({});
+  const [toolOpsByBot, setToolOpsByBot] = useState<Record<string, BotToolOpsSummary>>({});
   const [libraryByBot, setLibraryByBot] = useState<Record<string, BotLibraryData>>({});
   const [computerByBot, setComputerByBot] = useState<Record<string, BotComputerData>>({});
 
@@ -108,9 +110,11 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [hydratingApprovals, setHydratingApprovals] = useState(false);
   const [answeringPrompt, setAnsweringPrompt] = useState<Record<string, boolean>>({});
 
-  const [dingTalkConnector, setDingTalkConnector] =
-    useState<DingTalkConnectorState>(DEFAULT_DINGTALK);
-  const [userDingTalkThreads, setUserDingTalkThreads] = useState<UserExternalThread[]>([]);
+  const [connectors, setConnectors] = useState<
+    Record<PlatformConnectorProvider, OAuthCLIConnectorState>
+  >(() => createDefaultConnectorsMap());
+  const connectorsRef = useRef(connectors);
+  connectorsRef.current = connectors;
 
   const [userDevices, setUserDevices] = useState<UserDevice[]>([]);
   const [botDevicesByBot, setBotDevicesByBot] = useState<Record<string, BotDeviceGrantView[]>>({});
@@ -118,6 +122,15 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [appPairing, setAppPairing] = useState<DevicePairingAppInit | null>(null);
 
   const accountEpochRef = useRef(0);
+  const hostAuthEpochRef = useRef<number | undefined>(undefined);
+  hostAuthEpochRef.current = gatewayStatus?.authEpoch;
+  const connectorVersionRef = useRef<Record<PlatformConnectorProvider, number>>({
+    dingtalk: 0,
+    antcode: 0,
+    arena: 0,
+    jiuzhou: 0,
+  });
+  const toolOpsVersionRef = useRef<Record<string, number>>({});
   const lastAuthIdentityRef = useRef("");
   const unknownByBotRef = useRef<Record<string, BotUnknownSubmission | null>>({});
   unknownByBotRef.current = unknownByBot;
@@ -140,6 +153,8 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
 
   const resetSignedInData = useCallback(() => {
     accountEpochRef.current += 1;
+    connectorVersionRef.current = { dingtalk: 0, antcode: 0, arena: 0, jiuzhou: 0 };
+    toolOpsVersionRef.current = {};
     lastAuthIdentityRef.current = "";
     botSeqRef.current = {};
     lastFgEventMsRef.current = {};
@@ -163,13 +178,12 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setReconcilingByBot({});
     setUnknownByBot({});
     setRoutinesByBot({});
-    setThreadsByBot({});
+    setToolOpsByBot({});
     setLibraryByBot({});
     setComputerByBot({});
     setResolvingApproval({});
     setAnsweringPrompt({});
-    setDingTalkConnector(DEFAULT_DINGTALK);
-    setUserDingTalkThreads([]);
+    setConnectors(createDefaultConnectorsMap());
     setUserDevices([]);
     setBotDevicesByBot({});
     setDeviceJobsByBot({});
@@ -299,16 +313,81 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     [service],
   );
 
-  const loadExternalThreads = useCallback(
-    async (botId: string) => {
-      if (!service) return;
+  const bumpConnectorVersion = useCallback((provider: PlatformConnectorProvider) => {
+    const next = (connectorVersionRef.current[provider] ?? 0) + 1;
+    connectorVersionRef.current[provider] = next;
+    return next;
+  }, []);
+
+  const bumpToolOpsVersion = useCallback((botId: string) => {
+    const next = (toolOpsVersionRef.current[botId] ?? 0) + 1;
+    toolOpsVersionRef.current[botId] = next;
+    return next;
+  }, []);
+
+  const loadBotToolOps = useCallback(
+    async (botId: string, allowRetry = true): Promise<BotToolOpsSummary | null> => {
+      if (!service || !signedInRef.current) return null;
       const epoch = accountEpochRef.current;
-      const res = await service.listExternalThreads(botId);
-      if (epoch !== accountEpochRef.current) return;
-      if (res.ok && res.data) {
-        const activeThreads = (res.data.threads ?? []).filter((t) => t.status !== "closed");
-        setThreadsByBot((prev) => ({ ...prev, [botId]: activeThreads }));
+      const startVer = toolOpsVersionRef.current[botId] ?? 0;
+      const res = await service.getBotToolOps(botId);
+      if (epoch !== accountEpochRef.current) return null;
+      if ((toolOpsVersionRef.current[botId] ?? 0) !== startVer) {
+        // 读取期间穿插了停止/检查等写操作：丢弃过期快照并重新拉取一次，避免已停止监听被复活。
+        return allowRetry ? loadBotToolOps(botId, false) : null;
       }
+      if (res.ok && res.data) {
+        let watches: BotAsyncWatch[] = Array.isArray(res.data.watches) ? res.data.watches : [];
+        let ops = Array.isArray(res.data.ops) ? res.data.ops : [];
+
+        // 网关全平台聚合接口单次共享 20 条上限；达到上限时按平台分片补齐，避免其他平台的活跃监听被截断。
+        if (watches.length >= 20) {
+          const perProviderResults = await Promise.all(
+            PLATFORM_CONNECTOR_PROVIDERS.map((p) => service.getBotToolOps(botId, p)),
+          );
+          if (epoch !== accountEpochRef.current) return null;
+          if ((toolOpsVersionRef.current[botId] ?? 0) !== startVer) {
+            return allowRetry ? loadBotToolOps(botId, false) : null;
+          }
+          const watchById = new Map<string, BotAsyncWatch>();
+          const opById = new Map<string, BotToolOpsSummary["ops"][number]>();
+          for (const w of watches) watchById.set(w.id, mergeWatchEntry(watchById.get(w.id), w));
+          for (const o of ops) opById.set(o.id, o);
+          for (const pRes of perProviderResults) {
+            if (!pRes.ok || !pRes.data) continue;
+            for (const w of Array.isArray(pRes.data.watches) ? pRes.data.watches : []) {
+              watchById.set(w.id, mergeWatchEntry(watchById.get(w.id), w));
+            }
+            for (const o of Array.isArray(pRes.data.ops) ? pRes.data.ops : []) {
+              if (!opById.has(o.id)) opById.set(o.id, o);
+            }
+          }
+          watches = Array.from(watchById.values()).sort(
+            (a, b) => Number(b.active) - Number(a.active) || b.updatedAt - a.updatedAt,
+          );
+          ops = Array.from(opById.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        }
+
+        let mergedSummary: BotToolOpsSummary = {
+          provider: res.data.provider,
+          watches,
+          ops,
+        };
+        setToolOpsByBot((prev) => {
+          const prevWatchesById = new Map((prev[botId]?.watches ?? []).map((w) => [w.id, w]));
+          const reconciledWatches = watches.map((w) =>
+            mergeWatchEntry(prevWatchesById.get(w.id), w),
+          );
+          mergedSummary = {
+            provider: res.data!.provider,
+            watches: reconciledWatches,
+            ops,
+          };
+          return { ...prev, [botId]: mergedSummary };
+        });
+        return mergedSummary;
+      }
+      return null;
     },
     [service],
   );
@@ -388,7 +467,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       try {
         if (!opts?.silent) {
           void loadRoutines(botId);
-          void loadExternalThreads(botId);
+          void loadBotToolOps(botId);
         }
         const res = await service.listMessages(botId, 80);
         if (epoch !== accountEpochRef.current) return;
@@ -459,7 +538,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         }
       }
     },
-    [loadExternalThreads, loadRoutines, markRead, service, timelineStore],
+    [loadBotToolOps, loadRoutines, markRead, service, timelineStore],
   );
 
   const refreshMe = useCallback(async () => {
@@ -509,14 +588,22 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     }
   }, [service]);
 
-  const loadDingTalkConnector = useCallback(
-    async (verify = false) => {
+  const loadConnector = useCallback(
+    async (
+      provider: PlatformConnectorProvider,
+      verify = false,
+    ): Promise<OAuthCLIConnectorState | null> => {
       if (!service || !signedInRef.current) return null;
       const epoch = accountEpochRef.current;
-      const res = await service.getDingTalkConnector(verify);
+      const startVer = connectorVersionRef.current[provider] ?? 0;
+      const res = await service.getOAuthConnector(provider, verify);
       if (epoch !== accountEpochRef.current) return null;
+      if ((connectorVersionRef.current[provider] ?? 0) !== startVer) {
+        // 读取开始后该连接器已有更新的变更或 WS 推送，丢弃过期的 GET 响应。
+        return connectorsRef.current[provider] ?? null;
+      }
       if (res.ok && res.data) {
-        setDingTalkConnector(res.data);
+        setConnectors((prev) => ({ ...prev, [provider]: res.data! }));
         return res.data;
       }
       return null;
@@ -524,15 +611,30 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     [service],
   );
 
-  const loadUserDingTalkThreads = useCallback(async () => {
-    if (!service || !signedInRef.current) return;
-    const epoch = accountEpochRef.current;
-    const res = await service.listUserDingTalkThreads();
-    if (epoch !== accountEpochRef.current) return;
-    if (res.ok && res.data) {
-      setUserDingTalkThreads((res.data.threads ?? []).filter((t) => t.status !== "closed"));
-    }
-  }, [service]);
+  const loadAllConnectors = useCallback(
+    async (mode: "cached" | "verify-active" = "cached") => {
+      if (!service || !signedInRef.current) return;
+      await Promise.all(
+        PLATFORM_CONNECTOR_PROVIDERS.map((provider) => {
+          const st = connectorsRef.current[provider]?.status;
+          const shouldVerify =
+            mode === "verify-active" && (st === "connected" || st === "pending_auth");
+          return loadConnector(provider, shouldVerify);
+        }),
+      );
+    },
+    [loadConnector, service],
+  );
+
+  const loadAllBotsToolOps = useCallback(
+    async (botList?: BotItem[]) => {
+      if (!service || !signedInRef.current) return;
+      const targets = botList ?? bots;
+      if (targets.length === 0) return;
+      await Promise.all(targets.map((b) => loadBotToolOps(b.id)));
+    },
+    [bots, loadBotToolOps, service],
+  );
 
   const loadUserDevices = useCallback(async () => {
     if (!service || !signedInRef.current) return;
@@ -552,6 +654,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       setGatewayStatus(st);
       if (st.signedIn && st.user) {
         const nextIdentity = `${st.gatewayUrl}::${st.user.id}::${st.authEpoch ?? 0}`;
+        hostAuthEpochRef.current = st.authEpoch;
         if (lastAuthIdentityRef.current && lastAuthIdentityRef.current !== nextIdentity) {
           resetSignedInData();
         }
@@ -560,7 +663,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         signedInRef.current = true;
         void refreshBots();
         void refreshMe();
-        void loadDingTalkConnector(false);
+        void loadAllConnectors("cached");
       } else {
         resetSignedInData();
       }
@@ -570,7 +673,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       setStatusReady(true);
       setLoadingStatus(false);
     }
-  }, [loadDingTalkConnector, refreshBots, refreshMe, resetSignedInData, service]);
+  }, [loadAllConnectors, refreshBots, refreshMe, resetSignedInData, service]);
 
   useEffect(() => {
     if (!active || !service || !service.available()) return;
@@ -584,6 +687,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       switch (ev.kind) {
         case "configChanged": {
           const nextStatus = ev.status;
+          hostAuthEpochRef.current = nextStatus.authEpoch;
           setGatewayStatus(nextStatus);
           setStatusReady(true);
           if (!nextStatus.signedIn || !nextStatus.user) {
@@ -597,7 +701,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
               signedInRef.current = true;
               void refreshBots();
               void refreshMe();
-              void loadDingTalkConnector(false);
+              void loadAllConnectors("cached");
             }
           }
           return;
@@ -613,6 +717,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           }
           return;
         case "authChanged":
+          if (ev.authEpoch !== undefined) hostAuthEpochRef.current = ev.authEpoch;
           setGatewayStatus((prev) =>
             prev
               ? {
@@ -641,7 +746,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
                 signedInRef.current = true;
                 void refreshBots();
                 void refreshMe();
-                void loadDingTalkConnector(false);
+                void loadAllConnectors("cached");
               } else {
                 setUser(ev.user);
               }
@@ -804,18 +909,26 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
               }
               break;
             }
-            case "thread.updated": {
-              const th = frame.payload as BotExternalThread | undefined;
-              if (th?.botId) {
-                setThreadsByBot((prev) => {
-                  const cur = (prev[th.botId] ?? []).filter((t) => t.id !== th.id);
-                  if (th.status !== "closed") cur.unshift(th);
-                  return { ...prev, [th.botId]: cur };
-                });
-                if (th.status === "closed") {
-                  setUserDingTalkThreads((prev) => prev.filter((t) => t.id !== th.id));
-                }
+            case "connector.updated": {
+              const payload = frame.payload as Partial<OAuthCLIConnectorState> | undefined;
+              if (
+                payload &&
+                isPlatformConnectorProvider(payload.provider) &&
+                typeof payload.status === "string"
+              ) {
+                const provider = payload.provider;
+                bumpConnectorVersion(provider);
+                setConnectors((prev) => ({
+                  ...prev,
+                  [provider]: payload as OAuthCLIConnectorState,
+                }));
               }
+              break;
+            }
+            case "tool_ops.updated": {
+              const payload = frame.payload as { botId?: string; provider?: string } | undefined;
+              const targetId = payload?.botId || botId;
+              if (targetId) void loadBotToolOps(targetId);
               break;
             }
             case "memory.updated":
@@ -850,10 +963,14 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       }
     });
   }, [
+    bumpConnectorVersion,
+    loadAllConnectors,
+    loadBotToolOps,
     loadLibrary,
     markRead,
     mergeSingleMessage,
     refreshBots,
+    refreshMe,
     removeDeviceLocal,
     resetSignedInData,
     service,
@@ -904,11 +1021,13 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     if (inspectorTab === "overview") {
       void loadBotDevices(selectedBotId);
       void loadRoutines(selectedBotId);
+      void loadAllConnectors("cached");
     }
   }, [
     active,
     inspectorOpen,
     inspectorTab,
+    loadAllConnectors,
     loadBotDeviceJobs,
     loadBotDevices,
     loadComputer,
@@ -1008,7 +1127,6 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           arenaEnabled: false,
           modelEnabled: false,
           mcpEnabled: false,
-          boardEnabled: false,
           pushEnabled: false,
           keepAliveMode: "",
           message: cause instanceof Error ? cause.message : String(cause),
@@ -1031,6 +1149,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       if (res.ok && res.user) {
         const gwUrl = res.gatewayStatus?.gatewayUrl ?? "";
         const authEpoch = res.gatewayStatus?.authEpoch ?? 0;
+        if (res.gatewayStatus?.authEpoch !== undefined) {
+          hostAuthEpochRef.current = res.gatewayStatus.authEpoch;
+        }
         const suffix = `::${res.user.id}::${authEpoch}`;
         const alreadyLoaded = lastAuthIdentityRef.current.endsWith(suffix);
         if (!alreadyLoaded) {
@@ -1048,11 +1169,11 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         if (!alreadyLoaded) {
           void refreshBots();
           void refreshMe();
-          void loadDingTalkConnector(false);
+          void loadAllConnectors("cached");
         }
       }
     },
-    [loadDingTalkConnector, refreshBots, refreshMe, resetSignedInData],
+    [loadAllConnectors, refreshBots, refreshMe, resetSignedInData],
   );
 
   const login = useCallback(
@@ -1502,45 +1623,102 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     [refreshBots, service],
   );
 
-  const checkExternalThreadNow = useCallback(
-    async (botId: string, threadId: string) => {
-      if (!service) return { ok: false, foundReply: false, message: "" };
-      const res = await service.checkExternalThreadNow(botId, threadId);
+  const checkWatchNow = useCallback(
+    async (
+      botId: string,
+      watchId: string,
+    ): Promise<{ ok: boolean; foundActivity: boolean; message: string }> => {
+      if (!service) return { ok: false, foundActivity: false, message: "" };
+      const epoch = accountEpochRef.current;
+      const startVer = toolOpsVersionRef.current[botId] ?? 0;
+      const res = await service.checkBotAsyncWatchNow(botId, watchId);
+      if (epoch !== accountEpochRef.current) {
+        return { ok: false, foundActivity: false, message: "" };
+      }
       if (res.ok && res.data) {
-        if (res.data.thread) {
-          const th = res.data.thread;
-          setThreadsByBot((prev) => {
-            const cur = (prev[botId] ?? []).filter((t) => t.id !== th.id);
-            if (th.status !== "closed") cur.unshift(th);
-            return { ...prev, [botId]: cur };
+        if (res.data.watch) {
+          const updatedWatch = res.data.watch;
+          setToolOpsByBot((prev) => {
+            const cur = prev[botId] ?? { watches: [], ops: [] };
+            const existing = cur.watches.find((w) => w.id === updatedWatch.id);
+            const merged = mergeWatchEntry(existing, updatedWatch);
+            const nextWatches = [merged, ...cur.watches.filter((w) => w.id !== merged.id)];
+            return { ...prev, [botId]: { ...cur, watches: nextWatches } };
           });
+        }
+        if ((toolOpsVersionRef.current[botId] ?? 0) !== startVer) {
+          void loadBotToolOps(botId, false);
         }
         return {
           ok: true,
-          foundReply: Boolean(res.data.foundReply),
-          message: res.data.message || "已检查最新单聊",
+          foundActivity: Boolean(res.data.foundActivity),
+          message: res.data.message || "已检查最新状态",
         };
       }
-      return { ok: false, foundReply: false, message: res.error || "检查失败，请稍后重试" };
+      return {
+        ok: false,
+        foundActivity: false,
+        message: res.error || "检查失败，请稍后重试",
+      };
     },
-    [service],
+    [loadBotToolOps, service],
   );
 
-  const closeExternalThread = useCallback(
-    async (botId: string, threadId: string) => {
-      if (!service) return false;
-      const res = await service.closeExternalThread(botId, threadId);
+  const stopWatch = useCallback(
+    async (
+      botId: string,
+      watchId: string,
+    ): Promise<{ ok: boolean; error?: string; submissionUnknown?: boolean }> => {
+      if (!service) return { ok: false, error: "Bot 服务暂不可用" };
+      const epoch = accountEpochRef.current;
+      bumpToolOpsVersion(botId);
+      const res = await service.stopBotAsyncWatch(botId, watchId);
+      if (epoch !== accountEpochRef.current) return { ok: false };
       if (res.ok) {
-        setThreadsByBot((prev) => ({
-          ...prev,
-          [botId]: (prev[botId] ?? []).filter((t) => t.id !== threadId),
-        }));
-        setUserDingTalkThreads((prev) => prev.filter((t) => t.id !== threadId));
-        return true;
+        bumpToolOpsVersion(botId);
+        const authoritative = res.data?.watch;
+        setToolOpsByBot((prev) => {
+          const cur = prev[botId] ?? { watches: [], ops: [] };
+          const existing = cur.watches.find((w) => w.id === watchId);
+          const nextWatch: BotAsyncWatch | null = authoritative
+            ? mergeWatchEntry(existing, authoritative)
+            : existing
+              ? {
+                  ...existing,
+                  active: false,
+                  lastStatus: "closed",
+                  revision: typeof existing.revision === "number" ? existing.revision + 1 : 1,
+                  updatedAt: Math.max(existing.updatedAt, Date.now()),
+                }
+              : null;
+          if (!nextWatch) return prev;
+          const hasExisting = cur.watches.some((w) => w.id === watchId);
+          return {
+            ...prev,
+            [botId]: {
+              ...cur,
+              watches: hasExisting
+                ? cur.watches.map((w) => (w.id === watchId ? nextWatch : w))
+                : [nextWatch, ...cur.watches],
+            },
+          };
+        });
+        return { ok: true };
       }
-      return false;
+      if (res.submissionUnknown) {
+        void loadBotToolOps(botId, false);
+        return {
+          ok: false,
+          submissionUnknown: true,
+          error: "网络中断，尚不确定是否已停止，正在刷新最新状态。",
+        };
+      }
+      return {
+        ok: false,
+        error: res.error || "停止关注失败，请稍后重试",
+      };
     },
-    [service],
+    [bumpToolOpsVersion, loadBotToolOps, service],
   );
 
   const forgetMemory = useCallback(
@@ -1585,43 +1763,166 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     [loadComputer, service, upsertBot],
   );
 
-  const startDingTalkConnect = useCallback(async () => {
-    if (!service) return null;
-    const res = await service.startDingTalkConnect();
-    if (res.ok && res.data) {
-      setDingTalkConnector(res.data);
-      return res.data;
-    }
-    setDingTalkConnector((prev) => ({
-      ...prev,
-      status: "error",
-      lastError: res.error || "发起钉钉连接失败",
-    }));
-    return null;
-  }, [service]);
-
-  const updateDingTalkScopes = useCallback(
-    async (scopes: string[]) => {
-      if (!service) return false;
-      const res = await service.updateDingTalkScopes(scopes);
+  const startConnectorConnect = useCallback(
+    async (
+      provider: PlatformConnectorProvider,
+    ): Promise<{
+      ok: boolean;
+      error: string;
+      data?: OAuthCLIConnectorState;
+      submissionUnknown?: boolean;
+    }> => {
+      if (!service) return { ok: false, error: "Bot 服务暂不可用" };
+      const epoch = accountEpochRef.current;
+      const expectedAuthEpoch = hostAuthEpochRef.current;
+      const mutVer = bumpConnectorVersion(provider);
+      const res = await service.startOAuthConnector(provider, expectedAuthEpoch);
+      if (epoch !== accountEpochRef.current) return { ok: false, error: "" };
+      if (res.code === "auth_epoch_mismatch") {
+        void refreshStatus();
+        return { ok: false, error: res.error || "账号状态已变化，请确认当前账号后重试" };
+      }
       if (res.ok && res.data) {
-        setDingTalkConnector(res.data);
+        if ((connectorVersionRef.current[provider] ?? 0) === mutVer) {
+          bumpConnectorVersion(provider);
+          setConnectors((prev) => ({ ...prev, [provider]: res.data! }));
+        } else {
+          // 变更期间收到并发事件：重新拉取一次当前权威状态，避免乱序覆盖。
+          void loadConnector(provider, false);
+        }
+        return { ok: true, error: "", data: res.data };
+      }
+      const errMsg = res.submissionUnknown
+        ? "网络中断，尚不确定授权请求是否完成，请稍后检查连接状态。"
+        : res.error || "发起授权连接失败，请稍后重试";
+      if ((connectorVersionRef.current[provider] ?? 0) === mutVer) {
+        setConnectors((prev) => ({
+          ...prev,
+          [provider]: { ...prev[provider], lastError: errMsg },
+        }));
+      }
+      return { ok: false, error: errMsg, submissionUnknown: res.submissionUnknown };
+    },
+    [bumpConnectorVersion, loadConnector, refreshStatus, service],
+  );
+
+  const connectConnectorWithToken = useCallback(
+    async (
+      provider: PlatformConnectorProvider,
+      tokenValue: string,
+    ): Promise<{
+      ok: boolean;
+      error: string;
+      data?: OAuthCLIConnectorState;
+      submissionUnknown?: boolean;
+    }> => {
+      if (!service) return { ok: false, error: "Bot 服务暂不可用" };
+      const trimmed = tokenValue.trim();
+      if (!trimmed) return { ok: false, error: "请先粘贴访问令牌（PAT）" };
+      const epoch = accountEpochRef.current;
+      const expectedAuthEpoch = hostAuthEpochRef.current;
+      const mutVer = bumpConnectorVersion(provider);
+      const res = await service.connectOAuthConnectorWithToken(
+        provider,
+        trimmed,
+        expectedAuthEpoch,
+      );
+      if (epoch !== accountEpochRef.current) return { ok: false, error: "" };
+      if (res.code === "auth_epoch_mismatch") {
+        void refreshStatus();
+        return { ok: false, error: res.error || "账号状态已变化，请确认当前账号后重试" };
+      }
+      if (res.ok && res.data) {
+        if ((connectorVersionRef.current[provider] ?? 0) === mutVer) {
+          bumpConnectorVersion(provider);
+          setConnectors((prev) => ({ ...prev, [provider]: res.data! }));
+        } else {
+          void loadConnector(provider, false);
+        }
+        return { ok: true, error: "", data: res.data };
+      }
+      // 纵深防御：即使上游或传输错误包含提交的令牌明文，也绝不进入状态或技术详情。
+      const rawError = res.error ?? "";
+      const safeError =
+        trimmed.length >= 4 && rawError.includes(trimmed)
+          ? "访问令牌验证失败，请确认令牌有效且具备对应权限"
+          : rawError;
+      const errMsg = res.submissionUnknown
+        ? "网络中断，尚不确定令牌是否已保存，请点击“检查状态”确认后再决定是否重试。"
+        : safeError || "令牌验证失败，请确认令牌有效且未过期";
+      if ((connectorVersionRef.current[provider] ?? 0) === mutVer) {
+        setConnectors((prev) => ({
+          ...prev,
+          [provider]: { ...prev[provider], lastError: errMsg },
+        }));
+      }
+      return { ok: false, error: errMsg, submissionUnknown: res.submissionUnknown };
+    },
+    [bumpConnectorVersion, loadConnector, refreshStatus, service],
+  );
+
+  const updateConnectorScopes = useCallback(
+    async (provider: PlatformConnectorProvider, scopes: string[]): Promise<boolean> => {
+      if (!service) return false;
+      const epoch = accountEpochRef.current;
+      const expectedAuthEpoch = hostAuthEpochRef.current;
+      const mutVer = bumpConnectorVersion(provider);
+      const res = await service.updateOAuthConnectorScopes(provider, scopes, expectedAuthEpoch);
+      if (epoch !== accountEpochRef.current) return false;
+      if (res.code === "auth_epoch_mismatch") {
+        void refreshStatus();
+        return false;
+      }
+      if (res.ok && res.data) {
+        if ((connectorVersionRef.current[provider] ?? 0) === mutVer) {
+          bumpConnectorVersion(provider);
+          setConnectors((prev) => ({ ...prev, [provider]: res.data! }));
+        } else {
+          void loadConnector(provider, false);
+        }
         return true;
       }
       return false;
     },
-    [service],
+    [bumpConnectorVersion, loadConnector, refreshStatus, service],
   );
 
-  const disconnectDingTalk = useCallback(async () => {
-    if (!service) return false;
-    const res = await service.disconnectDingTalk();
-    if (res.ok) {
-      setDingTalkConnector((prev) => ({ ...DEFAULT_DINGTALK, available: prev.available }));
-      return true;
-    }
-    return false;
-  }, [service]);
+  const disconnectConnector = useCallback(
+    async (
+      provider: PlatformConnectorProvider,
+    ): Promise<{ ok: boolean; error: string; submissionUnknown?: boolean }> => {
+      if (!service) return { ok: false, error: "Bot 服务暂不可用" };
+      const epoch = accountEpochRef.current;
+      const expectedAuthEpoch = hostAuthEpochRef.current;
+      const mutVer = bumpConnectorVersion(provider);
+      const res = await service.disconnectOAuthConnector(provider, expectedAuthEpoch);
+      if (epoch !== accountEpochRef.current) return { ok: false, error: "" };
+      if (res.code === "auth_epoch_mismatch") {
+        void refreshStatus();
+        return { ok: false, error: res.error || "账号状态已变化，请确认当前账号后重试" };
+      }
+      if (res.ok) {
+        if ((connectorVersionRef.current[provider] ?? 0) === mutVer) {
+          bumpConnectorVersion(provider);
+          setConnectors((prev) => ({
+            ...prev,
+            [provider]: res.data ?? {
+              ...createDefaultConnectorState(provider),
+              available: prev[provider].available,
+            },
+          }));
+        } else {
+          void loadConnector(provider, false);
+        }
+        return { ok: true, error: "" };
+      }
+      const errMsg = res.submissionUnknown
+        ? "网络中断，尚不确定是否已断开连接，请刷新状态确认。"
+        : res.error || "断开连接失败，请稍后重试";
+      return { ok: false, error: errMsg, submissionUnknown: res.submissionUnknown };
+    },
+    [bumpConnectorVersion, loadConnector, refreshStatus, service],
+  );
 
   const startAppPairing = useCallback(async () => {
     if (!service) return null;
@@ -1725,6 +2026,30 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     await service.reconnectStream();
   }, [service]);
 
+  const dingTalkConnector = connectors.dingtalk;
+
+  const activeWatchesByBot = useMemo(() => {
+    const out: Record<string, BotAsyncWatch[]> = {};
+    for (const [botId, summary] of Object.entries(toolOpsByBot)) {
+      const activeList = (summary.watches ?? []).filter((w) => w.active);
+      if (activeList.length > 0) out[botId] = activeList;
+    }
+    return out;
+  }, [toolOpsByBot]);
+
+  const threadsByBot = useMemo(() => {
+    const out: Record<string, BotExternalThread[]> = {};
+    // 钉钉协同跟进条从完整监听快照派生：保留活跃单聊/群聊，以及网关标为非活跃但仍待用户处理的 replied / escalated 单聊。
+    for (const [botId, summary] of Object.entries(toolOpsByBot)) {
+      const dtThreads = (summary.watches ?? [])
+        .filter((w) => w.provider === "dingtalk")
+        .map(asyncWatchToExternalThread)
+        .filter((t) => t.status !== "closed");
+      if (dtThreads.length > 0) out[botId] = dtThreads;
+    }
+    return out;
+  }, [toolOpsByBot]);
+
   const selectedBot = useMemo(
     () => bots.find((b) => b.id === selectedBotId) ?? null,
     [bots, selectedBotId],
@@ -1778,14 +2103,16 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     unknownByBot,
     lastConfirmedSubmission,
     routinesByBot,
+    toolOpsByBot,
+    activeWatchesByBot,
     threadsByBot,
     libraryByBot,
     computerByBot,
     resolvingApproval,
     answeringPrompt,
 
+    connectors,
     dingTalkConnector,
-    userDingTalkThreads,
     userDevices,
     botDevicesByBot,
     deviceJobsByBot,
@@ -1819,8 +2146,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     toggleRoutine,
     runRoutineNow,
     deleteRoutine,
-    checkExternalThreadNow,
-    closeExternalThread,
+    loadBotToolOps,
+    loadAllBotsToolOps,
+    checkWatchNow,
+    stopWatch,
     loadLibrary,
     forgetMemory,
     loadArtifact,
@@ -1828,11 +2157,12 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     wakeComputer,
     sleepComputer,
 
-    loadDingTalkConnector,
-    loadUserDingTalkThreads,
-    startDingTalkConnect,
-    updateDingTalkScopes,
-    disconnectDingTalk,
+    loadConnector,
+    loadAllConnectors,
+    startConnectorConnect,
+    connectConnectorWithToken,
+    updateConnectorScopes,
+    disconnectConnector,
     loadUserDevices,
     startAppPairing,
     lookupDevicePairing,

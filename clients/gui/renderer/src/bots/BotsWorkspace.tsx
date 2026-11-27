@@ -27,6 +27,7 @@ import { BotMessages } from "./BotMessages.js";
 import { BotComposer, type BotComposerChip } from "./BotComposer.js";
 import { BotInspectorPane } from "./BotInspectorPane.js";
 import { CreateBotDialog, GatewayConfigDialog } from "./BotDialogs.js";
+import { formatUserError } from "./botErrorCopy.js";
 import { stripMarkdown } from "./botReconcile.js";
 
 export function BotsWorkspace({
@@ -368,7 +369,7 @@ export function BotsWorkspace({
           {model.error && (
             <FeedbackNotice
               tone="error"
-              message={model.error}
+              message={formatUserError(model.error).summary}
               onDismiss={model.clearError}
               dismissLabel={t("common.close")}
             />
@@ -386,8 +387,14 @@ export function BotsWorkspace({
           <BotProgressStrip
             routines={model.routinesByBot[selectedBot.id] ?? []}
             threads={model.threadsByBot[selectedBot.id] ?? []}
-            onCheckThread={(tid) => model.checkExternalThreadNow(selectedBot.id, tid)}
-            onCloseThread={(tid) => model.closeExternalThread(selectedBot.id, tid)}
+            watches={model.activeWatchesByBot[selectedBot.id] ?? []}
+            onCheckThread={async (tid) => {
+              const res = await model.checkWatchNow(selectedBot.id, tid);
+              return { ok: res.ok, foundReply: res.foundActivity, message: res.message };
+            }}
+            onCloseThread={(tid) => model.stopWatch(selectedBot.id, tid)}
+            onCheckWatch={(wid) => model.checkWatchNow(selectedBot.id, wid)}
+            onStopWatch={(wid) => model.stopWatch(selectedBot.id, wid)}
             onDraftFollowUp={(peerName, replied) =>
               setDraftForKey(
                 draftKey,
@@ -451,6 +458,7 @@ export function BotsWorkspace({
             model={model}
             tab={model.inspectorTab}
             onTabChange={model.setInspectorTab}
+            onOpenServices={() => model.setActiveView("services")}
             onClose={() => model.setInspectorOpen(false)}
           />
         )}
@@ -471,6 +479,7 @@ export function BotsWorkspace({
         user={model.user}
         gatewayStatus={model.gatewayStatus}
         dingTalk={model.dingTalkConnector}
+        connectors={model.connectors}
         bots={model.bots}
         pendingApprovalTotal={model.totalPendingApprovals}
         selectedBotId={selectedBot?.id ?? null}

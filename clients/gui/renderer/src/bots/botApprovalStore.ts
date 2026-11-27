@@ -1,7 +1,7 @@
 import { classifyApprovalCard } from "./botReconcile.js";
 import type { AvatarShape, BotApproval, BotItem, BotMessage } from "./botTypes.js";
 
-export type ApprovalInboxCategory = "all" | "dingtalk" | "device" | "general";
+export type ApprovalInboxCategory = "all" | string;
 
 export interface BotApprovalInboxItem {
   approval: BotApproval;
@@ -10,7 +10,16 @@ export interface BotApprovalInboxItem {
   avatarShape: AvatarShape;
   avatarColor: string;
   messageCreatedAt: number;
-  category: Exclude<ApprovalInboxCategory, "all">;
+  category: string;
+  providerKey: string;
+  providerLabel: string;
+  isHighRisk: boolean;
+}
+
+export interface ApprovalInboxFilterChip {
+  key: string;
+  label: string;
+  count: number;
 }
 
 export interface BotRosterGroups {
@@ -80,7 +89,10 @@ export function collectPendingApprovals(
       avatarShape: bot.avatarShape,
       avatarColor: bot.avatarColor,
       messageCreatedAt: apr.createdAt || fallbackTimeMs || 0,
-      category: meta.kind,
+      category: meta.providerKey,
+      providerKey: meta.providerKey,
+      providerLabel: meta.providerLabel,
+      isHighRisk: meta.isHighRisk,
     };
     const existing = byApprovalId.get(apr.id);
     if (!existing || item.messageCreatedAt >= existing.messageCreatedAt) {
@@ -148,10 +160,30 @@ export function findBotsNeedingApprovalHydration(
   return targets;
 }
 
+export function collectApprovalInboxCategories(
+  items: BotApprovalInboxItem[],
+): ApprovalInboxFilterChip[] {
+  const map = new Map<string, ApprovalInboxFilterChip>();
+  for (const item of items) {
+    const key = item.providerKey || item.category || "general";
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(key, {
+        key,
+        label: item.providerLabel || key,
+        count: 1,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 export function filterApprovalInboxItems(
   items: BotApprovalInboxItem[],
   category: ApprovalInboxCategory,
 ): BotApprovalInboxItem[] {
   if (category === "all") return items;
-  return items.filter((item) => item.category === category);
+  return items.filter((item) => item.providerKey === category || item.category === category);
 }

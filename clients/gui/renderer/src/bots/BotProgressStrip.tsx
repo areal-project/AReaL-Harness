@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Clock, MessageSquare, RefreshCw, X } from "lucide-react";
 import { Badge } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
-import type { BotExternalThread, BotRoutine, BotTodoItem } from "./botTypes.js";
+import type { BotAsyncWatch, BotExternalThread, BotRoutine, BotTodoItem } from "./botTypes.js";
 
 function routineTodoStats(rt: BotRoutine | null) {
   const items: BotTodoItem[] = rt?.todoItems ?? [];
@@ -38,6 +38,21 @@ function routinePhaseLabel(rt: BotRoutine | null): string {
   }
 }
 
+function providerDisplayName(provider: string): string {
+  switch (provider.toLowerCase()) {
+    case "jiuzhou":
+      return "九州发布";
+    case "antcode":
+      return "AntCode";
+    case "arena":
+      return "Arena";
+    case "dingtalk":
+      return "钉钉";
+    default:
+      return provider || "外部服务";
+  }
+}
+
 function formatClockTime(ms?: number): string {
   if (!ms) return "";
   const d = new Date(ms);
@@ -46,20 +61,34 @@ function formatClockTime(ms?: number): string {
   return `${hh}:${mm}`;
 }
 
+export type WatchStopResult = {
+  ok: boolean;
+  error?: string;
+  submissionUnknown?: boolean;
+};
+
 export function BotProgressStrip({
   routines,
   threads,
+  watches = [],
   onCheckThread,
   onCloseThread,
+  onCheckWatch,
+  onStopWatch,
   onDraftFollowUp,
   onOpenRoutinesTab,
 }: {
   routines: BotRoutine[];
   threads: BotExternalThread[];
+  watches?: BotAsyncWatch[];
   onCheckThread: (
     threadId: string,
   ) => Promise<{ ok: boolean; foundReply: boolean; message: string }>;
-  onCloseThread: (threadId: string) => Promise<boolean>;
+  onCloseThread: (threadId: string) => Promise<WatchStopResult>;
+  onCheckWatch?: (
+    watchId: string,
+  ) => Promise<{ ok: boolean; foundActivity: boolean; message: string }>;
+  onStopWatch?: (watchId: string) => Promise<WatchStopResult>;
   onDraftFollowUp: (peerName: string, replied: boolean) => void;
   onOpenRoutinesTab: () => void;
 }) {
@@ -73,6 +102,15 @@ export function BotProgressStrip({
     () => openThreads.filter((t) => t.status === "awaiting_reply" || t.status === "escalated"),
     [openThreads],
   );
+  const watchingGroups = useMemo(
+    () =>
+      openThreads.filter((t) => t.status === "watching" || t.channel === "dingtalk_group_watch"),
+    [openThreads],
+  );
+  const platformWatches = useMemo(
+    () => watches.filter((w) => w.active && w.provider !== "dingtalk"),
+    [watches],
+  );
 
   const primaryRoutine = useMemo(() => {
     const active = routines.filter((r) => r.status !== "done" && r.status !== "cancelled");
@@ -85,7 +123,7 @@ export function BotProgressStrip({
     );
   }, [routines]);
 
-  if (!primaryRoutine && openThreads.length === 0) return null;
+  if (!primaryRoutine && openThreads.length === 0 && platformWatches.length === 0) return null;
 
   const { items: todoItems, doneCount, total, current } = routineTodoStats(primaryRoutine);
 
@@ -97,6 +135,10 @@ export function BotProgressStrip({
         ? `等 ${awaitingThreads[0]!.peerName} 回复`
         : `等 ${awaitingThreads.length} 人回复`;
     headline = `${todoPart} · ${peerPart}`;
+  } else if (primaryRoutine && platformWatches.length > 0) {
+    const todoPart = total > 0 ? `${doneCount}/${total}` : routinePhaseLabel(primaryRoutine);
+    const first = platformWatches[0]!;
+    headline = `${todoPart} · ${providerDisplayName(first.provider)}监听中（${platformWatches.length}）`;
   } else if (primaryRoutine) {
     headline =
       total > 0
@@ -106,17 +148,28 @@ export function BotProgressStrip({
     headline = `等 ${awaitingThreads[0]!.peerName} 回复 · ${awaitingThreads[0]!.replySummary || awaitingThreads[0]!.purpose}`;
   } else if (awaitingThreads.length > 1) {
     headline = `正在跟进 ${awaitingThreads.length} 位同事单聊回复`;
+  } else if (platformWatches.length === 1) {
+    const w = platformWatches[0]!;
+    headline = `${providerDisplayName(w.provider)}监听中 · ${w.targetSummary || w.externalRefId}`;
+  } else if (platformWatches.length > 1) {
+    headline = `后台监听 ${platformWatches.length} 项平台进展`;
+  } else if (watchingGroups.length > 0) {
+    headline =
+      watchingGroups.length === 1
+        ? `群聊动态关注中 · ${watchingGroups[0]!.peerName}`
+        : `正在关注 ${watchingGroups.length} 个钉钉群聊动态`;
   } else if (openThreads.length > 0) {
     headline = `钉钉协同 · ${openThreads[0]!.peerName} 已回复`;
   }
 
-  const rtNext = primaryRoutine?.status === "active" ? (primaryRoutine.nextRunAt ?? 0) : 0;
-  const thNext =
-    awaitingThreads
-      .map((t) => t.nextCheckAt ?? 0)
-      .filter((n) => n > 0)
-      .sort((a, b) => a - b)[0] ?? 0;
-  const nextCheckMs = rtNext > 0 && thNext > 0 ? Math.min(rtNext, thNext) : rtNext || thNext;
+  const nextTimestamps = [
+    primaryRoutine?.status === "active" ? (primaryRoutine.nextRunAt ?? 0) : 0,
+    ...awaitingThreads.map((t) => t.nextCheckAt ?? 0),
+    ...platformWatches.map((w) => w.nextPollAt ?? 0),
+  ]
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  const nextCheckMs = nextTimestamps[0] ?? 0;
 
   const stripTone =
     awaitingThreads.some((t) => t.status === "escalated") ||
@@ -128,7 +181,7 @@ export function BotProgressStrip({
         ? "success"
         : "info";
 
-  const handleCheck = async (threadId: string) => {
+  const handleCheckThread = async (threadId: string) => {
     if (checkingId) return;
     setCheckingId(threadId);
     const res = await onCheckThread(threadId);
@@ -136,10 +189,37 @@ export function BotProgressStrip({
     setCheckingId(null);
   };
 
-  const handleClose = async (threadId: string) => {
+  const handleCloseThread = async (threadId: string) => {
     if (closingId) return;
     setClosingId(threadId);
-    await onCloseThread(threadId);
+    const res = await onCloseThread(threadId);
+    if (!res.ok) {
+      setNoticeById((prev) => ({
+        ...prev,
+        [threadId]: res.error || "停止跟进失败，请稍后重试",
+      }));
+    }
+    setClosingId(null);
+  };
+
+  const handleCheckPlatformWatch = async (watchId: string) => {
+    if (checkingId || !onCheckWatch) return;
+    setCheckingId(watchId);
+    const res = await onCheckWatch(watchId);
+    setNoticeById((prev) => ({ ...prev, [watchId]: res.message }));
+    setCheckingId(null);
+  };
+
+  const handleStopPlatformWatch = async (watchId: string) => {
+    if (closingId || !onStopWatch) return;
+    setClosingId(watchId);
+    const res = await onStopWatch(watchId);
+    if (!res.ok) {
+      setNoticeById((prev) => ({
+        ...prev,
+        [watchId]: res.error || "停止监听失败，请稍后重试",
+      }));
+    }
     setClosingId(null);
   };
 
@@ -218,64 +298,127 @@ export function BotProgressStrip({
                 <strong>钉钉协同跟进（{openThreads.length}）</strong>
               </div>
               <ul className="bot-thread-list">
-                {openThreads.map((th) => (
-                  <li key={th.id} className="bot-thread-item">
+                {openThreads.map((th) => {
+                  const isGroupWatch =
+                    th.status === "watching" || th.channel === "dingtalk_group_watch";
+                  return (
+                    <li key={th.id} className="bot-thread-item">
+                      <div className="bot-thread-top">
+                        <span className="bot-thread-peer">
+                          {th.peerName}
+                          {th.role ? ` · ${th.role}` : ""}
+                        </span>
+                        <Badge
+                          tone={
+                            th.status === "replied"
+                              ? "success"
+                              : th.status === "escalated"
+                                ? "warning"
+                                : "info"
+                          }
+                        >
+                          {th.status === "replied"
+                            ? "已回复"
+                            : th.status === "escalated"
+                              ? "需介入"
+                              : isGroupWatch
+                                ? "群监控中"
+                                : "等待回复"}
+                        </Badge>
+                      </div>
+                      <p className="bot-thread-purpose">{th.replySummary || th.purpose}</p>
+                      {noticeById[th.id] && (
+                        <p className="bot-thread-notice">{noticeById[th.id]}</p>
+                      )}
+                      <div className="bot-thread-actions">
+                        {th.status !== "replied" && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={checkingId === th.id}
+                            onClick={() => void handleCheckThread(th.id)}
+                          >
+                            <RefreshCw size={12} />
+                            {isGroupWatch ? "立即查动态" : "立即查回复"}
+                          </Button>
+                        )}
+                        {!isGroupWatch && (
+                          <Button
+                            type="button"
+                            variant={th.status === "replied" ? "outline" : "ghost"}
+                            size="sm"
+                            onClick={() => {
+                              setExpanded(false);
+                              onDraftFollowUp(th.peerName, th.status === "replied");
+                            }}
+                          >
+                            <MessageSquare size={12} />
+                            {th.status === "replied" ? "起草回复" : "起草跟进"}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={closingId === th.id}
+                          onClick={() => void handleCloseThread(th.id)}
+                        >
+                          <X size={12} />
+                          {th.status === "replied" ? "关闭提示" : "停止跟进"}
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {platformWatches.length > 0 && (
+            <div className="bot-progress-section">
+              <div className="bot-progress-section-head">
+                <strong>平台任务监听（{platformWatches.length}）</strong>
+              </div>
+              <ul className="bot-thread-list">
+                {platformWatches.map((w) => (
+                  <li key={w.id} className="bot-thread-item" data-testid={`bot-watch-item-${w.id}`}>
                     <div className="bot-thread-top">
                       <span className="bot-thread-peer">
-                        {th.peerName}
-                        {th.role ? ` · ${th.role}` : ""}
+                        {providerDisplayName(w.provider)} · {w.targetSummary || w.externalRefId}
                       </span>
-                      <Badge
-                        tone={
-                          th.status === "replied"
-                            ? "success"
-                            : th.status === "escalated"
-                              ? "warning"
-                              : "info"
-                        }
-                      >
-                        {th.status === "replied"
-                          ? "已回复"
-                          : th.status === "escalated"
-                            ? "需介入"
-                            : "等待回复"}
-                      </Badge>
+                      <Badge tone="info">{w.lastStatus || "RUNNING"}</Badge>
                     </div>
-                    <p className="bot-thread-purpose">{th.replySummary || th.purpose}</p>
-                    {noticeById[th.id] && <p className="bot-thread-notice">{noticeById[th.id]}</p>}
+                    <p className="bot-thread-purpose">
+                      单号：{w.externalRefId}
+                      {w.nextPollAt ? ` · 下次自动检查 ${formatClockTime(w.nextPollAt)}` : ""}
+                    </p>
+                    {noticeById[w.id] && <p className="bot-thread-notice">{noticeById[w.id]}</p>}
                     <div className="bot-thread-actions">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={checkingId === th.id}
-                        onClick={() => void handleCheck(th.id)}
-                      >
-                        <RefreshCw size={12} />
-                        立即查回复
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setExpanded(false);
-                          onDraftFollowUp(th.peerName, th.status === "replied");
-                        }}
-                      >
-                        <MessageSquare size={12} />
-                        {th.status === "replied" ? "起草回复" : "起草跟进"}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={closingId === th.id}
-                        onClick={() => void handleClose(th.id)}
-                      >
-                        <X size={12} />
-                        停止跟进
-                      </Button>
+                      {onCheckWatch && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={checkingId === w.id}
+                          onClick={() => void handleCheckPlatformWatch(w.id)}
+                        >
+                          <RefreshCw size={12} />
+                          立即查状态
+                        </Button>
+                      )}
+                      {onStopWatch && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={closingId === w.id}
+                          onClick={() => void handleStopPlatformWatch(w.id)}
+                        >
+                          <X size={12} />
+                          停止监听
+                        </Button>
+                      )}
                     </div>
                   </li>
                 ))}

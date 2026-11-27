@@ -623,7 +623,22 @@ export function hostPlatformCapabilities(
 }
 
 export async function openInBrowser(url: string) {
-  if (!window.open(url, "_blank", "noopener,noreferrer")) throw new Error("浏览器拦截了新窗口");
+  let target: URL;
+  try {
+    target = new URL(String(url));
+  } catch {
+    throw new Error("不支持打开该外部链接");
+  }
+  const host = target.hostname.toLowerCase();
+  const isLoopbackHttp =
+    target.protocol === "http:" &&
+    (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1");
+  if (target.username || target.password || (target.protocol !== "https:" && !isLoopbackHttp)) {
+    throw new Error("仅允许打开 HTTPS 或本机回环链接");
+  }
+  if (!window.open(target.toString(), "_blank", "noopener,noreferrer")) {
+    throw new Error("浏览器拦截了新窗口");
+  }
 }
 
 const HOST_ONLY_DESKTOP_COMMANDS = new Set([

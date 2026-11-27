@@ -96,12 +96,14 @@ export function BotInspectorPane({
   model,
   tab,
   onTabChange,
+  onOpenServices,
   onClose,
 }: {
   bot: BotItem;
   model: BotsWorkspaceModel;
   tab: BotInspectorTab;
   onTabChange: (tab: BotInspectorTab) => void;
+  onOpenServices?: () => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -142,9 +144,30 @@ export function BotInspectorPane({
     setDtBusy(true);
     const cur = dt.scopes ?? [];
     const next = cur.includes(scope) ? cur.filter((x) => x !== scope) : [...cur, scope];
-    await model.updateDingTalkScopes(next);
+    await model.updateConnectorScopes("dingtalk", next);
     setDtBusy(false);
   };
+
+  const accountConnectors = [
+    {
+      key: "antcode" as const,
+      label: "AntCode 蚂蚁代码",
+      connectedDesc: "支持拉取/推送分支，提 PR 前强制审批确认。",
+      disconnectedDesc: "未绑定 PAT，前往“连接服务”绑定后对全部 Bot 生效。",
+    },
+    {
+      key: "arena" as const,
+      label: "Arena 评测平台",
+      connectedDesc: "支持运行评测与数据流水线查询。",
+      disconnectedDesc: "未绑定令牌，前往“连接服务”绑定后对全部 Bot 生效。",
+    },
+    {
+      key: "jiuzhou" as const,
+      label: "九州发布",
+      connectedDesc: "可查询发布单，触发发布与灰度操作强制审批确认。",
+      disconnectedDesc: "未完成内网 BUC 授权，前往“连接服务”授权后生效。",
+    },
+  ];
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -295,8 +318,19 @@ export function BotInspectorPane({
             </div>
 
             <div className="bot-inspector-section-group" data-testid="bot-boundaries-card">
-              <div className="bot-inspector-card-head">
+              <div className="bot-inspector-card-head bot-boundaries-head">
                 <strong>{t("bots.inspector.boundariesTitle")}</strong>
+                {onOpenServices && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onOpenServices}
+                    data-testid="bot-boundaries-open-services"
+                  >
+                    管理连接服务
+                  </Button>
+                )}
               </div>
               <SettingsGroupCard density="compact">
                 <SettingsRow
@@ -349,6 +383,43 @@ export function BotInspectorPane({
                     )
                   }
                 />
+                {accountConnectors.map((item) => {
+                  const st = model.connectors?.[item.key];
+                  const status = st?.status ?? "disconnected";
+                  const badgeTone =
+                    status === "connected"
+                      ? "success"
+                      : status === "pending_auth" || status === "expired"
+                        ? "warning"
+                        : "neutral";
+                  const badgeLabel =
+                    status === "connected"
+                      ? "已连接"
+                      : status === "pending_auth"
+                        ? "待确认"
+                        : status === "expired"
+                          ? "已过期"
+                          : "未连接";
+                  return (
+                    <SettingsRow
+                      key={item.key}
+                      label={
+                        <span className="bot-grant-title">
+                          <span>{item.label}</span>
+                          <Badge tone="neutral" size="sm">
+                            账号级
+                          </Badge>
+                        </span>
+                      }
+                      description={
+                        status === "connected"
+                          ? st?.accountName || st?.tokenHint || item.connectedDesc
+                          : item.disconnectedDesc
+                      }
+                      control={<Badge tone={badgeTone}>{badgeLabel}</Badge>}
+                    />
+                  );
+                })}
                 <SettingsRow
                   label={
                     <span className="bot-grant-title">

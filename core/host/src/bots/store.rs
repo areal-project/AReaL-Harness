@@ -261,6 +261,14 @@ fn decode_path_segment(raw_segment: &str) -> Result<String> {
     Ok(decoded)
 }
 
+fn is_valid_provider_segment(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
 fn is_allowed_route(method: &str, segs: &[&str]) -> bool {
     match (method, segs) {
         ("GET", ["auth", "check"]) => true,
@@ -274,17 +282,29 @@ fn is_allowed_route(method: &str, segs: &[&str]) -> bool {
         ("GET", ["bots", _, "routines"]) => true,
         ("POST", ["bots", _, "routines", _, "pause" | "resume" | "run"]) => true,
         ("DELETE", ["bots", _, "routines", _]) => true,
-        ("GET", ["bots", _, "threads"]) => true,
-        ("POST", ["bots", _, "threads", _, "check" | "close"]) => true,
+        ("GET", ["bots", _, "tool-ops"]) => true,
+        ("POST", ["bots", _, "tool-ops", "watches", _, "check"]) => true,
+        ("DELETE", ["bots", _, "tool-ops", "watches", _]) => true,
         ("GET", ["bots", _, "library"]) => true,
         ("DELETE", ["bots", _, "memories", _]) => true,
         ("GET", ["bots", _, "artifacts", _]) => true,
         ("GET", ["bots", _, "computer"]) => true,
         ("POST", ["bots", _, "computer", "wake" | "sleep"]) => true,
-        ("GET" | "DELETE", ["connectors", "dingtalk"]) => true,
-        ("POST", ["connectors", "dingtalk", "connect"]) => true,
-        ("PATCH", ["connectors", "dingtalk", "scopes"]) => true,
-        ("GET", ["connectors", "dingtalk", "threads"]) => true,
+        ("GET" | "DELETE", ["oauth-connectors", provider])
+            if is_valid_provider_segment(provider) =>
+        {
+            true
+        }
+        ("POST", ["oauth-connectors", provider, "connect"])
+            if is_valid_provider_segment(provider) =>
+        {
+            true
+        }
+        ("PATCH", ["oauth-connectors", provider, "scopes"])
+            if is_valid_provider_segment(provider) =>
+        {
+            true
+        }
         ("GET", ["devices"]) => true,
         ("POST", ["devices", "pair", "app-init" | "confirm"]) => true,
         ("GET", ["devices", "pair", "lookup"]) => true,

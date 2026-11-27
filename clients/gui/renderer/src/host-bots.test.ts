@@ -52,7 +52,6 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
         arenaEnabled: true,
         modelEnabled: true,
         mcpEnabled: true,
-        boardEnabled: true,
         pushEnabled: false,
         keepAliveMode: "smart",
         message: "已连通（42ms）",
@@ -168,6 +167,83 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
       operation: "request",
       path: "/api/v1/approvals?status=pending",
     });
+
+    mock.workbench
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { provider: "arena", authMode: "pat", available: true, status: "disconnected" },
+      })
+      .mockResolvedValueOnce({
+        commandId: "cmd-pat",
+        method: "bots.command",
+        admissionState: "accepted",
+        submissionUnknown: false,
+        receipt: {
+          ok: true,
+          status: 200,
+          body: {
+            provider: "arena",
+            authMode: "pat",
+            available: true,
+            status: "connected",
+            tokenHint: "****1234",
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { provider: "jiuzhou", watches: [], ops: [] },
+      })
+      .mockResolvedValueOnce({
+        commandId: "cmd-stop-watch",
+        method: "bots.command",
+        admissionState: "accepted",
+        submissionUnknown: false,
+        receipt: { ok: true, status: 200, body: { ok: true } },
+      });
+
+    const arenaState = await bots.getOAuthConnector("arena", true);
+    expect(arenaState.ok).toBe(true);
+    expect(mock.workbench).toHaveBeenCalledWith("bots.read", {
+      operation: "request",
+      path: "/api/v1/oauth-connectors/arena?verify=1",
+    });
+
+    const connected = await bots.connectOAuthConnectorWithToken("arena", "pat-secret", 7);
+    expect(connected.ok).toBe(true);
+    expect(connected.data?.tokenHint).toBe("****1234");
+    expect(mock.workbench).toHaveBeenCalledWith(
+      "bots.command",
+      {
+        operation: "request",
+        method: "POST",
+        path: "/api/v1/oauth-connectors/arena/connect",
+        body: { token: "pat-secret" },
+        expectedAuthEpoch: 7,
+      },
+      expect.any(String),
+    );
+
+    const ops = await bots.getBotToolOps("bot_1", "jiuzhou");
+    expect(ops.ok).toBe(true);
+    expect(mock.workbench).toHaveBeenCalledWith("bots.read", {
+      operation: "request",
+      path: "/api/v1/bots/bot_1/tool-ops?provider=jiuzhou",
+    });
+
+    const stopped = await bots.stopBotAsyncWatch("bot_1", "w_1");
+    expect(stopped.ok).toBe(true);
+    expect(mock.workbench).toHaveBeenCalledWith(
+      "bots.command",
+      {
+        operation: "request",
+        method: "DELETE",
+        path: "/api/v1/bots/bot_1/tool-ops/watches/w_1",
+      },
+      expect.any(String),
+    );
     dispose();
   });
 

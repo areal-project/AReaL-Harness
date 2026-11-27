@@ -1,22 +1,24 @@
 import React, { useEffect, useState } from "react";
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  Laptop,
-  MessageSquare,
-  Plus,
-  RefreshCw,
-  Terminal,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, Copy, Laptop, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 import { Badge, Callout, ConfirmDialog } from "@areal/ui";
 import { SettingsSegmentedTabs } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { resolveDingTalkAuthUrls, type DevicePairingPreview, type UserDevice } from "./botTypes.js";
+import { BotErrorCallout } from "./BotErrorCallout.js";
+import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
+import { BotServiceIcon } from "./BotServiceIcon.js";
+import {
+  ANTCODE_PAT_SETTINGS_URL,
+  type DevicePairingPreview,
+  type UserDevice,
+} from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
 function sandboxLabel(mode: string): string {
@@ -41,30 +43,36 @@ export function BotServicesView({
 }) {
   const { t } = useI18n();
   const [category, setCategory] = useState<"apps" | "builtin">("apps");
-  const [dtBusy, setDtBusy] = useState(false);
-  const [dtDisconnectOpen, setDtDisconnectOpen] = useState(false);
-  const [dtLinkError, setDtLinkError] = useState<string | null>(null);
+  const [refreshingAll, setRefreshingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [pairCode, setPairCode] = useState("");
   const [pairBusy, setPairBusy] = useState(false);
   const [pairFeedback, setPairFeedback] = useState<string | null>(null);
+  const [pairError, setPairError] = useState<string | null>(null);
   const [pairPreview, setPairPreview] = useState<DevicePairingPreview | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<UserDevice | null>(null);
 
   useEffect(() => {
-    void model.loadDingTalkConnector(false);
-    void model.loadUserDingTalkThreads();
+    void model.loadAllConnectors("cached");
+    void model.loadAllBotsToolOps();
     void model.loadUserDevices();
-  }, [model.loadDingTalkConnector, model.loadUserDevices, model.loadUserDingTalkThreads]);
+  }, [model.loadAllBotsToolOps, model.loadAllConnectors, model.loadUserDevices]);
 
-  const dt = model.dingTalkConnector;
-  const hasScope = (scope: string) => (dt.scopes ?? []).includes(scope);
-  const authUrls = resolveDingTalkAuthUrls(
-    dt.pendingAuth?.verificationUrl,
-    dt.pendingAuth?.userCode,
-  );
+  const handleRefreshAll = async () => {
+    if (refreshingAll) return;
+    setRefreshingAll(true);
+    try {
+      await Promise.all([
+        model.loadAllConnectors("verify-active"),
+        model.loadAllBotsToolOps(),
+        model.loadUserDevices(),
+      ]);
+    } finally {
+      setRefreshingAll(false);
+    }
+  };
 
   const copyText = (key: string, value: string) => {
     void navigator.clipboard?.writeText(value).then(() => {
@@ -73,51 +81,18 @@ export function BotServicesView({
     });
   };
 
-  const openAuthLink = async (url: string) => {
-    setDtLinkError(null);
-    const trimmed = url.trim();
-    const isHttp = trimmed.startsWith("https://") || trimmed.startsWith("http://");
-    if (!isHttp) {
-      setDtLinkError(
-        "桌面端不直接拉起自定义协议链接，请复制下方网页授权链接在浏览器或钉钉中打开。",
-      );
-      return;
-    }
-    try {
-      if (onOpenExternal) {
-        await onOpenExternal(trimmed);
-      } else {
-        window.open(trimmed, "_blank", "noopener,noreferrer");
-      }
-    } catch (cause) {
-      setDtLinkError(
-        cause instanceof Error
-          ? `无法自动打开外部链接（${cause.message}），请复制授权链接手动打开。`
-          : "无法自动打开外部链接，请复制授权链接手动打开。",
-      );
-    }
-  };
-
-  const handleToggleScope = async (scope: string) => {
-    if (dtBusy) return;
-    setDtBusy(true);
-    const cur = dt.scopes ?? [];
-    const next = cur.includes(scope) ? cur.filter((x) => x !== scope) : [...cur, scope];
-    await model.updateDingTalkScopes(next);
-    setDtBusy(false);
-  };
-
   const handleLookupPairCode = async () => {
     if (!pairCode.trim() || pairBusy) return;
     setPairBusy(true);
     setPairFeedback(null);
+    setPairError(null);
     const res = await model.lookupDevicePairing(pairCode.trim());
     setPairBusy(false);
     if (res.ok && res.preview) {
       setPairPreview(res.preview);
     } else {
       setPairPreview(null);
-      setPairFeedback(res.error || "配对码无效或已过期");
+      setPairError(res.error || "配对码无效或已过期");
     }
   };
 
@@ -125,6 +100,7 @@ export function BotServicesView({
     if (!pairPreview || pairBusy) return;
     setPairBusy(true);
     setPairFeedback(null);
+    setPairError(null);
     const res = await model.confirmDevicePairing(pairPreview.code);
     setPairBusy(false);
     if (res.ok) {
@@ -133,263 +109,171 @@ export function BotServicesView({
       setShowAddDevice(false);
       setPairFeedback(`已确认授权“${res.deviceName || pairPreview.deviceName}”，等待电脑自动上线`);
     } else {
-      setPairFeedback(res.error || "配对确认失败");
+      setPairError(res.error || "配对确认失败");
     }
   };
+
+  const onlineDeviceCount = model.userDevices.filter((d) => d.online).length;
 
   return (
     <div className="bot-subpage" data-testid="bot-services-view">
       <header className="bot-subpage-header">
         <div className="bot-subpage-header-copy">
           <h1>{t("bots.services.title")}</h1>
-          <p>管理钉钉个人授权、本机电脑配对以及内置云端能力。</p>
+          <p>管理钉钉、AntCode、Arena、九州发布等账号级授权与本机电脑配对。</p>
         </div>
-        <SettingsSegmentedTabs
-          value={category}
-          onValueChange={setCategory}
-          ariaLabel={t("bots.services.title")}
-          items={[
-            { value: "apps", label: t("bots.services.apps") },
-            { value: "builtin", label: t("bots.services.builtin") },
-          ]}
-        />
+        <div className="bot-subpage-header-actions">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={refreshingAll}
+            onClick={() => void handleRefreshAll()}
+            data-testid="bot-services-refresh-all"
+          >
+            <RefreshCw size={13} />
+            {refreshingAll ? "同步中…" : "同步状态"}
+          </Button>
+          <SettingsSegmentedTabs
+            value={category}
+            onValueChange={setCategory}
+            ariaLabel={t("bots.services.title")}
+            items={[
+              { value: "apps", label: t("bots.services.apps") },
+              { value: "builtin", label: t("bots.services.builtin") },
+            ]}
+          />
+        </div>
       </header>
 
       <div className="bot-subpage-body">
         {category === "apps" ? (
           <>
-            {/* 钉钉个人连接器 */}
-            <section className="bot-panel-card" data-testid="bot-dingtalk-connector-card">
-              <div className="bot-service-head">
-                <div className="bot-service-identity">
-                  <span className="bot-service-icon is-info" aria-hidden="true">
-                    <MessageSquare size={18} />
-                  </span>
-                  <div>
-                    <div className="bot-service-title-row">
-                      <h2>钉钉</h2>
-                      <Badge
-                        tone={
-                          dt.status === "connected"
-                            ? "success"
-                            : dt.status === "pending_auth" || dt.status === "expired"
-                              ? "warning"
-                              : "neutral"
-                        }
-                      >
-                        {dt.status === "connected"
-                          ? "已连接"
-                          : dt.status === "pending_auth"
-                            ? "等待确认"
-                            : dt.status === "expired"
-                              ? "已过期"
-                              : "未连接"}
-                      </Badge>
-                    </div>
-                    <p className="bot-row-sub">
-                      {dt.status === "connected"
-                        ? `${dt.orgName ? `${dt.orgName} · ` : ""}${dt.accountName || "已绑定本人账号"}`
-                        : "关联个人钉钉账号，支持单聊代发消息与自动感知同事回复"}
-                    </p>
-                  </div>
-                </div>
+            <BotOAuthConnectorCard
+              key={`dingtalk:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+              model={model}
+              provider="dingtalk"
+              authMode="oauth_device"
+              testIdPrefix="bot-connector-dingtalk"
+              title="钉钉"
+              iconKind="dingtalk"
+              disconnectedDescription="关联个人钉钉账号，支持单聊代发消息与感知同事回复"
+              authGuide="请打开授权页并选择“蚂蚁集团”确认登录："
+              disconnectTitle="断开钉钉连接？"
+              disconnectDescription="断开后所有 Bot 将停止代发钉钉消息与感知同事回复，历史记录不受影响，随时可重新授权。"
+              disconnectConfirmLabel="断开钉钉"
+              scopeHeading="已授权能力 · 发送前均需审批"
+              scopeOptions={[
+                {
+                  key: "dm_send",
+                  label: "单聊代发消息",
+                  testId: "bot-connector-scope-dm-send",
+                },
+                {
+                  key: "dm_read",
+                  label: "自动读取单聊回复",
+                  testId: "bot-connector-scope-dm-read",
+                },
+              ]}
+              onSelectBot={onSelectBot}
+              onOpenExternal={onOpenExternal}
+            />
 
-                {dt.status === "connected" ? (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={dtBusy}
-                    onClick={() => setDtDisconnectOpen(true)}
-                    data-testid="bot-dingtalk-disconnect-btn"
-                  >
-                    断开
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={dtBusy}
-                    onClick={() => {
-                      setDtBusy(true);
-                      void model.startDingTalkConnect().finally(() => setDtBusy(false));
-                    }}
-                    data-testid="bot-dingtalk-connect-btn"
-                  >
-                    {dtBusy ? "处理中…" : dt.status === "pending_auth" ? "重新获取" : "连接"}
-                  </Button>
-                )}
-              </div>
+            <BotOAuthConnectorCard
+              key={`antcode:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+              model={model}
+              provider="antcode"
+              authMode="pat"
+              testIdPrefix="bot-connector-antcode"
+              title="AntCode 蚂蚁代码"
+              iconKind="antcode"
+              disconnectedDescription="绑定个人访问令牌后，可拉取代码、推送分支并经审批提交 PR"
+              disconnectTitle="断开 AntCode 连接？"
+              disconnectDescription="断开后将清除服务端加密保存的个人 PAT，所有 Bot 将无法继续拉取或推送 AntCode 仓库，随时可重新绑定。"
+              disconnectConfirmLabel="断开 AntCode"
+              tokenPageUrl={ANTCODE_PAT_SETTINGS_URL}
+              tokenPageLabel="前往生成 PAT"
+              tokenPlaceholder="粘贴 AntCode Personal Access Token"
+              tokenHelperText="在 AntCode 个人设置生成 PAT（勾选 api / read_repository / write_repository），凭证仅在服务端加密保存："
+              onSelectBot={onSelectBot}
+              onOpenExternal={onOpenExternal}
+            />
 
-              {dt.lastError && <Callout tone="danger">{dt.lastError}</Callout>}
+            <BotOAuthConnectorCard
+              key={`arena:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+              model={model}
+              provider="arena"
+              authMode="pat"
+              testIdPrefix="bot-connector-arena"
+              title="Arena 评测平台"
+              iconKind="arena"
+              disconnectedDescription="绑定 OpenAPI 令牌后，可运行评测、数据流水线与任务查询"
+              disconnectTitle="断开 Arena 连接？"
+              disconnectDescription="断开后将清除服务端加密保存的个人令牌，所有助手将停止调用 Arena 平台能力，随时可重新绑定。"
+              disconnectConfirmLabel="断开 Arena"
+              tokenPlaceholder="粘贴 Arena OpenAPI Token"
+              tokenHelperText="在 Arena 控制台账户管理页面生成个人 OpenAPI 令牌，凭证仅在服务端加密保存："
+              onSelectBot={onSelectBot}
+              onOpenExternal={onOpenExternal}
+            />
 
-              {dt.status === "pending_auth" && dt.pendingAuth && (
-                <div className="bot-device-flow-box">
-                  <p className="bot-row-sub">请打开授权页并选择对应组织完成确认登录：</p>
-                  {dt.pendingAuth.userCode && (
-                    <div className="bot-code-row">
-                      <code className="bot-device-code">{dt.pendingAuth.userCode}</code>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => copyText("dt-code", dt.pendingAuth!.userCode!)}
-                      >
-                        {copiedId === "dt-code" ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedId === "dt-code" ? "已复制" : "复制授权码"}
-                      </Button>
-                    </div>
-                  )}
-                  {dtLinkError && <Callout tone="warning">{dtLinkError}</Callout>}
-                  <div className="bot-form-row-actions">
-                    {authUrls.webUrl && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => void openAuthLink(authUrls.webUrl)}
-                      >
-                        <ExternalLink size={13} />
-                        打开钉钉授权页
-                      </Button>
-                    )}
-                    {authUrls.webUrl && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => copyText("dt-url", authUrls.webUrl)}
-                      >
-                        {copiedId === "dt-url" ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedId === "dt-url" ? "已复制链接" : "复制授权链接"}
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={dtBusy}
-                      onClick={() => {
-                        setDtBusy(true);
-                        void model.loadDingTalkConnector(true).finally(() => setDtBusy(false));
-                      }}
-                    >
-                      <RefreshCw size={13} />
-                      刷新状态
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {dt.status === "connected" && (
-                <div className="bot-connected-scopes">
-                  <div className="bot-routine-head">
-                    <span className="bot-field-label">已授权能力（对外发送前均需审批确认）</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={dtBusy}
-                      onClick={() => {
-                        setDtBusy(true);
-                        void model.loadDingTalkConnector(true).finally(() => setDtBusy(false));
-                      }}
-                    >
-                      <RefreshCw size={12} />
-                      刷新
-                    </Button>
-                  </div>
-                  <div className="bot-scope-chips">
-                    <Button
-                      type="button"
-                      size="chip"
-                      variant={hasScope("dm_send") ? "secondary" : "outline"}
-                      disabled={dtBusy}
-                      onClick={() => void handleToggleScope("dm_send")}
-                    >
-                      {hasScope("dm_send") ? "✓ 单聊代发消息" : "单聊代发消息"}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="chip"
-                      variant={hasScope("dm_read") ? "secondary" : "outline"}
-                      disabled={dtBusy}
-                      onClick={() => void handleToggleScope("dm_read")}
-                    >
-                      {hasScope("dm_read") ? "✓ 自动读取单聊回复" : "自动读取单聊回复"}
-                    </Button>
-                  </div>
-
-                  {model.userDingTalkThreads.length > 0 && (
-                    <div className="bot-global-threads">
-                      <span className="bot-field-label">
-                        活跃单聊跟进（{model.userDingTalkThreads.length}）
-                      </span>
-                      {model.userDingTalkThreads.map((th) => (
-                        <div key={th.id} className="bot-global-thread-row">
-                          <div className="bot-global-thread-copy">
-                            <strong>
-                              {th.peerName} · {th.botName}
-                            </strong>
-                            <small>{th.replySummary || th.purpose}</small>
-                          </div>
-                          <div className="bot-routine-actions">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => onSelectBot(th.botId)}
-                            >
-                              进入对话
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label="停止跟进"
-                              onClick={() => void model.closeExternalThread(th.botId, th.id)}
-                            >
-                              <X size={13} />
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
+            <BotOAuthConnectorCard
+              key={`jiuzhou:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+              model={model}
+              provider="jiuzhou"
+              authMode="oauth_browser"
+              testIdPrefix="bot-connector-jiuzhou"
+              title="九州发布"
+              iconKind="jiuzhou"
+              disconnectedDescription="完成内网 BUC 授权后，可查询发布单、经审批触发发布与监听进度"
+              authGuide="请在内网浏览器中打开授权链接完成 BUC 登录；若当前不在内网环境，可复制链接到内网电脑打开："
+              disconnectTitle="断开九州发布连接？"
+              disconnectDescription="断开后将清除服务端保存的九州 BUC 登录态，所有 Bot 将无法查询或触发九州发布，随时可重新授权。"
+              disconnectConfirmLabel="断开九州发布"
+              onSelectBot={onSelectBot}
+              onOpenExternal={onOpenExternal}
+            />
 
             {/* 个人电脑（Devices） */}
             <section className="bot-panel-card" data-testid="bot-devices-card">
               <div className="bot-service-head">
                 <div className="bot-service-identity">
-                  <span className="bot-service-icon" aria-hidden="true">
-                    <Terminal size={18} />
-                  </span>
-                  <div>
+                  <BotServiceIcon kind="devices" />
+                  <div className="bot-service-copy">
                     <div className="bot-service-title-row">
                       <h2>个人电脑</h2>
-                      <Badge tone="neutral">{model.userDevices.length} 台已配对</Badge>
+                      {model.userDevices.length > 0 && (
+                        <Badge tone={onlineDeviceCount > 0 ? "success" : "neutral"}>
+                          {onlineDeviceCount > 0
+                            ? `${onlineDeviceCount} 台在线`
+                            : `${model.userDevices.length} 台已绑定`}
+                        </Badge>
+                      )}
                     </div>
                     <p className="bot-row-sub">
-                      通过 areal-bot CLI 配对你的工作电脑，授权指定 Bot
-                      安全访问允许的目录与代码项目。
+                      绑定本机电脑，授权指定 Bot 远程协助开发与运行允许目录下的项目。
                     </p>
                   </div>
                 </div>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={showAddDevice ? "outline" : "secondary"}
                   size="sm"
                   onClick={() => setShowAddDevice((open) => !open)}
                   data-testid="bot-devices-add-btn"
                 >
-                  <Plus size={14} />
-                  {showAddDevice ? "收起配对" : "配对新电脑"}
+                  {showAddDevice ? "收起" : "配对新电脑"}
                 </Button>
               </div>
 
               {pairFeedback && <Callout tone="info">{pairFeedback}</Callout>}
+              {pairError && (
+                <BotErrorCallout
+                  error={pairError}
+                  fallbackSummary="电脑配对暂时未能完成"
+                  fallbackGuidance="已绑定的设备不受影响，请确认配对码与网络后重试。"
+                />
+              )}
 
               {showAddDevice && (
                 <div className="bot-device-flow-box">
@@ -507,65 +391,75 @@ export function BotServicesView({
                           {dev.hostname} · {dev.os}/{dev.arch} · {dev.projects.length} 个项目
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setRevokeTarget(dev)}
-                      >
-                        <Trash2 size={13} />
-                        解绑
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`管理电脑 ${dev.name}`}
+                              data-testid={`user-device-menu-${dev.id}`}
+                            >
+                              <MoreHorizontal size={15} />
+                            </Button>
+                          }
+                        />
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setRevokeTarget(dev)}
+                          >
+                            <Trash2 size={14} />
+                            解绑此电脑
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   ))}
                 </div>
               )}
             </section>
+
+            <p className="bot-row-sub">
+              一次个人授权对当前账号下所有 Bot
+              生效；凭证按用户严格隔离加密存储，发出的钉钉消息带“通过 AI 发送”标识。
+            </p>
           </>
         ) : (
-          <section className="bot-panel-card">
-            <h2>内置云端能力</h2>
-            <p className="bot-row-sub">
-              每个专属 Bot 由 Bot Gateway 统一调度，默认具备以下内置能力：
-            </p>
-            <ul className="bot-builtin-list">
-              <li>
-                <strong>持久化记忆与上下文</strong>
-                <span>自动沉淀个人偏好、长期记忆与任务断点上下文，跨设备持续接力。</span>
-              </li>
-              <li>
-                <strong>异步委托与周期巡检</strong>
-                <span>
-                  支持一次性深度调研、定时跟进闹钟与零干扰巡检，仅在有进展或需审批时触达。
-                </span>
-              </li>
-              <li>
-                <strong>审批护栏与结构化卡片</strong>
-                <span>高风险对外操作与本机执行强制进入审批卡片，支持草稿修改与任务级免再问。</span>
-              </li>
-              <li>
-                <strong>通用 Artifact 资料托管</strong>
-                <span>所有研究报告与交付物沉淀在资料库，支持按需托管外链分享。</span>
-              </li>
-            </ul>
-          </section>
+          <div className="bot-builtin-stack">
+            <section className="bot-panel-card">
+              <div className="bot-service-identity">
+                <BotServiceIcon kind="knowledge" />
+                <div className="bot-service-copy">
+                  <div className="bot-service-title-row">
+                    <h2>协作知识库</h2>
+                    <Badge tone="success">已就绪</Badge>
+                  </div>
+                  <p className="bot-row-sub">
+                    自动沉淀个人偏好、长期记忆、调研简报与结构化交付物，跨设备持续接力。
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section className="bot-panel-card">
+              <div className="bot-service-identity">
+                <BotServiceIcon kind="schedule" />
+                <div className="bot-service-copy">
+                  <div className="bot-service-title-row">
+                    <h2>后台定时巡检</h2>
+                    <Badge tone="success">已就绪</Badge>
+                  </div>
+                  <p className="bot-row-sub">
+                    按日程追踪进展与异步委托，无变化保持安静，仅在有新进展或需审批时主动触达。
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
         )}
       </div>
-
-      <ConfirmDialog
-        open={dtDisconnectOpen}
-        onOpenChange={setDtDisconnectOpen}
-        tone="destructive"
-        title="断开钉钉连接？"
-        description="断开后所有 Bot 将停止代发钉钉消息与感知同事回复，历史记录不受影响，随时可重新授权。"
-        confirmLabel="断开钉钉"
-        cancelLabel="保持连接"
-        onConfirm={() => {
-          setDtDisconnectOpen(false);
-          setDtBusy(true);
-          void model.disconnectDingTalk().finally(() => setDtBusy(false));
-        }}
-      />
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}

@@ -80,8 +80,9 @@ export const botMessages = {
     en: "Needs your OK",
   },
   "bots.inbox.subtitle": {
-    "zh-CN": "集中处理各 Bot 触发对外发送或本机写入边界的操作，清零后自动恢复安静。",
-    en: "Review outbound messages and local write actions across all bots in one place.",
+    "zh-CN":
+      "集中处理各 Bot 触发外发消息、代码提交、发布或本机写入边界的操作，清零后自动恢复安静。",
+    en: "Review outbound messages, code pushes, deploys, and local write actions across all bots.",
   },
   "bots.inbox.filterAll": {
     "zh-CN": "全部（{count}）",
@@ -140,8 +141,8 @@ export const botMessages = {
     en: "Cloud",
   },
   "bots.header.capCloudTitle": {
-    "zh-CN": "专属云端电脑 · {state}",
-    en: "Cloud computer · {state}",
+    "zh-CN": "云端助手 · {state}",
+    en: "Cloud assistant · {state}",
   },
   "bots.header.capDingtalk": {
     "zh-CN": "钉钉",

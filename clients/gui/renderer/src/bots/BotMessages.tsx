@@ -26,6 +26,12 @@ import { BotApprovalCard, BotPromptCardView, BotSurfaceCardView } from "./BotCar
 import { foldMessageText, shouldShowTimeDivider, stripMarkdown } from "./botReconcile.js";
 import { useBotLiveTimeline, type BotTimelineStore } from "./botTimelineStore.js";
 import {
+  formatAssistantWaitHint,
+  humanizeBotActivity,
+  humanizeErrorMessage,
+  humanizeStepLabel,
+} from "./botUserCopy.js";
+import {
   computerFriendlyBanner,
   formatMessageTime,
   type ApprovalScope,
@@ -71,7 +77,10 @@ function StepsDisclosure({ steps, compact = false }: { steps: StepSummary[]; com
         <div className="bot-steps-list">
           {steps.map((step, idx) => (
             <ActivityRow key={`${step.label}-${idx}`}>
-              <ActivityRowText action={step.label} running={step.status === "running"} />
+              <ActivityRowText
+                action={humanizeStepLabel(step.label) || step.label}
+                running={step.status === "running"}
+              />
               {step.status === "error" && <ActivityRowStatus tone="failed">失败</ActivityRowStatus>}
               {step.status === "running" && <ActivityRowStatus>进行中</ActivityRowStatus>}
             </ActivityRow>
@@ -156,6 +165,38 @@ export function BotMessages({
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [expandedMsgs, setExpandedMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [waitElapsedSec, setWaitElapsedSec] = useState(0);
+  const waitAnchorMsRef = useRef<number | null>(null);
+  const initialActivityAtRef = useRef<number | undefined>(activity?.at);
+  initialActivityAtRef.current = activity?.at;
+
+  const activityActive = Boolean(activity?.active);
+  useEffect(() => {
+    if (!activityActive) {
+      waitAnchorMsRef.current = null;
+      setWaitElapsedSec(0);
+      return;
+    }
+    // 锚定到进入活跃态时的起始时间，避免后续阶段更新刷新 activity.at 导致等待计时被重置或回退。
+    if (waitAnchorMsRef.current === null) {
+      const now = Date.now();
+      const candidate = initialActivityAtRef.current;
+      waitAnchorMsRef.current = candidate && candidate > 0 ? Math.min(candidate, now) : now;
+    }
+    const startedAt = waitAnchorMsRef.current;
+    const updateElapsed = () => {
+      setWaitElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    };
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [activityActive, bot.id]);
+
+  // 切换 Bot 时重置等待计时锚点，防止上一个 Bot 的等待时长串到当前 Bot。
+  useEffect(() => {
+    waitAnchorMsRef.current = null;
+    setWaitElapsedSec(0);
+  }, [bot.id]);
 
   const lastStreamLen = streaming?.text.length ?? 0;
   isLiveStreamingRef.current = Boolean(streaming || activity?.active);
@@ -338,12 +379,16 @@ export function BotMessages({
             messages.map((msg, idx) => {
               const prevMs = idx > 0 ? messages[idx - 1]?.createdAt : undefined;
               const showDivider = shouldShowTimeDivider(prevMs, msg.createdAt);
+              const displayContent =
+                msg.role === "assistant" && msg.kind === "error"
+                  ? humanizeErrorMessage(msg.content, msg.steps?.length ?? 0)
+                  : msg.content;
               const fold =
-                msg.role === "assistant" && msg.content
-                  ? foldMessageText(msg.content)
-                  : { folded: false, preview: msg.content };
+                msg.role === "assistant" && displayContent
+                  ? foldMessageText(displayContent)
+                  : { folded: false, preview: displayContent };
               const isExpanded = Boolean(expandedMsgs[msg.id]);
-              const renderedContent = fold.folded && !isExpanded ? fold.preview : msg.content;
+              const renderedContent = fold.folded && !isExpanded ? fold.preview : displayContent;
 
               return (
                 <React.Fragment key={msg.id}>
@@ -406,7 +451,9 @@ export function BotMessages({
                           }
                         >
                           <div className="bot-assistant-prose">
-                            <MessageResponse>{renderedContent}</MessageResponse>
+                            <MessageResponse preserveLineBreaks={msg.kind === "error"}>
+                              {renderedContent}
+                            </MessageResponse>
                           </div>
                           {fold.folded && (
                             <div className="bot-fold-controls">
@@ -495,7 +542,7 @@ export function BotMessages({
                         />
                       )}
 
-                      {msg.content && (
+                      {displayContent && (
                         <HoverActions>
                           <Button
                             type="button"
@@ -503,7 +550,7 @@ export function BotMessages({
                             size="icon-sm"
                             aria-label={t("bots.chat.copy")}
                             title={t("bots.chat.copy")}
-                            onClick={() => copyText(msg.id, msg.content, false)}
+                            onClick={() => copyText(msg.id, displayContent, false)}
                           >
                             {copiedId === msg.id ? <Check size={13} /> : <Copy size={13} />}
                           </Button>
@@ -513,7 +560,7 @@ export function BotMessages({
                             size="icon-sm"
                             aria-label={t("bots.chat.copyPlain")}
                             title={t("bots.chat.copyPlain")}
-                            onClick={() => copyText(`${msg.id}-plain`, msg.content, true)}
+                            onClick={() => copyText(`${msg.id}-plain`, displayContent, true)}
                           >
                             <FileText size={13} />
                           </Button>
@@ -523,7 +570,7 @@ export function BotMessages({
                             size="icon-sm"
                             aria-label={t("bots.chat.quote")}
                             title={t("bots.chat.quote")}
-                            onClick={() => onQuote(msg.content)}
+                            onClick={() => onQuote(displayContent)}
                           >
                             <Quote size={13} />
                           </Button>
@@ -555,9 +602,19 @@ export function BotMessages({
           {activity?.active && (
             <div className="bot-live-activity" role="status" data-testid="bot-live-activity">
               <Spinner />
-              <span key={activity.label || "working"} className="bot-live-activity-label">
-                {activity.label || "正在处理…"}
-              </span>
+              <div className="bot-live-activity-copy">
+                <span key={activity.label || "working"} className="bot-live-activity-label">
+                  {humanizeBotActivity(activity.label, activity.phase) || "正在处理…"}
+                </span>
+                {formatAssistantWaitHint(waitElapsedSec) && (
+                  <span
+                    className="bot-live-activity-wait-hint"
+                    data-testid="bot-live-activity-wait-hint"
+                  >
+                    {formatAssistantWaitHint(waitElapsedSec)}
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

@@ -88,7 +88,6 @@ async fn start_mock_gateway(state: MockGatewayState) -> (String, tokio::task::Jo
                             "arenaEnabled": true,
                             "modelEnabled": true,
                             "mcpEnabled": true,
-                            "boardEnabled": true,
                             "pushEnabled": false,
                             "keepAliveMode": "smart"
                         })),
@@ -387,6 +386,52 @@ fn validates_gateway_urls_and_api_paths_strictly() {
     assert!(validate_api_path("GET", "/api/v1/bots/foo%2fbar").is_err());
     assert!(validate_api_path("GET", "/healthz").is_err());
     assert!(validate_api_path("POST", "/api/v1/unknown/route").is_err());
+
+    // 统一连接器与 0-Token 监听路由放行
+    for provider in ["dingtalk", "antcode", "arena", "jiuzhou"] {
+        assert!(validate_api_path("GET", &format!("/api/v1/oauth-connectors/{provider}")).is_ok());
+        assert!(
+            validate_api_path(
+                "GET",
+                &format!("/api/v1/oauth-connectors/{provider}?verify=1")
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_api_path(
+                "POST",
+                &format!("/api/v1/oauth-connectors/{provider}/connect")
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_api_path(
+                "PATCH",
+                &format!("/api/v1/oauth-connectors/{provider}/scopes")
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_api_path("DELETE", &format!("/api/v1/oauth-connectors/{provider}")).is_ok()
+        );
+    }
+    assert!(validate_api_path("GET", "/api/v1/bots/bot_1/tool-ops").is_ok());
+    assert!(validate_api_path("GET", "/api/v1/bots/bot_1/tool-ops?provider=jiuzhou").is_ok());
+    assert!(validate_api_path("POST", "/api/v1/bots/bot_1/tool-ops/watches/w_1/check").is_ok());
+    assert!(validate_api_path("DELETE", "/api/v1/bots/bot_1/tool-ops/watches/w_1").is_ok());
+
+    // 非法 provider 段与已退役旧路由必须拒绝
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/AntCode").is_err());
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/ant.code").is_err());
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/ant%2fcode").is_err());
+    assert!(validate_api_path("POST", "/api/v1/oauth-connectors/dingtalk/unknown").is_err());
+    assert!(validate_api_path("GET", "/api/v1/connectors/dingtalk").is_err());
+    assert!(validate_api_path("POST", "/api/v1/connectors/dingtalk/connect").is_err());
+    assert!(validate_api_path("PATCH", "/api/v1/connectors/dingtalk/scopes").is_err());
+    assert!(validate_api_path("GET", "/api/v1/connectors/dingtalk/threads").is_err());
+    assert!(validate_api_path("GET", "/api/v1/bots/bot_1/threads").is_err());
+    assert!(validate_api_path("POST", "/api/v1/bots/bot_1/threads/th_1/check").is_err());
+    assert!(validate_api_path("POST", "/api/v1/bots/bot_1/threads/th_1/close").is_err());
 }
 
 #[tokio::test]
@@ -897,6 +942,146 @@ async fn gateway_api_token_401_preserves_session_and_command_id_deduplicates() {
         .unwrap();
     assert_eq!(first, second);
     assert_eq!(first["receipt"]["body"]["bot"]["name"], "幂等助手");
+
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn connector_mutations_enforce_auth_epoch_and_redact_reflected_pat() {
+    let dir = tempfile::tempdir().unwrap();
+    let mock_state = MockGatewayState::new(Some("gw-secret"));
+    let connect_hits = Arc::new(AtomicBool::new(false));
+    let connect_hits_route = connect_hits.clone();
+
+    let app = Router::new()
+        .route(
+            "/api/v1/auth/login",
+            post(
+                |State(st): State<MockGatewayState>, Json(body): Json<Value>| async move {
+                    let tok = st.valid_session_token.lock().unwrap().clone();
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "token": tok,
+                            "user": {
+                                "id": format!("u_{}", body["username"].as_str().unwrap_or("x")),
+                                "username": body["username"],
+                                "displayName": "User",
+                                "avatarColor": "#FF6B1A",
+                                "status": "active"
+                            }
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/v1/oauth-connectors/antcode/connect",
+            post(move |Json(body): Json<Value>| {
+                let hits = connect_hits_route.clone();
+                async move {
+                    hits.store(true, Ordering::SeqCst);
+                    let submitted = body["token"].as_str().unwrap_or("");
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "code": "invalid_pat",
+                            "error": format!("AntCode rejected PRIVATE-TOKEN={submitted} from upstream"),
+                            "echo": submitted,
+                            "token": submitted
+                        })),
+                    )
+                }
+            }),
+        )
+        .with_state(mock_state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let server_task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let store = GatewayConfigStore::with_env_gateway_url(dir.path(), None);
+    let service = BotGatewayService::load(store).unwrap();
+
+    dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "configureGateway",
+            "gatewayUrl": base_url,
+            "apiToken": "gw-secret"
+        }),
+    )
+    .await
+    .unwrap();
+
+    let login = dispatch(
+        &service,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "alice",
+            "password": "secret123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(login["ok"], true);
+    let current_epoch = login["gatewayStatus"]["authEpoch"].as_u64().unwrap();
+
+    // 1. 过期 authEpoch 提交凭据必须在 Host 锁内直接拒绝，不得访问远端 Gateway
+    let stale_res = service
+        .execute_command_with_id(
+            "22222222-2222-4222-8222-222222222222",
+            &json!({
+                "operation": "request",
+                "method": "POST",
+                "path": "/api/v1/oauth-connectors/antcode/connect",
+                "body": { "token": "pat-never-sent-123456" },
+                "expectedAuthEpoch": current_epoch.saturating_sub(1),
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stale_res["receipt"]["ok"], false);
+    assert_eq!(stale_res["receipt"]["status"], 409);
+    assert_eq!(stale_res["receipt"]["code"], "auth_epoch_mismatch");
+    assert!(
+        !connect_hits.load(Ordering::SeqCst),
+        "stale expectedAuthEpoch must be rejected before dispatching upstream"
+    );
+
+    // 2. 匹配 authEpoch 提交 PAT 时，即使上游错误回显了明文 PAT，回执与 CommandLedger 缓存均不得包含该明文
+    let sentinel_pat = "pat-sentinel-secret-998877";
+    let pat_cmd = json!({
+        "operation": "request",
+        "method": "POST",
+        "path": "/api/v1/oauth-connectors/antcode/connect",
+        "body": { "token": sentinel_pat },
+        "expectedAuthEpoch": current_epoch,
+    });
+    let first = service
+        .execute_command_with_id("33333333-3333-4333-8333-333333333333", &pat_cmd)
+        .await
+        .unwrap();
+    let replayed = service
+        .execute_command_with_id("33333333-3333-4333-8333-333333333333", &pat_cmd)
+        .await
+        .unwrap();
+    assert!(connect_hits.load(Ordering::SeqCst));
+    assert_eq!(first, replayed);
+    assert_eq!(first["receipt"]["ok"], false);
+    assert_eq!(first["receipt"]["status"], 400);
+    assert_eq!(first["receipt"]["code"], "invalid_pat");
+    assert_eq!(first["receipt"]["body"], Value::Null);
+    let serialized = serde_json::to_string(&first).unwrap();
+    assert!(
+        !serialized.contains(sentinel_pat),
+        "reflected PAT leaked into Host receipt: {serialized}"
+    );
 
     server_task.abort();
 }

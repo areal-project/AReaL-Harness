@@ -1881,6 +1881,122 @@
   color: var(--color-brand);
 }
 
+.bot-service-icon.is-success {
+  background: color-mix(in oklab, var(--color-success) 14%, transparent);
+  color: var(--color-success);
+}
+
+.bot-service-icon.is-warning {
+  background: color-mix(in oklab, var(--color-warning) 16%, transparent);
+  color: var(--color-warning-foreground);
+}
+
+.bot-service-icon.is-neutral {
+  background: var(--color-surface-fog);
+  color: var(--color-foreground);
+}
+
+.bot-service-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.bot-pat-helper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+}
+
+.bot-builtin-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.bot-boundaries-head {
+  justify-content: space-between;
+}
+
+.bot-error-callout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.bot-error-summary {
+  font-size: var(--text-ui-sm);
+  font-weight: 600;
+}
+
+.bot-error-guidance {
+  margin: 0;
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-approval-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.bot-approval-warnings p {
+  margin: 0;
+  font-size: var(--text-ui-sm);
+}
+
+.bot-approval-fields {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-inset);
+  background: var(--color-surface-fog);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.bot-approval-field-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  font-size: var(--text-ui-sm);
+}
+
+.bot-approval-field-row dt {
+  color: var(--color-foreground-subtle);
+  flex-shrink: 0;
+}
+
+.bot-approval-field-val {
+  margin: 0;
+  color: var(--color-foreground);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.bot-approval-field-val.is-highlight {
+  font-weight: 600;
+  color: var(--color-brand);
+}
+
+.bot-live-activity-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.bot-live-activity-wait-hint {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+  font-variant-numeric: tabular-nums;
+}
+
 .bot-device-flow-box,
 .bot-pair-preview,
 .bot-cli-cmd-box,
