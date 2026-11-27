@@ -1,0 +1,23 @@
+docs/development/execution-handoff-acceptance.en.md
+  s_3c65d7e52c635a::t_2e7f631e36911c 66,73
+  s_3c65d7e52c635a::t_2457af7e76c8b6 71-72
+docs/development/execution-handoff-acceptance.md
+  s_3c65d7e52c635a::t_2e7f631e36911c 66,73
+  s_3c65d7e52c635a::t_2457af7e76c8b6 71-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "f6c6fcf8959134d4288c381756b21ccdde84b2e1",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
