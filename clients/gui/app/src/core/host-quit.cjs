@@ -25,20 +25,36 @@ function hostActivityLabel(activity) {
   );
 }
 
-/** @param {Backend} backend @param {Notify} notify @param {()=>void} [onStopping] */
-async function confirmHostStop(backend, notify, onStopping = () => {}) {
+/**
+ * @param {Backend} backend
+ * @param {Notify} notify
+ * @param {()=>void} [onStopping]
+ * @param {{expectedTarget?:{home:string,hostId:string,generation:string},activity?:Activity|null,mode?:'stop'|'update'}} [options]
+ */
+async function confirmHostStop(backend, notify, onStopping = () => {}, options = {}) {
+  const isUpdate = options.mode === "update";
+  const detail =
+    isUpdate && options.activity !== undefined
+      ? `${hostActivityLabel(options.activity)}\n\n${nativeText("host.stopImpact")}`
+      : nativeText("host.stopImpact");
   const answer = await notify({
     type: "warning",
     message: nativeText("host.stopQuestion"),
-    detail: nativeText("host.stopImpact"),
-    buttons: [nativeText("common.cancel"), nativeText("lifecycle.cancelAndStop")],
+    detail,
+    buttons: [
+      nativeText("common.cancel"),
+      nativeText(isUpdate ? "lifecycle.cancelAndUpdate" : "lifecycle.cancelAndStop"),
+    ],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
   });
   if (answer.response !== 1) return { canceled: true };
   onStopping();
-  const result = await backend.requestHostStop({ strategy: "cancel" });
+  const result = await backend.requestHostStop({
+    strategy: "cancel",
+    ...(options.expectedTarget ? { expectedTarget: options.expectedTarget } : {}),
+  });
   if (!result.stopped || result.operation.phase !== "completed")
     throw Object.assign(new Error(nativeText("lifecycle.stopIncomplete")), {
       code: "LIFECYCLE_INCOMPLETE",

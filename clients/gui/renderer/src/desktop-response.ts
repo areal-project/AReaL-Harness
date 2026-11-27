@@ -56,7 +56,11 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
     .object({ state: z.enum(["running", "stopped", "unknown"]), busy: z.boolean() })
     .optional(),
   backendUpdate: z
-    .object({ state: z.enum(["applying", "pending", "failed"]), message: z.string().optional() })
+    .object({
+      state: z.enum(["applying", "pending", "failed"]),
+      kind: z.enum(["busy", "unresolved"]).optional(),
+      message: z.string().optional(),
+    })
     .optional(),
   lifecycle: z
     .object({

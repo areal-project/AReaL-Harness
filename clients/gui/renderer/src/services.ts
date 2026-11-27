@@ -108,7 +108,11 @@ export interface Snapshot {
     prerequisite?: HostPrerequisite;
   };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };
-  backendUpdate?: { state: "applying" | "pending" | "failed"; message?: string };
+  backendUpdate?: {
+    state: "applying" | "pending" | "failed";
+    kind?: "busy" | "unresolved";
+    message?: string;
+  };
   lifecycle?: {
     recovery?: {
       canRecover: boolean;

@@ -18,6 +18,7 @@ export function useBackendRecovery(
     snapshot.connection?.message,
     snapshot.connection?.recovery,
     snapshot.backendUpdate?.state,
+    snapshot.backendUpdate?.kind,
     snapshot.backendUpdate?.message,
     snapshot.desktopCapabilities?.currentCommands,
     snapshot.lifecycle?.phase,

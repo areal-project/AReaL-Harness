@@ -520,6 +520,11 @@ function AppContent({ services }: { services: PlatformServices }) {
             connection={snapshot.connection}
             update={snapshot.backendUpdate}
             lifecycle={snapshot.lifecycle}
+            hostIdentity={
+              snapshot.verifiedDesktopHost
+                ? `${snapshot.verifiedDesktopHost.hostId}:${snapshot.verifiedDesktopHost.generation}`
+                : undefined
+            }
             currentCommands={
               snapshot.desktopCapabilities?.currentCommands ??
               project?.desktopCapabilities?.currentCommands

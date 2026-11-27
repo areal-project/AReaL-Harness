@@ -328,12 +328,14 @@ impl Engine {
                 if idle_timeout_ms
                     .is_some_and(|minimum| status["idleForMs"].as_u64().unwrap_or(0) < minimum)
                 {
-                    return Err(invalid("service idle timeout has not elapsed"));
+                    return Err(Error::Rejected(Box::new(invalid(
+                        "service idle timeout has not elapsed",
+                    ))));
                 }
                 if status["lifecycle"]["ifIdle"]["allowed"] != true {
-                    return Err(invalid(
+                    return Err(Error::Rejected(Box::new(invalid(
                         "service is busy; wait for work to settle or stop with --cancel",
-                    ));
+                    ))));
                 }
             }
             engine

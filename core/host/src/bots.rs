@@ -20,7 +20,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -120,6 +120,13 @@ impl CommandLedger {
     }
 }
 
+struct InFlightCommandGuard(Arc<AtomicUsize>);
+impl Drop for InFlightCommandGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct BotGatewayService {
     store: GatewayConfigStore,
@@ -129,6 +136,7 @@ pub(crate) struct BotGatewayService {
     session_epoch: Arc<AtomicU64>,
     state_lock: Arc<Mutex<()>>,
     command_ledger: Arc<Mutex<CommandLedger>>,
+    in_flight_commands: Arc<AtomicUsize>,
 }
 
 impl BotGatewayService {
@@ -144,9 +152,21 @@ impl BotGatewayService {
             session_epoch: Arc::new(AtomicU64::new(1)),
             state_lock: Arc::new(Mutex::new(())),
             command_ledger: Arc::new(Mutex::new(CommandLedger::default())),
+            in_flight_commands: Arc::new(AtomicUsize::new(0)),
         };
         service.ensure_stream_synced();
         Ok(service)
+    }
+
+    pub(crate) fn in_flight_commands(&self) -> usize {
+        self.in_flight_commands.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn settled_command(&self, command_id: &str) -> Option<Value> {
+        match self.command_ledger.lock().unwrap().entries.get(command_id) {
+            Some(CommandEntry::Settled(envelope)) => Some(envelope.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<Value> {
@@ -734,6 +754,8 @@ impl BotGatewayService {
         if let Some(existing) = self.command_ledger.lock().unwrap().admit(command_id)? {
             return Ok(existing);
         }
+        self.in_flight_commands.fetch_add(1, Ordering::AcqRel);
+        let _in_flight = InFlightCommandGuard(self.in_flight_commands.clone());
         match dispatch(self, "bots.command", params).await {
             Ok(receipt) => {
                 let envelope = command_envelope(command_id, receipt);
@@ -867,6 +889,10 @@ impl Bots {
     pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<Value> {
         self.service.subscribe_events()
     }
+
+    pub(crate) fn in_flight_commands(&self) -> usize {
+        self.service.in_flight_commands()
+    }
 }
 
 /// Host 网关入口（Loopback / Web / GUI）：读直接返回，写按 `commandId` 幂等受理并返回标准回执信封；远端传输中断时透出未知态。
@@ -880,6 +906,11 @@ pub(super) async fn gateway(host: &Host, method: &str, request: &Value) -> Resul
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 128)
         .context("INVALID_PARAMS")?;
+    if let Some(existing) = host.bots.service.settled_command(command) {
+        return Ok(existing);
+    }
+    // Host 进入停止流程后，在写入账本前拒绝新的 bots.command 变更。
+    host.admission()?;
     host.bots
         .service
         .execute_command_with_id(command, params)

@@ -579,6 +579,15 @@ async fn begin_stop(
                     receipt.operation.message = Some("service drain is incomplete; inspect resources/UNKNOWN outcomes before starting a new stop operation".into());
                 }
             }
+            Err(error) if !cancel && areal_local_service::is_drain_busy_rejection(&error) => {
+                // Core 在关闭准入前因并发新任务拒绝了 ifIdle 排空；未产生副作用，直接结算为 blocked。
+                if let Ok(status) = rpc(service, "areal/server/status", json!({})).await {
+                    receipt.operation.lifecycle = status.get("lifecycle").cloned();
+                }
+                receipt.operation.state = StopOperationState::Blocked;
+                receipt.operation.message =
+                    Some("service is busy; wait for work to settle or stop with --cancel".into());
+            }
             Err(error) => {
                 receipt.operation.state = StopOperationState::AdmissionUnknown;
                 receipt.operation.message = Some(error.to_string());
@@ -625,5 +634,186 @@ async fn finish(child: &mut Child, expectation: ExitExpectation) -> Result<()> {
             let _ = child.wait().await;
             bail!("launcher cleanup timed out; Core lifetime pipe will close")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Message;
+
+    async fn mock_core(drain_response: Value) -> (Service, Arc<AtomicUsize>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_file = dir.path().join("auth.json");
+        let log_file = dir.path().join("host.log");
+        storage::write(
+            &auth_file,
+            &json!({"principals":[{"token":"fixture-token"}]}),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let service = Service {
+            identity: Identity {
+                protocol_version: VERSION,
+                service_id: "000000000000000000000001".into(),
+                generation: uuid::Uuid::new_v4().to_string(),
+                workspace: dir.path().to_path_buf(),
+                data_dir: dir.path().to_path_buf(),
+                config_fingerprint: "fixture".into(),
+            },
+            owner: None,
+            endpoint: format!("ws://{addr}"),
+            web_url: format!("http://{addr}"),
+            auth_file,
+            log_file,
+            host_pid: std::process::id(),
+            core_pid: std::process::id(),
+            state: State::Ready,
+        };
+        let expected_identity = service.identity.clone();
+        let drain_calls = Arc::new(AtomicUsize::new(0));
+        let drain_counter = drain_calls.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let expected = expected_identity.clone();
+                let drain_reply = drain_response.clone();
+                let counter = drain_counter.clone();
+                tokio::spawn(async move {
+                    let mut peek = [0u8; 64];
+                    let Ok(n) = stream.peek(&mut peek).await else {
+                        return;
+                    };
+                    if peek[..n].starts_with(b"GET /areal/service ") {
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf).await;
+                        let body = serde_json::to_string(&expected).unwrap();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                    let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let Ok(req) = serde_json::from_str::<Value>(&text) else {
+                            continue;
+                        };
+                        let id = req.get("id").cloned();
+                        let method = req["method"].as_str().unwrap_or("");
+                        let reply = match method {
+                            "initialize" => json!({"id": id, "result": {}}),
+                            "areal/server/status" => json!({
+                                "id": id,
+                                "result": {
+                                    "identity": expected,
+                                    "restartSafe": true,
+                                    "lifecycle": {
+                                        "version": 1,
+                                        "ifIdle": { "allowed": true }
+                                    }
+                                }
+                            }),
+                            "areal/server/drain" => {
+                                counter.fetch_add(1, Ordering::SeqCst);
+                                if drain_reply.is_null() {
+                                    // 模拟传输中断（无回复直接关闭）
+                                    return;
+                                }
+                                let mut frame = drain_reply.clone();
+                                frame["id"] = id.unwrap_or(Value::Null);
+                                frame
+                            }
+                            _ => continue,
+                        };
+                        let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                    }
+                });
+            }
+        });
+        (service, drain_calls, dir)
+    }
+
+    #[tokio::test]
+    async fn begin_stop_maps_typed_if_idle_drain_busy_to_blocked_and_keeps_other_errors_unknown() {
+        let typed_busy = json!({
+            "error": {
+                "code": -32602,
+                "message": "service is busy; wait for work to settle or stop with --cancel",
+                "data": {
+                    "reason": "SERVICE_BUSY",
+                    "outcome": { "kind": "rejected" },
+                    "recovery": { "kind": "none" }
+                }
+            }
+        });
+        let (service, calls, _dir) = mock_core(typed_busy.clone()).await;
+        let mut state = StopState::default();
+        let op = begin_stop(
+            &service,
+            &mut state,
+            uuid::Uuid::new_v4().to_string(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(op.state, StopOperationState::Blocked);
+        assert!(!state.stopping);
+
+        // cancel=true 收到同样错误绝不能误标为 blocked。
+        let mut cancel_state = StopState::default();
+        let cancel_op = begin_stop(
+            &service,
+            &mut cancel_state,
+            uuid::Uuid::new_v4().to_string(),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(cancel_op.state, StopOperationState::AdmissionUnknown);
+
+        // 旧 Core 无结构化 data 时必须保持 admissionUnknown。
+        let untyped_busy = json!({
+            "error": {
+                "code": -32602,
+                "message": "service is busy; wait for work to settle or stop with --cancel"
+            }
+        });
+        let (untyped_service, untyped_calls, _dir2) = mock_core(untyped_busy).await;
+        let mut untyped_state = StopState::default();
+        let untyped_op = begin_stop(
+            &untyped_service,
+            &mut untyped_state,
+            uuid::Uuid::new_v4().to_string(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(untyped_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(untyped_op.state, StopOperationState::AdmissionUnknown);
+
+        // 传输中断必须保持 admissionUnknown。
+        let (drop_service, drop_calls, _dir3) = mock_core(Value::Null).await;
+        let mut drop_state = StopState::default();
+        let drop_op = begin_stop(
+            &drop_service,
+            &mut drop_state,
+            uuid::Uuid::new_v4().to_string(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(drop_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(drop_op.state, StopOperationState::AdmissionUnknown);
     }
 }
