@@ -1,7 +1,8 @@
 import type { MediaOwner } from "./PlatformReadContext.js";
-import { TitleTooltip } from "@areal/ui";
+import { Badge, TitleTooltip } from "@areal/ui";
 import { Textarea } from "@areal/ui";
 import { MessageSquare, Trash2 } from "lucide-react";
+import { useI18n } from "./i18n/IntlProvider.js";
 import { Button } from "./components/ui/button.js";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./components/ui/popover.js";
 import { DraftAttachment } from "./MessageAttachment.js";
@@ -25,8 +26,12 @@ export function BrowserAnnotationAttachments({
   disabled: boolean;
   onChange: (files: ComposerDraftAttachment[]) => void;
 }) {
+  const { t } = useI18n();
   const selected = files.filter(isComposerFile).filter((file) => browserAnnotation(file));
   if (!selected.length) return null;
+  const emptyCount = selected.filter(
+    (file) => browserAnnotation(file)?.comment.trim() === "",
+  ).length;
   return (
     <div className="browser-annotation-attachments" data-testid="browser-annotation-attachments">
       <Popover>
@@ -35,11 +40,17 @@ export function BrowserAnnotationAttachments({
         >
           <MessageSquare className="size-3.5" />
           <span>{selected.length} 条标注</span>
+          {emptyCount > 0 && (
+            <Badge tone="warning">
+              {t("chat.composer.annotationEmptyCount", { count: emptyCount })}
+            </Badge>
+          )}
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-96">
           <PopoverTitle>待发送的标注</PopoverTitle>
           {selected.map((file, index) => {
             const note = browserAnnotation(file)!;
+            const isEmpty = note.comment.trim() === "";
             return (
               <section key={note.id} className="browser-annotation-attachment-card">
                 <DraftAttachment
@@ -54,6 +65,7 @@ export function BrowserAnnotationAttachments({
                     unstyled
                     data-slot={undefined}
                     aria-label={`标注 ${index + 1} 内容`}
+                    aria-invalid={isEmpty || undefined}
                     value={note.comment}
                     disabled={disabled}
                     maxLength={4000}
@@ -65,6 +77,11 @@ export function BrowserAnnotationAttachments({
                       onChange([...files]);
                     }}
                   />
+                  {isEmpty && (
+                    <p role="alert" className="text-ui-xs text-destructive">
+                      {t("chat.composer.annotationRequiredInline")}
+                    </p>
+                  )}
                   <TitleTooltip title={note.url}>
                     <small>{note.url}</small>
                   </TitleTooltip>

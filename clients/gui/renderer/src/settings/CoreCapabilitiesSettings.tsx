@@ -1,9 +1,11 @@
+import { Badge, EmptyState } from "@areal/ui";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { projectUserState } from "../state/userStates.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState } from "react";
 import { ActionButton } from "../components/ui/action-button.js";
 import { SettingsDialog } from "./common.js";
+import { SettingsDisclosure } from "./SettingsDisclosure.js";
 
 import type { Data } from "../services.js";
 
@@ -39,14 +41,22 @@ export function CoreCapabilitiesSettings({
         >
           <div className="settings-sections">
             {!projects.length && (
-              <p role="status">
-                {t("settings.coreCapabilitiesSettings.noWorkspaceIsConnectedCapabilitiesHaveNot")}
-              </p>
+              <EmptyState
+                size="compact"
+                role="status"
+                title={t(
+                  "settings.coreCapabilitiesSettings.noWorkspaceIsConnectedCapabilitiesHaveNot",
+                )}
+                description={t("settings.coreCapabilitiesSettings.noWorkspaceHint")}
+              />
             )}
             {projects.map((project) => {
               const core = project.core,
                 available = connected && projectUserState(project).canAct;
               const error = project.error || project.state?.error;
+              const hasDiagnostics = Boolean(
+                core?.binary || core?.apiVersion || core?.runtimeEpoch,
+              );
               return (
                 <SettingsGroupCard key={project.id}>
                   <SettingsRow
@@ -55,39 +65,19 @@ export function CoreCapabilitiesSettings({
                       t("settings.coreCapabilitiesSettings.workspace")
                     }
                     control={
-                      <span>
+                      <Badge tone={available ? "success" : "warning"}>
                         {available
                           ? t("settings.coreCapabilitiesSettings.coreConnected")
                           : t(
                               "settings.coreCapabilitiesSettings.coreDisconnectedPreviousCapabilityInformationMayBe",
                             )}
-                      </span>
+                      </Badge>
                     }
                   />
                   {error && (
                     <p role="alert" className="px-4 text-destructive">
                       {error}
                     </p>
-                  )}
-                  {core?.binary && (
-                    <SettingsRow
-                      control={null}
-                      label={t("settings.coreCapabilitiesSettings.coreExecutable")}
-                      description={<span className="break-all">{core.binary}</span>}
-                    />
-                  )}
-                  {core?.apiVersion && (
-                    <SettingsRow
-                      label={t("settings.coreCapabilitiesSettings.coreAPIVersion")}
-                      control={<span>{core.apiVersion}</span>}
-                    />
-                  )}
-                  {core?.runtimeEpoch && (
-                    <SettingsRow
-                      control={null}
-                      label={t("settings.coreCapabilitiesSettings.runtimeInstance")}
-                      description={<span className="break-all">{core.runtimeEpoch}</span>}
-                    />
                   )}
                   {!core?.features ? (
                     <p role="status" className="px-4">
@@ -159,6 +149,34 @@ export function CoreCapabilitiesSettings({
                         }
                       />
                     </>
+                  )}
+                  {hasDiagnostics && (
+                    <div className="px-4 py-2">
+                      <SettingsDisclosure
+                        title={t("settings.coreCapabilitiesSettings.technicalDiagnostics")}
+                      >
+                        {core?.binary && (
+                          <SettingsRow
+                            control={null}
+                            label={t("settings.coreCapabilitiesSettings.coreExecutable")}
+                            description={<span className="break-all">{core.binary}</span>}
+                          />
+                        )}
+                        {core?.apiVersion && (
+                          <SettingsRow
+                            label={t("settings.coreCapabilitiesSettings.coreAPIVersion")}
+                            control={<span>{core.apiVersion}</span>}
+                          />
+                        )}
+                        {core?.runtimeEpoch && (
+                          <SettingsRow
+                            control={null}
+                            label={t("settings.coreCapabilitiesSettings.runtimeInstance")}
+                            description={<span className="break-all">{core.runtimeEpoch}</span>}
+                          />
+                        )}
+                      </SettingsDisclosure>
+                    </div>
                   )}
                 </SettingsGroupCard>
               );

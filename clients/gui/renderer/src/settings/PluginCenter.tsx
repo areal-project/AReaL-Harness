@@ -1,6 +1,5 @@
-import { DelayedVisible } from "@areal/ui";
+import { DelayedVisible, EmptyState, TitleTooltip } from "@areal/ui";
 import { projectUserState } from "../state/userStates.js";
-import { TitleTooltip } from "@areal/ui";
 import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
 import { Textarea } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
@@ -1481,40 +1480,64 @@ export function PluginCenter({
                 );
               })}
               {!loading && catalog && !items.length && (
-                <div className="resource-empty">
-                  <Package size={28} />
-                  <strong>
-                    {query
+                <EmptyState
+                  icon={<Package size={28} />}
+                  title={
+                    query
                       ? t("settings.pluginCenter.noMatchingPlugins")
                       : listRoute.kind === "installed"
                         ? t("settings.pluginCenter.noPluginsInstalled")
                         : audience === "public"
                           ? t("settings.pluginCenter.noOfficialPluginMarketplaceAdded")
-                          : t("settings.pluginCenter.noPersonalPluginMarketplaceAdded")}
-                  </strong>
-                  <p>
-                    {query
+                          : t("settings.pluginCenter.noPersonalPluginMarketplaceAdded")
+                  }
+                  description={
+                    query
                       ? t("settings.pluginCenter.tryAnotherNameOrKeyword")
-                      : t("settings.pluginCenter.addAMarketplaceToViewPluginContents")}
-                  </p>
-                  {!query && listRoute.kind === "market" && (
-                    <Button
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => {
-                        setAddKind(audience === "public" ? "git" : "local");
-                        setRoot(
-                          audience === "public"
-                            ? "https://github.com/Sailfishc/areal-plugin.git"
-                            : "",
-                        );
-                        setAdding(true);
-                      }}
-                    >
-                      {t("settings.pluginCenter.addPluginMarketplace")}
-                    </Button>
-                  )}
-                </div>
+                      : listRoute.kind === "installed"
+                        ? t("settings.pluginCenter.noPluginsInstalledHint")
+                        : t("settings.pluginCenter.addAMarketplaceToViewPluginContents")
+                  }
+                  action={
+                    query ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setQuery("");
+                          searchInput.current?.focus();
+                        }}
+                      >
+                        {t("settings.pluginCenter.clearSearch")}
+                      </Button>
+                    ) : listRoute.kind === "installed" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => navigateRoute({ kind: "market", audience: "public" })}
+                      >
+                        {t("settings.pluginCenter.browseMarketplace")}
+                      </Button>
+                    ) : listRoute.kind === "market" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => {
+                          setAddKind(audience === "public" ? "git" : "local");
+                          setRoot(
+                            audience === "public"
+                              ? "https://github.com/Sailfishc/areal-plugin.git"
+                              : "",
+                          );
+                          setAdding(true);
+                        }}
+                      >
+                        {t("settings.pluginCenter.addPluginMarketplace")}
+                      </Button>
+                    ) : undefined
+                  }
+                />
               )}
             </div>
           )}

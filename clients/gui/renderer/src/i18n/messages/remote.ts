@@ -1409,6 +1409,14 @@ export const remoteMessages = {
     "zh-CN": "尚未连接工作区，能力信息尚未读取。",
     en: "No workspace is connected. Capabilities have not been read.",
   },
+  "settings.coreCapabilitiesSettings.noWorkspaceHint": {
+    "zh-CN": "打开或连接一个项目工作区后，这里会显示对应的功能支持情况。",
+    en: "Open or connect a workspace to see its supported capabilities.",
+  },
+  "settings.coreCapabilitiesSettings.technicalDiagnostics": {
+    "zh-CN": "技术诊断信息",
+    en: "Technical diagnostics",
+  },
   "settings.coreCapabilitiesSettings.workspace": {
     "zh-CN": "工作区",
     en: "Workspace",

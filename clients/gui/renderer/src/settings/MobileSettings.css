@@ -215,7 +215,11 @@
   height: 168px;
   padding: var(--spacing-inline);
   border-radius: var(--radius-control);
-  background: #fff;
+  background: var(--color-qr-surface);
+}
+.remote-invitation-qr-skeleton {
+  width: 168px;
+  height: 168px;
 }
 .remote-invitation-timer {
   display: flex;

@@ -1,4 +1,4 @@
-import { DelayedVisible } from "@areal/ui";
+import { DelayedVisible, EmptyState } from "@areal/ui";
 import { withDefaultModelCapabilities } from "@areal/provider-config";
 import { useI18n, UiMessageError } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
@@ -411,13 +411,20 @@ export function ModelSettings({
               ) : null,
             )}
             {!catalog.length && (
-              <p className="settings-muted provider-list-empty">
-                {state.loading
-                  ? t("settings.modelSettings.loadingProviders")
-                  : query
-                    ? t("settings.modelSettings.noMatchingProviders")
-                    : t("settings.modelSettings.noProvidersAdded")}
-              </p>
+              <div className="provider-list-empty">
+                <p className="settings-muted">
+                  {state.loading
+                    ? t("settings.modelSettings.loadingProviders")
+                    : query
+                      ? t("settings.modelSettings.noMatchingProviders")
+                      : t("settings.modelSettings.noProvidersAdded")}
+                </p>
+                {!state.loading && query && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setQuery("")}>
+                    {t("settings.pluginCenter.clearSearch")}
+                  </Button>
+                )}
+              </div>
             )}
           </div>
           <Button
@@ -933,15 +940,51 @@ export function ModelSettings({
                         </div>
                       ))}
                       {!visibleModels.length && (
-                        <p className="settings-muted p-3">
-                          {t("settings.modelSettings.noMatchingModels")}
-                        </p>
+                        <EmptyState
+                          size="compact"
+                          title={t("settings.modelSettings.noMatchingModels")}
+                          action={
+                            modelQuery ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setModelQuery("")}
+                              >
+                                {t("settings.pluginCenter.clearSearch")}
+                              </Button>
+                            ) : undefined
+                          }
+                        />
                       )}
                     </div>
                   ) : (
-                    <div className="mt-1 flex h-12 items-center rounded-lg border border-dashed border-border px-4 text-ui-base text-foreground-subtle">
-                      {t("settings.modelSettings.noModelsYetAddAModelOr")}
-                    </div>
+                    <EmptyState
+                      size="compact"
+                      title={t("settings.modelSettings.noModelsYetAddAModelOr")}
+                      action={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setModelDraft({
+                              model: withDefaultModelCapabilities(
+                                {
+                                  id: "",
+                                  enabled: true,
+                                  parameters: {},
+                                },
+                                provider.parameters,
+                              ),
+                              index: -1,
+                            })
+                          }
+                        >
+                          {t("settings.modelSettings.addModel")}
+                        </Button>
+                      }
+                    />
                   )}
                 </div>
                 <SettingsDisclosure title={<> {t("settings.modelSettings.advancedParameters")}</>}>

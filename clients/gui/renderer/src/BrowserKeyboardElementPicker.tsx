@@ -65,8 +65,8 @@ export function BrowserKeyboardElementPicker({
               width: 12,
               height: 12,
               transform: "translate(-50%, -50%)",
-              border: "2px solid #fff",
-              outline: "2px solid #111",
+              border: "2px solid var(--color-annotation-picker-inner)",
+              outline: "2px solid var(--color-annotation-picker-outer)",
               borderRadius: "50%",
               pointerEvents: "none",
             }}

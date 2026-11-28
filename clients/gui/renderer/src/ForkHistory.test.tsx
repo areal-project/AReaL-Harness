@@ -53,3 +53,23 @@ it("loads inherited history after a stale subscription is replaced", async () =>
     { projectId: "project", threadId: "fork" },
   );
 });
+
+it("exposes retry callback for manual reload", () => {
+  const reads = { history: vi.fn() } as unknown as PlatformReadServices;
+  const action = vi.fn() as unknown as Action;
+  const thread = {
+    id: "fork",
+    conversation: { kind: "fork", historySeed: { snapshotId: "seed" } },
+    displayHistory: { viewGeneration: "sub-1" },
+  };
+  let retryFn: (() => void) | undefined;
+  function View() {
+    const state = useForkHistory("project", thread, action);
+    retryFn = state.retry;
+    return null;
+  }
+  renderToStaticMarkup(
+    createElement(PlatformReadProvider, { reads, children: createElement(View) }),
+  );
+  expect(typeof retryFn).toBe("function");
+});

@@ -83,6 +83,7 @@
 | `--radius-micro` | `var(--radius-xs)` | 行内代码、键帽与微型徽标圆角（4px 档） |
 | `--radius-compact` | `var(--radius-sm)` | 紧凑按钮、小型标签与紧凑行圆角（6px 档） |
 | `--radius-composer-large` | `var(--radius-4xl)` | 大输入区与大型检查面板外框圆角（24px 档） |
+| `--radius-annotation-editor` | `22px` | 浏览器批注气泡编辑器固定胶囊圆角（22px） |
 | `--radius-2xs` | `calc(2px * var(--corner-radius-scale))` | Codex 9 档圆角阶梯：微型指示器与进度条圆角 |
 | `--radius-xs` | `calc(4px * var(--corner-radius-scale))` | Codex 9 档圆角阶梯：行内代码与微型徽章圆角 |
 | `--radius-sm` | `calc(6px * var(--corner-radius-scale))` | Codex 9 档圆角阶梯：紧凑按钮与小型标签圆角 |
@@ -149,6 +150,39 @@
 | `--color-theme-preview-dark-bg` | `#1c1c1f` | 外观主题缩略图深色画布背景 |
 | `--color-theme-preview-dark-sidebar` | `#28282c` | 外观主题缩略图深色侧栏背景 |
 | `--color-theme-preview-dark-bar` | `#4b4b52` | 外观主题缩略图深色占位条颜色 |
+| `--color-qr-surface` | `#ffffff` | 配对二维码固定纯白底板，不随主题反转以保证扫码对比度 |
+| `--color-annotation-marker-border` | `#bddbff` | 浏览器批注编号标记固定浅蓝描边 |
+| `--color-annotation-marker-fg` | `#ffffff` | 浏览器批注编号标记固定白色前景 |
+| `--color-annotation-marker-bg` | `#368bee` | 浏览器批注编号标记固定蓝色背景 |
+| `--color-annotation-region-border` | `#4795ff` | 浏览器共享批注选区固定蓝色描边 |
+| `--color-annotation-region-bg` | `#4795ff12` | 浏览器共享批注选区固定浅蓝透明填充 |
+| `--color-annotation-picker-inner` | `#ffffff` | 浏览器键盘选元素固定内层白色描边（保障任意网页背景可见） |
+| `--color-annotation-picker-outer` | `#111111` | 浏览器键盘选元素固定外层深色描边（保障任意网页背景可见） |
+| `--color-theme-diff-light-gutter` | `#5c5c5c` | 主题预览浅色 Diff 样本行号色 |
+| `--color-theme-diff-light-remove-bg` | `#f8e6e3` | 主题预览浅色 Diff 样本删除行底色 |
+| `--color-theme-diff-light-add-bg` | `#e5f6e4` | 主题预览浅色 Diff 样本新增行底色 |
+| `--color-theme-diff-light-remove-gutter-fg` | `#ba2623` | 主题预览浅色 Diff 样本删除行号前景 |
+| `--color-theme-diff-light-remove-gutter-bg` | `#fbeceb` | 主题预览浅色 Diff 样本删除行号底色 |
+| `--color-theme-diff-light-add-gutter-fg` | `#00a240` | 主题预览浅色 Diff 样本新增行号前景 |
+| `--color-theme-diff-light-add-gutter-bg` | `#eaf7ea` | 主题预览浅色 Diff 样本新增行号底色 |
+| `--color-theme-diff-light-tok-keyword` | `#0550ae` | 主题预览浅色 Diff 样本关键字与数字高亮 |
+| `--color-theme-diff-light-tok-ident` | `#9a4700` | 主题预览浅色 Diff 样本标识符高亮 |
+| `--color-theme-diff-light-tok-string` | `#006f07` | 主题预览浅色 Diff 样本字符串高亮 |
+| `--color-theme-diff-light-tok-punct` | `#666666` | 主题预览浅色 Diff 样本标点色 |
+| `--color-theme-diff-dark-bg` | `#181818` | 主题预览深色 Diff 样本背景色 |
+| `--color-theme-diff-dark-fg` | `#fcfcfc` | 主题预览深色 Diff 样本前景色 |
+| `--color-theme-diff-dark-gutter` | `#a1a1a1` | 主题预览深色 Diff 样本行号色 |
+| `--color-theme-diff-dark-remove-bg` | `#38201c` | 主题预览深色 Diff 样本删除行底色 |
+| `--color-theme-diff-dark-remove-gutter-bg` | `#25140f` | 主题预览深色 Diff 样本删除行号底色 |
+| `--color-theme-diff-dark-remove-gutter-fg` | `#fa423e` | 主题预览深色 Diff 样本删除行号前景 |
+| `--color-theme-diff-dark-add-bg` | `#233125` | 主题预览深色 Diff 样本新增行底色 |
+| `--color-theme-diff-dark-add-gutter-bg` | `#162017` | 主题预览深色 Diff 样本新增行号底色 |
+| `--color-theme-diff-dark-add-gutter-fg` | `#40c977` | 主题预览深色 Diff 样本新增行号前景 |
+| `--color-theme-diff-dark-tok-keyword` | `#b06dff` | 主题预览深色 Diff 样本关键字与类型高亮 |
+| `--color-theme-diff-dark-tok-ident` | `#fa994c` | 主题预览深色 Diff 样本标识符高亮 |
+| `--color-theme-diff-dark-tok-string` | `#85df7b` | 主题预览深色 Diff 样本字符串高亮 |
+| `--color-theme-diff-dark-tok-number` | `#6dcbf4` | 主题预览深色 Diff 样本数字与运算符高亮 |
+| `--color-theme-diff-dark-tok-punct` | `#999999` | 主题预览深色 Diff 样本标点色 |
 | `--color-surface-popover` | `#ffffff（暗色 #303030）` | 浮层、折叠侧栏弹层与灵动摘要条表面（Codex 灰阶 300：亮色 #ffffff / 暗色 #303030） |
 | `--color-surface-docked-sidebar` | `color-mix(in oklab, var(--color-surface-under) 82%, transparent)（暗色 color-mix(in oklab, var(--color-surface-under) 85%, transparent)）` | 停靠侧栏轻透表面，对齐 Codex Docked Sidebar 层次 |
 

@@ -6,10 +6,10 @@
   width: var(--spacing-control-sm);
   height: var(--spacing-control-sm);
   transform: translate(-50%, -50%);
-  border: 1px solid #bddbff;
+  border: 1px solid var(--color-annotation-marker-border);
   border-radius: 50%;
-  color: #fff;
-  background: #368bee;
+  color: var(--color-annotation-marker-fg);
+  background: var(--color-annotation-marker-bg);
   font-size: var(--text-ui-xs);
   pointer-events: none;
 }
@@ -21,7 +21,7 @@
   background: var(--color-popover);
   color: var(--color-foreground);
   border: var(--border-width-default) solid var(--color-border);
-  border-radius: 22px;
+  border-radius: var(--radius-annotation-editor);
   box-shadow: var(--shadow-overlay);
 }
 .browser-annotation-editor-row {

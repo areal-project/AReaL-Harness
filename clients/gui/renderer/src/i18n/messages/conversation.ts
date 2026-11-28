@@ -148,4 +148,84 @@ export const conversationMessages = {
     "zh-CN": "显示置顶摘要 · {summary}",
     en: "Show pinned summary · {summary}",
   },
+  "chat.history.loadingInherited": {
+    "zh-CN": "正在加载继承历史…",
+    en: "Loading inherited history…",
+  },
+  "chat.history.inheritedFailed": {
+    "zh-CN": "未能读取继承历史，当前对话内容不受影响，可点击重试。",
+    en: "Couldn't load inherited history. Current messages are intact — try again.",
+  },
+  "chat.archived.readonlyNotice": {
+    "zh-CN": "此任务已归档，历史只读。",
+    en: "This task is archived. History is read-only.",
+  },
+  "chat.turn.pauseRequested": {
+    "zh-CN": "已请求暂停，正在等待当前步骤结束",
+    en: "Pause requested; waiting for the current step to finish",
+  },
+  "chat.turn.stopRequested": {
+    "zh-CN": "已请求停止，正在等待当前步骤结束",
+    en: "Stop requested; waiting for the current step to finish",
+  },
+  "chat.turn.earlierActivity": {
+    "zh-CN": "早前消息与活动",
+    en: "Earlier messages and activity",
+  },
+  "chat.turn.currentProgress": {
+    "zh-CN": "本轮过程",
+    en: "Turn activity",
+  },
+  "chat.turn.statusCompleted": {
+    "zh-CN": "已完成",
+    en: "Completed",
+  },
+  "chat.turn.statusInterrupted": {
+    "zh-CN": "已停止",
+    en: "Stopped",
+  },
+  "chat.turn.statusFailed": {
+    "zh-CN": "执行失败",
+    en: "Failed",
+  },
+  "chat.fork.label": {
+    "zh-CN": "分支",
+    en: "Branch",
+  },
+  "chat.fork.createFromTurn": {
+    "zh-CN": "从此轮创建聊天分支",
+    en: "Branch conversation from this turn",
+  },
+  "chat.composer.archivedPlaceholder": {
+    "zh-CN": "已归档任务只读",
+    en: "Archived task is read-only",
+  },
+  "chat.composer.goalPlaceholder": {
+    "zh-CN": "描述目标，明确可衡量的结果",
+    en: "Describe the goal with a measurable outcome",
+  },
+  "chat.composer.planPlaceholder": {
+    "zh-CN": "描述任务，生成计划…",
+    en: "Describe the task to build a plan…",
+  },
+  "chat.composer.viewWorkflowResult": {
+    "zh-CN": "查看关联工作流结果",
+    en: "View linked workflow result",
+  },
+  "chat.composer.annotationEmptyBlocksSend": {
+    "zh-CN": "存在空白标注，请补充说明或删除后再发送。",
+    en: "Fill in or remove empty annotations before sending.",
+  },
+  "chat.composer.annotationEditingBlocksSend": {
+    "zh-CN": "请先完成或取消当前标注编辑后再发送。",
+    en: "Finish or cancel the active annotation edit before sending.",
+  },
+  "chat.composer.annotationRequiredInline": {
+    "zh-CN": "请填写标注说明，或点击右侧删除按钮移除。",
+    en: "Add a note for this annotation, or remove it.",
+  },
+  "chat.composer.annotationEmptyCount": {
+    "zh-CN": "{count} 条待补充",
+    en: "{count, plural, one {# needs a note} other {# need notes}}",
+  },
 } as const;
