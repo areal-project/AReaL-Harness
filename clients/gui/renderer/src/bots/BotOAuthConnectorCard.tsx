@@ -321,7 +321,7 @@ export function BotOAuthConnectorCard({
   const effectiveError = localError || state.lastError;
 
   return (
-    <section className="bot-panel-card" data-testid={`${testIdPrefix}-card`}>
+    <section className="bot-svc-row-block" data-testid={`${testIdPrefix}-card`}>
       <div className="bot-service-head">
         <div className="bot-service-identity">
           <BotServiceIcon kind={iconKind} />
@@ -329,13 +329,22 @@ export function BotOAuthConnectorCard({
             <div className="bot-service-title-row">
               <h2>{title}</h2>
               {isConnected ? (
-                <Badge tone="success">{verifying ? "检查中…" : "已连接"}</Badge>
+                <span className="bot-svc-state-inline">
+                  <span className="bot-cap-dot is-ok" aria-hidden="true" />
+                  <span>{verifying ? "检查中…" : "已连接"}</span>
+                </span>
               ) : !state.available ? (
                 <Badge tone="neutral">服务端暂未开启</Badge>
               ) : isPending ? (
-                <Badge tone="warning">等待完成授权</Badge>
+                <span className="bot-svc-state-inline is-warn">
+                  <span className="bot-cap-dot is-warn" aria-hidden="true" />
+                  <span>等待完成授权</span>
+                </span>
               ) : state.status === "expired" ? (
-                <Badge tone="warning">已过期</Badge>
+                <span className="bot-svc-state-inline is-warn">
+                  <span className="bot-cap-dot is-warn" aria-hidden="true" />
+                  <span>已过期</span>
+                </span>
               ) : null}
             </div>
             <p className="bot-row-sub">
@@ -348,7 +357,7 @@ export function BotOAuthConnectorCard({
           </div>
         </div>
 
-        {/* 单一尾部控件：未连=主按钮，已连=··· 菜单 */}
+        {/* 单一尾部控件：未连=主胶囊按钮，已连=··· 菜单 */}
         {isConnected ? (
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -394,6 +403,7 @@ export function BotOAuthConnectorCard({
             type="button"
             variant={isPending || (mode === "pat" && editingToken) ? "outline" : "default"}
             size="sm"
+            shape="pill"
             disabled={busy || !state.available}
             onClick={handlePrimaryConnectClick}
             data-testid={`${testIdPrefix}-connect-btn`}

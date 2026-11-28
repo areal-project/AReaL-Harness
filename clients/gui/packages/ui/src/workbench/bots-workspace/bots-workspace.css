@@ -23,6 +23,7 @@
 }
 
 .bots-stage {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -498,11 +499,10 @@
 .bot-auth-card,
 .bot-empty-templates-card {
   width: 100%;
-  border-radius: var(--radius-panel);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-surface-card);
-  box-shadow: var(--shadow-subtle);
-  padding: var(--spacing-5);
+  border-radius: var(--radius-dialog);
+  border: 1px solid var(--color-border-hairline);
+  background: var(--color-background);
+  padding: var(--spacing-6);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
@@ -667,14 +667,13 @@
   color: var(--color-foreground-subtle);
 }
 
-/* Header & Unified Progress Strip（极净单行顶栏 + 按需弹出环境浮层） */
+/* Header & Unified Progress Strip（极净单行顶栏 + 按需弹出双组浮层） */
 .bot-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-3);
   padding: var(--spacing-3) var(--spacing-6);
-  border-bottom: 1px solid var(--color-border-hairline);
   flex-shrink: 0;
 }
 
@@ -711,8 +710,42 @@
 .bot-header-popover {
   display: flex;
   flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 264px;
+}
+
+.bot-header-popover-group {
+  display: flex;
+  flex-direction: column;
   gap: var(--spacing-1);
-  min-width: 240px;
+}
+
+.bot-account-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 224px;
+}
+
+.bot-account-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2) var(--spacing-2);
+  border-bottom: 1px solid var(--color-border-hairline);
+  margin-bottom: var(--spacing-1);
+}
+
+.bot-account-popover-head strong {
+  font-size: var(--text-ui-caption);
+  font-weight: 600;
+  color: var(--color-foreground);
+}
+
+.bot-account-popover-head span {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
 }
 
 .bot-header-popover-label {
@@ -742,8 +775,56 @@
   background: var(--color-success);
 }
 
+.bot-cap-dot.is-warn {
+  background: var(--color-warning);
+}
+
 .bot-cap-dot.is-error {
   background: var(--color-destructive);
+}
+
+/* A1 外部新回信 / 阻塞轻浮 1 行微提示（平时零占位） */
+.bot-inbound-toast-wrap {
+  padding: 0 var(--spacing-6) var(--spacing-1);
+  flex-shrink: 0;
+}
+
+.bot-inbound-toast {
+  max-width: var(--reading-width-compact);
+  margin: 0 auto;
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-hairline);
+  box-shadow: var(--shadow-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground);
+  animation: bot-label-in var(--motion-normal) var(--ease-enter) both;
+}
+
+.bot-inbound-toast-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.bot-inbound-toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-inbound-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-shrink: 0;
 }
 
 .bot-cap-device-name {
@@ -846,8 +927,7 @@
   gap: var(--spacing-2);
 }
 
-.bot-todo-item,
-.bot-surface-check-item {
+.bot-todo-item {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -855,6 +935,14 @@
   padding: var(--spacing-2);
   border-radius: var(--radius-inset);
   background: var(--color-surface-fog);
+}
+
+.bot-surface-check-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) 0;
 }
 
 .bot-todo-copy,
@@ -1084,13 +1172,20 @@
 }
 
 .bot-user-bubble {
-  max-width: 82%;
-  border-radius: var(--radius-composer);
+  max-width: 78%;
+  border-radius: var(--radius-message) var(--radius-message) var(--radius-compact)
+    var(--radius-message);
   background: var(--color-surface-elevated);
   padding: var(--spacing-3) var(--spacing-4);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
+}
+
+.bot-steer-tag {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+  padding-right: var(--spacing-1);
 }
 
 .bot-user-text {
@@ -1131,7 +1226,7 @@
   background: var(--color-success);
 }
 
-/* 参照 Dots 对话气泡模式：助手回复收敛在柔和无边框圆角卡片内，表格或代码块自动撑满阅读列。 */
+/* 参照 Dots × Grok 柔雾气泡：非对称圆角、无硬边框，表格或代码块自动撑满阅读列。 */
 .bot-assistant-bubble {
   display: flex;
   flex-direction: column;
@@ -1139,13 +1234,50 @@
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  border-radius: var(--radius-composer);
+  border-radius: var(--radius-message) var(--radius-message) var(--radius-message)
+    var(--radius-compact);
   background: var(--color-surface-fog);
   padding: var(--spacing-3) var(--spacing-4);
 }
 
 .bot-assistant-bubble:has(table, pre, .conversation-code-block) {
   width: 100%;
+}
+
+.bot-assistant-prose-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.bot-fold-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--spacing-8);
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--color-surface-fog));
+}
+
+@keyframes bot-cursor-blink {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.bot-stream-cursor {
+  display: inline-block;
+  width: calc(var(--spacing-1) * 1.5);
+  height: var(--text-conversation);
+  margin-left: var(--spacing-1);
+  vertical-align: text-bottom;
+  border-radius: var(--radius-indicator);
+  background: var(--color-foreground-subtlest);
+  animation: bot-cursor-blink var(--motion-cycle) var(--ease-in-out) var(--motion-loop);
 }
 
 .bot-assistant-prose {
@@ -1251,7 +1383,9 @@
   .bot-steps-list,
   .bot-live-activity-label,
   .bot-receipt-check,
-  .bot-prompt-settled {
+  .bot-prompt-settled,
+  .bot-inbound-toast,
+  .bot-stream-cursor {
     animation: none;
   }
 }
@@ -2187,4 +2321,472 @@
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-ui-sm);
+}
+
+.bot-inbox-origin-tag {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+}
+
+/* 审批形态 1 · Grok 轻盈动作卡 & 1 行结算条 */
+.bot-approval-lite-host {
+  width: 100%;
+  max-width: var(--reading-width-compact);
+}
+
+.bot-approval-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.bot-approval-footer-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.bot-approval-footer-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.bot-approval-edit-hint {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+}
+
+.bot-approval-risk-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-inset);
+  background: color-mix(in oklab, var(--color-warning) 10%, transparent);
+  color: var(--color-foreground);
+}
+
+.bot-approval-risk-line.is-danger {
+  background: color-mix(in oklab, var(--color-destructive) 10%, transparent);
+  color: var(--color-destructive);
+}
+
+.bot-approval-risk-dot {
+  width: calc(var(--spacing-1) * 1.5);
+  height: calc(var(--spacing-1) * 1.5);
+  margin-top: calc(var(--spacing-1) * 1.5);
+  border-radius: var(--radius-pill);
+  background: var(--color-warning);
+  flex-shrink: 0;
+}
+
+.bot-approval-risk-dot.is-danger {
+  background: var(--color-destructive);
+}
+
+.bot-approval-context-line {
+  margin: 0;
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-approval-draft-box {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-fog);
+  border: 1px solid transparent;
+  text-align: left;
+  transition: border-color var(--motion-fast) var(--ease-standard);
+}
+
+.bot-approval-draft-box:hover {
+  border-color: var(--color-border-subtle);
+}
+
+.bot-approval-draft-text {
+  font-size: var(--text-ui-base);
+  line-height: var(--line-height-ui);
+  color: var(--color-foreground);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bot-approval-settled-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  max-width: 100%;
+}
+
+.bot-approval-settled-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-approval-settled-dot {
+  width: calc(var(--spacing-1) * 1.5);
+  height: calc(var(--spacing-1) * 1.5);
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.bot-approval-settled-dot.is-ok {
+  background: var(--color-success);
+}
+
+.bot-approval-settled-dot.is-muted {
+  background: var(--color-foreground-subtlest);
+}
+
+.bot-approval-settled-copy strong {
+  font-weight: 500;
+  color: var(--color-foreground);
+}
+
+/* A2 Diff 着色与轻盈 Checklist */
+.bot-card-diff-box {
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-inset);
+  background: var(--color-surface-fog);
+  border: 1px solid var(--color-border-hairline);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui-xs);
+  line-height: var(--line-height-ui);
+  overflow-x: auto;
+  max-height: 280px;
+}
+
+.bot-diff-line {
+  white-space: pre;
+  color: var(--color-foreground-subtle);
+}
+
+.bot-diff-line.is-ctx {
+  color: var(--color-foreground-subtlest);
+}
+
+.bot-diff-line.is-add {
+  color: var(--color-success);
+}
+
+.bot-diff-line.is-del {
+  color: var(--color-destructive);
+}
+
+.bot-surface-check-left {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.bot-surface-check-dot {
+  width: calc(var(--spacing-1) * 1.5);
+  height: calc(var(--spacing-1) * 1.5);
+  margin-top: calc(var(--spacing-1) * 1.5);
+  border-radius: var(--radius-pill);
+  background: var(--color-foreground-subtlest);
+  flex-shrink: 0;
+}
+
+.bot-surface-check-dot.is-done {
+  background: var(--color-success);
+}
+
+.bot-surface-check-dot.is-in_progress {
+  background: var(--color-brand);
+}
+
+.bot-surface-check-dot.is-blocked {
+  background: var(--color-destructive);
+}
+
+.bot-surface-check-status {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+  flex-shrink: 0;
+}
+
+.bot-surface-check-status.is-done {
+  color: var(--color-success);
+}
+
+.bot-surface-check-status.is-blocked {
+  color: var(--color-destructive);
+}
+
+/* B2 4 种非理想态 · 柔和中性内联卡与居中唤醒态 */
+.bot-quiet-notice {
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-fog);
+  border: 1px solid var(--color-border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  font-size: var(--text-ui-sm);
+}
+
+.bot-quiet-notice-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-foreground);
+}
+
+.bot-quiet-notice-row strong {
+  font-weight: 500;
+}
+
+.bot-quiet-notice-desc {
+  margin: 0;
+  font-size: var(--text-ui-sm);
+  line-height: var(--line-height-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-quiet-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.bot-waking-center {
+  padding: var(--spacing-8) var(--spacing-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--spacing-2);
+}
+
+.bot-waking-title {
+  font-size: var(--text-ui-base);
+  font-weight: 500;
+  color: var(--color-foreground);
+}
+
+.bot-waking-sub {
+  margin: 0;
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+  max-width: var(--reading-width-compact);
+}
+
+/* Page 2 · 极简待拍板清零流 & 单列分组连接服务 */
+.bot-subpage-quiet {
+  background: var(--color-background);
+}
+
+.bot-inbox-col,
+.bot-svc-col {
+  max-width: var(--reading-width-compact);
+  gap: var(--spacing-6);
+}
+
+.bot-inbox-head,
+.bot-svc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.bot-inbox-head h1,
+.bot-svc-head h1 {
+  margin: 0;
+  font-size: var(--text-page-title);
+  line-height: var(--line-height-title);
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading-tight);
+}
+
+.bot-inbox-quiet-foot {
+  margin: 0;
+  text-align: center;
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+}
+
+.bot-svc-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.bot-svc-group-title {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+  padding-left: var(--spacing-1);
+}
+
+.bot-svc-group-list {
+  border-radius: var(--radius-dialog);
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-hairline);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-svc-row-block {
+  padding: var(--spacing-4);
+  border-bottom: 1px solid var(--color-border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.bot-svc-row-block:last-child {
+  border-bottom: none;
+}
+
+.bot-svc-state-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-svc-state-inline.is-warn {
+  color: var(--color-warning);
+}
+
+/* B1 4 板块极简抽屉内联分组 */
+.bot-overview-hero-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  text-align: left;
+}
+
+.bot-overview-hero-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.bot-inspector-sec-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtlest);
+  padding: 0 var(--spacing-1);
+}
+
+.bot-insp-flat-card {
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-fog);
+  padding: var(--spacing-1) var(--spacing-3);
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-insp-mem-row,
+.bot-insp-art-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) 0;
+  border-bottom: 1px solid var(--color-border-hairline);
+  font-size: var(--text-ui-sm);
+}
+
+.bot-insp-mem-row:last-child,
+.bot-insp-art-row:last-child {
+  border-bottom: none;
+}
+
+.bot-insp-mem-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.bot-insp-mem-copy strong {
+  font-size: var(--text-ui-sm);
+  font-weight: 500;
+  color: var(--color-foreground);
+}
+
+/* C1 10 秒新建 Bot 上岗仪式 */
+.bot-ceremony-pickers {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.bot-ceremony-tpl-row,
+.bot-ceremony-grants {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-2);
+}
+
+.bot-ceremony-grant-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1) var(--spacing-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-hairline);
+  background: var(--color-surface-fog);
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground);
+}
+
+/* C2 & C3 窄屏 / 移动端响应适配（外出 3 秒单手拍板与轻盈对话） */
+@media (max-width: 640px) {
+  .bot-header,
+  .bot-messages-scroll,
+  .bot-composer-wrap,
+  .bot-subpage-body,
+  .bot-inbound-toast-wrap {
+    padding-inline: var(--spacing-4);
+  }
+
+  .bot-inspector-pane {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    z-index: var(--layer-popover);
+  }
+
+  .bot-approval-footer-btns {
+    width: 100%;
+  }
+
+  .bot-approval-footer-btns > * {
+    flex: 1;
+    min-height: var(--size-touch-target);
+  }
 }

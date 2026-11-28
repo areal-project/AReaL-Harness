@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Clock, MessageSquare, RefreshCw, X } from "lucide-react";
 import { Badge } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
+import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotAsyncWatch, BotExternalThread, BotRoutine, BotTodoItem } from "./botTypes.js";
 
 function routineTodoStats(rt: BotRoutine | null) {
@@ -71,6 +72,7 @@ export function BotProgressStrip({
   routines,
   threads,
   watches = [],
+  quietMode = false,
   onCheckThread,
   onCloseThread,
   onCheckWatch,
@@ -81,6 +83,8 @@ export function BotProgressStrip({
   routines: BotRoutine[];
   threads: BotExternalThread[];
   watches?: BotAsyncWatch[];
+  /** 方向 B / A1 极简模式：平时静默监听零占位（全部收进顶栏状态浮层），仅外部有新回信或阻塞需介入时轻浮 1 行。 */
+  quietMode?: boolean;
   onCheckThread: (
     threadId: string,
   ) => Promise<{ ok: boolean; foundReply: boolean; message: string }>;
@@ -92,12 +96,22 @@ export function BotProgressStrip({
   onDraftFollowUp: (peerName: string, replied: boolean) => void;
   onOpenRoutinesTab: () => void;
 }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
   const [noticeById, setNoticeById] = useState<Record<string, string>>({});
+  const [dismissedToastIds, setDismissedToastIds] = useState<Record<string, boolean>>({});
 
   const openThreads = useMemo(() => threads.filter((t) => t.status !== "closed"), [threads]);
+  const repliedThreads = useMemo(
+    () => openThreads.filter((t) => t.status === "replied"),
+    [openThreads],
+  );
+  const escalatedThreads = useMemo(
+    () => openThreads.filter((t) => t.status === "escalated"),
+    [openThreads],
+  );
   const awaitingThreads = useMemo(
     () => openThreads.filter((t) => t.status === "awaiting_reply" || t.status === "escalated"),
     [openThreads],
@@ -122,6 +136,112 @@ export function BotProgressStrip({
       null
     );
   }, [routines]);
+
+  if (quietMode) {
+    const urgentThread =
+      repliedThreads.find((t) => !dismissedToastIds[t.id]) ??
+      escalatedThreads.find((t) => !dismissedToastIds[t.id]) ??
+      null;
+    const blockedRoutine =
+      primaryRoutine &&
+      (primaryRoutine.phase === "blocked" || primaryRoutine.phase === "awaiting_owner") &&
+      !dismissedToastIds[primaryRoutine.id]
+        ? primaryRoutine
+        : null;
+
+    if (!urgentThread && !blockedRoutine) return null;
+
+    if (urgentThread) {
+      const isReplied = urgentThread.status === "replied";
+      return (
+        <div className="bot-inbound-toast-wrap" data-testid="bot-inbound-toast">
+          <div className="bot-inbound-toast" role="status">
+            <span className="bot-inbound-toast-left">
+              <span
+                className={
+                  isReplied ? "bot-progress-dot is-success" : "bot-progress-dot is-warning"
+                }
+                aria-hidden="true"
+              />
+              <span className="bot-inbound-toast-text">
+                <strong>
+                  {isReplied
+                    ? `${urgentThread.peerName} 刚回复钉钉`
+                    : `${urgentThread.peerName} 需要你介入`}
+                </strong>
+                {urgentThread.replySummary || urgentThread.purpose
+                  ? `：“${urgentThread.replySummary || urgentThread.purpose}”`
+                  : ""}
+              </span>
+            </span>
+            <span className="bot-inbound-toast-actions">
+              <Button
+                type="button"
+                variant="ghost-subtle"
+                size="chip"
+                shape="pill"
+                onClick={() => onDraftFollowUp(urgentThread.peerName, isReplied)}
+                data-testid="bot-inbound-toast-reply"
+              >
+                {isReplied ? t("bots.toast.bringFollowUp") : t("bots.toast.draftFollowUp")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("bots.toast.dismiss")}
+                onClick={() => {
+                  setDismissedToastIds((prev) => ({ ...prev, [urgentThread.id]: true }));
+                  if (isReplied) void onCloseThread(urgentThread.id);
+                }}
+                data-testid="bot-inbound-toast-dismiss"
+              >
+                <X size={13} />
+              </Button>
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    if (blockedRoutine) {
+      return (
+        <div className="bot-inbound-toast-wrap" data-testid="bot-inbound-toast">
+          <div className="bot-inbound-toast" role="status">
+            <span className="bot-inbound-toast-left">
+              <span className="bot-progress-dot is-warning" aria-hidden="true" />
+              <span className="bot-inbound-toast-text">
+                <strong>{blockedRoutine.title}</strong>
+                <span> · {routinePhaseLabel(blockedRoutine)}</span>
+              </span>
+            </span>
+            <span className="bot-inbound-toast-actions">
+              <Button
+                type="button"
+                variant="ghost-subtle"
+                size="chip"
+                shape="pill"
+                onClick={onOpenRoutinesTab}
+              >
+                {t("bots.toast.viewTasks")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("bots.toast.dismiss")}
+                onClick={() =>
+                  setDismissedToastIds((prev) => ({ ...prev, [blockedRoutine.id]: true }))
+                }
+              >
+                <X size={13} />
+              </Button>
+            </span>
+          </div>
+        </div>
+      );
+    }
+  }
 
   if (!primaryRoutine && openThreads.length === 0 && platformWatches.length === 0) return null;
 
@@ -354,7 +474,7 @@ export function BotProgressStrip({
                             }}
                           >
                             <MessageSquare size={12} />
-                            {th.status === "replied" ? "起草回复" : "起草跟进"}
+                            {th.status === "replied" ? "起草回复" : t("bots.toast.draftFollowUp")}
                           </Button>
                         )}
                         <Button

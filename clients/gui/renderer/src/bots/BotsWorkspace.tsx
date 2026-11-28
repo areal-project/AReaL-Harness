@@ -16,7 +16,11 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../compon
 import { Spinner } from "../components/ui/spinner.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotServices } from "../host-bots.js";
-import { QUICK_BOT_TEMPLATES, type QuickBotTemplate } from "./botTypes.js";
+import {
+  QUICK_BOT_TEMPLATES,
+  type PlatformConnectorProvider,
+  type QuickBotTemplate,
+} from "./botTypes.js";
 import { useBotsWorkspace } from "./useBotsWorkspace.js";
 import { BotMascot, type BotMascotMood } from "./BotMascot.js";
 import { BotSidebar } from "./BotSidebar.js";
@@ -31,6 +35,13 @@ import { BotInspectorPane } from "./BotInspectorPane.js";
 import { CreateBotDialog, GatewayConfigDialog } from "./BotDialogs.js";
 import { formatUserError } from "./botErrorCopy.js";
 import { stripMarkdown } from "./botReconcile.js";
+
+const CONNECTOR_LABELS: Record<PlatformConnectorProvider, string> = {
+  dingtalk: "钉钉",
+  jiuzhou: "九州发布",
+  antcode: "AntCode",
+  arena: "Arena",
+};
 
 export function BotsWorkspace({
   service,
@@ -58,6 +69,10 @@ export function BotsWorkspace({
   const [capsOpen, setCapsOpen] = useState(false);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [celebratingBotId, setCelebratingBotId] = useState<string | null>(null);
+  const [dismissedExpiredProviders, setDismissedExpiredProviders] = useState<
+    Record<string, boolean>
+  >({});
+  const [steeredMsgIds, setSteeredMsgIds] = useState<Set<string>>(() => new Set());
   const prevComputerStateRef = useRef<{ botId: string; state: string } | null>(null);
   const [, bumpDraft] = useState(0);
   const chipsByKeyRef = useRef<Map<string, BotComposerChip[]>>(new Map());
@@ -90,7 +105,7 @@ export function BotsWorkspace({
     }
   }, [selectedBot?.id, selectedBot?.computerState, selectedBot?.pendingApprovalCount]);
 
-  const openInspectorFromCaps = (tab: "computer" | "overview") => {
+  const openInspectorFromCaps = (tab: "computer" | "overview" | "routines") => {
     setCapsOpen(false);
     model.openInspector(tab);
     if (typeof window !== "undefined") {
@@ -303,12 +318,15 @@ export function BotsWorkspace({
             : selectedBot.computerState === "idle" && selectedBot.activeRoutineCount === 0
               ? "sleep"
               : "idle";
-    const activeWatchCount = (model.activeWatchesByBot[selectedBot.id] ?? []).filter(
-      (w) => w.active,
-    ).length;
-    const activeRoutineCount = (model.routinesByBot[selectedBot.id] ?? []).filter(
+    const activeWatches = (model.activeWatchesByBot[selectedBot.id] ?? []).filter((w) => w.active);
+    const activeRoutines = (model.routinesByBot[selectedBot.id] ?? []).filter(
       (r) => r.status !== "done" && r.status !== "cancelled",
-    ).length;
+    );
+    const openThreads = (model.threadsByBot[selectedBot.id] ?? []).filter(
+      (th) => th.status !== "closed",
+    );
+    const activeWatchCount = activeWatches.length;
+    const activeRoutineCount = activeRoutines.length;
     const backgroundActivityCount = activeWatchCount + activeRoutineCount;
     const quietStatusLabel =
       backgroundActivityCount > 0
@@ -316,6 +334,49 @@ export function BotsWorkspace({
         : primaryDevice
           ? primaryDevice.name
           : t(`bots.state.${selectedBot.computerState}`);
+
+    const streamPhase = model.gatewayStatus?.streamState.phase ?? "disconnected";
+    const streamDisconnected = model.signedIn && streamPhase === "error";
+    const expiredEntry = (
+      ["dingtalk", "jiuzhou", "antcode", "arena"] as PlatformConnectorProvider[]
+    ).find(
+      (provider) =>
+        model.connectors[provider]?.status === "expired" && !dismissedExpiredProviders[provider],
+    );
+    const expiredService = expiredEntry
+      ? { provider: expiredEntry, label: CONNECTOR_LABELS[expiredEntry] }
+      : null;
+
+    const handleSendMessage = async (text: string) => {
+      const liveSnap = model.timelineStore.getSnapshot(selectedBot.id);
+      const isLiveSteering = Boolean(
+        isSending ||
+        selectedBot.computerState === "working" ||
+        liveSnap.activity?.active ||
+        liveSnap.streaming,
+      );
+      const prevIds = new Set((model.messagesByBot[selectedBot.id] ?? []).map((m) => m.id));
+      const outcome = await model.sendMessage(selectedBot.id, text);
+      if (isLiveSteering && outcome === "sent") {
+        // 标记最近一次在忙碌中发送的用户消息，用于对话流展示「实时插话纠偏」微眉标。
+        window.requestAnimationFrame(() => {
+          const msgs = model.messagesByBot[selectedBot.id] ?? [];
+          for (let i = msgs.length - 1; i >= 0; i -= 1) {
+            const candidate = msgs[i];
+            if (candidate && candidate.role === "user" && !prevIds.has(candidate.id)) {
+              setSteeredMsgIds((prev) => {
+                const next = new Set(prev);
+                next.add(candidate.id);
+                if (candidate.clientMsgId) next.add(candidate.clientMsgId);
+                return next;
+              });
+              break;
+            }
+          }
+        });
+      }
+      return outcome;
+    };
 
     return (
       <div className="bots-stage">
@@ -372,69 +433,155 @@ export function BotsWorkspace({
                 />
                 <PopoverContent align="end" side="bottom">
                   <div className="bot-header-popover">
-                    <PopoverTitle>{t("bots.header.capabilitiesLabel")}</PopoverTitle>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      align="start"
-                      className="w-full"
-                      title={t("bots.header.capCloudTitle", {
-                        state: t(`bots.state.${selectedBot.computerState}`),
-                      })}
-                      onClick={() => openInspectorFromCaps("computer")}
-                      data-testid="bot-cap-cloud"
-                    >
-                      <Monitor size={13} />
-                      <span className="bot-header-popover-label">{t("bots.header.capCloud")}</span>
-                      <span className="bot-header-popover-meta">
-                        {t(`bots.state.${selectedBot.computerState}`)}
-                      </span>
-                    </Button>
-                    {model.dingTalkConnector.status === "connected" && (
+                    {(activeRoutines.length > 0 ||
+                      activeWatches.length > 0 ||
+                      openThreads.length > 0) && (
+                      <div className="bot-header-popover-group">
+                        <PopoverTitle>{t("bots.header.watchingSection")}</PopoverTitle>
+                        {activeRoutines.slice(0, 3).map((rt) => (
+                          <Button
+                            key={rt.id}
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            align="start"
+                            className="w-full"
+                            onClick={() => openInspectorFromCaps("routines")}
+                          >
+                            <span
+                              className={
+                                rt.phase === "blocked" || rt.status === "paused"
+                                  ? "bot-cap-dot is-warn"
+                                  : "bot-cap-dot is-ok"
+                              }
+                              aria-hidden="true"
+                            />
+                            <span className="bot-header-popover-label">{rt.title}</span>
+                            <span className="bot-header-popover-meta">
+                              {rt.scheduleLabel || t("bots.header.silentPatrol")}
+                            </span>
+                          </Button>
+                        ))}
+                        {openThreads.slice(0, 2).map((th) => (
+                          <Button
+                            key={th.id}
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            align="start"
+                            className="w-full"
+                            onClick={() => openInspectorFromCaps("routines")}
+                          >
+                            <span
+                              className={
+                                th.status === "replied"
+                                  ? "bot-cap-dot is-ok"
+                                  : "bot-cap-dot is-warn"
+                              }
+                              aria-hidden="true"
+                            />
+                            <span className="bot-header-popover-label">
+                              {th.status === "replied"
+                                ? `${th.peerName} 已回复`
+                                : `等待 ${th.peerName} 回复`}
+                            </span>
+                            <span className="bot-header-popover-meta">
+                              {t("bots.header.dingtalkDm")}
+                            </span>
+                          </Button>
+                        ))}
+                        {activeWatches
+                          .filter((w) => w.provider !== "dingtalk")
+                          .slice(0, 2)
+                          .map((w) => (
+                            <Button
+                              key={w.id}
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              align="start"
+                              className="w-full"
+                              onClick={() => openInspectorFromCaps("routines")}
+                            >
+                              <span className="bot-cap-dot is-ok" aria-hidden="true" />
+                              <span className="bot-header-popover-label">
+                                {w.targetSummary || w.externalRefId}
+                              </span>
+                              <span className="bot-header-popover-meta">
+                                {t("bots.header.silentWatch")}
+                              </span>
+                            </Button>
+                          ))}
+                      </div>
+                    )}
+
+                    <div className="bot-header-popover-group">
+                      <PopoverTitle>{t("bots.header.envSection")}</PopoverTitle>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         align="start"
                         className="w-full"
-                        title={t("bots.header.capDingtalkTitle")}
-                        onClick={() => openInspectorFromCaps("overview")}
-                        data-testid="bot-cap-dingtalk"
+                        title={t("bots.header.capCloudTitle", {
+                          state: t(`bots.state.${selectedBot.computerState}`),
+                        })}
+                        onClick={() => openInspectorFromCaps("computer")}
+                        data-testid="bot-cap-cloud"
                       >
-                        <MessageSquare size={13} />
+                        <Monitor size={13} />
                         <span className="bot-header-popover-label">
-                          {t("bots.header.capDingtalk")}
+                          {t("bots.header.capCloud")}
                         </span>
                         <span className="bot-header-popover-meta">
-                          {t("bots.header.capConnected")}
+                          {t(`bots.state.${selectedBot.computerState}`)}
                         </span>
                       </Button>
-                    )}
-                    {primaryDevice && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        align="start"
-                        className="w-full"
-                        title={primaryDevice.name}
-                        onClick={() => openInspectorFromCaps("overview")}
-                        data-testid="bot-cap-device"
-                      >
-                        <Laptop size={13} />
-                        <span className="bot-header-popover-label">
-                          {grantedDevices.length > 1
-                            ? t("bots.header.capDeviceCount", { count: grantedDevices.length })
-                            : primaryDevice.name}
-                        </span>
-                        <span className="bot-header-popover-meta">
-                          {primaryDevice.online
-                            ? t("bots.header.capDeviceOnline")
-                            : t("bots.header.capDeviceOffline")}
-                        </span>
-                      </Button>
-                    )}
+                      {model.dingTalkConnector.status === "connected" && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          align="start"
+                          className="w-full"
+                          title={t("bots.header.capDingtalkTitle")}
+                          onClick={() => openInspectorFromCaps("overview")}
+                          data-testid="bot-cap-dingtalk"
+                        >
+                          <MessageSquare size={13} />
+                          <span className="bot-header-popover-label">
+                            {t("bots.header.capDingtalk")}
+                          </span>
+                          <span className="bot-header-popover-meta">
+                            {t("bots.header.capConnected")}
+                          </span>
+                        </Button>
+                      )}
+                      {primaryDevice && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          align="start"
+                          className="w-full"
+                          title={primaryDevice.name}
+                          onClick={() => openInspectorFromCaps("overview")}
+                          data-testid="bot-cap-device"
+                        >
+                          <Laptop size={13} />
+                          <span className="bot-header-popover-label">
+                            {grantedDevices.length > 1
+                              ? t("bots.header.capDeviceCount", { count: grantedDevices.length })
+                              : primaryDevice.name}
+                          </span>
+                          <span className="bot-header-popover-meta">
+                            {primaryDevice.online
+                              ? t("bots.header.capDeviceOnline")
+                              : t("bots.header.capDeviceOffline")}
+                          </span>
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -484,6 +631,7 @@ export function BotsWorkspace({
           )}
 
           <BotProgressStrip
+            quietMode
             routines={model.routinesByBot[selectedBot.id] ?? []}
             threads={model.threadsByBot[selectedBot.id] ?? []}
             watches={model.activeWatchesByBot[selectedBot.id] ?? []}
@@ -511,6 +659,14 @@ export function BotsWorkspace({
             reconciling={Boolean(model.reconcilingByBot[selectedBot.id])}
             resolvingApproval={model.resolvingApproval}
             answeringPrompt={model.answeringPrompt}
+            streamDisconnected={streamDisconnected}
+            expiredService={expiredService}
+            steeredMsgIds={steeredMsgIds}
+            onReconnectStream={() => void model.reconnectStream()}
+            onReauthExpiredService={() => model.setActiveView("services")}
+            onDismissExpiredService={(provider) =>
+              setDismissedExpiredProviders((prev) => ({ ...prev, [provider]: true }))
+            }
             onStarterPrompt={(text) => void model.sendMessage(selectedBot.id, text)}
             onRefreshMessages={() => void model.syncBotChat(selectedBot.id)}
             onRecoverUnknown={() => {
@@ -543,9 +699,10 @@ export function BotsWorkspace({
             chips={chips}
             onChipsChange={(next) => setChipsForKey(draftKey, next)}
             busy={isSending}
+            waking={selectedBot.computerState === "waking"}
             blockedByUnknown={blockedByUnknown}
             grantedDevices={grantedDevices}
-            onSend={(text) => model.sendMessage(selectedBot.id, text)}
+            onSend={handleSendMessage}
             onInterrupt={() => void model.interruptBot(selectedBot.id)}
             onUploadAttachment={(params) => model.uploadAttachment(selectedBot.id, params)}
           />
@@ -599,8 +756,20 @@ export function BotsWorkspace({
       <CreateBotDialog
         open={createOpen}
         initialCount={model.bots.length}
+        connectors={model.connectors}
+        userDevices={model.userDevices}
         onOpenChange={setCreateOpen}
-        onCreate={model.createBot}
+        onCreate={async (params, grantDeviceIds) => {
+          const created = await model.createBot(params);
+          if (created && grantDeviceIds && grantDeviceIds.length > 0) {
+            await Promise.all(
+              grantDeviceIds.map((deviceId) =>
+                model.grantBotDevice(created.id, deviceId, "workspace-write", ""),
+              ),
+            );
+          }
+          return created;
+        }}
       />
 
       <GatewayConfigDialog

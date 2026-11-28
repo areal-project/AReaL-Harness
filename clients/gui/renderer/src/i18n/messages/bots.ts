@@ -59,6 +59,10 @@ export const botMessages = {
     "zh-CN": "{count} 进行中",
     en: "{count} active",
   },
+  "bots.sidebar.groupPending": {
+    "zh-CN": "待拍板",
+    en: "Needs OK",
+  },
   "bots.sidebar.groupActive": {
     "zh-CN": "值班运行中",
     en: "On duty",
@@ -167,6 +171,18 @@ export const botMessages = {
   "bots.header.capDeviceOnline": {
     "zh-CN": "在线",
     en: "Online",
+  },
+  "bots.header.watchingSection": {
+    "zh-CN": "后台正在留意",
+    en: "Watching in background",
+  },
+  "bots.header.envSection": {
+    "zh-CN": "可用环境",
+    en: "Environments",
+  },
+  "bots.header.openTasks": {
+    "zh-CN": "查看全部任务",
+    en: "View all tasks",
   },
   "bots.header.capDeviceOffline": {
     "zh-CN": "离线",
@@ -344,13 +360,37 @@ export const botMessages = {
     "zh-CN": "继续使用",
     en: "Stay signed in",
   },
+  "bots.account.popoverGateway": {
+    "zh-CN": "网关连接",
+    en: "Gateway",
+  },
+  "bots.account.popoverQuietHours": {
+    "zh-CN": "静默勿扰时段",
+    en: "Quiet hours",
+  },
+  "bots.account.popoverQuietUnset": {
+    "zh-CN": "未设置",
+    en: "Off",
+  },
+  "bots.account.popoverSettings": {
+    "zh-CN": "账号与服务设置",
+    en: "Account & settings",
+  },
   "bots.create.title": {
-    "zh-CN": "新建专属 Bot",
-    en: "New personal bot",
+    "zh-CN": "请一位新的数字同事上岗",
+    en: "Onboard a new digital teammate",
   },
   "bots.create.subtitle": {
-    "zh-CN": "起名即意图，无需复杂配置。创建后 Bot 会主动和你打招呼并对齐目标。",
-    en: "Name your intent with zero setup forms. Your bot greets you immediately.",
+    "zh-CN": "选个形象、定一句话职责，马上可以开始交代任务",
+    en: "Pick a look, name their role, and start delegating right away.",
+  },
+  "bots.create.grantsLabel": {
+    "zh-CN": "默认能力与电脑授权",
+    en: "Services & computer access",
+  },
+  "bots.create.startWorking": {
+    "zh-CN": "开始共事",
+    en: "Start working together",
   },
   "bots.create.tabCustom": {
     "zh-CN": "自定义创建",
@@ -476,6 +516,46 @@ export const botMessages = {
     "zh-CN": "Enter 发送",
     en: "Enter to steer",
   },
+  "bots.chat.steerTag": {
+    "zh-CN": "实时插话纠偏",
+    en: "Live steer",
+  },
+  "bots.resilience.wakingTitle": {
+    "zh-CN": "正在唤醒专属云端电脑…",
+    en: "Waking cloud computer…",
+  },
+  "bots.resilience.wakingDesc": {
+    "zh-CN": "休眠后首次对话通常需要 5–10 秒，你可以先写好要交代的事",
+    en: "First chat after sleep takes 5–10s. You can draft your message while it wakes.",
+  },
+  "bots.resilience.wsDisconnectedTitle": {
+    "zh-CN": "实时同步已断开",
+    en: "Live sync disconnected",
+  },
+  "bots.resilience.wsDisconnectedHint": {
+    "zh-CN": "历史对话仍可正常翻阅，重连后自动拉齐离线期间的新进展。",
+    en: "History stays readable. Reconnecting syncs any missed updates.",
+  },
+  "bots.resilience.wsReconnectNow": {
+    "zh-CN": "立即重连",
+    en: "Reconnect now",
+  },
+  "bots.resilience.serviceExpiredTitle": {
+    "zh-CN": "{service}授权已过期",
+    en: "{service} authorization expired",
+  },
+  "bots.resilience.serviceExpiredDesc": {
+    "zh-CN": "外发与监听已暂停，历史与草稿完好保留，重新授权后自动恢复。",
+    en: "Outbound actions and watches are paused. History and drafts stay safe until re-authorized.",
+  },
+  "bots.resilience.serviceReauth": {
+    "zh-CN": "重新授权{service}",
+    en: "Re-authorize {service}",
+  },
+  "bots.resilience.later": {
+    "zh-CN": "稍后",
+    en: "Later",
+  },
   "bots.inspector.toggle": {
     "zh-CN": "Bot 详情与面板",
     en: "Bot inspector",
@@ -497,12 +577,24 @@ export const botMessages = {
     en: "Library",
   },
   "bots.inspector.computer": {
-    "zh-CN": "实况",
-    en: "Live",
+    "zh-CN": "电脑",
+    en: "Computer",
   },
   "bots.services.title": {
     "zh-CN": "连接服务",
     en: "Connected services",
+  },
+  "bots.services.quietSubtitle": {
+    "zh-CN": "所有外发与高危动作默认需要你先拍板。",
+    en: "Outbound and high-risk actions always ask for your OK first.",
+  },
+  "bots.services.groupPlatforms": {
+    "zh-CN": "外部平台",
+    en: "External platforms",
+  },
+  "bots.services.groupDevices": {
+    "zh-CN": "已授权电脑",
+    en: "Authorized computers",
   },
   "bots.services.apps": {
     "zh-CN": "应用服务",
@@ -527,5 +619,157 @@ export const botMessages = {
   "bots.delete.cancel": {
     "zh-CN": "保留 Bot",
     en: "Keep bot",
+  },
+  "bots.approval.collapseDetail": {
+    "zh-CN": "收起详情",
+    en: "Hide details",
+  },
+  "bots.approval.showDetail": {
+    "zh-CN": "详情",
+    en: "Details",
+  },
+  "bots.approval.rejectNotePlaceholder": {
+    "zh-CN": "补充暂缓或拒绝原因（可选）",
+    en: "Add a reason (optional)",
+  },
+  "bots.approval.confirmProceed": {
+    "zh-CN": "确认推进",
+    en: "Confirm & proceed",
+  },
+  "bots.approval.defer": {
+    "zh-CN": "暂不",
+    en: "Not now",
+  },
+  "bots.approval.clickToEditHint": {
+    "zh-CN": "点正文可直接改",
+    en: "Click text to edit",
+  },
+  "bots.approval.clickToEditAria": {
+    "zh-CN": "点击修改待发送草稿",
+    en: "Click to edit draft",
+  },
+  "bots.card.codeDiff": {
+    "zh-CN": "代码差异",
+    en: "Code diff",
+  },
+  "bots.composer.unknownPlaceholder": {
+    "zh-CN": "请先点击上方“刷新最新消息”确认上条发送状态，草稿已安全保留",
+    en: "Refresh messages above to confirm your last message. Your draft is safely kept.",
+  },
+  "bots.composer.wakingPlaceholder": {
+    "zh-CN": "电脑正在唤醒，可以先写好要交代的事…",
+    en: "Cloud computer is waking up — draft your message while you wait…",
+  },
+  "bots.composer.draftLockedHint": {
+    "zh-CN": "草稿安全保留 · 锁定防重发",
+    en: "Draft safely kept · Locked to prevent duplicate sends",
+  },
+  "bots.composer.wakingHint": {
+    "zh-CN": "云端电脑唤醒中",
+    en: "Waking cloud computer",
+  },
+  "bots.create.grantDingtalk": {
+    "zh-CN": "钉钉（发前审批）",
+    en: "DingTalk (approval required)",
+  },
+  "bots.create.grantJiuzhou": {
+    "zh-CN": "九州发布",
+    en: "Jiuzhou Release",
+  },
+  "bots.create.grantAntcode": {
+    "zh-CN": "AntCode",
+    en: "AntCode",
+  },
+  "bots.create.grantArena": {
+    "zh-CN": "Arena",
+    en: "Arena",
+  },
+  "bots.inspector.editProfile": {
+    "zh-CN": "编辑资料",
+    en: "Edit profile",
+  },
+  "bots.inspector.memoriesCount": {
+    "zh-CN": "记忆 ({count})",
+    en: "Memories ({count})",
+  },
+  "bots.inspector.memoriesForgetHint": {
+    "zh-CN": "可随时忘掉",
+    en: "Forget anytime",
+  },
+  "bots.inspector.memoriesEmptyDesc": {
+    "zh-CN": "在对话中分享你的偏好或说“记住这件事”，Bot 会自动整理到这里。",
+    en: "Share preferences or say “remember this” in chat and your bot will keep them here.",
+  },
+  "bots.inspector.artifactsCount": {
+    "zh-CN": "产物 ({count})",
+    en: "Artifacts ({count})",
+  },
+  "bots.inspector.artifactsPreviewHint": {
+    "zh-CN": "点击预览",
+    en: "Click to preview",
+  },
+  "bots.inspector.runState": {
+    "zh-CN": "运行状态",
+    en: "Status",
+  },
+  "bots.inspector.autoSleepDesc": {
+    "zh-CN": "空闲时自动休眠省电",
+    en: "Sleeps automatically when idle",
+  },
+  "bots.inspector.keepAlive": {
+    "zh-CN": "常驻保活",
+    en: "Keep alive",
+  },
+  "bots.inspector.keepAliveDesc": {
+    "zh-CN": "开启后随时秒回，不冷启动",
+    en: "Stay warm for instant replies without cold starts",
+  },
+  "bots.chat.pendingConfirm": {
+    "zh-CN": "待确认…",
+    en: "Confirming…",
+  },
+  "bots.toast.bringFollowUp": {
+    "zh-CN": "带入追问",
+    en: "Follow up",
+  },
+  "bots.toast.draftFollowUp": {
+    "zh-CN": "起草跟进",
+    en: "Draft follow-up",
+  },
+  "bots.toast.dismiss": {
+    "zh-CN": "忽略提示",
+    en: "Dismiss",
+  },
+  "bots.toast.viewTasks": {
+    "zh-CN": "查看任务",
+    en: "View tasks",
+  },
+  "bots.services.sync": {
+    "zh-CN": "同步",
+    en: "Sync",
+  },
+  "bots.stream.connectedShort": {
+    "zh-CN": "已连",
+    en: "Connected",
+  },
+  "bots.stream.connectingShort": {
+    "zh-CN": "连接中",
+    en: "Connecting",
+  },
+  "bots.stream.disconnectedShort": {
+    "zh-CN": "未连接",
+    en: "Offline",
+  },
+  "bots.header.silentPatrol": {
+    "zh-CN": "静默巡检",
+    en: "Silent patrol",
+  },
+  "bots.header.dingtalkDm": {
+    "zh-CN": "钉钉单聊",
+    en: "DingTalk DM",
+  },
+  "bots.header.silentWatch": {
+    "zh-CN": "静默监听",
+    en: "Silent watch",
   },
 } as const;

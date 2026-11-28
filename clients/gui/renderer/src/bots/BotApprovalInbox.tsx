@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { ArrowRight, CheckCircle2, RefreshCw } from "lucide-react";
-import { Badge, EmptyState, Spinner } from "@areal/ui";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { EmptyState, Spinner } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotApprovalCard } from "./BotCards.js";
@@ -49,58 +49,57 @@ export function BotApprovalInbox({
   const filtered = useMemo(() => filterApprovalInboxItems(items, category), [category, items]);
 
   return (
-    <div className="bot-subpage" data-testid="bot-approval-inbox">
-      <header className="bot-subpage-header">
-        <div className="bot-subpage-header-copy">
+    <div className="bot-subpage bot-subpage-quiet" data-testid="bot-approval-inbox">
+      <div className="bot-subpage-body bot-inbox-col">
+        <header className="bot-inbox-head">
           <div className="bot-inbox-title-row">
             <h1>{t("bots.inbox.title")}</h1>
-            {totalPending > 0 && <Badge tone="warning">{totalPending}</Badge>}
           </div>
-          <p>{t("bots.inbox.subtitle")}</p>
-        </div>
 
-        <div className="bot-subpage-header-actions">
-          {items.length > 0 && (
-            <div className="bot-inbox-filters" role="group" aria-label={t("bots.inbox.title")}>
-              <Button
-                type="button"
-                size="chip"
-                variant={category === "all" ? "secondary" : "ghost"}
-                onClick={() => setCategory("all")}
-                data-testid="bot-inbox-filter-all"
-              >
-                {t("bots.inbox.filterAll", { count: items.length })}
-              </Button>
-              {categoryChips.map((chip) => (
+          <div className="bot-subpage-header-actions">
+            {items.length > 0 && (
+              <div className="bot-inbox-filters" role="group" aria-label={t("bots.inbox.title")}>
                 <Button
-                  key={chip.key}
                   type="button"
                   size="chip"
-                  variant={category === chip.key ? "secondary" : "ghost"}
-                  onClick={() => setCategory(chip.key)}
-                  data-testid={`bot-inbox-filter-${chip.key}`}
+                  shape="pill"
+                  variant={category === "all" ? "secondary" : "ghost"}
+                  onClick={() => setCategory("all")}
+                  data-testid="bot-inbox-filter-all"
                 >
-                  {chip.label}（{chip.count}）
+                  {t("bots.inbox.filterAll", { count: items.length })}
                 </Button>
-              ))}
-            </div>
-          )}
+                {categoryChips.map((chip) => (
+                  <Button
+                    key={chip.key}
+                    type="button"
+                    size="chip"
+                    shape="pill"
+                    variant={category === chip.key ? "secondary" : "ghost"}
+                    onClick={() => setCategory(chip.key)}
+                    data-testid={`bot-inbox-filter-${chip.key}`}
+                  >
+                    {chip.label}（{chip.count}）
+                  </Button>
+                ))}
+              </div>
+            )}
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={hydrating}
-            onClick={onRefresh}
-            data-testid="bot-inbox-refresh"
-          >
-            <RefreshCw size={13} />
-            {t("bots.inbox.refresh")}
-          </Button>
-        </div>
-      </header>
+            <Button
+              type="button"
+              variant="ghost-subtle"
+              size="icon-sm"
+              disabled={hydrating}
+              aria-label={t("bots.inbox.refresh")}
+              title={t("bots.inbox.refresh")}
+              onClick={onRefresh}
+              data-testid="bot-inbox-refresh"
+            >
+              <RefreshCw size={13} />
+            </Button>
+          </div>
+        </header>
 
-      <div className="bot-subpage-body">
         {hydrating && items.length === 0 ? (
           <div className="bot-inbox-loading" role="status">
             <Spinner />
@@ -109,7 +108,7 @@ export function BotApprovalInbox({
         ) : filtered.length === 0 ? (
           <div className="bot-inbox-empty">
             <EmptyState
-              icon={<CheckCircle2 size={28} />}
+              icon={<BotMascot shape="mint" color="#10B981" size={44} mood="done" />}
               title={
                 totalPending > 0 ? t("bots.inbox.filterEmptyTitle") : t("bots.inbox.emptyTitle")
               }
@@ -122,12 +121,19 @@ export function BotApprovalInbox({
                     type="button"
                     variant="outline"
                     size="sm"
+                    shape="pill"
                     onClick={() => setCategory("all")}
                   >
                     {t("bots.inbox.showAll")}
                   </Button>
                 ) : hasAnyBot ? (
-                  <Button type="button" variant="outline" size="sm" onClick={onBackToChat}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    shape="pill"
+                    onClick={onBackToChat}
+                  >
                     {t("bots.inbox.backToChat")}
                   </Button>
                 ) : undefined
@@ -135,41 +141,52 @@ export function BotApprovalInbox({
             />
           </div>
         ) : (
-          <div className="bot-inbox-list">
-            {filtered.map((item) => (
-              <div
-                key={item.approval.id}
-                className="bot-inbox-entry"
-                data-testid={`bot-inbox-item-${item.approval.id}`}
-              >
-                <div className="bot-inbox-entry-head">
-                  <div className="bot-inbox-origin">
-                    <BotMascot shape={item.avatarShape} color={item.avatarColor} size={22} />
-                    <strong>{item.botName}</strong>
+          <>
+            <div className="bot-inbox-list">
+              {filtered.map((item) => (
+                <div
+                  key={item.approval.id}
+                  className={item.isHighRisk ? "bot-inbox-entry is-danger" : "bot-inbox-entry"}
+                  data-testid={`bot-inbox-item-${item.approval.id}`}
+                >
+                  <div className="bot-inbox-entry-head">
+                    <div className="bot-inbox-origin">
+                      <BotMascot
+                        shape={item.avatarShape}
+                        color={item.avatarColor}
+                        size={22}
+                        mood="pending"
+                      />
+                      <strong>{item.botName}</strong>
+                      {item.providerLabel && (
+                        <span className="bot-inbox-origin-tag">· {item.providerLabel}</span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost-subtle"
+                      size="chip"
+                      onClick={() => onSelectBot(item.botId)}
+                      data-testid={`bot-inbox-open-chat-${item.approval.id}`}
+                    >
+                      {t("bots.inbox.openChat")}
+                      <ArrowRight size={12} />
+                    </Button>
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onSelectBot(item.botId)}
-                    data-testid={`bot-inbox-open-chat-${item.approval.id}`}
-                  >
-                    {t("bots.inbox.openChat")}
-                    <ArrowRight size={13} />
-                  </Button>
-                </div>
 
-                <BotApprovalCard
-                  approval={item.approval}
-                  fallbackTimeMs={item.messageCreatedAt}
-                  resolving={Boolean(resolvingApproval[item.approval.id])}
-                  onResolve={(decision, note, scope, edited) =>
-                    onResolveApproval(item.botId, item.approval.id, decision, note, scope, edited)
-                  }
-                />
-              </div>
-            ))}
-          </div>
+                  <BotApprovalCard
+                    approval={item.approval}
+                    fallbackTimeMs={item.messageCreatedAt}
+                    resolving={Boolean(resolvingApproval[item.approval.id])}
+                    onResolve={(decision, note, scope, edited) =>
+                      onResolveApproval(item.botId, item.approval.id, decision, note, scope, edited)
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            <p className="bot-inbox-quiet-foot">{t("bots.inbox.subtitle")}</p>
+          </>
         )}
       </div>
     </div>

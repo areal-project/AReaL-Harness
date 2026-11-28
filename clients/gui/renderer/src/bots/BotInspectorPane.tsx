@@ -6,7 +6,6 @@ import {
   Copy,
   FileText,
   Laptop,
-  Monitor,
   Pause,
   Pencil,
   Play,
@@ -17,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, ConfirmDialog, EmptyState } from "@areal/ui";
-import { SettingsGroupCard, SettingsRow, SettingsSegmentedTabs } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
@@ -118,7 +117,6 @@ export function BotInspectorPane({
   const [pendingDeleteRoutine, setPendingDeleteRoutine] = useState<BotRoutine | null>(null);
   const [pendingDeleteMemory, setPendingDeleteMemory] = useState<BotMemoryItem | null>(null);
 
-  const [librarySection, setLibrarySection] = useState<"memories" | "artifacts">("memories");
   const [previewArtifact, setPreviewArtifact] = useState<BotArtifact | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dtBusy, setDtBusy] = useState(false);
@@ -198,7 +196,7 @@ export function BotInspectorPane({
     <aside className="bot-inspector-pane" data-testid="bot-inspector-pane" tabIndex={-1}>
       <header className="bot-inspector-header">
         <Tabs value={tab} onValueChange={(v) => onTabChange(v as BotInspectorTab)}>
-          <TabsList aria-label={t("bots.inspector.toggle")}>
+          <TabsList variant="line" aria-label={t("bots.inspector.toggle")}>
             <TabsTrigger value="overview" data-testid="inspector-tab-overview">
               {t("bots.inspector.overview")}
             </TabsTrigger>
@@ -227,94 +225,102 @@ export function BotInspectorPane({
       <div className="bot-inspector-body scrollbar-on-hover">
         {tab === "overview" && (
           <div className="bot-inspector-section-stack">
-            <div className="bot-overview-hero">
-              <BotMascot
-                shape={editing ? editShape : bot.avatarShape}
-                color={editing ? editColor : bot.avatarColor}
-                size={64}
-                interactive
-              />
+            <div className={editing ? "bot-overview-hero is-editing" : "bot-overview-hero"}>
               {!editing ? (
-                <>
-                  <h3>{bot.name}</h3>
-                  {bot.tagline && <p className="bot-overview-tagline">{bot.tagline}</p>}
+                <div className="bot-overview-hero-row">
+                  <BotMascot
+                    shape={bot.avatarShape}
+                    color={bot.avatarColor}
+                    size={42}
+                    interactive
+                  />
+                  <div className="bot-overview-hero-copy">
+                    <h3>{bot.name}</h3>
+                    {bot.tagline && <p className="bot-overview-tagline">{bot.tagline}</p>}
+                  </div>
                   <Button
                     type="button"
-                    variant="outline"
-                    size="sm"
+                    variant="ghost-subtle"
+                    size="icon-sm"
+                    aria-label={t("bots.inspector.editProfile")}
+                    title={t("bots.inspector.editProfile")}
                     onClick={() => setEditing(true)}
                     data-testid="bot-overview-edit-btn"
                   >
-                    <Pencil size={13} />
-                    编辑资料
+                    <Pencil size={14} />
                   </Button>
-                </>
+                </div>
               ) : (
-                <form className="bot-form-stack w-full" onSubmit={(e) => void handleSaveEdit(e)}>
-                  <label className="bot-field">
-                    <span className="bot-field-label">名称</span>
-                    <Input
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      data-testid="bot-edit-name-input"
-                    />
-                  </label>
-                  <div className="bot-field">
-                    <span className="bot-field-label">外观形状</span>
-                    <div className="bot-shape-grid">
-                      {AVATAR_SHAPES.map((sh) => (
-                        <Button
-                          key={sh}
-                          type="button"
-                          variant={editShape === sh ? "outline" : "ghost"}
-                          size="icon"
-                          aria-label={sh}
-                          onClick={() => setEditShape(sh)}
-                        >
-                          <BotMascot shape={sh} color={editColor} size={24} />
-                        </Button>
-                      ))}
+                <>
+                  <BotMascot shape={editShape} color={editColor} size={56} interactive />
+                  <form className="bot-form-stack w-full" onSubmit={(e) => void handleSaveEdit(e)}>
+                    <label className="bot-field">
+                      <span className="bot-field-label">名称</span>
+                      <Input
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        data-testid="bot-edit-name-input"
+                      />
+                    </label>
+                    <div className="bot-field">
+                      <span className="bot-field-label">外观形状</span>
+                      <div className="bot-shape-grid">
+                        {AVATAR_SHAPES.map((sh) => (
+                          <Button
+                            key={sh}
+                            type="button"
+                            variant={editShape === sh ? "outline" : "ghost"}
+                            size="icon"
+                            aria-label={sh}
+                            onClick={() => setEditShape(sh)}
+                          >
+                            <BotMascot shape={sh} color={editColor} size={24} />
+                          </Button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  <div className="bot-field">
-                    <span className="bot-field-label">主题色</span>
-                    <div className="bot-color-grid">
-                      {AVATAR_COLORS.map((col) => (
-                        <Button
-                          key={col}
-                          type="button"
-                          variant={editColor === col ? "outline" : "ghost"}
-                          size="icon"
-                          aria-label={col}
-                          onClick={() => setEditColor(col)}
-                        >
-                          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                            <circle cx="9" cy="9" r="7" fill={col} />
-                          </svg>
-                          {editColor === col && <Check size={11} />}
-                        </Button>
-                      ))}
+                    <div className="bot-field">
+                      <span className="bot-field-label">主题色</span>
+                      <div className="bot-color-grid">
+                        {AVATAR_COLORS.map((col) => (
+                          <Button
+                            key={col}
+                            type="button"
+                            variant={editColor === col ? "outline" : "ghost"}
+                            size="icon"
+                            aria-label={col}
+                            onClick={() => setEditColor(col)}
+                          >
+                            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                              <circle cx="9" cy="9" r="7" fill={col} />
+                            </svg>
+                            {editColor === col && <Check size={11} />}
+                          </Button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  <div className="bot-form-row-actions">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setEditing(false)}
-                    >
-                      放弃修改
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={savingEdit || !editName.trim()}
-                      data-testid="bot-edit-save-btn"
-                    >
-                      {savingEdit ? "保存中…" : "保存资料"}
-                    </Button>
-                  </div>
-                </form>
+                    <div className="bot-form-row-actions">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        shape="pill"
+                        onClick={() => setEditing(false)}
+                      >
+                        放弃修改
+                      </Button>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        shape="pill"
+                        disabled={savingEdit || !editName.trim()}
+                        data-testid="bot-edit-save-btn"
+                      >
+                        {savingEdit ? "保存中…" : "保存资料"}
+                      </Button>
+                    </div>
+                  </form>
+                </>
               )}
             </div>
 
@@ -658,29 +664,28 @@ export function BotInspectorPane({
 
         {tab === "library" && (
           <div className="bot-inspector-section-stack" data-testid="inspector-library-panel">
-            <SettingsSegmentedTabs
-              value={librarySection}
-              onValueChange={setLibrarySection}
-              ariaLabel="资料与记忆分区"
-              items={[
-                { value: "memories", label: `记忆 (${library?.memories.length ?? 0})` },
-                { value: "artifacts", label: `产物 (${library?.artifacts.length ?? 0})` },
-              ]}
-            />
-
-            {librarySection === "memories" &&
-              ((library?.memories.length ?? 0) === 0 ? (
+            <div className="bot-inspector-section-group">
+              <div className="bot-inspector-sec-label">
+                <span>
+                  {t("bots.inspector.memoriesCount", { count: library?.memories.length ?? 0 })}
+                </span>
+                <span>{t("bots.inspector.memoriesForgetHint")}</span>
+              </div>
+              {(library?.memories.length ?? 0) === 0 ? (
                 <EmptyState
                   size="compact"
-                  icon={<BookOpen size={22} />}
+                  icon={<BookOpen size={20} />}
                   title="还没有沉淀记忆"
-                  description="在对话中分享你的偏好、目标或明确说“记住这件事”，Bot 会自动整理到这里。"
+                  description={t("bots.inspector.memoriesEmptyDesc")}
                 />
               ) : (
-                library!.memories.map((mem) => (
-                  <div key={mem.id} className="bot-inspector-card">
-                    <div className="bot-routine-head">
-                      <Badge tone="neutral">{mem.scope}</Badge>
+                <div className="bot-insp-flat-card">
+                  {library!.memories.map((mem) => (
+                    <div key={mem.id} className="bot-insp-mem-row">
+                      <div className="bot-insp-mem-copy">
+                        <strong>{mem.summary}</strong>
+                        {mem.content && <p className="bot-row-sub">{mem.content}</p>}
+                      </div>
                       <Button
                         type="button"
                         variant="ghost"
@@ -688,79 +693,108 @@ export function BotInspectorPane({
                         aria-label="遗忘这条记忆"
                         onClick={() => setPendingDeleteMemory(mem)}
                       >
-                        <Trash2 size={13} />
+                        <X size={13} />
                       </Button>
                     </div>
-                    <strong>{mem.summary}</strong>
-                    {mem.content && <p className="bot-row-sub">{mem.content}</p>}
-                  </div>
-                ))
-              ))}
+                  ))}
+                </div>
+              )}
+            </div>
 
-            {librarySection === "artifacts" &&
-              ((library?.artifacts.length ?? 0) === 0 ? (
+            <div className="bot-inspector-section-group">
+              <div className="bot-inspector-sec-label">
+                <span>
+                  {t("bots.inspector.artifactsCount", { count: library?.artifacts.length ?? 0 })}
+                </span>
+                <span>{t("bots.inspector.artifactsPreviewHint")}</span>
+              </div>
+              {(library?.artifacts.length ?? 0) === 0 ? (
                 <EmptyState
                   size="compact"
-                  icon={<FileText size={22} />}
+                  icon={<FileText size={20} />}
                   title="还没有产出文档"
                   description="后台调研简报、分析报告和归档交付物会保存在这里，随时预览或复制。"
                 />
               ) : (
-                library!.artifacts.map((art) => (
-                  <Button
-                    key={art.id}
-                    type="button"
-                    variant="surface"
-                    size="auto"
-                    align="start"
-                    className="w-full gap-2"
-                    onClick={() => void handleOpenArtifact(art)}
-                  >
-                    <FileText size={15} />
-                    <div className="bot-artifact-copy">
-                      <strong>{art.title}</strong>
-                      <span>{art.summary || formatRelativeTime(art.createdAt, locale)}</span>
+                <div className="bot-insp-flat-card">
+                  {library!.artifacts.map((art) => (
+                    <div key={art.id} className="bot-insp-art-row">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="auto"
+                        align="start"
+                        className="w-full gap-2"
+                        onClick={() => void handleOpenArtifact(art)}
+                      >
+                        <FileText size={14} />
+                        <div className="bot-artifact-copy">
+                          <strong>{art.title}</strong>
+                          <span>{art.summary || formatRelativeTime(art.createdAt, locale)}</span>
+                        </div>
+                      </Button>
                     </div>
-                  </Button>
-                ))
-              ))}
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
         {tab === "computer" && (
           <div className="bot-inspector-section-stack" data-testid="inspector-computer-panel">
-            <div className="bot-inspector-card">
-              <div className="bot-routine-head">
-                <div className="bot-inspector-card-head">
-                  <Monitor size={15} />
-                  <strong>专属云端电脑</strong>
-                </div>
-                <Badge
-                  tone={
-                    bot.computerState === "ready"
-                      ? "success"
-                      : bot.computerState === "error"
-                        ? "danger"
-                        : bot.computerState === "waking" || bot.computerState === "working"
-                          ? "warning"
-                          : "neutral"
-                  }
-                >
-                  {t(`bots.state.${bot.computerState}`)}
-                </Badge>
+            <div className="bot-inspector-section-group">
+              <div className="bot-inspector-sec-label">
+                <span>专属云端电脑</span>
               </div>
-              {bot.computerDetail && <p className="bot-row-sub">{bot.computerDetail}</p>}
-              {computer && (
-                <p className="bot-row-sub">
-                  保活策略：{computer.keepAliveMode || "smart"} · 云端环境：
-                  {computer.arenaEnabled ? "已启用" : "本地模式"}
-                </p>
-              )}
+              <SettingsGroupCard density="compact">
+                <SettingsRow
+                  label={t("bots.inspector.runState")}
+                  description={
+                    bot.computerDetail ||
+                    (computer
+                      ? `保活策略：${computer.keepAliveMode || "smart"} · ${computer.arenaEnabled ? "云端环境已启用" : "本地模式"}`
+                      : t("bots.inspector.autoSleepDesc"))
+                  }
+                  control={
+                    <span className="bot-svc-state-inline">
+                      <span
+                        className={
+                          bot.computerState === "ready" || bot.computerState === "working"
+                            ? "bot-cap-dot is-ok"
+                            : bot.computerState === "error"
+                              ? "bot-cap-dot is-error"
+                              : bot.computerState === "waking"
+                                ? "bot-cap-dot is-warn"
+                                : "bot-cap-dot"
+                        }
+                        aria-hidden="true"
+                      />
+                      <span>{t(`bots.state.${bot.computerState}`)}</span>
+                    </span>
+                  }
+                />
+                <SettingsRow
+                  label={t("bots.inspector.keepAlive")}
+                  description={t("bots.inspector.keepAliveDesc")}
+                  control={
+                    <Switch
+                      checked={Boolean(bot.keepAlive)}
+                      aria-label={t("bots.inspector.keepAlive")}
+                      data-testid="bot-computer-keepalive-switch"
+                      onCheckedChange={(checked) =>
+                        void model.updateBot(bot.id, { keepAlive: checked })
+                      }
+                    />
+                  }
+                />
+              </SettingsGroupCard>
               <div className="bot-routine-actions">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  shape="pill"
                   onClick={() => void model.wakeComputer(bot.id)}
                   data-testid="bot-computer-wake-btn"
                 >
@@ -771,6 +805,7 @@ export function BotInspectorPane({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  shape="pill"
                   onClick={() => void model.sleepComputer(bot.id)}
                   data-testid="bot-computer-sleep-btn"
                 >
@@ -780,6 +815,7 @@ export function BotInspectorPane({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  shape="pill"
                   onClick={() => void model.loadComputer(bot.id)}
                 >
                   <RefreshCw size={13} />

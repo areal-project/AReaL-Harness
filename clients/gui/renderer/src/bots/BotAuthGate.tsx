@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Settings2, Sparkles } from "lucide-react";
+import { Settings2 } from "lucide-react";
 import { Callout, FeedbackNotice } from "@areal/ui";
 import { SettingsSegmentedTabs } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
@@ -161,10 +161,7 @@ export function BotAuthGate({
       <div className="bot-auth-card">
         <div className="bot-auth-hero">
           <div className="bot-auth-mascot-wrap">
-            <BotMascot shape="mint" color="#FF6B1A" size={64} interactive />
-            <span className="bot-auth-spark-badge" aria-hidden="true">
-              <Sparkles size={12} />
-            </span>
+            <BotMascot shape="mint" color="#10B981" size={58} interactive />
           </div>
           <h1 className="bot-auth-title">{t("bots.title")}</h1>
           <p className="bot-auth-subtitle">{t("bots.auth.subtitle")}</p>
@@ -281,6 +278,7 @@ export function BotAuthGate({
           <div className="bot-auth-actions">
             <Button
               type="submit"
+              shape="pill"
               className="w-full"
               disabled={submitting || !hasGateway}
               data-testid="bot-auth-submit"

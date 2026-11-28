@@ -42,6 +42,7 @@ import { openInBrowser } from "../host-workbench.js";
 import { BotApprovalInbox } from "./BotApprovalInbox.js";
 import { BotAuthGate } from "./BotAuthGate.js";
 import { BotComposer } from "./BotComposer.js";
+import { CreateBotCeremonyForm } from "./BotDialogs.js";
 import { BotMessages } from "./BotMessages.js";
 import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
 import { BotProgressStrip } from "./BotProgressStrip.js";
@@ -1458,5 +1459,277 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
     expect(stripHtml).toContain("等 李华 回复");
+  });
+
+  it("renders Artideck A/B/C parity: quiet inbound toast, live steer tag, diff tinting, 3-tier 14-bot roster, 4 resilience states, and 10-second onboarding", () => {
+    // 1. A1 quietMode: 静默监听零占位，仅外部同事新回信时轻浮 1 行
+    const quietRoutine: BotRoutine = {
+      id: "rt_quiet",
+      botId: "bot_research",
+      title: "0.1.24 灰度巡检",
+      goal: "每 30m 巡检",
+      kind: "recurring",
+      scheduleLabel: "每 30m",
+      intervalSec: 1800,
+      status: "active",
+      nextRunAt: Date.now() + 600_000,
+      lastRunAt: Date.now() - 600_000,
+      lastSummary: "平稳",
+      runCount: 2,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const zeroStripHtml = renderZh(
+      createElement(BotProgressStrip, {
+        quietMode: true,
+        routines: [quietRoutine],
+        threads: [],
+        watches: [],
+        onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
+        onCloseThread: vi.fn(async () => ({ ok: true })),
+        onDraftFollowUp: vi.fn(),
+        onOpenRoutinesTab: vi.fn(),
+      }),
+    );
+    expect(zeroStripHtml).toBe("");
+
+    const toastStripHtml = renderZh(
+      createElement(BotProgressStrip, {
+        quietMode: true,
+        routines: [quietRoutine],
+        threads: [
+          {
+            id: "th_replied",
+            botId: "bot_research",
+            channel: "dingtalk_dm",
+            peerName: "林晓",
+            purpose: "确认合并时间",
+            status: "replied",
+            replySummary: "今晚 7 点前可合主干",
+            sentAt: 100,
+            updatedAt: 200,
+          },
+        ],
+        watches: [],
+        onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
+        onCloseThread: vi.fn(async () => ({ ok: true })),
+        onDraftFollowUp: vi.fn(),
+        onOpenRoutinesTab: vi.fn(),
+      }),
+    );
+    expect(toastStripHtml).toContain('data-testid="bot-inbound-toast"');
+    expect(toastStripHtml).toContain("林晓 刚回复钉钉");
+    expect(toastStripHtml).toContain("带入追问");
+
+    // 2. A1/A2/B2: 实时插话眉标 + 流式光标 + 折叠渐隐 + Diff 增删着色 + 1 行审批结算 + WS 断线与服务过期恢复卡
+    const longReport = Array.from({ length: 28 }, (_, i) => `第 ${i + 1} 行：回归指标详情`).join(
+      "\n",
+    );
+    const dynamicHtml = renderZh(
+      createElement(BotMessages, {
+        bot: sampleBot(),
+        messages: [
+          {
+            id: "m_steer",
+            botId: "bot_research",
+            role: "user",
+            kind: "chat",
+            content: "只看过去 15 分钟 5xx 报错",
+            createdAt: 1700000001000,
+          },
+          {
+            id: "m_settled_apr",
+            botId: "bot_research",
+            role: "assistant",
+            kind: "approval",
+            content: "",
+            createdAt: 1700000002000,
+            approval: {
+              id: "apr_done_1",
+              botId: "bot_research",
+              actionTitle: "发给林晓 · 钉钉单聊",
+              actionDetail: "",
+              impact: "",
+              status: "approved",
+              createdAt: 1700000002000,
+            },
+          },
+          {
+            id: "m_diff_card",
+            botId: "bot_research",
+            role: "assistant",
+            kind: "card",
+            content: "",
+            createdAt: 1700000003000,
+            card: {
+              version: "1",
+              cardId: "diff_1",
+              title: "AntCode MR #482",
+              blocks: [
+                {
+                  type: "code_diff",
+                  title: "replay_guard.go",
+                  diff: "@@ -84,1 +84,1 @@\n- oldLine\n+ newLine",
+                },
+                {
+                  type: "checklist",
+                  checks: [{ id: "c1", label: "单元测试", status: "done" }],
+                },
+              ],
+            },
+          },
+          {
+            id: "m_fold",
+            botId: "bot_research",
+            role: "assistant",
+            kind: "chat",
+            content: longReport,
+            createdAt: 1700000004000,
+          },
+        ],
+        streaming: {
+          messageId: "m_stream",
+          text: "正在分析缓存命中率",
+          steps: [{ label: "拉取指标", status: "running" }],
+        },
+        unknownSubmission: null,
+        reconciling: false,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        streamDisconnected: true,
+        expiredService: { provider: "dingtalk", label: "钉钉" },
+        steeredMsgIds: new Set(["m_steer"]),
+        onReconnectStream: vi.fn(),
+        onReauthExpiredService: vi.fn(),
+        onDismissExpiredService: vi.fn(),
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
+      }),
+    );
+    expect(dynamicHtml).toContain("实时插话纠偏");
+    expect(dynamicHtml).toContain("bot-approval-settled-line");
+    expect(dynamicHtml).toContain("bot-diff-line is-add");
+    expect(dynamicHtml).toContain("bot-diff-line is-del");
+    expect(dynamicHtml).toContain("bot-fold-fade");
+    expect(dynamicHtml).toContain("bot-stream-cursor");
+    expect(dynamicHtml).toContain('data-testid="bot-ws-disconnected-notice"');
+    expect(dynamicHtml).toContain('data-testid="bot-expired-service-notice"');
+    expect(dynamicHtml).toContain("重新授权钉钉");
+
+    // 3. B2 waking 居中唤醒态（不阻塞输入）
+    const wakingHtml = renderZh(
+      createElement(BotMessages, {
+        bot: sampleBot({ computerState: "waking" }),
+        messages: [],
+        unknownSubmission: null,
+        reconciling: false,
+        resolvingApproval: {},
+        answeringPrompt: {},
+        onStarterPrompt: vi.fn(),
+        onRefreshMessages: vi.fn(),
+        onRecoverUnknown: vi.fn(),
+        onDismissUnknown: vi.fn(),
+        onQuote: vi.fn(),
+        onSendReply: vi.fn(async () => "sent" as const),
+        onOpenExternal: vi.fn(),
+        onResolveApproval: vi.fn(),
+        onAnswerPrompt: vi.fn(),
+        onOpenInspectorTab: vi.fn(),
+      }),
+    );
+    expect(wakingHtml).toContain('data-testid="bot-waking-stage"');
+    expect(wakingHtml).toContain("正在唤醒专属云端电脑");
+
+    // 4. B1 14-Bot 扩容：3 级轻分组（待拍板 / 值班运行中 / 静默待命）+ 自动常显搜索框
+    const manyBots = [
+      sampleBot({ id: "b1", name: "钉钉管家", pendingApprovalCount: 1, activeRoutineCount: 0 }),
+      sampleBot({ id: "b2", name: "九州值班", pendingApprovalCount: 0, computerState: "working" }),
+      ...Array.from({ length: 6 }, (_, i) =>
+        sampleBot({
+          id: `b_idle_${i}`,
+          name: `待命助手 ${i}`,
+          computerState: "idle",
+          pendingApprovalCount: 0,
+          activeRoutineCount: 0,
+        }),
+      ),
+    ];
+    const scaledSidebarHtml = renderZh(
+      createElement(BotSidebar, {
+        rail: null,
+        width: 280,
+        onWidthChange: vi.fn(),
+        signedIn: true,
+        user: stubModel().user,
+        gatewayStatus: stubModel().gatewayStatus,
+        dingTalk: stubModel().dingTalkConnector,
+        connectors: stubModel().connectors,
+        bots: manyBots,
+        pendingApprovalTotal: 1,
+        selectedBotId: "b1",
+        activeView: "chat",
+        onSelectBot: vi.fn(),
+        onOpenInbox: vi.fn(),
+        onCreate: vi.fn(),
+        onOpenServices: vi.fn(),
+        onOpenAccount: vi.fn(),
+        onReconnectStream: vi.fn(),
+      }),
+    );
+    expect(scaledSidebarHtml).toContain('data-testid="bot-sidebar-search"');
+    expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-pending"');
+    expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-active"');
+    expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-standby"');
+
+    // 5. B1 电脑 Tab 常驻保活开关 + 极轻下划线 Tab
+    const computerInspectorHtml = renderZh(
+      createElement(BotInspectorPane, {
+        bot: sampleBot({ keepAlive: true }),
+        model: stubModel(),
+        tab: "computer",
+        onTabChange: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(computerInspectorHtml).toContain('data-variant="line"');
+    expect(computerInspectorHtml).toContain('data-testid="bot-computer-keepalive-switch"');
+
+    // 6. C1 10 秒新建 Bot 上岗仪式：一屏展示模板胶囊与本机电脑授权胶囊
+    const createDialogHtml = renderZh(
+      createElement(CreateBotCeremonyForm, {
+        initialCount: 1,
+        connectors: stubModel().connectors,
+        userDevices: [
+          {
+            id: "dev_mbp",
+            userId: "u_1",
+            name: "MacBook Pro",
+            hostname: "mbp.local",
+            os: "darwin",
+            arch: "arm64",
+            maxSandboxMode: "workspace-write",
+            allowedDirs: ["/workspace"],
+            projects: [],
+            online: true,
+            lastSeenAt: 2,
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        ],
+        onCancel: vi.fn(),
+        onCreate: vi.fn(async () => sampleBot()),
+      }),
+    );
+    expect(createDialogHtml).toContain("开始共事");
+    expect(createDialogHtml).toContain("钉钉（发前审批）");
+    expect(createDialogHtml).toContain('data-testid="create-bot-device-grant-dev_mbp"');
   });
 });

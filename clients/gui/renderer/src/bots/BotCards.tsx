@@ -60,11 +60,12 @@ export function BotApprovalCard({
     editedAction?: string,
   ) => void;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const [editingDraft, setEditingDraft] = useState(false);
   const [draftText, setDraftText] = useState(approval.proposedAction ?? "");
   const [rejecting, setRejecting] = useState(false);
   const [rejectNote, setRejectNote] = useState("");
+  const [settledExpanded, setSettledExpanded] = useState(false);
 
   useEffect(() => {
     setDraftText(approval.proposedAction ?? "");
@@ -82,54 +83,77 @@ export function BotApprovalCard({
   const IconComp = meta.icon === "send" ? Send : meta.icon === "terminal" ? Terminal : ShieldAlert;
 
   if (approval.status !== "pending") {
+    const settledLabel =
+      approval.status === "approved"
+        ? approval.decisionScope === "routine"
+          ? "已批准（本专项免再问）"
+          : approval.decisionScope === "bot_rule"
+            ? "已批准（长期规则）"
+            : "已批准执行"
+        : "已暂缓";
+    const hasSettledDetail =
+      meta.summaryFields.length > 0 ||
+      Boolean(approval.proposedAction) ||
+      Boolean(approval.decisionNote);
     return (
       <div
-        className={`bot-card bot-approval-card bot-approval-settled is-${approval.status}`}
+        className={`bot-approval-settled-wrap is-${approval.status}`}
         data-testid={`approval-card-${approval.id}`}
       >
-        <div className="bot-card-meta">
-          <Badge tone={approval.status === "approved" ? "success" : "neutral"}>
-            {approval.status === "approved" && (
-              <Check size={11} className="bot-receipt-check" aria-hidden="true" />
-            )}
-            {approval.status === "approved"
-              ? approval.decisionScope === "routine"
-                ? "已批准（本专项免再问）"
-                : approval.decisionScope === "bot_rule"
-                  ? "已批准（长期规则）"
-                  : "已批准执行"
-              : "已拒绝"}
-          </Badge>
-          {timeLabel && (
-            <span className="bot-card-time">
-              <Clock size={11} aria-hidden="true" />
-              {timeLabel}
-            </span>
+        <div className="bot-approval-settled-line">
+          <span
+            className={
+              approval.status === "approved"
+                ? "bot-approval-settled-dot is-ok"
+                : "bot-approval-settled-dot is-muted"
+            }
+            aria-hidden="true"
+          />
+          <span className="bot-approval-settled-copy">
+            <strong>{settledLabel}</strong>
+            <span> · {approval.actionTitle}</span>
+          </span>
+          {timeLabel && <span className="bot-card-time">{timeLabel}</span>}
+          {hasSettledDetail && (
+            <Button
+              type="button"
+              variant="ghost-subtle"
+              size="chip"
+              aria-expanded={settledExpanded}
+              onClick={() => setSettledExpanded((prev) => !prev)}
+            >
+              {settledExpanded ? t("bots.approval.collapseDetail") : t("bots.approval.showDetail")}
+            </Button>
           )}
         </div>
-        <h3 className="bot-card-title">{approval.actionTitle}</h3>
-        {meta.summaryFields.length > 0 && (
-          <dl className="bot-approval-fields" data-testid={`approval-fields-${approval.id}`}>
-            {meta.summaryFields.map((field, idx) => (
-              <div key={`${idx}:${field.label}`} className="bot-approval-field-row">
-                <dt>{field.label}</dt>
-                <dd
-                  className={
-                    field.highlight
-                      ? "bot-approval-field-val is-highlight"
-                      : "bot-approval-field-val"
-                  }
-                >
-                  {field.value}
-                </dd>
+        {settledExpanded && hasSettledDetail && (
+          <div className="bot-card bot-approval-card bot-approval-settled">
+            {meta.summaryFields.length > 0 && (
+              <dl className="bot-approval-fields" data-testid={`approval-fields-${approval.id}`}>
+                {meta.summaryFields.map((field, idx) => (
+                  <div key={`${idx}:${field.label}`} className="bot-approval-field-row">
+                    <dt>{field.label}</dt>
+                    <dd
+                      className={
+                        field.highlight
+                          ? "bot-approval-field-val is-highlight"
+                          : "bot-approval-field-val"
+                      }
+                    >
+                      {field.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {approval.proposedAction && (
+              <pre className="bot-card-pre">{approval.proposedAction}</pre>
+            )}
+            {approval.decisionNote && (
+              <div className="bot-card-resolved">
+                <span className="bot-card-resolved-note">{approval.decisionNote}</span>
               </div>
-            ))}
-          </dl>
-        )}
-        {approval.proposedAction && <pre className="bot-card-pre">{approval.proposedAction}</pre>}
-        {approval.decisionNote && (
-          <div className="bot-card-resolved">
-            <span className="bot-card-resolved-note">{approval.decisionNote}</span>
+            )}
           </div>
         )}
       </div>
@@ -146,7 +170,10 @@ export function BotApprovalCard({
   ) : undefined;
 
   return (
-    <div data-testid={`approval-card-${approval.id}`}>
+    <div
+      className={meta.isHighRisk ? "bot-approval-lite-host is-danger" : "bot-approval-lite-host"}
+      data-testid={`approval-card-${approval.id}`}
+    >
       <DecisionCard
         kind={meta.kind}
         label={meta.tagLabel}
@@ -154,12 +181,26 @@ export function BotApprovalCard({
         regionLabel={approval.actionTitle}
         busy={resolving}
         headerActions={
-          timeLabel ? (
-            <span className="bot-card-time">
-              <Clock size={11} aria-hidden="true" />
-              {timeLabel}
-            </span>
-          ) : undefined
+          <div className="bot-approval-head-meta">
+            {canEditDraft && !editingDraft && (
+              <Button
+                type="button"
+                variant="ghost-subtle"
+                size="chip"
+                onClick={() => setEditingDraft(true)}
+                data-testid={`approval-edit-btn-${approval.id}`}
+              >
+                <Pencil size={11} />
+                修改草稿
+              </Button>
+            )}
+            {timeLabel && (
+              <span className="bot-card-time">
+                <Clock size={11} aria-hidden="true" />
+                {timeLabel}
+              </span>
+            )}
+          </div>
         }
         details={extraDetails}
         detailsLabel="查看完整说明"
@@ -169,7 +210,7 @@ export function BotApprovalCard({
               <Input
                 value={rejectNote}
                 onChange={(e) => setRejectNote(e.target.value)}
-                placeholder="补充拒绝原因（可选）"
+                placeholder={t("bots.approval.rejectNotePlaceholder")}
                 data-testid={`approval-reject-note-${approval.id}`}
               />
               <div className="bot-card-actions">
@@ -197,48 +238,63 @@ export function BotApprovalCard({
               </div>
             </div>
           ) : (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                shape="pill"
-                disabled={resolving}
-                onClick={() => setRejecting(true)}
-                data-testid={`approval-reject-${approval.id}`}
-              >
-                <X size={13} />
-                拒绝
-              </Button>
-              {approval.routineId && (
+            <div className="bot-approval-footer-row">
+              <div className="bot-approval-footer-btns">
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant={meta.isHighRisk ? "destructive" : "default"}
                   size="sm"
                   shape="pill"
                   disabled={resolving}
                   onClick={() =>
-                    onResolve("approved", "", "routine", draftDirty ? draftText.trim() : undefined)
+                    onResolve("approved", "", "once", draftDirty ? draftText.trim() : undefined)
                   }
-                  data-testid={`approval-approve-routine-${approval.id}`}
+                  data-testid={`approval-approve-${approval.id}`}
                 >
-                  批准且本专项免再问
+                  <Check size={13} />
+                  {draftDirty
+                    ? "按修改后草稿批准"
+                    : meta.isHighRisk
+                      ? t("bots.approval.confirmProceed")
+                      : "批准执行"}
                 </Button>
+                {approval.routineId && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    shape="pill"
+                    disabled={resolving}
+                    onClick={() =>
+                      onResolve(
+                        "approved",
+                        "",
+                        "routine",
+                        draftDirty ? draftText.trim() : undefined,
+                      )
+                    }
+                    data-testid={`approval-approve-routine-${approval.id}`}
+                  >
+                    批准且本专项免再问
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  shape="pill"
+                  disabled={resolving}
+                  onClick={() => setRejecting(true)}
+                  data-testid={`approval-reject-${approval.id}`}
+                >
+                  <X size={13} />
+                  {t("bots.approval.defer")}
+                </Button>
+              </div>
+              {canEditDraft && !editingDraft && (
+                <span className="bot-approval-edit-hint">{t("bots.approval.clickToEditHint")}</span>
               )}
-              <Button
-                type="button"
-                size="sm"
-                shape="pill"
-                disabled={resolving}
-                onClick={() =>
-                  onResolve("approved", "", "once", draftDirty ? draftText.trim() : undefined)
-                }
-                data-testid={`approval-approve-${approval.id}`}
-              >
-                <Check size={13} />
-                {draftDirty ? "按修改后草稿批准" : "批准执行"}
-              </Button>
-            </>
+            </div>
           )
         }
       >
@@ -246,14 +302,23 @@ export function BotApprovalCard({
           <h3 className="bot-card-title">{approval.actionTitle}</h3>
 
           {meta.warnings.length > 0 && (
-            <div data-testid={`approval-warnings-${approval.id}`}>
-              <Callout tone={meta.isHighRisk ? "danger" : "warning"}>
-                <div className="bot-approval-warnings">
-                  {meta.warnings.map((warn, idx) => (
-                    <p key={`${idx}:${warn}`}>{warn}</p>
-                  ))}
-                </div>
-              </Callout>
+            <div
+              className={
+                meta.isHighRisk ? "bot-approval-risk-line is-danger" : "bot-approval-risk-line"
+              }
+              data-testid={`approval-warnings-${approval.id}`}
+            >
+              <span
+                className={
+                  meta.isHighRisk ? "bot-approval-risk-dot is-danger" : "bot-approval-risk-dot"
+                }
+                aria-hidden="true"
+              />
+              <div className="bot-approval-warnings">
+                {meta.warnings.map((warn, idx) => (
+                  <p key={`${idx}:${warn}`}>{warn}</p>
+                ))}
+              </div>
             </div>
           )}
 
@@ -277,9 +342,7 @@ export function BotApprovalCard({
           )}
 
           {meta.contextText && (
-            <Callout tone="info">
-              <span className="bot-card-context-text">参考上下文：{meta.contextText}</span>
-            </Callout>
+            <p className="bot-approval-context-line">参考上下文：{meta.contextText}</p>
           )}
 
           {editingDraft ? (
@@ -287,6 +350,7 @@ export function BotApprovalCard({
               <span className="bot-field-label">{approval.draftLabel || meta.sectionLabel}</span>
               <Textarea
                 rows={4}
+                autoFocus
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 data-testid={`approval-draft-input-${approval.id}`}
@@ -317,27 +381,26 @@ export function BotApprovalCard({
             <>
               {approval.proposedAction && (
                 <div className="bot-card-proposed">
-                  <div className="bot-card-proposed-head">
-                    <span className="bot-field-label">
-                      {approval.draftLabel || meta.sectionLabel}
-                    </span>
-                    {canEditDraft && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setEditingDraft(true)}
-                        data-testid={`approval-edit-btn-${approval.id}`}
-                      >
-                        <Pencil size={12} />
-                        修改草稿
-                      </Button>
-                    )}
-                  </div>
-                  <pre className="bot-card-pre">
-                    {draftDirty ? draftText : approval.proposedAction}
-                  </pre>
-                  {draftDirty && <Badge tone="info">已修改草稿</Badge>}
+                  {canEditDraft ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="auto"
+                      align="start"
+                      className="w-full"
+                      aria-label={t("bots.approval.clickToEditAria")}
+                      onClick={() => setEditingDraft(true)}
+                    >
+                      <span className="bot-approval-draft-box">
+                        <span className="bot-approval-draft-text">
+                          {draftDirty ? draftText : approval.proposedAction}
+                        </span>
+                        {draftDirty && <Badge tone="info">已修改草稿</Badge>}
+                      </span>
+                    </Button>
+                  ) : (
+                    <pre className="bot-card-pre">{approval.proposedAction}</pre>
+                  )}
                 </div>
               )}
 
@@ -585,7 +648,7 @@ export function BotSurfaceCardView({
   onSendReply: (text: string) => Promise<BotSendOutcome>;
   onOpenExternal?: (url: string) => Promise<void> | void;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
     for (const blk of card.blocks ?? []) {
@@ -702,11 +765,19 @@ export function BotSurfaceCardView({
                 const meta = checklistTone(item.status);
                 return (
                   <li key={item.id || i} className="bot-surface-check-item">
-                    <div className="bot-surface-check-copy">
-                      <span>{item.label}</span>
-                      {item.detail && <small>{item.detail}</small>}
+                    <div className="bot-surface-check-left">
+                      <span
+                        className={`bot-surface-check-dot is-${item.status}`}
+                        aria-hidden="true"
+                      />
+                      <div className="bot-surface-check-copy">
+                        <span>{item.label}</span>
+                        {item.detail && <small>{item.detail}</small>}
+                      </div>
                     </div>
-                    <Badge tone={meta.tone}>{meta.label}</Badge>
+                    <span className={`bot-surface-check-status is-${item.status}`}>
+                      {meta.label}
+                    </span>
                   </li>
                 );
               })}
@@ -718,14 +789,34 @@ export function BotSurfaceCardView({
         const lines = raw.split("\n");
         const isLong = lines.length > 10;
         const expanded = Boolean(expandedDiffs[idx]);
-        const shown = isLong && !expanded ? `${lines.slice(0, 10).join("\n")}\n…` : raw;
+        const visibleLines = isLong && !expanded ? lines.slice(0, 10) : lines;
         return (
           <div key={idx} className="bot-surface-block">
             <div className="bot-surface-diff-head">
               <span className="bot-field-label">{blk.title || "代码变更摘要"}</span>
               {blk.summary && <span className="bot-surface-diff-stat">{blk.summary}</span>}
             </div>
-            <pre className="bot-card-pre">{shown}</pre>
+            <div
+              className="bot-card-diff-box"
+              role="region"
+              aria-label={blk.title || t("bots.card.codeDiff")}
+            >
+              {visibleLines.map((line, lIdx) => {
+                const cls = line.startsWith("@@")
+                  ? "bot-diff-line is-ctx"
+                  : line.startsWith("+") && !line.startsWith("+++")
+                    ? "bot-diff-line is-add"
+                    : line.startsWith("-") && !line.startsWith("---")
+                      ? "bot-diff-line is-del"
+                      : "bot-diff-line";
+                return (
+                  <div key={lIdx} className={cls}>
+                    {line || " "}
+                  </div>
+                );
+              })}
+              {isLong && !expanded && <div className="bot-diff-line is-ctx">…</div>}
+            </div>
             {isLong && (
               <Button
                 type="button"

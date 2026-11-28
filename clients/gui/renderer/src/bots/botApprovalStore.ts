@@ -23,7 +23,13 @@ export interface ApprovalInboxFilterChip {
 }
 
 export interface BotRosterGroups {
+  /** 待拍板分组（pendingApprovalCount > 0） */
+  pending: BotItem[];
+  /** 值班运行中分组（工作/唤醒/有活跃后台任务，且无待拍板） */
+  onDuty: BotItem[];
+  /** 合并活跃分组（待拍板置顶 + 值班运行中），保留向后兼容 */
   active: BotItem[];
+  /** 静默待命分组 */
   standby: BotItem[];
 }
 
@@ -41,22 +47,23 @@ export function isBotOnDuty(bot: BotItem): boolean {
 }
 
 /**
- * 按实况将侧边栏 Bot 列表划分为「值班运行中」与「静默待命」两组，
- * 同组内有待拍板审批的 Bot 自动置顶，其余保留最近活跃时间顺序。
+ * 按实况将侧边栏 Bot 列表划分为「待拍板」「值班运行中」与「静默待命」三级轻分组，
+ * 同时保留 `active`（待拍板置顶 + 值班中）聚合视图以兼容紧凑场景。
  */
 export function partitionBotRoster(bots: BotItem[]): BotRosterGroups {
-  const active: BotItem[] = [];
+  const pending: BotItem[] = [];
+  const onDuty: BotItem[] = [];
   const standby: BotItem[] = [];
   for (const bot of bots) {
-    if (isBotOnDuty(bot)) active.push(bot);
+    if (bot.pendingApprovalCount > 0) pending.push(bot);
+    else if (isBotOnDuty(bot)) onDuty.push(bot);
     else standby.push(bot);
   }
-  active.sort((a, b) => {
-    const aprDiff = (b.pendingApprovalCount > 0 ? 1 : 0) - (a.pendingApprovalCount > 0 ? 1 : 0);
-    if (aprDiff !== 0) return aprDiff;
-    return (b.updatedAt || 0) - (a.updatedAt || 0);
-  });
-  return { active, standby };
+  const byRecent = (a: BotItem, b: BotItem) => (b.updatedAt || 0) - (a.updatedAt || 0);
+  pending.sort(byRecent);
+  onDuty.sort(byRecent);
+  const active = [...pending, ...onDuty];
+  return { pending, onDuty, active, standby };
 }
 
 /**

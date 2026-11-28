@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { FeedbackNotice, HoverActions, Spinner } from "@areal/ui";
+import { HoverActions, Spinner } from "@areal/ui";
 import {
   ActivityRow,
   ActivityRowButton,
@@ -54,12 +54,23 @@ const STARTER_PROMPTS = [
   "先记住我的偏好：结论先行、不超过 3 条要点",
 ];
 
-function StepsDisclosure({ steps, compact = false }: { steps: StepSummary[]; compact?: boolean }) {
-  const [open, setOpen] = useState(false);
+function StepsDisclosure({
+  steps,
+  compact = false,
+  defaultOpen = false,
+}: {
+  steps: StepSummary[];
+  compact?: boolean;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   if (steps.length === 0) return null;
   const hasRunning = steps.some((step) => step.status === "running");
   const failedCount = steps.filter((step) => step.status === "error").length;
-  const label = hasRunning ? `正在执行（${steps.length} 步）` : `${steps.length} 步过程`;
+  const doneCount = steps.filter((step) => step.status === "done").length;
+  const label = hasRunning
+    ? `正在执行（${Math.min(steps.length, doneCount + 1)} / ${steps.length} 步）`
+    : `${steps.length} 步过程`;
   return (
     <div
       className={compact ? "bot-steps-disclosure is-compact" : "bot-steps-disclosure"}
@@ -105,6 +116,12 @@ export function BotMessages({
   reconciling,
   resolvingApproval,
   answeringPrompt,
+  streamDisconnected = false,
+  expiredService = null,
+  steeredMsgIds,
+  onReconnectStream,
+  onReauthExpiredService,
+  onDismissExpiredService,
   onStarterPrompt,
   onRefreshMessages,
   onRecoverUnknown,
@@ -125,6 +142,12 @@ export function BotMessages({
   reconciling: boolean;
   resolvingApproval: Record<string, boolean>;
   answeringPrompt: Record<string, boolean>;
+  streamDisconnected?: boolean;
+  expiredService?: { provider: string; label: string } | null;
+  steeredMsgIds?: ReadonlySet<string>;
+  onReconnectStream?: () => void;
+  onReauthExpiredService?: (provider: string) => void;
+  onDismissExpiredService?: (provider: string) => void;
   onStarterPrompt: (text: string) => void;
   onRefreshMessages: () => void;
   onRecoverUnknown: () => void;
@@ -293,6 +316,8 @@ export function BotMessages({
   };
 
   const coldBanner = computerFriendlyBanner(bot, locale);
+  const showCenteredWaking =
+    bot.computerState === "waking" && messages.length === 0 && !streaming && !activity?.active;
 
   return (
     <div className="bot-messages-stage">
@@ -303,57 +328,141 @@ export function BotMessages({
         onScroll={handleScroll}
       >
         <div ref={contentColumnRef} className="bot-messages-column">
-          {coldBanner && (
+          {coldBanner && !showCenteredWaking && (
             <div className="bot-banner is-info" role="status">
               <Spinner />
               <span>{coldBanner}</span>
             </div>
           )}
 
-          {unknownSubmission && (
-            <FeedbackNotice
-              tone="warning"
-              message={unknownSubmission.notice}
-              actions={
-                <div className="bot-card-actions">
+          {streamDisconnected && (
+            <div
+              className="bot-quiet-notice"
+              role="status"
+              data-testid="bot-ws-disconnected-notice"
+            >
+              <div className="bot-quiet-notice-row">
+                <span className="bot-cap-dot is-error" aria-hidden="true" />
+                <strong>{t("bots.resilience.wsDisconnectedTitle")}</strong>
+              </div>
+              <p className="bot-quiet-notice-desc">{t("bots.resilience.wsDisconnectedHint")}</p>
+              {onReconnectStream && (
+                <div className="bot-quiet-notice-actions">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={reconciling}
-                    onClick={onRefreshMessages}
-                    data-testid="bot-reconcile-btn"
+                    shape="pill"
+                    onClick={onReconnectStream}
+                    data-testid="bot-ws-reconnect-btn"
                   >
-                    <RefreshCw size={13} />
-                    {t("bots.chat.refreshMessages")}
+                    <RefreshCw size={12} />
+                    {t("bots.resilience.wsReconnectNow")}
                   </Button>
-                  {unknownSubmission.verifiedAbsent && (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={onRecoverUnknown}
-                        data-testid="bot-recover-unknown-btn"
-                      >
-                        恢复草稿重试
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={onDismissUnknown}
-                        data-testid="bot-dismiss-unknown-btn"
-                      >
-                        忽略提示
-                      </Button>
-                    </>
-                  )}
                 </div>
-              }
-            />
+              )}
+            </div>
           )}
 
-          {messages.length === 0 && !streaming && !activity?.active ? (
+          {expiredService && (
+            <div
+              className="bot-quiet-notice"
+              role="status"
+              data-testid="bot-expired-service-notice"
+            >
+              <div className="bot-quiet-notice-row">
+                <span className="bot-cap-dot is-warn" aria-hidden="true" />
+                <strong>
+                  {t("bots.resilience.serviceExpiredTitle", { service: expiredService.label })}
+                </strong>
+              </div>
+              <p className="bot-quiet-notice-desc">{t("bots.resilience.serviceExpiredDesc")}</p>
+              <div className="bot-quiet-notice-actions">
+                {onReauthExpiredService && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    shape="pill"
+                    onClick={() => onReauthExpiredService(expiredService.provider)}
+                    data-testid="bot-expired-service-reauth-btn"
+                  >
+                    {t("bots.resilience.serviceReauth", { service: expiredService.label })}
+                  </Button>
+                )}
+                {onDismissExpiredService && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    shape="pill"
+                    onClick={() => onDismissExpiredService(expiredService.provider)}
+                    data-testid="bot-expired-service-dismiss-btn"
+                  >
+                    {t("bots.resilience.later")}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {unknownSubmission && (
+            <div className="bot-quiet-notice" role="status" data-testid="bot-unknown-notice">
+              <div className="bot-quiet-notice-row">
+                <span
+                  className={
+                    unknownSubmission.verifiedAbsent ? "bot-cap-dot is-ok" : "bot-cap-dot is-warn"
+                  }
+                  aria-hidden="true"
+                />
+                <strong>{unknownSubmission.notice}</strong>
+              </div>
+              <div className="bot-quiet-notice-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={unknownSubmission.verifiedAbsent ? "outline" : "default"}
+                  shape="pill"
+                  disabled={reconciling}
+                  onClick={onRefreshMessages}
+                  data-testid="bot-reconcile-btn"
+                >
+                  <RefreshCw size={13} />
+                  {t("bots.chat.refreshMessages")}
+                </Button>
+                {unknownSubmission.verifiedAbsent && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      shape="pill"
+                      onClick={onRecoverUnknown}
+                      data-testid="bot-recover-unknown-btn"
+                    >
+                      恢复草稿重试
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      shape="pill"
+                      onClick={onDismissUnknown}
+                      data-testid="bot-dismiss-unknown-btn"
+                    >
+                      忽略提示
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showCenteredWaking ? (
+            <div className="bot-waking-center" role="status" data-testid="bot-waking-stage">
+              <BotMascot shape={bot.avatarShape} color={bot.avatarColor} size={52} mood="working" />
+              <div className="bot-waking-title">{t("bots.resilience.wakingTitle")}</div>
+              <p className="bot-waking-sub">{t("bots.resilience.wakingDesc")}</p>
+            </div>
+          ) : messages.length === 0 && !streaming && !activity?.active ? (
             <div className="bot-chat-welcome">
               <BotMascot shape={bot.avatarShape} color={bot.avatarColor} size={56} interactive />
               <h2>{bot.name}</h2>
@@ -389,6 +498,12 @@ export function BotMessages({
                   : { folded: false, preview: displayContent };
               const isExpanded = Boolean(expandedMsgs[msg.id]);
               const renderedContent = fold.folded && !isExpanded ? fold.preview : displayContent;
+              const isSteerMsg = Boolean(
+                msg.role === "user" &&
+                steeredMsgIds &&
+                (steeredMsgIds.has(msg.id) ||
+                  (msg.clientMsgId && steeredMsgIds.has(msg.clientMsgId))),
+              );
 
               return (
                 <React.Fragment key={msg.id}>
@@ -411,12 +526,15 @@ export function BotMessages({
                       }
                       data-testid={`bot-msg-${msg.id}`}
                     >
+                      {isSteerMsg && (
+                        <span className="bot-steer-tag">{t("bots.chat.steerTag")}</span>
+                      )}
                       <div className="bot-user-bubble">
                         <p className="bot-user-text">{msg.content}</p>
                         {msg.localPending && (
                           <span className="bot-user-pending">
                             {unknownSubmission && unknownSubmission.clientMsgId === msg.clientMsgId
-                              ? "待核对…"
+                              ? t("bots.chat.pendingConfirm")
                               : "发送中…"}
                           </span>
                         )}
@@ -452,10 +570,15 @@ export function BotMessages({
                               : "bot-assistant-bubble"
                           }
                         >
-                          <div className="bot-assistant-prose">
-                            <MessageResponse preserveLineBreaks={msg.kind === "error"}>
-                              {renderedContent}
-                            </MessageResponse>
+                          <div className="bot-assistant-prose-wrap">
+                            <div className="bot-assistant-prose">
+                              <MessageResponse preserveLineBreaks={msg.kind === "error"}>
+                                {renderedContent}
+                              </MessageResponse>
+                            </div>
+                            {fold.folded && !isExpanded && (
+                              <div className="bot-fold-fade" aria-hidden="true" />
+                            )}
                           </div>
                           {fold.folded && (
                             <div className="bot-fold-controls">
@@ -590,14 +713,17 @@ export function BotMessages({
               className="bot-msg-row is-assistant is-streaming"
               data-testid="bot-streaming-draft"
             >
+              {streaming.steps.length > 0 && (
+                <StepsDisclosure steps={streaming.steps} compact defaultOpen />
+              )}
               {streaming.text && (
                 <div className="bot-assistant-bubble">
                   <div className="bot-assistant-prose">
                     <MessageResponse>{streaming.text}</MessageResponse>
+                    <span className="bot-stream-cursor" aria-hidden="true" />
                   </div>
                 </div>
               )}
-              {streaming.steps.length > 0 && <StepsDisclosure steps={streaming.steps} compact />}
             </div>
           )}
 

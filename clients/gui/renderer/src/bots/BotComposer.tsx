@@ -58,6 +58,7 @@ export function BotComposer({
   onChipsChange,
   busy,
   busyLabel,
+  waking,
   blockedByUnknown,
   disabled,
   grantedDevices,
@@ -74,6 +75,7 @@ export function BotComposer({
   onChipsChange: (next: BotComposerChip[]) => void;
   busy: boolean;
   busyLabel?: string;
+  waking?: boolean;
   blockedByUnknown?: boolean;
   disabled?: boolean;
   grantedDevices: BotDeviceGrantView[];
@@ -332,8 +334,10 @@ export function BotComposer({
             disabled={disabled || sendingLocal}
             placeholder={
               blockedByUnknown
-                ? "请先点击上方「刷新核对消息」确认上条发送状态，再继续发送"
-                : t("bots.chat.placeholder", { name: botName })
+                ? t("bots.composer.unknownPlaceholder")
+                : waking
+                  ? t("bots.composer.wakingPlaceholder")
+                  : t("bots.chat.placeholder", { name: botName })
             }
             onChange={(e) => updateDraft(e.target.value)}
             onPaste={handlePaste}
@@ -444,7 +448,12 @@ export function BotComposer({
                 </PopoverContent>
               </Popover>
             )}
-            {effectiveBusy && !blockedByUnknown && (
+            {blockedByUnknown ? (
+              <span className="bot-live-steer-inline" role="status">
+                <span className="bot-cap-dot is-warn" aria-hidden="true" />
+                <span className="bot-live-steer-copy">{t("bots.composer.draftLockedHint")}</span>
+              </span>
+            ) : effectiveBusy ? (
               <span
                 className={
                   hasContent ? "bot-live-steer-inline is-steering" : "bot-live-steer-inline"
@@ -464,7 +473,12 @@ export function BotComposer({
                       })}
                 </span>
               </span>
-            )}
+            ) : waking ? (
+              <span className="bot-live-steer-inline" role="status">
+                <span className="bot-live-steer-dot" aria-hidden="true" />
+                <span className="bot-live-steer-copy">{t("bots.composer.wakingHint")}</span>
+              </span>
+            ) : null}
           </div>
 
           <div className="bot-composer-actions">

@@ -116,309 +116,335 @@ export function BotServicesView({
   const onlineDeviceCount = model.userDevices.filter((d) => d.online).length;
 
   return (
-    <div className="bot-subpage" data-testid="bot-services-view">
-      <header className="bot-subpage-header">
-        <div className="bot-subpage-header-copy">
-          <h1>{t("bots.services.title")}</h1>
-          <p>管理钉钉、AntCode、Arena、九州发布等账号级授权与本机电脑配对。</p>
-        </div>
-        <div className="bot-subpage-header-actions">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={refreshingAll}
-            onClick={() => void handleRefreshAll()}
-            data-testid="bot-services-refresh-all"
-          >
-            <RefreshCw size={13} />
-            {refreshingAll ? "同步中…" : "同步状态"}
-          </Button>
-          <SettingsSegmentedTabs
-            value={category}
-            onValueChange={setCategory}
-            ariaLabel={t("bots.services.title")}
-            items={[
-              { value: "apps", label: t("bots.services.apps") },
-              { value: "builtin", label: t("bots.services.builtin") },
-            ]}
-          />
-        </div>
-      </header>
+    <div className="bot-subpage bot-subpage-quiet" data-testid="bot-services-view">
+      <div className="bot-subpage-body bot-svc-col">
+        <header className="bot-svc-head">
+          <div className="bot-subpage-header-copy">
+            <h1>{t("bots.services.title")}</h1>
+            <p>{t("bots.services.quietSubtitle")}</p>
+          </div>
+          <div className="bot-subpage-header-actions">
+            <SettingsSegmentedTabs
+              value={category}
+              onValueChange={setCategory}
+              ariaLabel={t("bots.services.title")}
+              items={[
+                { value: "apps", label: t("bots.services.apps") },
+                { value: "builtin", label: t("bots.services.builtin") },
+              ]}
+            />
+            <Button
+              type="button"
+              variant="ghost-subtle"
+              size="sm"
+              shape="pill"
+              disabled={refreshingAll}
+              onClick={() => void handleRefreshAll()}
+              data-testid="bot-services-refresh-all"
+            >
+              <RefreshCw size={13} />
+              {refreshingAll ? "同步中…" : t("bots.services.sync")}
+            </Button>
+          </div>
+        </header>
 
-      <div className="bot-subpage-body">
         {category === "apps" ? (
           <>
-            <BotOAuthConnectorCard
-              key={`dingtalk:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-              model={model}
-              provider="dingtalk"
-              authMode="oauth_device"
-              testIdPrefix="bot-connector-dingtalk"
-              title="钉钉"
-              iconKind="dingtalk"
-              disconnectedDescription="关联个人钉钉账号，支持单聊代发消息与感知同事回复"
-              authGuide="请打开授权页并选择“蚂蚁集团”确认登录："
-              disconnectTitle="断开钉钉连接？"
-              disconnectDescription="断开后所有 Bot 将停止代发钉钉消息与感知同事回复，历史记录不受影响，随时可重新授权。"
-              disconnectConfirmLabel="断开钉钉"
-              scopeHeading="已授权能力 · 发送前均需审批"
-              scopeOptions={[
-                {
-                  key: "dm_send",
-                  label: "单聊代发消息",
-                  testId: "bot-connector-scope-dm-send",
-                },
-                {
-                  key: "dm_read",
-                  label: "自动读取单聊回复",
-                  testId: "bot-connector-scope-dm-read",
-                },
-              ]}
-              onSelectBot={onSelectBot}
-              onOpenExternal={onOpenExternal}
-            />
+            <section className="bot-svc-group">
+              <div className="bot-svc-group-title">{t("bots.services.groupPlatforms")}</div>
+              <div className="bot-svc-group-list">
+                <BotOAuthConnectorCard
+                  key={`dingtalk:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+                  model={model}
+                  provider="dingtalk"
+                  authMode="oauth_device"
+                  testIdPrefix="bot-connector-dingtalk"
+                  title="钉钉"
+                  iconKind="dingtalk"
+                  disconnectedDescription="关联个人钉钉账号，支持单聊代发消息与感知同事回复"
+                  authGuide="请打开授权页并选择“蚂蚁集团”确认登录："
+                  disconnectTitle="断开钉钉连接？"
+                  disconnectDescription="断开后所有 Bot 将停止代发钉钉消息与感知同事回复，历史记录不受影响，随时可重新授权。"
+                  disconnectConfirmLabel="断开钉钉"
+                  scopeHeading="已授权能力 · 发送前均需审批"
+                  scopeOptions={[
+                    {
+                      key: "dm_send",
+                      label: "单聊代发消息",
+                      testId: "bot-connector-scope-dm-send",
+                    },
+                    {
+                      key: "dm_read",
+                      label: "自动读取单聊回复",
+                      testId: "bot-connector-scope-dm-read",
+                    },
+                  ]}
+                  onSelectBot={onSelectBot}
+                  onOpenExternal={onOpenExternal}
+                />
 
-            <BotOAuthConnectorCard
-              key={`antcode:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-              model={model}
-              provider="antcode"
-              authMode="pat"
-              testIdPrefix="bot-connector-antcode"
-              title="AntCode 蚂蚁代码"
-              iconKind="antcode"
-              disconnectedDescription="绑定个人访问令牌后，可拉取代码、推送分支并经审批提交 PR"
-              disconnectTitle="断开 AntCode 连接？"
-              disconnectDescription="断开后将清除服务端加密保存的个人 PAT，所有 Bot 将无法继续拉取或推送 AntCode 仓库，随时可重新绑定。"
-              disconnectConfirmLabel="断开 AntCode"
-              tokenPageUrl={ANTCODE_PAT_SETTINGS_URL}
-              tokenPageLabel="前往生成 PAT"
-              tokenPlaceholder="粘贴 AntCode Personal Access Token"
-              tokenHelperText="在 AntCode 个人设置生成 PAT（勾选 api / read_repository / write_repository），凭证仅在服务端加密保存："
-              onSelectBot={onSelectBot}
-              onOpenExternal={onOpenExternal}
-            />
+                <BotOAuthConnectorCard
+                  key={`jiuzhou:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+                  model={model}
+                  provider="jiuzhou"
+                  authMode="oauth_browser"
+                  testIdPrefix="bot-connector-jiuzhou"
+                  title="九州发布"
+                  iconKind="jiuzhou"
+                  disconnectedDescription="完成内网 BUC 授权后，可查询发布单、经审批触发发布与监听进度"
+                  authGuide="请在内网浏览器中打开授权链接完成 BUC 登录；若当前不在内网环境，可复制链接到内网电脑打开："
+                  disconnectTitle="断开九州发布连接？"
+                  disconnectDescription="断开后将清除服务端保存的九州 BUC 登录态，所有 Bot 将无法查询或触发九州发布，随时可重新授权。"
+                  disconnectConfirmLabel="断开九州发布"
+                  onSelectBot={onSelectBot}
+                  onOpenExternal={onOpenExternal}
+                />
 
-            <BotOAuthConnectorCard
-              key={`arena:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-              model={model}
-              provider="arena"
-              authMode="pat"
-              testIdPrefix="bot-connector-arena"
-              title="Arena 评测平台"
-              iconKind="arena"
-              disconnectedDescription="绑定 OpenAPI 令牌后，可运行评测、数据流水线与任务查询"
-              disconnectTitle="断开 Arena 连接？"
-              disconnectDescription="断开后将清除服务端加密保存的个人令牌，所有助手将停止调用 Arena 平台能力，随时可重新绑定。"
-              disconnectConfirmLabel="断开 Arena"
-              tokenPlaceholder="粘贴 Arena OpenAPI Token"
-              tokenHelperText="在 Arena 控制台账户管理页面生成个人 OpenAPI 令牌，凭证仅在服务端加密保存："
-              onSelectBot={onSelectBot}
-              onOpenExternal={onOpenExternal}
-            />
+                <BotOAuthConnectorCard
+                  key={`antcode:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+                  model={model}
+                  provider="antcode"
+                  authMode="pat"
+                  testIdPrefix="bot-connector-antcode"
+                  title="AntCode 蚂蚁代码"
+                  iconKind="antcode"
+                  disconnectedDescription="绑定个人访问令牌后，可拉取代码、推送分支并经审批提交 PR"
+                  disconnectTitle="断开 AntCode 连接？"
+                  disconnectDescription="断开后将清除服务端加密保存的个人 PAT，所有 Bot 将无法继续拉取或推送 AntCode 仓库，随时可重新绑定。"
+                  disconnectConfirmLabel="断开 AntCode"
+                  tokenPageUrl={ANTCODE_PAT_SETTINGS_URL}
+                  tokenPageLabel="前往生成 PAT"
+                  tokenPlaceholder="粘贴 AntCode Personal Access Token"
+                  tokenHelperText="在 AntCode 个人设置生成 PAT（勾选 api / read_repository / write_repository），凭证仅在服务端加密保存："
+                  onSelectBot={onSelectBot}
+                  onOpenExternal={onOpenExternal}
+                />
 
-            <BotOAuthConnectorCard
-              key={`jiuzhou:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-              model={model}
-              provider="jiuzhou"
-              authMode="oauth_browser"
-              testIdPrefix="bot-connector-jiuzhou"
-              title="九州发布"
-              iconKind="jiuzhou"
-              disconnectedDescription="完成内网 BUC 授权后，可查询发布单、经审批触发发布与监听进度"
-              authGuide="请在内网浏览器中打开授权链接完成 BUC 登录；若当前不在内网环境，可复制链接到内网电脑打开："
-              disconnectTitle="断开九州发布连接？"
-              disconnectDescription="断开后将清除服务端保存的九州 BUC 登录态，所有 Bot 将无法查询或触发九州发布，随时可重新授权。"
-              disconnectConfirmLabel="断开九州发布"
-              onSelectBot={onSelectBot}
-              onOpenExternal={onOpenExternal}
-            />
+                <BotOAuthConnectorCard
+                  key={`arena:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+                  model={model}
+                  provider="arena"
+                  authMode="pat"
+                  testIdPrefix="bot-connector-arena"
+                  title="Arena 评测平台"
+                  iconKind="arena"
+                  disconnectedDescription="绑定 OpenAPI 令牌后，可运行评测、数据流水线与任务查询"
+                  disconnectTitle="断开 Arena 连接？"
+                  disconnectDescription="断开后将清除服务端加密保存的个人令牌，所有助手将停止调用 Arena 平台能力，随时可重新绑定。"
+                  disconnectConfirmLabel="断开 Arena"
+                  tokenPlaceholder="粘贴 Arena OpenAPI Token"
+                  tokenHelperText="在 Arena 控制台账户管理页面生成个人 OpenAPI 令牌，凭证仅在服务端加密保存："
+                  onSelectBot={onSelectBot}
+                  onOpenExternal={onOpenExternal}
+                />
+              </div>
+            </section>
 
             {/* 个人电脑（Devices） */}
-            <section className="bot-panel-card" data-testid="bot-devices-card">
-              <div className="bot-service-head">
-                <div className="bot-service-identity">
-                  <BotServiceIcon kind="devices" />
-                  <div className="bot-service-copy">
-                    <div className="bot-service-title-row">
-                      <h2>个人电脑</h2>
-                      {model.userDevices.length > 0 && (
-                        <Badge tone={onlineDeviceCount > 0 ? "success" : "neutral"}>
-                          {onlineDeviceCount > 0
-                            ? `${onlineDeviceCount} 台在线`
-                            : `${model.userDevices.length} 台已绑定`}
-                        </Badge>
+            <section className="bot-svc-group">
+              <div className="bot-svc-group-title">{t("bots.services.groupDevices")}</div>
+              <div className="bot-svc-group-list" data-testid="bot-devices-card">
+                <div className="bot-svc-row-block">
+                  <div className="bot-service-head">
+                    <div className="bot-service-identity">
+                      <BotServiceIcon kind="devices" />
+                      <div className="bot-service-copy">
+                        <div className="bot-service-title-row">
+                          <h2>个人电脑</h2>
+                          {model.userDevices.length > 0 && (
+                            <span className="bot-svc-state-inline">
+                              <span
+                                className={
+                                  onlineDeviceCount > 0 ? "bot-cap-dot is-ok" : "bot-cap-dot"
+                                }
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {onlineDeviceCount > 0
+                                  ? `${onlineDeviceCount} 台在线`
+                                  : `${model.userDevices.length} 台已绑定`}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="bot-row-sub">
+                          绑定本机电脑，授权指定 Bot 远程协助开发与运行允许目录下的项目。
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant={showAddDevice ? "outline" : "secondary"}
+                      size="sm"
+                      shape="pill"
+                      onClick={() => setShowAddDevice((open) => !open)}
+                      data-testid="bot-devices-add-btn"
+                    >
+                      {showAddDevice ? "收起" : "配对新电脑"}
+                    </Button>
+                  </div>
+
+                  {pairFeedback && <Callout tone="info">{pairFeedback}</Callout>}
+                  {pairError && (
+                    <BotErrorCallout
+                      error={pairError}
+                      fallbackSummary="电脑配对暂时未能完成"
+                      fallbackGuidance="已绑定的设备不受影响，请确认配对码与网络后重试。"
+                    />
+                  )}
+
+                  {showAddDevice && (
+                    <div className="bot-device-flow-box">
+                      <div className="bot-field">
+                        <span className="bot-field-label">
+                          方式一：输入电脑终端显示的 6 位配对码
+                        </span>
+                        <div className="bot-code-input-row">
+                          <Input
+                            value={pairCode}
+                            onChange={(e) => setPairCode(e.target.value)}
+                            placeholder="输入 6 位配对码"
+                            data-testid="bot-device-pair-code-input"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={pairBusy || !pairCode.trim()}
+                            onClick={() => void handleLookupPairCode()}
+                            data-testid="bot-device-pair-lookup-btn"
+                          >
+                            查看设备信息
+                          </Button>
+                        </div>
+                      </div>
+
+                      {pairPreview && (
+                        <div className="bot-pair-preview">
+                          <strong>
+                            {pairPreview.deviceName}（{pairPreview.hostname}）
+                          </strong>
+                          <p className="bot-row-sub">
+                            系统：{pairPreview.os}/{pairPreview.arch} · 权限上限：
+                            {sandboxLabel(pairPreview.maxSandboxMode)}
+                          </p>
+                          <p className="bot-row-sub">
+                            允许目录：{pairPreview.allowedDirs.join("、") || "无"}
+                          </p>
+                          <div className="bot-form-row-actions">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={pairBusy}
+                              onClick={() => void handleConfirmPair()}
+                              data-testid="bot-device-pair-confirm-btn"
+                            >
+                              确认授权此电脑
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setPairPreview(null)}
+                            >
+                              放弃配对
+                            </Button>
+                          </div>
+                        </div>
                       )}
-                    </div>
-                    <p className="bot-row-sub">
-                      绑定本机电脑，授权指定 Bot 远程协助开发与运行允许目录下的项目。
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant={showAddDevice ? "outline" : "secondary"}
-                  size="sm"
-                  onClick={() => setShowAddDevice((open) => !open)}
-                  data-testid="bot-devices-add-btn"
-                >
-                  {showAddDevice ? "收起" : "配对新电脑"}
-                </Button>
-              </div>
 
-              {pairFeedback && <Callout tone="info">{pairFeedback}</Callout>}
-              {pairError && (
-                <BotErrorCallout
-                  error={pairError}
-                  fallbackSummary="电脑配对暂时未能完成"
-                  fallbackGuidance="已绑定的设备不受影响，请确认配对码与网络后重试。"
-                />
-              )}
-
-              {showAddDevice && (
-                <div className="bot-device-flow-box">
-                  <div className="bot-field">
-                    <span className="bot-field-label">方式一：输入电脑终端显示的 6 位配对码</span>
-                    <div className="bot-code-input-row">
-                      <Input
-                        value={pairCode}
-                        onChange={(e) => setPairCode(e.target.value)}
-                        placeholder="输入 6 位配对码"
-                        data-testid="bot-device-pair-code-input"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={pairBusy || !pairCode.trim()}
-                        onClick={() => void handleLookupPairCode()}
-                        data-testid="bot-device-pair-lookup-btn"
-                      >
-                        查看设备信息
-                      </Button>
-                    </div>
-                  </div>
-
-                  {pairPreview && (
-                    <div className="bot-pair-preview">
-                      <strong>
-                        {pairPreview.deviceName}（{pairPreview.hostname}）
-                      </strong>
-                      <p className="bot-row-sub">
-                        系统：{pairPreview.os}/{pairPreview.arch} · 权限上限：
-                        {sandboxLabel(pairPreview.maxSandboxMode)}
-                      </p>
-                      <p className="bot-row-sub">
-                        允许目录：{pairPreview.allowedDirs.join("、") || "无"}
-                      </p>
-                      <div className="bot-form-row-actions">
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={pairBusy}
-                          onClick={() => void handleConfirmPair()}
-                          data-testid="bot-device-pair-confirm-btn"
-                        >
-                          确认授权此电脑
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setPairPreview(null)}
-                        >
-                          放弃配对
-                        </Button>
+                      <div className="bot-field">
+                        <span className="bot-field-label">方式二：生成终端一键安装与配对命令</span>
+                        <div className="bot-form-row-actions">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={pairBusy}
+                            onClick={() => {
+                              setPairBusy(true);
+                              void model.startAppPairing().finally(() => setPairBusy(false));
+                            }}
+                            data-testid="bot-device-gen-cli-btn"
+                          >
+                            生成配对命令
+                          </Button>
+                        </div>
+                        {model.appPairing && (
+                          <div className="bot-cli-cmd-box">
+                            <pre className="bot-card-pre">
+                              {model.appPairing.oneLineCommand || model.appPairing.command}
+                            </pre>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                copyText(
+                                  "cli-cmd",
+                                  model.appPairing!.oneLineCommand || model.appPairing!.command,
+                                )
+                              }
+                            >
+                              {copiedId === "cli-cmd" ? <Check size={13} /> : <Copy size={13} />}
+                              {copiedId === "cli-cmd" ? "已复制命令" : "复制命令"}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
 
-                  <div className="bot-field">
-                    <span className="bot-field-label">方式二：生成终端一键安装与配对命令</span>
-                    <div className="bot-form-row-actions">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={pairBusy}
-                        onClick={() => {
-                          setPairBusy(true);
-                          void model.startAppPairing().finally(() => setPairBusy(false));
-                        }}
-                        data-testid="bot-device-gen-cli-btn"
-                      >
-                        生成配对命令
-                      </Button>
-                    </div>
-                    {model.appPairing && (
-                      <div className="bot-cli-cmd-box">
-                        <pre className="bot-card-pre">
-                          {model.appPairing.oneLineCommand || model.appPairing.command}
-                        </pre>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            copyText(
-                              "cli-cmd",
-                              model.appPairing!.oneLineCommand || model.appPairing!.command,
-                            )
-                          }
-                        >
-                          {copiedId === "cli-cmd" ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedId === "cli-cmd" ? "已复制命令" : "复制命令"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {model.userDevices.length > 0 && (
-                <div className="bot-device-list">
-                  {model.userDevices.map((dev) => (
-                    <div key={dev.id} className="bot-device-row">
-                      <div className="bot-device-row-copy">
-                        <div className="bot-service-title-row">
-                          <Laptop size={15} />
-                          <strong>{dev.name}</strong>
-                          <Badge tone={dev.online ? "success" : "neutral"}>
-                            {dev.online ? "在线" : "离线"}
-                          </Badge>
-                          <Badge tone="neutral">{sandboxLabel(dev.maxSandboxMode)}</Badge>
+                  {model.userDevices.length > 0 && (
+                    <div className="bot-device-list">
+                      {model.userDevices.map((dev) => (
+                        <div key={dev.id} className="bot-device-row">
+                          <div className="bot-device-row-copy">
+                            <div className="bot-service-title-row">
+                              <Laptop size={15} />
+                              <strong>{dev.name}</strong>
+                              <span className="bot-svc-state-inline">
+                                <span
+                                  className={dev.online ? "bot-cap-dot is-ok" : "bot-cap-dot"}
+                                  aria-hidden="true"
+                                />
+                                <span>{dev.online ? "在线" : "离线"}</span>
+                              </span>
+                              <Badge tone="neutral">{sandboxLabel(dev.maxSandboxMode)}</Badge>
+                            </div>
+                            <p className="bot-row-sub">
+                              {dev.hostname} · {dev.os}/{dev.arch} · {dev.projects.length} 个项目
+                            </p>
+                          </div>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`管理电脑 ${dev.name}`}
+                                  data-testid={`user-device-menu-${dev.id}`}
+                                >
+                                  <MoreHorizontal size={15} />
+                                </Button>
+                              }
+                            />
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setRevokeTarget(dev)}
+                              >
+                                <Trash2 size={14} />
+                                解绑此电脑
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
-                        <p className="bot-row-sub">
-                          {dev.hostname} · {dev.os}/{dev.arch} · {dev.projects.length} 个项目
-                        </p>
-                      </div>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`管理电脑 ${dev.name}`}
-                              data-testid={`user-device-menu-${dev.id}`}
-                            >
-                              <MoreHorizontal size={15} />
-                            </Button>
-                          }
-                        />
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => setRevokeTarget(dev)}
-                          >
-                            <Trash2 size={14} />
-                            解绑此电脑
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
+              </div>
             </section>
 
             <p className="bot-row-sub">
@@ -427,36 +453,42 @@ export function BotServicesView({
             </p>
           </>
         ) : (
-          <div className="bot-builtin-stack">
-            <section className="bot-panel-card">
+          <div className="bot-svc-group-list">
+            <div className="bot-svc-row-block">
               <div className="bot-service-identity">
                 <BotServiceIcon kind="knowledge" />
                 <div className="bot-service-copy">
                   <div className="bot-service-title-row">
                     <h2>协作知识库</h2>
-                    <Badge tone="success">已就绪</Badge>
+                    <span className="bot-svc-state-inline">
+                      <span className="bot-cap-dot is-ok" aria-hidden="true" />
+                      <span>已就绪</span>
+                    </span>
                   </div>
                   <p className="bot-row-sub">
                     自动沉淀个人偏好、长期记忆、调研简报与结构化交付物，跨设备持续接力。
                   </p>
                 </div>
               </div>
-            </section>
+            </div>
 
-            <section className="bot-panel-card">
+            <div className="bot-svc-row-block">
               <div className="bot-service-identity">
                 <BotServiceIcon kind="schedule" />
                 <div className="bot-service-copy">
                   <div className="bot-service-title-row">
                     <h2>后台定时巡检</h2>
-                    <Badge tone="success">已就绪</Badge>
+                    <span className="bot-svc-state-inline">
+                      <span className="bot-cap-dot is-ok" aria-hidden="true" />
+                      <span>已就绪</span>
+                    </span>
                   </div>
                   <p className="bot-row-sub">
                     按日程追踪进展与异步委托，无变化保持安静，仅在有新进展或需审批时主动触达。
                   </p>
                 </div>
               </div>
-            </section>
+            </div>
           </div>
         )}
       </div>
