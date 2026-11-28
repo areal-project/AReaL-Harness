@@ -247,8 +247,10 @@ function makeMockService() {
     getBotToolOps: vi.fn<BotServices["getBotToolOps"]>(async () => okRes({ watches: [], ops: [] })),
     checkBotAsyncWatchNow: vi.fn<BotServices["checkBotAsyncWatchNow"]>(),
     stopBotAsyncWatch: vi.fn<BotServices["stopBotAsyncWatch"]>(),
-    listUserDevices: vi.fn(async () => ({ ok: true, status: 200, data: { devices: [] } })),
-    listBotDevices: vi.fn(async () => ({ ok: true, status: 200, data: { devices: [] } })),
+    sendMessage: vi.fn<BotServices["sendMessage"]>(async () => okRes({})),
+    listUserDevices: vi.fn<BotServices["listUserDevices"]>(async () => okRes({ devices: [] })),
+    listBotDevices: vi.fn<BotServices["listBotDevices"]>(async () => okRes({ devices: [] })),
+    grantBotDevice: vi.fn<BotServices["grantBotDevice"]>(async () => okRes({ ok: true })),
     listBotDeviceJobs: vi.fn(async () => ({ ok: true, status: 200, data: { jobs: [] } })),
     onEvent: vi.fn((listener: (ev: BotEventNotification) => void) => {
       listeners.add(listener);
@@ -534,5 +536,98 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
     // 再过 5 秒（累计 13 秒 >= 12 秒），应展示安抚提示，且不会因 8 秒时的 phase 更新而被重置
     vi.advanceTimersByTime(5000);
     expect(lastHtml).toContain("已进行 13 秒");
+  });
+
+  it("tags live steer messages by clientMsgId while busy and removes tag on failure", async () => {
+    const { service, mocks, emit } = makeMockService();
+    const firstSend = deferred<Awaited<ReturnType<BotServices["sendMessage"]>>>();
+    const steerSend = deferred<Awaited<ReturnType<BotServices["sendMessage"]>>>();
+    const failedSteer = deferred<Awaited<ReturnType<BotServices["sendMessage"]>>>();
+    mocks.sendMessage
+      .mockImplementationOnce(() => firstSend.promise)
+      .mockImplementationOnce(() => steerSend.promise)
+      .mockImplementationOnce(() => failedSteer.promise);
+
+    const mount = mountWorkspace(service);
+    await flushMicrotasks();
+
+    // 1. 空闲时发送首条消息：不应标为实时插话
+    const p1 = mount.current.sendMessage("bot_1", "先帮我查一下发布单");
+    await flushMicrotasks();
+    const firstClientId = mocks.sendMessage.mock.calls[0]?.[2] as string;
+    expect(mount.current.steeredClientMsgIds.has(firstClientId)).toBe(false);
+
+    // 2. 在首条仍在发送/忙碌中插话：应按 clientMsgId 持久标为实时插话，并在权威消息替换后保持命中
+    const p2 = mount.current.sendMessage("bot_1", "顺便加上超时统计");
+    await flushMicrotasks();
+    const steerClientId = mocks.sendMessage.mock.calls[1]?.[2] as string;
+    expect(mount.current.steeredClientMsgIds.has(steerClientId)).toBe(true);
+
+    steerSend.resolve(
+      okRes({
+        message: {
+          id: "srv_steer_1",
+          botId: "bot_1",
+          role: "user",
+          kind: "chat",
+          content: "顺便加上超时统计",
+          clientMsgId: steerClientId,
+          createdAt: Date.now(),
+        },
+      }),
+    );
+    await p2;
+    await flushMicrotasks();
+    expect(mount.current.steeredClientMsgIds.has(steerClientId)).toBe(true);
+    const syncedMsg = (mount.current.messagesByBot.bot_1 ?? []).find((m) => m.id === "srv_steer_1");
+    expect(syncedMsg?.clientMsgId).toBe(steerClientId);
+
+    // 3. 插话请求明确失败时，应撤销插话标记
+    const p3 = mount.current.sendMessage("bot_1", "这条会失败");
+    await flushMicrotasks();
+    const failClientId = mocks.sendMessage.mock.calls[2]?.[2] as string;
+    expect(mount.current.steeredClientMsgIds.has(failClientId)).toBe(true);
+    failedSteer.resolve(errRes(500, "发送失败"));
+    await p3;
+    await flushMicrotasks();
+    expect(mount.current.steeredClientMsgIds.has(failClientId)).toBe(false);
+
+    // 4. 实时流重连时自动刷新连接器状态（清除另一端已完成重连的过期状态）
+    mocks.getOAuthConnector.mockClear();
+    emit({ kind: "streamStateChanged", state: { phase: "connected", error: "" } });
+    await flushMicrotasks();
+    expect(mocks.getOAuthConnector).toHaveBeenCalled();
+
+    firstSend.resolve(okRes({}));
+    await p1;
+  });
+
+  it("tracks userDevicesLoadState and returns detailed device grant outcomes", async () => {
+    const { service, mocks } = makeMockService();
+    const mount = mountWorkspace(service);
+    await flushMicrotasks();
+
+    mocks.listUserDevices.mockResolvedValueOnce(errRes(500, "设备列表暂时不可用"));
+    const failLoad = await mount.current.loadUserDevices();
+    await flushMicrotasks();
+    expect(failLoad).toBe(false);
+    expect(mount.current.userDevicesLoadState).toBe("error");
+
+    mocks.listUserDevices.mockResolvedValueOnce(okRes({ devices: [] }));
+    const okLoad = await mount.current.loadUserDevices();
+    await flushMicrotasks();
+    expect(okLoad).toBe(true);
+    expect(mount.current.userDevicesLoadState).toBe("ready");
+
+    mocks.grantBotDevice.mockResolvedValueOnce(errRes(0, "连接中断", true));
+    const unknownRes = await mount.current.grantBotDeviceDetailed("bot_1", "dev_1");
+    expect(unknownRes.ok).toBe(false);
+    expect(unknownRes.unknown).toBe(true);
+
+    mocks.grantBotDevice.mockResolvedValueOnce(errRes(403, "设备已离线"));
+    const failRes = await mount.current.grantBotDeviceDetailed("bot_1", "dev_1");
+    expect(failRes.ok).toBe(false);
+    expect(failRes.unknown).toBe(false);
+    expect(failRes.error).toBe("设备已离线");
   });
 });

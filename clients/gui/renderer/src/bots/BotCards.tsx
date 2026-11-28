@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Check, Clock, ExternalLink, Pencil, Send, ShieldAlert, Terminal, X } from "lucide-react";
 import { Badge, Callout } from "@areal/ui";
 import { DecisionCard } from "@areal/ui/compositions";
@@ -61,6 +61,8 @@ export function BotApprovalCard({
   ) => void;
 }) {
   const { t, locale } = useI18n();
+  const draftInputId = useId();
+  const draftTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [editingDraft, setEditingDraft] = useState(false);
   const [draftText, setDraftText] = useState(approval.proposedAction ?? "");
   const [rejecting, setRejecting] = useState(false);
@@ -71,14 +73,28 @@ export function BotApprovalCard({
     setDraftText(approval.proposedAction ?? "");
   }, [approval.id, approval.proposedAction]);
 
+  const finishEditingDraft = (restoreOriginal = false) => {
+    if (restoreOriginal) {
+      setDraftText(approval.proposedAction ?? "");
+    }
+    setEditingDraft(false);
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        draftTriggerRef.current?.focus();
+      });
+    }
+  };
+
   const meta = classifyApprovalCard(approval);
   const timeLabel = formatMessageTime(approval.createdAt || fallbackTimeMs || 0, locale);
   const canEditDraft =
     approval.status === "pending" && Boolean(approval.editableDraft && approval.proposedAction);
-  const draftDirty =
-    Boolean(approval.editableDraft) &&
-    Boolean(draftText.trim()) &&
-    draftText.trim() !== (approval.proposedAction ?? "").trim();
+  const trimmedDraft = draftText.trim();
+  const trimmedOriginal = (approval.proposedAction ?? "").trim();
+  const draftEmpty = Boolean(canEditDraft && trimmedDraft.length === 0);
+  const draftDirty = Boolean(
+    canEditDraft && trimmedDraft.length > 0 && trimmedDraft !== trimmedOriginal,
+  );
 
   const IconComp = meta.icon === "send" ? Send : meta.icon === "terminal" ? Terminal : ShieldAlert;
 
@@ -245,10 +261,11 @@ export function BotApprovalCard({
                   variant={meta.isHighRisk ? "destructive" : "default"}
                   size="sm"
                   shape="pill"
-                  disabled={resolving}
-                  onClick={() =>
-                    onResolve("approved", "", "once", draftDirty ? draftText.trim() : undefined)
-                  }
+                  disabled={resolving || draftEmpty}
+                  onClick={() => {
+                    if (draftEmpty) return;
+                    onResolve("approved", "", "once", draftDirty ? trimmedDraft : undefined);
+                  }}
                   data-testid={`approval-approve-${approval.id}`}
                 >
                   <Check size={13} />
@@ -264,15 +281,11 @@ export function BotApprovalCard({
                     variant="secondary"
                     size="sm"
                     shape="pill"
-                    disabled={resolving}
-                    onClick={() =>
-                      onResolve(
-                        "approved",
-                        "",
-                        "routine",
-                        draftDirty ? draftText.trim() : undefined,
-                      )
-                    }
+                    disabled={resolving || draftEmpty}
+                    onClick={() => {
+                      if (draftEmpty) return;
+                      onResolve("approved", "", "routine", draftDirty ? trimmedDraft : undefined);
+                    }}
                     data-testid={`approval-approve-routine-${approval.id}`}
                   >
                     批准且本专项免再问
@@ -347,23 +360,28 @@ export function BotApprovalCard({
 
           {editingDraft ? (
             <div className="bot-card-draft-editor">
-              <span className="bot-field-label">{approval.draftLabel || meta.sectionLabel}</span>
+              <label htmlFor={draftInputId} className="bot-field-label">
+                {approval.draftLabel || meta.sectionLabel}
+              </label>
               <Textarea
+                id={draftInputId}
                 rows={4}
                 autoFocus
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 data-testid={`approval-draft-input-${approval.id}`}
               />
+              {draftEmpty && (
+                <p className="bot-draft-empty-error" role="alert">
+                  {t("bots.approval.emptyDraftError")}
+                </p>
+              )}
               <div className="bot-card-inline-actions">
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    setDraftText(approval.proposedAction ?? "");
-                    setEditingDraft(false);
-                  }}
+                  onClick={() => finishEditingDraft(true)}
                 >
                   还原原文
                 </Button>
@@ -371,7 +389,7 @@ export function BotApprovalCard({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setEditingDraft(false)}
+                  onClick={() => finishEditingDraft(false)}
                 >
                   完成编辑
                 </Button>
@@ -382,22 +400,30 @@ export function BotApprovalCard({
               {approval.proposedAction && (
                 <div className="bot-card-proposed">
                   {canEditDraft ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="auto"
-                      align="start"
-                      className="w-full"
-                      aria-label={t("bots.approval.clickToEditAria")}
-                      onClick={() => setEditingDraft(true)}
-                    >
-                      <span className="bot-approval-draft-box">
-                        <span className="bot-approval-draft-text">
-                          {draftDirty ? draftText : approval.proposedAction}
+                    <>
+                      <Button
+                        ref={draftTriggerRef}
+                        type="button"
+                        variant="ghost"
+                        size="auto"
+                        align="start"
+                        className="w-full"
+                        aria-label={t("bots.approval.clickToEditAria")}
+                        onClick={() => setEditingDraft(true)}
+                      >
+                        <span className="bot-approval-draft-box">
+                          <span className="bot-approval-draft-text">
+                            {draftEmpty ? "" : draftDirty ? draftText : approval.proposedAction}
+                          </span>
+                          {draftDirty && <Badge tone="info">已修改草稿</Badge>}
                         </span>
-                        {draftDirty && <Badge tone="info">已修改草稿</Badge>}
-                      </span>
-                    </Button>
+                      </Button>
+                      {draftEmpty && (
+                        <p className="bot-draft-empty-error" role="alert">
+                          {t("bots.approval.emptyDraftError")}
+                        </p>
+                      )}
+                    </>
                   ) : (
                     <pre className="bot-card-pre">{approval.proposedAction}</pre>
                   )}

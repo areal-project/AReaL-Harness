@@ -2763,8 +2763,100 @@
   color: var(--color-foreground);
 }
 
+.bot-draft-empty-error {
+  margin: var(--spacing-1) 0 0;
+  font-size: var(--text-ui-xs);
+  color: var(--color-destructive);
+}
+
+.bot-ceremony-devices-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-fog);
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-ceremony-devices-status.is-error {
+  color: var(--color-destructive);
+}
+
+.bot-grant-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.bot-grant-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--color-border-hairline);
+  background: var(--color-surface-fog);
+}
+
+.bot-grant-result-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+  font-size: var(--text-ui-sm);
+}
+
+.bot-grant-result-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-shrink: 0;
+}
+
+.bot-inspector-card.is-focused {
+  border-color: var(--color-accent-border);
+  box-shadow: 0 0 0 1px var(--color-accent-border);
+}
+
+.bot-watch-feedback {
+  margin: 0;
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+
+.bot-watch-feedback.is-error {
+  color: var(--color-destructive);
+}
+
+.bot-mobile-back-btn {
+  display: none;
+}
+
 /* C2 & C3 窄屏 / 移动端响应适配（外出 3 秒单手拍板与轻盈对话） */
 @media (max-width: 640px) {
+  .bot-mobile-back-btn {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .bots-workspace-root[data-mobile-pane="list"] > .bots-main {
+    display: none;
+  }
+
+  .bots-workspace-root[data-mobile-pane="detail"] > .bot-sidebar {
+    display: none;
+  }
+
+  .bots-workspace-root[data-mobile-pane="detail"] > .bots-main {
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
   .bot-header,
   .bot-messages-scroll,
   .bot-composer-wrap,
@@ -2777,6 +2869,7 @@
     position: absolute;
     inset: 0;
     width: 100%;
+    min-width: 0;
     max-width: 100%;
     z-index: var(--layer-popover);
   }

@@ -6,7 +6,7 @@ import { observeResize } from "@areal/ui/observe-resize";
 import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../components/ui/popover.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useApplicationPreferences } from "../settings/applicationPreferences.js";
 import { partitionBotRoster } from "./botApprovalStore.js";
@@ -296,7 +296,7 @@ export function BotSidebar({
                 <PopoverContent align="start" side="top">
                   <div className="bot-account-popover" data-testid="bot-account-popover">
                     <div className="bot-account-popover-head">
-                      <strong>{accountLabel}</strong>
+                      <PopoverTitle>{accountLabel}</PopoverTitle>
                       <span>@{user.username}</span>
                     </div>
                     <Button

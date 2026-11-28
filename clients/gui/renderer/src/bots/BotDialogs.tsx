@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { Check } from "lucide-react";
-import { Callout } from "@areal/ui";
+import React, { useEffect, useRef, useState } from "react";
+import { Check, RefreshCw } from "lucide-react";
+import { Badge, Callout } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import {
   Dialog,
@@ -18,6 +18,7 @@ import {
   AVATAR_SHAPES,
   QUICK_BOT_TEMPLATES,
   type AvatarShape,
+  type BotDeviceGrantView,
   type BotProbeResult,
   type OAuthCLIConnectorState,
   type PlatformConnectorProvider,
@@ -25,6 +26,25 @@ import {
   type UserDevice,
 } from "./botTypes.js";
 import type { ConfigureGatewayParams, CreateBotParams } from "../host-bots.js";
+
+export type CreateBotDeviceGrantStatus = "pending" | "granted" | "failed" | "unknown";
+
+export interface CreateBotDeviceGrantResult {
+  deviceId: string;
+  deviceName: string;
+  status: CreateBotDeviceGrantStatus;
+  error?: string;
+}
+
+export interface CreateBotGrantStepProps {
+  bot: { id: string; name: string };
+  results: CreateBotDeviceGrantResult[];
+  busyDeviceId: string | null;
+  verifying: boolean;
+  onRetryDevice: (deviceId: string) => void;
+  onVerifyAll: () => void;
+  onEnterChat: () => void;
+}
 
 const PLATFORM_GRANT_KEYS: Array<{
   key: PlatformConnectorProvider;
@@ -45,6 +65,10 @@ export function CreateBotCeremonyForm({
   resetKey = 0,
   connectors,
   userDevices = [],
+  devicesLoadState = "ready",
+  submitting = false,
+  grantStep = null,
+  onReloadDevices,
   onCancel,
   onCreate,
 }: {
@@ -52,6 +76,10 @@ export function CreateBotCeremonyForm({
   resetKey?: number;
   connectors?: Record<PlatformConnectorProvider, OAuthCLIConnectorState>;
   userDevices?: UserDevice[];
+  devicesLoadState?: "idle" | "loading" | "ready" | "error";
+  submitting?: boolean;
+  grantStep?: CreateBotGrantStepProps | null;
+  onReloadDevices?: () => void;
   onCancel?: () => void;
   onCreate: (params: CreateBotParams, grantDeviceIds?: string[]) => Promise<unknown>;
 }) {
@@ -65,7 +93,7 @@ export function CreateBotCeremonyForm({
     AVATAR_COLORS[initialCount % AVATAR_COLORS.length] ?? AVATAR_COLORS[0]!,
   );
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
-  const [creating, setCreating] = useState(false);
+  const [localCreating, setLocalCreating] = useState(false);
 
   useEffect(() => {
     setName("");
@@ -75,6 +103,7 @@ export function CreateBotCeremonyForm({
     setSelectedDeviceIds([]);
   }, [initialCount, resetKey]);
 
+  const creating = Boolean(submitting || localCreating);
   const connectedPlatforms = PLATFORM_GRANT_KEYS.filter(
     (item) => connectors?.[item.key]?.status === "connected",
   );
@@ -95,9 +124,9 @@ export function CreateBotCeremonyForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (creating) return;
-    setCreating(true);
+    setLocalCreating(true);
     try {
-      const created = await onCreate(
+      await onCreate(
         {
           name: name.trim() || undefined,
           avatarShape: shape,
@@ -107,11 +136,110 @@ export function CreateBotCeremonyForm({
         },
         selectedDeviceIds,
       );
-      if (created && onCancel) onCancel();
     } finally {
-      setCreating(false);
+      setLocalCreating(false);
     }
   };
+
+  if (grantStep) {
+    const hasUnknown = grantStep.results.some((r) => r.status === "unknown");
+    const hasUnresolved = grantStep.results.some((r) => r.status !== "granted");
+    return (
+      <div className="bot-form-stack" data-testid="create-bot-grant-results">
+        <Callout tone={hasUnresolved ? "warning" : "info"}>
+          {t("bots.create.grantResultTitle", { name: grantStep.bot.name })}
+        </Callout>
+        <div className="bot-grant-result-list">
+          {grantStep.results.map((item) => {
+            const busyThis = grantStep.busyDeviceId === item.deviceId;
+            return (
+              <div
+                key={item.deviceId}
+                className="bot-grant-result-row"
+                data-testid={`create-bot-grant-result-${item.deviceId}`}
+              >
+                <div className="bot-grant-result-copy">
+                  <strong>{item.deviceName}</strong>
+                  {item.error && <span className="bot-row-sub">{item.error}</span>}
+                </div>
+                <div className="bot-grant-result-actions">
+                  <Badge
+                    tone={
+                      item.status === "granted"
+                        ? "success"
+                        : item.status === "failed"
+                          ? "danger"
+                          : "warning"
+                    }
+                  >
+                    {item.status === "granted"
+                      ? t("bots.create.grantStatusOk")
+                      : item.status === "failed"
+                        ? t("bots.create.grantStatusFailed")
+                        : t("bots.create.grantStatusUnknown")}
+                  </Badge>
+                  {item.status === "failed" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busyThis || grantStep.verifying}
+                      onClick={() => grantStep.onRetryDevice(item.deviceId)}
+                      data-testid={`create-bot-grant-retry-${item.deviceId}`}
+                    >
+                      {t("bots.create.grantRetry")}
+                    </Button>
+                  )}
+                  {item.status === "unknown" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={grantStep.verifying}
+                      onClick={grantStep.onVerifyAll}
+                      data-testid={`create-bot-grant-verify-${item.deviceId}`}
+                    >
+                      <RefreshCw size={12} />
+                      {t("bots.create.grantVerify")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <DialogFooter>
+          {hasUnknown && (
+            <Button
+              type="button"
+              variant="outline"
+              shape="pill"
+              disabled={grantStep.verifying}
+              onClick={grantStep.onVerifyAll}
+              data-testid="create-bot-grant-verify-all"
+            >
+              <RefreshCw size={13} />
+              {t("bots.create.grantVerify")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            shape="pill"
+            onClick={grantStep.onEnterChat}
+            data-testid="create-bot-grant-enter-chat"
+          >
+            {t("bots.create.enterChat")}
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  }
+
+  const showGrantsSection =
+    connectedPlatforms.length > 0 ||
+    userDevices.length > 0 ||
+    devicesLoadState === "loading" ||
+    devicesLoadState === "error";
 
   return (
     <form className="bot-form-stack" onSubmit={(e) => void handleSubmit(e)}>
@@ -129,6 +257,7 @@ export function CreateBotCeremonyForm({
               size="icon"
               aria-label={sh}
               aria-pressed={shape === sh}
+              disabled={creating}
               onClick={() => setShape(sh)}
             >
               <BotMascot shape={sh} color={color} size={26} />
@@ -145,6 +274,7 @@ export function CreateBotCeremonyForm({
               size="icon"
               aria-label={col}
               aria-pressed={color === col}
+              disabled={creating}
               onClick={() => setColor(col)}
             >
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
@@ -160,6 +290,7 @@ export function CreateBotCeremonyForm({
         <span className="bot-field-label">{t("bots.create.nameLabel")}</span>
         <Input
           value={name}
+          disabled={creating}
           onChange={(e) => setName(e.target.value)}
           placeholder={t("bots.create.namePlaceholder")}
           autoFocus
@@ -184,38 +315,71 @@ export function CreateBotCeremonyForm({
         ))}
       </div>
 
-      {(connectedPlatforms.length > 0 || userDevices.length > 0) && (
+      {showGrantsSection && (
         <div className="bot-field">
           <span className="bot-field-label">{t("bots.create.grantsLabel")}</span>
-          <div className="bot-ceremony-grants">
-            {connectedPlatforms.map((item) => (
-              <span key={item.key} className="bot-ceremony-grant-badge">
-                <span className="bot-cap-dot is-ok" aria-hidden="true" />
-                <span>{t(item.labelKey)}</span>
-              </span>
-            ))}
-            {userDevices.map((dev) => {
-              const granted = selectedDeviceIds.includes(dev.id);
-              return (
+          {(connectedPlatforms.length > 0 || userDevices.length > 0) && (
+            <div className="bot-ceremony-grants">
+              {connectedPlatforms.map((item) => (
+                <span key={item.key} className="bot-ceremony-grant-badge">
+                  <span className="bot-cap-dot is-ok" aria-hidden="true" />
+                  <span>{t(item.labelKey)}</span>
+                </span>
+              ))}
+              {userDevices.map((dev) => {
+                const granted = selectedDeviceIds.includes(dev.id);
+                return (
+                  <Button
+                    key={dev.id}
+                    type="button"
+                    size="chip"
+                    shape="pill"
+                    variant={granted ? "secondary" : "outline"}
+                    aria-pressed={granted}
+                    disabled={creating}
+                    data-testid={`create-bot-device-grant-${dev.id}`}
+                    onClick={() => toggleDevice(dev.id)}
+                  >
+                    <span
+                      className={granted ? "bot-cap-dot is-ok" : "bot-cap-dot"}
+                      aria-hidden="true"
+                    />
+                    <span>{dev.name}</span>
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+          {devicesLoadState === "loading" && userDevices.length === 0 && (
+            <div
+              className="bot-ceremony-devices-status"
+              role="status"
+              data-testid="create-bot-devices-loading"
+            >
+              <span>{t("bots.create.loadingDevices")}</span>
+            </div>
+          )}
+          {devicesLoadState === "error" && (
+            <div
+              className="bot-ceremony-devices-status is-error"
+              role="alert"
+              data-testid="create-bot-devices-error"
+            >
+              <span>{t("bots.create.devicesLoadFailed")}</span>
+              {onReloadDevices && (
                 <Button
-                  key={dev.id}
                   type="button"
-                  size="chip"
-                  shape="pill"
-                  variant={granted ? "secondary" : "outline"}
-                  aria-pressed={granted}
-                  data-testid={`create-bot-device-grant-${dev.id}`}
-                  onClick={() => toggleDevice(dev.id)}
+                  variant="ghost"
+                  size="sm"
+                  disabled={creating}
+                  onClick={onReloadDevices}
+                  data-testid="create-bot-devices-retry"
                 >
-                  <span
-                    className={granted ? "bot-cap-dot is-ok" : "bot-cap-dot"}
-                    aria-hidden="true"
-                  />
-                  <span>{dev.name}</span>
+                  {t("bots.create.retryLoadDevices")}
                 </Button>
-              );
-            })}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -238,25 +402,172 @@ export function CreateBotDialog({
   initialCount,
   connectors,
   userDevices = [],
+  devicesLoadState = "ready",
+  onReloadDevices,
   onOpenChange,
   onCreate,
+  onGrantDevice,
+  onVerifyDeviceGrants,
+  onEnterCreatedBot,
 }: {
   open: boolean;
   initialCount: number;
   connectors?: Record<PlatformConnectorProvider, OAuthCLIConnectorState>;
   userDevices?: UserDevice[];
+  devicesLoadState?: "idle" | "loading" | "ready" | "error";
+  onReloadDevices?: () => void;
   onOpenChange: (open: boolean) => void;
-  onCreate: (params: CreateBotParams, grantDeviceIds?: string[]) => Promise<unknown>;
+  onCreate: (
+    params: CreateBotParams,
+    grantDeviceIds?: string[],
+  ) => Promise<{ id: string; name: string } | null | unknown>;
+  onGrantDevice?: (
+    botId: string,
+    deviceId: string,
+  ) => Promise<{ ok: boolean; unknown?: boolean; error?: string }>;
+  onVerifyDeviceGrants?: (botId: string) => Promise<BotDeviceGrantView[] | null>;
+  onEnterCreatedBot?: (botId: string) => void;
 }) {
   const { t } = useI18n();
+  // 提交锁与弹窗代际放在 DialogContent 之外：即便弹窗关闭后重开，在途创建也不会被重复提交或误关新弹窗。
+  const submittingRef = useRef(false);
+  const dialogSessionRef = useRef(0);
+  const [submitting, setSubmitting] = useState(false);
   const [openSeq, setOpenSeq] = useState(0);
+  const [grantStep, setGrantStep] = useState<{
+    bot: { id: string; name: string };
+    results: CreateBotDeviceGrantResult[];
+  } | null>(null);
+  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
+  const [verifyingGrants, setVerifyingGrants] = useState(false);
 
   useEffect(() => {
-    if (open) setOpenSeq((seq) => seq + 1);
-  }, [open]);
+    dialogSessionRef.current += 1;
+    if (open && !submittingRef.current && !grantStep) {
+      setOpenSeq((seq) => seq + 1);
+    }
+  }, [grantStep, open]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      dialogSessionRef.current += 1;
+      if (!submittingRef.current && grantStep) {
+        setGrantStep(null);
+      }
+    }
+    onOpenChange(nextOpen);
+  };
+
+  const handleCreate = async (params: CreateBotParams, grantDeviceIds?: string[]) => {
+    if (submittingRef.current) return null;
+    const capturedSession = dialogSessionRef.current;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const createdRaw = await onCreate(params, onGrantDevice ? undefined : grantDeviceIds);
+      const createdRecord =
+        createdRaw && typeof createdRaw === "object"
+          ? (createdRaw as Record<string, unknown>)
+          : null;
+      const created =
+        createdRecord && typeof createdRecord.id === "string"
+          ? {
+              id: createdRecord.id,
+              name:
+                typeof createdRecord.name === "string" ? createdRecord.name : params.name || "Bot",
+            }
+          : null;
+      if (!createdRaw) return null;
+
+      if (created && onGrantDevice && grantDeviceIds && grantDeviceIds.length > 0) {
+        const deviceNameById = new Map(userDevices.map((d) => [d.id, d.name]));
+        const results: CreateBotDeviceGrantResult[] = await Promise.all(
+          grantDeviceIds.map(async (deviceId) => {
+            const res = await onGrantDevice(created.id, deviceId);
+            return {
+              deviceId,
+              deviceName: deviceNameById.get(deviceId) ?? deviceId,
+              status: res.ok ? "granted" : res.unknown ? "unknown" : "failed",
+              error: res.error,
+            };
+          }),
+        );
+        const hasIssues = results.some((r) => r.status !== "granted");
+        if (hasIssues) {
+          setGrantStep({ bot: created, results });
+          return createdRaw;
+        }
+      }
+
+      if (dialogSessionRef.current === capturedSession) {
+        onOpenChange(false);
+      }
+      return createdRaw;
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleRetryDevice = async (deviceId: string) => {
+    if (!grantStep || !onGrantDevice || busyDeviceId || verifyingGrants) return;
+    setBusyDeviceId(deviceId);
+    try {
+      const res = await onGrantDevice(grantStep.bot.id, deviceId);
+      setGrantStep((prev) => {
+        if (!prev || prev.bot.id !== grantStep.bot.id) return prev;
+        return {
+          ...prev,
+          results: prev.results.map((item) =>
+            item.deviceId === deviceId
+              ? {
+                  ...item,
+                  status: res.ok ? "granted" : res.unknown ? "unknown" : "failed",
+                  error: res.error,
+                }
+              : item,
+          ),
+        };
+      });
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
+
+  const handleVerifyAll = async () => {
+    if (!grantStep || !onVerifyDeviceGrants || verifyingGrants) return;
+    setVerifyingGrants(true);
+    try {
+      const authoritative = await onVerifyDeviceGrants(grantStep.bot.id);
+      if (!authoritative) return;
+      const grantedSet = new Set(authoritative.filter((g) => g.granted).map((g) => g.device.id));
+      setGrantStep((prev) => {
+        if (!prev || prev.bot.id !== grantStep.bot.id) return prev;
+        return {
+          ...prev,
+          results: prev.results.map((item) =>
+            grantedSet.has(item.deviceId)
+              ? { ...item, status: "granted", error: undefined }
+              : item.status === "unknown"
+                ? { ...item, status: "failed", error: undefined }
+                : item,
+          ),
+        };
+      });
+    } finally {
+      setVerifyingGrants(false);
+    }
+  };
+
+  const handleEnterChat = () => {
+    const botId = grantStep?.bot.id;
+    setGrantStep(null);
+    onOpenChange(false);
+    if (botId && onEnterCreatedBot) onEnterCreatedBot(botId);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent data-testid="create-bot-dialog">
         <DialogHeader>
           <DialogTitle>{t("bots.create.title")}</DialogTitle>
@@ -267,8 +578,24 @@ export function CreateBotDialog({
           resetKey={openSeq}
           connectors={connectors}
           userDevices={userDevices}
-          onCancel={() => onOpenChange(false)}
-          onCreate={onCreate}
+          devicesLoadState={devicesLoadState}
+          submitting={submitting}
+          grantStep={
+            grantStep
+              ? {
+                  bot: grantStep.bot,
+                  results: grantStep.results,
+                  busyDeviceId,
+                  verifying: verifyingGrants,
+                  onRetryDevice: (id) => void handleRetryDevice(id),
+                  onVerifyAll: () => void handleVerifyAll(),
+                  onEnterChat: handleEnterChat,
+                }
+              : null
+          }
+          onReloadDevices={onReloadDevices}
+          onCancel={() => handleOpenChange(false)}
+          onCreate={handleCreate}
         />
       </DialogContent>
     </Dialog>

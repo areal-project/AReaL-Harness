@@ -138,14 +138,16 @@ export function BotProgressStrip({
   }, [routines]);
 
   if (quietMode) {
+    const threadEventKey = (t: BotExternalThread) => `${t.id}:${t.updatedAt || t.sentAt || 0}`;
+    const routineEventKey = (r: BotRoutine) => `${r.id}:${r.updatedAt || r.lastRunAt || 0}`;
     const urgentThread =
-      repliedThreads.find((t) => !dismissedToastIds[t.id]) ??
-      escalatedThreads.find((t) => !dismissedToastIds[t.id]) ??
+      repliedThreads.find((t) => !dismissedToastIds[threadEventKey(t)]) ??
+      escalatedThreads.find((t) => !dismissedToastIds[threadEventKey(t)]) ??
       null;
     const blockedRoutine =
       primaryRoutine &&
       (primaryRoutine.phase === "blocked" || primaryRoutine.phase === "awaiting_owner") &&
-      !dismissedToastIds[primaryRoutine.id]
+      !dismissedToastIds[routineEventKey(primaryRoutine)]
         ? primaryRoutine
         : null;
 
@@ -153,6 +155,7 @@ export function BotProgressStrip({
 
     if (urgentThread) {
       const isReplied = urgentThread.status === "replied";
+      const eventKey = threadEventKey(urgentThread);
       return (
         <div className="bot-inbound-toast-wrap" data-testid="bot-inbound-toast">
           <div className="bot-inbound-toast" role="status">
@@ -191,8 +194,8 @@ export function BotProgressStrip({
                 size="icon-sm"
                 aria-label={t("bots.toast.dismiss")}
                 onClick={() => {
-                  setDismissedToastIds((prev) => ({ ...prev, [urgentThread.id]: true }));
-                  if (isReplied) void onCloseThread(urgentThread.id);
+                  // 仅按当前回复事件本地忽略提醒，不隐式向服务端发 DELETE 停止监听。
+                  setDismissedToastIds((prev) => ({ ...prev, [eventKey]: true }));
                 }}
                 data-testid="bot-inbound-toast-dismiss"
               >
@@ -205,6 +208,7 @@ export function BotProgressStrip({
     }
 
     if (blockedRoutine) {
+      const eventKey = routineEventKey(blockedRoutine);
       return (
         <div className="bot-inbound-toast-wrap" data-testid="bot-inbound-toast">
           <div className="bot-inbound-toast" role="status">
@@ -230,9 +234,7 @@ export function BotProgressStrip({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t("bots.toast.dismiss")}
-                onClick={() =>
-                  setDismissedToastIds((prev) => ({ ...prev, [blockedRoutine.id]: true }))
-                }
+                onClick={() => setDismissedToastIds((prev) => ({ ...prev, [eventKey]: true }))}
               >
                 <X size={13} />
               </Button>

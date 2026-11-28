@@ -648,6 +648,66 @@ export const botMessages = {
     "zh-CN": "点击修改待发送草稿",
     en: "Click to edit draft",
   },
+  "bots.approval.emptyDraftError": {
+    "zh-CN": "待发送草稿为空，请补充内容或还原原文后再批准。",
+    en: "Draft is empty. Enter content or restore the original before approving.",
+  },
+  "bots.mobile.backToList": {
+    "zh-CN": "返回列表",
+    en: "Back to list",
+  },
+  "bots.create.loadingDevices": {
+    "zh-CN": "正在加载已绑定电脑…",
+    en: "Loading paired computers…",
+  },
+  "bots.create.devicesLoadFailed": {
+    "zh-CN": "读取电脑列表失败，可重试或创建后再授权。",
+    en: "Failed to load computers. Retry or grant access later.",
+  },
+  "bots.create.retryLoadDevices": {
+    "zh-CN": "重试加载",
+    en: "Retry",
+  },
+  "bots.create.grantResultTitle": {
+    "zh-CN": "Bot 已创建，部分电脑授权待处理",
+    en: "Bot created — review computer access",
+  },
+  "bots.create.grantRetry": {
+    "zh-CN": "重试授权",
+    en: "Retry grant",
+  },
+  "bots.create.grantVerify": {
+    "zh-CN": "刷新授权状态",
+    en: "Refresh status",
+  },
+  "bots.create.enterChat": {
+    "zh-CN": "先进入对话",
+    en: "Open chat",
+  },
+  "bots.create.grantStatusOk": {
+    "zh-CN": "已授权",
+    en: "Granted",
+  },
+  "bots.create.grantStatusFailed": {
+    "zh-CN": "授权失败",
+    en: "Failed",
+  },
+  "bots.create.grantStatusUnknown": {
+    "zh-CN": "状态未知",
+    en: "Status unknown",
+  },
+  "bots.inspector.watchesSection": {
+    "zh-CN": "协同与监听 ({count})",
+    en: "Watches & follow-ups ({count})",
+  },
+  "bots.inspector.checkNow": {
+    "zh-CN": "立即检查",
+    en: "Check now",
+  },
+  "bots.inspector.stopWatch": {
+    "zh-CN": "停止跟进",
+    en: "Stop watch",
+  },
   "bots.card.codeDiff": {
     "zh-CN": "代码差异",
     en: "Code diff",
@@ -771,5 +831,21 @@ export const botMessages = {
   "bots.header.silentWatch": {
     "zh-CN": "静默监听",
     en: "Silent watch",
+  },
+  "bots.inspector.watchReplied": {
+    "zh-CN": "有新回复",
+    en: "Replied",
+  },
+  "bots.inspector.watchListening": {
+    "zh-CN": "监听中",
+    en: "Watching",
+  },
+  "bots.inspector.draftReply": {
+    "zh-CN": "拟回复",
+    en: "Draft reply",
+  },
+  "bots.inspector.draftFollowUp": {
+    "zh-CN": "再跟进",
+    en: "Follow up",
   },
 } as const;

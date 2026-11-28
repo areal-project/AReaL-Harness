@@ -94,14 +94,18 @@ export function BotInspectorPane({
   bot,
   model,
   tab,
+  focusWatchId,
   onTabChange,
+  onDraftFollowUp,
   onOpenServices,
   onClose,
 }: {
   bot: BotItem;
   model: BotsWorkspaceModel;
   tab: BotInspectorTab;
+  focusWatchId?: string | null;
   onTabChange: (tab: BotInspectorTab) => void;
+  onDraftFollowUp?: (peerName: string, replied: boolean) => void;
   onOpenServices?: () => void;
   onClose: () => void;
 }) {
@@ -120,6 +124,10 @@ export function BotInspectorPane({
   const [previewArtifact, setPreviewArtifact] = useState<BotArtifact | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dtBusy, setDtBusy] = useState(false);
+  const [busyWatchId, setBusyWatchId] = useState<string | null>(null);
+  const [watchFeedbackById, setWatchFeedbackById] = useState<
+    Record<string, { tone: "info" | "error"; text: string }>
+  >({});
 
   useEffect(() => {
     setEditing(false);
@@ -128,7 +136,22 @@ export function BotInspectorPane({
     setEditColor(bot.avatarColor);
   }, [bot.id, bot.name, bot.avatarShape, bot.avatarColor]);
 
+  useEffect(() => {
+    if (tab !== "routines" || !focusWatchId || typeof window === "undefined") return;
+    const raf = window.requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(
+        `[data-testid="inspector-watch-${focusWatchId}"]`,
+      );
+      target?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusWatchId, tab]);
+
   const routines = model.routinesByBot[bot.id] ?? [];
+  const openThreads = (model.threadsByBot[bot.id] ?? []).filter((th) => th.status !== "closed");
+  const externalWatches = (model.activeWatchesByBot[bot.id] ?? []).filter(
+    (w) => w.active && w.provider !== "dingtalk",
+  );
   const trustedRoutines = routines.filter((r) => Boolean(r.trustScope));
   const library = model.libraryByBot[bot.id];
   const computer = model.computerByBot[bot.id];
@@ -579,18 +602,243 @@ export function BotInspectorPane({
         {tab === "routines" && (
           <div className="bot-inspector-section-stack" data-testid="inspector-routines-panel">
             <div className="bot-inspector-toolbar">
-              <span>共 {routines.length} 项任务</span>
+              <span>共 {routines.length + openThreads.length + externalWatches.length} 项任务</span>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => void model.loadRoutines(bot.id)}
+                onClick={() => {
+                  void model.loadRoutines(bot.id);
+                  void model.loadBotToolOps(bot.id);
+                }}
               >
                 <RefreshCw size={13} />
                 刷新
               </Button>
             </div>
-            {routines.length === 0 ? (
+
+            {(openThreads.length > 0 || externalWatches.length > 0) && (
+              <div className="bot-inspector-section-group" data-testid="inspector-watches-section">
+                <div className="bot-inspector-sec-label">
+                  <span>
+                    {t("bots.inspector.watchesSection", {
+                      count: openThreads.length + externalWatches.length,
+                    })}
+                  </span>
+                </div>
+                {openThreads.map((th) => {
+                  const fb = watchFeedbackById[th.id];
+                  const busyThis = busyWatchId === th.id;
+                  return (
+                    <div
+                      key={th.id}
+                      className={
+                        focusWatchId === th.id
+                          ? "bot-inspector-card is-focused"
+                          : "bot-inspector-card"
+                      }
+                      data-testid={`inspector-watch-${th.id}`}
+                    >
+                      <div className="bot-routine-head">
+                        <strong>
+                          {th.status === "replied"
+                            ? `${th.peerName} 已回复`
+                            : `等待 ${th.peerName} 回复`}
+                        </strong>
+                        <div className="bot-routine-badges">
+                          <Badge tone="neutral">{t("bots.header.dingtalkDm")}</Badge>
+                          <Badge tone={th.status === "replied" ? "success" : "warning"}>
+                            {th.status === "replied"
+                              ? t("bots.inspector.watchReplied")
+                              : t("bots.inspector.watchListening")}
+                          </Badge>
+                        </div>
+                      </div>
+                      {(th.replySummary || th.purpose) && (
+                        <p className="bot-row-sub">{th.replySummary || th.purpose}</p>
+                      )}
+                      {fb && (
+                        <p
+                          className={
+                            fb.tone === "error"
+                              ? "bot-watch-feedback is-error"
+                              : "bot-watch-feedback"
+                          }
+                          role={fb.tone === "error" ? "alert" : "status"}
+                        >
+                          {fb.text}
+                        </p>
+                      )}
+                      <div className="bot-routine-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busyThis}
+                          onClick={async () => {
+                            setBusyWatchId(th.id);
+                            try {
+                              const res = await model.checkWatchNow(bot.id, th.id);
+                              setWatchFeedbackById((prev) => ({
+                                ...prev,
+                                [th.id]: {
+                                  tone: res.ok ? "info" : "error",
+                                  text:
+                                    res.message || (res.ok ? "已完成检查" : "检查失败，请稍后重试"),
+                                },
+                              }));
+                            } finally {
+                              setBusyWatchId(null);
+                            }
+                          }}
+                          data-testid={`inspector-watch-check-${th.id}`}
+                        >
+                          <RefreshCw size={12} />
+                          {t("bots.inspector.checkNow")}
+                        </Button>
+                        {onDraftFollowUp && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onDraftFollowUp(th.peerName, th.status === "replied")}
+                            data-testid={`inspector-watch-draft-${th.id}`}
+                          >
+                            {th.status === "replied"
+                              ? t("bots.inspector.draftReply")
+                              : t("bots.inspector.draftFollowUp")}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyThis}
+                          onClick={async () => {
+                            setBusyWatchId(th.id);
+                            try {
+                              const res = await model.stopWatch(bot.id, th.id);
+                              if (!res.ok) {
+                                setWatchFeedbackById((prev) => ({
+                                  ...prev,
+                                  [th.id]: {
+                                    tone: "error",
+                                    text: res.submissionUnknown
+                                      ? "网络中断，尚不确定是否已停止监听，请刷新确认。"
+                                      : res.error || "停止监听失败，请稍后重试",
+                                  },
+                                }));
+                              }
+                            } finally {
+                              setBusyWatchId(null);
+                            }
+                          }}
+                          data-testid={`inspector-watch-stop-${th.id}`}
+                        >
+                          <Trash2 size={12} />
+                          {t("bots.inspector.stopWatch")}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {externalWatches.map((w) => {
+                  const fb = watchFeedbackById[w.id];
+                  const busyThis = busyWatchId === w.id;
+                  return (
+                    <div
+                      key={w.id}
+                      className={
+                        focusWatchId === w.id
+                          ? "bot-inspector-card is-focused"
+                          : "bot-inspector-card"
+                      }
+                      data-testid={`inspector-watch-${w.id}`}
+                    >
+                      <div className="bot-routine-head">
+                        <strong>{w.targetSummary || w.externalRefId}</strong>
+                        <div className="bot-routine-badges">
+                          <Badge tone="neutral">{w.provider}</Badge>
+                          <Badge tone="info">{t("bots.header.silentWatch")}</Badge>
+                        </div>
+                      </div>
+                      {w.lastStatus && <p className="bot-row-sub">{w.lastStatus}</p>}
+                      {fb && (
+                        <p
+                          className={
+                            fb.tone === "error"
+                              ? "bot-watch-feedback is-error"
+                              : "bot-watch-feedback"
+                          }
+                          role={fb.tone === "error" ? "alert" : "status"}
+                        >
+                          {fb.text}
+                        </p>
+                      )}
+                      <div className="bot-routine-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busyThis}
+                          onClick={async () => {
+                            setBusyWatchId(w.id);
+                            try {
+                              const res = await model.checkWatchNow(bot.id, w.id);
+                              setWatchFeedbackById((prev) => ({
+                                ...prev,
+                                [w.id]: {
+                                  tone: res.ok ? "info" : "error",
+                                  text:
+                                    res.message || (res.ok ? "已完成检查" : "检查失败，请稍后重试"),
+                                },
+                              }));
+                            } finally {
+                              setBusyWatchId(null);
+                            }
+                          }}
+                          data-testid={`inspector-watch-check-${w.id}`}
+                        >
+                          <RefreshCw size={12} />
+                          {t("bots.inspector.checkNow")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyThis}
+                          onClick={async () => {
+                            setBusyWatchId(w.id);
+                            try {
+                              const res = await model.stopWatch(bot.id, w.id);
+                              if (!res.ok) {
+                                setWatchFeedbackById((prev) => ({
+                                  ...prev,
+                                  [w.id]: {
+                                    tone: "error",
+                                    text: res.submissionUnknown
+                                      ? "网络中断，尚不确定是否已停止监听，请刷新确认。"
+                                      : res.error || "停止监听失败，请稍后重试",
+                                  },
+                                }));
+                              }
+                            } finally {
+                              setBusyWatchId(null);
+                            }
+                          }}
+                          data-testid={`inspector-watch-stop-${w.id}`}
+                        >
+                          <Trash2 size={12} />
+                          {t("bots.inspector.stopWatch")}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {routines.length === 0 && openThreads.length === 0 && externalWatches.length === 0 ? (
               <EmptyState
                 size="compact"
                 icon={<Clock size={22} />}

@@ -160,6 +160,7 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     hydratingApprovals: false,
     refreshPendingApprovals: vi.fn(async () => {}),
     messagesByBot: {},
+    steeredClientMsgIds: new Set<string>(),
     timelineStore: createBotTimelineStore(),
     sendingByBot: {},
     reconcilingByBot: {},
@@ -176,6 +177,7 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     connectors: defaultConnectors,
     dingTalkConnector: defaultConnectors.dingtalk,
     userDevices: [],
+    userDevicesLoadState: "ready" as const,
     botDevicesByBot: {},
     deviceJobsByBot: {},
     appPairing: null,
@@ -221,13 +223,14 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     connectConnectorWithToken: vi.fn(async () => ({ ok: true, error: "" })),
     updateConnectorScopes: vi.fn(async () => true),
     disconnectConnector: vi.fn(async () => ({ ok: true, error: "" })),
-    loadUserDevices: vi.fn(async () => {}),
+    loadUserDevices: vi.fn(async () => true),
     startAppPairing: vi.fn(async () => null),
     lookupDevicePairing: vi.fn(async () => ({ ok: false })),
     confirmDevicePairing: vi.fn(async () => ({ ok: false })),
     revokeDevice: vi.fn(async () => true),
-    loadBotDevices: vi.fn(async () => {}),
+    loadBotDevices: vi.fn(async () => []),
     grantBotDevice: vi.fn(async () => true),
+    grantBotDeviceDetailed: vi.fn(async () => ({ ok: true })),
     revokeBotDevice: vi.fn(async () => true),
     stopBotDeviceJob: vi.fn(async () => true),
     ...overrides,
@@ -1731,5 +1734,144 @@ describe("Gateway Bot UI surfaces", () => {
     expect(createDialogHtml).toContain("开始共事");
     expect(createDialogHtml).toContain("钉钉（发前审批）");
     expect(createDialogHtml).toContain('data-testid="create-bot-device-grant-dev_mbp"');
+  });
+
+  it("renders Codex review regressions: device loading/error, partial grant retry/verify, inspector watches, and mobile back nav", () => {
+    // 1. 新建弹窗设备加载态、失败重试态、部分授权失败/未知态（禁止静默关闭）
+    const loadingDevicesHtml = renderZh(
+      createElement(CreateBotCeremonyForm, {
+        initialCount: 0,
+        connectors: stubModel().connectors,
+        userDevices: [],
+        devicesLoadState: "loading",
+        onCreate: vi.fn(async () => sampleBot()),
+      }),
+    );
+    expect(loadingDevicesHtml).toContain('data-testid="create-bot-devices-loading"');
+
+    const errorDevicesHtml = renderZh(
+      createElement(CreateBotCeremonyForm, {
+        initialCount: 0,
+        connectors: stubModel().connectors,
+        userDevices: [],
+        devicesLoadState: "error",
+        onReloadDevices: vi.fn(),
+        onCreate: vi.fn(async () => sampleBot()),
+      }),
+    );
+    expect(errorDevicesHtml).toContain('data-testid="create-bot-devices-error"');
+    expect(errorDevicesHtml).toContain('data-testid="create-bot-devices-retry"');
+
+    const grantStepHtml = renderZh(
+      createElement(CreateBotCeremonyForm, {
+        initialCount: 0,
+        grantStep: {
+          bot: { id: "bot_new", name: "值班助手" },
+          results: [
+            { deviceId: "dev_ok", deviceName: "Mac Studio", status: "granted" },
+            {
+              deviceId: "dev_fail",
+              deviceName: "MacBook Pro",
+              status: "failed",
+              error: "设备已离线",
+            },
+            { deviceId: "dev_unk", deviceName: "Linux 节点", status: "unknown" },
+          ],
+          busyDeviceId: null,
+          verifying: false,
+          onRetryDevice: vi.fn(),
+          onVerifyAll: vi.fn(),
+          onEnterChat: vi.fn(),
+        },
+        onCreate: vi.fn(async () => sampleBot()),
+      }),
+    );
+    expect(grantStepHtml).toContain('data-testid="create-bot-grant-results"');
+    expect(grantStepHtml).toContain('data-testid="create-bot-grant-retry-dev_fail"');
+    expect(grantStepHtml).toContain('data-testid="create-bot-grant-verify-dev_unk"');
+    expect(grantStepHtml).toContain('data-testid="create-bot-grant-enter-chat"');
+
+    // 2. 右侧检查器“任务”页展示正在监听的钉钉协同与外部监听，支持聚焦高亮、检查、拟回复与停止
+    const watchModel = stubModel({
+      threadsByBot: {
+        bot_research: [
+          {
+            id: "w_dt_1",
+            botId: "bot_research",
+            channel: "dingtalk_dm",
+            peerName: "林晓",
+            status: "replied",
+            purpose: "同步发布窗口",
+            replySummary: "明天下午三点可以发",
+            sentAt: 1000,
+            updatedAt: 2000,
+          },
+        ],
+      },
+      activeWatchesByBot: {
+        bot_research: [
+          {
+            id: "w_jz_1",
+            botId: "bot_research",
+            ownerUserId: "u_1",
+            provider: "jiuzhou",
+            watchKind: "release_status",
+            externalRefId: "REL-882",
+            targetSummary: "九州发布单 #882",
+            lastStatus: "灰度 30% 观察中",
+            active: true,
+            revision: 1,
+            startedAt: 1000,
+            updatedAt: 2000,
+            expiresAt: 9999999999999,
+          },
+        ],
+      },
+    });
+    const routinesHtml = renderZh(
+      createElement(BotInspectorPane, {
+        bot: sampleBot(),
+        model: watchModel,
+        tab: "routines",
+        focusWatchId: "w_jz_1",
+        onTabChange: vi.fn(),
+        onDraftFollowUp: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(routinesHtml).toContain('data-testid="inspector-watches-section"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-w_dt_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-draft-w_dt_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_dt_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-w_jz_1"');
+    expect(routinesHtml).toContain("bot-inspector-card is-focused");
+    expect(routinesHtml).toContain('data-testid="inspector-watch-check-w_jz_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_jz_1"');
+
+    // 3. 窄屏移动端返回列表按钮挂载在审批箱与服务页
+    const inboxMobileHtml = renderZh(
+      createElement(BotApprovalInbox, {
+        items: [],
+        totalPending: 0,
+        hydrating: false,
+        resolvingApproval: {},
+        hasAnyBot: true,
+        onMobileBack: vi.fn(),
+        onRefresh: vi.fn(),
+        onSelectBot: vi.fn(),
+        onBackToChat: vi.fn(),
+        onResolveApproval: vi.fn(),
+      }),
+    );
+    expect(inboxMobileHtml).toContain('data-testid="bot-mobile-back-inbox"');
+
+    const servicesMobileHtml = renderZh(
+      createElement(BotServicesView, {
+        model: stubModel(),
+        onMobileBack: vi.fn(),
+        onSelectBot: vi.fn(),
+      }),
+    );
+    expect(servicesMobileHtml).toContain('data-testid="bot-mobile-back-services"');
   });
 });

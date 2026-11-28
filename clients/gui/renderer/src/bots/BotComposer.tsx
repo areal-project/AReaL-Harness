@@ -53,6 +53,7 @@ export function BotComposer({
   botName,
   timelineStore,
   draft,
+  draftVersion = 0,
   onDraftChange,
   chips,
   onChipsChange,
@@ -70,6 +71,8 @@ export function BotComposer({
   botName: string;
   timelineStore?: BotTimelineStore;
   draft: string;
+  /** 外部草稿写入（如「带入追问」「引用」）递增该版本号，避免上一条发送完成时误清新草稿。 */
+  draftVersion?: number;
   onDraftChange: (next: string) => void;
   chips: BotComposerChip[];
   onChipsChange: (next: BotComposerChip[]) => void;
@@ -96,6 +99,8 @@ export function BotComposer({
   const chipSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const draftRevRef = useRef(0);
+  const externalDraftVersionRef = useRef(draftVersion);
+  externalDraftVersionRef.current = draftVersion;
 
   const [sendingLocal, setSendingLocal] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -135,6 +140,8 @@ export function BotComposer({
     onChipsChange(next);
   };
 
+  const getDraftVersion = () => `${draftRevRef.current}:${externalDraftVersionRef.current}`;
+
   const handleSend = async () => {
     if (sendingLocal || blockedByUnknown || disabled) return;
     const trimmed = draft.trim();
@@ -142,13 +149,13 @@ export function BotComposer({
     const composed = [...chipParts, trimmed].filter(Boolean).join("\n\n");
     if (!composed) return;
 
-    const sendRev = draftRevRef.current;
+    const sendVer = getDraftVersion();
     setSendingLocal(true);
     try {
       const outcome = await onSend(composed);
-      // 仅在原草稿版本未改动、当前组件仍挂载且服务端明确确认已送达时清空输入框；
+      // 仅在原草稿版本（含外部「带入追问/引用」写入）未改动、当前组件仍挂载且服务端明确确认已送达时清空输入框；
       // 失败或未知提交状态保留原草稿与标签，避免丢失输入或引发盲目重发。
-      if (mountedRef.current && outcome === "sent" && draftRevRef.current === sendRev) {
+      if (mountedRef.current && outcome === "sent" && getDraftVersion() === sendVer) {
         onDraftChange("");
         onChipsChange([]);
       }

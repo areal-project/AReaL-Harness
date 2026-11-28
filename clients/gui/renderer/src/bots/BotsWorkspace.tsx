@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Laptop,
   MessageSquare,
@@ -69,15 +70,34 @@ export function BotsWorkspace({
   const [capsOpen, setCapsOpen] = useState(false);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [celebratingBotId, setCelebratingBotId] = useState<string | null>(null);
-  const [dismissedExpiredProviders, setDismissedExpiredProviders] = useState<
-    Record<string, boolean>
+  const [dismissedExpiredByProvider, setDismissedExpiredByProvider] = useState<
+    Partial<Record<PlatformConnectorProvider, string>>
   >({});
-  const [steeredMsgIds, setSteeredMsgIds] = useState<Set<string>>(() => new Set());
+  const [focusWatchId, setFocusWatchId] = useState<string | null>(null);
+  const [focusServiceProvider, setFocusServiceProvider] =
+    useState<PlatformConnectorProvider | null>(null);
+  const [mobilePane, setMobilePane] = useState<"list" | "detail">("list");
   const prevComputerStateRef = useRef<{ botId: string; state: string } | null>(null);
   const [, bumpDraft] = useState(0);
   const chipsByKeyRef = useRef<Map<string, BotComposerChip[]>>(new Map());
+  const draftVersionByKeyRef = useRef<Map<string, number>>(new Map());
 
   const selectedBot = model.selectedBot;
+
+  // 连接器状态恢复为已连接时，自动清除该服务此前的过期提示忽略标记，确保下次再次过期仍可提醒。
+  useEffect(() => {
+    setDismissedExpiredByProvider((prev) => {
+      let changed = false;
+      const next: Partial<Record<PlatformConnectorProvider, string>> = { ...prev };
+      for (const provider of Object.keys(prev) as PlatformConnectorProvider[]) {
+        if (model.connectors[provider]?.status === "connected") {
+          delete next[provider];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [model.connectors]);
 
   // 当当前 Bot 从忙碌态平稳转为就绪且无待审批时，短暂展示完成笑眼（3 秒后自动复位）。
   useEffect(() => {
@@ -102,11 +122,13 @@ export function BotsWorkspace({
     if (prev && prev.botId !== botId) {
       setCelebratingBotId(null);
       setCapsOpen(false);
+      setFocusWatchId(null);
     }
   }, [selectedBot?.id, selectedBot?.computerState, selectedBot?.pendingApprovalCount]);
 
-  const openInspectorFromCaps = (tab: "computer" | "overview" | "routines") => {
+  const openInspectorFromCaps = (tab: "computer" | "overview" | "routines", watchId?: string) => {
     setCapsOpen(false);
+    setFocusWatchId(watchId ?? null);
     model.openInspector(tab);
     if (typeof window !== "undefined") {
       window.requestAnimationFrame(() => {
@@ -121,20 +143,44 @@ export function BotsWorkspace({
   const accountScopeKey = `${model.gatewayStatus?.gatewayUrl ?? ""}::${model.user?.id ?? ""}`;
   const draftKey = selectedBot ? `${accountScopeKey}::${selectedBot.id}` : "";
   const draft = draftKey ? (drafts.get(draftKey) ?? "") : "";
+  const draftVersion = draftKey ? (draftVersionByKeyRef.current.get(draftKey) ?? 0) : 0;
   const chips = draftKey ? (chipsByKeyRef.current.get(draftKey) ?? []) : [];
+
+  const bumpDraftKeyVersion = (key: string) => {
+    draftVersionByKeyRef.current.set(key, (draftVersionByKeyRef.current.get(key) ?? 0) + 1);
+  };
 
   const setDraftForKey = (key: string, nextText: string) => {
     if (!key) return;
     if (nextText) drafts.set(key, nextText);
     else drafts.delete(key);
+    bumpDraftKeyVersion(key);
     bumpDraft((rev) => rev + 1);
+  };
+
+  const appendDraftForKey = (key: string, snippet: string) => {
+    if (!key || !snippet) return;
+    const existing = drafts.get(key) ?? "";
+    const next = existing.trim() ? `${existing.trimEnd()}\n\n${snippet}` : snippet;
+    setDraftForKey(key, next);
   };
 
   const setChipsForKey = (key: string, nextChips: BotComposerChip[]) => {
     if (!key) return;
     if (nextChips.length > 0) chipsByKeyRef.current.set(key, nextChips);
     else chipsByKeyRef.current.delete(key);
+    bumpDraftKeyVersion(key);
     bumpDraft((rev) => rev + 1);
+  };
+
+  const openCreateDialog = () => {
+    setCreateOpen(true);
+    void model.loadUserDevices();
+  };
+
+  const handleSelectBot = (botId: string) => {
+    model.selectBot(botId);
+    setMobilePane("detail");
   };
 
   // 当一条此前未知状态的发送经权威历史/WS 确认为已送达时，若输入框仍保留该原草稿，自动清空避免重复发送。
@@ -153,6 +199,10 @@ export function BotsWorkspace({
     if (composed === confirmed.content) {
       drafts.delete(confirmedKey);
       chipsByKeyRef.current.delete(confirmedKey);
+      draftVersionByKeyRef.current.set(
+        confirmedKey,
+        (draftVersionByKeyRef.current.get(confirmedKey) ?? 0) + 1,
+      );
       bumpDraft((rev) => rev + 1);
     }
   }, [accountScopeKey, drafts, model.lastConfirmedSubmission]);
@@ -167,13 +217,14 @@ export function BotsWorkspace({
     if (creatingTemplate) return;
     setCreatingTemplate(true);
     try {
-      await model.createBot({
+      const created = await model.createBot({
         name: tpl.title,
         avatarShape: tpl.shape,
         avatarColor: tpl.color,
         tagline: tpl.subtitle,
         autoGreet: true,
       });
+      if (created) setMobilePane("detail");
     } finally {
       setCreatingTemplate(false);
     }
@@ -197,7 +248,7 @@ export function BotsWorkspace({
     }
 
     if (model.activeView === "account") {
-      return <BotAccountView model={model} />;
+      return <BotAccountView model={model} onMobileBack={() => setMobilePane("list")} />;
     }
 
     // 首次状态探测返回前不误显登录门禁，避免已登录用户切入 Bot 时闪一帧登录框。
@@ -219,7 +270,10 @@ export function BotsWorkspace({
       return (
         <BotServicesView
           model={model}
-          onSelectBot={(id) => model.selectBot(id)}
+          focusProvider={focusServiceProvider}
+          onClearFocusProvider={() => setFocusServiceProvider(null)}
+          onMobileBack={() => setMobilePane("list")}
+          onSelectBot={handleSelectBot}
           onOpenExternal={onOpenExternal}
         />
       );
@@ -233,12 +287,16 @@ export function BotsWorkspace({
           hydrating={model.hydratingApprovals}
           resolvingApproval={model.resolvingApproval}
           hasAnyBot={model.bots.length > 0}
+          onMobileBack={() => setMobilePane("list")}
           onRefresh={() => void model.refreshPendingApprovals(true)}
-          onSelectBot={(id) => model.selectBot(id)}
+          onSelectBot={handleSelectBot}
           onBackToChat={() => {
-            if (selectedBot) model.selectBot(selectedBot.id);
-            else if (model.bots[0]) model.selectBot(model.bots[0].id);
-            else model.setActiveView("chat");
+            if (selectedBot) handleSelectBot(selectedBot.id);
+            else if (model.bots[0]) handleSelectBot(model.bots[0].id);
+            else {
+              model.setActiveView("chat");
+              setMobilePane("detail");
+            }
           }}
           onResolveApproval={(botId, approvalId, decision, note, scope, edited) =>
             void model.resolveApproval(botId, approvalId, decision, note, scope, edited)
@@ -291,11 +349,7 @@ export function BotsWorkspace({
               ))}
             </div>
             <div className="bot-auth-actions">
-              <Button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                data-testid="bot-empty-create"
-              >
+              <Button type="button" onClick={openCreateDialog} data-testid="bot-empty-create">
                 <Plus size={15} />
                 {t("bots.new")}
               </Button>
@@ -337,45 +391,26 @@ export function BotsWorkspace({
 
     const streamPhase = model.gatewayStatus?.streamState.phase ?? "disconnected";
     const streamDisconnected = model.signedIn && streamPhase === "error";
+    const expiredDismissKey = (provider: PlatformConnectorProvider) => {
+      const st = model.connectors[provider];
+      return `${accountScopeKey}::${st?.lastVerifiedAt ?? st?.connectedAt ?? 0}::${st?.lastError ?? "expired"}`;
+    };
     const expiredEntry = (
       ["dingtalk", "jiuzhou", "antcode", "arena"] as PlatformConnectorProvider[]
     ).find(
       (provider) =>
-        model.connectors[provider]?.status === "expired" && !dismissedExpiredProviders[provider],
+        model.connectors[provider]?.status === "expired" &&
+        dismissedExpiredByProvider[provider] !== expiredDismissKey(provider),
     );
     const expiredService = expiredEntry
       ? { provider: expiredEntry, label: CONNECTOR_LABELS[expiredEntry] }
       : null;
 
-    const handleSendMessage = async (text: string) => {
-      const liveSnap = model.timelineStore.getSnapshot(selectedBot.id);
-      const isLiveSteering = Boolean(
-        isSending ||
-        selectedBot.computerState === "working" ||
-        liveSnap.activity?.active ||
-        liveSnap.streaming,
+    const handleDraftFollowUp = (peerName: string, replied: boolean) => {
+      appendDraftForKey(
+        draftKey,
+        replied ? `帮我拟一条回复给 ${peerName}：` : `帮我跟 ${peerName} 再沟通一下：`,
       );
-      const prevIds = new Set((model.messagesByBot[selectedBot.id] ?? []).map((m) => m.id));
-      const outcome = await model.sendMessage(selectedBot.id, text);
-      if (isLiveSteering && outcome === "sent") {
-        // 标记最近一次在忙碌中发送的用户消息，用于对话流展示「实时插话纠偏」微眉标。
-        window.requestAnimationFrame(() => {
-          const msgs = model.messagesByBot[selectedBot.id] ?? [];
-          for (let i = msgs.length - 1; i >= 0; i -= 1) {
-            const candidate = msgs[i];
-            if (candidate && candidate.role === "user" && !prevIds.has(candidate.id)) {
-              setSteeredMsgIds((prev) => {
-                const next = new Set(prev);
-                next.add(candidate.id);
-                if (candidate.clientMsgId) next.add(candidate.clientMsgId);
-                return next;
-              });
-              break;
-            }
-          }
-        });
-      }
-      return outcome;
     };
 
     return (
@@ -383,6 +418,18 @@ export function BotsWorkspace({
         <div className="bots-chat-column">
           <header className="bot-header">
             <div className="bot-header-identity">
+              <span className="bot-mobile-back-btn">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("bots.mobile.backToList")}
+                  onClick={() => setMobilePane("list")}
+                  data-testid="bot-mobile-back-chat"
+                >
+                  <ChevronLeft size={16} />
+                </Button>
+              </span>
               <BotMascot
                 shape={selectedBot.avatarShape}
                 color={selectedBot.avatarColor}
@@ -470,7 +517,7 @@ export function BotsWorkspace({
                             size="sm"
                             align="start"
                             className="w-full"
-                            onClick={() => openInspectorFromCaps("routines")}
+                            onClick={() => openInspectorFromCaps("routines", th.id)}
                           >
                             <span
                               className={
@@ -501,7 +548,7 @@ export function BotsWorkspace({
                               size="sm"
                               align="start"
                               className="w-full"
-                              onClick={() => openInspectorFromCaps("routines")}
+                              onClick={() => openInspectorFromCaps("routines", w.id)}
                             >
                               <span className="bot-cap-dot is-ok" aria-hidden="true" />
                               <span className="bot-header-popover-label">
@@ -642,12 +689,7 @@ export function BotsWorkspace({
             onCloseThread={(tid) => model.stopWatch(selectedBot.id, tid)}
             onCheckWatch={(wid) => model.checkWatchNow(selectedBot.id, wid)}
             onStopWatch={(wid) => model.stopWatch(selectedBot.id, wid)}
-            onDraftFollowUp={(peerName, replied) =>
-              setDraftForKey(
-                draftKey,
-                replied ? `帮我拟一条回复给 ${peerName}：` : `帮我跟 ${peerName} 再沟通一下：`,
-              )
-            }
+            onDraftFollowUp={handleDraftFollowUp}
             onOpenRoutinesTab={() => model.openInspector("routines")}
           />
 
@@ -661,12 +703,18 @@ export function BotsWorkspace({
             answeringPrompt={model.answeringPrompt}
             streamDisconnected={streamDisconnected}
             expiredService={expiredService}
-            steeredMsgIds={steeredMsgIds}
+            steeredMsgIds={model.steeredClientMsgIds}
             onReconnectStream={() => void model.reconnectStream()}
-            onReauthExpiredService={() => model.setActiveView("services")}
-            onDismissExpiredService={(provider) =>
-              setDismissedExpiredProviders((prev) => ({ ...prev, [provider]: true }))
-            }
+            onReauthExpiredService={(provider) => {
+              setFocusServiceProvider(provider as PlatformConnectorProvider);
+              setMobilePane("detail");
+              model.setActiveView("services");
+            }}
+            onDismissExpiredService={(provider) => {
+              const p = provider as PlatformConnectorProvider;
+              const key = expiredDismissKey(p);
+              setDismissedExpiredByProvider((prev) => ({ ...prev, [p]: key }));
+            }}
             onStarterPrompt={(text) => void model.sendMessage(selectedBot.id, text)}
             onRefreshMessages={() => void model.syncBotChat(selectedBot.id)}
             onRecoverUnknown={() => {
@@ -676,7 +724,7 @@ export function BotsWorkspace({
             onDismissUnknown={() => model.dismissUnknownSubmission(selectedBot.id)}
             onQuote={(text) => {
               const snippet = stripMarkdown(text).split("\n")[0]?.slice(0, 80) ?? "";
-              if (snippet) setDraftForKey(draftKey, `> ${snippet}\n\n${draft}`);
+              if (snippet) appendDraftForKey(draftKey, `> ${snippet}`);
             }}
             onSendReply={(text) => model.sendMessage(selectedBot.id, text)}
             onOpenExternal={onOpenExternal}
@@ -695,6 +743,7 @@ export function BotsWorkspace({
             botName={selectedBot.name}
             timelineStore={model.timelineStore}
             draft={draft}
+            draftVersion={draftVersion}
             onDraftChange={(next) => setDraftForKey(draftKey, next)}
             chips={chips}
             onChipsChange={(next) => setChipsForKey(draftKey, next)}
@@ -702,7 +751,7 @@ export function BotsWorkspace({
             waking={selectedBot.computerState === "waking"}
             blockedByUnknown={blockedByUnknown}
             grantedDevices={grantedDevices}
-            onSend={handleSendMessage}
+            onSend={(text) => model.sendMessage(selectedBot.id, text)}
             onInterrupt={() => void model.interruptBot(selectedBot.id)}
             onUploadAttachment={(params) => model.uploadAttachment(selectedBot.id, params)}
           />
@@ -713,17 +762,35 @@ export function BotsWorkspace({
             bot={selectedBot}
             model={model}
             tab={model.inspectorTab}
-            onTabChange={model.setInspectorTab}
-            onOpenServices={() => model.setActiveView("services")}
-            onClose={() => model.setInspectorOpen(false)}
+            focusWatchId={focusWatchId}
+            onTabChange={(nextTab) => {
+              setFocusWatchId(null);
+              model.setInspectorTab(nextTab);
+            }}
+            onDraftFollowUp={handleDraftFollowUp}
+            onOpenServices={() => {
+              setMobilePane("detail");
+              model.setActiveView("services");
+            }}
+            onClose={() => {
+              setFocusWatchId(null);
+              model.setInspectorOpen(false);
+            }}
           />
         )}
       </div>
     );
   };
 
+  const effectiveMobilePane = !model.signedIn || !model.available ? "detail" : mobilePane;
+
   return (
-    <div className="bots-workspace-root" data-testid="bots-workspace" hidden={!active}>
+    <div
+      className="bots-workspace-root"
+      data-mobile-pane={effectiveMobilePane}
+      data-testid="bots-workspace"
+      hidden={!active}
+    >
       <BotSidebar
         chrome={chrome}
         rail={rail}
@@ -740,14 +807,21 @@ export function BotsWorkspace({
         pendingApprovalTotal={model.totalPendingApprovals}
         selectedBotId={selectedBot?.id ?? null}
         activeView={model.activeView}
-        onSelectBot={model.selectBot}
+        onSelectBot={handleSelectBot}
         onOpenInbox={() => {
+          setMobilePane("detail");
           model.setActiveView("inbox");
           void model.refreshPendingApprovals(false);
         }}
-        onCreate={() => setCreateOpen(true)}
-        onOpenServices={() => model.setActiveView("services")}
-        onOpenAccount={() => model.setActiveView("account")}
+        onCreate={openCreateDialog}
+        onOpenServices={() => {
+          setMobilePane("detail");
+          model.setActiveView("services");
+        }}
+        onOpenAccount={() => {
+          setMobilePane("detail");
+          model.setActiveView("account");
+        }}
         onReconnectStream={() => void model.reconnectStream()}
       />
 
@@ -758,18 +832,19 @@ export function BotsWorkspace({
         initialCount={model.bots.length}
         connectors={model.connectors}
         userDevices={model.userDevices}
+        devicesLoadState={model.userDevicesLoadState}
+        onReloadDevices={() => void model.loadUserDevices()}
         onOpenChange={setCreateOpen}
-        onCreate={async (params, grantDeviceIds) => {
+        onCreate={async (params) => {
           const created = await model.createBot(params);
-          if (created && grantDeviceIds && grantDeviceIds.length > 0) {
-            await Promise.all(
-              grantDeviceIds.map((deviceId) =>
-                model.grantBotDevice(created.id, deviceId, "workspace-write", ""),
-              ),
-            );
-          }
+          if (created) setMobilePane("detail");
           return created;
         }}
+        onGrantDevice={(botId, deviceId) =>
+          model.grantBotDeviceDetailed(botId, deviceId, "workspace-write", "")
+        }
+        onVerifyDeviceGrants={(botId) => model.loadBotDevices(botId)}
+        onEnterCreatedBot={(botId) => handleSelectBot(botId)}
       />
 
       <GatewayConfigDialog

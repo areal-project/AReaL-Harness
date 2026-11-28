@@ -86,12 +86,17 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [notice, setNotice] = useState<string | null>(null);
 
   const [messagesByBot, setMessagesByBot] = useState<Record<string, BotMessage[]>>({});
+  const [steeredClientMsgIds, setSteeredClientMsgIds] = useState<Set<string>>(() => new Set());
   const timelineStoreRef = useRef<ReturnType<typeof createBotTimelineStore> | null>(null);
   if (!timelineStoreRef.current) {
     timelineStoreRef.current = createBotTimelineStore();
   }
   const timelineStore = timelineStoreRef.current;
   const [sendingByBot, setSendingByBot] = useState<Record<string, boolean>>({});
+  const botsRef = useRef(bots);
+  botsRef.current = bots;
+  const sendingByBotRef = useRef(sendingByBot);
+  sendingByBotRef.current = sendingByBot;
   const [reconcilingByBot, setReconcilingByBot] = useState<Record<string, boolean>>({});
   const [unknownByBot, setUnknownByBot] = useState<Record<string, BotUnknownSubmission | null>>({});
   const [lastConfirmedSubmission, setLastConfirmedSubmission] = useState<{
@@ -117,6 +122,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   connectorsRef.current = connectors;
 
   const [userDevices, setUserDevices] = useState<UserDevice[]>([]);
+  const [userDevicesLoadState, setUserDevicesLoadState] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
   const [botDevicesByBot, setBotDevicesByBot] = useState<Record<string, BotDeviceGrantView[]>>({});
   const [deviceJobsByBot, setDeviceJobsByBot] = useState<Record<string, DeviceCodexJob[]>>({});
   const [appPairing, setAppPairing] = useState<DevicePairingAppInit | null>(null);
@@ -174,6 +182,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setBotsReady(false);
     setSelectedBotId(null);
     setMessagesByBot({});
+    setSteeredClientMsgIds(new Set());
     setSendingByBot({});
     setReconcilingByBot({});
     setUnknownByBot({});
@@ -185,6 +194,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setAnsweringPrompt({});
     setConnectors(createDefaultConnectorsMap());
     setUserDevices([]);
+    setUserDevicesLoadState("idle");
     setBotDevicesByBot({});
     setDeviceJobsByBot({});
     setAppPairing(null);
@@ -420,14 +430,17 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   );
 
   const loadBotDevices = useCallback(
-    async (botId: string) => {
-      if (!service) return;
+    async (botId: string): Promise<BotDeviceGrantView[] | null> => {
+      if (!service) return null;
       const epoch = accountEpochRef.current;
       const res = await service.listBotDevices(botId);
-      if (epoch !== accountEpochRef.current) return;
+      if (epoch !== accountEpochRef.current) return null;
       if (res.ok && res.data) {
-        setBotDevicesByBot((prev) => ({ ...prev, [botId]: res.data?.devices ?? [] }));
+        const list = res.data.devices ?? [];
+        setBotDevicesByBot((prev) => ({ ...prev, [botId]: list }));
+        return list;
       }
+      return null;
     },
     [service],
   );
@@ -637,13 +650,18 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   );
 
   const loadUserDevices = useCallback(async () => {
-    if (!service || !signedInRef.current) return;
+    if (!service || !signedInRef.current) return false;
     const epoch = accountEpochRef.current;
+    setUserDevicesLoadState("loading");
     const res = await service.listUserDevices();
-    if (epoch !== accountEpochRef.current) return;
+    if (epoch !== accountEpochRef.current) return false;
     if (res.ok && res.data) {
       setUserDevices(res.data.devices ?? []);
+      setUserDevicesLoadState("ready");
+      return true;
     }
+    setUserDevicesLoadState("error");
+    return false;
   }, [service]);
 
   const refreshStatus = useCallback(async () => {
@@ -709,9 +727,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         case "streamStateChanged":
           setGatewayStatus((prev) => (prev ? { ...prev, streamState: ev.state } : prev));
           if (ev.state.phase === "connected" && signedInRef.current) {
-            // 重连或 Gateway 重启后服务端内存 botSeq 会归零，重置本地序列基线以确保能接收新空闲快照。
+            // 重连或 Gateway 重启后服务端内存 botSeq 会归零，重置本地序列基线并补刷连接器状态以消除过期横幅。
             botSeqRef.current = {};
             void refreshBots();
+            void loadAllConnectors("cached");
             const cur = selectedBotIdRef.current;
             if (cur) void syncBotChat(cur, { resetSeqBaseline: true });
           }
@@ -1012,7 +1031,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   // Inspector 切换 Tab 时按需刷新数据
   useEffect(() => {
     if (!active || !signedIn || !inspectorOpen || !selectedBotId) return;
-    if (inspectorTab === "routines") void loadRoutines(selectedBotId);
+    if (inspectorTab === "routines") {
+      void loadRoutines(selectedBotId);
+      void loadBotToolOps(selectedBotId);
+    }
     if (inspectorTab === "library") void loadLibrary(selectedBotId);
     if (inspectorTab === "computer") {
       void loadComputer(selectedBotId);
@@ -1030,6 +1052,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     loadAllConnectors,
     loadBotDeviceJobs,
     loadBotDevices,
+    loadBotToolOps,
     loadComputer,
     loadLibrary,
     loadRoutines,
@@ -1337,6 +1360,23 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       delete reusableClientMsgIdRef.current[botId];
       const commandId = crypto.randomUUID();
 
+      // 在切换为 sending 状态前判定原操作是否为“运行中实时插话”，按 clientMsgId 持久到权威消息替换后。
+      const botNow = botsRef.current.find((b) => b.id === botId);
+      const liveSnap = timelineStore.getSnapshot(botId);
+      const isLiveSteering = Boolean(
+        sendingByBotRef.current[botId] ||
+        botNow?.computerState === "working" ||
+        liveSnap.activity?.active ||
+        liveSnap.streaming,
+      );
+      if (isLiveSteering) {
+        setSteeredClientMsgIds((prev) => {
+          const next = new Set(prev);
+          next.add(clientMsgId);
+          return next;
+        });
+      }
+
       mergeSingleMessage(botId, {
         id: clientMsgId,
         botId,
@@ -1399,6 +1439,14 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           ...prev,
           [botId]: (prev[botId] ?? []).filter((m) => m.clientMsgId !== clientMsgId),
         }));
+        if (isLiveSteering) {
+          setSteeredClientMsgIds((prev) => {
+            if (!prev.has(clientMsgId)) return prev;
+            const next = new Set(prev);
+            next.delete(clientMsgId);
+            return next;
+          });
+        }
         setSendingByBot((prev) => ({ ...prev, [botId]: false }));
         timelineStore.setActivity(botId, null);
         setError(res.error || "发送失败");
@@ -1977,6 +2025,28 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     [removeDeviceLocal, service],
   );
 
+  const grantBotDeviceDetailed = useCallback(
+    async (
+      botId: string,
+      deviceId: string,
+      sandboxMode: DeviceSandboxMode = "workspace-write",
+      defaultProject = "",
+    ): Promise<{ ok: boolean; unknown?: boolean; error?: string }> => {
+      if (!service) return { ok: false, error: "Bot 服务不可用" };
+      const res = await service.grantBotDevice(botId, deviceId, sandboxMode, defaultProject);
+      if (res.ok) {
+        await loadBotDevices(botId);
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        unknown: Boolean(res.submissionUnknown),
+        error: res.error,
+      };
+    },
+    [loadBotDevices, service],
+  );
+
   const grantBotDevice = useCallback(
     async (
       botId: string,
@@ -1984,15 +2054,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       sandboxMode: DeviceSandboxMode = "workspace-write",
       defaultProject = "",
     ) => {
-      if (!service) return false;
-      const res = await service.grantBotDevice(botId, deviceId, sandboxMode, defaultProject);
-      if (res.ok) {
-        await loadBotDevices(botId);
-        return true;
-      }
-      return false;
+      const res = await grantBotDeviceDetailed(botId, deviceId, sandboxMode, defaultProject);
+      return res.ok;
     },
-    [loadBotDevices, service],
+    [grantBotDeviceDetailed],
   );
 
   const revokeBotDevice = useCallback(
@@ -2097,6 +2162,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     refreshPendingApprovals,
 
     messagesByBot,
+    steeredClientMsgIds,
     timelineStore,
     sendingByBot,
     reconcilingByBot,
@@ -2114,6 +2180,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     connectors,
     dingTalkConnector,
     userDevices,
+    userDevicesLoadState,
     botDevicesByBot,
     deviceJobsByBot,
     appPairing,
@@ -2170,6 +2237,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     revokeDevice,
     loadBotDevices,
     grantBotDevice,
+    grantBotDeviceDetailed,
     revokeBotDevice,
     stopBotDeviceJob,
   };
