@@ -81,7 +81,16 @@ export function useScheduledTaskControl(
     setBusy(true);
     setError("");
     try {
-      const base = { projectId: project.id, taskId: task.id, expectedRevision: task.revision };
+      const executionProjectId =
+        typeof task.executionProjectId === "string" && task.executionProjectId
+          ? task.executionProjectId
+          : undefined;
+      const base = {
+        projectId: project.id,
+        ...(executionProjectId ? { executionProjectId } : {}),
+        taskId: task.id,
+        expectedRevision: task.revision,
+      };
       const result = await action(
         "manage",
         operation === "taskStopRun" || operation === "taskResumeRun"
@@ -92,7 +101,16 @@ export function useScheduledTaskControl(
       changed(project.id);
     } catch (cause) {
       setError(currentErrorText(cause));
-      await action("manage", { projectId: project.id, operation: "task", taskId: task.id })
+      const executionProjectId =
+        typeof task.executionProjectId === "string" && task.executionProjectId
+          ? task.executionProjectId
+          : undefined;
+      await action("manage", {
+        projectId: project.id,
+        ...(executionProjectId ? { executionProjectId } : {}),
+        operation: "task",
+        taskId: task.id,
+      })
         .then((value) => onChanged?.(value))
         .catch(() => {});
       changed(project.id);

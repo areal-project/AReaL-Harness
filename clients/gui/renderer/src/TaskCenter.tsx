@@ -2313,6 +2313,7 @@ export function TaskCenter({
               history={runHistory}
               onClose={closeDetails}
               onOpenThread={onOpenThread}
+              onResumeRun={(runId) => control({ operation: "taskResumeRun", runId })}
               renderConversation={renderConversation}
               renderResources={(owner, thread) =>
                 renderResources(owner, thread, { ...task, controlDisabled: disabled }, revealKey)

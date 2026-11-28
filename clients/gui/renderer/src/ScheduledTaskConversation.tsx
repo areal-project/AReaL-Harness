@@ -15,7 +15,7 @@ import {
 import type { TaskConversationRenderer } from "./TaskDraft.js";
 import { TaskRunConversations } from "./TaskRunConversations.js";
 import type { Action, Data } from "./services.js";
-import { usePlatformReads } from "./PlatformReadContext.js";
+import { usePlatformReads, useTaskReadOnly } from "./PlatformReadContext.js";
 
 export function ScheduledTaskConversation({
   task,
@@ -25,6 +25,7 @@ export function ScheduledTaskConversation({
   history,
   onClose,
   onOpenThread,
+  onResumeRun,
   renderConversation,
   renderResources,
 }: {
@@ -35,11 +36,13 @@ export function ScheduledTaskConversation({
   history: ReactNode;
   onClose: () => void;
   onOpenThread: (projectId: string, threadId: string) => void;
+  onResumeRun?: (runId: string) => Promise<void>;
   renderConversation: TaskConversationRenderer;
   renderResources: (project: Data, thread: Data) => ReactNode;
 }) {
   const { t } = useI18n();
   const platformReads = usePlatformReads();
+  const taskReadOnly = useTaskReadOnly();
   const [read, setRead] = useState<{ status: "pending" | "ready" | "error"; error?: string }>({
     status: "pending",
   });
@@ -112,16 +115,23 @@ export function ScheduledTaskConversation({
           <span className="scheduled-task-summary-text">
             {state.kind === "attention" ? state.reason : scheduledTaskSummary(task, t)}
           </span>
-          {task.deletedAt == null && state.kind === "attention" && state.retryRunId && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={controlBlocked}
-              onClick={() => void controlTask("taskResumeRun", state.retryRunId)}
-            >
-              {t("operations.schedules.retryRun")}
-            </Button>
-          )}
+          {!taskReadOnly &&
+            task.deletedAt == null &&
+            state.kind === "attention" &&
+            state.retryRunId && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={onResumeRun ? disabled : controlBlocked}
+                onClick={() =>
+                  void (onResumeRun
+                    ? onResumeRun(state.retryRunId!)
+                    : controlTask("taskResumeRun", state.retryRunId))
+                }
+              >
+                {t("operations.schedules.retryRun")}
+              </Button>
+            )}
         </div>
         {controlError && (
           <p role="alert" className="task-plan-note">

@@ -137,6 +137,14 @@ export type ScheduledTaskState =
   | { kind: "finished" }
   | { kind: "deleted" };
 
+/** 判断一次定时运行当前是否允许发起重试（兼容目录的 reasonPreview 与详情的 reason）。 */
+export function canRetryScheduledRun(task: Data | undefined, run: Data | undefined) {
+  if (!task || !run || task.deletedAt != null || task.cancelled) return false;
+  if (run.status !== "blocked" && run.status !== "paused") return false;
+  const reason = run.reasonPreview ?? run.reason;
+  return reason !== "stopRequested" && reason !== "resumeRequested";
+}
+
 /** 把任务、最近一次运行和项目调度事实收成用户能区分的一种状态。 */
 export function scheduledTaskState(task: Data, project: Data | undefined, t: Translate) {
   const run: Data | undefined = task.activeRun ?? task.latestRun ?? task.runs?.at(-1);
@@ -157,7 +165,7 @@ export function scheduledTaskState(task: Data, project: Data | undefined, t: Tra
       return {
         kind: "attention",
         reason: t("operations.schedules.reasonBlocked"),
-        retryRunId: run.id,
+        ...(canRetryScheduledRun(task, run) ? { retryRunId: run.id } : {}),
       } as const;
     case "waitingForInput":
       return { kind: "attention", reason: t("operations.schedules.reasonWaiting") } as const;
@@ -165,7 +173,7 @@ export function scheduledTaskState(task: Data, project: Data | undefined, t: Tra
       return {
         kind: "attention",
         reason: t("operations.schedules.reasonInterrupted"),
-        retryRunId: run.id,
+        ...(canRetryScheduledRun(task, run) ? { retryRunId: run.id } : {}),
       } as const;
     case "failed":
       return {

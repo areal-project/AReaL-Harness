@@ -8,7 +8,7 @@ import { currentErrorText } from "./errors/currentErrorText.js";
 import { goalBudgetMessage } from "./conversationPresentation.js";
 import { GoalUsageSummary } from "./GoalUsage.js";
 import { goalReportItems } from "./data-shapes.js";
-import { scheduledRunTask } from "./scheduleText.js";
+import { canRetryScheduledRun, scheduledRunTask } from "./scheduleText.js";
 
 export const goalControlError = (cause: unknown) => {
   const message = cause instanceof Error ? cause.message : "";
@@ -16,6 +16,8 @@ export const goalControlError = (cause: unknown) => {
     return "当前 Core 不支持读取停止条件，请更新后重试。草稿已保留。";
   if (message.includes("prompt limits cannot replace a recurring Task budget"))
     return "周期任务的总 Token 预算不能通过修改目标解除。草稿已保留。";
+  if (message.includes("increase exhausted goal budget before resuming"))
+    return "目标预算已用尽，请先在「编辑目标」中调高预算后再恢复。";
   return message.includes("TASK_TOKEN_BUDGET")
     ? "当前运行的 Token 预算不能超过周期任务的剩余额度。"
     : currentErrorText(cause);
@@ -45,6 +47,23 @@ const reasons: Record<string, string> = {
 const stateOf = (thread: Data): GoalState =>
   thread.goals ?? { revision: 0, eventSequence: 0, goal: null };
 const duration = (seconds: number) => `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
+function executionProjectOf(task: Data | undefined): string | undefined {
+  return typeof task?.executionProjectId === "string" && task.executionProjectId
+    ? task.executionProjectId
+    : undefined;
+}
+
+function taskTouchesThread(task: Data, threadId: string): boolean {
+  if (task?.mode !== "scheduled") return false;
+  if (task.threadId === threadId || task.sourceThreadId === threadId) return true;
+  const runs: Data[] = [
+    ...(Array.isArray(task.runs) ? task.runs : []),
+    ...(task.activeRun ? [task.activeRun] : []),
+    ...(task.latestRun ? [task.latestRun] : []),
+  ];
+  return runs.some((run) => run?.threadId === threadId);
+}
+
 export function resolveGoalControlRequest({
   operation,
   project,
@@ -57,15 +76,26 @@ export function resolveGoalControlRequest({
   threadId: string;
   goalId: string;
   revision: number;
-}): { request: ManagementRequest; scheduled: boolean } {
+}): {
+  request: ManagementRequest;
+  scheduled: boolean;
+  executionProjectId?: string;
+  taskId?: string;
+} {
   const scheduledTask = scheduledRunTask(project.state?.tasks, goalId);
-  const scheduledRun = scheduledTask?.runs?.find((run: Data) => run.goalId === goalId);
+  const scheduledRun = Array.isArray(scheduledTask?.runs)
+    ? scheduledTask.runs.find((run: Data) => run?.goalId === goalId)
+    : undefined;
   // 周期定时任务的运行由 Task 统筹恢复，必须走 taskResumeRun 写入 resumeRequested 后再拉起 Goal。
   if (operation === "goalResume" && scheduledTask && scheduledRun) {
+    const executionProjectId = executionProjectOf(scheduledTask);
     return {
       scheduled: true,
+      executionProjectId,
+      taskId: String(scheduledTask.id),
       request: {
         projectId: String(project.id),
+        ...(executionProjectId ? { executionProjectId } : {}),
         operation: "taskResumeRun",
         taskId: String(scheduledTask.id),
         expectedRevision: Number(scheduledTask.revision),
@@ -85,8 +115,93 @@ export function resolveGoalControlRequest({
   };
 }
 
+/**
+ * 解析 Goal 控制请求：目录行不含 goalId 且可能尚未加载，恢复前按需读取权威任务详情确认归属并保留工作树 executionProjectId。
+ */
+export async function resolveAuthoritativeGoalControlRequest({
+  operation,
+  project,
+  threadId,
+  goalId,
+  revision,
+  action,
+}: {
+  operation: "goalPause" | "goalResume" | "goalClear";
+  project: Data;
+  threadId: string;
+  goalId: string;
+  revision: number;
+  action: Action;
+}): Promise<{
+  request: ManagementRequest;
+  scheduled: boolean;
+  executionProjectId?: string;
+  taskId?: string;
+}> {
+  const direct = resolveGoalControlRequest({ operation, project, threadId, goalId, revision });
+  if (operation !== "goalResume" || direct.scheduled) return direct;
+
+  let candidates: Data[] = [];
+  if (project.state?.tasks && typeof project.state.tasks === "object") {
+    candidates = Object.values<Data>(project.state.tasks).filter((task) =>
+      taskTouchesThread(task, threadId),
+    );
+  } else {
+    try {
+      const observed = await action("tasks", {
+        operation: "observe",
+        projectId: String(project.id),
+      });
+      if (Array.isArray(observed?.data)) {
+        candidates = observed.data.filter((task: Data) => taskTouchesThread(task, threadId));
+      }
+    } catch (cause) {
+      // Remote 网页只支持直接控制会话 Goal，不提供任务目录观察接口；其余真实错误继续抛出避免误发 goalResume。
+      if (!(cause instanceof Error && cause.message === "此操作请在桌面处理")) {
+        throw cause;
+      }
+      return direct;
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (typeof candidate?.id !== "string" || !candidate.id) continue;
+    const executionProjectId = executionProjectOf(candidate);
+    const detail = await action("manage", {
+      projectId: String(project.id),
+      ...(executionProjectId ? { executionProjectId } : {}),
+      operation: "task",
+      taskId: candidate.id,
+    });
+    const matchedRun = Array.isArray(detail?.runs)
+      ? detail.runs.find((run: Data) => run?.goalId === goalId)
+      : undefined;
+    if (!matchedRun) continue;
+    if (!canRetryScheduledRun(detail, matchedRun)) {
+      throw Object.assign(new Error("目标状态已更新，请刷新后重试。"), {
+        code: "TARGET_CHANGED",
+      });
+    }
+    return {
+      scheduled: true,
+      executionProjectId,
+      taskId: String(detail.id),
+      request: {
+        projectId: String(project.id),
+        ...(executionProjectId ? { executionProjectId } : {}),
+        operation: "taskResumeRun",
+        taskId: String(detail.id),
+        expectedRevision: Number(detail.revision),
+        expectedRunId: String(matchedRun.id),
+      },
+    };
+  }
+  return direct;
+}
+
 const pendingGoal = (project: Data, thread: Data, scheduledTaskId?: string) =>
-  project.pending?.some(
+  Array.isArray(project.pending) &&
+  project.pending.some(
     (entry: Data) =>
       entry.params?.threadId === thread.id ||
       (scheduledTaskId &&
@@ -123,12 +238,16 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
     };
   }, [action, project.id, thread.id, goal?.status, goal?.settling]);
   if (!goal) return null;
-  const scheduledTask = scheduledRunTask(project.state?.tasks, goal.id);
-  const scheduledRun = scheduledTask?.runs?.find((run: Data) => run.goalId === goal.id);
+  const scheduledTask =
+    scheduledRunTask(project.state?.tasks, goal.id) ??
+    (project.state?.tasks && typeof project.state.tasks === "object"
+      ? Object.values<Data>(project.state.tasks).find((task) => taskTouchesThread(task, thread.id))
+      : undefined);
+  const scheduledRun = Array.isArray(scheduledTask?.runs)
+    ? scheduledTask.runs.find((run: Data) => run?.goalId === goal.id)
+    : undefined;
   const resumeBlockedBySchedule =
-    Boolean(scheduledTask && scheduledRun) &&
-    (Boolean(scheduledTask?.cancelled) ||
-      ["stopRequested", "resumeRequested"].includes(scheduledRun?.reason));
+    Boolean(scheduledTask && scheduledRun) && !canRetryScheduledRun(scheduledTask, scheduledRun);
   const disabled =
     busy ||
     pendingGoal(project, thread, scheduledTask?.id) ||
@@ -140,22 +259,37 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
     locked.current = true;
     setBusy(true);
     setError("");
+    let resolved: Awaited<ReturnType<typeof resolveAuthoritativeGoalControlRequest>> | undefined;
     try {
-      const { request, scheduled } = resolveGoalControlRequest({
+      resolved = await resolveAuthoritativeGoalControlRequest({
         operation,
         project,
         threadId: thread.id,
         goalId: goal.id,
         revision,
+        action,
       });
-      await action("manage", request);
-      if (scheduled) {
+      await action("manage", resolved.request);
+      if (resolved.scheduled) {
         window.dispatchEvent(
           new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
         );
       }
     } catch (cause) {
       setError(goalControlError(cause));
+      if (resolved?.scheduled && resolved.taskId) {
+        await action("manage", {
+          projectId: String(project.id),
+          ...(resolved.executionProjectId
+            ? { executionProjectId: resolved.executionProjectId }
+            : {}),
+          operation: "task",
+          taskId: resolved.taskId,
+        }).catch(() => {});
+        window.dispatchEvent(
+          new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
+        );
+      }
     } finally {
       locked.current = false;
       setBusy(false);

@@ -212,7 +212,10 @@ impl Engine {
                     && goal.active_turn_id.is_none()
                     && !goal.settling
                     && run.workers.iter().all(|w| w.settled)
-                    && matches!(goal.status, GoalStatus::Paused | GoalStatus::Blocked)
+                    && matches!(
+                        goal.status,
+                        GoalStatus::Paused | GoalStatus::Blocked | GoalStatus::BudgetLimited
+                    )
                 {
                     let Some(host) = self.schedule_host(&task.owner).await else {
                         return Ok(());
@@ -242,16 +245,33 @@ impl Engine {
                             });
                         }
                     }
-                    self.control_goal_from_task(&task, run, "resume", &view)
-                        .await?;
-                    self.edit_task(task_id, |t| {
-                        let r = t.runs.last_mut().unwrap();
-                        if r.reason.as_deref() == Some("resumeRequested") {
-                            r.reason = None;
-                            r.status = RunStatus::Running;
+                    match self
+                        .control_goal_from_task(&task, run, "resume", &view)
+                        .await
+                    {
+                        Ok(()) => {
+                            self.edit_task(task_id, |t| {
+                                let r = t.runs.last_mut().unwrap();
+                                if r.reason.as_deref() == Some("resumeRequested") {
+                                    r.reason = None;
+                                    r.status = RunStatus::Running;
+                                }
+                            })
+                            .await?;
                         }
-                    })
-                    .await?;
+                        Err(Error::Invalid(_) | Error::Conflict) => {
+                            // 恢复被 Goal 拒绝（例如预算仍未调高）时撤销 resumeRequested，避免阻塞后续计划触发。
+                            let fallback_reason = goal.reason.clone();
+                            self.edit_task(task_id, |t| {
+                                let r = t.runs.last_mut().unwrap();
+                                if r.reason.as_deref() == Some("resumeRequested") {
+                                    r.reason = fallback_reason.clone();
+                                }
+                            })
+                            .await?;
+                        }
+                        Err(error) => return Err(error),
+                    }
                     return Ok(());
                 }
                 let expected_revision = task.revision;

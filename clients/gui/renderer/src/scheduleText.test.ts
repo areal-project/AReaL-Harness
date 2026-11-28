@@ -82,6 +82,26 @@ describe("scheduledTaskState", () => {
       reason: "上次运行受阻，可重试本次",
       retryRunId: "r",
     });
+    expect(
+      scheduledTaskState(
+        task({ runs: [{ id: "r", status: "blocked", reasonPreview: "stopRequested" }] }),
+        {},
+        t,
+      ),
+    ).toEqual({
+      kind: "attention",
+      reason: "上次运行受阻，可重试本次",
+    });
+    expect(
+      scheduledTaskState(
+        task({ runs: [{ id: "r", status: "blocked", reason: "resumeRequested" }] }),
+        {},
+        t,
+      ),
+    ).toEqual({
+      kind: "attention",
+      reason: "上次运行受阻，可重试本次",
+    });
     expect(scheduledTaskState(task({}), { scheduling: { suppressed: true } }, t).kind).toBe(
       "attention",
     );

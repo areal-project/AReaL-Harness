@@ -171,7 +171,7 @@ export type PluginCenterProps = ScopedProps & {
   onRunCommand?: (command: import("../services.js").PluginCommandRef) => Promise<void>;
   onReturnToTask?: () => void;
 };
-const syncedDefaultMarkets = new Set<string>();
+const inFlightDefaultMarketSyncs = new Set<string>();
 const FEATURED = "\u0000featured";
 const featured = (item: PluginDetail) =>
   (item.interface as { featured?: unknown } | null | undefined)?.featured === true;
@@ -829,7 +829,13 @@ export function PluginCenter({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  // 打开官方市场时让 Host 登记或拉新内置默认市场；失败沿用上次快照，不打扰用户。
+  const defaultMarketAttempted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!panelActive || listRoute.kind !== "market" || audience !== "public") {
+      defaultMarketAttempted.current = null;
+    }
+  }, [panelActive, listRoute.kind, audience, projectId]);
+  // 打开官方市场时让 Host 登记或按每小时节流拉新内置默认市场；仅对在途与当次打开去重，失败后下次进入可自动重试。
   useEffect(() => {
     if (
       !panelActive ||
@@ -838,13 +844,23 @@ export function PluginCenter({
       !catalog ||
       listRoute.kind !== "market" ||
       audience !== "public" ||
-      syncedDefaultMarkets.has(projectId)
+      defaultMarketAttempted.current === projectId ||
+      inFlightDefaultMarketSyncs.has(projectId)
     )
       return;
-    syncedDefaultMarkets.add(projectId);
-    void api({ operation: "marketplaceSyncDefault", projectId, expectedRevision: catalog.revision })
-      .then(() => window.dispatchEvent(new Event("areal-plugins-changed")))
-      .catch(() => {});
+    defaultMarketAttempted.current = projectId;
+    inFlightDefaultMarketSyncs.add(projectId);
+    const expectedRevision = catalog.revision;
+    void api({ operation: "marketplaceSyncDefault", projectId, expectedRevision })
+      .then((updated) => {
+        if (updated?.revision !== expectedRevision) {
+          window.dispatchEvent(new Event("areal-plugins-changed"));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlightDefaultMarketSyncs.delete(projectId);
+      });
   }, [panelActive, connected, projectId, catalog, listRoute.kind, audience, api]);
   // 卡片“添加”：后端判定可直接安装的一键装好；还要配置、核对或登录的进详情页。
   const quickAdd = async (item: PluginDetail) => {
