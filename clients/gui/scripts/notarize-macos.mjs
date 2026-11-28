@@ -377,6 +377,7 @@ async function main() {
           return {
             hardenedRuntime: true,
             entitlements: join(desktop, "scripts/entitlements.mac.plist"),
+            ...(state.noNotarize ? { timestamp: "none" } : {}),
           };
         },
       }),
