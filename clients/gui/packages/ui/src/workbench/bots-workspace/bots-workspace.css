@@ -307,46 +307,21 @@
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-
-.bot-list-item-top,
-.bot-list-item-bottom {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-2);
 }
 
 .bot-list-item-name {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-ui-caption);
   font-weight: 500;
   color: var(--color-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.bot-list-item-time {
-  font-size: var(--text-ui-xs);
-  color: var(--color-foreground-subtlest);
-  flex-shrink: 0;
-}
-
-.bot-list-item-preview {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-ui-sm);
-  color: var(--color-foreground-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bot-list-item-preview.is-approval {
-  color: var(--color-warning);
+  text-align: left;
 }
 
 .bot-list-item-badges {
@@ -711,13 +686,17 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
-  min-width: 264px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .bot-header-popover-group {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
+  width: 100%;
+  min-width: 0;
 }
 
 .bot-account-popover {
@@ -761,6 +740,11 @@
   font-size: var(--text-ui-xs);
   color: var(--color-foreground-subtlest);
   flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 .bot-cap-dot {

@@ -492,7 +492,7 @@ export function BotsWorkspace({
                             variant="ghost"
                             size="sm"
                             align="start"
-                            className="w-full"
+                            className="w-full min-w-0"
                             onClick={() => openInspectorFromCaps("routines")}
                           >
                             <span
@@ -505,7 +505,9 @@ export function BotsWorkspace({
                             />
                             <span className="bot-header-popover-label">{rt.title}</span>
                             <span className="bot-header-popover-meta">
-                              {rt.scheduleLabel || t("bots.header.silentPatrol")}
+                              {rt.phase === "blocked"
+                                ? t("bots.state.error")
+                                : t("bots.header.silentPatrol")}
                             </span>
                           </Button>
                         ))}
@@ -516,7 +518,7 @@ export function BotsWorkspace({
                             variant="ghost"
                             size="sm"
                             align="start"
-                            className="w-full"
+                            className="w-full min-w-0"
                             onClick={() => openInspectorFromCaps("routines", th.id)}
                           >
                             <span
@@ -547,7 +549,7 @@ export function BotsWorkspace({
                               variant="ghost"
                               size="sm"
                               align="start"
-                              className="w-full"
+                              className="w-full min-w-0"
                               onClick={() => openInspectorFromCaps("routines", w.id)}
                             >
                               <span className="bot-cap-dot is-ok" aria-hidden="true" />
@@ -569,10 +571,7 @@ export function BotsWorkspace({
                         variant="ghost"
                         size="sm"
                         align="start"
-                        className="w-full"
-                        title={t("bots.header.capCloudTitle", {
-                          state: t(`bots.state.${selectedBot.computerState}`),
-                        })}
+                        className="w-full min-w-0"
                         onClick={() => openInspectorFromCaps("computer")}
                         data-testid="bot-cap-cloud"
                       >
@@ -590,8 +589,7 @@ export function BotsWorkspace({
                           variant="ghost"
                           size="sm"
                           align="start"
-                          className="w-full"
-                          title={t("bots.header.capDingtalkTitle")}
+                          className="w-full min-w-0"
                           onClick={() => openInspectorFromCaps("overview")}
                           data-testid="bot-cap-dingtalk"
                         >
@@ -610,7 +608,7 @@ export function BotsWorkspace({
                           variant="ghost"
                           size="sm"
                           align="start"
-                          className="w-full"
+                          className="w-full min-w-0"
                           title={primaryDevice.name}
                           onClick={() => openInspectorFromCaps("overview")}
                           data-testid="bot-cap-device"

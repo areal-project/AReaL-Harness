@@ -48,6 +48,7 @@ export interface QuitCoordinatorOptions {
   confirmHostStop: typeof import("./host-quit.cjs").confirmHostStop;
   sendDesktopEvent: typeof import("./desktop-ipc.cjs").sendDesktopEvent;
   getWindow: () => BrowserWindow | undefined;
+  rendererUrl?: string;
   isRendererAlive: () => boolean;
   isRendererResponsive: () => boolean;
   hasPreloadFailed?: () => boolean;
@@ -141,9 +142,10 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     }
     const owner = window.webContents;
     const frame = owner.mainFrame;
+    const rendererOrigin = options.rendererUrl ?? "areal-ui://app/";
     if (
       owner.isDestroyed() ||
-      !frame.url.startsWith("areal-ui://app/") ||
+      !frame.url.startsWith(rendererOrigin) ||
       !options.isRendererAlive()
     ) {
       // 未加载成功/已崩溃窗口不存在未保存表单草稿，允许用户退出或重拉新版。
@@ -271,7 +273,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       event.sender !== attempt.owner ||
       event.senderFrame !== attempt.frame ||
       event.senderFrame !== event.sender.mainFrame ||
-      !event.senderFrame.url.startsWith("areal-ui://app/")
+      !event.senderFrame.url.startsWith(options.rendererUrl ?? "areal-ui://app/")
     )
       return;
     const noSubscriber = decision.reason === "noSubscriber";

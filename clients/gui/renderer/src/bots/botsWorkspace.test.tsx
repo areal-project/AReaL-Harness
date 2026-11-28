@@ -1691,6 +1691,9 @@ describe("Gateway Bot UI surfaces", () => {
     expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-pending"');
     expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-active"');
     expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-standby"');
+    // 左侧 Bot 列表只展示 Bot 名称与必要徽标，不渲染任务名称/消息摘要第二行以保持低信息密度。
+    expect(scaledSidebarHtml).not.toContain("bot-list-item-preview");
+    expect(scaledSidebarHtml).not.toContain("已完成首轮调研");
 
     // 5. B1 电脑 Tab 常驻保活开关 + 极轻下划线 Tab
     const computerInspectorHtml = renderZh(

@@ -221,7 +221,7 @@ def prepare(root, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["debug", "release"], default="debug")
+    parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")
     parser.add_argument("--cache-key", action="store_true", help="输出当前原生工具链的精确缓存键")
     arguments = parser.parse_args()
     if platform.system() != "Darwin":

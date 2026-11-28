@@ -15,7 +15,7 @@ ifneq (,$(filter --%,$(MAKECMDGOALS)))
 $(error Make 不透传 -- 后的参数。请使用 make tui ARGS='--prompt hello' 或直接运行 target/debug/areal --prompt hello)
 endif
 
-.PHONY: help fetch build release check fmt fmt-check lint test test-core \
+.PHONY: help fetch build release release-local check fmt fmt-check lint test test-core \
 	test-protocol test-concurrency verify smoke server tui schemas docs clean \
 	capacity capacity-primitives capacity-core perf runtime test-runtime runtime-smoke verify-runtime git-auth-smoke \
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke verify-harness \
@@ -59,6 +59,11 @@ release: ## 构建整个 workspace（release）
 	python3 scripts/prepare-runtime-shell.py --profile release
 	cargo build --locked --workspace --release --timings
 	python3 scripts/verification.py record-core --profile release
+
+release-local: ## 本地打包快速 release（关闭 ThinLTO，仅编译入包二进制）
+	python3 scripts/prepare-runtime-shell.py --profile release-local
+	cargo build --locked --profile release-local -p areal-cli -p areal-runtime -p areal-runtime-fs --timings
+	python3 scripts/verification.py record-core --profile release-local
 
 check: ## 类型检查整个 workspace 和测试目标
 	cargo check --locked --workspace --all-targets
@@ -355,7 +360,7 @@ package: release ## 生成 macOS arm64 / Linux x86_64 发行产物及完整性�
 install: release ## 构建并安装完整运行时；PREFIX 指定前缀，DESTDIR 指定打包暂存根
 	python3 scripts/install-local.py --prefix "$(PREFIX)" --destdir "$(DESTDIR)"
 
-.PHONY: gui-install gui-build gui gui-package gui-smoke
+.PHONY: gui-install gui-build gui gui-package gui-package-local gui-smoke
 gui-install: ## 安装 GUI 的公开锁定依赖（需 pnpm）
 	pnpm --dir clients/gui install --frozen-lockfile
 	pnpm --dir clients/gui --filter @areal/gui-desktop exec install-electron
@@ -366,6 +371,8 @@ gui: gui-build ## 启动桌面 GUI（先 make build）
 	pnpm --dir clients/gui start
 gui-package: ## 构建 macOS arm64 ad-hoc 本地安装包
 	pnpm --dir clients/gui dist
+gui-package-local: ## 本地快速打包 .app（release-local 无 LTO、跳过 DMG、复用未变 Core）
+	pnpm --dir clients/gui run dist:local
 gui-smoke: ## 隔离目录中验证真实 Electron/Core 和本地模型
 	pnpm --dir clients/gui test:e2e
 

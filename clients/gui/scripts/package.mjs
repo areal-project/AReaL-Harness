@@ -31,6 +31,7 @@ const { values: options } = parseArgs({
     arch: { type: "string", default: "arm64" },
     formats: { type: "string" },
     signing: { type: "string" },
+    "core-profile": { type: "string" },
     output: { type: "string" },
     identity: { type: "string" },
     "keychain-profile": { type: "string" },
@@ -40,8 +41,8 @@ const { values: options } = parseArgs({
 });
 if (options.help) {
   console.log(
-    "Usage: pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --signing adhoc|developer-id|notarized|none [--output NEW_DIRECTORY] [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
-      "dist builds release Core and GUI. Only native macOS arm64 is supported. none preserves input signatures; no launch trust is implied. Defaults to adhoc. developer-id signs without notarization; notarized performs Apple acceptance (functional tests may be explicitly skipped). Never publishes. Resume pending Apple work with sign:mac --resume --output OUTPUT/signed.",
+    "Usage: pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
+      "dist builds Core and GUI. Only native macOS arm64 is supported. none preserves input signatures; no launch trust is implied. Defaults to adhoc. developer-id signs without notarization (supports --formats app to skip DMG for local replacement); notarized performs Apple acceptance (functional tests may be explicitly skipped). Never publishes. Resume pending Apple work with sign:mac --resume --output OUTPUT/signed.",
   );
   process.exit(0);
 }
@@ -60,9 +61,11 @@ const formats = (options.formats || (options["dmg-only"] ? "dmg" : "dmg,zip")).s
 assert.ok(
   formats.length > 0 &&
     new Set(formats).size === formats.length &&
-    formats.every((f) => ["dmg", "zip"].includes(f)),
-  "--formats must contain dmg, zip or dmg,zip",
+    formats.every((f) => ["app", "dmg", "zip"].includes(f)) &&
+    (!formats.includes("app") || formats.length === 1),
+  "--formats must be app, dmg, zip, or dmg,zip",
 );
+const appOnly = formats.length === 1 && formats[0] === "app";
 const notarized = signing === "notarized";
 const developerId = signing === "developer-id" || notarized;
 assert.ok(
@@ -76,7 +79,12 @@ assert.ok(
   "Signing credentials require --signing developer-id or notarized",
 );
 if (developerId) {
-  assert.ok(formats.includes("dmg"), "Developer ID acceptance requires a DMG format");
+  assert.ok(
+    notarized ? formats.includes("dmg") : appOnly || formats.includes("dmg"),
+    notarized
+      ? "Notarized acceptance requires a DMG format"
+      : "Developer ID acceptance requires --formats app or a DMG format",
+  );
   assert.ok(
     identity && (!notarized || profile),
     "Developer ID requires --identity; notarized also requires --keychain-profile (or CSC_NAME/APPLE_KEYCHAIN_PROFILE)",
@@ -86,12 +94,22 @@ if (process.platform !== "darwin" || process.arch !== "arm64")
   throw new Error("Local package acceptance currently targets macOS arm64");
 const release = notarized || process.env.AREAL_GUI_RELEASE === "1";
 const unsignedLocal = signing === "none";
-if (release)
+const coreProfile =
+  options["core-profile"] ||
+  process.env.AREAL_CORE_PROFILE ||
+  (release ? "release" : options.build ? "release-local" : "debug");
+assert.ok(
+  ["debug", "release", "release-local"].includes(coreProfile),
+  "Invalid --core-profile; expected debug, release, or release-local",
+);
+if (release) {
+  assert.equal(coreProfile, "release", "GUI release requires --core-profile release");
   assert.equal(
     execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
     "",
     "GUI release requires a clean source checkout",
   );
+}
 assert.ok(!(release && unsignedLocal), "Unsigned local packaging cannot enable release mode");
 const output = resolve(
   options.output || process.env.AREAL_GUI_PACKAGE_DIR || join(gui, "dist", `local-${Date.now()}`),
@@ -117,24 +135,32 @@ try {
     revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
     dirty: !!execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
   };
+  const reuseCore = !release;
   const coreArgs = [
     join(root, "scripts/package.py"),
     "--profile",
-    "release",
+    coreProfile,
     "--check-inputs",
-    ...(unsignedLocal ? ["--unsigned-local", "--reuse-core"] : []),
+    ...(unsignedLocal ? ["--unsigned-local"] : []),
+    ...(reuseCore ? ["--reuse-core"] : []),
   ];
   if (options.build) {
-    process.env.AREAL_CORE_PROFILE = "release";
+    process.env.AREAL_CORE_PROFILE = coreProfile;
+    const makeTarget =
+      coreProfile === "release"
+        ? "release"
+        : coreProfile === "release-local"
+          ? "release-local"
+          : "build";
     await timings.measure("core-build", async () => {
       if (!process.env.AREAL_GUI_CORE_BUNDLE) {
         try {
           execFileSync("python3", coreArgs, { cwd: root, stdio: "pipe" });
           return { reused: true };
         } catch {
-          /* 输入不匹配或产物损坏时由正式构建入口重建。 */
+          /* 输入不匹配或产物损坏时由对应构建入口重建。 */
         }
-        execFileSync("make", ["release"], { cwd: root, stdio: "inherit" });
+        execFileSync("make", [makeTarget], { cwd: root, stdio: "inherit" });
         execFileSync("python3", coreArgs, { cwd: root, stdio: "pipe" });
         return { reused: false };
       }
@@ -214,10 +240,11 @@ try {
             [
               join(root, "scripts/package.py"),
               "--profile",
-              process.env.AREAL_CORE_PROFILE || (release ? "release" : "debug"),
+              coreProfile,
               "--output",
               bundle,
-              ...(unsignedLocal ? ["--unsigned-local", "--reuse-core"] : []),
+              ...(unsignedLocal ? ["--unsigned-local"] : []),
+              ...(reuseCore ? ["--reuse-core"] : []),
             ],
             { cwd: root, stdio: "inherit" },
           );
@@ -308,9 +335,11 @@ try {
           typeof native.updaterCacheDirName === "string" && native.updaterCacheDirName.length > 0,
         );
       }
-      // 本机无新增签名模式保留输入签名；不能把拼装后的 bundle 宣称为签名有效。
+      // 本机无新增签名模式保留输入签名；Developer ID 模式由后续 sign:mac 直接完成嵌套签名，跳过会被覆盖的 ad-hoc 预签。
       let signatureVerification;
-      if (!unsignedLocal) {
+      if (developerId) {
+        signatureVerification = { valid: true, delegatedTo: signing };
+      } else if (!unsignedLocal) {
         await timings.measure("sign-adhoc", () =>
           signLocalMacOSApp(app, (command, args) =>
             timings.measureSync("sign-adhoc:" + args[0] + ":" + relative(app, args.at(-1)), () =>
@@ -419,7 +448,7 @@ try {
               identity,
               ...(notarized ? ["--keychain-profile", profile] : ["--no-notarize"]),
               ...(options["skip-tests"] ? ["--skip-tests"] : []),
-              ...(!formats.includes("zip") ? ["--dmg-only"] : []),
+              ...(appOnly ? ["--app-only"] : !formats.includes("zip") ? ["--dmg-only"] : []),
             ],
             { cwd: root, stdio: "inherit" },
           ),

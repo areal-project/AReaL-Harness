@@ -148,6 +148,7 @@ async function main() {
       "skip-tests": { type: "boolean" },
       "no-notarize": { type: "boolean" },
       "dmg-only": { type: "boolean" },
+      "app-only": { type: "boolean" },
       "wait-seconds": { type: "string", default: "60" },
     },
   });
@@ -172,6 +173,8 @@ async function main() {
   assert.equal(process.platform, "darwin", "macOS is required");
   assert.equal(process.arch, "arm64", "Only native macOS arm64 is supported");
   assert.ok(!options.resume || !options["no-notarize"], "Resume uses the saved signing mode");
+  assert.ok(!options["app-only"] || options["no-notarize"], "--app-only requires --no-notarize");
+  assert.ok(!(options["app-only"] && options["dmg-only"]), "Choose --app-only or --dmg-only");
   assert.ok(options.output, "--output is required");
   const wait = Number(options["wait-seconds"]);
   assert.ok(Number.isInteger(wait) && wait >= 1 && wait <= 3600, "--wait-seconds must be 1..3600");
@@ -339,6 +342,7 @@ async function main() {
       noNotarize: options["no-notarize"] === true,
       skipTests: options["skip-tests"] === true,
       dmgOnly: options["dmg-only"] === true,
+      appOnly: options["app-only"] === true,
       notarization: {},
       startedAt: new Date().toISOString(),
     };
@@ -352,6 +356,7 @@ async function main() {
         manifest,
         identity: state.identity,
         run,
+        timestamp: !state.noNotarize,
       }),
     );
     writeFileSync(join(app, manifestRelative), JSON.stringify(manifest, null, 2) + "\n");
@@ -364,6 +369,7 @@ async function main() {
         gatekeeperAssess: false,
         preAutoEntitlements: false,
         preEmbedProvisioningProfile: false,
+        ...(state.noNotarize ? { timestamp: "none" } : {}),
         ignore: createSigningFilter({ app, protectedPaths: ignored }),
         optionsForFile: (path) => {
           // 目标开始点用于区分扫描与逐文件签名；不冒充内部 codesign 的精确结束时间。
@@ -509,7 +515,8 @@ async function main() {
   const stem = "AReaLHarness-" + state.version + "-macos-arm64";
   const zip = join(output, stem + ".zip"),
     dmg = join(output, stem + ".dmg"),
-    dmgOnly = state.dmgOnly === true;
+    dmgOnly = state.dmgOnly === true,
+    appOnly = state.appOnly === true;
   if (
     !state.noNotarize &&
     !(await timings.measure("notarize-app", () =>
@@ -548,6 +555,14 @@ async function main() {
         },
       });
       state.packagedModelSelection = "passed";
+    }
+    if (appOnly && state.noNotarize) {
+      state.artifacts = {};
+      state.phase = "complete";
+      state.completedAt = new Date().toISOString();
+      save();
+      console.log(JSON.stringify(summary(), null, 2));
+      return;
     }
     save();
     // These paths belong to this locked run and may contain interrupted output.

@@ -65,6 +65,7 @@ description: 在 AReaL GUI 里新增或修改组件、页面、样式、Token �
 | 在 md 正文里写具体像素/色值，或手改 `rule-registry.json` | 数值只在 `tokens.json`；合同正文改动后运行 `node scripts/design-rules.mjs --write` |
 | 在 md 里手写行为示例表 | 改行为表（如 `activity-runs.cases.json`），再运行 `node scripts/design-generated.mjs --write` |
 | 行内按钮用宿主 CSS 随悬停显隐 | 一律用 [HoverActions](../../src/components/hover-actions/hover-actions.md)；打开态用 `[data-popup-open]`，不要写 `[data-state="open"]` |
+| 在表格或滚动容器下加“横向滚动查看其余列”“滚动查看更多”等提示文案 | 仅靠边缘阴影与滚动条本身表达可滚动，禁止为显而易见的交互手势添加教学/提示文案（AI slop，`ui-honesty-lint.mjs` 拦截） |
 | 只跑 `verify:design` 就说界面没问题 | 再跑 `design:health`、`audit:ui`（亮/暗实测）与 `areal-ui-critique` 失忆盲审，视觉结论以浏览器实拍为准 |
 
 ## 规则放在哪里（减少文档原则）

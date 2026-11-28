@@ -68,6 +68,13 @@ areal-runtime-exec-native = { path = "runtime/exec-native" }
 lto = "thin"
 strip = "symbols"
 
+# 本地 GUI 打包专用：保持 opt-level=3 运行性能，关闭跨 crate ThinLTO 并启用增量编译。
+[profile.release-local]
+inherits = "release"
+lto = "off"
+incremental = true
+codegen-units = 256
+
 [profile.dev.package.sha2]
 opt-level = 3
 

@@ -19,6 +19,8 @@ export interface WindowControllerOptions {
   diagnostics: typeof import("@areal/workbench/node/diagnostics");
   sendDesktopEvent: typeof import("./desktop-ipc.cjs").sendDesktopEvent;
   preloadPath?: string;
+  /** 仅非打包开发态允许接入本机回环 HMR 服务，默认固定为 areal-ui://app/。 */
+  rendererUrl?: string;
   isQuitting: () => boolean;
   isExitReady: () => boolean;
   hasActiveQuitPhase: () => boolean;
@@ -37,6 +39,9 @@ export interface WindowControllerOptions {
  */
 export function createWindowController(options: WindowControllerOptions) {
   const preloadPath = options.preloadPath ?? join(__dirname, "..", "preload.cjs");
+  const rendererUrl = options.rendererUrl ?? "areal-ui://app/";
+  const trustedRendererUrl = (url: string | undefined) =>
+    Boolean(url && url.startsWith(rendererUrl));
   let window: BrowserWindow | undefined;
   let browserWindowClosed = false;
   let windowClosePromise: Promise<void> | null = null;
@@ -53,8 +58,10 @@ export function createWindowController(options: WindowControllerOptions) {
   let startupPresentTrace: ReturnType<typeof startupTrace> | undefined;
   const nativeStateOwners = new WeakMap<WebContents, { frame: WebFrameMain; last?: string }>();
 
-  const windowCloseGate = new WindowCloseGate((owner, id) =>
-    options.sendDesktopEvent(owner, "areal-core:window-closing", id),
+  const windowCloseGate = new WindowCloseGate(
+    (owner, id) => options.sendDesktopEvent(owner, "areal-core:window-closing", id),
+    30000,
+    rendererUrl,
   );
 
   function getWindow() {
@@ -75,11 +82,7 @@ export function createWindowController(options: WindowControllerOptions) {
     const owner = window.webContents;
     if (owner.isDestroyed()) return false;
     const frame = owner.mainFrame;
-    return (
-      loadedFrame !== null &&
-      frame === loadedFrame &&
-      Boolean(frame?.url && frame.url.startsWith("areal-ui://app/"))
-    );
+    return loadedFrame !== null && frame === loadedFrame && trustedRendererUrl(frame?.url);
   }
 
   function isRendererResponsive() {
@@ -178,7 +181,7 @@ export function createWindowController(options: WindowControllerOptions) {
       !window ||
       event.sender !== window.webContents ||
       event.senderFrame !== window.webContents.mainFrame ||
-      !event.senderFrame.url.startsWith("areal-ui://app/")
+      !trustedRendererUrl(event.senderFrame.url)
     )
       throw new Error(nativeText("boundary.untrustedSender"));
     preloadActiveFrame = event.senderFrame;
@@ -277,7 +280,7 @@ export function createWindowController(options: WindowControllerOptions) {
       });
       owner.on("did-finish-load", () => {
         const frame = owner.mainFrame;
-        loadedFrame = frame?.url?.startsWith("areal-ui://app/") ? frame : null;
+        loadedFrame = trustedRendererUrl(frame?.url) ? frame : null;
         options.diagnostics.record({
           type: "window-ready",
           windows: options.BrowserWindow.getAllWindows().length,
@@ -291,7 +294,7 @@ export function createWindowController(options: WindowControllerOptions) {
           const committedFrameAlive =
             loadedFrame !== null &&
             currentFrame === loadedFrame &&
-            Boolean(currentFrame?.url && currentFrame.url.startsWith("areal-ui://app/"));
+            trustedRendererUrl(currentFrame?.url);
           if (!committedFrameAlive) {
             resetRendererState(owner);
           }
@@ -344,7 +347,7 @@ export function createWindowController(options: WindowControllerOptions) {
           });
       });
       trace.advance("load");
-      await createdWindow.loadURL("areal-ui://app/");
+      await createdWindow.loadURL(rendererUrl);
       trace.finish("ok");
       return createdWindow;
     } catch (error) {

@@ -118,6 +118,14 @@ function startDesktop() {
   const guiRoot = app.isPackaged
     ? join(process.resourcesPath, "areal-gui")
     : resolve(__dirname, "../../../renderer/dist");
+  // 仅非打包开发态允许接入本机回环 Vite HMR 服务，打包产物永远固定为 areal-ui://app/。
+  const rawDevUrl = !app.isPackaged ? process.env.AREAL_GUI_DEV_URL?.trim() : undefined;
+  const rendererUrl =
+    rawDevUrl && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/.test(rawDevUrl)
+      ? rawDevUrl.endsWith("/")
+        ? rawDevUrl
+        : `${rawDevUrl}/`
+      : "areal-ui://app/";
 
   const bundleGuard = createBundleGuard({
     isPackaged: app.isPackaged,
@@ -150,6 +158,7 @@ function startDesktop() {
     diagnostics,
     sendDesktopEvent,
     preloadPath: join(__dirname, "preload.cjs"),
+    rendererUrl,
     isQuitting: () => quitCoordinator.isQuitting(),
     isExitReady: () => quitCoordinator.isExitReady(),
     hasActiveQuitPhase: () => quitCoordinator.hasActiveQuitPhase(),
@@ -177,6 +186,7 @@ function startDesktop() {
     confirmHostStop,
     sendDesktopEvent,
     getWindow: () => windowController.getWindow(),
+    rendererUrl,
     isRendererAlive: () => windowController.isRendererAlive(),
     isRendererResponsive: () => windowController.isRendererResponsive(),
     hasPreloadFailed: () => windowController.hasPreloadFailed(),
@@ -625,7 +635,7 @@ function startDesktop() {
             if (recovery === "retry") {
               const existing = windowController.getWindow();
               if (existing && !existing.isDestroyed()) {
-                await existing.loadURL("areal-ui://app/");
+                await existing.loadURL(rendererUrl);
                 createdWindow = existing;
               } else {
                 throw error;

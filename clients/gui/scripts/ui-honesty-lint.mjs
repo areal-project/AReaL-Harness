@@ -41,6 +41,9 @@ const RAW_ERROR =
 // Host 源码里作为错误抛出或返回的码。
 const HOST_CODE =
   /(?:bail!|anyhow!|\.context)\(\s*"([A-Z][A-Z0-9_]{3,})"|\bensure!\([^;]*?,\s*"([A-Z][A-Z0-9_]{3,})"\s*,?\s*\)|"code"\s*:\s*"([A-Z][A-Z0-9_]{3,})"/g;
+// 显而易见的交互提示（AI slop）：禁止在表格或滚动容器下渲染“横向滚动查看其余列”等冗余教学文案。
+const REDUNDANT_SCROLL_HINT =
+  /^(?:横向|左右|上下)?(?:滚动|滑动)查看(?:其余|更多)|^scroll\s+horizontally\s+(?:for|to\s+see)\s+more/i;
 const TEXT_ASSERTION = /getByText\(\s*["'`]([^"'`]*\p{Script=Han}[^"'`]*)["'`]/gu;
 
 function fingerprint(seen, file, kind, snippet) {
@@ -87,6 +90,8 @@ export async function collectUiHonesty() {
       if (DIAGNOSTIC_KEYS.test(key)) continue;
       const term = INTERNAL_TERMS.find((word) => text.includes(word));
       if (term) add(file, "internal-term", `${key}: ${term}`);
+      if (REDUNDANT_SCROLL_HINT.test(text.trim()))
+        add(file, "redundant-scroll-hint", `${key}: ${text}`);
     }
   }
   const renderer = resolve(root, "renderer/src");
@@ -96,8 +101,11 @@ export async function collectUiHonesty() {
   )) {
     const file = relative(root, path);
     const source = code(await readFile(path, "utf8"));
-    for (const match of source.matchAll(/["'`]([^"'`\n]*\p{Script=Han}[^"'`\n]*)["'`]/gu))
+    for (const match of source.matchAll(/["'`]([^"'`\n]*\p{Script=Han}[^"'`\n]*)["'`]/gu)) {
       copy.add(match[1]);
+      if (REDUNDANT_SCROLL_HINT.test(match[1].trim()))
+        add(file, "redundant-scroll-hint", match[1].trim());
+    }
     for (const [, id] of source.matchAll(ID_CALLS)) add(file, "cjk-identifier", id);
     for (const [, id] of source.matchAll(ID_COMPARE)) add(file, "cjk-identifier", id);
     for (const match of source.matchAll(LOCALE_DATE)) add(file, "unlocalized-date", match[0]);

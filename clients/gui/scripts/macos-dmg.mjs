@@ -148,7 +148,7 @@ export async function buildMacOSDmg({ app, destination, volumeName, verifySignat
       "-srcfolder",
       staging,
       "-format",
-      "UDBZ",
+      "ULFO",
       "-fs",
       "HFS+",
       image,

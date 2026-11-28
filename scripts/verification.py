@@ -353,7 +353,7 @@ def main():
     snapshot.add_argument("--source-dir", type=Path, required=True)
     snapshot.add_argument("--output-dir", type=Path, required=True)
     record = commands.add_parser("record-core")
-    record.add_argument("--profile", choices=("debug", "release"), default="debug")
+    record.add_argument("--profile", choices=("debug", "release", "release-local"), default="debug")
     copy = commands.add_parser("deploy")
     copy.add_argument("--source-dir", type=Path, required=True)
     copy.add_argument("--bin-dir", type=Path, required=True)

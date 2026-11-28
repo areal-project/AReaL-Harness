@@ -12,10 +12,7 @@ import { useApplicationPreferences } from "../settings/applicationPreferences.js
 import { partitionBotRoster } from "./botApprovalStore.js";
 import { BotMascot, type BotMascotMood } from "./BotMascot.js";
 import { BotConnectedServicesStack } from "./BotServiceIcon.js";
-import { stripMarkdown } from "./botReconcile.js";
-import { humanizeBotActivity } from "./botUserCopy.js";
 import {
-  formatRelativeTime,
   type BotItem,
   type BotWorkspaceView,
   type OAuthCLIConnectorState,
@@ -87,7 +84,7 @@ export function BotSidebar({
   onOpenAccount: () => void;
   onReconnectStream: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   // 订阅应用偏好变化，确保在设置里调大界面字号（如 18px）时底栏同步切换紧凑态。
   const appPrefs = useApplicationPreferences();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -181,15 +178,6 @@ export function BotSidebar({
     const isBusy = bot.computerState === "working" || bot.computerState === "waking";
     const hasApproval = bot.pendingApprovalCount > 0;
     const mood = resolveSidebarMascotMood(bot);
-    const rawPreview = hasApproval
-      ? t("bots.sidebar.awaitingApproval")
-      : bot.computerState === "working"
-        ? humanizeBotActivity(bot.computerDetail, "working") || t("bots.sidebar.working")
-        : bot.lastPreview || bot.tagline || t("bots.sidebar.defaultPreview");
-    const preview = hasApproval
-      ? rawPreview
-      : stripMarkdown(rawPreview).replace(/\s+/g, " ").trim();
-    const time = formatRelativeTime(bot.updatedAt, locale);
     return (
       <div key={bot.id} className={hasApproval ? "bot-row-wrap is-approval" : "bot-row-wrap"}>
         <Button
@@ -207,7 +195,7 @@ export function BotSidebar({
             <BotMascot
               shape={bot.avatarShape}
               color={bot.avatarColor}
-              size={30}
+              size={26}
               animated={isBusy}
               mood={mood}
             />
@@ -220,18 +208,8 @@ export function BotSidebar({
             ) : null}
           </div>
           <div className="bot-list-item-main">
-            <div className="bot-list-item-top">
-              <span className="bot-list-item-name">{bot.name}</span>
-              {time && <span className="bot-list-item-time">{time}</span>}
-            </div>
-            <div className="bot-list-item-bottom">
-              <p
-                className={
-                  hasApproval ? "bot-list-item-preview is-approval" : "bot-list-item-preview"
-                }
-              >
-                {preview}
-              </p>
+            <span className="bot-list-item-name">{bot.name}</span>
+            {(hasApproval || bot.unreadCount > 0) && (
               <div className="bot-list-item-badges">
                 {hasApproval && (
                   <Badge tone="warning" size="sm">
@@ -244,7 +222,7 @@ export function BotSidebar({
                   </Badge>
                 )}
               </div>
-            </div>
+            )}
           </div>
         </Button>
       </div>
