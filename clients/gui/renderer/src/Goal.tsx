@@ -4,21 +4,23 @@ import { useEffect, useRef, useState } from "react";
 import { Maximize2, PauseCircle, PlayCircle, RotateCcw, Target, Trash2 } from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { goalBudgetMessage } from "./conversationPresentation.js";
 import { GoalUsageSummary } from "./GoalUsage.js";
 import { goalReportItems } from "./data-shapes.js";
+import { scheduledRunTask } from "./scheduleText.js";
 
 export const goalControlError = (cause: unknown) => {
-  const message = (cause as Error).message;
+  const message = cause instanceof Error ? cause.message : "";
   if (message.includes("unknown field `inferLimits`"))
     return "当前 Core 不支持读取停止条件，请更新后重试。草稿已保留。";
   if (message.includes("prompt limits cannot replace a recurring Task budget"))
     return "周期任务的总 Token 预算不能通过修改目标解除。草稿已保留。";
   return message.includes("TASK_TOKEN_BUDGET")
     ? "当前运行的 Token 预算不能超过周期任务的剩余额度。"
-    : message;
+    : currentErrorText(cause);
 };
-import type { Action, Data } from "./services.js";
+import type { Action, Data, ManagementRequest } from "./services.js";
 import "./Goal.css";
 
 type GoalState = import("./services.js").ManagementResponseMap["goal"];
@@ -43,8 +45,54 @@ const reasons: Record<string, string> = {
 const stateOf = (thread: Data): GoalState =>
   thread.goals ?? { revision: 0, eventSequence: 0, goal: null };
 const duration = (seconds: number) => `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
-const pendingGoal = (project: Data, thread: Data) =>
-  project.pending?.some((entry: Data) => entry.params?.threadId === thread.id);
+export function resolveGoalControlRequest({
+  operation,
+  project,
+  threadId,
+  goalId,
+  revision,
+}: {
+  operation: "goalPause" | "goalResume" | "goalClear";
+  project: Data;
+  threadId: string;
+  goalId: string;
+  revision: number;
+}): { request: ManagementRequest; scheduled: boolean } {
+  const scheduledTask = scheduledRunTask(project.state?.tasks, goalId);
+  const scheduledRun = scheduledTask?.runs?.find((run: Data) => run.goalId === goalId);
+  // 周期定时任务的运行由 Task 统筹恢复，必须走 taskResumeRun 写入 resumeRequested 后再拉起 Goal。
+  if (operation === "goalResume" && scheduledTask && scheduledRun) {
+    return {
+      scheduled: true,
+      request: {
+        projectId: String(project.id),
+        operation: "taskResumeRun",
+        taskId: String(scheduledTask.id),
+        expectedRevision: Number(scheduledTask.revision),
+        expectedRunId: String(scheduledRun.id),
+      },
+    };
+  }
+  return {
+    scheduled: false,
+    request: {
+      projectId: String(project.id),
+      threadId,
+      operation,
+      goalId,
+      expectedRevision: revision,
+    },
+  };
+}
+
+const pendingGoal = (project: Data, thread: Data, scheduledTaskId?: string) =>
+  project.pending?.some(
+    (entry: Data) =>
+      entry.params?.threadId === thread.id ||
+      (scheduledTaskId &&
+        entry.params?.taskId === scheduledTaskId &&
+        entry.method?.startsWith("areal/task/")),
+  );
 
 export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: () => void }) {
   const { goal, revision } = stateOf(thread);
@@ -75,21 +123,37 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
     };
   }, [action, project.id, thread.id, goal?.status, goal?.settling]);
   if (!goal) return null;
+  const scheduledTask = scheduledRunTask(project.state?.tasks, goal.id);
+  const scheduledRun = scheduledTask?.runs?.find((run: Data) => run.goalId === goal.id);
+  const resumeBlockedBySchedule =
+    Boolean(scheduledTask && scheduledRun) &&
+    (Boolean(scheduledTask?.cancelled) ||
+      ["stopRequested", "resumeRequested"].includes(scheduledRun?.reason));
   const disabled =
-    busy || pendingGoal(project, thread) || !project.state?.connected || thread.desktop?.archived;
+    busy ||
+    pendingGoal(project, thread, scheduledTask?.id) ||
+    !project.state?.connected ||
+    thread.desktop?.archived;
   const control = async (operation: "goalPause" | "goalResume" | "goalClear") => {
     if (locked.current || disabled) return;
+    if (operation === "goalResume" && resumeBlockedBySchedule) return;
     locked.current = true;
     setBusy(true);
     setError("");
     try {
-      await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
+      const { request, scheduled } = resolveGoalControlRequest({
         operation,
+        project,
+        threadId: thread.id,
         goalId: goal.id,
-        expectedRevision: revision,
+        revision,
       });
+      await action("manage", request);
+      if (scheduled) {
+        window.dispatchEvent(
+          new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
+        );
+      }
     } catch (cause) {
       setError(goalControlError(cause));
     } finally {
@@ -133,7 +197,9 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
               variant="ghost"
               size="icon-sm"
               aria-label={goal.status === "active" ? "暂停目标" : "恢复目标"}
-              disabled={disabled || goal.settling}
+              disabled={
+                disabled || goal.settling || (goal.status !== "active" && resumeBlockedBySchedule)
+              }
               onClick={() => void control(goal.status === "active" ? "goalPause" : "goalResume")}
             >
               {goal.status === "active" ? <PauseCircle /> : <PlayCircle />}

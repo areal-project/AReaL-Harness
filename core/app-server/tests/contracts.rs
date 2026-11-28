@@ -1537,3 +1537,86 @@ async fn creation_journal_protocol_distinguishes_retired_absence_from_unknown() 
         drop(engine);
     }
 }
+
+#[tokio::test]
+async fn goal_control_conflict_returns_rejected_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(TextModel), Limits::default()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(areal_app_server::serve(
+        listener,
+        engine.clone(),
+        stop.clone(),
+    ));
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+        .await
+        .unwrap();
+    call(
+        &mut socket,
+        1,
+        "initialize",
+        json!({"clientInfo":{"name":"goal-rejection","version":"1"}}),
+    )
+    .await;
+    socket
+        .send(Wire::Text(
+            json!({"method":"initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    let (started, _) = call(
+        &mut socket,
+        2,
+        "areal/thread/start",
+        json!({"requestId": "goal-rejection-thread-1"}),
+    )
+    .await;
+    let thread_id = started["result"]["thread"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("unexpected thread/start response: {started}"));
+    // 过期的 expectedRevision / 不存在的 goalId 必须在提交前返回明确 rejected，避免 Host 落成 SUBMISSION_UNKNOWN。
+    let (resumed, _) = call(
+        &mut socket,
+        3,
+        "areal/goal/resume",
+        json!({
+            "requestId": "goal-resume-conflict-1",
+            "threadId": thread_id,
+            "goalId": "missing-goal",
+            "expectedRevision": 99
+        }),
+    )
+    .await;
+    assert_eq!(resumed["error"]["code"], -32009, "{resumed}");
+    assert_eq!(
+        resumed["error"]["data"]["outcome"]["kind"], "rejected",
+        "{resumed}"
+    );
+    assert_eq!(
+        resumed["error"]["data"]["recovery"]["kind"], "none",
+        "{resumed}"
+    );
+    let (created, _) = call(
+        &mut socket,
+        4,
+        "areal/goal/create",
+        json!({
+            "requestId": "goal-create-conflict-1",
+            "threadId": thread_id,
+            "expectedRevision": 99,
+            "objective": "test objective"
+        }),
+    )
+    .await;
+    assert_eq!(created["error"]["code"], -32009, "{created}");
+    assert_eq!(
+        created["error"]["data"]["outcome"]["kind"], "rejected",
+        "{created}"
+    );
+    drop(socket);
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    engine.shutdown().await;
+}

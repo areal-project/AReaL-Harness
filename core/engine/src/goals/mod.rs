@@ -305,8 +305,12 @@ impl Engine {
             let (mut candidate, turn) =
                 engine.prepare_turn(&candidate, vec![Input::text(request.objective)])?;
             let permit = engine.reserve_active_turn()?;
-            let budget = Budget::open(engine.store.root(), &goal).map_err(invalid)?;
-            budget.flush().await.map_err(invalid)?;
+            let budget = Budget::open(engine.store.root(), &goal)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            budget
+                .flush()
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?;
             let (task_id, run_id) = engine
                 .bind_goal_task(&identity, &request.request_id, &goal)
                 .await?;
@@ -520,7 +524,10 @@ impl Engine {
                         &state.thread.desktop.as_ref().unwrap().configuration,
                     )?;
                     budget.acknowledge_usage();
-                    budget.flush().await.map_err(invalid)?;
+                    budget
+                        .flush()
+                        .await
+                        .map_err(|e| Error::Storage(e.to_string()))?;
                     engine.ensure_goal_task(&identity, goal).await?;
                     goal.status = GoalStatus::Active;
                     goal.reason = None;

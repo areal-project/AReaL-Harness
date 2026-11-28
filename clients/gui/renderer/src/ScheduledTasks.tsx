@@ -91,7 +91,7 @@ export function useScheduledTaskControl(
       if (result && "id" in result && result.id === task.id) onChanged?.(result);
       changed(project.id);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       await action("manage", { projectId: project.id, operation: "task", taskId: task.id })
         .then((value) => onChanged?.(value))
         .catch(() => {});

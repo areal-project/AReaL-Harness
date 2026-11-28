@@ -171,6 +171,7 @@ export type PluginCenterProps = ScopedProps & {
   onRunCommand?: (command: import("../services.js").PluginCommandRef) => Promise<void>;
   onReturnToTask?: () => void;
 };
+const syncedDefaultMarkets = new Set<string>();
 const FEATURED = "\u0000featured";
 const featured = (item: PluginDetail) =>
   (item.interface as { featured?: unknown } | null | undefined)?.featured === true;
@@ -314,9 +315,14 @@ export function PluginCenter({
     setPreview(null);
     setProjectCheckMessages({});
   }, [selectedProject?.id, ownerId]);
-  useEffect(() => {
-    if (marketRequest) setRoute({ kind: "market", audience: "public" });
-  }, [marketRequest]);
+  const lastMarketRequest = useRef(marketRequest);
+  // 切换进市场时在渲染期同步归位路由，避免先闪 1 帧上次停留的 Skills/详情页。
+  if (marketRequest !== lastMarketRequest.current) {
+    lastMarketRequest.current = marketRequest;
+    if (marketRequest && (route.kind !== "market" || route.audience !== "public")) {
+      setRoute({ kind: "market", audience: "public" });
+    }
+  }
   useEffect(() => {
     if (surface === "settings") setRoute({ kind: "installed", tab: initialTab });
   }, [surface, initialTab]);
@@ -823,20 +829,19 @@ export function PluginCenter({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  const defaultMarketSynced = useRef(false);
   // 打开官方市场时让 Host 登记或拉新内置默认市场；失败沿用上次快照，不打扰用户。
   useEffect(() => {
     if (
-      defaultMarketSynced.current ||
       !panelActive ||
       !connected ||
       !projectId ||
       !catalog ||
       listRoute.kind !== "market" ||
-      audience !== "public"
+      audience !== "public" ||
+      syncedDefaultMarkets.has(projectId)
     )
       return;
-    defaultMarketSynced.current = true;
+    syncedDefaultMarkets.add(projectId);
     void api({ operation: "marketplaceSyncDefault", projectId, expectedRevision: catalog.revision })
       .then(() => window.dispatchEvent(new Event("areal-plugins-changed")))
       .catch(() => {});
@@ -1257,17 +1262,13 @@ export function PluginCenter({
           )}
           {!isDetail && <Feedback error={operationError} message={operationMessage} />}
           <Feedback error={readError} />
-          <Feedback
-            message={
-              loading
-                ? t(
-                    catalog
-                      ? "settings.pluginCenter.refreshingCatalog"
-                      : "settings.pluginCenter.loadingCatalog",
-                  )
-                : ""
-            }
-          />
+          {loading && catalog ? (
+            <Feedback message={t("settings.pluginCenter.refreshingCatalog")} />
+          ) : (
+            <DelayedVisible active={loading && !catalog}>
+              <Feedback message={t("settings.pluginCenter.loadingCatalog")} />
+            </DelayedVisible>
+          )}
           <Feedback
             error={
               optionalReadErrors.connections

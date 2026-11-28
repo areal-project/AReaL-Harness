@@ -6,6 +6,21 @@ import type { PluginCommand, PluginDetail, PluginList, PluginReadiness } from ".
 import type { Data } from "../services.js";
 
 type OptionalReadErrors = Partial<Record<"connections" | "hooks", UiMessage | string>>;
+type HookSource = { id: string; digest: string; origin: string; enabled: boolean };
+type PluginCenterCacheEntry = {
+  catalog: PluginList;
+  snapshot: ManagementResponseMap["pluginStoreSnapshot"];
+  supported: boolean | null;
+  allConnections: Data[];
+  hookSources: HookSource[];
+};
+const pluginCenterCache = new Map<string, PluginCenterCacheEntry>();
+
+/** 测试辅助：清理跨挂载保留的插件目录快照缓存。 */
+export function clearPluginCenterCache() {
+  pluginCenterCache.clear();
+}
+
 const readFailure = (cause: unknown): UiMessage | string =>
   cause instanceof UiMessageError
     ? cause.descriptor
@@ -26,18 +41,18 @@ export function usePluginCenter({
   active: boolean;
   selected: string | null;
 }) {
-  const [catalog, setCatalog] = useState<PluginList | null>(null);
+  const cacheKey = projectId ?? "";
+  const initial = pluginCenterCache.get(cacheKey);
+  const [catalog, setCatalog] = useState<PluginList | null>(() => initial?.catalog ?? null);
   const [snapshot, setSnapshot] = useState<ManagementResponseMap["pluginStoreSnapshot"] | null>(
-    null,
+    () => initial?.snapshot ?? null,
   );
-  const [supported, setSupported] = useState<boolean | null>(null);
+  const [supported, setSupported] = useState<boolean | null>(() => initial?.supported ?? null);
   const [loading, setLoading] = useState(false);
   const [readError, setReadError] = useState<UiMessage | string>("");
   const [optionalReadErrors, setOptionalReadErrors] = useState<OptionalReadErrors>({});
-  const [allConnections, setAllConnections] = useState<Data[]>([]);
-  const [hookSources, setHookSources] = useState<
-    { id: string; digest: string; origin: string; enabled: boolean }[]
-  >([]);
+  const [allConnections, setAllConnections] = useState<Data[]>(() => initial?.allConnections ?? []);
+  const [hookSources, setHookSources] = useState<HookSource[]>(() => initial?.hookSources ?? []);
   const [detail, setDetail] = useState<PluginDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<UiMessage | string>("");
@@ -50,65 +65,116 @@ export function usePluginCenter({
   const mounted = useRef(true);
   const scope = useRef({ projectId, active });
   scope.current = { projectId, active };
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+  const previousProject = useRef(cacheKey);
   const readGeneration = useRef(0);
   const detailGeneration = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
-  const refresh = useCallback(async () => {
-    if (!active || !scope.current.active || scope.current.projectId !== projectId) return;
-    const generation = ++readGeneration.current;
-    setLoading(true);
+  // 切换项目时同步切换到目标项目缓存，避免先渲染上一项目的目录再跳变。
+  if (previousProject.current !== cacheKey) {
+    previousProject.current = cacheKey;
+    const cached = pluginCenterCache.get(cacheKey);
+    catalogRef.current = cached?.catalog ?? null;
+    setCatalog(cached?.catalog ?? null);
+    setSnapshot(cached?.snapshot ?? null);
+    setSupported(cached?.supported ?? null);
+    setAllConnections(cached?.allConnections ?? []);
+    setHookSources(cached?.hookSources ?? []);
+    setDetail(null);
     setReadError("");
     setOptionalReadErrors({});
-    setSupported(null);
-    setAllConnections([]);
-    setHookSources([]);
-    try {
-      const value = await api({
-        operation: "pluginStoreSnapshot",
-        ...(projectId ? { projectId } : {}),
-      });
-      if (!mounted.current || generation !== readGeneration.current) return;
-      setSnapshot(value);
-      setCatalog(value.list);
-      if (!connected || !projectId) return;
-      const [capability, connections, hooks] = await Promise.allSettled([
-        api({ projectId, operation: "pluginCapabilities" }),
-        api({ projectId, operation: "pluginMcp" }),
-        api({ projectId, operation: "pluginHooks" }),
-      ]);
-      if (!mounted.current || generation !== readGeneration.current) return;
-      if (capability.status === "fulfilled") setSupported(capability.value.enabled);
-      if (connections.status === "fulfilled") setAllConnections(connections.value.data);
-      if (hooks.status === "fulfilled")
-        setHookSources(
-          hooks.value.data
-            .filter(
-              (row) => row.pluginId === "__hooks_user__" || row.pluginId === "__hooks_project__",
-            )
-            .map((row) => ({
-              id: row.pluginId,
-              digest: row.installedDigest,
-              origin: row.pluginId,
-              enabled: row.definitions.some((definition) => definition.trusted),
-            })),
-        );
-      setOptionalReadErrors({
-        ...(connections.status === "rejected"
-          ? { connections: readFailure(connections.reason) }
-          : {}),
-        ...(hooks.status === "rejected" ? { hooks: readFailure(hooks.reason) } : {}),
-      });
-    } catch (cause) {
-      if (mounted.current && generation === readGeneration.current) {
-        setReadError(readFailure(cause));
-        setCatalog(null);
-        setSnapshot(null);
+  }
+  const refresh = useCallback(
+    async (options?: { background?: boolean }) => {
+      if (!active || !scope.current.active || scope.current.projectId !== projectId) return;
+      const generation = ++readGeneration.current;
+      const background = options?.background === true && Boolean(catalogRef.current);
+      if (!background) {
+        setLoading(true);
+        setReadError("");
+        setOptionalReadErrors({});
+        if (!catalogRef.current) {
+          setSupported(null);
+          setAllConnections([]);
+          setHookSources([]);
+        }
       }
-    } finally {
-      if (mounted.current && generation === readGeneration.current) setLoading(false);
-    }
-  }, [api, projectId, connected, active]);
+      try {
+        const snapshotPromise = api({
+          operation: "pluginStoreSnapshot",
+          ...(projectId ? { projectId } : {}),
+        });
+        const extrasPromise =
+          connected && projectId
+            ? Promise.allSettled([
+                api({ projectId, operation: "pluginCapabilities" }),
+                api({ projectId, operation: "pluginMcp" }),
+                api({ projectId, operation: "pluginHooks" }),
+              ])
+            : null;
+        const value = await snapshotPromise;
+        if (!mounted.current || generation !== readGeneration.current) return;
+        let nextSupported: boolean | null = null;
+        let nextConnections: Data[] = [];
+        let nextHookSources: HookSource[] = [];
+        let nextOptionalErrors: OptionalReadErrors = {};
+        if (extrasPromise) {
+          const [capability, connections, hooks] = await extrasPromise;
+          if (!mounted.current || generation !== readGeneration.current) return;
+          if (capability.status === "fulfilled") nextSupported = capability.value.enabled;
+          if (connections.status === "fulfilled") nextConnections = connections.value.data;
+          if (hooks.status === "fulfilled")
+            nextHookSources = hooks.value.data
+              .filter(
+                (row) => row.pluginId === "__hooks_user__" || row.pluginId === "__hooks_project__",
+              )
+              .map((row) => ({
+                id: row.pluginId,
+                digest: row.installedDigest,
+                origin: row.pluginId,
+                enabled: row.definitions.some((definition) => definition.trusted),
+              }));
+          nextOptionalErrors = {
+            ...(connections.status === "rejected"
+              ? { connections: readFailure(connections.reason) }
+              : {}),
+            ...(hooks.status === "rejected" ? { hooks: readFailure(hooks.reason) } : {}),
+          };
+        }
+        pluginCenterCache.set(cacheKey, {
+          catalog: value.list,
+          snapshot: value,
+          supported: nextSupported,
+          allConnections: nextConnections,
+          hookSources: nextHookSources,
+        });
+        catalogRef.current = value.list;
+        setSnapshot(value);
+        setCatalog(value.list);
+        setSupported(nextSupported);
+        setAllConnections(nextConnections);
+        setHookSources(nextHookSources);
+        setReadError("");
+        setOptionalReadErrors(nextOptionalErrors);
+      } catch (cause) {
+        if (mounted.current && generation === readGeneration.current) {
+          setReadError(readFailure(cause));
+          if (!background) {
+            pluginCenterCache.delete(cacheKey);
+            catalogRef.current = null;
+            setCatalog(null);
+            setSnapshot(null);
+          }
+        }
+      } finally {
+        if (!background && mounted.current && generation === readGeneration.current)
+          setLoading(false);
+      }
+    },
+    [api, cacheKey, projectId, connected, active],
+  );
   const readDetail = useCallback(
     async (id: string) => {
       if (
@@ -147,19 +213,28 @@ export function usePluginCenter({
   );
   useEffect(() => {
     mounted.current = true;
-    setCatalog(null);
-    setSnapshot(null);
-    setDetail(null);
-    const changed = () => void refresh();
-    window.addEventListener("areal-plugins-changed", changed);
-    void refresh();
     return () => {
       mounted.current = false;
       readGeneration.current++;
       detailGeneration.current++;
+    };
+  }, []);
+  useEffect(() => {
+    if (!active) {
+      readGeneration.current++;
+      detailGeneration.current++;
+      setLoading(false);
+      return;
+    }
+    const changed = () => void refresh({ background: Boolean(catalogRef.current) });
+    window.addEventListener("areal-plugins-changed", changed);
+    void refresh({ background: Boolean(catalogRef.current) });
+    return () => {
+      readGeneration.current++;
+      detailGeneration.current++;
       window.removeEventListener("areal-plugins-changed", changed);
     };
-  }, [refresh]);
+  }, [active, refresh]);
   useEffect(() => {
     if (selected) void readDetail(selected);
   }, [selected, readDetail, catalog?.revision]);

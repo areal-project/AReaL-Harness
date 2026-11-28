@@ -447,23 +447,26 @@ async fn dispatch_inner(
             let p: ThreadId = parse(params)?;
             engine.goal_get(&p.thread_id).await
         }
-        "areal/goal/create" => engine.goal_create(identity.into(), parse(params)?).await,
+        "areal/goal/create" => engine
+            .goal_create(identity.into(), parse(params)?)
+            .await
+            .map_err(control_mutation_error),
         "areal/goal/update" => {
             let p: areal_protocol::goals::GoalUpdate = parse(params)?;
             engine
                 .goal_control(identity.into(), "update".into(), p.control.clone(), Some(p))
                 .await
+                .map_err(control_mutation_error)
         }
-        "areal/goal/pause" | "areal/goal/resume" | "areal/goal/clear" => {
-            engine
-                .goal_control(
-                    identity.into(),
-                    method.rsplit('/').next().unwrap().into(),
-                    parse(params)?,
-                    None,
-                )
-                .await
-        }
+        "areal/goal/pause" | "areal/goal/resume" | "areal/goal/clear" => engine
+            .goal_control(
+                identity.into(),
+                method.rsplit('/').next().unwrap().into(),
+                parse(params)?,
+                None,
+            )
+            .await
+            .map_err(control_mutation_error),
         "areal/provider/probe" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
