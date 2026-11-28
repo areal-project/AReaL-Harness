@@ -105,7 +105,7 @@ export function CreateBotDialog({
         {tab === "custom" ? (
           <form className="bot-form-stack" onSubmit={(e) => void handleSubmitCustom(e)}>
             <div className="bot-create-preview">
-              <BotMascot shape={shape} color={color} size={56} />
+              <BotMascot shape={shape} color={color} size={56} interactive />
             </div>
 
             <label className="bot-field">

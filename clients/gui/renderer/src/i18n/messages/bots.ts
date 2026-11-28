@@ -156,6 +156,22 @@ export const botMessages = {
     "zh-CN": "{count} 台电脑",
     en: "{count} devices",
   },
+  "bots.header.watchingCount": {
+    "zh-CN": "留意 {count} 项",
+    en: "{count, plural, one {Watching # item} other {Watching # items}}",
+  },
+  "bots.header.capConnected": {
+    "zh-CN": "已连接",
+    en: "Connected",
+  },
+  "bots.header.capDeviceOnline": {
+    "zh-CN": "在线",
+    en: "Online",
+  },
+  "bots.header.capDeviceOffline": {
+    "zh-CN": "离线",
+    en: "Offline",
+  },
   "bots.auth.subtitle": {
     "zh-CN": "登录你的专属账号，在手机与电脑间同步 Bot、记忆与后台任务。",
     en: "Sign in to sync your bots, memory, and background tasks across mobile and desktop.",

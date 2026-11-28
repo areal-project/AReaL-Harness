@@ -1051,7 +1051,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(composerHtml).toContain('rows="2"');
   });
 
-  it("renders pinned 3-col active bot grid, footer compact steps/memory pills, pill prompt options, and settled receipt", () => {
+  it("renders unified Dots × Grok sidebar roster, tactile M1 mascot moods, Remix service stack, footer steps/memory pills, pill prompt options, and settled receipt", () => {
     const activeBot = sampleBot({ id: "bot_active", name: "消息小助手", pendingApprovalCount: 1 });
     const standbyBot = sampleBot({
       id: "bot_standby",
@@ -1063,12 +1063,13 @@ describe("Gateway Bot UI surfaces", () => {
     const sidebarHtml = renderZh(
       createElement(BotSidebar, {
         rail: null,
-        width: 268,
+        width: 300,
         onWidthChange: vi.fn(),
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
         dingTalk: stubModel().dingTalkConnector,
+        connectors: stubModel().connectors,
         bots: [activeBot, standbyBot],
         pendingApprovalTotal: 1,
         selectedBotId: "bot_active",
@@ -1081,8 +1082,53 @@ describe("Gateway Bot UI surfaces", () => {
         onReconnectStream: vi.fn(),
       }),
     );
-    expect(sidebarHtml).toContain('data-testid="bot-pinned-grid"');
+    expect(sidebarHtml).not.toContain('data-testid="bot-pinned-grid"');
+    expect(sidebarHtml).toContain('data-testid="bot-roster-group-active"');
+    expect(sidebarHtml).toContain('data-testid="bot-roster-group-standby"');
+    expect(sidebarHtml).toContain('data-mascot-mood="pending"');
+    expect(sidebarHtml).toContain('data-mascot-mood="sleep"');
+    expect(sidebarHtml).toContain("bot-service-micro-stack");
+    expect(sidebarHtml).toContain("bot-sidebar-account-gear");
     expect(sidebarHtml).toContain("bot-list scrollbar-on-hover");
+
+    // 最窄 240px 侧栏下自动收敛服务按钮文字并保留完整可访问名称，防止越过右边界
+    const narrowSidebarHtml = renderZh(
+      createElement(BotSidebar, {
+        rail: null,
+        width: 240,
+        onWidthChange: vi.fn(),
+        signedIn: true,
+        user: stubModel().user,
+        gatewayStatus: stubModel().gatewayStatus,
+        dingTalk: stubModel().dingTalkConnector,
+        connectors: stubModel().connectors,
+        bots: [activeBot, standbyBot],
+        pendingApprovalTotal: 1,
+        selectedBotId: "bot_active",
+        activeView: "chat",
+        onSelectBot: vi.fn(),
+        onOpenInbox: vi.fn(),
+        onCreate: vi.fn(),
+        onOpenServices: vi.fn(),
+        onOpenAccount: vi.fn(),
+        onReconnectStream: vi.fn(),
+      }),
+    );
+    expect(narrowSidebarHtml).toContain("bot-service-micro-stack");
+    expect(narrowSidebarHtml).toContain('aria-label="连接服务 · 已连接 1 项服务"');
+    expect(narrowSidebarHtml).not.toContain("<span>连接服务</span>");
+
+    // 校验新增的英文单复数与状态文案目录完整可用
+    const enIntl = createIntl({ locale: "en", messages: catalogs.en }, createIntlCache());
+    expect(enIntl.formatMessage({ id: "bots.header.watchingCount" }, { count: 1 })).toBe(
+      "Watching 1 item",
+    );
+    expect(enIntl.formatMessage({ id: "bots.header.watchingCount" }, { count: 2 })).toBe(
+      "Watching 2 items",
+    );
+    expect(enIntl.formatMessage({ id: "bots.header.capConnected" })).toBe("Connected");
+    expect(enIntl.formatMessage({ id: "bots.header.capDeviceOnline" })).toBe("Online");
+    expect(enIntl.formatMessage({ id: "bots.header.capDeviceOffline" })).toBe("Offline");
 
     const chatHtml = renderZh(
       createElement(BotMessages, {

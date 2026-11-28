@@ -161,7 +161,7 @@ export function BotAuthGate({
       <div className="bot-auth-card">
         <div className="bot-auth-hero">
           <div className="bot-auth-mascot-wrap">
-            <BotMascot shape="mint" color="#FF6B1A" size={64} />
+            <BotMascot shape="mint" color="#FF6B1A" size={64} interactive />
             <span className="bot-auth-spark-badge" aria-hidden="true">
               <Sparkles size={12} />
             </span>

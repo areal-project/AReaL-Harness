@@ -316,37 +316,10 @@ export function BotComposer({
         </div>
       )}
 
-      {effectiveBusy && !blockedByUnknown && (
-        <div
-          className={hasContent ? "bot-live-steer-bar is-steering" : "bot-live-steer-bar"}
-          role="status"
-          data-testid="bot-live-steer-bar"
-        >
-          <span className="bot-live-steer-copy">
-            <span
-              className={hasContent ? "bot-live-steer-dot is-steering" : "bot-live-steer-dot"}
-              aria-hidden="true"
-            />
-            <span>
-              {hasContent
-                ? t("bots.chat.liveSteerActive")
-                : t("bots.chat.liveSteerHint", {
-                    label: effectiveBusyLabel?.trim() || t("bots.sidebar.working"),
-                  })}
-            </span>
-          </span>
-          <span className="bot-live-steer-key">
-            {hasContent ? t("bots.chat.liveSteerKeySend") : t("bots.chat.liveSteerKeyStop")}
-          </span>
-        </div>
-      )}
-
       <div
         className={
-          effectiveBusy && !blockedByUnknown
-            ? hasContent
-              ? "bot-composer-box has-steer is-steering"
-              : "bot-composer-box has-steer"
+          effectiveBusy && !blockedByUnknown && hasContent
+            ? "bot-composer-box is-steering"
             : "bot-composer-box"
         }
       >
@@ -470,6 +443,27 @@ export function BotComposer({
                   </div>
                 </PopoverContent>
               </Popover>
+            )}
+            {effectiveBusy && !blockedByUnknown && (
+              <span
+                className={
+                  hasContent ? "bot-live-steer-inline is-steering" : "bot-live-steer-inline"
+                }
+                role="status"
+                data-testid="bot-live-steer-bar"
+              >
+                <span
+                  className={hasContent ? "bot-live-steer-dot is-steering" : "bot-live-steer-dot"}
+                  aria-hidden="true"
+                />
+                <span className="bot-live-steer-copy">
+                  {hasContent
+                    ? t("bots.chat.liveSteerActive")
+                    : t("bots.chat.liveSteerHint", {
+                        label: effectiveBusyLabel?.trim() || t("bots.sidebar.working"),
+                      })}
+                </span>
+              </span>
             )}
           </div>
 

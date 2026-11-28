@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
+  ChevronDown,
   ChevronRight,
   Laptop,
   MessageSquare,
@@ -11,12 +12,13 @@ import {
 } from "lucide-react";
 import { Badge, DelayedVisible, EmptyState, FeedbackNotice } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../components/ui/popover.js";
 import { Spinner } from "../components/ui/spinner.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotServices } from "../host-bots.js";
 import { QUICK_BOT_TEMPLATES, type QuickBotTemplate } from "./botTypes.js";
 import { useBotsWorkspace } from "./useBotsWorkspace.js";
-import { BotMascot } from "./BotMascot.js";
+import { BotMascot, type BotMascotMood } from "./BotMascot.js";
 import { BotSidebar } from "./BotSidebar.js";
 import { BotAuthGate } from "./BotAuthGate.js";
 import { BotAccountView } from "./BotAccountView.js";
@@ -53,11 +55,53 @@ export function BotsWorkspace({
   const model = useBotsWorkspace(service, active);
   const [createOpen, setCreateOpen] = useState(false);
   const [gatewayDialogOpen, setGatewayDialogOpen] = useState(false);
+  const [capsOpen, setCapsOpen] = useState(false);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
+  const [celebratingBotId, setCelebratingBotId] = useState<string | null>(null);
+  const prevComputerStateRef = useRef<{ botId: string; state: string } | null>(null);
   const [, bumpDraft] = useState(0);
   const chipsByKeyRef = useRef<Map<string, BotComposerChip[]>>(new Map());
 
   const selectedBot = model.selectedBot;
+
+  // 当当前 Bot 从忙碌态平稳转为就绪且无待审批时，短暂展示完成笑眼（3 秒后自动复位）。
+  useEffect(() => {
+    const botId = selectedBot?.id ?? "";
+    const state = selectedBot?.computerState ?? "";
+    const prev = prevComputerStateRef.current;
+    prevComputerStateRef.current = botId ? { botId, state } : null;
+    if (
+      botId &&
+      prev &&
+      prev.botId === botId &&
+      (prev.state === "working" || prev.state === "waking") &&
+      state === "ready" &&
+      (selectedBot?.pendingApprovalCount ?? 0) === 0
+    ) {
+      setCelebratingBotId(botId);
+      const timer = window.setTimeout(() => {
+        setCelebratingBotId((cur) => (cur === botId ? null : cur));
+      }, 3000);
+      return () => window.clearTimeout(timer);
+    }
+    if (prev && prev.botId !== botId) {
+      setCelebratingBotId(null);
+      setCapsOpen(false);
+    }
+  }, [selectedBot?.id, selectedBot?.computerState, selectedBot?.pendingApprovalCount]);
+
+  const openInspectorFromCaps = (tab: "computer" | "overview") => {
+    setCapsOpen(false);
+    model.openInspector(tab);
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        const target = document.querySelector<HTMLElement>(
+          '[data-testid="bot-inspector-pane"] [role="tab"][aria-selected="true"], [data-testid="bot-inspector-pane"]',
+        );
+        target?.focus();
+      });
+    }
+  };
   // 按（Gateway 地址 + 当前用户 ID + Bot ID）隔离输入框草稿与附加标签，切换账号或切换 Bot 绝不串台。
   const accountScopeKey = `${model.gatewayStatus?.gatewayUrl ?? ""}::${model.user?.id ?? ""}`;
   const draftKey = selectedBot ? `${accountScopeKey}::${selectedBot.id}` : "";
@@ -203,7 +247,7 @@ export function BotsWorkspace({
         <div className="bots-center-empty">
           <div className="bot-empty-templates-card">
             <div className="bot-auth-hero">
-              <BotMascot shape="mint" color="#FF6B1A" size={56} />
+              <BotMascot shape="mint" color="#FF6B1A" size={56} interactive />
               <h2>{t("bots.emptyList")}</h2>
               <p className="bot-auth-subtitle">
                 {model.bots.length === 0 ? t("bots.emptyListHint") : t("bots.selectPrompt")}
@@ -249,6 +293,29 @@ export function BotsWorkspace({
     const computerLive =
       selectedBot.computerState === "ready" || selectedBot.computerState === "working";
     const primaryDevice = grantedDevices[0]?.device ?? null;
+    const headerMood: BotMascotMood =
+      selectedBot.pendingApprovalCount > 0
+        ? "pending"
+        : selectedBot.computerState === "working" || selectedBot.computerState === "waking"
+          ? "working"
+          : celebratingBotId === selectedBot.id
+            ? "done"
+            : selectedBot.computerState === "idle" && selectedBot.activeRoutineCount === 0
+              ? "sleep"
+              : "idle";
+    const activeWatchCount = (model.activeWatchesByBot[selectedBot.id] ?? []).filter(
+      (w) => w.active,
+    ).length;
+    const activeRoutineCount = (model.routinesByBot[selectedBot.id] ?? []).filter(
+      (r) => r.status !== "done" && r.status !== "cancelled",
+    ).length;
+    const backgroundActivityCount = activeWatchCount + activeRoutineCount;
+    const quietStatusLabel =
+      backgroundActivityCount > 0
+        ? t("bots.header.watchingCount", { count: backgroundActivityCount })
+        : primaryDevice
+          ? primaryDevice.name
+          : t(`bots.state.${selectedBot.computerState}`);
 
     return (
       <div className="bots-stage">
@@ -262,83 +329,115 @@ export function BotsWorkspace({
                 animated={
                   selectedBot.computerState === "working" || selectedBot.computerState === "waking"
                 }
+                mood={headerMood}
               />
               <div className="bot-header-titles">
                 <h1 className="bot-header-name" data-testid="bot-active-name">
                   {selectedBot.name}
                 </h1>
-                <Badge
-                  tone={
-                    selectedBot.computerState === "ready"
-                      ? "success"
-                      : selectedBot.computerState === "error"
-                        ? "danger"
-                        : selectedBot.computerState === "working" ||
-                            selectedBot.computerState === "waking"
-                          ? "warning"
-                          : "neutral"
-                  }
-                >
-                  {t(`bots.state.${selectedBot.computerState}`)}
-                </Badge>
+                {(selectedBot.computerState === "error" ||
+                  selectedBot.computerState === "waking") && (
+                  <Badge tone={selectedBot.computerState === "error" ? "danger" : "warning"}>
+                    {t(`bots.state.${selectedBot.computerState}`)}
+                  </Badge>
+                )}
               </div>
             </div>
 
             <div className="bot-header-actions">
-              <div
-                className="bot-header-caps"
-                aria-label={t("bots.header.capabilitiesLabel")}
-                data-testid="bot-header-caps"
-              >
-                <Button
-                  type="button"
-                  variant={computerLive ? "surface" : "ghost"}
-                  size="chip"
-                  title={t("bots.header.capCloudTitle", {
-                    state: t(`bots.state.${selectedBot.computerState}`),
-                  })}
-                  onClick={() => model.openInspector("computer")}
-                  data-testid="bot-cap-cloud"
-                >
-                  {computerLive && <span className="bot-cap-dot is-ok" aria-hidden="true" />}
-                  <Monitor size={12} />
-                  <span>{t("bots.header.capCloud")}</span>
-                </Button>
-                {model.dingTalkConnector.status === "connected" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="chip"
-                    title={t("bots.header.capDingtalkTitle")}
-                    onClick={() => model.openInspector("overview")}
-                    data-testid="bot-cap-dingtalk"
-                  >
-                    <MessageSquare size={12} />
-                    <span>{t("bots.header.capDingtalk")}</span>
-                  </Button>
-                )}
-                {primaryDevice && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="chip"
-                    title={primaryDevice.name}
-                    onClick={() => model.openInspector("overview")}
-                    data-testid="bot-cap-device"
-                  >
-                    <span
-                      className={primaryDevice.online ? "bot-cap-dot is-ok" : "bot-cap-dot"}
-                      aria-hidden="true"
-                    />
-                    <Laptop size={12} />
-                    <span className="bot-cap-device-name">
-                      {grantedDevices.length > 1
-                        ? t("bots.header.capDeviceCount", { count: grantedDevices.length })
-                        : primaryDevice.name}
-                    </span>
-                  </Button>
-                )}
-              </div>
+              <Popover open={capsOpen} onOpenChange={setCapsOpen}>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost-subtle"
+                      size="chip"
+                      aria-label={t("bots.header.capabilitiesLabel")}
+                      data-testid="bot-header-caps"
+                    >
+                      <span
+                        className={
+                          selectedBot.computerState === "error"
+                            ? "bot-cap-dot is-error"
+                            : computerLive || backgroundActivityCount > 0
+                              ? "bot-cap-dot is-ok"
+                              : "bot-cap-dot"
+                        }
+                        aria-hidden="true"
+                      />
+                      <span className="bot-cap-device-name">{quietStatusLabel}</span>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <PopoverContent align="end" side="bottom">
+                  <div className="bot-header-popover">
+                    <PopoverTitle>{t("bots.header.capabilitiesLabel")}</PopoverTitle>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      align="start"
+                      className="w-full"
+                      title={t("bots.header.capCloudTitle", {
+                        state: t(`bots.state.${selectedBot.computerState}`),
+                      })}
+                      onClick={() => openInspectorFromCaps("computer")}
+                      data-testid="bot-cap-cloud"
+                    >
+                      <Monitor size={13} />
+                      <span className="bot-header-popover-label">{t("bots.header.capCloud")}</span>
+                      <span className="bot-header-popover-meta">
+                        {t(`bots.state.${selectedBot.computerState}`)}
+                      </span>
+                    </Button>
+                    {model.dingTalkConnector.status === "connected" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        align="start"
+                        className="w-full"
+                        title={t("bots.header.capDingtalkTitle")}
+                        onClick={() => openInspectorFromCaps("overview")}
+                        data-testid="bot-cap-dingtalk"
+                      >
+                        <MessageSquare size={13} />
+                        <span className="bot-header-popover-label">
+                          {t("bots.header.capDingtalk")}
+                        </span>
+                        <span className="bot-header-popover-meta">
+                          {t("bots.header.capConnected")}
+                        </span>
+                      </Button>
+                    )}
+                    {primaryDevice && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        align="start"
+                        className="w-full"
+                        title={primaryDevice.name}
+                        onClick={() => openInspectorFromCaps("overview")}
+                        data-testid="bot-cap-device"
+                      >
+                        <Laptop size={13} />
+                        <span className="bot-header-popover-label">
+                          {grantedDevices.length > 1
+                            ? t("bots.header.capDeviceCount", { count: grantedDevices.length })
+                            : primaryDevice.name}
+                        </span>
+                        <span className="bot-header-popover-meta">
+                          {primaryDevice.online
+                            ? t("bots.header.capDeviceOnline")
+                            : t("bots.header.capDeviceOffline")}
+                        </span>
+                      </Button>
+                    )}
+                  </div>
+                </PopoverContent>
+              </Popover>
 
               <Button
                 type="button"

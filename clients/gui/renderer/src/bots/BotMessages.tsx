@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { Badge, FeedbackNotice, HoverActions, Spinner } from "@areal/ui";
+import { FeedbackNotice, HoverActions, Spinner } from "@areal/ui";
 import {
   ActivityRow,
   ActivityRowButton,
@@ -355,7 +355,7 @@ export function BotMessages({
 
           {messages.length === 0 && !streaming && !activity?.active ? (
             <div className="bot-chat-welcome">
-              <BotMascot shape={bot.avatarShape} color={bot.avatarColor} size={56} />
+              <BotMascot shape={bot.avatarShape} color={bot.avatarColor} size={56} interactive />
               <h2>{bot.name}</h2>
               {bot.tagline && <p className="bot-chat-welcome-desc">{bot.tagline}</p>}
               <div className="bot-starter-grid">
@@ -432,13 +432,15 @@ export function BotMessages({
                       data-testid={`bot-msg-${msg.id}`}
                     >
                       {msg.kind === "bg_report" && (
-                        <div className="bot-msg-kind-tag">
-                          <Badge tone="info">后台进展简报</Badge>
+                        <div className="bot-source-eyebrow">
+                          <span className="bot-source-eyebrow-dot is-info" aria-hidden="true" />
+                          <span>后台进展简报</span>
                         </div>
                       )}
                       {msg.kind === "inbound" && (
-                        <div className="bot-msg-kind-tag">
-                          <Badge tone="info">外部协同消息</Badge>
+                        <div className="bot-source-eyebrow">
+                          <span className="bot-source-eyebrow-dot is-ok" aria-hidden="true" />
+                          <span>外部协同消息</span>
                         </div>
                       )}
 

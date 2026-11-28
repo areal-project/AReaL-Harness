@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Inbox, Plug, Plus, Search, User, X } from "lucide-react";
+import { AlertCircle, Plus, Search, X } from "lucide-react";
+import { RiEqualizerLine, RiUserSettingsLine } from "@remixicon/react";
 import { Badge } from "@areal/ui";
 import { observeResize } from "@areal/ui/observe-resize";
 import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { useApplicationPreferences } from "../settings/applicationPreferences.js";
 import { partitionBotRoster } from "./botApprovalStore.js";
-import { BotMascot } from "./BotMascot.js";
+import { BotMascot, type BotMascotMood } from "./BotMascot.js";
+import { BotConnectedServicesStack } from "./BotServiceIcon.js";
 import { stripMarkdown } from "./botReconcile.js";
 import { humanizeBotActivity } from "./botUserCopy.js";
 import {
@@ -23,6 +26,20 @@ function userInitial(user: BotUser | null): string {
   const raw = (user?.displayName || user?.username || "").trim();
   return raw ? raw.slice(0, 1).toUpperCase() : "U";
 }
+
+function resolveSidebarMascotMood(bot: BotItem): BotMascotMood {
+  if (bot.pendingApprovalCount > 0) return "pending";
+  if (bot.computerState === "working" || bot.computerState === "waking") return "working";
+  if (bot.computerState === "idle" && bot.activeRoutineCount === 0) return "sleep";
+  return "idle";
+}
+
+const PROVIDER_STACK_ORDER: PlatformConnectorProvider[] = [
+  "dingtalk",
+  "jiuzhou",
+  "antcode",
+  "arena",
+];
 
 export function BotSidebar({
   chrome,
@@ -70,10 +87,14 @@ export function BotSidebar({
   onReconnectStream: () => void;
 }) {
   const { t, locale } = useI18n();
+  // 订阅应用偏好变化，确保在设置里调大界面字号（如 18px）时底栏同步切换紧凑态。
+  const appPrefs = useApplicationPreferences();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
   const [fadeEdges, setFadeEdges] = useState({ top: false, bottom: false });
+  const [footerWidth, setFooterWidth] = useState(0);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -88,9 +109,6 @@ export function BotSidebar({
 
   const roster = useMemo(() => partitionBotRoster(filtered), [filtered]);
   const showGroups = !query.trim() && roster.active.length > 0 && roster.standby.length > 0;
-  // 顶部置顶网格展示前 6 个值班运行中的 Bot，高频切换无需拉滚轮；超出部分顺延至列表顶部。
-  const pinnedActiveBots = showGroups ? roster.active.slice(0, 6) : [];
-  const overflowActiveBots = showGroups ? roster.active.slice(6) : [];
 
   const updateScrollFades = useCallback(() => {
     const el = listRef.current;
@@ -111,17 +129,37 @@ export function BotSidebar({
     return observeResize(el, updateScrollFades);
   }, [filtered.length, showGroups, searchOpen, updateScrollFades]);
 
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el) return;
+    const syncWidth = () => setFooterWidth(el.clientWidth);
+    syncWidth();
+    return observeResize(el, syncWidth);
+  }, []);
+
+  const prefFontSize = typeof appPrefs?.contentSize === "number" ? appPrefs.contentSize : 0;
+  const computedFontPx =
+    typeof window !== "undefined" && typeof document !== "undefined"
+      ? Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 14
+      : 14;
+  const rootFontPx = Math.max(prefFontSize, computedFontPx);
+  // 按可用底栏宽度与字号自适应收敛服务按钮文字，保证 240px 最窄侧栏与 18px 大字号下绝不越过右边界。
+  const effectiveFooterWidth = footerWidth > 0 ? footerWidth : Math.max(0, width - 16);
+  const compactServices = effectiveFooterWidth < rootFontPx * 19;
+
   const streamPhase = gatewayStatus?.streamState.phase ?? "disconnected";
+  const connectedProviders = useMemo(() => {
+    if (!connectors) {
+      return dingTalk.status === "connected" ? (["dingtalk"] as PlatformConnectorProvider[]) : [];
+    }
+    return PROVIDER_STACK_ORDER.filter((key) => connectors[key]?.status === "connected");
+  }, [connectors, dingTalk.status]);
+
   const allConnectorStates = connectors ? Object.values(connectors) : [dingTalk];
-  const connectedCount = allConnectorStates.filter((c) => c.status === "connected").length;
+  const connectedCount = connectedProviders.length;
   const hasAttention = allConnectorStates.some(
     (c) => c.status === "pending_auth" || c.status === "expired",
   );
-  const dtDotClass = hasAttention
-    ? "bot-sidebar-dot is-warn"
-    : connectedCount > 0
-      ? "bot-sidebar-dot is-ok"
-      : null;
   const servicesTitle = hasAttention
     ? `${t("bots.sidebar.services")} · 有待确认授权`
     : connectedCount > 0
@@ -134,6 +172,7 @@ export function BotSidebar({
     const selected = activeView === "chat" && bot.id === selectedBotId;
     const isBusy = bot.computerState === "working" || bot.computerState === "waking";
     const hasApproval = bot.pendingApprovalCount > 0;
+    const mood = resolveSidebarMascotMood(bot);
     const rawPreview = hasApproval
       ? t("bots.sidebar.awaitingApproval")
       : bot.computerState === "working"
@@ -160,13 +199,16 @@ export function BotSidebar({
             <BotMascot
               shape={bot.avatarShape}
               color={bot.avatarColor}
-              size={34}
+              size={30}
               animated={isBusy}
+              mood={mood}
             />
             {hasApproval ? (
               <span className="bot-status-dot is-approval" aria-hidden="true" />
             ) : isBusy ? (
               <span className="bot-status-dot is-working" aria-hidden="true" />
+            ) : bot.activeRoutineCount > 0 ? (
+              <span className="bot-status-dot is-routine" aria-hidden="true" />
             ) : null}
           </div>
           <div className="bot-list-item-main">
@@ -183,16 +225,10 @@ export function BotSidebar({
                 {preview}
               </p>
               <div className="bot-list-item-badges">
-                {hasApproval ? (
+                {hasApproval && (
                   <Badge tone="warning" size="sm">
                     {bot.pendingApprovalCount}
                   </Badge>
-                ) : (
-                  bot.activeRoutineCount > 0 && (
-                    <Badge tone="neutral" size="sm">
-                      {t("bots.sidebar.activeRoutines", { count: bot.activeRoutineCount })}
-                    </Badge>
-                  )
                 )}
                 {bot.unreadCount > 0 && (
                   <Badge tone="info" size="sm">
@@ -207,58 +243,6 @@ export function BotSidebar({
     );
   };
 
-  const renderPinnedTile = (bot: BotItem) => {
-    const selected = activeView === "chat" && bot.id === selectedBotId;
-    const isBusy = bot.computerState === "working" || bot.computerState === "waking";
-    const hasApproval = bot.pendingApprovalCount > 0;
-    const rawPreview = hasApproval
-      ? t("bots.sidebar.awaitingApproval")
-      : bot.computerState === "working"
-        ? humanizeBotActivity(bot.computerDetail, "working") || t("bots.sidebar.working")
-        : bot.lastPreview || bot.tagline || t("bots.sidebar.defaultPreview");
-    const tooltip = `${bot.name} · ${stripMarkdown(rawPreview).replace(/\s+/g, " ").trim()}`;
-    return (
-      <div
-        key={bot.id}
-        className={hasApproval ? "bot-pinned-tile-wrap is-approval" : "bot-pinned-tile-wrap"}
-      >
-        <Button
-          type="button"
-          variant="row"
-          size="auto"
-          active={selected}
-          role="option"
-          aria-selected={selected}
-          title={tooltip}
-          data-testid={`bot-row-${bot.id}`}
-          className="w-full"
-          onClick={() => onSelectBot(bot.id)}
-        >
-          <span className="bot-pinned-tile-inner">
-            <span className="bot-list-avatar-wrap">
-              <BotMascot
-                shape={bot.avatarShape}
-                color={bot.avatarColor}
-                size={38}
-                animated={isBusy}
-              />
-              {hasApproval ? (
-                <span className="bot-pinned-approval-badge" aria-hidden="true">
-                  {bot.pendingApprovalCount > 9 ? "9+" : bot.pendingApprovalCount}
-                </span>
-              ) : isBusy ? (
-                <span className="bot-status-dot is-working" aria-hidden="true" />
-              ) : bot.activeRoutineCount > 0 ? (
-                <span className="bot-status-dot is-routine" aria-hidden="true" />
-              ) : null}
-            </span>
-            <span className="bot-pinned-tile-name">{bot.name}</span>
-          </span>
-        </Button>
-      </div>
-    );
-  };
-
   return (
     <NavigationSidebar
       chrome={chrome ?? null}
@@ -268,8 +252,8 @@ export function BotSidebar({
       aria-label={t("bots.navigation.label")}
       className="bot-sidebar"
       footer={
-        // 单行 44px 底栏（左账号头像+名 / 右连接服务按钮），严格贴合 NavigationSidebar .sidebar-footer 高度，绝不遮挡列表末项。
-        <div className="bot-sidebar-footer">
+        // 单行 44px 极简底栏：左个人暖感首字章 + 设置微标 / 右微叠已连服务章入口（窄栏或大字号自动收敛文字防溢出）。
+        <div ref={footerRef} className="bot-sidebar-footer">
           <div className="bot-sidebar-account-slot">
             <Button
               type="button"
@@ -282,31 +266,37 @@ export function BotSidebar({
               data-testid="bot-account-nav-btn"
             >
               {signedIn && user ? (
-                <span className="bot-sidebar-avatar" aria-hidden="true">
-                  {userInitial(user)}
+                <span className="bot-sidebar-avatar-wrap" aria-hidden="true">
+                  <span className="bot-sidebar-avatar">{userInitial(user)}</span>
+                  {streamPhase === "connected" && <span className="bot-sidebar-avatar-online" />}
                 </span>
               ) : (
-                <User size={14} />
+                <RiUserSettingsLine size={15} aria-hidden="true" />
               )}
               <span className="bot-sidebar-footer-label">{accountLabel}</span>
+              {signedIn && !compactServices && (
+                <RiEqualizerLine
+                  size={13}
+                  className="bot-sidebar-account-gear"
+                  aria-hidden="true"
+                />
+              )}
             </Button>
           </div>
           {signedIn && (
             <div className="bot-sidebar-services-slot">
               <Button
                 type="button"
-                variant={activeView === "services" ? "secondary" : "surface"}
+                variant={activeView === "services" ? "secondary" : "ghost"}
                 size="sm"
+                aria-label={servicesTitle}
                 title={servicesTitle}
                 onClick={onOpenServices}
                 data-testid="bot-services-nav-btn"
               >
-                {dtDotClass ? (
-                  <span className={dtDotClass} aria-hidden="true" />
-                ) : (
-                  <Plug size={13} />
-                )}
-                <span>{t("bots.sidebar.services")}</span>
+                <BotConnectedServicesStack connectedProviders={connectedProviders} />
+                {!compactServices && <span>{t("bots.sidebar.services")}</span>}
+                {hasAttention && <span className="bot-sidebar-dot is-warn" aria-hidden="true" />}
               </Button>
             </div>
           )}
@@ -378,18 +368,21 @@ export function BotSidebar({
               onClick={onOpenInbox}
               data-testid="bot-inbox-nav-btn"
             >
-              {pendingApprovalTotal > 0 ? (
-                <Inbox size={14} className="bot-sidebar-inbox-icon is-hot" />
-              ) : (
-                <CheckCircle2 size={14} className="bot-sidebar-inbox-icon is-quiet" />
-              )}
+              <span
+                className={
+                  pendingApprovalTotal > 0
+                    ? "bot-sidebar-inbox-dot is-hot"
+                    : "bot-sidebar-inbox-dot is-quiet"
+                }
+                aria-hidden="true"
+              />
               <span className="bot-sidebar-inbox-label">
                 {pendingApprovalTotal > 0 ? t("bots.inbox.navLabel") : t("bots.inbox.navQuiet")}
               </span>
               {pendingApprovalTotal > 0 && (
-                <Badge tone="warning" size="sm">
+                <span className="bot-sidebar-inbox-count">
                   {pendingApprovalTotal > 99 ? "99+" : pendingApprovalTotal}
-                </Badge>
+                </span>
               )}
             </Button>
           </div>
@@ -412,23 +405,6 @@ export function BotSidebar({
           </div>
         )}
 
-        {signedIn && showGroups && pinnedActiveBots.length > 0 && (
-          <div className="bot-pinned-section" data-testid="bot-pinned-section">
-            <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
-              <span>{t("bots.sidebar.groupActive")}</span>
-              <span>{roster.active.length}</span>
-            </div>
-            <div
-              className="bot-pinned-grid"
-              role="listbox"
-              aria-label={t("bots.sidebar.groupActive")}
-              data-testid="bot-pinned-grid"
-            >
-              {pinnedActiveBots.map(renderPinnedTile)}
-            </div>
-          </div>
-        )}
-
         <div
           ref={listRef}
           className="bot-list scrollbar-on-hover"
@@ -448,7 +424,11 @@ export function BotSidebar({
             </div>
           ) : showGroups ? (
             <>
-              {overflowActiveBots.map(renderBotRow)}
+              <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
+                <span>{t("bots.sidebar.groupActive")}</span>
+                <span>{roster.active.length}</span>
+              </div>
+              {roster.active.map(renderBotRow)}
               <div className="bot-roster-group-label" data-testid="bot-roster-group-standby">
                 <span>{t("bots.sidebar.groupStandby")}</span>
                 <span>{roster.standby.length}</span>

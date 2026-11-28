@@ -195,7 +195,7 @@ export function BotInspectorPane({
   };
 
   return (
-    <aside className="bot-inspector-pane" data-testid="bot-inspector-pane">
+    <aside className="bot-inspector-pane" data-testid="bot-inspector-pane" tabIndex={-1}>
       <header className="bot-inspector-header">
         <Tabs value={tab} onValueChange={(v) => onTabChange(v as BotInspectorTab)}>
           <TabsList aria-label={t("bots.inspector.toggle")}>
@@ -232,6 +232,7 @@ export function BotInspectorPane({
                 shape={editing ? editShape : bot.avatarShape}
                 color={editing ? editColor : bot.avatarColor}
                 size={64}
+                interactive
               />
               {!editing ? (
                 <>
