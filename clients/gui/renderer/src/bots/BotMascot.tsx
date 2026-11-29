@@ -157,6 +157,7 @@ export function BotMascot({
       aria-hidden="true"
     >
       <svg
+        className="size-auto"
         width={size}
         height={size}
         viewBox="0 0 48 48"
@@ -269,5 +270,32 @@ export function BotMascot({
         )}
       </svg>
     </span>
+  );
+}
+
+/** 主题色圆点：选中态对勾居中叠在色圆之上，避免图标与圆点横向挤压。 */
+export function BotColorSwatch({
+  color,
+  selected = false,
+  size = 18,
+}: {
+  color: string;
+  selected?: boolean;
+  size?: number;
+}) {
+  return (
+    <svg className="size-auto" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="8" fill={color} />
+      {selected && (
+        <path
+          d="M6.6 10.2 L9 12.6 L13.6 7.8"
+          stroke="var(--color-media-overlay-foreground)"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      )}
+    </svg>
   );
 }

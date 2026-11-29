@@ -392,6 +392,30 @@ export const botMessages = {
     "zh-CN": "开始共事",
     en: "Start working together",
   },
+  "bots.create.cancel": {
+    "zh-CN": "暂不创建",
+    en: "Not now",
+  },
+  "bots.create.presetsLabel": {
+    "zh-CN": "常用角色预设",
+    en: "Role presets",
+  },
+  "bots.create.shapeShort": {
+    "zh-CN": "形象",
+    en: "Shape",
+  },
+  "bots.create.colorShort": {
+    "zh-CN": "配色",
+    en: "Color",
+  },
+  "bots.create.previewFallbackName": {
+    "zh-CN": "新的数字同事",
+    en: "New teammate",
+  },
+  "bots.create.previewFallbackTagline": {
+    "zh-CN": "输入名称，或直接点选下方预设角色",
+    en: "Enter a name or pick a preset role below",
+  },
   "bots.create.tabCustom": {
     "zh-CN": "自定义创建",
     en: "Custom",

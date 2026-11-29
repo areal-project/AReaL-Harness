@@ -1735,6 +1735,9 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
     expect(createDialogHtml).toContain("开始共事");
+    expect(createDialogHtml).toContain("暂不创建");
+    expect(createDialogHtml).toContain("bot-ceremony-identity-card");
+    expect(createDialogHtml).toContain("bot-ceremony-tpl-grid");
     expect(createDialogHtml).toContain("钉钉（发前审批）");
     expect(createDialogHtml).toContain('data-testid="create-bot-device-grant-dev_mbp"');
   });

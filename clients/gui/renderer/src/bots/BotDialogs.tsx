@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { Badge, Callout } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import {
@@ -12,7 +12,7 @@ import {
 } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { BotMascot } from "./BotMascot.js";
+import { BotColorSwatch, BotMascot } from "./BotMascot.js";
 import {
   AVATAR_COLORS,
   AVATAR_SHAPES,
@@ -213,7 +213,6 @@ export function CreateBotCeremonyForm({
             <Button
               type="button"
               variant="outline"
-              shape="pill"
               disabled={grantStep.verifying}
               onClick={grantStep.onVerifyAll}
               data-testid="create-bot-grant-verify-all"
@@ -224,7 +223,6 @@ export function CreateBotCeremonyForm({
           )}
           <Button
             type="button"
-            shape="pill"
             onClick={grantStep.onEnterChat}
             data-testid="create-bot-grant-enter-chat"
           >
@@ -240,51 +238,84 @@ export function CreateBotCeremonyForm({
     userDevices.length > 0 ||
     devicesLoadState === "loading" ||
     devicesLoadState === "error";
+  const previewName = name.trim();
+  const previewTagline = tagline.trim();
 
   return (
     <form className="bot-form-stack" onSubmit={(e) => void handleSubmit(e)}>
-      <div className="bot-create-preview">
-        <BotMascot shape={shape} color={color} size={60} interactive />
-      </div>
-
-      <div className="bot-ceremony-pickers">
-        <div className="bot-shape-grid" role="group" aria-label={t("bots.create.shapeLabel")}>
-          {AVATAR_SHAPES.map((sh) => (
-            <Button
-              key={sh}
-              type="button"
-              variant={shape === sh ? "outline" : "ghost"}
-              size="icon"
-              aria-label={sh}
-              aria-pressed={shape === sh}
-              disabled={creating}
-              onClick={() => setShape(sh)}
+      <section className="bot-ceremony-identity-card">
+        <div className="bot-ceremony-hero">
+          <div className="bot-ceremony-avatar-stage">
+            <BotMascot shape={shape} color={color} size={46} interactive />
+          </div>
+          <div className="bot-ceremony-identity-copy">
+            <strong
+              className={
+                previewName
+                  ? "bot-ceremony-preview-name"
+                  : "bot-ceremony-preview-name is-placeholder"
+              }
             >
-              <BotMascot shape={sh} color={color} size={26} />
-            </Button>
-          ))}
+              {previewName || t("bots.create.previewFallbackName")}
+            </strong>
+            <span className="bot-ceremony-preview-tagline">
+              {previewTagline || t("bots.create.previewFallbackTagline")}
+            </span>
+          </div>
         </div>
 
-        <div className="bot-color-grid" role="group" aria-label={t("bots.create.colorLabel")}>
-          {AVATAR_COLORS.map((col) => (
-            <Button
-              key={col}
-              type="button"
-              variant={color === col ? "outline" : "ghost"}
-              size="icon"
-              aria-label={col}
-              aria-pressed={color === col}
-              disabled={creating}
-              onClick={() => setColor(col)}
+        <div className="bot-ceremony-pickers">
+          <div className="bot-ceremony-picker-row">
+            <span className="bot-ceremony-picker-label">{t("bots.create.shapeShort")}</span>
+            <div
+              className="bot-ceremony-picker-grid"
+              role="group"
+              aria-label={t("bots.create.shapeLabel")}
             >
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                <circle cx="9" cy="9" r="7" fill={col} />
-              </svg>
-              {color === col && <Check size={11} />}
-            </Button>
-          ))}
+              {AVATAR_SHAPES.map((sh) => (
+                <Button
+                  key={sh}
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  active={shape === sh}
+                  aria-label={sh}
+                  aria-pressed={shape === sh}
+                  disabled={creating}
+                  onClick={() => setShape(sh)}
+                >
+                  <BotMascot shape={sh} color={color} size={22} />
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bot-ceremony-picker-row">
+            <span className="bot-ceremony-picker-label">{t("bots.create.colorShort")}</span>
+            <div
+              className="bot-ceremony-picker-grid"
+              role="group"
+              aria-label={t("bots.create.colorLabel")}
+            >
+              {AVATAR_COLORS.map((col) => (
+                <Button
+                  key={col}
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  active={color === col}
+                  aria-label={col}
+                  aria-pressed={color === col}
+                  disabled={creating}
+                  onClick={() => setColor(col)}
+                >
+                  <BotColorSwatch color={col} selected={color === col} size={18} />
+                </Button>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
 
       <label className="bot-field">
         <span className="bot-field-label">{t("bots.create.nameLabel")}</span>
@@ -298,21 +329,35 @@ export function CreateBotCeremonyForm({
         />
       </label>
 
-      <div className="bot-ceremony-tpl-row">
-        {QUICK_BOT_TEMPLATES.map((tpl) => (
-          <Button
-            key={tpl.key}
-            type="button"
-            variant={name === tpl.title ? "secondary" : "ghost-subtle"}
-            size="chip"
-            shape="pill"
-            disabled={creating}
-            data-testid={`create-bot-template-${tpl.key}`}
-            onClick={() => applyTemplate(tpl)}
-          >
-            {tpl.title}
-          </Button>
-        ))}
+      <div className="bot-field">
+        <span className="bot-field-label">{t("bots.create.presetsLabel")}</span>
+        <div className="bot-ceremony-tpl-grid">
+          {QUICK_BOT_TEMPLATES.map((tpl) => {
+            const selected = name === tpl.title;
+            return (
+              <Button
+                key={tpl.key}
+                type="button"
+                variant={selected ? "secondary" : "outline"}
+                size="auto"
+                align="start"
+                className="w-full"
+                aria-pressed={selected}
+                disabled={creating}
+                data-testid={`create-bot-template-${tpl.key}`}
+                onClick={() => applyTemplate(tpl)}
+              >
+                <span className="bot-ceremony-tpl-card">
+                  <span className="bot-ceremony-tpl-head">
+                    <BotMascot shape={tpl.shape} color={tpl.color} size={18} />
+                    <span className="bot-ceremony-tpl-title">{tpl.title}</span>
+                  </span>
+                  <span className="bot-ceremony-tpl-sub">{tpl.subtitle}</span>
+                </span>
+              </Button>
+            );
+          })}
+        </div>
       </div>
 
       {showGrantsSection && (
@@ -383,13 +428,13 @@ export function CreateBotCeremonyForm({
         </div>
       )}
 
-      <DialogFooter>
+      <DialogFooter className="mt-1">
         {onCancel && (
-          <Button type="button" variant="ghost" shape="pill" disabled={creating} onClick={onCancel}>
-            暂不创建
+          <Button type="button" variant="ghost" disabled={creating} onClick={onCancel}>
+            {t("bots.create.cancel")}
           </Button>
         )}
-        <Button type="submit" shape="pill" disabled={creating} data-testid="create-bot-submit">
+        <Button type="submit" disabled={creating} data-testid="create-bot-submit">
           {creating ? t("bots.create.creating") : t("bots.create.startWorking")}
         </Button>
       </DialogFooter>
@@ -568,7 +613,11 @@ export function CreateBotDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent data-testid="create-bot-dialog">
+      <DialogContent
+        size="sm"
+        className="w-[min(28rem,calc(100%-var(--spacing-field)*2))] max-h-[calc(100dvh-var(--spacing-8))] overflow-y-auto"
+        data-testid="create-bot-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("bots.create.title")}</DialogTitle>
           <DialogDescription>{t("bots.create.subtitle")}</DialogDescription>
@@ -656,7 +705,11 @@ export function GatewayConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="bot-gateway-dialog">
+      <DialogContent
+        size="sm"
+        className="w-[min(28rem,calc(100%-var(--spacing-field)*2))]"
+        data-testid="bot-gateway-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("bots.gateway.title")}</DialogTitle>
           <DialogDescription>{t("bots.gateway.desc")}</DialogDescription>
