@@ -1,0 +1,26 @@
+core/engine/tests/operation_composition.rs
+  s_4063e356dfec40::t_e20fda4cb20b18 575-577
+docs/api/core.md
+  s_4063e356dfec40::t_180c02cf715c21 615-617
+core/engine/src/desktop/mcp_tools.rs
+  s_4063e356dfec40::t_5981c854ed99c2 104-112,445,461
+  s_4063e356dfec40::t_8c3ecf49b4edd0 434-444,446-460,462-474
+docs/api/core.en.md
+  s_4063e356dfec40::t_180c02cf715c21 606-608
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "5de6382e8d9251cb791cf54bd435a71c06e789d2",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
