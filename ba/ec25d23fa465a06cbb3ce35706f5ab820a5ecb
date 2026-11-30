@@ -1,0 +1,27 @@
+docs/guides/programmatic-tools.md
+  s_4063e356dfec40::t_49147abc40965d 41-42
+docs/guides/programmatic-tools.en.md
+  s_4063e356dfec40::t_49147abc40965d 41-42
+core/engine/src/tools/program/js.rs
+  s_4063e356dfec40::t_349c55a1a24405 348-366,372,377-379
+  s_4063e356dfec40::t_896d14e052f143 367-371,373-376
+  s_4063e356dfec40::t_2251fe17b98552 347
+core/engine/src/tools/program/bootstrap.js
+  s_4063e356dfec40::t_5ff8b145048ee8 32-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "baec25d23fa465a06cbb3ce35706f5ab820a5ecb",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
