@@ -248,7 +248,7 @@
 }
 
 .bot-sidebar-inbox-wrap {
-  margin: 0 var(--spacing-2) var(--spacing-2);
+  margin: 0 0 var(--spacing-1);
   border-radius: var(--radius-navigation);
   flex-shrink: 0;
 }
@@ -276,12 +276,24 @@
   background: var(--color-success);
 }
 
-.bot-sidebar-inbox-count {
+.bot-sidebar-count {
   font-size: var(--text-ui-xs);
   font-weight: 500;
-  color: var(--color-foreground-subtle);
+  line-height: 1;
+  color: var(--color-foreground-subtlest);
   font-variant-numeric: tabular-nums;
+  text-align: right;
   flex-shrink: 0;
+}
+
+.bot-sidebar-count.is-warning {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.bot-sidebar-count.is-info {
+  color: var(--color-brand);
+  font-weight: 600;
 }
 
 .bot-sidebar-inbox-label {
@@ -291,6 +303,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
+}
+
+.bot-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
 }
 
 .bot-roster-group-label {
@@ -327,7 +345,7 @@
 .bot-list-item-badges {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-1);
+  gap: var(--spacing-2);
   flex-shrink: 0;
 }
 

@@ -52,6 +52,7 @@ export function ConfirmDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent
+        size="sm"
         data-slot="confirm-dialog"
         data-tone={tone}
         aria-busy={pending || undefined}

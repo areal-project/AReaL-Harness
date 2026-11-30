@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Plus, Search, X } from "lucide-react";
 import { RiEqualizerLine, RiUserSettingsLine } from "@remixicon/react";
-import { Badge } from "@areal/ui";
 import { observeResize } from "@areal/ui/observe-resize";
 import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
@@ -212,14 +211,20 @@ export function BotSidebar({
             {(hasApproval || bot.unreadCount > 0) && (
               <div className="bot-list-item-badges">
                 {hasApproval && (
-                  <Badge tone="warning" size="sm">
-                    {bot.pendingApprovalCount}
-                  </Badge>
+                  <span
+                    className="bot-sidebar-count is-warning"
+                    data-testid={`bot-row-approval-count-${bot.id}`}
+                  >
+                    {bot.pendingApprovalCount > 99 ? "99+" : bot.pendingApprovalCount}
+                  </span>
                 )}
                 {bot.unreadCount > 0 && (
-                  <Badge tone="info" size="sm">
+                  <span
+                    className="bot-sidebar-count is-info"
+                    data-testid={`bot-row-unread-count-${bot.id}`}
+                  >
                     {bot.unreadCount > 99 ? "99+" : bot.unreadCount}
-                  </Badge>
+                  </span>
                 )}
               </div>
             )}
@@ -425,47 +430,6 @@ export function BotSidebar({
           </div>
         )}
 
-        {signedIn && bots.length > 0 && (
-          <div
-            className={
-              pendingApprovalTotal > 0
-                ? activeView === "inbox"
-                  ? "bot-sidebar-inbox-wrap is-hot is-selected"
-                  : "bot-sidebar-inbox-wrap is-hot"
-                : activeView === "inbox"
-                  ? "bot-sidebar-inbox-wrap is-quiet is-selected"
-                  : "bot-sidebar-inbox-wrap is-quiet"
-            }
-          >
-            <Button
-              type="button"
-              variant={activeView === "inbox" ? "secondary" : "ghost"}
-              size="sm"
-              align="start"
-              className="w-full"
-              onClick={onOpenInbox}
-              data-testid="bot-inbox-nav-btn"
-            >
-              <span
-                className={
-                  pendingApprovalTotal > 0
-                    ? "bot-sidebar-inbox-dot is-hot"
-                    : "bot-sidebar-inbox-dot is-quiet"
-                }
-                aria-hidden="true"
-              />
-              <span className="bot-sidebar-inbox-label">
-                {pendingApprovalTotal > 0 ? t("bots.inbox.navLabel") : t("bots.inbox.navQuiet")}
-              </span>
-              {pendingApprovalTotal > 0 && (
-                <span className="bot-sidebar-inbox-count">
-                  {pendingApprovalTotal > 99 ? "99+" : pendingApprovalTotal}
-                </span>
-              )}
-            </Button>
-          </div>
-        )}
-
         {signedIn && streamPhase === "error" && (
           <div className="bot-sidebar-banner">
             <Button
@@ -486,58 +450,99 @@ export function BotSidebar({
         <div
           ref={listRef}
           className="bot-list scrollbar-on-hover"
-          role="listbox"
-          aria-label={t("bots.navigation.label")}
           data-fade-top={fadeEdges.top ? "" : undefined}
           data-fade-bottom={fadeEdges.bottom ? "" : undefined}
           onScroll={updateScrollFades}
         >
-          {!statusReady && !gatewayStatus ? null : !signedIn ? (
-            <div className="bot-list-empty">
-              <p className="bot-list-empty-hint">{t("bots.auth.subtitle")}</p>
+          {/* 与分组标题、Bot 行共享同一滚动容器坐标，确保任何滚动条模式下右侧计数垂直对齐。 */}
+          {signedIn && bots.length > 0 && (
+            <div
+              className={
+                pendingApprovalTotal > 0
+                  ? activeView === "inbox"
+                    ? "bot-sidebar-inbox-wrap is-hot is-selected"
+                    : "bot-sidebar-inbox-wrap is-hot"
+                  : activeView === "inbox"
+                    ? "bot-sidebar-inbox-wrap is-quiet is-selected"
+                    : "bot-sidebar-inbox-wrap is-quiet"
+              }
+            >
+              <Button
+                type="button"
+                variant="row"
+                size="sm"
+                active={activeView === "inbox"}
+                onClick={onOpenInbox}
+                data-testid="bot-inbox-nav-btn"
+              >
+                <span
+                  className={
+                    pendingApprovalTotal > 0
+                      ? "bot-sidebar-inbox-dot is-hot"
+                      : "bot-sidebar-inbox-dot is-quiet"
+                  }
+                  aria-hidden="true"
+                />
+                <span className="bot-sidebar-inbox-label">
+                  {pendingApprovalTotal > 0 ? t("bots.inbox.navLabel") : t("bots.inbox.navQuiet")}
+                </span>
+                {pendingApprovalTotal > 0 && (
+                  <span className="bot-sidebar-count is-warning">
+                    {pendingApprovalTotal > 99 ? "99+" : pendingApprovalTotal}
+                  </span>
+                )}
+              </Button>
             </div>
-          ) : !botsReady && bots.length === 0 ? null : filtered.length === 0 ? (
-            <div className="bot-list-empty">
-              <p className="bot-list-empty-title">{t("bots.emptyList")}</p>
-            </div>
-          ) : showThreeGroups ? (
-            <>
-              <div className="bot-roster-group-label" data-testid="bot-roster-group-pending">
-                <span>{t("bots.sidebar.groupPending")}</span>
-                <span>{roster.pending.length}</span>
-              </div>
-              {roster.pending.map(renderBotRow)}
-              <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
-                <span>{t("bots.sidebar.groupActive")}</span>
-                <span>{roster.onDuty.length}</span>
-              </div>
-              {roster.onDuty.map(renderBotRow)}
-              {roster.standby.length > 0 && (
-                <>
-                  <div className="bot-roster-group-label" data-testid="bot-roster-group-standby">
-                    <span>{t("bots.sidebar.groupStandby")}</span>
-                    <span>{roster.standby.length}</span>
-                  </div>
-                  {roster.standby.map(renderBotRow)}
-                </>
-              )}
-            </>
-          ) : showTwoGroups ? (
-            <>
-              <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
-                <span>{t("bots.sidebar.groupActive")}</span>
-                <span>{roster.active.length}</span>
-              </div>
-              {roster.active.map(renderBotRow)}
-              <div className="bot-roster-group-label" data-testid="bot-roster-group-standby">
-                <span>{t("bots.sidebar.groupStandby")}</span>
-                <span>{roster.standby.length}</span>
-              </div>
-              {roster.standby.map(renderBotRow)}
-            </>
-          ) : (
-            [...roster.active, ...roster.standby].map(renderBotRow)
           )}
+
+          <div className="bot-roster-list" role="listbox" aria-label={t("bots.navigation.label")}>
+            {!statusReady && !gatewayStatus ? null : !signedIn ? (
+              <div className="bot-list-empty">
+                <p className="bot-list-empty-hint">{t("bots.auth.subtitle")}</p>
+              </div>
+            ) : !botsReady && bots.length === 0 ? null : filtered.length === 0 ? (
+              <div className="bot-list-empty">
+                <p className="bot-list-empty-title">{t("bots.emptyList")}</p>
+              </div>
+            ) : showThreeGroups ? (
+              <>
+                <div className="bot-roster-group-label" data-testid="bot-roster-group-pending">
+                  <span>{t("bots.sidebar.groupPending")}</span>
+                  <span className="bot-sidebar-count">{roster.pending.length}</span>
+                </div>
+                {roster.pending.map(renderBotRow)}
+                <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
+                  <span>{t("bots.sidebar.groupActive")}</span>
+                  <span className="bot-sidebar-count">{roster.onDuty.length}</span>
+                </div>
+                {roster.onDuty.map(renderBotRow)}
+                {roster.standby.length > 0 && (
+                  <>
+                    <div className="bot-roster-group-label" data-testid="bot-roster-group-standby">
+                      <span>{t("bots.sidebar.groupStandby")}</span>
+                      <span className="bot-sidebar-count">{roster.standby.length}</span>
+                    </div>
+                    {roster.standby.map(renderBotRow)}
+                  </>
+                )}
+              </>
+            ) : showTwoGroups ? (
+              <>
+                <div className="bot-roster-group-label" data-testid="bot-roster-group-active">
+                  <span>{t("bots.sidebar.groupActive")}</span>
+                  <span className="bot-sidebar-count">{roster.active.length}</span>
+                </div>
+                {roster.active.map(renderBotRow)}
+                <div className="bot-roster-group-label" data-testid="bot-roster-group-standby">
+                  <span>{t("bots.sidebar.groupStandby")}</span>
+                  <span className="bot-sidebar-count">{roster.standby.length}</span>
+                </div>
+                {roster.standby.map(renderBotRow)}
+              </>
+            ) : (
+              [...roster.active, ...roster.standby].map(renderBotRow)
+            )}
+          </div>
         </div>
       </div>
     </NavigationSidebar>

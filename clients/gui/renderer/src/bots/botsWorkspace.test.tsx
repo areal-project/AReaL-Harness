@@ -1694,6 +1694,12 @@ describe("Gateway Bot UI surfaces", () => {
     // 左侧 Bot 列表只展示 Bot 名称与必要徽标，不渲染任务名称/消息摘要第二行以保持低信息密度。
     expect(scaledSidebarHtml).not.toContain("bot-list-item-preview");
     expect(scaledSidebarHtml).not.toContain("已完成首轮调研");
+    // 待你拍板、分组标题与 Bot 列表行统一位于同一滚动列表内并使用等宽右对齐计数，保证右侧数字严格成垂线。
+    expect(scaledSidebarHtml.indexOf("bot-list scrollbar-on-hover")).toBeLessThan(
+      scaledSidebarHtml.indexOf('data-testid="bot-inbox-nav-btn"'),
+    );
+    expect(scaledSidebarHtml).toContain("bot-sidebar-count is-warning");
+    expect(scaledSidebarHtml).toContain('data-testid="bot-row-approval-count-b1"');
 
     // 5. B1 电脑 Tab 常驻保活开关 + 极轻下划线 Tab
     const computerInspectorHtml = renderZh(

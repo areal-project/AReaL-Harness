@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Check, CheckCircle2, ChevronLeft, LogOut, RefreshCw, Server, User } from "lucide-react";
+import { CheckCircle2, ChevronLeft, LogOut, RefreshCw, Server, User } from "lucide-react";
 import { Badge, Callout, ConfirmDialog } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { BotColorSwatch } from "./BotMascot.js";
 import { AVATAR_COLORS, type BotProbeResult } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
@@ -261,16 +262,14 @@ export function BotAccountView({
                     <Button
                       key={col}
                       type="button"
-                      variant={avatarColor === col ? "outline" : "ghost"}
+                      variant="ghost"
                       size="icon"
+                      active={avatarColor === col}
                       aria-label={col}
                       aria-pressed={avatarColor === col}
                       onClick={() => setAvatarColor(col)}
                     >
-                      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-                        <circle cx="10" cy="10" r="8" fill={col} />
-                      </svg>
-                      {avatarColor === col && <Check size={12} />}
+                      <BotColorSwatch color={col} selected={avatarColor === col} size={18} />
                     </Button>
                   ))}
                 </div>

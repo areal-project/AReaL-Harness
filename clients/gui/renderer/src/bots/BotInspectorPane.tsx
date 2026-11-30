@@ -31,7 +31,7 @@ import { Switch } from "../components/ui/switch.js";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { BotMascot } from "./BotMascot.js";
+import { BotColorSwatch, BotMascot } from "./BotMascot.js";
 import {
   AVATAR_COLORS,
   AVATAR_SHAPES,
@@ -292,12 +292,14 @@ export function BotInspectorPane({
                           <Button
                             key={sh}
                             type="button"
-                            variant={editShape === sh ? "outline" : "ghost"}
+                            variant="ghost"
                             size="icon"
+                            active={editShape === sh}
                             aria-label={sh}
+                            aria-pressed={editShape === sh}
                             onClick={() => setEditShape(sh)}
                           >
-                            <BotMascot shape={sh} color={editColor} size={24} />
+                            <BotMascot shape={sh} color={editColor} size={22} />
                           </Button>
                         ))}
                       </div>
@@ -309,15 +311,14 @@ export function BotInspectorPane({
                           <Button
                             key={col}
                             type="button"
-                            variant={editColor === col ? "outline" : "ghost"}
+                            variant="ghost"
                             size="icon"
+                            active={editColor === col}
                             aria-label={col}
+                            aria-pressed={editColor === col}
                             onClick={() => setEditColor(col)}
                           >
-                            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                              <circle cx="9" cy="9" r="7" fill={col} />
-                            </svg>
-                            {editColor === col && <Check size={11} />}
+                            <BotColorSwatch color={col} selected={editColor === col} size={18} />
                           </Button>
                         ))}
                       </div>
@@ -1186,7 +1187,7 @@ export function BotInspectorPane({
         open={Boolean(previewArtifact)}
         onOpenChange={(open) => !open && setPreviewArtifact(null)}
       >
-        <DialogContent data-testid="bot-artifact-dialog">
+        <DialogContent size="lg" data-testid="bot-artifact-dialog">
           <DialogHeader>
             <DialogTitle>{previewArtifact?.title}</DialogTitle>
           </DialogHeader>

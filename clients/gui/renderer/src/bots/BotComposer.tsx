@@ -523,7 +523,7 @@ export function BotComposer({
       </div>
 
       <Dialog open={Boolean(pendingFile)} onOpenChange={(open) => !open && setPendingFile(null)}>
-        <DialogContent data-testid="bot-file-upload-dialog">
+        <DialogContent size="sm" data-testid="bot-file-upload-dialog">
           <DialogHeader>
             <DialogTitle>上传文件给 {botName}</DialogTitle>
             <DialogDescription>
@@ -564,7 +564,7 @@ export function BotComposer({
       </Dialog>
 
       <Dialog open={noteDialogOpen} onOpenChange={setNoteDialogOpen}>
-        <DialogContent data-testid="bot-note-upload-dialog">
+        <DialogContent size="md" data-testid="bot-note-upload-dialog">
           <DialogHeader>
             <DialogTitle>上传文本资料给 {botName}</DialogTitle>
             <DialogDescription>

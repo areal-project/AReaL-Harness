@@ -615,7 +615,7 @@ export function CreateBotDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="sm"
-        className="w-[min(28rem,calc(100%-var(--spacing-field)*2))] max-h-[calc(100dvh-var(--spacing-8))] overflow-y-auto"
+        className="max-h-[calc(100dvh-var(--spacing-8))] overflow-y-auto"
         data-testid="create-bot-dialog"
       >
         <DialogHeader>
@@ -705,11 +705,7 @@ export function GatewayConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        size="sm"
-        className="w-[min(28rem,calc(100%-var(--spacing-field)*2))]"
-        data-testid="bot-gateway-dialog"
-      >
+      <DialogContent size="sm" data-testid="bot-gateway-dialog">
         <DialogHeader>
           <DialogTitle>{t("bots.gateway.title")}</DialogTitle>
           <DialogDescription>{t("bots.gateway.desc")}</DialogDescription>
