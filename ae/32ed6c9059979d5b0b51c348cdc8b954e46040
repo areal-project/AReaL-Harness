@@ -1,0 +1,25 @@
+examples/tool-profiles/arena-native-menu-trial.toml
+  s_4063e356dfec40::t_22886e02c5c2e2 1-20
+docs/guides/configuration.en.md
+  s_4063e356dfec40::t_005bcb8d72ca99 688,690
+  s_4063e356dfec40::t_22886e02c5c2e2 689,691
+docs/guides/configuration.md
+  s_4063e356dfec40::t_22886e02c5c2e2 689,691
+  s_4063e356dfec40::t_005bcb8d72ca99 688,690
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "ae32ed6c9059979d5b0b51c348cdc8b954e46040",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
