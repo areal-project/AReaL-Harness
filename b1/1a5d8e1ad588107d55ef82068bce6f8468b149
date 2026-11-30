@@ -1,0 +1,36 @@
+docs/guides/configuration.en.md
+  s_4063e356dfec40::t_ab6da66ffd4076 688-691
+docs/guides/programmatic-tools.md
+  s_4063e356dfec40::t_ab6da66ffd4076 51
+core/engine/src/tools/results.rs
+  s_4063e356dfec40::t_ab6da66ffd4076 488,512-521,858-890
+  s_4063e356dfec40::t_f2a9e6048459e4 891-892
+docs/guides/programmatic-tools.en.md
+  s_4063e356dfec40::t_ab6da66ffd4076 51
+docs/guides/configuration.md
+  s_4063e356dfec40::t_ab6da66ffd4076 688-691
+core/engine/src/store.rs
+  s_4063e356dfec40::t_ab6da66ffd4076 476
+core/engine/src/tools/edit_files.rs
+  s_4063e356dfec40::t_ab6da66ffd4076 181,189
+core/engine/src/tools/program.rs
+  s_4063e356dfec40::t_ab6da66ffd4076 158-165,171,186,197-201,211-216,218,317-325,327,488,616-659,680,720,826
+examples/tool-profiles/arena-native-menu-trial.toml
+  s_4063e356dfec40::t_ab6da66ffd4076 1-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "b11a5d8e1ad588107d55ef82068bce6f8468b149",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
