@@ -194,6 +194,14 @@ impl Host {
         state["relayService"] = json!({"local":local_state,"deployment":null,"job":null,"botGateway":bot_relay,"profiles":config["relayProfiles"].as_array().into_iter().flatten().map(|profile|json!({"origin":profile["origin"],"kind":profile["kind"],"active":config["enabled"]==true && config["relay"]==profile["origin"]})).collect::<Vec<_>>()});
         Ok(state)
     }
+    pub(in crate::server) async fn list_bot_relay_rooms(&self) -> Result<Value> {
+        let (gw_url, token) = self
+            .bots
+            .active_session()?
+            .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
+        let relay_base = enrollment::bot_relay_base(&gw_url, None)?;
+        enrollment::list_bot_rooms(&relay_base, &token).await
+    }
     pub(in crate::server) async fn gateway_control(
         self: &Rc<Self>,
         params: Value,
@@ -541,14 +549,7 @@ impl Host {
                     prepared = Some(next);
                 }
             }
-            "relayRoomsList" => {
-                let (gw_url, token) = self
-                    .bots
-                    .active_session()?
-                    .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
-                let relay_base = enrollment::bot_relay_base(&gw_url, None)?;
-                return enrollment::list_bot_rooms(&relay_base, &token).await;
-            }
+            "relayRoomsList" => return self.list_bot_relay_rooms().await,
             "relayRoomRevoke" => {
                 let room = input.request["room"]
                     .as_str()

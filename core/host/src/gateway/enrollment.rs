@@ -14,13 +14,15 @@ pub(super) fn normalize_relay_path(raw_url: &str, parsed_path: &str) -> Result<S
         error("invalid-origin", "Remote network: invalid-origin")
     );
     let trimmed = parsed_path.trim_end_matches('/');
+    ensure!(
+        raw_path.trim_end_matches('/') == trimmed,
+        error("invalid-origin", "Remote network: invalid-origin")
+    );
     if trimmed.is_empty() {
         return Ok(String::new());
     }
     ensure!(
-        raw_path.trim_end_matches('/') == trimmed
-            && trimmed.starts_with('/')
-            && trimmed.len() <= 256,
+        trimmed.starts_with('/') && trimmed.len() <= 256,
         error("invalid-origin", "Remote network: invalid-origin")
     );
     for seg in trimmed[1..].split('/') {
@@ -358,6 +360,8 @@ mod tests {
             "https://gateway.example.org/app/bot/relay"
         );
         assert!(origin(&json!("https://gateway.example.org/app/../secret")).is_err());
+        assert!(origin(&json!("https://gateway.example.org/app/../")).is_err());
+        assert!(origin(&json!("https://gateway.example.org/./")).is_err());
         assert!(origin(&json!("https://gateway.example.org/app//relay")).is_err());
         assert!(origin(&json!("https://gateway.example.org/app/bot/relay?x=1")).is_err());
         assert!(origin(&json!("http://gateway.example.org/app/bot/relay")).is_err());

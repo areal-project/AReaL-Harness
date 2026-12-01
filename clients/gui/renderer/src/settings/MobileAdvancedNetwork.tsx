@@ -114,9 +114,11 @@ export function RelayEnrollForm({ state, busy, run }: { state: Data; busy: boole
   };
   const revokeManagedRoom = async (room: string) => {
     setRoomsBusy(true);
-    await run({ operation: "relayRoomRevoke", room });
+    const res = await run({ operation: "relayRoomRevoke", room });
     setRoomsBusy(false);
-    await loadManagedRooms();
+    if (res) {
+      await loadManagedRooms();
+    }
   };
   return (
     <fieldset disabled={busy || enrolling} aria-busy={enrolling} className="remote-relay-form">

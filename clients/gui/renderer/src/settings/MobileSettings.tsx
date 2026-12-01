@@ -56,6 +56,22 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
       if (request.operation === "pair") {
         setInvite(result);
         setInviteExpired(false);
+      } else if (request.operation === "relayRoomsList") {
+        // 房间列表仅由中继管理面板消费，不覆盖整页连接状态。
+      } else if (request.operation === "relayRoomRevoke") {
+        const payload = result as Data | undefined;
+        if (payload && typeof payload.enabled === "boolean") {
+          setState(payload);
+          if (payload.directUrl !== directUrl.current) setInvite(null);
+          directUrl.current = payload.directUrl ?? "";
+        } else {
+          void action("remoteControl", { operation: "status" })
+            .then((latest) => {
+              setState(latest);
+              directUrl.current = latest.directUrl ?? "";
+            })
+            .catch(() => {});
+        }
       } else if (
         request.operation !== "networkPropose" &&
         request.operation !== "networkProposeScope"
