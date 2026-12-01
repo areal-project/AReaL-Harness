@@ -65,6 +65,55 @@ def scan_all(scans=SCANS, run=subprocess.run, root=ROOT, retries=0, sleep=time.s
     return results
 
 
+def summarize_scan(item):
+    summary = {"name": item["name"], "status": item["status"]}
+    report = item.get("report")
+    if item["status"] == "vulnerabilities" and isinstance(report, dict):
+        advisories = []
+        rust_list = (report.get("vulnerabilities") or {}).get("list")
+        if isinstance(rust_list, list):
+            for entry in rust_list:
+                adv = entry.get("advisory") or {}
+                pkg = entry.get("package") or {}
+                advisories.append(
+                    {
+                        "id": adv.get("id"),
+                        "package": pkg.get("name"),
+                        "version": pkg.get("version"),
+                        "patched": (entry.get("versions") or {}).get("patched"),
+                    }
+                )
+        elif isinstance(report.get("advisories"), dict):
+            for adv in report["advisories"].values():
+                if not isinstance(adv, dict):
+                    continue
+                advisories.append(
+                    {
+                        "id": adv.get("github_advisory_id") or str(adv.get("id", "")),
+                        "package": adv.get("module_name"),
+                        "severity": adv.get("severity"),
+                        "patched": adv.get("patched_versions"),
+                    }
+                )
+        elif isinstance(report.get("vulnerabilities"), dict):
+            for name, entry in report["vulnerabilities"].items():
+                if not isinstance(entry, dict):
+                    continue
+                advisories.append(
+                    {
+                        "package": name,
+                        "severity": entry.get("severity"),
+                    }
+                )
+        if advisories:
+            summary["advisories"] = advisories
+    elif item["status"] == "scan_error":
+        detail = item.get("error") or (item.get("stderr") or "").strip().splitlines()[-1:]
+        if detail:
+            summary["error"] = detail if isinstance(detail, str) else detail[0]
+    return summary
+
+
 if __name__ == "__main__":
     output = ROOT / "target/ci/audit"
     output.mkdir(parents=True, exist_ok=True)
@@ -84,7 +133,7 @@ if __name__ == "__main__":
         json.dumps(
             {
                 "rustsecRevision": report["rustsecRevision"],
-                "scans": [{"name": item["name"], "status": item["status"]} for item in results],
+                "scans": [summarize_scan(item) for item in results],
             }
         )
     )
