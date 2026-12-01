@@ -1,0 +1,31 @@
+core/engine/src/generation.rs
+  s_43bfd2f3320c49::t_f5a72ef6213357 495-499,546-550,554-562
+core/engine/tests/goals.rs
+  s_43bfd2f3320c49::t_a627280e1fee10 1073,1169-1179,1207-1288
+core/engine/tests/reasoning.rs
+  s_4063e356dfec40::t_ca36b557b9fc06 528-529
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "8632c6148657242417d4cd693c7bc9c91bd55579",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    },
+    "s_43bfd2f3320c49": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a230f2-99bd-7dc1-8f8e-89df16b2918d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
