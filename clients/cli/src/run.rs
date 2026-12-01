@@ -548,7 +548,7 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                    }
                    let success=t["status"]=="completed"&&!failed;failed|=!success;outstanding=outstanding.saturating_sub(1);
                    if active.as_deref()==Some(turn){active=None;}pending.retain(|_,request|request["turnId"]!=turn);
-                   let text=t["items"].as_array().unwrap().iter().filter(|i|i["type"]=="agentMessage").filter_map(|i|i["text"].as_str()).collect::<Vec<_>>().join("\n");
+                   let text=turn_result_text(t);
                    let subtype=if success{"success"}else if t["error"]["message"].as_str().is_some_and(|m|m.contains("MAX_MODEL_ROUNDS")){"error_max_turns"}else{"error_during_execution"};
                    let mut result=json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":started.get(turn).map(|v|v.elapsed().as_millis()),"num_turns":rounds.get(turn).copied().unwrap_or(0),"stop_reason":null});
                    if success {result["result"]=json!(text);} else {result["errors"]=json!([t["error"]["message"].as_str().unwrap_or(if t["status"]=="interrupted"{"Turn interrupted"}else{"Turn failed or output could not be represented"})]);}
@@ -575,6 +575,18 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
     Ok((if failed { 1 } else { 0 }, terminal_results))
 }
 
+fn turn_result_text(turn: &Value) -> String {
+    turn["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["type"] == "agentMessage")
+        .filter_map(|i| i["text"].as_str())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn resume_method(capabilities: &Value) -> &'static str {
     if capabilities["methods"]
         .as_array()
@@ -599,5 +611,18 @@ mod resume_compatibility {
             resume_method(&json!({"methods":["areal/thread/observe", "thread/read"]})),
             "areal/thread/observe"
         );
+    }
+
+    #[test]
+    fn turn_result_omits_empty_tool_round_placeholders() {
+        let turn = json!({
+            "items": [
+                {"type": "agentMessage", "text": ""},
+                {"type": "dynamicToolCall", "tool": "read_file"},
+                {"type": "agentMessage", "text": ""},
+                {"type": "agentMessage", "text": "Done."}
+            ]
+        });
+        assert_eq!(turn_result_text(&turn), "Done.");
     }
 }

@@ -577,6 +577,9 @@ impl Model for ProgressModel {
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
     }
+    fn load(&self) -> Option<ModelLoad> {
+        self.inner.load()
+    }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream> {
         self.chat(messages, vec![]).await
     }

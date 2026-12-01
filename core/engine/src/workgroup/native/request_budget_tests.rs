@@ -163,6 +163,7 @@ async fn worker_forwards_solve_and_summary_budgets_without_protocol_checkpoints(
         crate::model::HistoryThinking::Omit
     );
     assert!(worker.supports_quoted_summary_retry());
+    assert!(worker.load().is_some());
     for purpose in [RequestPurpose::Solve, RequestPurpose::Summary] {
         let mut stream = worker
             .chat_with_limits(

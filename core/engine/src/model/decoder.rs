@@ -238,25 +238,24 @@ impl ChatDecoder {
                 bail!("unexpected model choice index");
             }
             let delta = &choice["delta"];
-            if let Some(reasoning) = delta["reasoning_content"].as_str() {
+            if let Some(reasoning) = delta["reasoning_content"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
                 anyhow::ensure!(!self.finished, "reasoning after completion");
                 anyhow::ensure!(
                     self.reasoning_bytes + reasoning.len() <= 1024 * 1024,
                     "reasoning exceeds 1 MiB"
                 );
                 self.reasoning_bytes += reasoning.len();
-                if !reasoning.is_empty() {
-                    output.push(ModelEvent::reasoning(reasoning));
-                }
+                output.push(ModelEvent::reasoning(reasoning));
             }
             if let Some(calls) = delta.get("tool_calls").filter(|v| !v.is_null()) {
-                anyhow::ensure!(!self.finished, "tool data after completion");
-                for (position, fragment) in calls
-                    .as_array()
-                    .context("invalid tool_calls")?
-                    .iter()
-                    .enumerate()
-                {
+                let calls = calls.as_array().context("invalid tool_calls")?;
+                if !calls.is_empty() {
+                    anyhow::ensure!(!self.finished, "tool data after completion");
+                }
+                for (position, fragment) in calls.iter().enumerate() {
                     let index = tool_index(
                         fragment,
                         self.event_number,
@@ -719,14 +718,20 @@ impl ResponsesDecoder {
             | "response.reasoning_summary_part.added"
             | "response.reasoning_summary_part.done") => {
                 let summary = kind.starts_with("response.reasoning_summary_");
-                let snapshot = !kind.ends_with(".delta");
+                if kind.contains("_part.") && event["part"]["type"] != "summary_text" {
+                    return Ok(());
+                }
                 let text = if kind.contains("_part.") {
                     &event["part"]["text"]
-                } else if snapshot {
+                } else if !kind.ends_with(".delta") {
                     &event["text"]
                 } else {
                     &event["delta"]
                 };
+                let text = text.as_str().context("reasoning text must be a string")?;
+                // 初始化帧可为空占位且可能晚于首个增量到达，不将空占位当作终态快照覆盖校验。
+                let snapshot =
+                    !(kind.ends_with(".delta") || kind.ends_with(".added") && text.is_empty());
                 self.reasoning_part(
                     event["item_id"]
                         .as_str()
@@ -744,7 +749,7 @@ impl ResponsesDecoder {
                     .as_u64()
                     .and_then(|i| usize::try_from(i).ok())
                     .context("invalid reasoning part index")?,
-                    text.as_str().context("reasoning text must be a string")?,
+                    text,
                     snapshot,
                     output,
                 )?;
@@ -1195,6 +1200,72 @@ mod truncated_usage_tests {
                 matches!(decoder, Decoder::Chat(ref chat) if chat.stop_reason.as_deref() == Some("length"))
             );
         }
+    }
+
+    #[test]
+    fn chat_trailing_empty_fields_succeed_while_nonempty_post_completion_fails() {
+        let mut ok = Decoder::Chat(ChatDecoder::default());
+        for frame in [
+            json!({"choices":[{"index":0,"delta":{"reasoning_content":"plan"},"finish_reason":null}]}),
+            json!({"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}),
+            json!({"choices":[{"index":0,"delta":{"content":"","reasoning_content":"","tool_calls":[]},"finish_reason":null}],"usage":{"prompt_tokens":9,"completion_tokens":3}}),
+        ] {
+            ok.feed(format!("data: {frame}\n\n").as_bytes()).unwrap();
+        }
+        ok.feed(b"data: [DONE]\n\n").unwrap();
+        assert!(ok.done());
+
+        for (bad_delta, expected) in [
+            (
+                json!({"reasoning_content":"late"}),
+                "reasoning after completion",
+            ),
+            (
+                json!({"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]}),
+                "tool data after completion",
+            ),
+            (json!({"tool_calls":"bad"}), "invalid tool_calls"),
+        ] {
+            let mut d = Decoder::Chat(ChatDecoder::default());
+            d.feed(b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+                .unwrap();
+            let err = d
+                .feed(
+                    format!(
+                        "data: {}\n\n",
+                        json!({"choices":[{"index":0,"delta":bad_delta,"finish_reason":null}]})
+                    )
+                    .as_bytes(),
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err:#}").contains(expected),
+                "expected {expected}, got {err:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn responses_late_empty_part_added_and_non_summary_parts_do_not_conflict() {
+        let mut d = Decoder::Responses(ResponsesDecoder::default());
+        for frame in [
+            json!({"type":"response.reasoning_summary_text.delta","item_id":"rs_1","summary_index":0,"delta":"step 1"}),
+            json!({"type":"response.reasoning_summary_part.added","item_id":"rs_1","summary_index":0,"part":{"type":"summary_text","text":""}}),
+            json!({"type":"response.reasoning_summary_part.added","item_id":"rs_1","summary_index":1,"part":{"type":"other_part"}}),
+            json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"step 1"}]}]}}),
+        ] {
+            d.feed(format!("data: {frame}\n\n").as_bytes()).unwrap();
+        }
+        assert!(d.done());
+
+        let mut conflict = Decoder::Responses(ResponsesDecoder::default());
+        conflict
+            .feed(b"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"summary_index\":0,\"delta\":\"step 1\"}\n\n")
+            .unwrap();
+        let err = conflict
+            .feed(b"data: {\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_1\",\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"different\"}}\n\n")
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("conflicting reasoning snapshot"));
     }
 }
 
