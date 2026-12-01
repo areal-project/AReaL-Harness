@@ -441,12 +441,33 @@ pub(super) fn history_for(
     model: &dyn model::Model,
 ) -> anyhow::Result<Vec<Message>> {
     Ok(model::project_history(
-        history(thread, store)?,
+        history_with_tool_sources(
+            store
+                .model_thread(thread, model.history_thinking())?
+                .as_ref(),
+            store,
+            None,
+        )?,
         model.history_thinking(),
     ))
 }
 
 pub(super) fn history(thread: &Thread, store: &store::Store) -> anyhow::Result<Vec<Message>> {
+    history_with_tool_sources(
+        store
+            .model_thread(thread, model::HistoryThinking::Preserve)?
+            .as_ref(),
+        store,
+        None,
+    )
+}
+
+// 普通会话的观察投影在同一遍回放中取得工具回执身份；调用 ID 可在不同响应中复用。
+pub(super) fn history_with_tool_sources<'a>(
+    thread: &'a Thread,
+    store: &store::Store,
+    mut tool_sources: Option<&mut Vec<&'a Item>>,
+) -> anyhow::Result<Vec<Message>> {
     if let Some(areal_protocol::Conversation::Side {
         reference_snapshot,
         selection,
@@ -912,6 +933,9 @@ pub(super) fn history(thread: &Thread, store: &store::Store) -> anyhow::Result<V
                     content.push(ContentPart::Text(format!(
                         "Operator inspection (historical outcome remains UNKNOWN): {inspection}"
                     )));
+                }
+                if let Some(sources) = tool_sources.as_mut() {
+                    sources.push(item);
                 }
                 let mut result = Message::text("tool", "");
                 result.content = content;

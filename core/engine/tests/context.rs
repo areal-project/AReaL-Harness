@@ -263,7 +263,8 @@ async fn cancelling_compaction_keeps_the_original_history_and_no_checkpoint() {
     engine.shutdown().await;
 }
 
-struct ArchivedChatReasoning;
+#[derive(Default)]
+struct ArchivedChatReasoning(Mutex<Vec<Vec<Message>>>);
 
 struct ThinkingHistory {
     policy: areal_engine::model::HistoryThinking,
@@ -377,6 +378,7 @@ impl Model for ArchivedChatReasoning {
                 .iter()
                 .any(|m| m.provider_context.is_some() || m.text_content().contains("thought"))
         );
+        self.0.lock().unwrap().push(messages);
         Ok(Box::pin(stream::iter([
             Ok(ModelEvent::ProviderContext(
                 serde_json::json!({"type":"chat_reasoning", "reasoning_content":"internal thought ".repeat(2000)}),
@@ -390,7 +392,12 @@ impl Model for ArchivedChatReasoning {
 #[tokio::test]
 async fn archived_chat_reasoning_does_not_trigger_compaction_or_disappear_from_history() {
     let data = tempfile::tempdir().unwrap();
-    let engine = Engine::open(data.path(), Arc::new(ArchivedChatReasoning), limits()).unwrap();
+    let engine = Engine::open(
+        data.path(),
+        Arc::new(ArchivedChatReasoning::default()),
+        limits(),
+    )
+    .unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
     for _ in 0..3 {
         let completed = turn(&engine, &thread.id, "Continue implementation").await;
@@ -408,12 +415,8 @@ async fn archived_chat_reasoning_does_not_trigger_compaction_or_disappear_from_h
 #[tokio::test]
 async fn storage_pressure_rolls_nonreplayed_reasoning_and_preserves_originals() {
     let data = tempfile::tempdir().unwrap();
-    let engine = Engine::open(
-        data.path(),
-        Arc::new(ArchivedChatReasoning),
-        Limits::default(),
-    )
-    .unwrap();
+    let model = Arc::new(ArchivedChatReasoning::default());
+    let engine = Engine::open(data.path(), model.clone(), Limits::default()).unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
     for _ in 0..24 {
         assert_eq!(
@@ -438,8 +441,48 @@ async fn storage_pressure_rolls_nonreplayed_reasoning_and_preserves_originals() 
     );
     let bytes = std::fs::read(data.path().join(format!("{}.json", thread.id))).unwrap();
     assert!(bytes.len() < 1024 * 1024);
-    assert!(full.context_checkpoint.is_some());
+    let record: Value = serde_json::from_slice(&bytes).unwrap();
+    let archive = &record["thread"]["historyArchive"];
+    assert!(archive["items"].as_u64().unwrap() > 0);
+    assert!(
+        data.path()
+            .join("history")
+            .join(archive["head"].as_str().unwrap())
+            .is_file()
+    );
+    assert!(full.context_checkpoint.is_none());
+    let original = serde_json::to_value(&full.turns[..23]).unwrap();
     engine.shutdown().await;
+    drop(engine);
+    let restored = Engine::open(data.path(), model.clone(), Limits::default()).unwrap();
+    let continued = turn(&restored, &thread.id, "After restart").await;
+    assert_eq!(
+        continued.turns.last().unwrap().status,
+        TurnStatus::Completed
+    );
+    assert_eq!(
+        serde_json::to_value(&restored.read(&thread.id, true).await.unwrap().turns[..23]).unwrap(),
+        original
+    );
+    {
+        let requests = model.0.lock().unwrap();
+        assert_eq!(requests.len(), 25);
+        assert!(
+            requests
+                .windows(2)
+                .all(|pair| pair[1].starts_with(&pair[0]))
+        );
+        assert_eq!(
+            requests
+                .last()
+                .unwrap()
+                .iter()
+                .filter(|m| m.text_content() == "verified")
+                .count(),
+            24
+        );
+    }
+    restored.shutdown().await;
 }
 
 #[tokio::test]

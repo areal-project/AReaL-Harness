@@ -23,6 +23,15 @@ export function subscriptionRequest(body, hints = {}) {
     reasoning.context = hints.reasoningContext;
   if (text.verbosity === undefined && ["low", "medium", "high"].includes(hints.verbosity))
     text.verbosity = hints.verbosity;
+  if (
+    body.prompt_cache_key != null &&
+    (typeof body.prompt_cache_key !== "string" ||
+      body.prompt_cache_key.length === 0 ||
+      body.prompt_cache_key.length > 64 ||
+      /[^!-~]/u.test(body.prompt_cache_key))
+  ) {
+    throw new Error("Invalid prompt cache key");
+  }
   const instructions = [],
     input = [];
   for (const item of body.input) {
@@ -44,6 +53,7 @@ export function subscriptionRequest(body, hints = {}) {
     stream: true,
     store: false,
     include: ["reasoning.encrypted_content"],
+    ...(body.prompt_cache_key != null ? { prompt_cache_key: body.prompt_cache_key } : {}),
     ...(body.tools ? { tools: body.tools } : {}),
     ...(body.service_tier !== undefined ? { service_tier: body.service_tier } : {}),
     ...(body.parallel_tool_calls !== undefined

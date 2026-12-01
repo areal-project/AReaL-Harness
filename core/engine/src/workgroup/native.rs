@@ -250,6 +250,9 @@ impl Model for SharedModel {
     fn supports_prefix_summary(&self) -> bool {
         self.inner.supports_prefix_summary()
     }
+    fn supports_quoted_summary_retry(&self) -> bool {
+        self.inner.supports_quoted_summary_retry()
+    }
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
     }
@@ -544,8 +547,17 @@ fn repeated_failure(messages: &[Message]) -> bool {
 
 #[async_trait]
 impl Model for ProgressModel {
+    fn replay_protocol(&self) -> Option<crate::model::ModelProtocol> {
+        self.inner.replay_protocol()
+    }
+    fn history_thinking(&self) -> crate::model::HistoryThinking {
+        self.inner.history_thinking()
+    }
     fn supports_prefix_summary(&self) -> bool {
         self.inner.supports_prefix_summary()
+    }
+    fn supports_quoted_summary_retry(&self) -> bool {
+        self.inner.supports_quoted_summary_retry()
     }
     fn goal_id(&self) -> Option<&str> {
         self.inner.goal_id()
@@ -1121,17 +1133,20 @@ pub async fn propose(
     let prompt = format!(
         "Plan a coding task into a useful dependency graph of at most {MAX_TASKS} tasks. Task count is independent of execution concurrency; create only boundaries that enable useful independent work. Return ONLY JSON with objective and tasks; each task has id (ASCII letters/digits/underscore), instruction (include exact interfaces and behavior), writes (exact relative file paths), depends (task ids that must integrate before execution), optional integrationDepends (task ids that only block acceptance; specify the agreed interface in instruction), checks (argv arrays for public local tests, or []). Shared-file changes will be coalesced by Core. Do not create duplicate implementations. Use a single task if splitting has no useful independent work. Do not edit tests. Final verification is supplied independently.\nObjective: {objective}\nCaller-authorized writable paths (do not expand): {allowed:?}\nPublic repository context:{context}"
     );
-    let mut stream = model
-        .chat_with_limits(
-            vec![Message::text("user", prompt)],
-            vec![],
-            crate::model::RequestPurpose::Solve,
-            ToolCallLimits {
-                require_call: false,
-                max_calls: 0,
-                ..ToolCallLimits::default()
-            },
-            None,
+    let mut stream = crate::model::CHAT_RUNTIME_POLICY
+        .scope(
+            crate::model::ChatRuntimePolicy::Standalone,
+            model.chat_with_limits(
+                vec![Message::text("user", prompt)],
+                vec![],
+                crate::model::RequestPurpose::Solve,
+                ToolCallLimits {
+                    require_call: false,
+                    max_calls: 0,
+                    ..ToolCallLimits::default()
+                },
+                None,
+            ),
         )
         .await?;
     let mut text = String::new();

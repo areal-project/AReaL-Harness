@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 mod archive;
 mod lazy;
 pub(crate) mod persisted;
+pub(crate) use archive::model::{ColdModelView, ModelArchiveLimit};
 pub(crate) use lazy::RestoredSession;
 
 pub(crate) fn fit_history_fragment(
@@ -78,6 +79,7 @@ pub struct Store {
     blob_write: Arc<tokio::sync::Mutex<()>>,
     fork_reads: Arc<Semaphore>,
     own_history_entry: Arc<std::sync::Mutex<Option<Arc<CachedOwnHistoryEntry>>>>,
+    model_pages: std::sync::Mutex<archive::model::ModelPageCache>,
     lazy: lazy::LazyState,
     #[cfg(test)]
     fork_fault: std::sync::Mutex<Option<ForkFault>>,
@@ -134,6 +136,7 @@ impl Store {
             // 最多同时解析两份 64 MiB 快照；页请求不占满通用 Store 写入容量。
             fork_reads: Arc::new(Semaphore::new(2)),
             own_history_entry: Arc::new(std::sync::Mutex::new(None)),
+            model_pages: Default::default(),
             lazy: lazy::LazyState::default(),
             #[cfg(test)]
             fork_fault: std::sync::Mutex::new(None),

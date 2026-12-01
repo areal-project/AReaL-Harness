@@ -58,6 +58,8 @@ See the [client guide](../guides/clients.en.md) for command routing and migratio
 
 ## Native consumers
 
+If the event stream disconnects after Core admits an input, the CLI resubscribes and reconciles the original thread and turn or queue receipt. If it cannot recover that result, it reports an unknown outcome without resubmitting the input. A `system/stream_reconnected` record with `missed_events: true` in stream-json means intermediate events may be missing; a recovered terminal result belongs to the original turn and does not imply complete event delivery.
+
 `areal exec --output-format stream-json --include-native-events` additionally emits `{type:"areal_event",event:<Core notification>}` records. Native notifications preserve tool media and structured errors; the consumer must understand the Core contract. Media retained in these records does not fail the native run merely because the Claude text projection cannot represent it. Without this explicit flag, the existing strict projection behavior is preserved. Failed terminal results also retain the original optional `error` object.
 
 Repeatable `--read-only-path PATH` forwards trusted public input roots to the owned Runtime. It conflicts with `--endpoint`: a CLI attaching to a remote Core cannot change its deployment permissions. The complete native release, including Runtime helpers, is required.

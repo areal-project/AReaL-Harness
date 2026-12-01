@@ -1,7 +1,7 @@
 use super::*;
 impl Engine {
     pub async fn context_read(
-        &self,
+        self: &Arc<Self>,
         thread_id: &str,
         offset: usize,
         limit: usize,
@@ -10,7 +10,7 @@ impl Engine {
             return Err(invalid("context page limit must be 1..32"));
         }
         let cell = self.raw_cell(thread_id).await?;
-        let thread = {
+        let (thread, active) = {
             let state = cell.state.lock().await;
             let mut thread = state.thread.clone();
             if let Some(active) = &state.active {
@@ -19,9 +19,20 @@ impl Engine {
                     turn.generation = Some(generation);
                 }
             }
-            thread
+            (
+                thread,
+                state
+                    .active
+                    .as_ref()
+                    .map(|active| (active.model.clone(), active.context_usage.clone())),
+            )
         };
-        let context_usage = self.context_usage(&cell, &thread).await.map_err(invalid)?;
+        let reading = self
+            .context_reading(&cell, &thread, active)
+            .await
+            .map_err(invalid)?;
+        let context_usage = reading.usage;
+        let messages = reading.messages;
         let mut budget = match &context_usage {
             areal_protocol::context::ContextUsage::Ready { budget, .. } => Some(json!(budget)),
             areal_protocol::context::ContextUsage::Unavailable { budget, .. } => {
@@ -29,19 +40,10 @@ impl Engine {
             }
         };
         let session_usage = self.session_usage(&thread).await.map_err(invalid)?;
-        let messages = history(&thread, &self.store).map_err(invalid)?;
         if let Some(budget) = &mut budget {
             budget["historyEstimatedTokens"] = json!(crate::context::estimate_tokens(&messages));
-            if matches!(
-                context_usage,
-                areal_protocol::context::ContextUsage::Ready { .. }
-            ) {
-                let overhead = self
-                    .recorded_context_overhead(&cell, &thread)
-                    .await
-                    .map_err(invalid)?;
-                budget["estimatedInputTokens"] =
-                    json!(crate::context::estimate_tokens(&messages).saturating_add(overhead));
+            if let Some(tokens) = reading.estimated_input_tokens {
+                budget["estimatedInputTokens"] = json!(tokens);
             }
             budget["estimateScope"] = json!("historyWithRecordedInstructionsAndCurrentTools");
             budget["retentionStrategy"] = json!(if self.limits.context_recent_tokens > 0
@@ -56,15 +58,7 @@ impl Engine {
             } else {
                 budget["inputLimitTokens"].as_u64().unwrap_or(0) as usize * 3 / 5
             });
-            let state = cell.state.lock().await;
-            let configuration = self.context_configuration(&thread, state.active.is_some());
-            let model = state
-                .active
-                .as_ref()
-                .map(|active| active.model.clone())
-                .or_else(|| self.configured_model(&configuration).ok());
-            budget["outputLimitTokens"] =
-                json!(model.and_then(|model| model.capabilities().max_output_tokens));
+            budget["outputLimitTokens"] = json!(reading.output_limit_tokens);
         }
         if offset > messages.len() {
             return Err(invalid("context offset exceeds message count"));

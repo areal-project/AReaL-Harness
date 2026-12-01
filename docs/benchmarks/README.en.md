@@ -31,6 +31,8 @@ perf TOML is separate from Core configuration: model, base_url, protocol and api
 
 An LLM-Rosetta sidecar routes requests upstream. runner_upstreams may select native protocols per CLI while sharing model and credentials. parameters supports reasoning_effort/reasoning_summary/verbosity; unsupported runner fields are recorded as unapplied. Identical names do not establish equivalent budgets.
 
+Core trials send Chat Completions to a Chat upstream and Responses to a Responses upstream. By default the observer rejects requests that replay Responses reasoning items to a Chat upstream: per-item identity, parts and encrypted content cannot be preserved. To evaluate that conversion explicitly, set `allow_lossy_reasoning_bridge = true` at the top level of the model TOML. Trial evidence counts rejected and lossy requests separately; keep them distinct from native-protocol quality baselines.
+
 ```sh
 docker build -f tests/perf/gateway.Dockerfile -t areal-perf-gateway:source-0.13.0 .
 ./scripts/perf doctor --model-config tests/perf/model.toml \

@@ -31,6 +31,8 @@ perf TOML 独立于 Core 配置：model、base_url、protocol、api_key_env；pr
 
 LLM-Rosetta sidecar 统一路由到上游；runner_upstreams 可为不同 CLI 配置原生协议，模型和凭据共享。parameters 支持 reasoning_effort/reasoning_summary/verbosity，runner 无对应字段时记录未应用，不宣称相同名称代表等价预算。
 
+上游为 Chat Completions 时，Core 评测直接发 Chat；上游为 Responses 时直接发 Responses。评测代理默认拒绝将含原生 Responses 推理项的历史转给 Chat 上游，因为逐项身份、分段和密文无法保真。确需测试这种转换时可在模型 TOML 顶层设置 `allow_lossy_reasoning_bridge = true`；结果分别记录拒绝数和有损请求数，不应与原生协议混作同一质量基线。
+
 ```sh
 docker build -f tests/perf/gateway.Dockerfile -t areal-perf-gateway:source-0.13.0 .
 ./scripts/perf doctor --model-config tests/perf/model.toml \

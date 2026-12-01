@@ -467,3 +467,170 @@ async fn account_defaults_allow_user_overrides_and_missing_reports_use_subscript
     engine.wait(&legacy.id).await.unwrap();
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn context_read_uses_effective_replay_and_keeps_visible_history_when_model_is_unavailable() {
+    use areal_engine::model::{HistoryThinking, ModelProtocol};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct PreviewModel {
+        protocol: ModelProtocol,
+        policy: HistoryThinking,
+        available: AtomicBool,
+        requests: Mutex<Vec<Vec<Message>>>,
+    }
+    #[async_trait]
+    impl Model for PreviewModel {
+        fn name(&self) -> &str {
+            "context-preview-fixture"
+        }
+        fn replay_protocol(&self) -> Option<ModelProtocol> {
+            Some(self.protocol)
+        }
+        fn history_thinking(&self) -> HistoryThinking {
+            self.policy
+        }
+        fn check_work(&self) -> anyhow::Result<()> {
+            anyhow::ensure!(
+                self.available.load(Ordering::Acquire),
+                "fixture model unavailable"
+            );
+            Ok(())
+        }
+        async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<ModelStream> {
+            self.requests.lock().unwrap().push(messages);
+            let text = "<think>inline secret</think>visible reply";
+            let private = "reasoning sample ".repeat(300);
+            let events = if self.protocol == ModelProtocol::Responses {
+                vec![
+                    ModelEvent::text(text),
+                    ModelEvent::ProviderContext(json!({"type":"areal_response_output","items":[
+                        {"type":"reasoning","id":"reason","summary":[],"encrypted_content":private},
+                        {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}
+                    ]})),
+                ]
+            } else {
+                vec![ModelEvent::reasoning(private), ModelEvent::text(text)]
+            };
+            Ok(Box::pin(stream::iter(events.into_iter().map(Ok))))
+        }
+    }
+    for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
+        let mut sizes = Vec::new();
+        for policy in [HistoryThinking::Omit, HistoryThinking::Preserve] {
+            let data = tempfile::tempdir().unwrap();
+            let model = Arc::new(PreviewModel {
+                protocol,
+                policy,
+                available: AtomicBool::new(true),
+                requests: Mutex::new(Vec::new()),
+            });
+            let engine = Engine::open(data.path(), model.clone(), Limits::default()).unwrap();
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            engine
+                .start(&thread.id, vec![Input::text("first prompt")])
+                .await
+                .unwrap();
+            engine.wait(&thread.id).await.unwrap();
+            let persisted =
+                serde_json::to_value(engine.read(&thread.id, true).await.unwrap()).unwrap();
+            assert!(
+                persisted["turns"][0]["items"]
+                    .to_string()
+                    .contains("reasoning sample ")
+            );
+            let preview = engine.context_read(&thread.id, 0, 32).await.unwrap();
+            assert_eq!(
+                preview["contextUsage"]["scope"]["kind"], "recordedHistory",
+                "{protocol:?} {policy:?}: {}",
+                preview["contextUsage"]
+            );
+            assert_eq!(
+                preview["budget"]["estimatedInputTokens"],
+                preview["contextUsage"]["estimate"]["tokens"]
+            );
+            sizes.push(
+                preview["budget"]["historyEstimatedTokens"]
+                    .as_u64()
+                    .unwrap(),
+            );
+            let expected = if policy == HistoryThinking::Omit {
+                "visible reply"
+            } else {
+                "<think>inline secret</think>visible reply"
+            };
+            let assistant = preview["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["role"] == "assistant")
+                .unwrap();
+            assert_eq!(assistant["text"], expected);
+
+            engine
+                .start(&thread.id, vec![Input::text("next prompt")])
+                .await
+                .unwrap();
+            engine.wait(&thread.id).await.unwrap();
+            {
+                let requests = model.requests.lock().unwrap();
+                assert_eq!(requests.len(), 2);
+                let actual = requests[1]
+                    .iter()
+                    .find(|row| row.role == "assistant")
+                    .unwrap();
+                assert_eq!(actual.text_content(), expected);
+                assert_eq!(
+                    assistant["opaqueProviderContextOmitted"],
+                    actual.provider_context.is_some()
+                );
+                assert_eq!(
+                    actual
+                        .provider_context
+                        .as_ref()
+                        .is_some_and(|context| context.to_string().contains("reasoning sample ")),
+                    policy == HistoryThinking::Preserve
+                );
+            }
+            model.available.store(false, Ordering::Release);
+            let unavailable = engine.context_read(&thread.id, 0, 32).await.unwrap();
+            assert_eq!(unavailable["contextUsage"]["kind"], "unavailable");
+            assert_eq!(unavailable["contextUsage"]["reason"], "modelUnavailable");
+            assert!(unavailable["budget"].is_null());
+            let rows = unavailable["data"].as_array().unwrap();
+            assert!(rows.iter().any(|row| row["text"] == "first prompt"));
+            assert!(rows.iter().any(|row| row["text"] == "visible reply"));
+            assert!(!unavailable["data"].to_string().contains("inline secret"));
+            if protocol == ModelProtocol::ChatCompletions && policy == HistoryThinking::Preserve {
+                engine.register_default_model(
+                    "replacement".into(),
+                    Arc::new(PreviewModel {
+                        protocol: ModelProtocol::Responses,
+                        policy: HistoryThinking::Omit,
+                        available: AtomicBool::new(true),
+                        requests: Mutex::new(Vec::new()),
+                    }),
+                    true,
+                );
+                let changed = engine.context_read(&thread.id, 0, 32).await.unwrap();
+                assert_eq!(changed["contextUsage"]["reason"], "instructionBasisChanged");
+                assert!(changed["budget"]["estimatedInputTokens"].is_null());
+                assert!(
+                    changed["data"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["text"] == "visible reply")
+                );
+            }
+            engine.shutdown().await;
+        }
+        assert!(
+            sizes[1] > sizes[0] + 1000,
+            "persisted reasoning must only count under preserve: {sizes:?}"
+        );
+    }
+}

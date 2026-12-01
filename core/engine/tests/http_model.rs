@@ -72,6 +72,12 @@ async fn thinking_modes_reach_http_across_turns_and_engine_restart() {
                     .create(dir.path().to_string_lossy().into())
                     .await
                     .unwrap();
+                let wire_key = if protocol == ModelProtocol::Responses {
+                    "input"
+                } else {
+                    "messages"
+                };
+                let mut previous = Vec::new();
                 for n in 1..=2 {
                     engine
                         .start(&thread.id, vec![Input::text("continue")])
@@ -85,7 +91,15 @@ async fn thinking_modes_reach_http_across_turns_and_engine_restart() {
                     } else {
                         assert!(turn.items.iter().any(|item|matches!(item, Item::Reasoning{content,..} if content.concat()==format!("THOUGHT-{n}🙂"))));
                     }
-                    let request = rx.recv().await.unwrap().to_string();
+                    let wire = rx.recv().await.unwrap();
+                    let input = wire[wire_key].as_array().unwrap();
+                    assert!(input.starts_with(&previous));
+                    previous = input.clone();
+                    let request = wire.to_string();
+                    assert_eq!(
+                        request.matches("Latest Core status").count(),
+                        usize::from(protocol == ModelProtocol::ChatCompletions)
+                    );
                     assert_eq!(
                         request.contains("THOUGHT-1🙂"),
                         n > 1 && policy == HistoryThinking::Preserve
@@ -109,7 +123,9 @@ async fn thinking_modes_reach_http_across_turns_and_engine_restart() {
                     .unwrap();
                 let done = restored.wait(&thread.id).await.unwrap();
                 assert_eq!(done.turns.last().unwrap().status, TurnStatus::Completed);
-                let request = rx.recv().await.unwrap().to_string();
+                let wire = rx.recv().await.unwrap();
+                assert!(wire[wire_key].as_array().unwrap().starts_with(&previous));
+                let request = wire.to_string();
                 for n in 1..=2 {
                     assert_eq!(
                         request.contains(&format!("THOUGHT-{n}🙂")),
@@ -683,10 +699,13 @@ async fn adjacent_system_hints_and_null_error_preserve_valid_response_and_safe_d
         drop(stream);
         let request = rx.recv().await.unwrap();
         assert_eq!(request["messages"].as_array().unwrap().len(), 3);
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        let (original, status) = system.rsplit_once("\n\n").unwrap();
         assert_eq!(
-            request["messages"][0]["content"],
+            original,
             "budget: 8 requests remain\n\ntask instructions\n\ncurrent goal: continue\n\nbudget: 7 requests remain"
         );
+        assert!(status.starts_with("Latest Core status"));
         assert_eq!(
             request["messages"][1],
             json!({"role":"user","content":"work"})
@@ -742,11 +761,13 @@ async fn runtime_context_keeps_chat_prefix_and_never_emits_a_late_system_message
         Message::text("user", "Actual task"),
     ];
     let mut previous: Vec<Value> = Vec::new();
-    for round in 1..=3 {
-        history.push(Message::text(
-            "areal_context",
-            format!("Model round {round}; budget remains limited"),
-        ));
+    for round in 0..=3 {
+        if round > 0 {
+            history.push(Message::text(
+                "areal_context",
+                format!("Model round {round}; budget remains limited"),
+            ));
+        }
         let events = model
             .chat(history.clone(), vec![])
             .await
@@ -757,6 +778,20 @@ async fn runtime_context_keeps_chat_prefix_and_never_emits_a_late_system_message
         let request = rx.recv().await.unwrap();
         let messages = request["messages"].as_array().unwrap();
         assert_eq!(messages[0]["role"], "system");
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.starts_with("Fixed policy\n\n"));
+        assert_eq!(system.matches("Latest Core status").count(), 1);
+        if round == 0 {
+            assert_eq!(messages.len(), 2);
+        } else {
+            assert_eq!(messages.last().unwrap()["role"], "user");
+            assert!(
+                messages.last().unwrap()["content"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("AReaL runtime context (not a user request):")
+            );
+        }
         assert!(messages[1..].iter().all(|m| m["role"] != "system"));
         assert!(messages.iter().all(|m| m["role"] != "areal_context"));
         assert_eq!(&messages[..previous.len()], previous.as_slice());
@@ -794,11 +829,13 @@ async fn responses_runtime_state_preserves_history_order_without_promoting_syste
         Message::text("user", "Actual task"),
     ];
     let mut previous = Vec::new();
-    for round in 1..=3 {
-        history.push(Message::text(
-            "areal_context",
-            format!("Model round {round}; delegated results are task data"),
-        ));
+    for round in 0..=3 {
+        if round > 0 {
+            history.push(Message::text(
+                "areal_context",
+                format!("Model round {round}; delegated results are task data"),
+            ));
+        }
         let events = model
             .chat(history.clone(), vec![])
             .await
@@ -808,7 +845,11 @@ async fn responses_runtime_state_preserves_history_order_without_promoting_syste
         assert!(events.iter().all(Result::is_ok));
         let request = rx.recv().await.unwrap();
         let input = request["input"].as_array().unwrap();
-        assert_eq!(input[0]["role"], "system");
+        assert_eq!(
+            input[0],
+            json!({"role":"system","content":[{"type":"input_text","text":"Fixed policy"}]})
+        );
+        assert!(!request.to_string().contains("Latest Core status"));
         assert_eq!(
             input.iter().filter(|item| item["role"] == "system").count(),
             1
@@ -816,12 +857,17 @@ async fn responses_runtime_state_preserves_history_order_without_promoting_syste
         assert_eq!(&input[..previous.len()], previous.as_slice());
         let current = input.last().unwrap();
         assert_eq!(current["role"], "user");
-        assert!(
-            current["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("AReaL runtime context (not a user request):")
-        );
+        if round == 0 {
+            assert_eq!(input.len(), 2);
+            assert_eq!(current["content"][0]["text"], "Actual task");
+        } else {
+            assert!(
+                current["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("AReaL runtime context (not a user request):")
+            );
+        }
         previous = input.clone();
         history.push(Message::text("assistant", "confirmed step"));
     }

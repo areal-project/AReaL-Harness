@@ -333,7 +333,15 @@ def unknown_reason(item):
 
 
 class ModelObserver:
-    def __init__(self, upstream: str, output: Path, origin: float):
+    def __init__(
+        self,
+        upstream: str,
+        output: Path,
+        origin: float,
+        *,
+        upstream_protocol=None,
+        allow_lossy_reasoning=False,
+    ):
         parsed = urlsplit(upstream)
         if (
             parsed.scheme not in {"http", "https"}
@@ -440,6 +448,29 @@ class ModelObserver:
                     record["request_sha256"] = hashlib.sha256(body).hexdigest()
                     try:
                         request = json.loads(body)
+                        if (
+                            upstream_protocol == "completions"
+                            and record["path"].rstrip("/") in {"/v1/responses", "/responses"}
+                            and isinstance(request.get("input"), list)
+                            and any(
+                                isinstance(item, dict) and item.get("type") == "reasoning"
+                                for item in request["input"]
+                            )
+                        ):
+                            # Chat 不能逐项表示 Responses 的身份、分段及密文；不能把有损回放当作保真评测。
+                            record["reasoning_bridge"] = (
+                                "lossy_opt_in" if allow_lossy_reasoning else "incompatible"
+                            )
+                            if not allow_lossy_reasoning:
+                                record["status"] = 400
+                                record["upstream_request_sent"] = False
+                                error = b'{"error":{"code":"incompatible_reasoning_history","message":"Use a native Responses upstream or explicitly enable allow_lossy_reasoning_bridge for this evaluation."}}'
+                                self.send_response(400)
+                                self.send_header("Content-Type", "application/json")
+                                self.send_header("Content-Length", str(len(error)))
+                                self.end_headers()
+                                self.wfile.write(error)
+                                return
                         record["model"] = request.get("model")
                         record["parameters"] = {
                             key: request[key]
@@ -580,6 +611,12 @@ class ModelObserver:
         )
         return {
             "request_count": len(records) + active,
+            "lossy_reasoning_requests": sum(
+                item.get("reasoning_bridge") == "lossy_opt_in" for item in observations
+            ),
+            "incompatible_reasoning_requests": sum(
+                item.get("reasoning_bridge") == "incompatible" for item in observations
+            ),
             "completed_observations": len(records),
             "inflight_at_agent_exit": active,
             "observed_request_union_ms": union_ms(durations),

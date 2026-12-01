@@ -141,6 +141,20 @@ test("late catalog from switched account cannot overwrite new choices", async ()
   );
   assert.deepEqual(catalog.hintsFor("old"), {});
 });
+test("subscription requests forward an explicit cache route without changing input or instructions", () => {
+  const request = { model: "fixture", stream: true, input: [{ role: "user", content: "task" }] };
+  for (const encode of [subscriptionRequest, openaiRequest]) {
+    const initial = encode(request);
+    const key = "cd".repeat(32);
+    assert.deepEqual(encode({ ...request, prompt_cache_key: key }), {
+      ...initial,
+      prompt_cache_key: key,
+    });
+    for (const invalid of ["", "a".repeat(65), "bad\n", "bad\u2028"]) {
+      assert.throws(() => encode({ ...request, prompt_cache_key: invalid }));
+    }
+  }
+});
 test("subscription adapter preserves explicit parallel tool control in both directions", () => {
   const request = {
     model: "fixture",

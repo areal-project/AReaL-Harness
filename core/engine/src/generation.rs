@@ -270,7 +270,8 @@ impl Engine {
         let mut child_results = Value::Null;
         let mut observed_children = HashSet::new();
         let mut child_observations = agents::ChildResultObservations::default();
-        let projected = self.project_instructions(cell).await?;
+        let chat_runtime = model.replay_protocol() == Some(model::ModelProtocol::ChatCompletions);
+        let projected = self.project_instructions(cell, chat_runtime).await?;
         let instructions = projected.as_ref().map(|(text, _)| text.clone());
         if instructions.is_some() {
             let mut state = cell.state.lock().await;
@@ -414,6 +415,13 @@ impl Engine {
             let task_instructions = self.task_context(cell).await?;
             let goal_instructions = self.goal_instructions(cell).await?;
             let reference_thread = cell.state.lock().await.thread.clone();
+            let Some(cold_pages) = self
+                .prepare_generation_pages(cell, &thread, model.as_ref(), cancel)
+                .await?
+            else {
+                model_rounds -= 1;
+                continue 'restart;
+            };
             let conversation_reference = self
                 .conversation_reference_reminder(&reference_thread)
                 .await?;
@@ -430,8 +438,13 @@ impl Engine {
                 history_tail_before,
             ) = {
                 let state = cell.state.lock().await;
+                if !cold_pages.matches(&state.thread) {
+                    model_rounds -= 1;
+                    continue 'restart;
+                }
+                let model_thread = cold_pages.apply(&state.thread);
                 let (mut messages, observation_audit) = observations::project(
-                    &state.thread,
+                    model_thread.as_ref(),
                     &self.store,
                     &self.limits,
                     model.as_ref(),
@@ -821,12 +834,14 @@ impl Engine {
                 let model_span = operation.span.clone();
                 let output_before = (text_output_bytes, media_output_bytes);
                 let mut response_bytes = 0usize;
+                let mut observed_input_tokens = 0u64;
                 let mut visible_response_bytes = 0usize;
                 let mut request_trace = self
                     .trace_begin(cell, "model", model.name(), None, Some(&logical_request_id))
                     .await?;
                 let item_id = id();
                 let mut reasoning_items = BTreeMap::new();
+                let mut reasoning_shape = model::ResponseStructure::default();
                 {
                     let mut state = cell.state.lock().await;
                     state
@@ -880,12 +895,22 @@ impl Engine {
                                 permit
                                     .scope(crate::execution_trace::REQUEST_TRACE.scope(
                                         trace_context.clone(),
-                                        model.chat_with_limits(
-                                            messages.clone(),
-                                            tool_definitions.clone(),
-                                            model::RequestPurpose::Solve,
-                                            tool_limits,
-                                            None,
+                                        model::RESPONSE_BUFFER_LIMIT.scope(
+                                            self.limits.max_response_bytes,
+                                            model::CHAT_RUNTIME_POLICY.scope(
+                                                if chat_runtime {
+                                                    model::ChatRuntimePolicy::CoreSupplied
+                                                } else {
+                                                    model::ChatRuntimePolicy::AdapterSupplied
+                                                },
+                                                model.chat_with_limits(
+                                                    messages.clone(),
+                                                    tool_definitions.clone(),
+                                                    model::RequestPurpose::Solve,
+                                                    tool_limits,
+                                                    None,
+                                                ),
+                                            ),
                                         ),
                                     ))
                                     .await
@@ -1626,48 +1651,62 @@ impl Engine {
                                 "turn reasoning output limit exceeded"
                             );
                             let mut state = cell.state.lock().await;
-                            anyhow::ensure!(index < 64, "reasoning part index exceeds limit");
-                            anyhow::ensure!(
-                                reasoning_items.contains_key(&source_id)
-                                    || reasoning_items.len() < 64,
-                                "too many reasoning items"
-                            );
-                            let reasoning_id =
-                                reasoning_items.entry(source_id).or_insert_with(id).clone();
-                            if completion_items.insert(reasoning_id.clone()) {
-                                let item = Item::Reasoning {
-                                    id: reasoning_id.clone(),
-                                    summary: Vec::new(),
-                                    content: Vec::new(),
-                                };
-                                state
-                                    .active
-                                    .as_mut()
-                                    .unwrap()
-                                    .open_items
-                                    .insert(reasoning_id.clone());
-                                state
-                                    .thread
-                                    .turns
-                                    .last_mut()
-                                    .unwrap()
-                                    .items
-                                    .push(item.clone());
-                                emit_item(cell, "item/started", &thread_id, &turn_id, &item);
-                            }
+                            let len = model::ResponseStructure::part_len(index)?;
+                            let (reasoning_id, position) = match reasoning_items.entry(source_id) {
+                                std::collections::btree_map::Entry::Occupied(entry) => {
+                                    entry.into_mut()
+                                }
+                                std::collections::btree_map::Entry::Vacant(entry) => {
+                                    reasoning_shape.entry(entry.key())?;
+                                    let reasoning_id = id();
+                                    let item = Item::Reasoning {
+                                        id: reasoning_id.clone(),
+                                        summary: Vec::new(),
+                                        content: Vec::new(),
+                                    };
+                                    state
+                                        .active
+                                        .as_mut()
+                                        .unwrap()
+                                        .open_items
+                                        .insert(reasoning_id.clone());
+                                    completion_items.insert(reasoning_id.clone());
+                                    let turn = state.thread.turns.last_mut().unwrap();
+                                    let position = turn.items.len();
+                                    turn.items.push(item.clone());
+                                    emit_item(cell, "item/started", &thread_id, &turn_id, &item);
+                                    entry.insert((reasoning_id, position))
+                                }
+                            };
                             let turn = state.thread.turns.last_mut().unwrap();
-                            if let Some(Item::Reasoning {
-                                summary, content, ..
-                            }) = turn.items.iter_mut().find(|i| i.id() == reasoning_id)
+                            if turn
+                                .items
+                                .get(*position)
+                                .is_none_or(|item| item.id() != reasoning_id.as_str())
                             {
-                                let parts = if kind == model::ReasoningKind::Summary {
-                                    summary
-                                } else {
-                                    content
-                                };
-                                parts.resize_with(parts.len().max(index + 1), String::new);
-                                parts[index].push_str(&delta);
+                                // 正常流只追加；若监听方更新了投影位置，必须按原身份重新定位。
+                                *position = turn
+                                    .items
+                                    .iter()
+                                    .position(|item| item.id() == reasoning_id.as_str())
+                                    .context("missing in-flight reasoning item")?;
                             }
+                            let Item::Reasoning {
+                                summary, content, ..
+                            } = &mut turn.items[*position]
+                            else {
+                                anyhow::bail!("invalid in-flight reasoning item")
+                            };
+                            let parts = if kind == model::ReasoningKind::Summary {
+                                summary
+                            } else {
+                                content
+                            };
+                            if len > parts.len() {
+                                reasoning_shape.grow_parts(parts.len(), len)?;
+                                parts.resize_with(len, String::new);
+                            }
+                            parts[index].push_str(&delta);
                             let (method, field) = if kind == model::ReasoningKind::Summary {
                                 ("item/reasoning/summaryTextDelta", "summaryIndex")
                             } else {
@@ -1727,11 +1766,13 @@ impl Engine {
                         }
                         ModelEvent::Usage(usage) => {
                             if usage.input_tokens > 0 {
+                                observed_input_tokens =
+                                    observed_input_tokens.saturating_add(usage.input_tokens);
                                 previous_usage = context::UsageCalibration::observe(
                                     &messages,
                                     &tool_definitions,
                                     request_estimate,
-                                    usage.input_tokens,
+                                    observed_input_tokens,
                                 );
                             }
                             let mut state = cell.state.lock().await;
@@ -1906,10 +1947,22 @@ async fn complete_reasoning(
     cell: &Cell,
     thread_id: &str,
     turn_id: &str,
-    items: &BTreeMap<String, String>,
+    items: &BTreeMap<String, (String, usize)>,
 ) {
-    for item_id in items.values() {
-        complete_item(cell, thread_id, turn_id, item_id).await;
+    for (item_id, position) in items.values() {
+        let mut state = cell.state.lock().await;
+        if !state.active.as_mut().unwrap().open_items.remove(item_id) {
+            continue;
+        }
+        let turn = state.thread.turns.last().unwrap();
+        if let Some(item) = turn
+            .items
+            .get(*position)
+            .filter(|item| item.id() == item_id)
+            .or_else(|| turn.items.iter().find(|item| item.id() == item_id))
+        {
+            emit_item(cell, "item/completed", thread_id, turn_id, item);
+        }
     }
 }
 

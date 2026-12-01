@@ -17,6 +17,118 @@ spec.loader.exec_module(observer)
 
 
 class ObserverTests(unittest.TestCase):
+    def test_reasoning_bridge_is_explicit_and_native_paths_forward_the_original_bytes(self):
+        seen = []
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                seen.append(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for protocol, allow, route, params, status, marker in [
+                (
+                    "completions",
+                    False,
+                    "/v1/responses",
+                    {"input": [{"type": "reasoning", "encrypted_content": "PRIVATE_FIXTURE"}]},
+                    400,
+                    "incompatible",
+                ),
+                (
+                    "completions",
+                    False,
+                    "/responses",
+                    {"input": [{"type": "reasoning", "id": "r0"}]},
+                    400,
+                    "incompatible",
+                ),
+                (
+                    "completions",
+                    True,
+                    "/v1/responses",
+                    {
+                        "input": [
+                            {"type": "reasoning", "id": "r1"},
+                            {"type": "reasoning", "id": "r2"},
+                        ]
+                    },
+                    200,
+                    "lossy_opt_in",
+                ),
+                (
+                    "responses",
+                    False,
+                    "/v1/responses",
+                    {"input": [{"type": "reasoning", "encrypted_content": "PRIVATE_FIXTURE"}]},
+                    200,
+                    None,
+                ),
+                (
+                    "completions",
+                    False,
+                    "/v1/responses",
+                    {"input": [{"role": "user", "content": "task"}]},
+                    200,
+                    None,
+                ),
+                (
+                    "completions",
+                    False,
+                    "/v1/chat/completions",
+                    {"messages": [{"role": "assistant", "reasoning_content": "PRIVATE_FIXTURE"}]},
+                    200,
+                    None,
+                ),
+            ]:
+                with (
+                    self.subTest(protocol=protocol, allow=allow, route=route),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    output = Path(directory) / "requests.jsonl"
+                    proxy = observer.ModelObserver(
+                        f"http://127.0.0.1:{server.server_port}",
+                        output,
+                        time.monotonic(),
+                        upstream_protocol=protocol,
+                        allow_lossy_reasoning=allow,
+                    )
+                    conn = http.client.HTTPConnection("127.0.0.1", proxy.server.server_port)
+                    body = json.dumps(params).encode()
+                    before = len(seen)
+                    try:
+                        conn.request("POST", route, body)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, status)
+                        if status == 400:
+                            self.assertEqual(
+                                json.loads(response.read())["error"]["code"],
+                                "incompatible_reasoning_history",
+                            )
+                        else:
+                            self.assertEqual(response.read(), b"{}")
+                    finally:
+                        conn.close()
+                        result = proxy.close()
+                    self.assertEqual(seen[before:], [] if status == 400 else [body])
+                    self.assertEqual(json.loads(output.read_text()).get("reasoning_bridge"), marker)
+                    self.assertEqual(
+                        result["lossy_reasoning_requests"], int(marker == "lossy_opt_in")
+                    )
+                    self.assertNotIn("PRIVATE_FIXTURE", output.read_text())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_stream_forwarding_usage_timing_and_secret_exclusion(self):
         body = json.dumps({"model": "fixture", "input": "SECRET_PROMPT", "stream": True}).encode()
         events = b'data: {"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":3,"input_tokens_details":{"cached_tokens":4}}}}\n\n'
