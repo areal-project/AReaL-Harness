@@ -525,8 +525,8 @@ async fn engine_projects_many_reasoning_items_and_bounds_sparse_indices() {
                 assert_eq!(summary[0], format!("#{i}!"));
                 assert_eq!(summary.len(), if i == 64 { 65 } else { 1 });
             }
-            for i in 1..=64 {
-                assert_eq!(items[64][i], format!("part:{i}"));
+            for (i, part) in items[64].iter().enumerate().skip(1) {
+                assert_eq!(part, &format!("part:{i}"));
             }
         }
         engine.shutdown().await;

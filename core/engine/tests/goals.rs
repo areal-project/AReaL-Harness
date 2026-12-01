@@ -1070,7 +1070,7 @@ async fn ordinary_turn_model_and_capacity_waits_have_no_aggregate_deadline() {
 async fn live_goal_and_round_context_follow_a_stable_history_prefix() {
     let (_dir, e, mut rx) = controlled(Limits {
         goals: areal_engine::goals::Policy {
-            turn_model_rounds: 32,
+            turn_model_rounds: 8,
             ..Default::default()
         },
         ..Limits::default()
@@ -1166,6 +1166,17 @@ async fn unchanged_goal_state_is_not_repeated_but_goal_read_keeps_full_usage() {
         })
         .collect();
     assert_eq!(snapshots.len(), 1);
+    assert_eq!(
+        second
+            .messages
+            .iter()
+            .filter(|m| {
+                m.role == "areal_context" && m.text_content().contains("Current task channel: ")
+            })
+            .count(),
+        1
+    );
+    assert_eq!(second.messages.last().unwrap().role, "tool");
     let text = snapshots[0].text_content();
     let view: Value =
         serde_json::from_str(text.split("Current authoritative goal: ").nth(1).unwrap()).unwrap();
@@ -1189,6 +1200,88 @@ async fn unchanged_goal_state_is_not_repeated_but_goal_read_keeps_full_usage() {
         2
     );
     final_reply.answer("verified");
+    assert_eq!(stopped(&e, &t.id).await["goal"]["status"], "completed");
+    e.shutdown().await;
+}
+
+#[tokio::test]
+async fn round_warnings_wait_for_low_remaining_budget_and_task_context_tracks_channel_changes() {
+    let (_dir, e, mut rx) = controlled(Limits {
+        goals: areal_engine::goals::Policy {
+            turn_model_rounds: 10,
+            ..Default::default()
+        },
+        ..Limits::default()
+    });
+    let t = e.create("/workspace".into()).await.unwrap();
+    e.goal_create("test".into(), request(&t.id)).await.unwrap();
+    let first = next(&mut rx).await;
+    assert!(
+        !first
+            .messages
+            .iter()
+            .any(|m| m.text_content().starts_with("Model round "))
+    );
+    assert_eq!(
+        first
+            .messages
+            .iter()
+            .filter(|m| m.text_content().contains("Current task channel: "))
+            .count(),
+        1
+    );
+    first.send(vec![ModelEvent::ToolCall(ToolCall {
+        id: "read-1".into(),
+        name: "goal_read".into(),
+        arguments: "{}".into(),
+    })]);
+    let second = next(&mut rx).await;
+    assert!(
+        !second
+            .messages
+            .iter()
+            .any(|m| m.text_content().starts_with("Model round "))
+    );
+    assert_eq!(
+        second
+            .messages
+            .iter()
+            .filter(|m| m.text_content().contains("Current task channel: "))
+            .count(),
+        1
+    );
+    assert_eq!(second.messages.last().unwrap().role, "tool");
+    let second_messages = second.messages.clone();
+    second.send(vec![ModelEvent::ToolCall(ToolCall {
+        id: "ask-1".into(),
+        name: "ask_user_question".into(),
+        arguments: json!({
+            "questions": [{"id": "choice", "title": "Prefer A or B?", "allowFreeText": true}],
+            "mode": "async"
+        })
+        .to_string(),
+    })]);
+    let third = next(&mut rx).await;
+    assert_eq!(
+        &third.messages[..second_messages.len()],
+        second_messages.as_slice()
+    );
+    assert!(
+        third
+            .messages
+            .iter()
+            .any(|m| m.text_content().starts_with("Model round 3 of 10."))
+    );
+    assert_eq!(
+        third
+            .messages
+            .iter()
+            .filter(|m| m.text_content().contains("Current task channel: "))
+            .count(),
+        2
+    );
+    third.report("complete");
+    next(&mut rx).await.answer("completed");
     assert_eq!(stopped(&e, &t.id).await["goal"]["status"], "completed");
     e.shutdown().await;
 }

@@ -492,7 +492,11 @@ impl Engine {
                 if let Some(task) = &task_instructions {
                     live_context.insert(0, Message::text("system", task));
                 }
-                if let Some(max) = max_rounds {
+                // 仅在临近轮次上限时追加提醒，避免长预算早期轮次每轮插入运行时上下文打断推理模板。
+                const ROUND_WARNING_WINDOW: usize = 8;
+                if let Some(max) =
+                    max_rounds.filter(|max| max.saturating_sub(model_rounds) < ROUND_WARNING_WINDOW)
+                {
                     live_context.insert(0, Message::text("system", format!(
                         "Model round {model_rounds} of {max}. {}",
                         if final_round {
@@ -539,9 +543,23 @@ impl Engine {
                         message.role = "areal_context".into();
                     }
                 }
+                let is_task_context = |s: &str| {
+                    s.starts_with("This execution is headless.")
+                        || s.starts_with("Use the independent task channel for questions.")
+                        || s.starts_with("ask_user_question supports mode=async")
+                };
                 // 比较同类最近状态，而非任意旧值；A→B→A 必须保留三次变化。
                 live_context.retain(|message| {
                     let text = message.text_content();
+                    if is_task_context(&text) {
+                        return !messages
+                            .iter()
+                            .rev()
+                            .find(|old| {
+                                old.role == "areal_context" && is_task_context(&old.text_content())
+                            })
+                            .is_some_and(|old| old == message);
+                    }
                     let kind = if text.contains("Current authoritative goal: ") {
                         Some("Current authoritative goal: ")
                     } else if text.starts_with("Selected conversation references: ") {
@@ -551,8 +569,6 @@ impl Engine {
                     } else if text.starts_with("Choose checks that can falsify the implementation")
                     {
                         Some("Choose checks that can falsify the implementation")
-                    } else if text.starts_with("This execution is headless.") {
-                        Some("This execution is headless.")
                     } else if text.starts_with("Settled child Agent results ") {
                         Some("Settled child Agent results ")
                     } else {
