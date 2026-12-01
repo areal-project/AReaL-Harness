@@ -1,0 +1,847 @@
+#!/usr/bin/env node
+/**
+ * AReaL-Harness 隔离验收控制助手：
+ *   launch        在独立临时目录启动真实 Host（可选 Electron）与本地确定性模型
+ *   doctor        只读体检：核对构建哈希、Host 身份/代际、监听端口与本地服务状态
+ *   approve-web   批准隔离 Host 上的浏览器设备配对请求
+ *   cli           在本次隔离环境变量中运行任意 `areal ...` 子命令（不碰 ~/.areal）
+ *   core-thread   复用 core-observation.mjs 读取权威 Core Thread 状态
+ *   model-log     读取本次本地确定性模型收到的出站请求元数据（不含凭据）
+ *   cleanup       按原 hostId/generation 与已记录 PID 清理本次实例，保留证据目录
+ */
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile, appendFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../../../..");
+const GUI_ROOT = join(REPO_ROOT, "clients/gui");
+
+function usage() {
+  console.error(
+    [
+      "Usage: verify-env.mjs <command> [options]",
+      "Commands:",
+      "  launch       [--mode host|desktop] [--name <id>] [--evidence <dir>] [--no-model] [--extra-models m1,m2]",
+      "  doctor       --session <session.json> [--skip-build-check]",
+      "  approve-web  --session <session.json> <requestId> [--scope observe,submit,approve,manage]",
+      "  cli          --session <session.json> -- <areal-args...>",
+      "  core-thread  --session <session.json> --thread <threadId> [--workspace <dir>] [--out <file>]",
+      "  model-log    --session <session.json>",
+      "  cleanup      --session <session.json>",
+    ].join("\n"),
+  );
+  process.exit(2);
+}
+
+function parseFlags(argv) {
+  const flags = {};
+  const positional = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--") {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        flags[key] = true;
+      } else {
+        flags[key] = next;
+        i += 1;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { flags, positional };
+}
+
+function isPidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    return true;
+  }
+}
+
+async function waitUntil(fn, timeoutMs = 30_000, intervalMs = 150) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const result = await fn();
+      if (result) return result;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  if (lastError) throw lastError;
+  throw new Error(`Timed out after ${timeoutMs}ms`);
+}
+
+async function readJsonOptional(filePath) {
+  try {
+    return JSON.parse(await readFile(filePath, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function unlockTree(dir) {
+  await chmod(dir, 0o700).catch(() => {});
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (entry.isSymbolicLink()) continue;
+    const target = join(dir, entry.name);
+    if (entry.isDirectory()) await unlockTree(target);
+  }
+}
+
+function buildIsolatedEnv(scratch, coreBin, configPath) {
+  const env = { ...process.env };
+  // 清除可能从宿主环境泄露的 AReaL 变量，确保完全隔离。
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("AREAL_")) delete env[key];
+  }
+  delete env.ELECTRON_RUN_AS_NODE;
+  const noProxy = [env.NO_PROXY, env.no_proxy, "127.0.0.1", "localhost"].filter(Boolean).join(",");
+  return {
+    ...env,
+    HOME: join(scratch, "home"),
+    TMPDIR: "/tmp",
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
+    AREAL_GUI: "workbench",
+    AREAL_BACKEND: "areal",
+    AREAL_CORE_BIN: coreBin,
+    AREAL_CORE_HOME: join(scratch, "core"),
+    AREAL_CORE_USER_HOME: join(scratch, "home"),
+    AREAL_HARNESS_HOME: join(scratch, "runtime"),
+    AREAL_HARNESS_CONFIG: configPath,
+    AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
+    AREAL_CORE_CONFIG: configPath,
+    AREAL_GUI_USER_DATA: join(scratch, "electron"),
+  };
+}
+
+/** 内部子进程模式：运行本地确定性 OpenAI-compatible SSE 模型服务，不接触外网或真实凭据。 */
+async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
+  const modelIds = ["fixture", ...(extraModelsCsv ? extraModelsCsv.split(",").filter(Boolean) : [])];
+  const heldResponses = new Set();
+  const reply = "## 已添加 clamp\n\n在 `src/math.ts` 加了 `clamp`，并补了边界测试。";
+  const server = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, pid: process.pid, models: modelIds }));
+      return;
+    }
+    if (req.method === "GET" && req.url?.endsWith("/models")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: modelIds.map((id) => ({ id, object: "model" })) }));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/vitest-version") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("5.0.5\n");
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const request = JSON.parse(body || "{}");
+      const messages = request.messages ?? [];
+      const tools = (request.tools ?? []).map((tool) => tool.function?.name);
+      const extractText = (content) =>
+        Array.isArray(content)
+          ? content
+              .filter((part) => part.type === "text")
+              .map((part) => part.text)
+              .join("")
+          : String(content ?? "");
+      const isRuntimeContext = (text) => text.startsWith("AReaL runtime context (not a user request):");
+      let lastUser = -1;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        if (messages[i].role === "user" && !isRuntimeContext(extractText(messages[i].content))) {
+          lastUser = i;
+          break;
+        }
+      }
+      if (lastUser === -1) lastUser = messages.map((m) => m.role).lastIndexOf("user");
+      const userText = lastUser >= 0 ? extractText(messages[lastUser].content) : "";
+      const naming = messages.some(
+        (m) =>
+          m.role === "system" &&
+          JSON.stringify(m.content).includes("Generate a concise semantic session title"),
+      );
+      void appendFile(
+        logFile,
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          model: request.model ?? null,
+          stream: Boolean(request.stream),
+          toolCount: tools.length,
+          naming,
+          userText: String(userText).slice(0, 200),
+        }) + "\n",
+      ).catch(() => {});
+
+      const chunk = (delta, finish = null) =>
+        `data: ${JSON.stringify({ id: "verify", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      const call = (id, name, args) =>
+        chunk({
+          tool_calls: [
+            { index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } },
+          ],
+        }) + chunk({}, "tool_calls");
+
+      if (!request.stream) {
+        res.writeHead(200, { "content-type": "application/json" });
+        const content = naming
+          ? "Demo session"
+          : `VERIFIED_DIRECT_OK:${request.model ?? "fixture"}`;
+        res.end(
+          JSON.stringify({
+            id: "verify-sync",
+            object: "chat.completion",
+            choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const toolResults = messages.slice(lastUser).filter((m) => m.role === "tool").length;
+
+      if (naming) {
+        res.write(chunk({ content: "Demo session" }) + chunk({}, "stop"));
+      } else if (messages.length === 1 && userText === "Reply with OK.") {
+        res.write(chunk({ content: "OK" }) + chunk({}, "stop"));
+      } else if (userText === "触发可取消的长任务") {
+        res.write(chunk({ content: "正在处理长任务…" }));
+        heldResponses.add(res);
+        req.on("close", () => {
+          heldResponses.delete(res);
+          if (!res.writableEnded) res.end();
+        });
+        return;
+      } else if (userText === "切换模型后的引导消息") {
+        res.write(chunk({ content: "已使用新模型回复" }) + chunk({}, "stop"));
+      } else if (userText === "取消后的继续消息") {
+        res.write(chunk({ content: "取消后继续完成" }) + chunk({}, "stop"));
+      } else if (String(userText).includes("[direct]") || !tools.length) {
+        res.write(
+          chunk({ content: `VERIFIED_DIRECT_OK:${request.model ?? "fixture"}` }) + chunk({}, "stop"),
+        );
+      } else if (userText === "准备一处侧边审查改动") {
+        res.write(
+          toolResults === 0
+            ? call("side-review-create", "fs_create", {
+                path: "src/side-review.ts",
+                text: "export const sideReview = true;\n",
+              })
+            : chunk({ content: "侧边改动已就绪" }) + chunk({}, "stop"),
+        );
+      } else if (toolResults === 0) {
+        res.write(
+          call("r1", tools.find((name) => /fs_read|read_file/.test(name)) ?? "fs_read", {
+            path: "src/math.ts",
+          }),
+        );
+      } else if (toolResults === 1) {
+        res.write(
+          call("c1", "run_command", {
+            argv: [
+              "node",
+              "-e",
+              `fetch("http://127.0.0.1:${server.address().port}/vitest-version").then((r) => r.text()).then((text) => process.stdout.write(text))`,
+            ],
+            permissionRequest: { network: true, justification: "查询 vitest 版本用来补测试。" },
+          }),
+        );
+      } else {
+        res.write(chunk({ content: reply }) + chunk({}, "stop"));
+      }
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolveReady) => server.listen(0, "127.0.0.1", resolveReady));
+  await writeFile(
+    metaFile,
+    JSON.stringify({ pid: process.pid, port: server.address().port, models: modelIds }, null, 2),
+  );
+  const shutdown = () => {
+    for (const res of heldResponses) if (!res.writableEnded) res.end();
+    heldResponses.clear();
+    server.closeAllConnections();
+    server.close(() => process.exit(0));
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+
+async function cmdLaunch(flags) {
+  const mode = flags.mode ?? "desktop";
+  if (!["host", "desktop"].includes(mode)) throw new Error(`Unsupported --mode: ${mode}`);
+  const runId = flags.name ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const scratch = resolve("/tmp", `areal-v-${runId}`);
+  const evidenceDir = resolve(flags.evidence ?? join("/tmp", `areal-verify-evidence-${runId}`));
+  const coreBin = resolve(process.env.AREAL_CORE_BIN ?? join(REPO_ROOT, "target/debug/areal"));
+  const extraModels = typeof flags["extra-models"] === "string"
+    ? flags["extra-models"].split(",").filter(Boolean)
+    : ["fixture-alt"];
+
+  await mkdir(join(scratch, "home"), { recursive: true });
+  await mkdir(join(scratch, "demo/src"), { recursive: true });
+  await mkdir(evidenceDir, { recursive: true });
+
+  // 种子 Git 仓库：保证项目打开、文件读取、Worktree 与审查改动均有确定初态。
+  const projectDir = join(scratch, "demo");
+  await writeFile(join(projectDir, "README.md"), "# demo\n");
+  await writeFile(
+    join(projectDir, "src/math.ts"),
+    "export const add = (a: number, b: number) => a + b;\n",
+  );
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: projectDir });
+  execFileSync("git", ["add", "."], { cwd: projectDir });
+  execFileSync(
+    "git",
+    ["-c", "user.name=verify", "-c", "user.email=verify@example.invalid", "commit", "-qm", "init"],
+    { cwd: projectDir },
+  );
+
+  let model = null;
+  const modelLogFile = join(scratch, "model-requests.jsonl");
+  if (!flags["no-model"]) {
+    const modelMetaFile = join(scratch, "model.json");
+    const child = spawn(
+      process.execPath,
+      [SCRIPT_PATH, "_serve-model", modelMetaFile, modelLogFile, extraModels.join(",")],
+      { detached: true, stdio: "ignore" },
+    );
+    child.unref();
+    model = await waitUntil(() => readJsonOptional(modelMetaFile), 15_000, 100);
+  }
+
+  const configPath = join(scratch, "config.toml");
+  const modelEntries = ["fixture", ...extraModels]
+    .map((id) => `{id="${id}",enabled=true}`)
+    .join(",");
+  await writeFile(
+    configPath,
+    model
+      ? `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nname="fixture"\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.port}/v1/chat/completions"\nmodels=[${modelEntries}]\n`
+      : "schema_version=1\n",
+  );
+
+  const env = buildIsolatedEnv(scratch, coreBin, configPath);
+  let electronPid = null;
+
+  if (mode === "desktop") {
+    const require = createRequire(join(GUI_ROOT, "app/package.json"));
+    const electronBin = require("electron");
+    const child = spawn(
+      electronBin,
+      [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), join(GUI_ROOT, "app")],
+      { detached: true, stdio: "ignore", env },
+    );
+    child.unref();
+    electronPid = child.pid;
+  } else {
+    // 真实 Host 独立启动并发布共享 Renderer 静态产物。
+    await execFileAsync(coreBin, ["web", "--json"], { env, timeout: 30_000 });
+  }
+
+  const hostFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json");
+  const endpointFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json");
+  const webBindFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json");
+
+  const { hostInfo, endpoint, webBind } = await waitUntil(async () => {
+    const [h, ep, wb] = await Promise.all([
+      readJsonOptional(hostFile),
+      readJsonOptional(endpointFile),
+      readJsonOptional(webBindFile),
+    ]);
+    if (!h?.pid || !ep?.origin || !wb?.port) return null;
+    if (!isPidAlive(h.pid)) return null;
+    const response = await fetch(`${ep.origin}/`, { signal: AbortSignal.timeout(3_000) });
+    if (!response.ok) return null;
+    const html = await response.text();
+    if (!html.includes('id="root"')) return null;
+    return { hostInfo: h, endpoint: ep, webBind: wb };
+  }, 60_000, 250);
+
+  const statusOut = JSON.parse(
+    (await execFileAsync(coreBin, ["host", "status", "--json"], { env, timeout: 15_000 })).stdout,
+  );
+  assert.equal(statusOut.hostId, hostInfo.hostId, "Host status hostId must match host.json");
+  assert.equal(statusOut.generation, hostInfo.generation, "Host status generation must match");
+
+  const sessionFile = join(scratch, "session.json");
+  const session = {
+    schemaVersion: 1,
+    runId,
+    mode,
+    startedAt: new Date().toISOString(),
+    repoRoot: REPO_ROOT,
+    coreBin,
+    scratch,
+    evidenceDir,
+    sessionFile,
+    projectDir,
+    configPath,
+    modelPort: model?.port ?? null,
+    modelPid: model?.pid ?? null,
+    modelLogFile,
+    electronPid,
+    hostPid: hostInfo.pid,
+    hostId: hostInfo.hostId,
+    generation: hostInfo.generation,
+    origin: endpoint.origin,
+    websocketUrl: endpoint.websocketUrl,
+    port: webBind.port,
+    env: {
+      HOME: env.HOME,
+      TMPDIR: env.TMPDIR,
+      NO_PROXY: env.NO_PROXY,
+      no_proxy: env.no_proxy,
+      AREAL_GUI: env.AREAL_GUI,
+      AREAL_BACKEND: env.AREAL_BACKEND,
+      AREAL_CORE_BIN: env.AREAL_CORE_BIN,
+      AREAL_CORE_HOME: env.AREAL_CORE_HOME,
+      AREAL_CORE_USER_HOME: env.AREAL_CORE_USER_HOME,
+      AREAL_HARNESS_HOME: env.AREAL_HARNESS_HOME,
+      AREAL_HARNESS_CONFIG: env.AREAL_HARNESS_CONFIG,
+      AREAL_HARNESS_SERVICE_HOME: env.AREAL_HARNESS_SERVICE_HOME,
+      AREAL_CORE_CONFIG: env.AREAL_CORE_CONFIG,
+      AREAL_GUI_USER_DATA: env.AREAL_GUI_USER_DATA,
+    },
+  };
+  await writeFile(sessionFile, JSON.stringify(session, null, 2) + "\n", { mode: 0o600 });
+  await writeFile(
+    join(evidenceDir, "session-summary.json"),
+    JSON.stringify(
+      {
+        runId: session.runId,
+        mode: session.mode,
+        startedAt: session.startedAt,
+        coreBin: session.coreBin,
+        hostId: session.hostId,
+        generation: session.generation,
+        origin: session.origin,
+        projectDir: session.projectDir,
+      },
+      null,
+      2,
+    ) + "\n",
+    { mode: 0o600 },
+  );
+  console.log(JSON.stringify(session, null, 2));
+}
+
+async function loadSession(sessionPath) {
+  if (!sessionPath) throw new Error("--session <session.json> is required");
+  return JSON.parse(await readFile(resolve(sessionPath), "utf8"));
+}
+
+function sessionEnv(session) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("AREAL_")) delete env[key];
+  }
+  delete env.ELECTRON_RUN_AS_NODE;
+  return { ...env, ...session.env };
+}
+
+async function cmdDoctor(flags) {
+  const session = await loadSession(flags.session);
+  const env = sessionEnv(session);
+  const checks = [];
+  const errors = [];
+
+  // 1. 构建与源码身份一致性（Core / Runtime / Runtime-FS / Renderer）
+  if (!flags["skip-build-check"]) {
+    const buildReport = join(session.evidenceDir, `doctor-build-${Date.now()}.json`);
+    try {
+      const { stdout } = await execFileAsync(
+        "python3",
+        [join(REPO_ROOT, "scripts/verification.py"), "doctor", "--core", session.coreBin, "--report", buildReport],
+        { cwd: REPO_ROOT, timeout: 30_000 },
+      );
+      const parsed = JSON.parse(stdout);
+      checks.push({ name: "buildIdentity", passed: Boolean(parsed.passed), report: buildReport });
+      if (!parsed.passed) errors.push(...(parsed.errors ?? ["build doctor failed"]));
+    } catch (error) {
+      checks.push({ name: "buildIdentity", passed: false, report: buildReport, error: error.message });
+      errors.push(`buildIdentity: ${error.stdout || error.message}`);
+    }
+  }
+
+  // 2. 进程存活
+  const hostAlive = isPidAlive(session.hostPid);
+  checks.push({ name: "hostProcess", passed: hostAlive, pid: session.hostPid });
+  if (!hostAlive) errors.push(`Host PID ${session.hostPid} is not alive`);
+
+  if (session.modelPid) {
+    const modelAlive = isPidAlive(session.modelPid);
+    let modelHealth = false;
+    try {
+      const res = await fetch(`http://127.0.0.1:${session.modelPort}/health`, {
+        signal: AbortSignal.timeout(3_000),
+      });
+      modelHealth = res.ok;
+    } catch {}
+    checks.push({ name: "localModel", passed: modelAlive && modelHealth, pid: session.modelPid, port: session.modelPort });
+    if (!modelAlive || !modelHealth) errors.push(`Local model server unavailable on port ${session.modelPort}`);
+  }
+
+  if (session.electronPid) {
+    const electronAlive = isPidAlive(session.electronPid);
+    checks.push({ name: "electronProcess", passed: electronAlive, pid: session.electronPid });
+    if (!electronAlive) errors.push(`Electron PID ${session.electronPid} is not alive`);
+  }
+
+  // 3. Host 权威状态与归属校验（防止误驱动外部或真实用户 Host）
+  try {
+    const [statusRes, hostMeta] = await Promise.all([
+      execFileAsync(session.coreBin, ["host", "status", "--json"], {
+        env,
+        timeout: 15_000,
+      }),
+      readJsonOptional(join(session.env.AREAL_HARNESS_SERVICE_HOME, "host/host.json")),
+    ]);
+    const status = JSON.parse(statusRes.stdout);
+    const owned =
+      status.state === "running" &&
+      status.hostId === session.hostId &&
+      status.generation === session.generation &&
+      hostMeta?.pid === session.hostPid &&
+      hostMeta?.hostId === session.hostId &&
+      hostMeta?.generation === session.generation;
+    checks.push({
+      name: "hostOwnership",
+      passed: owned,
+      state: status.state,
+      executableVersion: status.executableVersion,
+      hostId: status.hostId,
+      generation: status.generation,
+      pid: hostMeta?.pid ?? null,
+    });
+    if (!owned) errors.push("Host status/metadata disagrees with session.json");
+  } catch (error) {
+    checks.push({ name: "hostOwnership", passed: false, error: error.message });
+    errors.push(`hostOwnership: ${error.message}`);
+  }
+
+  // 4. Loopback Web UI 可用性
+  try {
+    const res = await fetch(`${session.origin}/`, { signal: AbortSignal.timeout(5_000) });
+    const html = await res.text();
+    const ok = res.ok && html.includes('id="root"');
+    checks.push({ name: "webUiReady", passed: ok, origin: session.origin, status: res.status });
+    if (!ok) errors.push(`Web UI at ${session.origin} returned status=${res.status}`);
+  } catch (error) {
+    checks.push({ name: "webUiReady", passed: false, origin: session.origin, error: error.message });
+    errors.push(`webUiReady: ${error.message}`);
+  }
+
+  // 5. 只读观测：已批准网页设备与隔离项目服务
+  let webDevices = null;
+  try {
+    const { stdout } = await execFileAsync(session.coreBin, ["host", "web", "devices"], {
+      env,
+      timeout: 10_000,
+    });
+    webDevices = JSON.parse(stdout);
+    checks.push({ name: "webDevicesReadable", passed: true, count: Array.isArray(webDevices) ? webDevices.length : 0 });
+  } catch (error) {
+    checks.push({ name: "webDevicesReadable", passed: false, error: error.message });
+    errors.push(`webDevicesReadable: ${error.message}`);
+  }
+
+  let services = null;
+  try {
+    const { stdout } = await execFileAsync(session.coreBin, ["service", "list", "--json"], {
+      env,
+      timeout: 10_000,
+    });
+    services = JSON.parse(stdout);
+    checks.push({ name: "serviceInventoryReadable", passed: true, count: Array.isArray(services) ? services.length : 0 });
+  } catch (error) {
+    checks.push({ name: "serviceInventoryReadable", passed: false, error: error.message });
+    errors.push(`serviceInventoryReadable: ${error.message}`);
+  }
+
+  const report = {
+    schemaVersion: 1,
+    checkedAt: new Date().toISOString(),
+    runId: session.runId,
+    origin: session.origin,
+    passed: errors.length === 0,
+    checks,
+    errors,
+  };
+  await writeFile(
+    join(session.evidenceDir, "doctor-status.json"),
+    JSON.stringify(report, null, 2) + "\n",
+    { mode: 0o600 },
+  );
+  console.log(JSON.stringify(report, null, 2));
+  process.exit(report.passed ? 0 : 1);
+}
+
+async function cmdApproveWeb(flags, positional) {
+  const session = await loadSession(flags.session);
+  const requestId = positional[0];
+  if (!requestId) throw new Error("requestId is required: approve-web --session <file> <requestId>");
+  const scope = flags.scope ?? "observe,submit,approve,manage";
+  const env = sessionEnv(session);
+  const { stdout } = await execFileAsync(
+    session.coreBin,
+    ["host", "web", "approve", requestId, "--scope", scope],
+    { env, timeout: 15_000 },
+  );
+  process.stdout.write(stdout);
+}
+
+async function cmdCli(flags, positional) {
+  const session = await loadSession(flags.session);
+  if (!positional.length) throw new Error("Provide areal CLI args after --");
+  const env = sessionEnv(session);
+  const child = spawn(session.coreBin, positional, { stdio: "inherit", env });
+  const code = await new Promise((resolveCode, reject) => {
+    child.on("error", reject);
+    child.on("exit", (exitCode, signal) => resolveCode(exitCode ?? (signal ? 1 : 0)));
+  });
+  process.exit(code);
+}
+
+async function cmdCoreThread(flags) {
+  const session = await loadSession(flags.session);
+  const threadId = flags.thread;
+  if (!threadId) throw new Error("--thread <threadId> is required");
+  const rawWorkspace = resolve(flags.workspace ?? session.projectDir);
+  const workspace = await realpath(rawWorkspace).catch(() => rawWorkspace);
+  const env = sessionEnv(session);
+  const { readCoreThread } = await import(
+    pathToFileURL(join(GUI_ROOT, "scripts/support/core-observation.mjs")).href
+  );
+  const thread = await readCoreThread({
+    binary: session.coreBin,
+    env,
+    gui: GUI_ROOT,
+    threadId,
+    workspace,
+  });
+  const output = JSON.stringify(thread, null, 2) + "\n";
+  if (flags.out) {
+    const outPath = resolve(flags.out);
+    await mkdir(dirname(outPath), { recursive: true });
+    await writeFile(outPath, output, { mode: 0o600 });
+  }
+  process.stdout.write(output);
+}
+
+async function cmdModelLog(flags) {
+  const session = await loadSession(flags.session);
+  const raw = await readFile(session.modelLogFile, "utf8").catch(() => "");
+  const entries = raw
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  console.log(JSON.stringify(entries, null, 2));
+}
+
+async function cmdCleanup(flags) {
+  const session = await loadSession(flags.session);
+  const env = sessionEnv(session);
+  const evidence = session.evidenceDir;
+  await mkdir(evidence, { recursive: true });
+  const errors = [];
+
+  // 1. 若启动了 Electron，仅停止记录的这一个 PID。
+  if (session.electronPid && isPidAlive(session.electronPid)) {
+    try {
+      process.kill(session.electronPid, "SIGTERM");
+    } catch {}
+    await waitUntil(() => !isPidAlive(session.electronPid), 10_000, 150).catch(() => {
+      try {
+        process.kill(session.electronPid, "SIGKILL");
+      } catch {}
+    });
+  }
+
+  // 2. 用原 hostId + generation 与固定 requestId 停止隔离 Host；丢失响应时只查原回执，不重发新停止请求。
+  const stopRequestId = randomUUID();
+  const stopRef = {
+    hostId: session.hostId,
+    generation: session.generation,
+    requestId: stopRequestId,
+    strategy: "cancel",
+  };
+  await writeFile(join(evidence, "host-stop-reference.json"), JSON.stringify(stopRef, null, 2) + "\n", {
+    mode: 0o600,
+  });
+
+  let stopReceipt = null;
+  try {
+    const { stdout } = await execFileAsync(
+      session.coreBin,
+      [
+        "host",
+        "stop",
+        "--request-id",
+        stopRequestId,
+        "--expected-generation",
+        session.generation,
+        "--cancel",
+        "--json",
+      ],
+      { env, timeout: 20_000 },
+    );
+    stopReceipt = JSON.parse(stdout);
+  } catch (stopError) {
+    // 若通信中断，只查询原 requestId 的权威回执，保留 UNKNOWN 语义。
+    try {
+      const { stdout } = await execFileAsync(
+        session.coreBin,
+        ["host", "operation", stopRequestId, "--json"],
+        { env, timeout: 10_000 },
+      );
+      stopReceipt = JSON.parse(stdout);
+    } catch {
+      stopReceipt = { state: "unknown", error: stopError.message };
+    }
+  }
+  await writeFile(join(evidence, "host-stop.json"), JSON.stringify(stopReceipt, null, 2) + "\n", {
+    mode: 0o600,
+  });
+
+  // 3. 核实 Host 与该隔离环境登记的所有服务进程均已退出。
+  let remainingServices = [];
+  try {
+    await waitUntil(async () => {
+      if (isPidAlive(session.hostPid)) return false;
+      const { stdout } = await execFileAsync(session.coreBin, ["service", "list", "--json"], {
+        env,
+        timeout: 15_000,
+      });
+      const records = JSON.parse(stdout);
+      remainingServices = records.filter(
+        (r) => r.state !== "stopped" || isPidAlive(r.hostPid) || isPidAlive(r.corePid),
+      );
+      return remainingServices.length === 0;
+    }, 30_000, 200);
+  } catch (error) {
+    errors.push(`Owned Host/Core did not fully exit: ${error.message}`);
+  }
+
+  // 4. 停止本次启动的本地确定性模型进程。
+  if (session.modelPid && isPidAlive(session.modelPid)) {
+    try {
+      process.kill(session.modelPid, "SIGTERM");
+    } catch {}
+    await waitUntil(() => !isPidAlive(session.modelPid), 5_000, 100).catch(() => {
+      try {
+        process.kill(session.modelPid, "SIGKILL");
+      } catch {}
+    });
+  }
+
+  // 5. 仅删除 scratch 临时现场，绝不删除 evidenceDir。
+  assert.ok(
+    isAbsolute(session.scratch) &&
+      (session.scratch.startsWith("/tmp/areal-v-") || session.scratch.startsWith("/private/tmp/areal-v-")),
+    "Refusing to delete unexpected scratch path",
+  );
+  assert.notEqual(
+    resolve(session.scratch),
+    resolve(evidence),
+    "Scratch directory must be distinct from evidence directory",
+  );
+  await unlockTree(session.scratch);
+  await rm(session.scratch, { recursive: true, force: true, maxRetries: 5 });
+
+  const evidenceExists = await stat(evidence)
+    .then((s) => s.isDirectory())
+    .catch(() => false);
+  if (!evidenceExists) errors.push(`Evidence directory missing after cleanup: ${evidence}`);
+
+  const summary = {
+    schemaVersion: 1,
+    cleanedAt: new Date().toISOString(),
+    runId: session.runId,
+    hostPid: session.hostPid,
+    hostAlive: isPidAlive(session.hostPid),
+    modelPid: session.modelPid,
+    modelAlive: session.modelPid ? isPidAlive(session.modelPid) : false,
+    electronPid: session.electronPid,
+    electronAlive: session.electronPid ? isPidAlive(session.electronPid) : false,
+    stopState: stopReceipt?.state ?? stopReceipt?.status ?? "unknown",
+    remainingServices,
+    scratchRemoved: true,
+    evidenceDir: evidence,
+    evidencePreserved: evidenceExists,
+    passed: errors.length === 0,
+    errors,
+  };
+  await writeFile(join(evidence, "cleanup.json"), JSON.stringify(summary, null, 2) + "\n", {
+    mode: 0o600,
+  });
+  console.log(JSON.stringify(summary, null, 2));
+  process.exit(summary.passed ? 0 : 1);
+}
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  if (!command || command === "-h" || command === "--help") usage();
+  if (command === "_serve-model") {
+    await runInternalModelServer(rest[0], rest[1], rest[2] ?? "");
+    return;
+  }
+  const { flags, positional } = parseFlags(rest);
+  switch (command) {
+    case "launch":
+      await cmdLaunch(flags);
+      break;
+    case "doctor":
+      await cmdDoctor(flags);
+      break;
+    case "approve-web":
+      await cmdApproveWeb(flags, positional);
+      break;
+    case "cli":
+      await cmdCli(flags, positional);
+      break;
+    case "core-thread":
+      await cmdCoreThread(flags);
+      break;
+    case "model-log":
+      await cmdModelLog(flags);
+      break;
+    case "cleanup":
+      await cmdCleanup(flags);
+      break;
+    default:
+      usage();
+  }
+}
+
+main().catch((error) => {
+  console.error(error?.stack || String(error));
+  process.exit(1);
+});
