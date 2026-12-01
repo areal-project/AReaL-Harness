@@ -366,6 +366,9 @@ impl Host {
                         local["phase"] == "running" && local["address"] == profile["origin"],
                         "start the local Relay before selecting it"
                     );
+                } else if profile["kind"] == "bot" {
+                    enrollment::https_base_url(&profile["origin"])
+                        .map_err(|_| anyhow::anyhow!("invalid bot Relay profile"))?;
                 } else {
                     let origin = url::Url::parse(
                         profile["origin"]

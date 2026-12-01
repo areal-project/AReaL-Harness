@@ -39,10 +39,33 @@ pub(super) fn normalize_relay_path(raw_url: &str, parsed_path: &str) -> Result<S
     Ok(trimmed.to_owned())
 }
 
+/// Validates a strict pure HTTPS origin (`https://relay.example.org`, no path, no trailing slash)
+/// for standalone `authMode: "code"` relay enrollment.
+pub(super) fn origin(value: &Value) -> Result<String> {
+    let value = value
+        .as_str()
+        .map(str::trim)
+        .ok_or_else(|| error("invalid-origin", "Remote network: invalid-origin"))?;
+    let parsed = url::Url::parse(value)
+        .map_err(|_| error("invalid-origin", "Remote network: invalid-origin"))?;
+    let origin = parsed.origin().ascii_serialization();
+    ensure!(
+        parsed.scheme() == "https"
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.path() == "/"
+            && parsed.query().is_none()
+            && parsed.fragment().is_none()
+            && value == origin,
+        error("invalid-origin", "Remote network: invalid-origin")
+    );
+    Ok(origin)
+}
+
 /// Validates and normalizes an HTTPS Relay Base URL, accepting either a pure HTTPS origin
 /// (`https://relay.example.org`) or a clean path-prefixed HTTPS Base URL
 /// (`https://gateway.example.org/app/bot/relay`), with no trailing slash.
-pub(super) fn origin(value: &Value) -> Result<String> {
+pub(super) fn https_base_url(value: &Value) -> Result<String> {
     let value = value
         .as_str()
         .map(str::trim)
@@ -71,11 +94,11 @@ pub(super) fn origin(value: &Value) -> Result<String> {
 /// any caller-provided override stays strictly under the same HTTPS gateway origin & prefix
 /// so the Bot Bearer token is never transmitted to an untrusted host.
 pub(super) fn bot_relay_base(gateway_url: &str, requested: Option<&Value>) -> Result<String> {
-    let gw = origin(&json!(gateway_url))?;
+    let gw = https_base_url(&json!(gateway_url))?;
     let expected = format!("{gw}/relay");
     if let Some(req_val) = requested {
         if !req_val.is_null() && req_val.as_str().map(str::trim).unwrap_or_default() != "" {
-            let normalized = origin(req_val)?;
+            let normalized = https_base_url(req_val)?;
             ensure!(
                 normalized == expected,
                 error(
@@ -380,16 +403,23 @@ mod tests {
             origin(&json!("https://relay.example.org")).unwrap(),
             "https://relay.example.org"
         );
+        assert!(origin(&json!("https://relay.example.org/")).is_err());
+        assert!(origin(&json!("https://relay.example.org/path")).is_err());
+
         assert_eq!(
-            origin(&json!("https://gateway.example.org/app/bot/relay/")).unwrap(),
+            https_base_url(&json!("https://relay.example.org")).unwrap(),
+            "https://relay.example.org"
+        );
+        assert_eq!(
+            https_base_url(&json!("https://gateway.example.org/app/bot/relay/")).unwrap(),
             "https://gateway.example.org/app/bot/relay"
         );
-        assert!(origin(&json!("https://gateway.example.org/app/../secret")).is_err());
-        assert!(origin(&json!("https://gateway.example.org/app/../")).is_err());
-        assert!(origin(&json!("https://gateway.example.org/./")).is_err());
-        assert!(origin(&json!("https://gateway.example.org/app//relay")).is_err());
-        assert!(origin(&json!("https://gateway.example.org/app/bot/relay?x=1")).is_err());
-        assert!(origin(&json!("http://gateway.example.org/app/bot/relay")).is_err());
+        assert!(https_base_url(&json!("https://gateway.example.org/app/../secret")).is_err());
+        assert!(https_base_url(&json!("https://gateway.example.org/app/../")).is_err());
+        assert!(https_base_url(&json!("https://gateway.example.org/./")).is_err());
+        assert!(https_base_url(&json!("https://gateway.example.org/app//relay")).is_err());
+        assert!(https_base_url(&json!("https://gateway.example.org/app/bot/relay?x=1")).is_err());
+        assert!(https_base_url(&json!("http://gateway.example.org/app/bot/relay")).is_err());
 
         assert_eq!(
             bot_relay_base("https://gateway.example.org/app/bot", None).unwrap(),
