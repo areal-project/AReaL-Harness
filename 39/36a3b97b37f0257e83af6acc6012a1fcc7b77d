@@ -1,0 +1,30 @@
+core/engine/src/tools.rs
+  s_4063e356dfec40::t_b8cd637df4c5da 988-991,1383,1555,1566,1634-1637
+  s_4063e356dfec40::t_665dc1eded6f6e 1633,1638-1639
+core/engine/src/tools/skill.rs
+  s_4063e356dfec40::t_665dc1eded6f6e 66
+core/engine/src/tools/results.rs
+  s_4063e356dfec40::t_b8cd637df4c5da 161-165,167-176,178-181,302,307-308,1547-1564,1568-1571,1579,1597-1600,1614-1619,1633-1634,1642-1644
+  s_4063e356dfec40::t_c858b932224c19 1414-1420,1467,1505,1565-1567,1572-1577,1596,1601,1607
+  s_4063e356dfec40::t_665dc1eded6f6e 12-23,301,303-306,313-314,338,377,397-399,410
+docs/guides/tools.md
+  s_4063e356dfec40::t_b8cd637df4c5da 197
+docs/guides/tools.en.md
+  s_4063e356dfec40::t_b8cd637df4c5da 194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "3936a3b97b37f0257e83af6acc6012a1fcc7b77d",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
