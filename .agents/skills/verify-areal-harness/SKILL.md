@@ -127,7 +127,19 @@ Do not rely solely on UI text. Verify mutations against authoritative Core state
   --session /tmp/areal-v-<runId>/session.json
 ```
 
-### 5. Existing repo regression harnesses (do not duplicate)
+### 5. P0 Conversation & Composer UX Scorecard
+
+For P0 conversation and Composer changes, run the one-shot UX Scorecard helper to evaluate functional facts + Core authority, response latency (`clients/gui/scripts/ux-checks.mjs`), editor DOM continuity, state honesty, `@axe-core/playwright` accessibility scans, and wide/narrow + dark/light visual captures in a single isolated run:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs \
+  --name <runId> \
+  --evidence /tmp/areal-p0-scorecard-<runId>
+```
+
+Pass `--strict-a11y` to fail on `serious` axe-core findings as well as `critical` ones. Outputs `p0-ux-scorecard.json`, `p0-ux-scorecard.md`, `core-thread.json`, `model-log.json`, screenshots, and ARIA snapshots inside `<evidenceDir>`, then automatically runs `verify-env.mjs cleanup`.
+
+### 6. Existing repo regression harnesses (do not duplicate)
 
 For full regression suites and desktop/fault-injection contracts, invoke the registered scripts in `clients/gui/scripts/test-manifest.json` (guided by [testing](../testing/SKILL.md)):
 
@@ -181,6 +193,7 @@ All shipped helper commands live in `.agents/skills/verify-areal-harness/scripts
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs core-thread --session <session.json> --thread <id>` | Authoritative Core `thread/read` observation via `clients/gui/scripts/support/core-observation.mjs` |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs model-log --session <session.json>` | Read outbound local model request metadata |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cleanup --session <session.json>` | Stop owned processes by original identity/PID, delete scratch, preserve evidence |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs [--name <id>] [--evidence <dir>] [--strict-a11y]` | Run end-to-end P0 Conversation & Composer UX Scorecard (functional + Core authority + latency + honesty + axe a11y + visual matrix + cleanup) |
 
 ## Feature Map
 

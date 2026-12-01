@@ -242,10 +242,13 @@ async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
         res.write(chunk({ content: "已使用新模型回复" }) + chunk({}, "stop"));
       } else if (userText === "取消后的继续消息") {
         res.write(chunk({ content: "取消后继续完成" }) + chunk({}, "stop"));
-      } else if (String(userText).includes("[direct]") || !tools.length) {
+      } else if (String(userText).includes("[direct]")) {
         res.write(
           chunk({ content: `VERIFIED_DIRECT_OK:${request.model ?? "fixture"}` }) + chunk({}, "stop"),
         );
+      } else if (!tools.length) {
+        // 无工具的辅助请求（如 Composer 下一步预测）返回自然语言，避免伪装成原始错误码。
+        res.write(chunk({ content: "继续补充边界测试" }) + chunk({}, "stop"));
       } else if (userText === "准备一处侧边审查改动") {
         res.write(
           toolResults === 0
