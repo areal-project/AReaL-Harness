@@ -79,8 +79,8 @@
   cursor: crosshair;
 }
 .shared-browser-annotation .browser-region-selection {
-  border-color: #4795ff;
-  background: #4795ff12;
+  border-color: var(--color-annotation-region-border);
+  background: var(--color-annotation-region-bg);
 }
 .browser-annotation-dock {
   position: absolute;
@@ -103,8 +103,8 @@
   padding: 0 calc(var(--spacing-inline) / 2);
 }
 .browser-annotation-dock [aria-pressed="true"] {
-  color: #91c5ff;
-  background: #4795ff26;
+  color: var(--color-annotation-selected-foreground);
+  background: var(--color-annotation-selected-surface);
 }
 .browser-annotation-context {
   position: absolute;

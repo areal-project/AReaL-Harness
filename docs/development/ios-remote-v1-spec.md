@@ -111,7 +111,7 @@ interface Lifecycle { onActive(fn: () => void): void; onBackground(fn: () => voi
 1. 首次打开 App 显示“连接电脑”页：主按钮“扫描配对二维码”，次按钮“粘贴配对链接”。说明文字：“在电脑的「设置 → 手机连接」里选择 Relay，生成配对二维码。”
 2. 解析链接：origin 必须是 `https:` 且不带路径、用户名、端口以外的内容；fragment 用 `remoteLocator` 校验 `host` 与 `room`，`invite` 必须是 64 位十六进制。解析后立刻从内存里丢掉原始链接字符串，邀请秘密只保存在本次配对流程的变量里，不写日志、不写钥匙串。
 3. 用 Relay origin 构造 `wss://<relay-host>/remote/socket`（与现有 Relay 客户端相同的路径），交给 `createRemoteWire(socket, {room})`，再走现有 Noise 握手。对端公钥与 `host` 不一致时中止，不发送邀请。
-4. 校验通过后在 hello 里发送 `inviteSecret`，`clientKind: "ios"`（新增字段，见下文），显示名默认取 iOS 设备名（如“sailfish 的 iPhone”），可在配对前修改。
+4. 校验通过后在 hello 里发送 `inviteSecret`，`clientKind: "ios"`（新增字段，见下文），显示名默认取 iOS 设备名（如“用户的 iPhone”），可在配对前修改。
 5. 收到 `pairing` 后显示“请回到电脑确认”和本机完整指纹，提示逐字核对。电脑端选择项目与 Observer/Operator 预设并确认，保存成功后返回 `ready`。
 6. 收到 `ready` 后把设备私钥、Host pin、Relay origin、room、grant revision 原子写入钥匙串。写入失败要明确报错，并提示“本次可以使用，但下次需要重新配对”。
 

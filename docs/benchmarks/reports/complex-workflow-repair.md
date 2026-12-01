@@ -67,4 +67,4 @@ AReaL 为 macOS arm64 debug/dev 包，关闭调试符号、未改变优化级别
 
 ## 证据
 
-[机器可核验摘要](complex-workflow-repair.json)保留逐次成败、停止、用量缺口、配对、源码身份、完整检查和全部候选尝试。完整本地材料归档于 `/Users/louis/Desktop/Agent训练数据与Benchmark/AReaL-Harness-ComplexWork8-v1.1`：`04_质量审计与复验证据/report.html` 含逐线程时间线、浏览器截图和原始 HTTP/SSE；`candidate-v2` 含冻结源码差量、完整包、固定排程与前后完整性。原始材料未随仓库公开，不能据摘要声称第三方已取得完整复现材料。
+[机器可核验摘要](complex-workflow-repair.json)保留逐次成败、停止、用量缺口、配对、源码身份、完整检查和全部候选尝试。完整本地材料归档于 `<local-benchmark-archive>/AReaL-Harness-ComplexWork8-v1.1`：`04_质量审计与复验证据/report.html` 含逐线程时间线、浏览器截图和原始 HTTP/SSE；`candidate-v2` 含冻结源码差量、完整包、固定排程与前后完整性。原始材料未随仓库公开，不能据摘要声称第三方已取得完整复现材料。

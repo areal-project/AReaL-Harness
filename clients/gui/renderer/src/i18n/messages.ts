@@ -20,6 +20,9 @@ import { settingsSearchMessages } from "./messages/settingsSearch.js";
 import { errorMessages } from "./messages/errors.js";
 import { userStateMessages } from "./messages/userStates.js";
 import { botMessages } from "./messages/bots.js";
+import { botChatMessages } from "./messages/botsChat.js";
+import { botInspectorMessages } from "./messages/botsInspector.js";
+import { botServicesMessages } from "./messages/botsServices.js";
 import { labsMessages } from "./messages/labs.js";
 
 export type AppLocale = "zh-CN" | "en";
@@ -47,6 +50,9 @@ export const messages = {
   ...errorMessages,
   ...userStateMessages,
   ...botMessages,
+  ...botChatMessages,
+  ...botInspectorMessages,
+  ...botServicesMessages,
   ...labsMessages,
 } as const satisfies Record<string, MessagePair>;
 export type MessageId = keyof typeof messages;

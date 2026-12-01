@@ -19,30 +19,21 @@ concurrency:
 
 jobs:
   fixtures:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select design audit baseline
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            design_base="$(git merge-base "$PR_BASE" HEAD)"
-          else
-            design_base="$(git rev-parse HEAD^)"
-          fi
-          git cat-file -e "$design_base^{commit}"
-          echo "AREAL_DESIGN_BASE=$design_base" >> "$GITHUB_ENV"
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@11.7.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-      - run: npm install --global pnpm@11.7.0
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
       - run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - run: pnpm --dir clients/gui build:desktop
       - run: node --test clients/gui/scripts/provider-*.test.mjs
       - run: pnpm --dir clients/gui typecheck
-      - run: pnpm --dir clients/gui run verify

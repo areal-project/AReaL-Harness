@@ -203,38 +203,38 @@ export function AskUserQuestion({
                 <nav className="ask-user-navigation" aria-label="问题导航">
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon-xs"
+                    variant="ghost-subtle"
+                    size="icon-sm"
                     aria-label="上一题"
                     disabled={locked || index === 0}
                     onClick={() => setIndex(index - 1)}
                   >
-                    <ChevronLeft />
+                    <ChevronLeft className="size-3.5" />
                   </Button>
                   <span aria-live="polite">
                     {index + 1} / {questions.length}
                   </span>
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon-xs"
+                    variant="ghost-subtle"
+                    size="icon-sm"
                     aria-label="查看下一题"
                     disabled={locked || index === questions.length - 1}
                     onClick={() => setIndex(index + 1)}
                   >
-                    <ChevronRight />
+                    <ChevronRight className="size-3.5" />
                   </Button>
                 </nav>
               )}
               <Button
                 type="button"
-                variant="ghost"
-                size="icon-xs"
+                variant="ghost-subtle"
+                size="icon-sm"
                 aria-label="收起问题"
                 disabled={busy || submitted}
                 onClick={() => setCollapsed(true)}
               >
-                <X />
+                <X className="size-3.5" />
               </Button>
             </>
           }

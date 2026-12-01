@@ -370,10 +370,7 @@ try {
     until: page.locator(".composer-queue"),
   });
   record(w2QueueCheck);
-  await approval
-    .getByRole("button", { name: /允许/ })
-    .first()
-    .click();
+  await approval.getByRole("button", { name: /允许/ }).first().click();
   await page
     .getByText(reply.split("\n")[0].replace("## ", ""))
     .first()
@@ -441,10 +438,7 @@ try {
   const pendingApproval = page
     .getByTestId("chat-view")
     .locator('.decision-card[data-interaction="approval"]');
-  await pendingApproval
-    .getByRole("button", { name: /拒绝/ })
-    .first()
-    .click();
+  await pendingApproval.getByRole("button", { name: /拒绝/ }).first().click();
   await pendingApproval.waitFor({ state: "detached", timeout: 60_000 });
   await page
     .locator('[data-turn-status="completed"][data-latest-turn="true"]')
@@ -617,11 +611,14 @@ try {
   record(await inspectPage(page, "W2b UNKNOWN 原请求核对"));
   await shot("done");
   record(await inspectPage(page, "W2 本轮完成"));
-  await pendingApproval
-    .getByRole("button", { name: /拒绝/ })
-    .first()
-    .click();
+  // 先关闭审查评论浮层，再拒绝审批并等待本轮真正结算，避免浮层拦截或断连重连期间提前 reload 导致审批悬空。
+  await page.keyboard.press("Escape");
+  await pendingApproval.getByRole("button", { name: /拒绝/ }).first().click();
   await pendingApproval.waitFor({ state: "detached", timeout: 60_000 });
+  await page
+    .locator('[data-turn-status="completed"][data-latest-turn="true"]')
+    .filter({ hasText: "触发 UNKNOWN 核对" })
+    .waitFor({ timeout: 60_000 });
 
   // 旅程 W3：刷新后对话还在（Host 是唯一真相，不靠页面内存）。
   await page.reload();
@@ -652,10 +649,7 @@ try {
     .filter({ hasText: "准备一处侧边审查改动" });
   await reviewTurn.or(sideApproval).first().waitFor({ timeout: 60_000 });
   if (await sideApproval.isVisible()) {
-    await sideApproval
-      .getByRole("button", { name: /允许/ })
-      .first()
-      .click();
+    await sideApproval.getByRole("button", { name: /允许/ }).first().click();
   }
   // 历史窗口延迟读取成功工具的正文；审查入口需要原文件回执。
   await reviewTurn.getByRole("button", { name: /工作了/ }).click();
@@ -692,10 +686,7 @@ try {
     .filter({ hasText: "侧边：这个函数叫什么" });
   await completedSideTurn.or(sideApproval).first().waitFor({ timeout: 60_000 });
   if (await sideApproval.isVisible()) {
-    await sideApproval
-      .getByRole("button", { name: /拒绝/ })
-      .first()
-      .click();
+    await sideApproval.getByRole("button", { name: /拒绝/ }).first().click();
     await sideApproval.waitFor({ state: "detached", timeout: 60_000 });
   }
   await completedSideTurn.waitFor({ timeout: 60_000 });

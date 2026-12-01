@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "./components/ui/dialog.js";
 import { Input } from "./components/ui/input.js";
@@ -165,7 +166,7 @@ export function ScheduledTaskDialog({
             autoFocus={!editing}
             onChange={(event) => set({ objective: event.target.value })}
           />
-          <div className="grid gap-2 rounded-control border border-border p-2">
+          <div className="scheduled-edit-group">
             <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
               <span id="scheduled-edit-repeat">{t("operations.schedules.repeat")}</span>
               <Select
@@ -284,19 +285,24 @@ export function ScheduledTaskDialog({
           <div>
             <Button
               size="sm"
-              variant="ghost"
+              variant="ghost-subtle"
               aria-expanded={advanced}
               aria-controls="scheduled-edit-advanced"
               onClick={() => setAdvanced(!advanced)}
             >
-              {t("operations.schedules.advanced")}
+              <span>{t("operations.schedules.advanced")}</span>
+              <ChevronDown
+                className={
+                  advanced
+                    ? "size-3.5 rotate-180 transition-transform"
+                    : "size-3.5 transition-transform"
+                }
+                aria-hidden="true"
+              />
             </Button>
           </div>
           {advanced && (
-            <div
-              id="scheduled-edit-advanced"
-              className="grid gap-2 rounded-control border border-border p-2"
-            >
+            <div id="scheduled-edit-advanced" className="scheduled-edit-group">
               <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
                 <span id="scheduled-edit-model">{t("operations.schedules.model")}</span>
                 <Select
@@ -360,10 +366,14 @@ export function ScheduledTaskDialog({
           )}
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
-            <Button variant="ghost" disabled={saving} onClick={onClose}>
+            <Button variant="secondary" shape="pill" disabled={saving} onClick={onClose}>
               {t("operations.schedules.cancelEdit")}
             </Button>
-            <Button disabled={saving || !form.objective.trim()} onClick={() => void save()}>
+            <Button
+              shape="pill"
+              disabled={saving || !form.objective.trim()}
+              onClick={() => void save()}
+            >
               {saving
                 ? t("operations.schedules.saving")
                 : t(editing ? "operations.schedules.save" : "operations.schedules.create")}

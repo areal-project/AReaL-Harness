@@ -12,7 +12,7 @@ async function tabTo(page, target) {
 
 export async function runAccessibilityKeyboard(page, checks) {
   const origin = new URL(page.url()).origin;
-  for (const decision of ["拒绝 Esc", "允许一次"]) {
+  for (const decision of ["拒绝", "允许一次"]) {
     await page.goto(`${origin}/design-system.html?content-system`);
     const region = page.getByRole("region", { name: "内容与决策系统", exact: true });
     const approval = region.getByRole("region", { name: "审批预览", exact: true });

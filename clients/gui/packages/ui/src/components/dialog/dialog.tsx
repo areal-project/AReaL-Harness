@@ -76,8 +76,14 @@ function DialogContent({
           size !== "fullscreen" &&
             (placement === "bottom"
               ? "inset-x-0 bottom-0"
-              : "top-1/2 left-1/2 max-w-[calc(100%-var(--spacing-field)*2)] -translate-x-1/2 -translate-y-1/2"),
-          size === "sm" && "max-w-md",
+              : "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"),
+          // 居中模态弹窗默认内置宽度上限与视口留白，避免调用方漏传 size 时撑成全屏横幅。
+          size === "default" &&
+            placement === "center" &&
+            "max-w-[min(32rem,calc(100%-var(--spacing-field)*2))]",
+          size === "sm" &&
+            placement === "center" &&
+            "max-w-[min(28rem,calc(100%-var(--spacing-field)*2))]",
           size === "md" && "w-[min(520px,calc(100vw-32px))] max-w-[calc(100vw-32px)]",
           size === "lg" &&
             "w-[min(640px,calc(100vw-32px))] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-48px)] flex flex-col",

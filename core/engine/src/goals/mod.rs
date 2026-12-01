@@ -305,11 +305,23 @@ impl Engine {
             let (mut candidate, turn) =
                 engine.prepare_turn(&candidate, vec![Input::text(request.objective)])?;
             let permit = engine.reserve_active_turn()?;
-            let budget = Budget::open(engine.store.root(), &goal).map_err(invalid)?;
-            budget.flush().await.map_err(invalid)?;
+            engine
+                .check_bind_goal_task(&request.request_id, &goal)
+                .await?;
+            let budget = Budget::open(engine.store.root(), &goal)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            budget
+                .flush()
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            // 预算日志落盘后若绑定失败，不再以 Conflict/Invalid 报告为可安全重放的 rejected。
             let (task_id, run_id) = engine
                 .bind_goal_task(&identity, &request.request_id, &goal)
-                .await?;
+                .await
+                .map_err(|e| match e {
+                    Error::Storage(_) | Error::Exhausted(_) | Error::OperationOutcome(_) => e,
+                    other => Error::Storage(other.to_string()),
+                })?;
             let result = {
                 let mut value = projection(&candidate);
                 value["turnId"] = json!(turn.id);
@@ -405,6 +417,9 @@ impl Engine {
             {
                 return Err(Error::Conflict);
             }
+            engine
+                .check_goal_task_control(&request.goal_id, &action)
+                .await?;
             if action == "resume" && !engine.task_goal_can_resume(&request.goal_id).await? {
                 return Err(Error::Conflict);
             }
@@ -520,8 +535,19 @@ impl Engine {
                         &state.thread.desktop.as_ref().unwrap().configuration,
                     )?;
                     budget.acknowledge_usage();
-                    budget.flush().await.map_err(invalid)?;
-                    engine.ensure_goal_task(&identity, goal).await?;
+                    budget
+                        .flush()
+                        .await
+                        .map_err(|e| Error::Storage(e.to_string()))?;
+                    engine
+                        .ensure_goal_task(&identity, goal)
+                        .await
+                        .map_err(|e| match e {
+                            Error::Storage(_)
+                            | Error::Exhausted(_)
+                            | Error::OperationOutcome(_) => e,
+                            other => Error::Storage(other.to_string()),
+                        })?;
                     goal.status = GoalStatus::Active;
                     goal.reason = None;
                     goal.unreported_turns = 0;
@@ -605,6 +631,7 @@ impl Engine {
             } else {
                 emit(&cell, &state.thread);
             }
+            // 线程与回执已落盘，后续任务同步失败不能按前置 rejected 上报，必须保留 UNKNOWN 语义。
             engine
                 .sync_goal_task_control(
                     &state.thread,
@@ -612,7 +639,11 @@ impl Engine {
                     &action,
                     previous_goal.as_ref(),
                 )
-                .await?;
+                .await
+                .map_err(|e| match e {
+                    Error::Storage(_) | Error::OperationOutcome(_) => e,
+                    other => Error::Storage(other.to_string()),
+                })?;
             if action == "resume" {
                 engine.spawn_goal_scheduler();
                 engine.goals.request(&state.thread.id);

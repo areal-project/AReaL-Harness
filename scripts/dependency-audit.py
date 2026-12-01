@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCANS = [
@@ -34,34 +35,89 @@ def outcome(code, document):
     return "vulnerabilities" if hits else ("clean" if code == 0 else "scan_error")
 
 
-def scan_all(scans=SCANS, run=subprocess.run, root=ROOT):
+def scan_all(scans=SCANS, run=subprocess.run, root=ROOT, retries=0, sleep=time.sleep):
     results = []
     for name, command, directory in scans:
-        try:
-            process = run(
-                command, cwd=root / directory, text=True, capture_output=True, timeout=180
-            )
+        result = None
+        for attempt in range(retries + 1):
             try:
-                document = json.loads(process.stdout)
-            except json.JSONDecodeError:
-                document = None
-            result = {
-                "name": name,
-                "status": outcome(process.returncode, document),
-                "exitCode": process.returncode,
-                "report": document,
-                "stderr": process.stderr[-8192:],
-            }
-        except (OSError, subprocess.TimeoutExpired) as error:
-            result = {"name": name, "status": "scan_error", "error": str(error)}
+                process = run(
+                    command, cwd=root / directory, text=True, capture_output=True, timeout=180
+                )
+                try:
+                    document = json.loads(process.stdout)
+                except json.JSONDecodeError:
+                    document = None
+                result = {
+                    "name": name,
+                    "status": outcome(process.returncode, document),
+                    "exitCode": process.returncode,
+                    "report": document,
+                    "stderr": process.stderr[-8192:],
+                }
+            except (OSError, subprocess.TimeoutExpired) as error:
+                result = {"name": name, "status": "scan_error", "error": str(error)}
+            # 仅对瞬时扫描故障（网络/注册表 5xx/超时）做有界重试，真实漏洞命中立即返回。
+            if result["status"] != "scan_error" or attempt == retries:
+                break
+            sleep(2 * (attempt + 1))
         results.append(result)
     return results
+
+
+def summarize_scan(item):
+    summary = {"name": item["name"], "status": item["status"]}
+    report = item.get("report")
+    if item["status"] == "vulnerabilities" and isinstance(report, dict):
+        advisories = []
+        rust_list = (report.get("vulnerabilities") or {}).get("list")
+        if isinstance(rust_list, list):
+            for entry in rust_list:
+                adv = entry.get("advisory") or {}
+                pkg = entry.get("package") or {}
+                advisories.append(
+                    {
+                        "id": adv.get("id"),
+                        "package": pkg.get("name"),
+                        "version": pkg.get("version"),
+                        "patched": (entry.get("versions") or {}).get("patched"),
+                    }
+                )
+        elif isinstance(report.get("advisories"), dict):
+            for adv in report["advisories"].values():
+                if not isinstance(adv, dict):
+                    continue
+                advisories.append(
+                    {
+                        "id": adv.get("github_advisory_id") or str(adv.get("id", "")),
+                        "package": adv.get("module_name"),
+                        "severity": adv.get("severity"),
+                        "patched": adv.get("patched_versions"),
+                    }
+                )
+        elif isinstance(report.get("vulnerabilities"), dict):
+            for name, entry in report["vulnerabilities"].items():
+                if not isinstance(entry, dict):
+                    continue
+                advisories.append(
+                    {
+                        "package": name,
+                        "severity": entry.get("severity"),
+                    }
+                )
+        if advisories:
+            summary["advisories"] = advisories
+    elif item["status"] == "scan_error":
+        detail = item.get("error") or (item.get("stderr") or "").strip().splitlines()[-1:]
+        if detail:
+            summary["error"] = detail if isinstance(detail, str) else detail[0]
+    return summary
 
 
 if __name__ == "__main__":
     output = ROOT / "target/ci/audit"
     output.mkdir(parents=True, exist_ok=True)
-    results = scan_all()
+    results = scan_all(retries=2)
     revision = subprocess.run(
         ["git", "-C", str(Path.home() / ".cargo/advisory-db"), "rev-parse", "HEAD"],
         text=True,
@@ -77,7 +133,7 @@ if __name__ == "__main__":
         json.dumps(
             {
                 "rustsecRevision": report["rustsecRevision"],
-                "scans": [{"name": item["name"], "status": item["status"]} for item in results],
+                "scans": [summarize_scan(item) for item in results],
             }
         )
     )

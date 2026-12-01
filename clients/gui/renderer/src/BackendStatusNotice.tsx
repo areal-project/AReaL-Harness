@@ -12,6 +12,7 @@ export type BackendStatusProps = {
   update: Snapshot["backendUpdate"];
   lifecycle?: Snapshot["lifecycle"];
   summary?: Snapshot["serviceSummary"];
+  hostIdentity?: string;
   currentCommands?: boolean;
   pending: boolean;
   error: string;
@@ -89,10 +90,18 @@ function backendPresentation({
     diagnostic = error;
     action = "update";
   } else if (connection?.state === "ready" && update?.state === "pending") {
-    message = "backend.updatePending";
-    diagnostic = error || update.message;
-    tone = "info";
-    action = "update";
+    if (update.kind === "unresolved") {
+      // 未决交接不能误导用户“任务继续运行”或直接盲目重发更新，必须先检查原状态。
+      message = "backend.operationUnconfirmed";
+      diagnostic = error || update.message;
+      tone = "warning";
+      action = "check";
+    } else {
+      message = "backend.updatePending";
+      diagnostic = error || update.message;
+      tone = "info";
+      action = "update";
+    }
   } else if (connection?.state === "ready") {
     return null;
   } else {
@@ -113,7 +122,6 @@ function backendPresentation({
     !!action &&
     ![
       "backend.reconnecting",
-      "backend.updatePending",
       "backend.checkState",
       "backend.stopped",
       "backend.stoppedConfirmed",
@@ -130,21 +138,40 @@ export function BackendStatusNotice(props: BackendStatusProps) {
   const presentation = backendPresentation(props);
   const message = presentation?.message;
   const tone = presentation?.tone;
+  const dismissKey =
+    message === "backend.updatePending"
+      ? `updatePending:${props.hostIdentity ?? "current"}:${props.update?.kind ?? "busy"}`
+      : "";
   const key = presentation?.notify
-    ? `${props.lifecycle?.requestId ?? ""}:${presentation.message}`
+    ? message === "backend.updatePending"
+      ? dismissKey
+      : `${props.lifecycle?.requestId ?? ""}:${presentation.message}`
     : "";
+  const dismissedKeys = useRef<Set<string>>(new Set());
   const onAction = useRef(props.onAction);
   onAction.current = props.onAction;
   useEffect(() => {
     if (!key || !message || !tone) return;
+    if (dismissKey && dismissedKeys.current.has(dismissKey)) return;
     const announce = () => {
       toast(t(message), tone, {
         key: `backend:${key}`,
+        ...(dismissKey ? { onDismiss: () => dismissedKeys.current.add(dismissKey) } : {}),
         actions: (
           <>
             {presentation.action === "reconnect" && (
               <Button variant="ghost" size="sm" onClick={() => onAction.current("reconnect")}>
                 {t("backend.reconnect")}
+              </Button>
+            )}
+            {presentation.action === "update" && (
+              <Button variant="ghost" size="sm" onClick={() => onAction.current("update")}>
+                {t("backend.update")}
+              </Button>
+            )}
+            {presentation.action === "check" && (
+              <Button variant="ghost" size="sm" onClick={() => onAction.current("check")}>
+                {t("backend.check")}
               </Button>
             )}
             <Button variant="ghost" size="sm" onClick={() => onAction.current("status")}>
@@ -164,7 +191,7 @@ export function BackendStatusNotice(props: BackendStatusProps) {
     }
     announce();
     return () => dismissToast(`backend:${key}`);
-  }, [key, message, tone, presentation?.action, t]);
+  }, [key, dismissKey, message, tone, presentation?.action, t]);
   return null;
 }
 

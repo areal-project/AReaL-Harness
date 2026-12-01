@@ -577,7 +577,7 @@ async function verifySliceConditions(request, filename, stage) {
         "approval action is visible and reachable",
       );
     }
-    await focusGeometry(page, button("拒绝 Esc"), `${stage} ${condition.name} deny action`);
+    await focusGeometry(page, button("拒绝"), `${stage} ${condition.name} deny action`);
     await focusGeometry(page, button("允许一次"), `${stage} ${condition.name} allow action`);
     assert.equal(
       interaction(await state(), "approval").requestId,
@@ -869,7 +869,7 @@ try {
     if (taskSlice) await verifySliceConditions(denial, "denied.txt", "denied");
     assert.equal(await input().isVisible(), false, "approval replaces ordinary input");
     assert.equal(await approval().locator(".decision-card-label").innerText(), "工具");
-    await tabTo(page, button("拒绝 Esc"));
+    await tabTo(page, button("拒绝"));
     await page.keyboard.press("Enter");
     await done();
     await assertDecision(denial, "deny", "denied.txt");

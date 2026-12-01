@@ -83,6 +83,7 @@
 | `--radius-micro` | `var(--radius-xs)` | 行内代码、键帽与微型徽标圆角（4px 档） |
 | `--radius-compact` | `var(--radius-sm)` | 紧凑按钮、小型标签与紧凑行圆角（6px 档） |
 | `--radius-composer-large` | `var(--radius-4xl)` | 大输入区与大型检查面板外框圆角（24px 档） |
+| `--radius-annotation-editor` | `22px` | 浏览器批注气泡编辑器固定胶囊圆角（22px） |
 | `--radius-2xs` | `calc(2px * var(--corner-radius-scale))` | Codex 9 档圆角阶梯：微型指示器与进度条圆角 |
 | `--radius-xs` | `calc(4px * var(--corner-radius-scale))` | Codex 9 档圆角阶梯：行内代码与微型徽章圆角 |
 | `--radius-sm` | `calc(6px * var(--corner-radius-scale))` | Codex 9 档圆角阶梯：紧凑按钮与小型标签圆角 |
@@ -149,6 +150,39 @@
 | `--color-theme-preview-dark-bg` | `#1c1c1f` | 外观主题缩略图深色画布背景 |
 | `--color-theme-preview-dark-sidebar` | `#28282c` | 外观主题缩略图深色侧栏背景 |
 | `--color-theme-preview-dark-bar` | `#4b4b52` | 外观主题缩略图深色占位条颜色 |
+| `--color-qr-surface` | `#ffffff` | 配对二维码固定纯白底板，不随主题反转以保证扫码对比度 |
+| `--color-annotation-marker-border` | `#bddbff` | 浏览器批注编号标记固定浅蓝描边 |
+| `--color-annotation-marker-fg` | `#ffffff` | 浏览器批注编号标记固定白色前景 |
+| `--color-annotation-marker-bg` | `#368bee` | 浏览器批注编号标记固定蓝色背景 |
+| `--color-annotation-region-border` | `#4795ff` | 浏览器共享批注选区固定蓝色描边 |
+| `--color-annotation-region-bg` | `#4795ff12` | 浏览器共享批注选区固定浅蓝透明填充 |
+| `--color-annotation-picker-inner` | `#ffffff` | 浏览器键盘选元素固定内层白色描边（保障任意网页背景可见） |
+| `--color-annotation-picker-outer` | `#111111` | 浏览器键盘选元素固定外层深色描边（保障任意网页背景可见） |
+| `--color-theme-diff-light-gutter` | `#5c5c5c` | 主题预览浅色 Diff 样本行号色 |
+| `--color-theme-diff-light-remove-bg` | `#f8e6e3` | 主题预览浅色 Diff 样本删除行底色 |
+| `--color-theme-diff-light-add-bg` | `#e5f6e4` | 主题预览浅色 Diff 样本新增行底色 |
+| `--color-theme-diff-light-remove-gutter-fg` | `#ba2623` | 主题预览浅色 Diff 样本删除行号前景 |
+| `--color-theme-diff-light-remove-gutter-bg` | `#fbeceb` | 主题预览浅色 Diff 样本删除行号底色 |
+| `--color-theme-diff-light-add-gutter-fg` | `#00a240` | 主题预览浅色 Diff 样本新增行号前景 |
+| `--color-theme-diff-light-add-gutter-bg` | `#eaf7ea` | 主题预览浅色 Diff 样本新增行号底色 |
+| `--color-theme-diff-light-tok-keyword` | `#0550ae` | 主题预览浅色 Diff 样本关键字与数字高亮 |
+| `--color-theme-diff-light-tok-ident` | `#9a4700` | 主题预览浅色 Diff 样本标识符高亮 |
+| `--color-theme-diff-light-tok-string` | `#006f07` | 主题预览浅色 Diff 样本字符串高亮 |
+| `--color-theme-diff-light-tok-punct` | `#666666` | 主题预览浅色 Diff 样本标点色 |
+| `--color-theme-diff-dark-bg` | `#181818` | 主题预览深色 Diff 样本背景色 |
+| `--color-theme-diff-dark-fg` | `#fcfcfc` | 主题预览深色 Diff 样本前景色 |
+| `--color-theme-diff-dark-gutter` | `#a1a1a1` | 主题预览深色 Diff 样本行号色 |
+| `--color-theme-diff-dark-remove-bg` | `#38201c` | 主题预览深色 Diff 样本删除行底色 |
+| `--color-theme-diff-dark-remove-gutter-bg` | `#25140f` | 主题预览深色 Diff 样本删除行号底色 |
+| `--color-theme-diff-dark-remove-gutter-fg` | `#fa423e` | 主题预览深色 Diff 样本删除行号前景 |
+| `--color-theme-diff-dark-add-bg` | `#233125` | 主题预览深色 Diff 样本新增行底色 |
+| `--color-theme-diff-dark-add-gutter-bg` | `#162017` | 主题预览深色 Diff 样本新增行号底色 |
+| `--color-theme-diff-dark-add-gutter-fg` | `#40c977` | 主题预览深色 Diff 样本新增行号前景 |
+| `--color-theme-diff-dark-tok-keyword` | `#b06dff` | 主题预览深色 Diff 样本关键字与类型高亮 |
+| `--color-theme-diff-dark-tok-ident` | `#fa994c` | 主题预览深色 Diff 样本标识符高亮 |
+| `--color-theme-diff-dark-tok-string` | `#85df7b` | 主题预览深色 Diff 样本字符串高亮 |
+| `--color-theme-diff-dark-tok-number` | `#6dcbf4` | 主题预览深色 Diff 样本数字与运算符高亮 |
+| `--color-theme-diff-dark-tok-punct` | `#999999` | 主题预览深色 Diff 样本标点色 |
 | `--color-surface-popover` | `#ffffff（暗色 #303030）` | 浮层、折叠侧栏弹层与灵动摘要条表面（Codex 灰阶 300：亮色 #ffffff / 暗色 #303030） |
 | `--color-surface-docked-sidebar` | `color-mix(in oklab, var(--color-surface-under) 82%, transparent)（暗色 color-mix(in oklab, var(--color-surface-under) 85%, transparent)）` | 停靠侧栏轻透表面，对齐 Codex Docked Sidebar 层次 |
 
@@ -259,15 +293,15 @@
 | `border-hover` | {"contrast":{"base":11.7,"slope":0.1},"source":"palette.source.preMigration"} |
 | `surface` | {"contrast":{"base":3,"slope":0.03},"source":"palette.source.preMigration"} |
 | `navigation-selected` | {"ratio":[2400,231],"source":"palette.source.preMigration"} |
-| `surface-elevated-mix` | {"value":{"light":4,"dark":7},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex OKLab 抬升卡片与代码块表面混合比例。"} |
-| `surface-tertiary-mix` | {"value":{"light":6.5,"dark":11},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex OKLab 三级嵌套表面混合比例。"} |
-| `surface-glass-opacity` | {"value":{"light":86,"dark":84},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 吸顶摘要头与半透明浮层玻璃不透明度。"} |
-| `border-subtle-mix` | {"contrast":{"base":{"light":5.5,"dark":6},"slope":0.06},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 内嵌极细分隔线 OKLab 对比度响应参数。"} |
-| `activity-summary-opacity` | {"value":60,"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 对话流工具组摘要行 60% 前景阶梯。"} |
+| `surface-elevated-mix` | {"value":{"light":4,"dark":7},"source":"design/foundations/tokens.md；Codex OKLab 抬升卡片与代码块表面混合比例。"} |
+| `surface-tertiary-mix` | {"value":{"light":6.5,"dark":11},"source":"design/foundations/tokens.md；Codex OKLab 三级嵌套表面混合比例。"} |
+| `surface-glass-opacity` | {"value":{"light":86,"dark":84},"source":"design/foundations/tokens.md；Codex 吸顶摘要头与半透明浮层玻璃不透明度。"} |
+| `border-subtle-mix` | {"contrast":{"base":{"light":5.5,"dark":6},"slope":0.06},"source":"design/foundations/tokens.md；Codex 内嵌极细分隔线 OKLab 对比度响应参数。"} |
+| `activity-summary-opacity` | {"value":60,"source":"design/foundations/tokens.md；Codex 对话流工具组摘要行 60% 前景阶梯。"} |
 | `text-floor` | {"value":4.5,"source":"D-005 R-DECISION-023：用户需要阅读的文字（含过程子步骤）对比度不低于 4.5:1；生成时把未达标的文字推深到达标。"} |
-| `activity-child-opacity` | {"value":36,"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 对话流工具组展开子项 36% 前景阶梯。"} |
-| `diff-surface-opacity` | {"value":{"light":10,"dark":14},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 顶栏与回合内 Pin Summary 增删行胶囊柔化底色比例。"} |
-| `focus-ring-soft-opacity` | {"value":{"light":22,"dark":28},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 输入框与 Composer 柔和聚焦外发光混合比例。"} |
+| `activity-child-opacity` | {"value":36,"source":"design/foundations/tokens.md；Codex 对话流工具组展开子项 36% 前景阶梯。"} |
+| `diff-surface-opacity` | {"value":{"light":10,"dark":14},"source":"design/foundations/tokens.md；Codex 顶栏与回合内 Pin Summary 增删行胶囊柔化底色比例。"} |
+| `focus-ring-soft-opacity` | {"value":{"light":22,"dark":28},"source":"design/foundations/tokens.md；Codex 输入框与 Composer 柔和聚焦外发光混合比例。"} |
 
 ## 参考值与语义派生
 
@@ -397,15 +431,15 @@
 | `interaction-slider-selected-track` | `{"reference":"workbench-slider-selected-track"}` | `[]` | 输入器推理档位中已选轨道的半透明填充。 renderer/src/workbench.css .composer-slider-track i[data-selected=true]；D2 精确迁移，值来自原字面量债务。 |
 | `text-annotation-selected` | `{"reference":"workbench-annotation-selected-foreground"}` | `[]` | 浏览器标注模式已选入口的文字色。 renderer/src/workbench.css .browser-annotation-trigger[aria-pressed="true"]；D2 精确迁移，值来自原字面量债务。 |
 | `surface-annotation-selected` | `{"reference":"workbench-annotation-selected-surface"}` | `[]` | 浏览器标注模式已选入口的透明背景色。 renderer/src/workbench.css .browser-annotation-trigger[aria-pressed="true"]；D2 精确迁移，值来自原字面量债务。 |
-| `surface-elevated-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-elevated-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的抬升表面，用于代码块表头、决策卡片与二级面板。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-tertiary-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-tertiary-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的三级表面，用于内嵌徽章、分段底槽与代码块工具栏悬停。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-glass-oklab` | `{"mix":{"from":{"semantic":"surface-elevated-oklab"},"into":{"reference":"transparent"},"percent":"surface-glass-opacity","space":"oklab"}}` | `[]` | 基于 OKLab 派生的半透明毛玻璃表面，配合 backdrop-filter 用于吸顶摘要头与浮层顶栏。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `border-subtle-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"border-subtle-mix","space":"oklab"}}` | `[]` | 基于 OKLab 派生的极细内嵌分隔线，随 contrast 偏好平滑缩放。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `text-activity-summary` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-summary-opacity","space":"oklab"}}` | `[]` | 对话流工具调用聚合摘要行与折叠态过程行前景（60% OKLab 感知阶梯）。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `text-activity-child` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-child-opacity","space":"oklab"}}` | `[]` | 对话流工具调用组展开后的子步骤低强调前景（36% OKLab 感知阶梯）。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-diff-added` | `{"mix":{"from":{"reference":"workbench-diff-count-added"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的新增行柔化底色。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-diff-removed` | `{"mix":{"from":{"reference":"workbench-diff-count-removed"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的删除行柔化底色。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `interaction-focus-ring-soft` | `{"mix":{"from":{"input":"accent"},"into":{"reference":"transparent"},"percent":"focus-ring-soft-opacity","space":"oklab"}}` | `[]` | Composer 与表单控件聚焦态的柔和强调色光晕。 design/archive/research/codex-design-system-review.md#阶段一 |
+| `surface-elevated-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-elevated-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的抬升表面，用于代码块表头、决策卡片与二级面板。 design/foundations/tokens.md |
+| `surface-tertiary-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-tertiary-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的三级表面，用于内嵌徽章、分段底槽与代码块工具栏悬停。 design/foundations/tokens.md |
+| `surface-glass-oklab` | `{"mix":{"from":{"semantic":"surface-elevated-oklab"},"into":{"reference":"transparent"},"percent":"surface-glass-opacity","space":"oklab"}}` | `[]` | 基于 OKLab 派生的半透明毛玻璃表面，配合 backdrop-filter 用于吸顶摘要头与浮层顶栏。 design/foundations/tokens.md |
+| `border-subtle-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"border-subtle-mix","space":"oklab"}}` | `[]` | 基于 OKLab 派生的极细内嵌分隔线，随 contrast 偏好平滑缩放。 design/foundations/tokens.md |
+| `text-activity-summary` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-summary-opacity","space":"oklab"}}` | `[]` | 对话流工具调用聚合摘要行与折叠态过程行前景（60% OKLab 感知阶梯）。 design/foundations/tokens.md |
+| `text-activity-child` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-child-opacity","space":"oklab"}}` | `[]` | 对话流工具调用组展开后的子步骤低强调前景（36% OKLab 感知阶梯）。 design/foundations/tokens.md |
+| `surface-diff-added` | `{"mix":{"from":{"reference":"workbench-diff-count-added"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的新增行柔化底色。 design/foundations/tokens.md |
+| `surface-diff-removed` | `{"mix":{"from":{"reference":"workbench-diff-count-removed"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的删除行柔化底色。 design/foundations/tokens.md |
+| `interaction-focus-ring-soft` | `{"mix":{"from":{"input":"accent"},"into":{"reference":"transparent"},"percent":"focus-ring-soft-opacity","space":"oklab"}}` | `[]` | Composer 与表单控件聚焦态的柔和强调色光晕。 design/foundations/tokens.md |
 | `surface-tooltip` | `{"mode":{"light":{"reference":"tooltip-surface-light"},"dark":{"reference":"tooltip-surface-dark"}}}` | `[]` | 提示的实色浮层底。 renderer/src/styles.css .theme-areal-light/.theme-areal-dark；浮层规格迁入 Token 源，值不变。 |
 | `text-tooltip` | `{"mode":{"light":{"reference":"tooltip-text-light"},"dark":{"reference":"tooltip-text-dark"}}}` | `[]` | 提示文字。 renderer/src/styles.css .theme-areal-light/.theme-areal-dark；浮层规格迁入 Token 源，值不变。 |
 | `surface-tooltip-tag` | `{"mode":{"light":{"reference":"tooltip-tag-light"},"dark":{"reference":"tooltip-tag-dark"}}}` | `[]` | 提示里快捷键标签的底。 renderer/src/styles.css .theme-areal-light/.theme-areal-dark；浮层规格迁入 Token 源，值不变。 |

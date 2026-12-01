@@ -77,7 +77,7 @@ export async function signLocalMacOSApp(app, run) {
 
 const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 // Core 的摘要校验要求签名后更新清单，并排除后续 Electron 重签。
-export async function signCoreTools({ directory, manifest, identity, run }) {
+export async function signCoreTools({ directory, manifest, identity, run, timestamp = true }) {
   const identifiers = {
     "bin/areal": "org.areal.harness.core",
     "libexec/areal/areal-runtime": "org.areal.harness.runtime",
@@ -105,7 +105,7 @@ export async function signCoreTools({ directory, manifest, identity, run }) {
       identifiers[relative],
       "--options",
       "runtime",
-      "--timestamp",
+      timestamp ? "--timestamp" : "--timestamp=none",
       binary,
     ]);
     run("/usr/bin/codesign", ["--verify", "--strict", binary]);

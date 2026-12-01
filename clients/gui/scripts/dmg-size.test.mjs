@@ -11,8 +11,10 @@ test("DMG CLI accepts the budget boundary and blocks excess or missing artifacts
   const path = join(root, "candidate with spaces.dmg");
   const file = await open(path, "w");
   t.after(() => file.close());
-  const run = (...paths) => spawnSync(process.execPath,
-    [new URL("./dmg-size.mjs", import.meta.url).pathname, ...paths], { encoding: "utf8" });
+  const run = (...paths) =>
+    spawnSync(process.execPath, [new URL("./dmg-size.mjs", import.meta.url).pathname, ...paths], {
+      encoding: "utf8",
+    });
   for (const bytes of [250 * 1024 * 1024 - 1, 250 * 1024 * 1024]) {
     await file.truncate(bytes);
     const result = run(path);
@@ -31,11 +33,20 @@ test("package command rejects unsupported modes before creating output", async (
   const root = await mkdtemp(join(tmpdir(), "areal-package-options-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const script = new URL("./package.mjs", import.meta.url).pathname;
-  const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", cwd: root });
+  const run = (...args) =>
+    spawnSync(process.execPath, [script, ...args], { encoding: "utf8", cwd: root });
   assert.equal(run("--help").status, 0);
-  for (const args of [["--platform", "linux"], ["--arch", "x64"], ["--formats", "exe"],
-    ["--signing", "unsigned"], ["--signing", "none", "--identity", "unexpected"],
-    ["--signing", "developer-id", "--formats", "zip"]]) {
+  for (const args of [
+    ["--platform", "linux"],
+    ["--arch", "x64"],
+    ["--formats", "exe"],
+    ["--formats", "app,dmg"],
+    ["--signing", "unsigned"],
+    ["--signing", "none", "--identity", "unexpected"],
+    ["--signing", "developer-id", "--formats", "zip"],
+    ["--signing", "notarized", "--formats", "app"],
+    ["--core-profile", "unknown"],
+  ]) {
     const result = run(...args, "--output", join(root, "must-not-exist"));
     assert.notEqual(result.status, 0, result.stdout);
   }

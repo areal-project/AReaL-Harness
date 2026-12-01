@@ -1,6 +1,6 @@
 {
   "name": "areal-gui-workspace",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
@@ -26,9 +26,12 @@
     "test:worktree-ui": "node scripts/worktree-ui-smoke.mjs",
     "test:worktree-environment-ui": "node scripts/worktree-environment-smoke.mjs",
     "start": "node scripts/start.mjs",
+    "dev:renderer": "pnpm --filter @areal/gui-renderer exec vp dev --host 127.0.0.1 --port 5173 --strictPort",
+    "dev:electron": "AREAL_GUI_DEV_URL=http://127.0.0.1:5173/ node scripts/start.mjs",
     "icon:generate": "node scripts/macos-icon.mjs",
     "package": "node scripts/package.mjs",
     "dist": "node scripts/package.mjs --build",
+    "dist:local": "node scripts/package.mjs --build --formats app --core-profile release-local",
     "prepare:recording": "node scripts/prepare-recording.mjs",
     "verify": "vp run verify-suite",
     "verify:ci": "vp run verify-ci-suite",
@@ -204,7 +207,7 @@
     "ajv": "8.20.0",
     "fake-indexeddb": "6.2.4",
     "knip": "6.45.1",
-    "vite-plus": "1.4.0"
+    "vite-plus": "1.5.1"
   },
   "engines": {
     "node": "^22.19.0 || ^24.11.0 || >=26.0.0"

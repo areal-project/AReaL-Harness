@@ -237,10 +237,7 @@ export async function runDecisionExercise(page, scratch, gui, report) {
   await card.getByRole("button", { name: "允许一次", exact: true }).click();
   await card.getByText("提交中…", { exact: true }).waitFor();
   assert.equal(await card.getAttribute("aria-busy"), "true");
-  assert.equal(
-    await card.getByRole("button", { name: "拒绝 Esc", exact: true }).isDisabled(),
-    true,
-  );
+  assert.equal(await card.getByRole("button", { name: "拒绝", exact: true }).isDisabled(), true);
   assert.equal(await card.getByRole("button", { name: "提交中…", exact: true }).isDisabled(), true);
   await card.focus();
   await page.keyboard.press("Escape");

@@ -150,6 +150,26 @@ test("Developer ID Core signing retains credential identities across build bytes
       ["org.areal.harness.core", "org.areal.harness.runtime", "org.areal.harness.runtime-fs"],
     );
     assert.ok(signs.every((args) => args.includes("--timestamp") && args.includes("runtime")));
+
+    // 本地不公证档支持跳过在线时间戳请求，保持标识符与 Hardened Runtime 不变。
+    const localCalls = [];
+    const localManifest = { files: { ...files } };
+    await signCoreTools({
+      directory,
+      manifest: localManifest,
+      identity: "test-identity",
+      timestamp: false,
+      run: (_command, args) => localCalls.push(args),
+    });
+    const localSigns = localCalls.filter((args) => args.includes("--sign"));
+    assert.ok(
+      localSigns.every(
+        (args) =>
+          args.includes("--timestamp=none") &&
+          !args.includes("--timestamp") &&
+          args.includes("runtime"),
+      ),
+    );
   }
 });
 
@@ -374,9 +394,11 @@ Module.registerHooks({ load(url, context, next) {
 }});
 `,
     );
-    for (const local of [true, false]) {
-      const output = join(root, local ? "local" : "formal");
-      const calls = join(root, local ? "local-calls" : "formal-calls");
+    for (const mode of ["local-app", "local", "formal"]) {
+      const local = mode !== "formal";
+      const appOnly = mode === "local-app";
+      const output = join(root, mode);
+      const calls = join(root, `${mode}-calls`);
       const result = spawnSync(
         process.execPath,
         [
@@ -389,7 +411,11 @@ Module.registerHooks({ load(url, context, next) {
           output,
           "--identity",
           "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          ...(local ? ["--no-notarize"] : ["--skip-tests", "--keychain-profile", "fixture"]),
+          ...(appOnly
+            ? ["--no-notarize", "--app-only"]
+            : local
+              ? ["--no-notarize"]
+              : ["--skip-tests", "--keychain-profile", "fixture"]),
         ],
         {
           encoding: "utf8",
@@ -398,7 +424,16 @@ Module.registerHooks({ load(url, context, next) {
       );
       const commands = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
       assert.ok(!commands.some(([bin]) => bin === process.execPath));
-      if (local) {
+      if (appOnly) {
+        assert.equal(result.status, 0, result.stderr);
+        const state = JSON.parse(await readFile(join(output, "notarization.json"), "utf8"));
+        assert.equal(state.phase, "complete");
+        assert.equal(state.appOnly, true);
+        assert.deepEqual(state.artifacts, {});
+        assert.ok(commands.some(([bin, flag]) => bin.endsWith("/codesign") && flag === "--verify"));
+        assert.ok(!commands.some(([bin]) => bin.endsWith("/hdiutil")));
+        assert.ok(!commands.some(([bin]) => bin.endsWith("/xcrun") || bin.endsWith("/spctl")));
+      } else if (local) {
         assert.equal(result.status, 0, result.stderr);
         const state = JSON.parse(await readFile(join(output, "notarization.json"), "utf8"));
         assert.equal(state.phase, "complete");

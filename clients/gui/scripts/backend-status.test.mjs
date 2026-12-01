@@ -70,6 +70,18 @@ test("backend service settings keep lifecycle details and controls outside chat"
     for (const [props, message, actions = [], diagnostic] of [
       [{ connection: { state: "unavailable" } }, "backend.unavailable", ["backend.reconnect"]],
       [{ update: { state: "pending" } }, "backend.updatePending", ["backend.update"]],
+      [
+        { update: { state: "pending", kind: "busy", message: "后台任务运行中" } },
+        "backend.updatePending",
+        ["backend.update"],
+        "后台任务运行中",
+      ],
+      [
+        { update: { state: "pending", kind: "unresolved", message: "原交接结果待确认" } },
+        "backend.operationUnconfirmed",
+        ["backend.check"],
+        "原交接结果待确认",
+      ],
       [{ update: { state: "applying" } }, "backend.updating", ["backend.updatingAction"]],
       [{ update: { state: "failed" } }, "backend.updateFailed", ["backend.update"]],
       [{ currentCommands: false }, "backend.updateRequired", ["backend.update"]],

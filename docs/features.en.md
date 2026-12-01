@@ -74,4 +74,4 @@ Explicit compact-tool and repeated-observation candidates, environment provenanc
 
 ## Local bug reports
 
-the upper-right actions menu provides a description, screenshots, optional privacy-filtered diagnostic preview, local history, JSON export, and anonymous submission to PlayForge. Confirmed submissions retain the report ID; failed submissions retain the local copy. Developers query and update lifecycle with PlayForge admin tokens. See the [GUI guide](../clients/gui/README.en.md#local-bug-reports).
+the upper-right actions menu provides a description, screenshots, optional privacy-filtered diagnostic preview, local history, JSON export, and optional anonymous submission when `AREAL_BUG_REPORT_URL` is configured. Confirmed submissions retain the report ID; unconfigured or failed submissions retain the local copy. See the [GUI guide](../clients/gui/README.en.md#local-bug-reports).

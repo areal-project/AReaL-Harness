@@ -1041,7 +1041,7 @@ export function Composer({
                 onPanel("workgroups");
               }}
             >
-              查看关联工作流结果
+              {t("chat.composer.viewWorkflowResult")}
             </Button>
           </div>
         )}
@@ -1108,11 +1108,11 @@ export function Composer({
           }
           placeholder={
             archived
-              ? "已归档任务只读"
+              ? t("chat.composer.archivedPlaceholder")
               : creatingGoal
-                ? "描述目标，明确可衡量的结果"
+                ? t("chat.composer.goalPlaceholder")
                 : planActive
-                  ? "描述任务，生成计划…"
+                  ? t("chat.composer.planPlaceholder")
                   : approvals.length || questions.length
                     ? t("chat.composer.approvalPlaceholder")
                     : t("chat.composer.placeholder")
@@ -1138,7 +1138,11 @@ export function Composer({
           submitDisabledReason={
             desktopUnsupported && !queueEditor.edit && !creatingGoal
               ? t("backend.updateRequired")
-              : undefined
+              : invalidAnnotation
+                ? t("chat.composer.annotationEmptyBlocksSend")
+                : annotationEditing
+                  ? t("chat.composer.annotationEditingBlocksSend")
+                  : undefined
           }
           submitting={busy && !configuring}
           submitLabel={inspection.submitLabel(!!queueEditor.edit, creatingGoal, canContinue)}

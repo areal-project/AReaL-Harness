@@ -73,7 +73,6 @@ export type MarkdownTableLabels = {
   previewTitle: string;
   previewDescription: string;
   closeDialog: string;
-  scrollHint?: string;
 };
 const defaultLabels: MarkdownTableLabels = {
   copyFailed: (error) => `Copy failed: ${error}`,
@@ -1020,9 +1019,6 @@ export function MarkdownTable({
           </div>
         </div>
       </div>
-      {edgeShadowState !== "none" && labels.scrollHint && (
-        <span className="text-ui-caption text-foreground-subtle">{labels.scrollHint}</span>
-      )}
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent
           finalFocus={previewButtonRef}

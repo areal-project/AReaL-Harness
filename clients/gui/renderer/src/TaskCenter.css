@@ -22,7 +22,7 @@
   display: flex;
   flex-direction: column;
   background: var(--color-sidebar);
-  border-right: var(--border-width-default) solid var(--color-border);
+  border-right: var(--border-width-default) solid var(--color-border-hairline);
   padding: 0 var(--spacing-inline) var(--spacing-inline);
 }
 .task-center-list[hidden] {
@@ -231,4 +231,18 @@
   min-width: 0;
   color: var(--color-foreground-subtle);
   font-size: var(--text-ui-sm);
+}
+.scheduled-edit-group {
+  display: flex;
+  flex-direction: column;
+  border: var(--border-width-default) solid var(--color-border-hairline);
+  border-radius: var(--radius-panel);
+  padding-inline: var(--composer-inset);
+}
+.scheduled-edit-group > * {
+  min-height: calc(var(--spacing-control-lg) + var(--spacing-inline));
+  padding-block: var(--spacing-inline);
+}
+.scheduled-edit-group > * + * {
+  border-top: var(--border-width-default) solid var(--color-border-hairline);
 }

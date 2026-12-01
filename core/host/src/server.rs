@@ -1318,6 +1318,10 @@ impl Host {
                 .projects
                 .push(observed.unwrap_or(ProjectActivity::Unavailable { project_id: id }));
         }
+        let bot_commands = self.bots.in_flight_commands() as u64;
+        if bot_commands > 0 {
+            result.total_active_tasks = result.total_active_tasks.saturating_add(bot_commands);
+        }
         result
     }
     fn uses_shared_host_config(&self, inputs: &LaunchInputs) -> bool {
@@ -3235,6 +3239,20 @@ impl Host {
         *self.stop.borrow_mut() = Some(receipt.clone());
         self.gateway.local_relay.quiesce(true);
         self.changed();
+        if matches!(input.strategy, StopStrategy::IfIdle) && self.bots.in_flight_commands() > 0 {
+            // 此时 Host 已关闭新 bots.command 准入；在触碰任何项目服务之前直接结算为 blocked。
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .remove("preparationPending");
+            receipt["state"] = json!(ReceiptState::Blocked);
+            receipt["hostBlocked"] = json!(true);
+            receipt["message"] = json!(
+                "Host has in-flight bot commands; wait for them to finish or stop with --cancel"
+            );
+            self.save_host_stop(&input.request_id, &digest, &receipt)?;
+            return Ok(receipt);
+        }
         let ids: Vec<_> = self.slots.borrow().keys().cloned().collect();
         let mut guards = Vec::new();
         for id in &ids {
@@ -3549,9 +3567,17 @@ impl Host {
         if record.receipt["projects"].is_array() {
             let strategy: StopStrategy =
                 serde_json::from_value(record.receipt["strategy"].clone())?;
+            if ReceiptState::is(&record.receipt, ReceiptState::Blocked)
+                && record.receipt["hostBlocked"] == true
+                && record.receipt["projects"]
+                    .as_array()
+                    .is_some_and(|targets| targets.is_empty())
+            {
+                return Ok(Some(record.receipt));
+            }
             for target in record.receipt["projects"].as_array_mut().unwrap() {
                 if target["dispatch"] == "started"
-                    && !ReceiptState::is(&target["receipt"], ReceiptState::Completed)
+                    && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
                 {
                     let operation = areal_local_service::operation(
                         &self.home,
@@ -3569,6 +3595,11 @@ impl Host {
                     } else {
                         target["receipt"] = json!({"version":VERSION,"requestId":target["requestId"],"projectId":target["projectId"],"serviceId":target["serviceId"],"serviceGeneration":target["serviceGeneration"],"strategy":strategy,"state":"admissionUnknown"});
                     }
+                } else if target["dispatch"] == "notStarted"
+                    && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+                {
+                    // 已持有 host_stop_gate，原停止循环已退出且该项目从未派发，结算为 blocked 避免永久未决。
+                    target["receipt"] = json!({"version":VERSION,"requestId":target["requestId"],"projectId":target["projectId"],"serviceId":target["serviceId"],"serviceGeneration":target["serviceGeneration"],"strategy":strategy,"state":"blocked","message":"Host stop interrupted before dispatching this project"});
                 }
             }
             self.settle_local_relay(&mut record.receipt).await;
@@ -3623,6 +3654,12 @@ pub(crate) fn settled_refusal(receipt: &Value) -> bool {
         return false;
     };
     if ReceiptState::is(receipt, ReceiptState::Blocked)
+        && receipt["hostBlocked"] == true
+        && targets.is_empty()
+    {
+        return true;
+    }
+    if ReceiptState::is(receipt, ReceiptState::Blocked)
         && receipt["preparationInterrupted"] == true
         && targets.iter().all(|target| {
             target["dispatch"] == "notStarted"
@@ -3638,8 +3675,10 @@ pub(crate) fn settled_refusal(receipt: &Value) -> bool {
         .iter()
         .any(|target| ReceiptState::is(&target["receipt"], ReceiptState::Blocked))
         && targets.iter().all(|target| {
-            target["dispatch"] == "started"
-                && ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+            (target["dispatch"] == "started"
+                && ReceiptState::settled(ReceiptState::of(&target["receipt"])))
+                || (target["dispatch"] == "notStarted"
+                    && ReceiptState::is(&target["receipt"], ReceiptState::Blocked))
         })
 }
 fn aggregate(receipt: &Value) -> ReceiptState {

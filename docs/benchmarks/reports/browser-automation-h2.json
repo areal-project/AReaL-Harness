@@ -90,7 +90,7 @@
   "controlInterpretation": "Legacy medians differ by less than one millisecond, within observed variation; negative control deltas remain in this report.",
   "evidence": {
     "paired": ".scratch/browser-hillclimb/h2-confirmed",
-    "core": "/private/var/folders/06/v03n2mms0ks1nrrvkyzjllr40000gr/T/areal-automation-core-qoncsX/run-manifest.json",
+    "core": "<tmp>/areal-automation-core-qoncsX/run-manifest.json",
     "recovery": ".scratch/browser-hillclimb/h2-confirmed/recovery/RESULT.json",
     "sensitivity": ".scratch/browser-hillclimb/h2-confirmed/sensitivity/RESULT.json",
     "nonScoringProfile": ".scratch/browser-hillclimb/h2-profile/PROFILE.json"

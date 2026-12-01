@@ -45,7 +45,6 @@ export function MarkdownTable({ node, ...props }: MarkdownTableProps) {
       previewTitle: intl.formatMessage({ id: "markdownTable.previewTitle" }),
       previewDescription: intl.formatMessage({ id: "markdownTable.previewDescription" }),
       closeDialog: intl.formatMessage({ id: "common.closeDialog" }),
-      scrollHint: intl.formatMessage({ id: "markdownTable.scrollHint" }),
     }),
     [intl],
   );

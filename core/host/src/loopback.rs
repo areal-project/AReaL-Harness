@@ -1209,7 +1209,10 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
             !(super::gateway_owner::settled_failure(code)
                 || matches!(
                     code,
-                    "CAPABILITY_UNAVAILABLE" | "COMMAND_FAILED" | "scheduleWorkspaceRequired"
+                    "CAPABILITY_UNAVAILABLE"
+                        | "COMMAND_FAILED"
+                        | "scheduleWorkspaceRequired"
+                        | "stopInProgress"
                 ))
         );
     } else if matches!(

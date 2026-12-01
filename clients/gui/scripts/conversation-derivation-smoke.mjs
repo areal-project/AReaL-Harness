@@ -712,7 +712,8 @@ try {
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
   }, workspace);
-  await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
+  // 冷启动下 build_identity + ensure_host + host_client_ready 可能超过默认 15s，首次点击等待按钮就绪。
+  await page.getByRole("button", { name: "不在项目中工作", exact: true }).click({ timeout: 60000 });
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   const registered = await until((snapshot) => project(snapshot), "workspace registration");
   projectId = project(registered).id;

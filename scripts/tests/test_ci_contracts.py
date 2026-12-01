@@ -1117,6 +1117,34 @@ class CiContracts(unittest.TestCase):
             ["vulnerabilities", "scan_error", "clean", "clean"],
         )
 
+    def test_scanner_retries_transient_scan_error_without_retrying_vulnerabilities(self):
+        calls = []
+        sleeps = []
+
+        def runner(command, **kwargs):
+            calls.append(command[0])
+            if command[0] == "flaky" and calls.count("flaky") == 1:
+                return subprocess.CompletedProcess(
+                    command, 1, '{"error":{"code":"registry-unavailable"}}', ""
+                )
+            if command[0] == "vuln":
+                return subprocess.CompletedProcess(
+                    command, 1, '{"vulnerabilities":{"list":[{"id":"fixture-only"}]}}', ""
+                )
+            return subprocess.CompletedProcess(
+                command, 0, '{"metadata":{"vulnerabilities":{"total":0,"high":0}}}', ""
+            )
+
+        results = audit.scan_all(
+            [(name, [name], ".") for name in ("flaky", "vuln")],
+            run=runner,
+            retries=2,
+            sleep=sleeps.append,
+        )
+        self.assertEqual(calls, ["flaky", "flaky", "vuln"])
+        self.assertEqual(sleeps, [2])
+        self.assertEqual([item["status"] for item in results], ["clean", "vulnerabilities"])
+
     def test_malformed_or_missing_scanner_results_cannot_pass(self):
         for report in (
             None,

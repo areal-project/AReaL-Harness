@@ -8,7 +8,7 @@ In a new artifact workspace, the default surface can split directory inspection,
 
 Both arms use the same ci build at `9aa2d028d2a8ef255e3699109baf963e976c4ee7` and frozen Runtime. The default arm excludes delegation; the command arm exposes `run_command,read_process,image_read,write_process,terminate_process,task_state,read_tool_result`. Ten paired fresh generations share the previously seen public agave source and neutral prompt. Launch order alternates, with two author workers. No failed roots were replaced or samples stopped for interim scores.
 
-All author calls use Arena/HTNN `gpt-6-astra / medium`; joint reviews use `max`. No current-account evaluation quota was used. Each root has 900 seconds, 80 physical requests, 80 model rounds, 4,000,000 input tokens, 196,608 output tokens and a 131,072 context cap; per-request output is 8,192. Earlier 16,384-cap cohorts remain separate.
+All author calls use eval-gateway `gpt-6-astra / medium`; joint reviews use `max`. No current-account evaluation quota was used. Each root has 900 seconds, 80 physical requests, 80 model rounds, 4,000,000 input tokens, 196,608 output tokens and a 131,072 context cap; per-request output is 8,192. Earlier 16,384-cap cohorts remain separate.
 
 ## Results and admission
 

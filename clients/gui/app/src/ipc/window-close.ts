@@ -16,12 +16,13 @@ export class WindowCloseGate {
   constructor(
     private readonly send: (owner: WebContents, id: number) => void,
     private readonly timeout = 30000,
+    private readonly trustedOrigin = "areal-ui://app/",
   ) {}
 
   request(owner: WebContents): Promise<boolean> {
     if (this.pending)
       return this.pending.owner === owner ? this.pending.promise : Promise.resolve(false);
-    if (owner.isDestroyed() || !owner.mainFrame.url.startsWith("areal-ui://app/"))
+    if (owner.isDestroyed() || !owner.mainFrame.url.startsWith(this.trustedOrigin))
       return Promise.resolve(false);
     const frame = owner.mainFrame;
     let resolve!: (allowed: boolean) => void;
@@ -73,7 +74,7 @@ export class WindowCloseGate {
       event.sender !== attempt.owner ||
       event.senderFrame !== attempt.frame ||
       event.senderFrame !== event.sender.mainFrame ||
-      !event.senderFrame.url.startsWith("areal-ui://app/")
+      !event.senderFrame.url.startsWith(this.trustedOrigin)
     )
       return;
     attempt.finish(value.allowed);

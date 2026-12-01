@@ -9,22 +9,27 @@ import {
 const key = "areal-gui:application-preferences";
 let value: ApplicationSettings;
 try {
-  value = normalizeApplicationSettings(
-    JSON.parse(localStorage.getItem(key) ?? "{}"),
-  );
+  value = normalizeApplicationSettings(JSON.parse(localStorage.getItem(key) ?? "{}"));
 } catch {
   value = normalizeApplicationSettings(null);
 }
 const listeners = new Set<() => void>();
-window.addEventListener("storage", event => {
-  if (event.key !== key && event.key !== null) return;
-  try { value = normalizeApplicationSettings(JSON.parse(event.newValue ?? "{}")); }
-  catch { value = normalizeApplicationSettings(null); }
-  listeners.forEach(listener => listener());
-});
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== key && event.key !== null) return;
+    try {
+      value = normalizeApplicationSettings(JSON.parse(event.newValue ?? "{}"));
+    } catch {
+      value = normalizeApplicationSettings(null);
+    }
+    listeners.forEach((listener) => listener());
+  });
+}
 export function setApplicationPreferences(patch: Partial<ApplicationSettings>) {
   const next = normalizeApplicationSettings({ ...value, ...patch });
-  localStorage.setItem(key, JSON.stringify(next));
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(key, JSON.stringify(next));
+  }
   value = next;
   listeners.forEach((listener) => listener());
 }
@@ -33,14 +38,22 @@ export function getApplicationPreferences(): ApplicationSettings {
 }
 export function subscribeApplicationPreferences(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 export function useApplicationPreferences() {
-  return useSyncExternalStore(subscribeApplicationPreferences, getApplicationPreferences);
+  return useSyncExternalStore(
+    subscribeApplicationPreferences,
+    getApplicationPreferences,
+    getApplicationPreferences,
+  );
 }
 // One effective motion preference serves CSS and Web Animations/scrolling.
-const motionQuery = typeof window !== "undefined" && typeof window.matchMedia === "function"
-  ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+const motionQuery =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
 const subscribeMotion = (listener: () => void) => {
   motionQuery?.addEventListener("change", listener);
   return () => motionQuery?.removeEventListener("change", listener);
@@ -55,16 +68,15 @@ export function useAppearance(dark: boolean) {
   const reducedMotion = useReducedMotion();
   useLayoutEffect(() => {
     document.documentElement.dataset.reducedMotion = String(reducedMotion);
-    const palette = prefs[dark ? "dark" : "light"], fonts = palette.fonts;
+    const palette = prefs[dark ? "dark" : "light"],
+      fonts = palette.fonts;
     const vars = {
       "--interactive-cursor": prefs.pointerCursor ? "pointer" : "default",
       "-webkit-font-smoothing": prefs.fontSmoothing ? "antialiased" : "auto",
       ...paletteVariables(palette, dark),
       "--font-sans": UI_FONTS[fonts.uiFont],
       "--font-content":
-        UI_FONTS[
-          fonts.contentFont === "inherit" ? fonts.uiFont : fonts.contentFont
-        ],
+        UI_FONTS[fonts.contentFont === "inherit" ? fonts.uiFont : fonts.contentFont],
       "--font-mono": CODE_FONTS[fonts.codeFont],
       "--content-font-size": `${prefs.contentSize}px`,
     };

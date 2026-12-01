@@ -4,7 +4,7 @@ import { NavigationBackIcon } from "./interfaceIcons.js";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/ui/button.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { ScheduledWorkspace } from "./ScheduledTasks.js";
+import { ScheduledWorkspace, useScheduledTaskControl } from "./ScheduledTasks.js";
 import {
   scheduledTaskConversation,
   scheduledTaskName,
@@ -15,7 +15,7 @@ import {
 import type { TaskConversationRenderer } from "./TaskDraft.js";
 import { TaskRunConversations } from "./TaskRunConversations.js";
 import type { Action, Data } from "./services.js";
-import { usePlatformReads } from "./PlatformReadContext.js";
+import { usePlatformReads, useTaskReadOnly } from "./PlatformReadContext.js";
 
 export function ScheduledTaskConversation({
   task,
@@ -25,6 +25,7 @@ export function ScheduledTaskConversation({
   history,
   onClose,
   onOpenThread,
+  onResumeRun,
   renderConversation,
   renderResources,
 }: {
@@ -35,16 +36,23 @@ export function ScheduledTaskConversation({
   history: ReactNode;
   onClose: () => void;
   onOpenThread: (projectId: string, threadId: string) => void;
+  onResumeRun?: (runId: string) => Promise<void>;
   renderConversation: TaskConversationRenderer;
   renderResources: (project: Data, thread: Data) => ReactNode;
 }) {
   const { t } = useI18n();
   const platformReads = usePlatformReads();
+  const taskReadOnly = useTaskReadOnly();
   const [read, setRead] = useState<{ status: "pending" | "ready" | "error"; error?: string }>({
     status: "pending",
   });
   const [retry, setRetry] = useState(0);
   const state = scheduledTaskState(task, project, t);
+  const {
+    control: controlTask,
+    blocked: controlBlocked,
+    error: controlError,
+  } = useScheduledTaskControl(task, project, action, undefined, disabled);
   // 运行接在这段对话里时，详情就是这段对话；旧的“每次新开”任务列出各次运行的对话。
   const bound = scheduledTaskConversation(task);
   const target: string | undefined = bound ?? task.sourceThreadId ?? task.threadId ?? undefined;
@@ -107,7 +115,29 @@ export function ScheduledTaskConversation({
           <span className="scheduled-task-summary-text">
             {state.kind === "attention" ? state.reason : scheduledTaskSummary(task, t)}
           </span>
+          {!taskReadOnly &&
+            task.deletedAt == null &&
+            state.kind === "attention" &&
+            state.retryRunId && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={onResumeRun ? disabled : controlBlocked}
+                onClick={() =>
+                  void (onResumeRun
+                    ? onResumeRun(state.retryRunId!)
+                    : controlTask("taskResumeRun", state.retryRunId))
+                }
+              >
+                {t("operations.schedules.retryRun")}
+              </Button>
+            )}
         </div>
+        {controlError && (
+          <p role="alert" className="task-plan-note">
+            {controlError}
+          </p>
+        )}
       </section>
       {target && read.status === "error" && (
         <p role="alert" className="task-plan-note">

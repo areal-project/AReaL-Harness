@@ -27,13 +27,13 @@
 .ask-user-option {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-inline);
+  align-items: center;
+  gap: var(--composer-inset);
   padding: var(--spacing-inline) var(--composer-inset);
   margin-inline: 0;
-  min-height: var(--spacing-control);
+  min-height: var(--spacing-control-lg);
   border: var(--border-width-default) solid var(--color-border-hairline);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-inset);
   background: var(--color-surface-fog);
   cursor: var(--interactive-cursor, pointer);
   font-size: var(--text-ui-base);
@@ -69,13 +69,22 @@
   height: var(--line-height-ui);
   display: grid;
   place-items: center;
-  border: var(--border-width-default) solid var(--color-border-hairline);
-  border-radius: var(--radius-compact);
-  background: var(--color-card);
-  box-shadow: var(--shadow-subtle);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
   color: var(--color-foreground-subtle);
-  font-size: var(--text-ui-sm);
+  font-size: var(--text-ui-xs);
+  font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.ask-user-option[data-selected="true"] .ask-user-number {
+  border-color: var(--color-border-hover);
+  background: var(--color-selected);
+  color: var(--color-foreground);
 }
 .ask-user-check {
   margin-left: auto;
@@ -144,11 +153,6 @@
 }
 .ask-user-custom textarea {
   width: 100%;
-}
-
-.ask-user-number,
-.ask-user-check {
-  margin-top: calc(var(--spacing-inline) / 4);
 }
 .ask-user-summary {
   min-width: 0;

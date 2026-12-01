@@ -1063,3 +1063,105 @@ async fn ordinary_turn_advertises_wait_and_completes_after_an_answer() {
     )));
     engine.shutdown().await;
 }
+
+struct PlainTurnModel;
+#[async_trait]
+impl Model for PlainTurnModel {
+    fn name(&self) -> &str {
+        "plain-turn"
+    }
+    async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+        Ok(Box::pin(stream::iter([
+            Ok(ModelEvent::TextDelta("working".into())),
+            Ok(ModelEvent::Usage(ModelUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                cached_input_tokens: 0,
+            })),
+        ])))
+    }
+    async fn chat(&self, m: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+        self.stream(m).await
+    }
+    async fn chat_limited(
+        &self,
+        m: Vec<Message>,
+        t: Vec<Value>,
+        _: RequestPurpose,
+        _: Option<u64>,
+    ) -> anyhow::Result<ModelStream> {
+        self.chat(m, t).await
+    }
+}
+
+#[tokio::test]
+async fn budget_limited_scheduled_run_rejects_resume_and_allows_next_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = Engine::open(dir.path(), Arc::new(PlainTurnModel), Limits::default()).unwrap();
+    e.register_schedule_host(Arc::new(DesktopHost))
+        .await
+        .unwrap();
+    let thread = e.create(e.default_cwd()).await.unwrap();
+    let mut request = create(TaskMode::Scheduled, Some(thread.id.clone()));
+    request.max_turns = Some(1);
+    request.schedule = Some(Schedule {
+        timezone: None,
+        at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64,
+        interval_seconds: Some(2),
+    });
+    let accepted = e.task_create("owner".into(), request).await.unwrap();
+    let id = accepted["id"].as_str().unwrap();
+
+    let blocked = until(&e, id, RunStatus::Blocked).await;
+    let first_run_id = blocked.runs[0].id.clone();
+    let run_thread = blocked.runs[0]
+        .thread_id
+        .as_deref()
+        .expect("scheduled run should have an execution thread");
+    let goal = e.goal_get(run_thread).await.unwrap();
+    assert_eq!(goal["goal"]["status"], "budgetLimited", "{goal}");
+
+    // 预算尚未调高时，resumeRun 必须在准入期直接拒绝，不得写入 resumeRequested。
+    let err = e
+        .task_control(
+            "owner".into(),
+            "resumeRun".into(),
+            TaskControl {
+                request_id: "resume-exhausted-1".into(),
+                task_id: id.into(),
+                expected_revision: blocked.revision,
+                expected_run_id: Some(first_run_id.clone()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("increase exhausted goal budget before resuming"),
+        "{err}"
+    );
+    let after_reject = e.task_read(id).await.unwrap();
+    assert_ne!(
+        after_reject.runs[0].reason.as_deref(),
+        Some("resumeRequested"),
+        "rejected resumeRun must not leave resumeRequested blocking future triggers"
+    );
+
+    // 确认下一次计划触发不会被阻塞跳过，能够正常受理第二轮运行。
+    let next = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let task = e.task_read(id).await.unwrap();
+            if task.runs.len() >= 2 {
+                break task;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("next scheduled trigger should be admitted rather than skipped");
+    assert_ne!(next.runs[1].id, first_run_id);
+    e.shutdown().await;
+}

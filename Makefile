@@ -15,13 +15,13 @@ ifneq (,$(filter --%,$(MAKECMDGOALS)))
 $(error Make 不透传 -- 后的参数。请使用 make tui ARGS='--prompt hello' 或直接运行 target/debug/areal --prompt hello)
 endif
 
-.PHONY: help fetch build release check fmt fmt-check lint test test-core \
+.PHONY: help fetch build release release-local check fmt fmt-check lint test test-core \
 	test-protocol test-concurrency verify smoke server tui schemas docs clean \
 	capacity capacity-primitives capacity-core perf runtime test-runtime runtime-smoke verify-runtime git-auth-smoke \
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size lazy-mcp-compare \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene lazy-mcp-compare \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -59,6 +59,11 @@ release: ## 构建整个 workspace（release）
 	python3 scripts/prepare-runtime-shell.py --profile release
 	cargo build --locked --workspace --release --timings
 	python3 scripts/verification.py record-core --profile release
+
+release-local: ## 本地打包快速 release（关闭 ThinLTO，仅编译入包二进制）
+	python3 scripts/prepare-runtime-shell.py --profile release-local
+	cargo build --locked --profile release-local -p areal-cli -p areal-runtime -p areal-runtime-fs --timings
+	python3 scripts/verification.py record-core --profile release-local
 
 check: ## 类型检查整个 workspace 和测试目标
 	cargo check --locked --workspace --all-targets
@@ -139,7 +144,10 @@ check-transitional: ## 名字带 legacy/compat 的代码要写“过渡：到 <�
 check-rust-size: ## 输出 Rust 文件体积优化信号（不作为失败门禁）
 	python3 scripts/check-rust-size.py
 
-check-changed: check-refs check-transitional check-rust-size ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
+check-public-hygiene: ## 检查全仓不含内部域名/词汇、本机路径与高置信密钥
+	python3 scripts/check-public-hygiene.py
+
+check-changed: check-refs check-transitional check-rust-size check-public-hygiene ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
 	python3 scripts/check-changed.py --base "$(CI_BASE)" $(ARGS)
 
 ci-gui-static: ## 共享计划的 GUI 提交前静态、类型、生产构建与预算检查
@@ -189,7 +197,7 @@ integration-boundaries: ## 检查独立构建、发行与产品代码不依赖�
 launcher-test: build ## 构建后验证真实 Rust launcher；缺二进制必须失败
 	python3 -m unittest discover -s scripts/launcher-tests
 
-script-test: integration-boundaries ## 无需产品二进制的脚本、perf 与文档离线回归
+script-test: integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
 	python3 scripts/check-docs.py
 	node --test scripts/local-service-wait.test.mjs
 	node --test scripts/persisted-state-fixture.test.mjs
@@ -355,7 +363,7 @@ package: release ## 生成 macOS arm64 / Linux x86_64 发行产物及完整性�
 install: release ## 构建并安装完整运行时；PREFIX 指定前缀，DESTDIR 指定打包暂存根
 	python3 scripts/install-local.py --prefix "$(PREFIX)" --destdir "$(DESTDIR)"
 
-.PHONY: gui-install gui-build gui gui-package gui-smoke
+.PHONY: gui-install gui-build gui gui-package gui-package-local gui-smoke
 gui-install: ## 安装 GUI 的公开锁定依赖（需 pnpm）
 	pnpm --dir clients/gui install --frozen-lockfile
 	pnpm --dir clients/gui --filter @areal/gui-desktop exec install-electron
@@ -366,6 +374,8 @@ gui: gui-build ## 启动桌面 GUI（先 make build）
 	pnpm --dir clients/gui start
 gui-package: ## 构建 macOS arm64 ad-hoc 本地安装包
 	pnpm --dir clients/gui dist
+gui-package-local: ## 本地快速打包 .app（release-local 无 LTO、跳过 DMG、复用未变 Core）
+	pnpm --dir clients/gui run dist:local
 gui-smoke: ## 隔离目录中验证真实 Electron/Core 和本地模型
 	pnpm --dir clients/gui test:e2e
 

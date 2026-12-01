@@ -1,0 +1,200 @@
+---
+name: verify-areal-harness
+description: "Drive and prove real user-facing behavior of AReaL-Harness across its shared Web/Desktop Workbench UI, real Host/Core/Runtime, Electron shell, and CLI/TUI in an isolated disposable environment. Use whenever verifying UI, Host/Core protocol, conversation, side-chat, settings, worktree, schedule, or CLI changes with durable evidence."
+---
+
+# Verify AReaL-Harness
+
+Drive the real AReaL-Harness stack (shared Host + Core + Runtime + built React Workbench UI, plus optional Electron Desktop shell and `areal` CLI) the way a user does, in an isolated disposable data directory, and retain proof artifacts after teardown.
+
+## Surfaces & Isolation
+
+- **Primary surface — Shared Web Workbench (`Host` + `Core` + `Runtime` + built Renderer):** `target/debug/areal` starts a real per-user Host daemon that binds an ephemeral loopback port (`http://127.0.0.1:<port>/`) and serves `clients/gui/renderer/dist` over the same Host WebSocket protocol (`ws://127.0.0.1:<port>/host/socket`) used by Electron Desktop and Mobile Remote.
+- **Secondary surfaces:**
+  - **Desktop (Electron):** `clients/gui/app` wrapping the same Renderer + native desktop shell capabilities (native dialogs, embedded browser pane, SnapShots, desktop quit/host handoff). Use for shell-specific behavior; prefer the shared Web Workbench for shared business journeys.
+  - **CLI / TUI:** `target/debug/areal` (`exec`, `host`, `service`, `tasks`, `worktree`, `plugin`, `config`, interactive TUI via PTY).
+  - **Mobile Remote (iOS / Android):** `clients/mobile` Capacitor apps paired to Host (verified separately via device simulators/emulators).
+- **Concurrent isolation:** Multiple verification instances can run side by side safely. Each run allocates its own `/tmp/areal-v-<runId>/` scratch directory (keeping macOS Unix socket paths well under `SUN_LEN` 104 bytes), an ephemeral loopback port, a disposable Git workspace (`demo/`), a local deterministic SSE model server, and explicit isolation variables (`AREAL_GUI_USER_DATA`, `AREAL_CORE_HOME`, `AREAL_CORE_USER_HOME`, `AREAL_HARNESS_HOME`, `AREAL_HARNESS_SERVICE_HOME`, `AREAL_CORE_CONFIG`).
+- **Hard boundary:** Never run against, symlink into, or write back to `~/.areal` or `~/Library/Application Support/AReaL Harness GUI`. Never drive a Host instance that was not started by the current verification run.
+
+## Prerequisites & Builds
+
+Wrap local Node/Python commands with `.agents/scripts/with-ci-env.sh` so GUI Node 24.22.1, Relay Node 24.2.0, Python `.venv`, and short macOS `TMPDIR` are active.
+
+If Core/Runtime or Renderer sources changed since the last build, rebuild before launching:
+
+```sh
+.agents/scripts/with-ci-env.sh make build
+.agents/scripts/with-ci-env.sh make gui-build
+```
+
+## Launch
+
+Start a fresh isolated instance from an empty data directory (seeds the `demo` Git repo, writes `config.toml` with models `fixture` and `fixture-alt`, starts the local deterministic SSE model server, starts real Host, and waits until `<serviceHome>/host/host.json`, `<serviceHome>/host/endpoint.json`, `<serviceHome>/host/web-bind.json`, `areal host status --json`, and `GET <origin>/` returning `<div id="root">` all succeed):
+
+```sh
+# Full Shared Web Workbench + Electron workbench owner + real Host/Core/Runtime (default)
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch \
+  --name <runId> \
+  --evidence /tmp/areal-verify-evidence-<runId>
+
+# Lightweight headless Host-only mode (for CLI / Host / areal exec checks without Electron)
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch \
+  --mode host \
+  --name <runId> \
+  --evidence /tmp/areal-verify-evidence-<runId>
+```
+
+> Note: `--mode desktop` is the default because the Electron Workbench owner registers the shared model catalog and workbench actions (`打开项目`, `定时任务`, `插件`) served over Host's loopback Web UI. Use `--mode host` only for pure CLI/Host checks.
+
+`launch` prints JSON containing `sessionFile` (`/tmp/areal-v-<runId>/session.json`), `evidenceDir`, `origin` (`http://127.0.0.1:<port>`), `hostId`, `generation`, `hostPid`, `modelPort`, and `projectDir`.
+
+**Ready means usable, not just process up:** `launch` does not return until `<serviceHome>/host/endpoint.json` is published, `areal host status --json` confirms matching `hostId` and `generation`, and `GET <origin>/` returns HTTP `200` with the built Workbench HTML.
+
+## Doctor
+
+Run this read-only check first after launch and whenever anything looks off:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs doctor \
+  --session /tmp/areal-v-<runId>/session.json
+```
+
+`doctor` verifies:
+1. **Build identity** via `scripts/verification.py doctor` (Core, `areal-runtime`, `areal-runtime-fs`, and `clients/gui/renderer/dist` hashes match the current checkout).
+2. **Process health** for the recorded `hostPid`, `modelPid`, and optional `electronPid`.
+3. **Host ownership** (`areal host status --json` matches `session.json` `hostId`, `generation`, and `pid`, proving you are not talking to the user's real Host).
+4. **Loopback Web UI** (`GET <origin>/` returns HTTP `200` with `#root`).
+5. **Readable control plane** (`areal host web devices` and `areal service list --json`).
+
+It writes `<evidenceDir>/doctor-status.json` and `<evidenceDir>/doctor-build-*.json` and exits `0` only if every check passes.
+
+## Drive
+
+Read [features/README.md](./features/README.md) first, then follow the matching feature recipe.
+
+### 1. First-time browser pairing (required once per browser profile)
+
+1. Open `<origin>/` in the browser (`preview_open` + `preview_navigate`, or headless Playwright from `clients/gui/app/package.json`).
+2. The page displays a pairing command matching `areal host web approve <uuid>`.
+3. Approve that device against **this** isolated Host only:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs approve-web \
+  --session /tmp/areal-v-<runId>/session.json <requestId> \
+  --scope observe,submit,approve,manage
+```
+
+4. Click `检查批准状态` in the browser and wait for `[data-testid="chat-input"]` to appear.
+
+### 2. Stable UI handles (prefer ARIA roles/labels & `data-testid` over coordinates)
+
+- Workbench root & active identities: `[data-testid="areal-workbench"]` (`data-project-id`, `data-thread-id`)
+- Application rail (`nav[aria-label="应用导航"]`): Home (`首页`), Scheduled Tasks (`定时任务`), Plugins (`插件`), Settings (`button[aria-label*="设置"]`)
+- Project open & new draft: `button[aria-label="项目分类"]`, `button[aria-label="打开项目"]`, `button[aria-label="在项目 demo 中新建对话"]`
+- Composer: `[data-testid="chat-input"]`, `button[aria-label="选择模型"]` (`role="radio"`), `button[aria-label="发送"]`, `button[aria-label="暂停执行"]`, `button[aria-label="继续执行"]`, `.composer-queue`
+- Permission approval & turns: `.decision-card[data-interaction="approval"]` (`允许` / `拒绝`), `[data-turn-status="completed"][data-latest-turn="true"]`, `section[data-turn-status="interrupted"]`
+- Side Chat: type `/side` -> `role="option"` -> `[data-testid="side-chat-pane"]`, `[data-testid="side-chat-input"]`, `[data-testid="side-chat-send"]`
+- Settings modal: `role="dialog"` (`aria-label="设置"`), `.settings-navigation-item`, close `button[aria-label="返回应用"]`
+- Worktree starter: `button[aria-label="新会话工作区"]` (`起始分支`, `项目环境`)
+
+### 3. CLI / Host / Core driving
+
+Always route CLI commands through `verify-env.mjs cli` so they inherit the isolated `AREAL_*` env and never touch `~/.areal`:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli \
+  --session /tmp/areal-v-<runId>/session.json -- host status --json
+
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli \
+  --session /tmp/areal-v-<runId>/session.json -- exec --output-format json \
+  --workspace /tmp/areal-v-<runId>/demo "[direct] verify cli"
+```
+
+### 4. Authoritative Core & outbound model observation
+
+Do not rely solely on UI text. Verify mutations against authoritative Core state (reusing `clients/gui/scripts/support/core-observation.mjs`) and outbound model logs:
+
+```sh
+# Authoritative Core thread/read
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs core-thread \
+  --session /tmp/areal-v-<runId>/session.json \
+  --thread <threadId> \
+  --out /tmp/areal-verify-evidence-<runId>/core-thread.json
+
+# Outbound model request metadata (model ID, prompt preview, no credentials)
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs model-log \
+  --session /tmp/areal-v-<runId>/session.json
+```
+
+### 5. P0 Conversation & Composer UX Scorecard
+
+For P0 conversation and Composer changes, run the one-shot UX Scorecard helper to evaluate functional facts + Core authority, response latency (`clients/gui/scripts/ux-checks.mjs`), editor DOM continuity, state honesty, `@axe-core/playwright` accessibility scans, and wide/narrow + dark/light visual captures in a single isolated run:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs \
+  --name <runId> \
+  --evidence /tmp/areal-p0-scorecard-<runId>
+```
+
+Pass `--strict-a11y` to fail on `serious` axe-core findings as well as `critical` ones. Outputs `p0-ux-scorecard.json`, `p0-ux-scorecard.md`, `core-thread.json`, `model-log.json`, screenshots, and ARIA snapshots inside `<evidenceDir>`, then automatically runs `verify-env.mjs cleanup`.
+
+### 6. Existing repo regression harnesses (do not duplicate)
+
+For full regression suites and desktop/fault-injection contracts, invoke the registered scripts in `clients/gui/scripts/test-manifest.json` (guided by [testing](../testing/SKILL.md)):
+
+- Shared Web journeys (W0–W6 + UNKNOWN drop): `.agents/scripts/with-ci-env.sh pnpm --dir clients/gui run test:web-journeys`
+- Desktop Electron end-to-end: `.agents/scripts/with-ci-env.sh pnpm --dir clients/gui run test:e2e`
+- Approval & Ask User interactions: `.agents/scripts/with-ci-env.sh pnpm --dir clients/gui run test:interactions`
+- Model selection & credential hot-apply: `.agents/scripts/with-ci-env.sh pnpm --dir clients/gui run test:model-selection`
+- Host transport fault injection: reuse `clients/gui/scripts/support/host-transport-barrier.mjs`
+- Conversation reading & scroll acceptance: read `docs/development/conversation-reading-acceptance.md`
+- Signed `.app`/DMG & macOS system permissions: read [mac-acceptance](../mac-acceptance/SKILL.md)
+
+## Evidence
+
+Store all proof artifacts inside `<evidenceDir>` (outside `/tmp/areal-v-<runId>/` so cleanup never deletes them):
+
+- **Proof standards:**
+  - Exercise real user paths (UI controls, Host WebSocket, `areal` CLI), never internal state setters or test-only bypass endpoints.
+  - Capture both the **action** and the **resulting state** (screenshots + ARIA snapshots for UI; exact command, stdout, stderr, exit code for CLI).
+  - Verify **authoritative side effects** alongside what is visible: Core `thread/read` (`core-thread`), workspace files on disk, `areal service list --json`, and `model-log` for outbound model IDs.
+  - Mocks are permitted **only** at the external model provider boundary (local deterministic SSE server) unless explicitly verifying a real provider.
+  - Never write API keys, bearer tokens, browser auth tickets, or private user data into logs or evidence files.
+  - Report actual scope honestly: source build vs packaged `.app`, local deterministic model vs real provider, Web Workbench vs Desktop Electron vs Mobile, and list any skipped or unverified entry points separately.
+
+## Cleanup
+
+Always run cleanup after both passing **and** failing runs so no isolated Host, Core, Electron, or model server processes are stranded:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cleanup \
+  --session /tmp/areal-v-<runId>/session.json
+```
+
+Cleanup rules enforced by `verify-env.mjs cleanup` (aligned with `clients/gui/scripts/application-cleanup.mjs`):
+1. Never kills by process name or command-line pattern; only addresses recorded PIDs and the session's original `hostId` + `generation`.
+2. Stops the isolated Host via `areal host stop --request-id <uuid> --expected-generation <gen> --cancel --json`, saving `host-stop-reference.json` and `host-stop.json`. If the stop response is lost, it queries `areal host operation <original-requestId> --json` and preserves `unknown` rather than issuing a duplicate stop request.
+3. Confirms `hostPid` and every service in `areal service list --json` has exited.
+4. Deletes `/tmp/areal-v-<runId>/` scratch state and **preserves** `<evidenceDir>`, writing `<evidenceDir>/cleanup.json`.
+
+After cleanup, verify that `<evidenceDir>` and its proof artifacts still exist on disk (`ls -la <evidenceDir>`).
+
+## Helpers
+
+All shipped helper commands live in `.agents/skills/verify-areal-harness/scripts/verify-env.mjs` (executable):
+
+| Command | Purpose |
+|---|---|
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch [--mode desktop\|host] [--name <id>] [--evidence <dir>]` | Create isolated scratch/git seed/local SSE model and start real Desktop+Host (default) or Host-only until usable |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs doctor --session <session.json>` | Read-only check of build receipts (`scripts/verification.py doctor`), Host ownership, HTTP readiness, devices, services |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs approve-web --session <session.json> <requestId>` | Approve browser device pairing on the isolated Host |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <session.json> -- <areal-args...>` | Run any `areal` CLI subcommand inside the isolated environment |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs core-thread --session <session.json> --thread <id>` | Authoritative Core `thread/read` observation via `clients/gui/scripts/support/core-observation.mjs` |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs model-log --session <session.json>` | Read outbound local model request metadata |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cleanup --session <session.json>` | Stop owned processes by original identity/PID, delete scratch, preserve evidence |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs [--name <id>] [--evidence <dir>] [--strict-a11y]` | Run end-to-end P0 Conversation & Composer UX Scorecard (functional + Core authority + latency + honesty + axe a11y + visual matrix + cleanup) |
+
+## Feature Map
+
+See [features/README.md](./features/README.md) for the maintained user-facing feature index and per-feature verification recipes.

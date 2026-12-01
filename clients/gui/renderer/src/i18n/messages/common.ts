@@ -392,7 +392,6 @@ export const commonMessages = {
     en: "Historical changes for {count} files could not be fully verified and are excluded from this comparison",
   },
   "decision.deny": { "zh-CN": "拒绝", en: "Deny" },
-  "decision.denyShortcut": { "zh-CN": "{label} Esc", en: "{label} Esc" },
   "content.imageFallback": { "zh-CN": "[图片：{description}]", en: "[Image: {description}]" },
   "content.workspaceImage.loading": { "zh-CN": "读取图片…", en: "Loading image…" },
   "content.workspaceImage.preview": { "zh-CN": "预览图片 {name}", en: "Preview image {name}" },
@@ -863,10 +862,6 @@ export const commonMessages = {
     en: "Expand table scrolling area",
   },
   "markdownTable.openPreview": { "zh-CN": "放大查看", en: "Expand" },
-  "markdownTable.scrollHint": {
-    "zh-CN": "横向滚动查看其余列",
-    en: "Scroll horizontally for more columns",
-  },
   "markdownTable.previewDescription": {
     "zh-CN": "在更大的可滚动视图中查看表格。",
     en: "View the table in a larger scrolling area.",

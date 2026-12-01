@@ -19,6 +19,12 @@ pub(super) fn rejected(mut error: RpcError, reason: &str) -> RpcError {
 }
 
 pub(super) fn map_error(error: Error) -> RpcError {
+    if let Error::Rejected(inner) = &error
+        && let Error::Invalid(message) = inner.as_ref()
+        && message == "service is busy; wait for work to settle or stop with --cancel"
+    {
+        return rejected(RpcError::invalid(message.clone()), "SERVICE_BUSY");
+    }
     if let Error::Rejected(error) = error {
         return rejected(map_error(*error), "REQUEST_REJECTED");
     }
@@ -125,6 +131,22 @@ mod tests {
             "INPUT_LIMIT_EXCEEDED"
         );
         assert_eq!(error.data.as_ref().unwrap()["outcome"]["kind"], "rejected");
+    }
+
+    #[test]
+    fn if_idle_busy_rejection_carries_typed_service_busy_reason() {
+        let error = map_error(Error::Rejected(Box::new(Error::Invalid(
+            "service is busy; wait for work to settle or stop with --cancel".into(),
+        ))));
+        assert_eq!(error.code, -32602);
+        assert_eq!(
+            error.message,
+            "service is busy; wait for work to settle or stop with --cancel"
+        );
+        let data = error.data.as_ref().unwrap();
+        assert_eq!(data["reason"], "SERVICE_BUSY");
+        assert_eq!(data["outcome"]["kind"], "rejected");
+        assert_eq!(data["recovery"]["kind"], "none");
     }
 
     #[test]

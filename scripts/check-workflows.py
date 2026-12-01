@@ -9,6 +9,8 @@ import platform
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,8 +46,21 @@ def executable():
         return binary
     directory.mkdir(parents=True, exist_ok=True)
     url = f"https://github.com/rhysd/actionlint/releases/download/v{VERSION}/actionlint_{VERSION}_{name}.tar.gz"
-    with urllib.request.urlopen(url, timeout=30) as response:
-        archive = response.read()
+    # GitHub Releases CDN 偶发返回 5xx/618，按有界退避重试后再校验固定 SHA-256。
+    archive = None
+    last_error = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                archive = response.read()
+            break
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            last_error = error
+            if attempt == 3:
+                raise
+            time.sleep(2 * (attempt + 1))
+    if archive is None:
+        raise last_error or RuntimeError("actionlint download failed")
     if hashlib.sha256(archive).hexdigest() != digest:
         raise ValueError("actionlint archive SHA-256 does not match the pinned release")
     # 只读取命名二进制，不向仓库展开第三方归档路径或执行安装脚本。

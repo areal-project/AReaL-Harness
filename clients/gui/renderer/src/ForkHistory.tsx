@@ -1,6 +1,6 @@
 import { usePlatformReads } from "./PlatformReadContext.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Action, Data } from "./services.js";
 
 /** Project the target-owned frozen prefix into the same Turn shape as live history. */
@@ -11,7 +11,12 @@ export function useForkHistory(projectId: string, thread: Data, action: Action) 
   // 重接同一分支会更换订阅；旧订阅上的失败不能阻止新订阅加载历史。
   const viewGeneration = thread.displayHistory?.viewGeneration;
   const owner = JSON.stringify([projectId, thread.id, snapshotId]);
+  const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{ owner: string; turns: Data[]; error?: string }>();
+  const retry = useCallback(() => {
+    setLoaded((current) => (current?.owner === owner && current.error ? undefined : current));
+    setAttempt((count) => count + 1);
+  }, [owner]);
   useEffect(() => {
     if (!snapshotId) return;
     let cancelled = false;
@@ -90,7 +95,12 @@ export function useForkHistory(projectId: string, thread: Data, action: Action) 
     return () => {
       cancelled = true;
     };
-  }, [action, reads, projectId, thread.id, snapshotId, owner, viewGeneration]);
+  }, [action, reads, projectId, thread.id, snapshotId, owner, viewGeneration, attempt]);
   const current = loaded?.owner === owner ? loaded : undefined;
-  return { turns: current?.turns ?? [], loading: !!snapshotId && !current, error: current?.error };
+  return {
+    turns: current?.turns ?? [],
+    loading: !!snapshotId && !current,
+    error: current?.error,
+    retry,
+  };
 }

@@ -1882,6 +1882,18 @@ export const pluginMessages = {
     "zh-CN": "尚未配置钩子。",
     en: "No hooks configured.",
   },
+  "settings.hooksSettings.noHooksHint": {
+    "zh-CN": "添加钩子后，可在工具执行前后自动运行检查或脚本。",
+    en: "Add a hook to run checks or scripts automatically around tool calls.",
+  },
+  "settings.pluginCenter.clearSearch": {
+    "zh-CN": "清除搜索",
+    en: "Clear search",
+  },
+  "settings.pluginCenter.noPluginsInstalledHint": {
+    "zh-CN": "从插件市场安装插件，扩展工具与工作流能力。",
+    en: "Install plugins from the marketplace to extend tools and workflows.",
+  },
   "settings.hooksSettings.applyConfiguration": {
     "zh-CN": "配置生效",
     en: "Apply configuration",
@@ -1965,6 +1977,10 @@ export const pluginMessages = {
   "settings.hooksSettings.commandArgumentsJSONArray": {
     "zh-CN": "命令参数（JSON 数组）",
     en: "Command arguments (JSON array)",
+  },
+  "settings.hooksSettings.commandArgumentsPlaceholder": {
+    "zh-CN": '["node", "scripts/check.mjs"]',
+    en: '["node", "scripts/check.mjs"]',
   },
   "settings.hooksSettings.timeoutMs": {
     "zh-CN": "超时（毫秒）",

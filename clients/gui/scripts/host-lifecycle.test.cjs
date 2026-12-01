@@ -2231,3 +2231,189 @@ test("synchronous pre-admission host.stop refusal cleans up only the refused ref
     false,
   );
 });
+
+test("applyUpdate silently completes ifIdle stop without modal when Host is idle", async (t) => {
+  const f = await fixture(t);
+  f.backend.nativeBrowserEpoch = {};
+  f.backend.status.connected = true;
+  f.backend.options.binary = "/unused/areal";
+  let starts = 0;
+  f.backend.initialize = async () => {
+    starts++;
+  };
+  let notified = 0;
+  const strategies = [];
+  f.setHandler(async (q) => {
+    if (q.method === "host.activity") {
+      return { complete: true, totalActiveTasks: 0, projects: [] };
+    }
+    if (q.method === "host.stop") {
+      strategies.push(q.params.strategy);
+      const receipt = { ...f.receipt(q.params.requestId), strategy: q.params.strategy };
+      f.operations.set(q.params.requestId, receipt);
+      return receipt;
+    }
+    return { operation: f.operations.get(q.params.requestId) };
+  });
+  const result = await f.backend.applyUpdate({
+    notify: async () => {
+      notified++;
+      return { response: 1 };
+    },
+  });
+  assert.equal(notified, 0);
+  assert.deepEqual(strategies, ["ifIdle"]);
+  assert.equal(result.stopped, true);
+  assert.equal(starts, 1);
+  assert.equal(f.backend.backendUpdate, undefined);
+});
+
+test("applyUpdate falls back to confirmed cancel after settled ifIdle refusal and revalidates Host generation", async (t) => {
+  const f = await fixture(t);
+  f.backend.nativeBrowserEpoch = {};
+  f.backend.status.connected = true;
+  f.backend.options.binary = "/unused/areal";
+  let starts = 0;
+  f.backend.initialize = async () => {
+    starts++;
+  };
+  const strategies = [];
+  f.setHandler(async (q) => {
+    if (q.method === "host.activity") {
+      return { complete: true, totalActiveTasks: 0, projects: [] };
+    }
+    if (q.method === "host.stop") {
+      strategies.push(q.params.strategy);
+      if (q.params.strategy === "ifIdle") {
+        const child0 = randomUUID();
+        const child1 = randomUUID();
+        const partial = {
+          version: 1,
+          requestId: q.params.requestId,
+          hostId: f.hostId,
+          generation: f.generation,
+          strategy: "ifIdle",
+          state: "partial",
+          projects: [
+            {
+              projectId: "p0",
+              serviceId: "000000000000000000000001",
+              serviceGeneration: "g0",
+              requestId: child0,
+              dispatch: "started",
+              receipt: {
+                version: 1,
+                requestId: child0,
+                projectId: "p0",
+                serviceId: "000000000000000000000001",
+                serviceGeneration: "g0",
+                strategy: "ifIdle",
+                state: "completed",
+              },
+            },
+            {
+              projectId: "p1",
+              serviceId: "000000000000000000000002",
+              serviceGeneration: "g1",
+              requestId: child1,
+              dispatch: "started",
+              receipt: {
+                version: 1,
+                requestId: child1,
+                projectId: "p1",
+                serviceId: "000000000000000000000002",
+                serviceGeneration: "g1",
+                strategy: "ifIdle",
+                state: "blocked",
+              },
+            },
+          ],
+        };
+        f.operations.set(q.params.requestId, partial);
+        return partial;
+      }
+      const receipt = { ...f.receipt(q.params.requestId), strategy: q.params.strategy };
+      f.operations.set(q.params.requestId, receipt);
+      return receipt;
+    }
+    return { operation: f.operations.get(q.params.requestId) };
+  });
+  let notified = 0;
+  const result = await f.backend.applyUpdate({
+    notify: async () => {
+      notified++;
+      return { response: 1 };
+    },
+  });
+  assert.equal(notified, 1);
+  assert.deepEqual(strategies, ["ifIdle", "cancel"]);
+  assert.equal(result.stopped, true);
+  assert.equal(starts, 1);
+});
+
+test("deferred startup uses read-only attachExisting without running source init or Cloud import", async (t) => {
+  const f = await fixture(t);
+  const requireApp = require("node:module").createRequire(require.resolve("../app/package.json"));
+  const { GuiSourceSession } = requireApp("@areal/client/gui-source");
+  const upgrade = requireApp("@areal/client/desktop-upgrade");
+  const patch = (owner, name, value) => {
+    const original = owner[name];
+    owner[name] = value;
+    t.after(() => {
+      owner[name] = original;
+    });
+  };
+  const steps = [];
+  patch(upgrade, "desktopBuildIdentity", async () => "build-next");
+  patch(upgrade, "ensureDesktopHost", async (_client, opts) => {
+    steps.push({ step: "ensure", reconcileOnly: opts.reconcileOnly });
+    const deferred = async () => {
+      steps.push({ step: "complete" });
+    };
+    deferred.deferred = true;
+    deferred.kind = "busy";
+    deferred.reason = "后台任务仍在运行";
+    deferred.hostId = f.hostId;
+    deferred.generation = f.generation;
+    return deferred;
+  });
+  patch(GuiSourceSession.prototype, "init", async () => {
+    throw new Error("deferred startup must not run GuiSourceSession.init");
+  });
+  patch(GuiSourceSession.prototype, "attachExisting", async function (expected) {
+    steps.push({ step: "attachExisting", expected });
+    this.sourceId = "source-1";
+    this.migrationId = "migration-1";
+  });
+  patch(GuiSourceSession.prototype, "prepareNative", async () => ({ options: {} }));
+  f.backend.options = {
+    ...f.backend.options,
+    binary: "/synthetic/areal",
+    guiProfile: f.profile,
+    harnessHome: f.hostHome,
+  };
+  f.backend.prerequisiteCheck = async () => {};
+  f.backend.connectNativeBrowser = async () => {
+    steps.push({ step: "browser" });
+  };
+  f.backend.connectNativeShell = async () => {
+    steps.push({ step: "shell" });
+    f.backend.verifiedDesktopHost = { hostId: f.hostId, generation: f.generation };
+  };
+  f.backend.importNativeCloud = async () => {
+    throw new Error("deferred startup must not import native Cloud credentials");
+  };
+  await f.backend.initializeHostBackend({ recover: true });
+  assert.deepEqual(steps, [
+    { step: "ensure", reconcileOnly: true },
+    { step: "attachExisting", expected: { hostId: f.hostId, generation: f.generation } },
+    { step: "browser" },
+    { step: "shell" },
+    { step: "complete" },
+  ]);
+  assert.deepEqual(f.backend.backendUpdate, {
+    state: "pending",
+    kind: "busy",
+    message: "后台任务仍在运行",
+  });
+});

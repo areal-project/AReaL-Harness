@@ -1,5 +1,5 @@
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
-import { Textarea } from "@areal/ui";
+import { EmptyState, Textarea } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
@@ -166,6 +166,15 @@ export function HooksSettings({
       setNotice({ id: "settings.hooksSettings.theBackendReconnectedCheckTheLoadStatus" });
     });
   const disabled = busy || !connected || state.loading || !!state.error;
+  // 面向用户的触发时机文案，避免在列表中暴露原始协议枚举名。
+  const eventLabel = (event: Hook["event"]) =>
+    event === "PreToolUse"
+      ? t("settings.hooksSettings.beforeToolExecution")
+      : event === "PostToolUse"
+        ? t("settings.hooksSettings.afterToolSuccess")
+        : event === "PostToolUseFailure"
+          ? t("settings.hooksSettings.afterToolFailure")
+          : event;
   return (
     <div className="settings-sections" aria-label={t("settings.hooksSettings.hookManagement")}>
       <Feedback error={draft ? undefined : error || state.error} message={notice} />
@@ -196,7 +205,7 @@ export function HooksSettings({
             <SettingsRow
               key={hook.name}
               label={hook.name}
-              description={`${hook.event} · ${hook.matcher} · ${intl.formatNumber(hook.timeoutMs)} ms`}
+              description={`${eventLabel(hook.event)} · ${hook.matcher} · ${intl.formatNumber(hook.timeoutMs)} ms`}
               control={
                 <div className="flex gap-2">
                   <Button
@@ -230,9 +239,16 @@ export function HooksSettings({
             />
           ))}
           {value && !value.hooks.length && (
-            <p className="p-4 settings-section-desc">
-              {t("settings.hooksSettings.noHooksConfigured")}
-            </p>
+            <EmptyState
+              size="compact"
+              title={t("settings.hooksSettings.noHooksConfigured")}
+              description={t("settings.hooksSettings.noHooksHint")}
+              action={
+                <Button size="sm" disabled={disabled || !!draft} onClick={() => edit(-1)}>
+                  {t("settings.hooksSettings.addHook")}
+                </Button>
+              }
+            />
           )}
         </SettingsGroupCard>
       </SettingsSection>
@@ -371,6 +387,7 @@ export function HooksSettings({
                   unstyled
                   data-slot={undefined}
                   aria-label={t("settings.hooksSettings.commandArgumentsJSONArray")}
+                  placeholder={t("settings.hooksSettings.commandArgumentsPlaceholder")}
                   className="w-full min-h-32"
                   disabled={busy}
                   value={draft.argv}

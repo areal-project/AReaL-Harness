@@ -7,11 +7,25 @@ const { dirname, join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { executeHost } = require("./host-client.cjs");
 const { executables } = require("@areal/workbench/node/bundle");
-/** @typedef {{version:1,requestId:string,hostId:string,generation:string,pid:number,targetDigest:string,targetIdentity:string,phase:'stopping'|'starting'|'checking'}} Upgrade */
-/** @typedef {{dispatch:string,requestId:string,serviceGeneration:string,receipt?:{state:string,requestId:string,serviceGeneration:string}}} StopTarget */
-/** @typedef {{requestId:string,hostId:string,generation:string,strategy:string,state:string,projects:StopTarget[],preparationPending?:boolean,preparationInterrupted?:boolean}} Receipt */
+/** @typedef {'ifIdle'|'cancel'} StopStrategy */
+/** @typedef {{version:1,requestId:string,hostId:string,generation:string,pid:number,targetDigest:string,targetIdentity:string,phase:'stopping'|'starting'|'checking',strategy?:StopStrategy}} Upgrade */
+/** @typedef {{projectId:string,serviceId:string,serviceGeneration:string,requestId:string,dispatch:string,receipt?:{version:1,requestId:string,projectId:string,serviceId:string,serviceGeneration:string,strategy:string,state:string,message?:string}}} StopTarget */
+/** @typedef {{version?:1,requestId:string,hostId:string,generation:string,strategy:string,state:string,projects:StopTarget[],preparationPending?:boolean,preparationInterrupted?:boolean,hostBlocked?:boolean,message?:string}} Receipt */
+/** @typedef {import("@areal/client/protocol").Source} GuiSource */
 /** @param {unknown} error @param {string} code */
 const hasCode = (error, code) => error instanceof Error && "code" in error && error.code === code;
+const RECEIPT_STATES = new Set([
+  "acceptedPending",
+  "admissionUnknown",
+  "blocked",
+  "partial",
+  "settlementIncomplete",
+  "completed",
+]);
+/** @param {unknown} value @returns {value is Record<string,unknown>} */
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+/** @param {Upgrade} record @returns {StopStrategy} */
+const recordStrategy = (record) => record.strategy ?? "cancel";
 
 /** @param {string} path */
 async function readPrivate(path) {
@@ -130,14 +144,47 @@ async function desktopBuildIdentity(binary, roots, manifest) {
 
 /** @param {Upgrade} record @param {Receipt} receipt */
 function validateReceipt(record, receipt) {
+  const expectedStrategy = recordStrategy(record);
   if (
-    receipt?.requestId !== record.requestId ||
+    !isObject(receipt) ||
+    (receipt.version !== undefined && receipt.version !== 1) ||
+    receipt.requestId !== record.requestId ||
     receipt.hostId !== record.hostId ||
     receipt.generation !== record.generation ||
-    receipt.strategy !== "cancel" ||
+    receipt.strategy !== expectedStrategy ||
+    !RECEIPT_STATES.has(String(receipt.state)) ||
     !Array.isArray(receipt.projects)
   )
     throw new Error("应用交接回执与原操作不一致");
+  for (const item of receipt.projects) {
+    if (
+      !isObject(item) ||
+      typeof item.projectId !== "string" ||
+      !item.projectId ||
+      typeof item.serviceId !== "string" ||
+      !item.serviceId ||
+      typeof item.serviceGeneration !== "string" ||
+      !item.serviceGeneration ||
+      typeof item.requestId !== "string" ||
+      !item.requestId ||
+      !["notStarted", "started"].includes(String(item.dispatch))
+    )
+      throw new Error("应用交接回执子项目字段无效");
+    if (item.receipt !== undefined) {
+      const child = item.receipt;
+      if (
+        !isObject(child) ||
+        (child.version !== undefined && child.version !== 1) ||
+        child.requestId !== item.requestId ||
+        child.projectId !== item.projectId ||
+        child.serviceId !== item.serviceId ||
+        child.serviceGeneration !== item.serviceGeneration ||
+        child.strategy !== expectedStrategy ||
+        !RECEIPT_STATES.has(String(child.state))
+      )
+        throw new Error("应用交接子项目回执与原操作不一致");
+    }
+  }
   if (
     receipt.state === "completed" &&
     !receipt.projects.every(
@@ -152,7 +199,51 @@ function validateReceipt(record, receipt) {
   return receipt;
 }
 
-/** @typedef {(() => Promise<void>) & {deferred?:boolean,reason?:string}} UpgradeCompletion */
+/** @param {Receipt} receipt */
+function isSettledRefusal(receipt) {
+  if (!Array.isArray(receipt.projects)) return false;
+  if (receipt.state === "blocked" && receipt.projects.length === 0) return true;
+  if (
+    receipt.state === "blocked" &&
+    receipt.preparationInterrupted === true &&
+    receipt.projects.every(
+      (item) => item.dispatch === "notStarted" && item.receipt?.state === "blocked",
+    )
+  )
+    return true;
+  if (receipt.state !== "blocked" && receipt.state !== "partial") return false;
+  if (!receipt.projects.some((item) => item.receipt?.state === "blocked")) return false;
+  return receipt.projects.every(
+    (item) =>
+      (item.dispatch === "started" &&
+        (item.receipt?.state === "completed" || item.receipt?.state === "blocked")) ||
+      (item.dispatch === "notStarted" && item.receipt?.state === "blocked"),
+  );
+}
+
+/** @param {unknown} activity */
+function isIdleActivity(activity) {
+  if (
+    !isObject(activity) ||
+    activity.complete !== true ||
+    typeof activity.totalActiveTasks !== "number" ||
+    activity.totalActiveTasks !== 0 ||
+    !Array.isArray(activity.projects)
+  )
+    return false;
+  return activity.projects.every(
+    (project) =>
+      isObject(project) &&
+      project.state === "observed" &&
+      project.idleAllowed === true &&
+      project.activeTasks === 0 &&
+      project.activeTurns === 0 &&
+      project.activeGoals === 0 &&
+      project.pendingQueueItems === 0,
+  );
+}
+
+/** @typedef {(() => Promise<void>) & {deferred?:boolean,kind?:'busy'|'unresolved',reason?:string,hostId?:string,generation?:string,targetDigest?:string}} UpgradeCompletion */
 const PRE_ADMISSION_REFUSAL_CODES = new Set([
   "admissionUnknown",
   "stopInProgress",
@@ -175,10 +266,14 @@ async function unlinkIfMatching(path, requestId, generation) {
 /**
  * 桌面单实例持有者在接入业务前调用；同一次交接跨应用重启复用原停止回执。
  * @param {InstanceType<typeof import("./host-client.cjs").HostClient>} client
- * @param {{home:string,binary:string,buildIdentity:string,closed?:()=>boolean,allowDeferred?:boolean}} options
+ * @param {{home:string,binary:string,buildIdentity:string,closed?:()=>boolean,allowDeferred?:boolean,reconcileOnly?:boolean,strategy?:StopStrategy,expectedTarget?:{hostId:string,generation:string},source?:GuiSource}} options
  * @returns {Promise<UpgradeCompletion>}
  */
 async function ensureDesktopHost(client, options) {
+  const requestedStrategy = options.strategy ?? "ifIdle";
+  if (requestedStrategy !== "ifIdle" && requestedStrategy !== "cancel")
+    throw new Error("应用交接停止策略无效");
+  const reconcileOnly = options.reconcileOnly === true;
   const binary = await realpath(options.binary);
   const environment = {
     ...Object.fromEntries(
@@ -213,20 +308,20 @@ async function ensureDesktopHost(client, options) {
   };
   const targetOrder = order(version);
   let recoveredPreparation = false;
-  // 区分本次新建待派发的交接记录与磁盘恢复的未知记录；恢复记录绝不重发 cancel。
+  // 区分本次新建待派发的交接记录与磁盘恢复的未知记录；恢复记录绝不重发停止。
   let freshlyCreated = false;
   const checkOpen = () => {
     if (options.closed?.()) throw new Error("应用连接已关闭，交接将在下次启动继续");
   };
-  /** @param {string} reason @returns {Promise<UpgradeCompletion | null>} */
-  const tryDeferredAttach = async (reason) => {
+  /** @param {string} reason @param {'busy'|'unresolved'} kind @returns {Promise<UpgradeCompletion | null>} */
+  const tryDeferredAttach = async (reason, kind) => {
     if (!options.allowDeferred) return null;
     try {
       if (!client.socket || client.socket.destroyed) {
         client.close();
         await client.connect(options.home);
       }
-      if (!client.hello || !client.identity) return null;
+      if (!client.hello || !client.identity || !client.hostId || !client.generation) return null;
       const runningOrder = order(client.hello.executableVersion);
       const different = targetOrder.findIndex((part, i) => part !== runningOrder[i]);
       if (different >= 0 && targetOrder[different] < runningOrder[different]) return null;
@@ -240,10 +335,19 @@ async function ensureDesktopHost(client, options) {
       if (hostStatus?.state !== "running" || hostStatus?.stopIntent === true) return null;
       const backend = await client.request("backend.status", {});
       if (backend?.owned !== false) return null;
+      if (options.source) {
+        // 延后接入只允许只读附着到已发布且无待迁移凭据的来源，绝不向旧 Host 写入迁移或凭据。
+        const sourceState = await client.sourceState(options.source);
+        if (!sourceState?.sourceId || sourceState.migration?.state === "pending") return null;
+      }
       /** @type {UpgradeCompletion} */
       const deferred = async () => {};
       deferred.deferred = true;
+      deferred.kind = kind;
       deferred.reason = reason;
+      deferred.hostId = client.hostId;
+      deferred.generation = client.generation;
+      deferred.targetDigest = targetDigest;
       return deferred;
     } catch {
       client.close();
@@ -263,22 +367,32 @@ async function ensureDesktopHost(client, options) {
       typeof record.targetDigest !== "string" ||
       !/^[a-f0-9]{64}$/i.test(record.targetDigest) ||
       typeof record.targetIdentity !== "string" ||
-      !record.targetIdentity)
+      !record.targetIdentity ||
+      (record.strategy !== undefined &&
+        record.strategy !== "ifIdle" &&
+        record.strategy !== "cancel"))
   )
     throw new Error("应用交接记录无效");
-  const complete = async () => {
-    if (!client.identity || client.hello?.executableDigest !== targetDigest)
-      throw new Error("应用启动身份尚未确认");
-    await publish(
-      activePath,
-      {
-        generation: client.generation,
-        identity: options.buildIdentity,
-      },
-      true,
-    );
-    if (record) await unlink(path);
-  };
+  const makeComplete =
+    (/** @type {string} */ expectedHostId, /** @type {string} */ expectedGeneration) =>
+    async () => {
+      if (
+        !client.identity ||
+        client.hostId !== expectedHostId ||
+        client.generation !== expectedGeneration ||
+        client.hello?.executableDigest !== targetDigest
+      )
+        throw new Error("应用启动身份尚未确认");
+      await publish(
+        activePath,
+        {
+          generation: expectedGeneration,
+          identity: options.buildIdentity,
+        },
+        true,
+      );
+      if (record) await unlinkIfMatching(path, record.requestId, record.generation);
+    };
 
   for (;;) {
     checkOpen();
@@ -286,6 +400,7 @@ async function ensureDesktopHost(client, options) {
       // 读取原回执；没有回执不能改 ID 重发。仅本次新建且尚未派发的记录允许发送 stop。
       const dispatchFresh = freshlyCreated;
       freshlyCreated = false;
+      const strategy = recordStrategy(record);
       /** @type {Receipt|undefined} */ let receipt;
       /** @type {unknown} */ let stopError;
       let preAdmissionRefused = false;
@@ -295,7 +410,7 @@ async function ensureDesktopHost(client, options) {
           receipt = (await client.operation(record.requestId)).operation;
           if (!receipt && dispatchFresh) {
             try {
-              receipt = await client.stop(record.requestId, record.generation, "cancel");
+              receipt = await client.stop(record.requestId, record.generation, strategy);
             } catch (cause) {
               stopError = cause;
               if (
@@ -348,7 +463,7 @@ async function ensureDesktopHost(client, options) {
           reason && /admissionUnknown|must be reconciled/i.test(reason)
             ? `应用交接被未核对的项目操作阻塞，请先核对原操作后重试：${reason}`
             : "应用交接结果尚未确认，请重新打开应用继续恢复";
-        const deferred = await tryDeferredAttach(message);
+        const deferred = await tryDeferredAttach(message, "unresolved");
         if (deferred) return deferred;
         throw new Error(message);
       }
@@ -372,7 +487,7 @@ async function ensureDesktopHost(client, options) {
         if (!connected) continue;
         if (interrupted) {
           // 原请求已被权威回执拒绝，重新按当前代际检查是否仍需交接。
-          await unlink(path);
+          await unlinkIfMatching(path, record.requestId, record.generation);
           record = null;
           recoveredPreparation = true;
           continue;
@@ -381,8 +496,38 @@ async function ensureDesktopHost(client, options) {
           throw new Error("应用交接的停止准备尚未结算，原记录已保留");
       }
       if (["blocked", "partial", "settlementIncomplete"].includes(receipt.state)) {
+        if (strategy === "ifIdle" && isSettledRefusal(receipt)) {
+          let stopIntentReleased = false;
+          try {
+            if (
+              client.socket &&
+              !client.socket.destroyed &&
+              client.hostId === record.hostId &&
+              client.generation === record.generation
+            ) {
+              const hostStatus = await client.status();
+              stopIntentReleased =
+                hostStatus?.state === "running" && hostStatus?.stopIntent !== true;
+            }
+          } catch {
+            stopIntentReleased = false;
+          }
+          if (stopIntentReleased) {
+            await unlinkIfMatching(path, record.requestId, record.generation);
+            const reason =
+              receipt.state === "partial"
+                ? "检测到后台仍有运行中的任务，已保留当前后台并继续运行（部分空闲项目已停止，按需会自动恢复）。新版后台可在空闲或手动更新时生效。"
+                : "检测到后台仍有运行中的任务，已保留当前后台并继续运行。新版后台可在空闲或手动更新时生效。";
+            const deferred = await tryDeferredAttach(reason, "busy");
+            if (deferred) return deferred;
+            throw Object.assign(new Error(reason), {
+              code: "HOST_STOP_BLOCKED",
+              receipt,
+            });
+          }
+        }
         const message = "应用交接尚未完成，原交接记录已保留，请重新打开应用继续恢复";
-        const deferred = await tryDeferredAttach(message);
+        const deferred = await tryDeferredAttach(message, "unresolved");
         if (deferred) return deferred;
         throw new Error(message);
       }
@@ -415,13 +560,13 @@ async function ensureDesktopHost(client, options) {
         client.hello?.executableDigest !== targetDigest
       ) {
         // 原停止已结算；重装或其他客户端可能改变目标，交回正常身份检查，不能改绑原请求。
-        await unlink(path);
+        await unlinkIfMatching(path, record.requestId, record.generation);
         record = null;
         continue;
       }
       record.phase = "checking";
       await publish(path, record, true);
-      return complete;
+      return makeComplete(client.hostId, client.generation);
     } else {
       if (!client.socket) await client.connectOrStart(options.home, binary);
     }
@@ -445,10 +590,45 @@ async function ensureDesktopHost(client, options) {
           active.generation !== client.generation ||
           active.identity === options.buildIdentity)
       )
-        return complete;
+        return makeComplete(client.hostId, client.generation);
+    }
+    if (reconcileOnly) {
+      // 自动重连只核对既有交接，绝不静默发起新的后台替换。
+      const deferred = await tryDeferredAttach(
+        "已恢复连接到当前后台，新版后台可在空闲或手动更新时生效。",
+        "busy",
+      );
+      if (deferred) return deferred;
+      throw new Error("当前后台版本不一致，请手动更新后台或重新打开应用");
     }
     if (!client.capabilities.includes("stopOperations"))
       throw new Error("原应用后台不支持安全交接，请先用原版本安全停止后台，再打开新版应用");
+    if (
+      options.expectedTarget &&
+      (client.hostId !== options.expectedTarget.hostId ||
+        client.generation !== options.expectedTarget.generation)
+    )
+      throw Object.assign(new Error("后台身份在确认期间发生变化，请重新确认后再更新"), {
+        code: "HOST_IDENTITY_CHANGED",
+      });
+    if (requestedStrategy === "ifIdle" && options.allowDeferred) {
+      // 先只读探测活动状态：若已有活跃任务或状态未确认，直接延后接入，避免停止任何空闲兄弟项目。
+      let activity = null;
+      if (client.capabilities.includes("activity")) {
+        activity = await client.activity().catch(() => null);
+      }
+      if (!isIdleActivity(activity)) {
+        const reason =
+          activity && activity.complete === true
+            ? "检测到后台仍有运行中的任务，已保留当前后台并继续运行。新版后台可在空闲或手动更新时生效。"
+            : "暂时无法确认所有后台任务是否空闲，已保留当前后台。新版后台可在空闲或手动更新时生效。";
+        const deferred = await tryDeferredAttach(reason, "busy");
+        if (deferred) return deferred;
+        if (activity && activity.complete === true) {
+          throw Object.assign(new Error(reason), { code: "HOST_STOP_BLOCKED" });
+        }
+      }
+    }
     if ((await digest(binary)) !== targetDigest)
       throw new Error("应用文件在准备期间发生变化，请重新打开应用");
     const nextRecord = {
@@ -460,6 +640,7 @@ async function ensureDesktopHost(client, options) {
       targetDigest,
       targetIdentity: options.buildIdentity,
       phase: "stopping",
+      strategy: requestedStrategy,
     };
     await publish(path, nextRecord);
     record = await readPrivate(path);
@@ -467,4 +648,10 @@ async function ensureDesktopHost(client, options) {
   }
 }
 
-module.exports = { ensureDesktopHost, desktopBuildIdentity };
+module.exports = {
+  ensureDesktopHost,
+  desktopBuildIdentity,
+  isIdleActivity,
+  isSettledRefusal,
+  validateReceipt,
+};

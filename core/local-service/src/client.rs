@@ -49,6 +49,27 @@ pub fn is_stop_not_dispatched(error: &anyhow::Error) -> bool {
     error.downcast_ref::<StopNotDispatched>().is_some()
 }
 
+/// Core 返回的结构化 JSON-RPC 错误；保留原始字段以区分“准入前无副作用拒绝”和未决错误。
+#[derive(Debug)]
+struct CoreRpcError {
+    raw: Value,
+}
+impl std::fmt::Display for CoreRpcError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Core request failed: {}", self.raw)
+    }
+}
+impl std::error::Error for CoreRpcError {}
+
+pub fn is_drain_busy_rejection(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<CoreRpcError>().is_some_and(|err| {
+        err.raw["code"] == -32602
+            && err.raw["data"]["reason"] == "SERVICE_BUSY"
+            && err.raw["data"]["outcome"]["kind"] == "rejected"
+            && err.raw["data"]["recovery"]["kind"] == "none"
+    })
+}
+
 pub async fn ensure(spec: &LaunchSpec) -> Result<Service> {
     ensure_inner(spec, None, false, true, None, || Ok(())).await
 }
@@ -1024,7 +1045,9 @@ pub async fn rpc(service: &Service, method: &str, params: Value) -> Result<Value
             if let Message::Text(text) = message? {
                 let reply: Value = serde_json::from_str(&text)?;
                 if reply["id"] == 2 {
-                    ensure!(reply.get("error").is_none(), "Core request failed: {}", reply["error"]);
+                    if let Some(err) = reply.get("error") {
+                        return Err(CoreRpcError { raw: err.clone() }.into());
+                    }
                     return Ok(reply["result"].clone());
                 }
             }

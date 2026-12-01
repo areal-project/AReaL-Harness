@@ -283,8 +283,14 @@ function Session({ view, api }: { view: View; api: API }) {
     !view.connected || !view.canSubmit || s.ownership.kind !== "ordinary" || view.blocked;
   const control = async (operation: string, values: Data, revision: number) => {
     const result = await api.control(operation, values, revision);
-    if (result?.admissionState !== "accepted")
-      throw new Error(currentErrorText(result?.error) || "操作结果尚未确认，请先检查原请求");
+    if (result?.admissionState !== "accepted") {
+      const message = currentErrorText(result?.error) || "操作结果尚未确认，请先检查原请求";
+      const cause =
+        result?.error && typeof result.error === "object"
+          ? Object.assign(new Error(message), result.error, { message })
+          : Object.assign(new Error(message), { code: "SUBMISSION_UNKNOWN" });
+      throw cause;
+    }
     return result;
   };
   // Remote 仅处理 manage 与 queueEdit；其余 Action 重载保持明确拒绝。

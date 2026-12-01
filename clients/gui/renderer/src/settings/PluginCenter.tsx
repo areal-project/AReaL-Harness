@@ -1,6 +1,5 @@
-import { DelayedVisible } from "@areal/ui";
+import { DelayedVisible, EmptyState, TitleTooltip } from "@areal/ui";
 import { projectUserState } from "../state/userStates.js";
-import { TitleTooltip } from "@areal/ui";
 import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
 import { Textarea } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
@@ -172,6 +171,7 @@ export type PluginCenterProps = ScopedProps & {
   onRunCommand?: (command: import("../services.js").PluginCommandRef) => Promise<void>;
   onReturnToTask?: () => void;
 };
+const inFlightDefaultMarketSyncs = new Set<string>();
 const FEATURED = "\u0000featured";
 const featured = (item: PluginDetail) =>
   (item.interface as { featured?: unknown } | null | undefined)?.featured === true;
@@ -315,9 +315,14 @@ export function PluginCenter({
     setPreview(null);
     setProjectCheckMessages({});
   }, [selectedProject?.id, ownerId]);
-  useEffect(() => {
-    if (marketRequest) setRoute({ kind: "market", audience: "public" });
-  }, [marketRequest]);
+  const lastMarketRequest = useRef(marketRequest);
+  // 切换进市场时在渲染期同步归位路由，避免先闪 1 帧上次停留的 Skills/详情页。
+  if (marketRequest !== lastMarketRequest.current) {
+    lastMarketRequest.current = marketRequest;
+    if (marketRequest && (route.kind !== "market" || route.audience !== "public")) {
+      setRoute({ kind: "market", audience: "public" });
+    }
+  }
   useEffect(() => {
     if (surface === "settings") setRoute({ kind: "installed", tab: initialTab });
   }, [surface, initialTab]);
@@ -824,23 +829,38 @@ export function PluginCenter({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  const defaultMarketSynced = useRef(false);
-  // 打开官方市场时让 Host 登记或拉新内置默认市场；失败沿用上次快照，不打扰用户。
+  const defaultMarketAttempted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!panelActive || listRoute.kind !== "market" || audience !== "public") {
+      defaultMarketAttempted.current = null;
+    }
+  }, [panelActive, listRoute.kind, audience, projectId]);
+  // 打开官方市场时让 Host 登记或按每小时节流拉新内置默认市场；仅对在途与当次打开去重，失败后下次进入可自动重试。
   useEffect(() => {
     if (
-      defaultMarketSynced.current ||
       !panelActive ||
       !connected ||
       !projectId ||
       !catalog ||
       listRoute.kind !== "market" ||
-      audience !== "public"
+      audience !== "public" ||
+      defaultMarketAttempted.current === projectId ||
+      inFlightDefaultMarketSyncs.has(projectId)
     )
       return;
-    defaultMarketSynced.current = true;
-    void api({ operation: "marketplaceSyncDefault", projectId, expectedRevision: catalog.revision })
-      .then(() => window.dispatchEvent(new Event("areal-plugins-changed")))
-      .catch(() => {});
+    defaultMarketAttempted.current = projectId;
+    inFlightDefaultMarketSyncs.add(projectId);
+    const expectedRevision = catalog.revision;
+    void api({ operation: "marketplaceSyncDefault", projectId, expectedRevision })
+      .then((updated) => {
+        if (updated?.revision !== expectedRevision) {
+          window.dispatchEvent(new Event("areal-plugins-changed"));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlightDefaultMarketSyncs.delete(projectId);
+      });
   }, [panelActive, connected, projectId, catalog, listRoute.kind, audience, api]);
   // 卡片“添加”：后端判定可直接安装的一键装好；还要配置、核对或登录的进详情页。
   const quickAdd = async (item: PluginDetail) => {
@@ -1258,17 +1278,13 @@ export function PluginCenter({
           )}
           {!isDetail && <Feedback error={operationError} message={operationMessage} />}
           <Feedback error={readError} />
-          <Feedback
-            message={
-              loading
-                ? t(
-                    catalog
-                      ? "settings.pluginCenter.refreshingCatalog"
-                      : "settings.pluginCenter.loadingCatalog",
-                  )
-                : ""
-            }
-          />
+          {loading && catalog ? (
+            <Feedback message={t("settings.pluginCenter.refreshingCatalog")} />
+          ) : (
+            <DelayedVisible active={loading && !catalog}>
+              <Feedback message={t("settings.pluginCenter.loadingCatalog")} />
+            </DelayedVisible>
+          )}
           <Feedback
             error={
               optionalReadErrors.connections
@@ -1481,40 +1497,64 @@ export function PluginCenter({
                 );
               })}
               {!loading && catalog && !items.length && (
-                <div className="resource-empty">
-                  <Package size={28} />
-                  <strong>
-                    {query
+                <EmptyState
+                  icon={<Package size={28} />}
+                  title={
+                    query
                       ? t("settings.pluginCenter.noMatchingPlugins")
                       : listRoute.kind === "installed"
                         ? t("settings.pluginCenter.noPluginsInstalled")
                         : audience === "public"
                           ? t("settings.pluginCenter.noOfficialPluginMarketplaceAdded")
-                          : t("settings.pluginCenter.noPersonalPluginMarketplaceAdded")}
-                  </strong>
-                  <p>
-                    {query
+                          : t("settings.pluginCenter.noPersonalPluginMarketplaceAdded")
+                  }
+                  description={
+                    query
                       ? t("settings.pluginCenter.tryAnotherNameOrKeyword")
-                      : t("settings.pluginCenter.addAMarketplaceToViewPluginContents")}
-                  </p>
-                  {!query && listRoute.kind === "market" && (
-                    <Button
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => {
-                        setAddKind(audience === "public" ? "git" : "local");
-                        setRoot(
-                          audience === "public"
-                            ? "https://github.com/Sailfishc/areal-plugin.git"
-                            : "",
-                        );
-                        setAdding(true);
-                      }}
-                    >
-                      {t("settings.pluginCenter.addPluginMarketplace")}
-                    </Button>
-                  )}
-                </div>
+                      : listRoute.kind === "installed"
+                        ? t("settings.pluginCenter.noPluginsInstalledHint")
+                        : t("settings.pluginCenter.addAMarketplaceToViewPluginContents")
+                  }
+                  action={
+                    query ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setQuery("");
+                          searchInput.current?.focus();
+                        }}
+                      >
+                        {t("settings.pluginCenter.clearSearch")}
+                      </Button>
+                    ) : listRoute.kind === "installed" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => navigateRoute({ kind: "market", audience: "public" })}
+                      >
+                        {t("settings.pluginCenter.browseMarketplace")}
+                      </Button>
+                    ) : listRoute.kind === "market" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => {
+                          setAddKind(audience === "public" ? "git" : "local");
+                          setRoot(
+                            audience === "public"
+                              ? "https://github.com/Sailfishc/areal-plugin.git"
+                              : "",
+                          );
+                          setAdding(true);
+                        }}
+                      >
+                        {t("settings.pluginCenter.addPluginMarketplace")}
+                      </Button>
+                    ) : undefined
+                  }
+                />
               )}
             </div>
           )}

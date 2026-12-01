@@ -1,5 +1,14 @@
 import { Button } from "./components/ui/button.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { useI18n } from "./i18n/IntlProvider.js";
+
+/** 合并同一逻辑项目下多个执行目标的目录错误，去重重复的展示文案并保留不同展示文案的分行。 */
+export function formatTaskCatalogErrors(
+  errors: readonly unknown[],
+  formatError: (error: unknown) => string = currentErrorText,
+) {
+  return [...new Set(errors.map((error) => formatError(error).trim()).filter(Boolean))].join("\n");
+}
 
 export function TaskCatalogNotice({
   projectName,
@@ -20,7 +29,7 @@ export function TaskCatalogNotice({
       <p role="status">
         {projectName} · {t("operations.schedules.readFailed")}
       </p>
-      <p>{error}</p>
+      <p className="whitespace-pre-line">{error}</p>
       <Button size="sm" variant="ghost" disabled={disabled} onClick={onUpdate}>
         {t("operations.schedules.refreshProject")}
       </Button>

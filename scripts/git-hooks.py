@@ -153,6 +153,18 @@ def precommit():
                 ],
                 cwd=snapshot,
             )
+        staged_files = [path for path in paths if path and (snapshot / path).is_file()]
+        if staged_files and (snapshot / "scripts/check-public-hygiene.py").is_file():
+            run(
+                [
+                    sys.executable,
+                    str(snapshot / "scripts/check-public-hygiene.py"),
+                    "--root",
+                    str(snapshot),
+                    *staged_files,
+                ],
+                cwd=snapshot,
+            )
         run(["make", "fmt-check"], cwd=snapshot)
 
 

@@ -204,7 +204,7 @@
   box-sizing: border-box;
   text-align: right;
   padding-right: calc(var(--spacing-inline) * 3 / 2);
-  color: #5c5c5c;
+  color: var(--color-theme-diff-light-gutter);
 }
 
 /* Match the existing bars/classic preference without moving the code column. */
@@ -221,79 +221,79 @@
 }
 
 .theme-diff-remove [data-changed="true"] {
-  background: #f8e6e3;
+  background: var(--color-theme-diff-light-remove-bg);
 }
 .theme-diff-add [data-changed="true"] {
-  background: #e5f6e4;
+  background: var(--color-theme-diff-light-add-bg);
 }
 .theme-diff-remove .theme-diff-gutter [data-changed="true"] {
-  color: #ba2623;
-  background: #fbeceb;
+  color: var(--color-theme-diff-light-remove-gutter-fg);
+  background: var(--color-theme-diff-light-remove-gutter-bg);
 }
 .theme-diff-add .theme-diff-gutter [data-changed="true"] {
-  color: #00a240;
-  background: #eaf7ea;
+  color: var(--color-theme-diff-light-add-gutter-fg);
+  background: var(--color-theme-diff-light-add-gutter-bg);
 }
 
 .theme-diff .tok-keyword,
 .theme-diff .tok-type {
-  color: #0550ae;
+  color: var(--color-theme-diff-light-tok-keyword);
 }
 .theme-diff .tok-ident {
-  color: #9a4700;
+  color: var(--color-theme-diff-light-tok-ident);
 }
 .theme-diff .tok-string {
-  color: #006f07;
+  color: var(--color-theme-diff-light-tok-string);
 }
 .theme-diff .tok-number,
 .theme-diff .tok-operator {
-  color: #0550ae;
+  color: var(--color-theme-diff-light-tok-keyword);
 }
 .theme-diff .tok-punct {
-  color: #666;
+  color: var(--color-theme-diff-light-tok-punct);
 }
 
 .theme-areal-dark .theme-diff {
-  background: #181818;
-  color: #fcfcfc;
+  background: var(--color-theme-diff-dark-bg);
+  color: var(--color-theme-diff-dark-fg);
 }
 
 .theme-areal-dark .theme-diff-gutter > span {
-  color: #a1a1a1;
+  color: var(--color-theme-diff-dark-gutter);
 }
 
 .theme-areal-dark .theme-diff-remove [data-changed="true"] {
-  background: #38201c;
+  background: var(--color-theme-diff-dark-remove-bg);
 }
 .theme-areal-dark .theme-diff-remove .theme-diff-gutter [data-changed="true"] {
-  background: #25140f;
-  color: #fa423e;
+  background: var(--color-theme-diff-dark-remove-gutter-bg);
+  color: var(--color-theme-diff-dark-remove-gutter-fg);
 }
 
 .theme-areal-dark .theme-diff-add [data-changed="true"] {
-  background: #233125;
+  background: var(--color-theme-diff-dark-add-bg);
 }
 .theme-areal-dark .theme-diff-add .theme-diff-gutter [data-changed="true"] {
-  background: #162017;
-  color: #40c977;
+  background: var(--color-theme-diff-dark-add-gutter-bg);
+  color: var(--color-theme-diff-dark-add-gutter-fg);
 }
 
 .theme-areal-dark .theme-diff .tok-keyword,
 .theme-areal-dark .theme-diff .tok-type {
-  color: #b06dff;
+  color: var(--color-theme-diff-dark-tok-keyword);
 }
 .theme-areal-dark .theme-diff .tok-ident {
-  color: #fa994c;
+  color: var(--color-theme-diff-dark-tok-ident);
 }
 .theme-areal-dark .theme-diff .tok-string {
-  color: #85df7b;
+  color: var(--color-theme-diff-dark-tok-string);
 }
 .theme-areal-dark .theme-diff .tok-number,
 .theme-areal-dark .theme-diff .tok-operator {
-  color: #6dcbf4;
+  color: var(--color-theme-diff-dark-tok-number);
 }
 .theme-areal-dark .theme-diff .tok-punct {
-  color: #999999;
+  color: var(--color-theme-diff-dark-tok-punct);
 }
 
 .appearance-theme-tools {

@@ -38,6 +38,7 @@ import { errorText } from "./errors/errorCopy.js";
 import { WorktreeStatus } from "./WorktreeStatus.js";
 import { TurnUsage } from "./TurnUsage.js";
 import { useForkHistory } from "./ForkHistory.js";
+import { FeedbackNotice } from "./FeedbackNotice.js";
 import { DeferredHistoryItem, useConversationHistory } from "./ConversationHistory.js";
 import { UnknownToolInspection } from "./UnknownToolInspection.js";
 import { showTurnStatus } from "./toolInspection.js";
@@ -1014,9 +1015,26 @@ export function Messages({
           {beforeTurns}
           <ModelChanges changes={thread.desktop?.modelChanges} />
           <DelayedVisible key={`inherited:${owner}`} active={inherited.loading}>
-            <p role="status">正在加载继承历史…</p>
+            <p role="status">{t("chat.history.loadingInherited")}</p>
           </DelayedVisible>
-          {inherited.error && <p role="alert">继承历史读取失败：{inherited.error}</p>}
+          {inherited.error && (
+            <FeedbackNotice
+              tone="error"
+              message={t("chat.history.inheritedFailed")}
+              detail={inherited.error}
+              actions={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={inherited.loading}
+                  onClick={() => inherited.retry()}
+                >
+                  {t("recovery.retryView")}
+                </Button>
+              }
+            />
+          )}
           {localThread.displayHistory?.supported && (
             <div ref={olderSentinel} className="message-history-controls" aria-live="polite">
               <DelayedVisible
@@ -1046,7 +1064,7 @@ export function Messages({
           )}
           {thread.desktop?.archived && (
             <p role="status" className="notice">
-              此任务已归档，历史只读。
+              {t("chat.archived.readonlyNotice")}
             </p>
           )}
           {(thread.turns ?? []).map((turn: Data, turnIndex: number) => {
@@ -1088,15 +1106,15 @@ export function Messages({
                         <Button
                           type="button"
                           variant="ghost-subtle"
-                          size="xs"
+                          size="sm"
                           disabled={forking || !!forkReason}
                           title={forkReason || undefined}
-                          aria-label="从此轮创建聊天分支"
+                          aria-label={t("chat.fork.createFromTurn")}
                           aria-describedby={forkReason ? `fork-reason-${turn.id}` : undefined}
                           onClick={(event) => forkAt(event.currentTarget)}
                         >
                           <ForkIcon className="size-3.5" />
-                          <span>分支</span>
+                          <span>{t("chat.fork.label")}</span>
                         </Button>
                       )}
                       {canFork && inspectTurn && turn.status !== "inProgress" && (
@@ -1198,7 +1216,7 @@ export function Messages({
                     >
                       {stopAccepted && (
                         <TimelineNotice role="status">
-                          {ordinary ? "暂停已受理，等待执行结算" : "停止已受理，等待执行结算"}
+                          {ordinary ? t("chat.turn.pauseRequested") : t("chat.turn.stopRequested")}
                         </TimelineNotice>
                       )}
                       {resourceLabel && (
@@ -1438,7 +1456,11 @@ export function Messages({
                                   !thread.cloud && groupIndex === firstProgress ? turn : undefined
                                 }
                                 {...approval.elapsed}
-                                label={legacyReply ? "早前消息与活动" : "本轮过程"}
+                                label={
+                                  legacyReply
+                                    ? t("chat.turn.earlierActivity")
+                                    : t("chat.turn.currentProgress")
+                                }
                                 settled={
                                   turn.status === "completed" &&
                                   hasReadingSummary &&
@@ -1563,9 +1585,9 @@ export function Messages({
                         <TimelineNotice>
                           {(
                             {
-                              completed: "已完成",
-                              interrupted: "已停止",
-                              failed: "执行失败",
+                              completed: t("chat.turn.statusCompleted"),
+                              interrupted: t("chat.turn.statusInterrupted"),
+                              failed: t("chat.turn.statusFailed"),
                             } as Data
                           )[turn.status] ?? turn.status}
                           {turn.error ? `：${turnFailureMessage(turn)}` : ""}

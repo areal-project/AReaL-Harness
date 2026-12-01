@@ -27,7 +27,7 @@ export function ScheduledWorkspaceExample() {
               <ScheduledWorkspace.Group label="已暂停">
                 <ScheduledWorkspace.Item
                   title="每周回顾"
-                  description="已暂停"
+                  description="每周一 09:00"
                   aria-pressed={selected === "weekly"}
                   onClick={() => setSelected("weekly")}
                 />

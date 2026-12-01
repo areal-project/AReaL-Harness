@@ -45,11 +45,11 @@ make gui
 
 `make gui-build` 构建 renderer 前先执行 `pnpm install --frozen-lockfile`；`make gui` 和 `make gui-package` 复用这一步，自动同步切换分支或版本更新后的依赖与安装记录。锁文件不匹配时停止，不自动更新锁文件。`pnpm --dir clients/gui typecheck` 检查 Renderer、共享桌面契约及全部自有 Electron Main 源码。Main 的 CJS/JS 文件逐文件启用 `@ts-check`，避免把导入的第三方源码纳入同一审计范围。`pnpm --dir clients/gui run verify` 检查公开文件边界。`pnpm --dir clients/gui contracts:check` 只读核对桌面管理契约生成物；生成器复用 `schemas/areal-core-v1.json` 和实际路由，对源码与 schema 的已知差异在生成器中注明生产者。完整命令校验器在首次命令调用时按需加载，加载和请求校验成功后才提交。初始界面复用轻量传输错误与页面消息合同。独立运行 Node 测试前，先执行 `pnpm --dir clients/gui build:desktop` 构建浏览器自动化、浏览器数据与交互内容包的入口；CI 同样在测试前执行此步骤。此模块单独锁定 pnpm 依赖，不改变仓库 SDK 的 npm 工具链。依赖来自公开 npm registry；Electron 和 Core 工具首次安装需网络。
 
-Vite+ 1.4.0 提供本地检查和任务编排，不需要安装全局 `vp`。`pnpm --dir clients/gui check` 对相对 `HEAD` 的最终工作区改动与未跟踪文件运行 Oxlint 和 Oxfmt，并将 lint 告警视为失败。它检查整个改动文件，不是只检查改动行。提交后请设置 `AREAL_CHECK_BASE=<基线提交>` 检查分支改动；CI 必须提供 `AREAL_CHECK_BASE` 或已有的 `AREAL_DESIGN_BASE`，缺失或不可用时失败。手动运行 GitHub `GUI checks` 时，可通过 `comparison_base` 指定已存在的祖先提交作为集成比较起点；未指定时沿用上一提交。此命令不暂存、stash 或改写文件。`pnpm --dir clients/gui check --fix` 显式修复选中文件。
+Vite+ 1.5.1 提供本地检查和任务编排，不需要安装全局 `vp`。`pnpm --dir clients/gui check` 对相对 `HEAD` 的最终工作区改动与未跟踪文件运行 Oxlint 和 Oxfmt，并将 lint 告警视为失败。它检查整个改动文件，不是只检查改动行。提交后请设置 `AREAL_CHECK_BASE=<基线提交>` 检查分支改动；CI 必须提供 `AREAL_CHECK_BASE` 或已有的 `AREAL_DESIGN_BASE`，缺失或不可用时失败。手动运行 GitHub `GUI checks` 时，可通过 `comparison_base` 指定已存在的祖先提交作为集成比较起点；未指定时沿用上一提交。此命令不暂存、stash 或改写文件。`pnpm --dir clients/gui check --fix` 显式修复选中文件。
 
 `pnpm --dir clients/gui check:all` 检查所有自有源码，供存量问题盘点。当前存量未批量格式化，全量检查可能失败。直接检查指定文件使用 `pnpm --dir clients/gui exec vp check <文件路径>`；`lint` 和 `fmt` 分别运行 Oxlint 和 Oxfmt。生成目录、构建产物及第三方静态资源不参与检查，Markdown、锁文件与依赖补丁不参与格式化。GUI 类型检查和 UI 声明构建使用 TypeScript 7.0.2 原生 `tsc`。Renderer 与 UI 的 AST、`transpileModule` 和生成脚本通过 `typescript` 别名使用 `@typescript/typescript6@6.0.2` 兼容包；当前锁文件将其 API 和 `tsc6` 固定到 TypeScript 6.0.3，与原生 `tsc` 并存。仓库 SDK 的独立 npm 项目保留其原有编译器。
 
-`pnpm-workspace.yaml` 为[受支持的 Vite+ 别名](https://viteplus.dev/guide/migrate)记录精确的 peer 元数据兼容例外。core 1.4.0 仅放行 React 插件 5.2.0、Tailwind Vite 插件 4.2.2、Vitest 5.0.5 及其 mocker 5.0.5；实际 core 导出的 Vite 版本为 8.3.5。Typography 0.5.19 另行接受 Tailwind 4.2.2，因为其发布的 peer 范围包含不符合 semver 的 `insiders` 标签。这些条目不改写包版本，也不关闭其他 peer 检查。更新任一相关版本前，重新验证对应构建、HMR、排版样式输出及测试运行器。
+`pnpm-workspace.yaml` 为[受支持的 Vite+ 别名](https://viteplus.dev/guide/migrate)记录精确的 peer 元数据兼容例外。core 1.5.1 仅放行 React 插件 5.2.0、Tailwind Vite 插件 4.2.2、Vitest 5.1.0 及其 mocker 5.1.0；实际 core 导出的 Vite 版本为 8.3.5。Typography 0.5.19 另行接受 Tailwind 4.2.2，因为其发布的 peer 范围包含不符合 semver 的 `insiders` 标签。这些条目不改写包版本，也不关闭其他 peer 检查。更新任一相关版本前，重新验证对应构建、HMR、排版样式输出及测试运行器。
 
 `build`、`build:desktop`、`design:build`、`verify`、`verify:design` 和 `typecheck` 由根 `vite.config.mts` 的 Vite+ 任务编排。UI、浏览器自动化、浏览器数据与 Gen UI 构建显式跟踪源码、构建配置和锁文件，Gen UI 同时跟踪资源及其摘要清单；缓存命中时恢复各包的 `dist`。renderer 的生产和设计构建每次执行，分别写入 `renderer/dist` 与 `dist/design-system`。它们消费 GUI 工作区外的共享 CSS 和设计站图片；当前任务缓存不能可靠跟踪或显式声明这些路径，因此不缓存 renderer。Swift 原生 helper 依赖本机 Xcode、SDK 和签名环境，每次构建。Git 基线审计和测试也每次执行，缓存成功日志不代表新一轮验收。GUI CI 保存本地任务缓存。需要排除缓存影响时，从 `clients/gui` 运行 `pnpm exec vp run --no-cache verify-suite`。需要清空缓存时运行 `pnpm exec vp cache clean`。
 
@@ -279,9 +279,9 @@ macOS 桌面适配器通过系统 `/usr/bin/python3` 保留可信 Core 命令的
 
 模型配置额外记录 `model-configuration` 阶段事件：读取 Core 应用证明（`read-proof`）、热应用 RPC（`apply`）和刷新模型目录（`refresh-catalog`）的开始、结果、耗时、项目/代际别名及可用的原应用请求身份。失败仅保留白名单 RPC/系统错误码与 Core 原因分类。`apply` 成功只表示 RPC 返回通过解码，完整生效仍需证明核对、凭据可用性和目录刷新。获取供应商模型成功、配置保存成功、运行中 Core 生效是不同阶段；重启后恢复不能单独证明最初失败原因。排查“已保存但暂未生效”时，应在重启前导出诊断，并区分明确拒绝、未知回执和目录刷新失败。Core 已明确拒绝的失败保留具体脱敏原因并等待显式重试；未知回执按原请求核对。应用证明及凭据已确认后，目录刷新失败进入待确认状态，每两秒自动核对并刷新；成功后清除暂时错误。此时显式“重试应用”返回待确认状态，用户可以留在原页面等待恢复，无需重启或再次提交配置。
 
-“提交反馈”会先保存本机副本，再匿名发送至 PlayForge。发送内容为描述、截图和主动选中的诊断快照，用户可在提交前检查；不需要登录，不发送账号凭据。上报 JSON 总大小最多 15 MiB（含 Base64 编码），超限不截断并保留本机副本。成功后保存 `submitted` 状态、服务端反馈编号和提交时间；它表示已接收，不表示已修复。网络失败或回执丢失会保留原内容与 ID，再次提交由服务端去重。没有后台自动重试。删除本机副本不删除服务端记录，已提交副本不重复上传。开发者使用 PlayForge 管理员账号 Token 查询和维护生命周期，当前客户端不提供用户查进度入口。
+“提交反馈”会先保存本机副本；当部署环境通过 `AREAL_BUG_REPORT_URL` 配置了远端接收服务时，再匿名发送至该服务端。发送内容为描述、截图和主动选中的诊断快照，用户可在提交前检查；不需要登录，不发送账号凭据。上报 JSON 总大小最多 15 MiB（含 Base64 编码），超限不截断并保留本机副本。成功后保存 `submitted` 状态、服务端反馈编号和提交时间；它表示已接收，不表示已修复。网络失败或回执丢失会保留原内容与 ID，再次提交由服务端去重。没有后台自动重试。删除本机副本不删除服务端记录，已提交副本不重复上传。未配置远端接收地址时，仅提供本机保存与 JSON 导出。
 
-默认接收地址为 `https://playforge.alipay.com/api/public/bug-reports`；Electron Main 的 `AREAL_BUG_REPORT_URL` 环境变量可覆盖完整地址，支持 HTTPS 或仅回环地址的 HTTP，renderer 不能指定上报目标。服务端和数据库迁移需要先部署；源码检查通过不代表线上接收可用。
+开源版本默认不内置远端接收地址；Electron Main 可通过 `AREAL_BUG_REPORT_URL` 环境变量指定完整接收 URL（支持 HTTPS 或仅回环地址的 HTTP），renderer 不能指定上报目标。服务端和数据库迁移需要先部署；源码检查通过不代表线上接收可用。
 
 验证：`pnpm --dir clients/gui test:bug-report` 覆盖真实本地存储、冻结、导出一致性、边界校验与隐私哨兵；构建后 `test:bug-report-ui` 检查生产表单；`test:bug-report-electron` 在 Core 缺席的隔离 Electron 中验证真实 Main IPC、PNG 重编码和文件导出，原生保存框使用注入。源码 Electron、真实 Core/Runtime、原生输入与发行包各自按实际运行结果判断。
 

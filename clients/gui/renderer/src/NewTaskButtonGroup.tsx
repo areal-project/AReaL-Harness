@@ -20,7 +20,7 @@ export function NewTaskButtonGroup({
           <Button
             variant="ghost"
             align="start"
-            className="w-full"
+            className="w-full gap-2"
             type="button"
             aria-label={label}
             aria-keyshortcuts={mac ? "Meta+N" : "Control+N"}
@@ -30,7 +30,7 @@ export function NewTaskButtonGroup({
           />
         }
       >
-        <SquarePen size={16} aria-hidden="true" />
+        <SquarePen className="size-4" aria-hidden="true" />
         <span>{label}</span>
       </TooltipTrigger>
       <TooltipContent role="tooltip" side="top" sideOffset={2}>

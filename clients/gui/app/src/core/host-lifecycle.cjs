@@ -3,7 +3,7 @@
 const { executeHost } = require("@areal/client/node");
 /** @typedef {{kind:'stopHost',requestId:string,home:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',pid?:number}} HostReference */
 /** @typedef {{projectId:string,serviceId:string,serviceGeneration:string,requestId:string,dispatch:'notStarted'|'started',receipt?:{version:1,requestId:string,projectId:string,serviceId:string,serviceGeneration:string,strategy:'ifIdle'|'cancel',state:string,message?:string}}} HostTarget */
-/** @typedef {{version:1,requestId:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',state:string,preparationInterrupted?:boolean,preparationPending?:boolean,projects:HostTarget[]}} HostReceipt */
+/** @typedef {{version:1,requestId:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',state:string,preparationInterrupted?:boolean,preparationPending?:boolean,hostBlocked?:boolean,message?:string,projects:HostTarget[]}} HostReceipt */
 const states = new Set([
   "acceptedPending",
   "admissionUnknown",
@@ -113,4 +113,31 @@ async function readOfflineHostReceipt(binary, reference) {
     throw new Error("Host 原回执查询结果无效");
   return value.operation == null ? undefined : readHostReceipt(reference, value.operation);
 }
-module.exports = { hostReference, readHostReceipt, projectHostReceipt, readOfflineHostReceipt };
+/** @param {HostReceipt|undefined} receipt */
+function isSettledHostRefusal(receipt) {
+  if (!receipt || !Array.isArray(receipt.projects)) return false;
+  if (receipt.state === "blocked" && receipt.projects.length === 0) return true;
+  if (
+    receipt.state === "blocked" &&
+    receipt.preparationInterrupted === true &&
+    receipt.projects.every(
+      (target) => target.dispatch === "notStarted" && target.receipt?.state === "blocked",
+    )
+  )
+    return true;
+  if (receipt.state !== "blocked" && receipt.state !== "partial") return false;
+  if (!receipt.projects.some((target) => target.receipt?.state === "blocked")) return false;
+  return receipt.projects.every(
+    (target) =>
+      (target.dispatch === "started" &&
+        (target.receipt?.state === "completed" || target.receipt?.state === "blocked")) ||
+      (target.dispatch === "notStarted" && target.receipt?.state === "blocked"),
+  );
+}
+module.exports = {
+  hostReference,
+  readHostReceipt,
+  projectHostReceipt,
+  readOfflineHostReceipt,
+  isSettledHostRefusal,
+};

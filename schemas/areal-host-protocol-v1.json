@@ -50604,49 +50604,34 @@
           "connectionId": "fixture-connection",
           "gatewayGeneration": "fixture-generation",
           "notification": {
-            "kind": "stateChanged",
-            "botId": "bot-fixture",
-            "workspace": "bot-fixture",
+            "kind": "streamStateChanged",
             "state": {
-              "status": "ready"
+              "phase": "connected",
+              "error": ""
             }
           }
         }
       ]
     },
-    "BotModelRef": {
-      "type": "object",
-      "properties": {
-        "providerId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "modelId": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "modelId"
-      ],
-      "additionalProperties": false
-    },
     "BotsReadParams": {
       "type": "object",
-      "description": "Personal Agent (Bot) read operations owned by the Host.",
+      "description": "Personal Agent (Bot) Gateway read and proxy operations owned by the Host.",
       "properties": {
         "operation": {
           "type": "string",
           "enum": [
-            "list",
-            "get",
-            "settings",
-            "observe",
-            "models",
-            "reconcile"
+            "status",
+            "probe",
+            "request"
           ]
         },
-        "id": {
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "apiToken": {
+          "type": "string"
+        },
+        "path": {
           "type": "string",
           "minLength": 1
         }
@@ -50658,34 +50643,20 @@
     },
     "BotsCommandParams": {
       "type": "object",
-      "description": "Personal Agent (Bot) mutation and remote EnvArena sandbox control operations owned by the Host.",
+      "description": "Personal Agent (Bot) Gateway configuration, authentication, stream control, and mutation proxy operations owned by the Host.",
       "properties": {
         "operation": {
           "type": "string",
           "enum": [
-            "configureArena",
-            "create",
-            "update",
-            "remove",
-            "connect",
-            "disconnect",
-            "send",
-            "interrupt",
-            "respondInteraction",
-            "compact",
-            "resetConversation",
-            "upsertProvider"
+            "configureGateway",
+            "login",
+            "register",
+            "logout",
+            "request",
+            "reconnectStream"
           ]
         },
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expectedRevision": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "baseUrl": {
+        "gatewayUrl": {
           "oneOf": [
             {
               "type": "string"
@@ -50695,92 +50666,46 @@
             }
           ]
         },
-        "profile": {
-          "oneOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "token": {
+        "apiToken": {
           "type": "string"
         },
-        "clearToken": {
+        "clearApiToken": {
           "type": "boolean"
         },
-        "name": {
+        "username": {
           "type": "string",
           "minLength": 1
         },
-        "avatar": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "workspace": {
+        "password": {
           "type": "string",
           "minLength": 1
         },
-        "starterPrompts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "displayName": {
+          "type": "string"
         },
-        "systemPromptMode": {
+        "clientType": {
+          "type": "string"
+        },
+        "deviceName": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "method": {
           "type": "string",
           "enum": [
-            "personalAgent",
-            "default"
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
           ]
         },
-        "preferences": {
-          "type": "string"
-        },
-        "modelOverride": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/BotModelRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "providerSyncMode": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "arenaOnly",
-            "hostSync"
-          ]
-        },
-        "text": {
+        "path": {
           "type": "string",
           "minLength": 1
         },
-        "input": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/OpaquePayload"
-          }
-        },
-        "requestId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "interactionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "response": {
-          "$ref": "#/$defs/OpaquePayload"
-        },
-        "provider": {
+        "body": {
           "$ref": "#/$defs/OpaquePayload"
         }
       },
@@ -50816,24 +50741,26 @@
           "id": "bots",
           "method": "bots.read",
           "params": {
-            "operation": "list"
+            "operation": "status"
           }
         }
       ]
     },
     "BotsReadResult": {
       "x-opaque": true,
-      "x-source": "core/host/src/bots/pool.rs",
-      "description": "Operation-specific Bot registry view, public Arena settings, observed remote CoreThread snapshot, remote model/provider catalog, or pending-submission reconciliation result.",
+      "x-source": "core/host/src/bots.rs",
+      "description": "Public Bot Gateway status, /healthz probe result, or proxied read-only /api/v1/* response.",
       "examples": [
         {
-          "revision": 0,
-          "arena": {
-            "ready": false,
-            "hasToken": false,
-            "source": "unconfigured"
-          },
-          "bots": []
+          "gatewayUrl": "",
+          "gatewayUrlSource": "unconfigured",
+          "hasApiToken": false,
+          "signedIn": false,
+          "user": null,
+          "streamState": {
+            "phase": "disconnected",
+            "error": ""
+          }
         }
       ]
     },
@@ -50869,8 +50796,8 @@
           "id": "bots",
           "method": "bots.command",
           "params": {
-            "operation": "create",
-            "name": "Weekly Digest Bot"
+            "operation": "configureGateway",
+            "gatewayUrl": "https://bot-gateway.example.com"
           },
           "commandId": "01234567-89ab-cdef-0123-456789abcdef"
         }

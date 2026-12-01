@@ -99,9 +99,10 @@ test("a changed desktop build replaces the actual Host and matching reconnect re
   assert.equal(alive(f.original.pid), false);
   const record = JSON.parse(await readFile(join(f.home, "host/desktop-upgrade.json")));
   assert.equal(record.phase, "checking");
+  assert.equal(record.strategy, "ifIdle");
   const receipt = await f.client.operation(record.requestId);
   assert.equal(receipt.operation.state, "completed");
-  assert.equal(receipt.operation.strategy, "cancel");
+  assert.equal(receipt.operation.strategy, "ifIdle");
   await complete();
   await assert.rejects(access(join(f.home, "host/desktop-upgrade.json")), { code: "ENOENT" });
   const generation = f.client.generation;
@@ -506,9 +507,243 @@ test("synchronous pre-admission refusal cleans up fresh desktop-upgrade.json and
   const deferred = await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true });
   assert.equal(stops, 1);
   assert.equal(deferred.deferred, true);
+  assert.equal(deferred.kind, "unresolved");
   assert.match(deferred.reason || "", /未核对的项目操作阻塞/);
   await deferred();
   assert.equal(f.client.generation, f.original.generation);
   await assert.rejects(access(path), { code: "ENOENT" });
   assert.equal(await readFile(activePath, "utf8"), activeBefore);
+});
+
+test("invalid persisted strategy is rejected without deleting desktop-upgrade.json", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  const path = join(f.home, "host/desktop-upgrade.json");
+  const invalidRecord = JSON.stringify({
+    version: 1,
+    requestId: randomUUID(),
+    hostId: f.client.hostId,
+    generation: f.original.generation,
+    pid: f.original.pid,
+    targetDigest: f.client.hello.executableDigest,
+    targetIdentity: f.options.buildIdentity,
+    phase: "stopping",
+    strategy: "force",
+  });
+  await writeFile(path, invalidRecord, { mode: 0o600 });
+  f.client.close();
+  await assert.rejects(ensureDesktopHost(f.client, f.options), /应用交接记录无效/);
+  assert.equal(await readFile(path, "utf8"), invalidRecord);
+});
+
+test("busy Host pre-check defers smoothly without writing desktop-upgrade.json or stopping projects", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.home, "host/desktop-upgrade.json");
+  const activePath = join(f.home, "host/desktop-build.json");
+  const activeBefore = await readFile(activePath, "utf8");
+  let stops = 0;
+  f.client.activity = async () => ({
+    complete: true,
+    totalActiveTasks: 1,
+    projects: [
+      {
+        projectId: "p-busy",
+        state: "observed",
+        activeTasks: 1,
+        activeTurns: 1,
+        activeGoals: 0,
+        pendingQueueItems: 0,
+        idleAllowed: false,
+      },
+    ],
+  });
+  f.client.stop = async () => {
+    stops++;
+    throw new Error("busy pre-check must not dispatch host.stop");
+  };
+  const deferred = await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true });
+  assert.equal(stops, 0);
+  assert.equal(deferred.deferred, true);
+  assert.equal(deferred.kind, "busy");
+  assert.equal(deferred.generation, f.original.generation);
+  assert.equal(f.client.generation, f.original.generation);
+  await deferred();
+  await assert.rejects(access(path), { code: "ENOENT" });
+  assert.equal(await readFile(activePath, "utf8"), activeBefore);
+});
+
+test("unverified activity defers safely instead of assuming idle", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.home, "host/desktop-upgrade.json");
+  let stops = 0;
+  f.client.activity = async () => ({
+    complete: false,
+    totalActiveTasks: 0,
+    projects: [{ projectId: "p-unknown", state: "unavailable" }],
+  });
+  f.client.stop = async () => {
+    stops++;
+    throw new Error("unverified activity must not dispatch host.stop");
+  };
+  const deferred = await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true });
+  assert.equal(stops, 0);
+  assert.equal(deferred.deferred, true);
+  assert.equal(deferred.kind, "busy");
+  assert.match(deferred.reason || "", /暂时无法确认/);
+  await assert.rejects(access(path), { code: "ENOENT" });
+});
+
+test("reconcileOnly skips fresh handoff on automatic reconnect and defers cleanly", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.home, "host/desktop-upgrade.json");
+  let stops = 0;
+  f.client.stop = async () => {
+    stops++;
+    throw new Error("reconcileOnly must not start a fresh handoff");
+  };
+  const deferred = await ensureDesktopHost(f.client, {
+    ...f.options,
+    allowDeferred: true,
+    reconcileOnly: true,
+  });
+  assert.equal(stops, 0);
+  assert.equal(deferred.deferred, true);
+  assert.equal(deferred.kind, "busy");
+  assert.equal(deferred.generation, f.original.generation);
+  await assert.rejects(access(path), { code: "ENOENT" });
+});
+
+test("ifIdle race settled refusal cleans up desktop-upgrade.json while mixed partial with unknown child stays unresolved", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.home, "host/desktop-upgrade.json");
+  const child0 = randomUUID();
+  const child1 = randomUUID();
+  f.client.activity = async () => ({
+    complete: true,
+    totalActiveTasks: 0,
+    projects: [],
+  });
+  // 1. 已结算的 partial（p0 completed + p1 blocked）：释放记录并诚实提示部分空闲项目已停止。
+  f.client.stop = async (requestId, generation, strategy) => {
+    assert.equal(strategy, "ifIdle");
+    return {
+      version: 1,
+      requestId,
+      hostId: f.client.hostId,
+      generation,
+      strategy,
+      state: "partial",
+      projects: [
+        {
+          projectId: "p0",
+          serviceId: "000000000000000000000001",
+          serviceGeneration: "g0",
+          requestId: child0,
+          dispatch: "started",
+          receipt: {
+            version: 1,
+            requestId: child0,
+            projectId: "p0",
+            serviceId: "000000000000000000000001",
+            serviceGeneration: "g0",
+            strategy,
+            state: "completed",
+          },
+        },
+        {
+          projectId: "p1",
+          serviceId: "000000000000000000000002",
+          serviceGeneration: "g1",
+          requestId: child1,
+          dispatch: "started",
+          receipt: {
+            version: 1,
+            requestId: child1,
+            projectId: "p1",
+            serviceId: "000000000000000000000002",
+            serviceGeneration: "g1",
+            strategy,
+            state: "blocked",
+          },
+        },
+      ],
+    };
+  };
+  const settledPartial = await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true });
+  assert.equal(settledPartial.deferred, true);
+  assert.equal(settledPartial.kind, "busy");
+  assert.match(settledPartial.reason || "", /部分空闲项目已停止/);
+  await assert.rejects(access(path), { code: "ENOENT" });
+
+  // 2. 混合 partial（p0 completed + p1 admissionUnknown）：绝不能清记录，必须标为 unresolved。
+  f.client.stop = async (requestId, generation, strategy) => ({
+    version: 1,
+    requestId,
+    hostId: f.client.hostId,
+    generation,
+    strategy,
+    state: "partial",
+    projects: [
+      {
+        projectId: "p0",
+        serviceId: "000000000000000000000001",
+        serviceGeneration: "g0",
+        requestId: child0,
+        dispatch: "started",
+        receipt: {
+          version: 1,
+          requestId: child0,
+          projectId: "p0",
+          serviceId: "000000000000000000000001",
+          serviceGeneration: "g0",
+          strategy,
+          state: "completed",
+        },
+      },
+      {
+        projectId: "p1",
+        serviceId: "000000000000000000000002",
+        serviceGeneration: "g1",
+        requestId: child1,
+        dispatch: "started",
+        receipt: {
+          version: 1,
+          requestId: child1,
+          projectId: "p1",
+          serviceId: "000000000000000000000002",
+          serviceGeneration: "g1",
+          strategy,
+          state: "admissionUnknown",
+        },
+      },
+    ],
+  });
+  const unresolvedPartial = await ensureDesktopHost(f.client, {
+    ...f.options,
+    allowDeferred: true,
+  });
+  assert.equal(unresolvedPartial.deferred, true);
+  assert.equal(unresolvedPartial.kind, "unresolved");
+  const preserved = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(preserved.strategy, "ifIdle");
+});
+
+test("explicit cancel rejects mismatched expectedTarget before writing or dispatching stop", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.home, "host/desktop-upgrade.json");
+  let stops = 0;
+  f.client.stop = async () => {
+    stops++;
+    throw new Error("mismatched expectedTarget must not dispatch stop");
+  };
+  await assert.rejects(
+    ensureDesktopHost(f.client, {
+      ...f.options,
+      strategy: "cancel",
+      expectedTarget: { hostId: "00000000-0000-4000-8000-000000000000", generation: randomUUID() },
+    }),
+    (error) => error?.code === "HOST_IDENTITY_CHANGED",
+  );
+  assert.equal(stops, 0);
+  await assert.rejects(access(path), { code: "ENOENT" });
 });

@@ -1717,3 +1717,223 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
         .unwrap_err();
     assert!(format!("{err:#}").contains(&unknown_req));
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn reconcile_preserves_settled_blocked_and_closes_not_started_crash_windows() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap().join("home");
+            for path in [
+                &home,
+                &home.join("host/operations"),
+                &home.join("host/projects"),
+            ] {
+                storage::private_dir(path).unwrap();
+            }
+            let (changes, _) = watch::channel(0);
+            let host = Rc::new(Host {
+                home: home.clone(),
+                bin: root.path().into(),
+                identity: HostIdentity {
+                    version: 1,
+                    host_id: uuid::Uuid::new_v4().to_string(),
+                    generation: uuid::Uuid::new_v4().to_string(),
+                    socket_path: home.join("control.sock"),
+                    auth_file: home.join("auth.json"),
+                    pid: std::process::id(),
+                    executable_version: "fixture".into(),
+                    executable_digest: None,
+                },
+                token: "fixture".into(),
+                slots: RefCell::new(BTreeMap::new()),
+                stop: RefCell::new(None),
+                host_stop_gate: Mutex::new(()),
+                clients: Default::default(),
+                changes,
+                exit: Notify::new(),
+                migration: crate::migration::Migration::new(&home).unwrap().into(),
+                gateway: gateway_owner::Gateway::default(),
+                subscriptions: subscriptions::Subscriptions::default(),
+                power: power::Power::default(),
+                read_models: Default::default(),
+                loopback: loopback::Loopback::default(),
+                journal: crate::journal::Journal::new(&home).unwrap(),
+                remote: crate::remote_state::RemoteState::new(&home),
+                schedules: schedules::Schedules::load(&home).unwrap(),
+                bots: bots::Bots::load(&home).unwrap(),
+            });
+
+            // 1. 已结算为 blocked 的 started 目标（例如 StopNotDispatched 无子回执文件），重读时必须保持 blocked。
+            let req_blocked = uuid::Uuid::new_v4().to_string();
+            let child_a = uuid::Uuid::new_v4().to_string();
+            let blocked_receipt = json!({
+                "version": VERSION,
+                "requestId": req_blocked,
+                "hostId": host.identity.host_id,
+                "generation": host.identity.generation,
+                "strategy": "ifIdle",
+                "state": "blocked",
+                "projects": [{
+                    "projectId": "p-a",
+                    "serviceId": "000000000000000000000001",
+                    "serviceGeneration": "gen-a",
+                    "requestId": child_a,
+                    "dispatch": "started",
+                    "receipt": {
+                        "version": VERSION,
+                        "requestId": child_a,
+                        "projectId": "p-a",
+                        "serviceId": "000000000000000000000001",
+                        "serviceGeneration": "gen-a",
+                        "strategy": "ifIdle",
+                        "state": "blocked",
+                        "message": "stop not dispatched"
+                    }
+                }]
+            });
+            host.save(&req_blocked, "d-blocked", &blocked_receipt)
+                .unwrap();
+            let reread = host.reconcile(&req_blocked).await.unwrap().unwrap();
+            assert_eq!(reread["state"], "blocked");
+            assert_eq!(reread["projects"][0]["receipt"]["state"], "blocked");
+            assert!(settled_refusal(&reread));
+
+            // 2. preparationPending 清除后、首个目标尚未 dispatch 即崩溃：notStarted 目标应收敛为 blocked 并释放准入。
+            let req_window_a = uuid::Uuid::new_v4().to_string();
+            let child_w1 = uuid::Uuid::new_v4().to_string();
+            let window_a_receipt = json!({
+                "version": VERSION,
+                "requestId": req_window_a,
+                "hostId": host.identity.host_id,
+                "generation": host.identity.generation,
+                "strategy": "ifIdle",
+                "state": "acceptedPending",
+                "projects": [{
+                    "projectId": "p-w1",
+                    "serviceId": "000000000000000000000002",
+                    "serviceGeneration": "gen-w1",
+                    "requestId": child_w1,
+                    "dispatch": "notStarted"
+                }]
+            });
+            host.save_host_stop(&req_window_a, "d-wa", &window_a_receipt)
+                .unwrap();
+            assert!(host.stop.borrow().is_some());
+            let settled_a = host.reconcile(&req_window_a).await.unwrap().unwrap();
+            assert_eq!(settled_a["state"], "blocked");
+            assert_eq!(settled_a["projects"][0]["dispatch"], "notStarted");
+            assert_eq!(settled_a["projects"][0]["receipt"]["state"], "blocked");
+            assert!(settled_refusal(&settled_a));
+            assert!(host.stop.borrow().is_none());
+
+            // 3. 中途循环崩溃（目标 0 已 completed，目标 1 仍 notStarted）收敛为可结算的 partial；
+            //    而目标 0 completed + 目标 1 started 且无回执必须保持未决。
+            let req_window_b = uuid::Uuid::new_v4().to_string();
+            let child_b0 = uuid::Uuid::new_v4().to_string();
+            let child_b1 = uuid::Uuid::new_v4().to_string();
+            let window_b_receipt = json!({
+                "version": VERSION,
+                "requestId": req_window_b,
+                "hostId": host.identity.host_id,
+                "generation": host.identity.generation,
+                "strategy": "ifIdle",
+                "state": "partial",
+                "projects": [
+                    {
+                        "projectId": "p-b0",
+                        "serviceId": "000000000000000000000003",
+                        "serviceGeneration": "gen-b0",
+                        "requestId": child_b0,
+                        "dispatch": "started",
+                        "receipt": {
+                            "version": VERSION,
+                            "requestId": child_b0,
+                            "projectId": "p-b0",
+                            "serviceId": "000000000000000000000003",
+                            "serviceGeneration": "gen-b0",
+                            "strategy": "ifIdle",
+                            "state": "completed"
+                        }
+                    },
+                    {
+                        "projectId": "p-b1",
+                        "serviceId": "000000000000000000000004",
+                        "serviceGeneration": "gen-b1",
+                        "requestId": child_b1,
+                        "dispatch": "notStarted"
+                    }
+                ]
+            });
+            host.save_host_stop(&req_window_b, "d-wb", &window_b_receipt)
+                .unwrap();
+            let settled_b = host.reconcile(&req_window_b).await.unwrap().unwrap();
+            assert_eq!(settled_b["state"], "partial");
+            assert_eq!(settled_b["projects"][1]["receipt"]["state"], "blocked");
+            assert!(settled_refusal(&settled_b));
+            assert!(host.stop.borrow().is_none());
+
+            let req_mixed = uuid::Uuid::new_v4().to_string();
+            let child_m0 = uuid::Uuid::new_v4().to_string();
+            let child_m1 = uuid::Uuid::new_v4().to_string();
+            storage::private_dir(&storage::registry(&home, "000000000000000000000006").unwrap())
+                .unwrap();
+            let mixed_receipt = json!({
+                "version": VERSION,
+                "requestId": req_mixed,
+                "hostId": host.identity.host_id,
+                "generation": host.identity.generation,
+                "strategy": "ifIdle",
+                "state": "partial",
+                "projects": [
+                    {
+                        "projectId": "p-m0",
+                        "serviceId": "000000000000000000000005",
+                        "serviceGeneration": "gen-m0",
+                        "requestId": child_m0,
+                        "dispatch": "started",
+                        "receipt": {
+                            "version": VERSION,
+                            "requestId": child_m0,
+                            "projectId": "p-m0",
+                            "serviceId": "000000000000000000000005",
+                            "serviceGeneration": "gen-m0",
+                            "strategy": "ifIdle",
+                            "state": "completed"
+                        }
+                    },
+                    {
+                        "projectId": "p-m1",
+                        "serviceId": "000000000000000000000006",
+                        "serviceGeneration": "gen-m1",
+                        "requestId": child_m1,
+                        "dispatch": "started"
+                    }
+                ]
+            });
+            host.save_host_stop(&req_mixed, "d-mixed", &mixed_receipt)
+                .unwrap();
+            let unresolved = host.reconcile(&req_mixed).await.unwrap().unwrap();
+            assert_eq!(unresolved["state"], "partial");
+            assert_eq!(
+                unresolved["projects"][1]["receipt"]["state"],
+                "admissionUnknown"
+            );
+            assert!(!settled_refusal(&unresolved));
+            assert!(host.stop.borrow().is_some());
+
+            // 4. Host 处于停止准入关闭状态时，bots.command 必须在写入账本前被拒绝。
+            let bot_err = bots::gateway(
+                &host,
+                "bots.command",
+                &json!({
+                    "commandId": uuid::Uuid::new_v4().to_string(),
+                    "params": { "operation": "reconnectStream" }
+                }),
+            )
+            .await
+            .unwrap_err();
+            assert!(bot_err.to_string().contains("stopInProgress"));
+        })
+        .await;
+}

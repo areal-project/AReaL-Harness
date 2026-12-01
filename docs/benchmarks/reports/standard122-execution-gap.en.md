@@ -17,7 +17,7 @@ The external benchmark is `AReaL-Harness-Standard122-v1.0`, batch `standard122-r
 | ID | Location |
 |---|---|
 | E | Benchmark `04_质量审计与复验证据/standard122-r3p12-20261019/` |
-| P | Benchmark `02_EnvArena_上传包与线上发布/standard122-r3p12-20261019/` |
+| P | Benchmark `benchmark-package/standard122-r3p12-20261019/` |
 | D | `E/documents-trajectory-analysis-v1/` |
 | N | `D/normalized/<engine>/<model>/<case>.json`; event numbers are one-based array positions |
 | T | `E/tasks/<engine>/<model>/<case>/<first16(sha256(task_id))>/` |
@@ -101,7 +101,7 @@ Hypothesis: when the same model writes both the artifact and the check scope, it
 
 ### 3.2 The verified file and delivered file occupy different locations
 
-`N/areal/qwen/bx-doc-controls.json` event 11 observes the actual template under `/envarena/workspace/inputs`. Events 19 and 31 nevertheless write to `/var/lib/ah-state-…/repo/output/completed.docx`. Event 31 successfully reloads the document and checks controls and preservation; the final answer claims completion. The assessment reports a missing candidate `completed.docx`. The native receipt is also OK, with 15 requests and no exhausted budget.
+`N/areal/qwen/bx-doc-controls.json` event 11 observes the actual template under `/workspace/inputs`. Events 19 and 31 nevertheless write to `/var/lib/ah-state-…/repo/output/completed.docx`. Event 31 successfully reloads the document and checks controls and preservation; the final answer claims completion. The assessment reports a missing candidate `completed.docx`. The native receipt is also OK, with 15 requests and no exhausted budget.
 
 DSH and Codex both score one. **Validating a correct file is not delivering it to the requested location.** Workspace URIs, actual cwd, private state roots, and scratch can coexist. An invented path containing `repo` does not become the workspace. The shared improvement boundary is an explicit effective working root, relative output paths, and verification of the final delivery set—not a private benchmark-path special case.
 

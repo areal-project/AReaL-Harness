@@ -4,8 +4,8 @@ export const bugReportMessages = {
     en: "Report a bug",
   },
   "bugReport.local": {
-    "zh-CN": "提交后，描述、截图和所选诊断信息将发送至 PlayForge，供开发者处理；本机保留副本。",
-    en: "Submitting sends your description, screenshots, and selected diagnostics to PlayForge for developers to review. A local copy is retained.",
+    "zh-CN": "反馈先存本机；配置远端服务后将上传描述、截图与诊断，本机留副本。",
+    en: "Reports are saved locally first. When a remote intake endpoint is configured, submitting sends your description, screenshots, and selected diagnostics while retaining a local copy.",
   },
   "bugReport.description": {
     "zh-CN": "问题描述",
@@ -83,6 +83,10 @@ export const bugReportMessages = {
   "bugReport.submitted": {
     "zh-CN": "已提交，反馈编号：{id}",
     en: "Submitted. Report ID: {id}",
+  },
+  "bugReport.endpointUnconfigured": {
+    "zh-CN": "未配置远端接收地址，反馈已存本机。可导出或用 AREAL_BUG_REPORT_URL 配置。",
+    en: "No remote bug-report intake endpoint is configured in this build. Your local copy is retained; export the report package or configure AREAL_BUG_REPORT_URL.",
   },
   "bugReport.uploadTooLarge": {
     "zh-CN": "反馈超过 15 MiB 上报限制，已保留在本机。可导出反馈包，或减少附件后新建反馈。",

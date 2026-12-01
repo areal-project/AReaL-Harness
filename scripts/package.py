@@ -91,7 +91,9 @@ def private_shell_info(root, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("debug", "release"), default="release")
+    parser.add_argument(
+        "--profile", choices=("debug", "release", "release-local"), default="release"
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check-inputs", action="store_true")
     parser.add_argument("--reuse-core", action="store_true")
@@ -102,8 +104,6 @@ def main():
     )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    if args.reuse_core and not args.unsigned_local:
-        parser.error("--reuse-core is only available with --unsigned-local")
     if not args.check_inputs and not args.output:
         parser.error("--output is required")
     destination = args.output.resolve() if args.output else None

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
-import { Button, Input } from "@areal/ui";
+import { Button, Input, Skeleton } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsDialog } from "./common.js";
 import { GrantReview } from "./RemoteGrantReview.js";
@@ -79,6 +79,14 @@ export function MobileAddDevice({
   const { t } = useI18n();
   const remaining = useRemaining(invite?.expiresAt);
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+  }, [invite?.payload]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const localApp = invite && new URLSearchParams(invite.payload.split("#")[1]).get("local") === "1";
   const scannable = invite?.payload.startsWith("https://") || localApp;
   const title =
@@ -116,14 +124,18 @@ export function MobileAddDevice({
       )}
       {step === "scan" && (
         <div className="remote-invitation">
-          {invite && !inviteExpired && (
+          {invite && !inviteExpired ? (
             <img
               width="168"
               height="168"
               src={invite.qr}
               alt={t("settings.mobileSettings.phonePairingQRCode")}
             />
-          )}
+          ) : !inviteExpired ? (
+            <div className="remote-invitation-qr-skeleton" aria-hidden="true">
+              <Skeleton shape="block" className="h-full w-full" />
+            </div>
+          ) : null}
           {inviteExpired ? (
             <div className="remote-invitation-expired" role="status">
               <p>{t("settings.mobileSettings.thePairingInvitationHasExpiredGenerateA")}</p>

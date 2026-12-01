@@ -915,15 +915,96 @@ impl Engine {
                         return Err(Error::Conflict);
                     }
                     if action == "resumeRun"
-                        && (run.reason.as_deref() == Some("stopRequested")
-                            || !matches!(run.status, RunStatus::Blocked | RunStatus::Paused))
+                        && (matches!(
+                            run.reason.as_deref(),
+                            Some("stopRequested" | "resumeRequested")
+                        ) || !matches!(run.status, RunStatus::Blocked | RunStatus::Paused))
                     {
                         return Err(Error::Conflict);
                     }
                     if action == "resumeRun" && !engine.accepting_work() {
                         return Err(Error::Closed);
                     }
-                    if action == "resumeRun" && run.goal_id.is_none() {
+                    if action == "resumeRun"
+                        && let (Some(thread_id), Some(goal_id)) =
+                            (run.thread_id.clone(), run.goal_id.clone())
+                    {
+                        // 遵守全局锁顺序（cell.state 先于 task_modes.state），释放 task 锁后再读 Goal 与预算。
+                        drop(state);
+                        let cell = engine.cell(&thread_id).await.map_err(|e| match e {
+                            Error::NotFound => Error::Conflict,
+                            other => other,
+                        })?;
+                        let goal = {
+                            let guard = cell.state.lock().await;
+                            let mut thread = guard.thread.clone();
+                            engine.refresh_goal_usage(&mut thread);
+                            let Some(goal) = thread.goals.goal.filter(|g| g.id == goal_id) else {
+                                return Err(Error::Conflict);
+                            };
+                            if goal.status == GoalStatus::Completed
+                                || guard.active.is_some()
+                                || guard.compacting
+                                || goal.status == GoalStatus::Active
+                            {
+                                return Err(Error::Conflict);
+                            }
+                            if goal
+                                .max_turns
+                                .is_some_and(|limit| goal.usage.turns_started >= limit)
+                                || goal.max_active_seconds.is_some_and(|limit| {
+                                    goal.usage.time_used_seconds >= limit as f64
+                                })
+                                || goal.token_budget.is_some_and(|n| {
+                                    goal.usage
+                                        .tokens_used
+                                        .saturating_add(goal.usage.reserved_tokens)
+                                        >= n
+                                })
+                            {
+                                return Err(invalid(
+                                    "increase exhausted goal budget before resuming",
+                                ));
+                            }
+                            goal
+                        };
+                        engine
+                            .validate_task_goal_budget(&goal.id, goal.token_budget)
+                            .await?;
+                        state = engine.task_modes.state.lock().await;
+                        if let Some(value) =
+                            receipt(&state, &owner, &action, &request.request_id, &hash)?
+                        {
+                            return Ok(value);
+                        }
+                        candidate = state.clone();
+                        let task = candidate
+                            .tasks
+                            .get_mut(&request.task_id)
+                            .ok_or(Error::NotFound)?;
+                        if task.revision != request.expected_revision
+                            || task.cancelled
+                            || task.deleted_at.is_some()
+                            || request
+                                .expected_run_id
+                                .as_deref()
+                                .is_some_and(|expected| run_id(task) != Some(expected))
+                        {
+                            return Err(Error::Conflict);
+                        }
+                        let run = task.runs.last_mut().ok_or(Error::Conflict)?;
+                        if task.mode != TaskMode::Scheduled
+                            || run.status.terminal()
+                            || matches!(
+                                run.reason.as_deref(),
+                                Some("stopRequested" | "resumeRequested")
+                            )
+                            || !matches!(run.status, RunStatus::Blocked | RunStatus::Paused)
+                        {
+                            return Err(Error::Conflict);
+                        }
+                        run.reason = Some("resumeRequested".into());
+                    } else if action == "resumeRun" && run.goal_id.is_none() {
                         run.status = RunStatus::Queued;
                         run.reason = None;
                     } else {
@@ -946,6 +1027,10 @@ impl Engine {
                 }
                 _ => return Err(invalid("unknown task action")),
             }
+            let task = candidate
+                .tasks
+                .get_mut(&request.task_id)
+                .ok_or(Error::NotFound)?;
             task.revision += 1;
             let result = summary(task);
             remember(
@@ -968,6 +1053,74 @@ impl Engine {
     }
 
     /// Goal 受理与独立任务登记采用持久意图关联；调度器不会重放已有 Goal。
+    /// 在创建预算日志前预检 Goal→Task 绑定条件，避免落盘后再返回可拒绝的 Conflict。
+    pub(super) async fn check_bind_goal_task(&self, request_id: &str, goal: &Goal) -> Result<()> {
+        let state = self.task_modes.state.lock().await;
+        if state
+            .cold_run(Some(&goal.id), request_id.strip_prefix("task-run-"))?
+            .is_some()
+        {
+            return Err(Error::Conflict);
+        }
+        if state.tasks.values().any(|t| {
+            ((t.paused && t.mode != TaskMode::Scheduled)
+                || t.cancelled
+                || t.runs
+                    .last()
+                    .is_some_and(|r| r.reason.as_deref() == Some("stopRequested")))
+                && t.runs
+                    .iter()
+                    .any(|r| format!("task-run-{}", r.id) == request_id)
+        }) {
+            return Err(Error::Conflict);
+        }
+        let scheduled_run = state.tasks.values().any(|t| {
+            t.mode == TaskMode::Scheduled
+                && t.runs
+                    .iter()
+                    .any(|r| format!("task-run-{}", r.id) == request_id)
+        });
+        let matched = state.tasks.values().any(|t| {
+            t.runs.iter().any(|r| {
+                format!("task-run-{}", r.id) == request_id || r.goal_id.as_deref() == Some(&goal.id)
+            })
+        });
+        if !matched && state.tasks.len() >= MAX_TASKS {
+            return Err(Error::Exhausted("task capacity reached".into()));
+        }
+        drop(state);
+        if scheduled_run {
+            let cell = self.raw_cell(&goal.thread_id).await?;
+            let host = cell
+                .bindings
+                .read()
+                .await
+                .schedule_host
+                .clone()
+                .ok_or(Error::Conflict)?;
+            if !self.host_current(&host).await {
+                return Err(Error::Conflict);
+            }
+        }
+        Ok(())
+    }
+
+    /// 在持久化 Goal 控制前预检冷历史与取消状态，确保前置拒绝不会发生在写盘之后。
+    pub(crate) async fn check_goal_task_control(&self, goal_id: &str, action: &str) -> Result<()> {
+        let state = self.task_modes.state.lock().await;
+        if state.cold_run(Some(goal_id), None)?.is_some() {
+            return Err(Error::Conflict);
+        }
+        if action == "resume"
+            && state.tasks.values().any(|t| {
+                t.cancelled && t.runs.iter().any(|r| r.goal_id.as_deref() == Some(goal_id))
+            })
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     pub(super) async fn bind_goal_task(
         &self,
         owner: &str,

@@ -814,7 +814,7 @@ async function toolAndPermission() {
   );
   await sendSide("PARITY:P1_DENY", false);
   const denyTurnId = (await readCoreThread(child)).turns.at(-1).id;
-  await sidePane().getByRole("button", { name: "拒绝 Esc", exact: true }).click();
+  await sidePane().getByRole("button", { name: "拒绝", exact: true }).click();
   await until(
     async () =>
       (await readCoreThread(child)).turns.find((turn) => turn.id === denyTurnId)?.status ===
