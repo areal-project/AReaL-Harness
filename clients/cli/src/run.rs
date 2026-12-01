@@ -472,6 +472,7 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
     let mut started = BTreeMap::new();
     let mut failed = false;
     let mut rounds = BTreeMap::<String, usize>::new();
+    let mut streamed_texts = BTreeMap::<String, Vec<String>>::new();
     let mut terminating = false;
     let mut settled = BTreeSet::<String>::new();
     let mut recovered = std::collections::VecDeque::new();
@@ -531,7 +532,9 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                   if method=="item/started"&&item["type"]=="agentMessage"{*rounds.entry(turn.into()).or_default()+=1;if stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[]}}}))?;emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;}}
                   if method=="item/agentMessage/delta"&&stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":p["delta"]}}}))?;}
                   if method=="item/started"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{emit(&json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"tool_use","id":item["callId"],"name":item["tool"],"input":item["arguments"]}]}}))?;}
-                  if method=="item/completed"&&item["type"]=="agentMessage"{if stream&&args.include_partial_messages{for e in [json!({"type":"content_block_stop","index":0}),json!({"type":"message_stop"})]{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":e}))?;}}
+                  if method=="item/completed"&&item["type"]=="agentMessage"{
+                   if !from_snapshot&&!interrupted_streams.contains(turn)&&let Some(s)=item["text"].as_str().filter(|s|!s.is_empty()){streamed_texts.entry(turn.into()).or_default().push(s.to_owned());}
+                   if stream&&args.include_partial_messages{for e in [json!({"type":"content_block_stop","index":0}),json!({"type":"message_stop"})]{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":e}))?;}}
         if stream&&args.verbose{emit(&json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"text","text":item["text"]}]}}))?;}}
                   if !args.include_native_events&&method=="item/completed"&&item["type"]=="dynamicToolCall"&&item["contentItems"].as_array().is_some_and(|items|items.iter().any(|c|c["type"]!="inputText")){failed=true;}
                   if method=="item/completed"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{let contents=item["contentItems"].as_array().map(|items|items.iter().map(|c|{if c["type"]=="inputText"{json!({"type":"text","text":c["text"]})}else{if !args.include_native_events {failed=true;}json!({"type":"text","text":if args.include_native_events {"Media retained in native Core event"} else {"UNSUPPORTED_CLI_MEDIA: read media through authenticated Core API"}})}}).collect::<Vec<_>>()).unwrap_or_default();emit(&json!({"type":"user","uuid":key(),"session_id":session,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":item["callId"],"is_error":item["success"]!=true,"content":contents}]}}))?;}
@@ -548,7 +551,8 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                    }
                    let success=t["status"]=="completed"&&!failed;failed|=!success;outstanding=outstanding.saturating_sub(1);
                    if active.as_deref()==Some(turn){active=None;}pending.retain(|_,request|request["turnId"]!=turn);
-                   let text=turn_result_text(t);
+                   let prior=streamed_texts.remove(turn);
+                   let text=if from_snapshot||after_gap{turn_result_text(t)}else{prior.filter(|v|!v.is_empty()).map(|v|v.join("\n")).unwrap_or_else(||turn_result_text(t))};
                    let subtype=if success{"success"}else if t["error"]["message"].as_str().is_some_and(|m|m.contains("MAX_MODEL_ROUNDS")){"error_max_turns"}else{"error_during_execution"};
                    let mut result=json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":started.get(turn).map(|v|v.elapsed().as_millis()),"num_turns":rounds.get(turn).copied().unwrap_or(0),"stop_reason":null});
                    if success {result["result"]=json!(text);} else {result["errors"]=json!([t["error"]["message"].as_str().unwrap_or(if t["status"]=="interrupted"{"Turn interrupted"}else{"Turn failed or output could not be represented"})]);}

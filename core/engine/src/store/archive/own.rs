@@ -40,6 +40,12 @@ fn storage(error: anyhow::Error) -> crate::Error {
     crate::Error::Storage(error.to_string())
 }
 
+fn turn_header(turn: &Turn) -> Turn {
+    let mut header = turn.clone();
+    header.items = Vec::new();
+    header
+}
+
 fn walk(
     root: &Path,
     thread: &Thread,
@@ -47,13 +53,19 @@ fn walk(
 ) -> crate::Result<()> {
     fn scan(
         turns: &[Turn],
+        latest_turn: &mut Option<Turn>,
         visit: &mut impl FnMut(&Turn, &Item, bool) -> crate::Result<bool>,
     ) -> crate::Result<bool> {
         let oldest_turn = turns.iter().position(|turn| !turn.items.is_empty());
         for (turn_index, turn) in turns.iter().enumerate().rev() {
+            // 同一 Turn 被热滚动拆入冷段后，只有最新切片持有最终状态、错误与用量回执。
+            if latest_turn.as_ref().is_none_or(|newer| newer.id != turn.id) {
+                *latest_turn = Some(turn_header(turn));
+            }
+            let authoritative = latest_turn.as_ref().unwrap();
             for (item_index, item) in turn.items.iter().enumerate().rev() {
                 if visit(
-                    turn,
+                    authoritative,
                     item,
                     Some(turn_index) == oldest_turn && item_index == 0,
                 )? {
@@ -63,7 +75,8 @@ fn walk(
         }
         Ok(false)
     }
-    if scan(&thread.turns, &mut visit)? {
+    let mut latest_turn = None;
+    if scan(&thread.turns, &mut latest_turn, &mut visit)? {
         return Ok(());
     }
     let mut cursor = thread.history_archive.clone();
@@ -73,7 +86,7 @@ fn walk(
             return Err(crate::Error::Storage("cyclic history archive".into()));
         }
         let segment = read_segment(root, &reference.head).map_err(storage)?;
-        if scan(&segment.turns, &mut visit)? {
+        if scan(&segment.turns, &mut latest_turn, &mut visit)? {
             break;
         }
         cursor = segment.previous;

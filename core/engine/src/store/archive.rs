@@ -894,4 +894,92 @@ mod tests {
             "snapshot reads must leave the async executor responsive and admit at most two blocking jobs"
         );
     }
+
+    #[tokio::test]
+    async fn split_turn_cold_rollover_projects_settled_turn_status_in_own_history_and_observe() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut hot = thread();
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "split-turn",
+                "status": "inProgress",
+                "items": [
+                    {"type": "userMessage", "id": "u0", "content": [{"type": "text", "text": "check"}]},
+                    {"type": "agentMessage", "id": "a0", "text": "reading"},
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "t0",
+                        "callId": "c0",
+                        "tool": "read_file",
+                        "arguments": {"path": "notes.txt"},
+                        "status": "completed",
+                        "success": true,
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op0", "outcome": "succeeded"},
+                        "contentItems": [{"type": "inputText", "text": "x".repeat(2048)}]
+                    },
+                    {"type": "agentMessage", "id": "a1", "text": "done"}
+                ]
+            }))
+            .unwrap(),
+        );
+        // 模拟运行中热记录滚动：前 3 项落入冷段时 Turn 仍为 inProgress，随后本轮正常结束。
+        store.archive_prefix(&mut hot, 3).await.unwrap();
+        hot.turns[0].status = areal_protocol::TurnStatus::Completed;
+        hot.turns[0].completed_at = Some(42);
+        hot.turns[0].usage = Some(areal_protocol::ModelUsage {
+            input_tokens: 100,
+            cached_input_tokens: 80,
+            output_tokens: 10,
+        });
+
+        let own = store
+            .own_history_page(hot.clone(), "owner".into(), None, 65536, None, None, false)
+            .await
+            .unwrap();
+        let rows = own["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter()
+                .all(|row| row["sourceTurnStatus"] == "completed")
+        );
+        assert_eq!(rows[0]["turn"]["status"], "completed");
+        assert_eq!(rows[0]["turn"]["usage"]["inputTokens"], 100);
+
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        let observed = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                None,
+                65536,
+                Some(envelope),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        let turns = observed["thread"]["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["status"], "completed");
+        assert_eq!(turns[0]["items"][2]["type"], "historyDeferred");
+
+        // 即使冷滚动带走了最后一项且热尾部随后以空 items 结算，只读观察仍须看到终态。
+        let mut empty_tail = hot;
+        store.archive_prefix(&mut empty_tail, 1).await.unwrap();
+        assert!(empty_tail.turns[0].items.is_empty());
+        empty_tail.turns[0].status = areal_protocol::TurnStatus::Interrupted;
+        let settled = store
+            .own_history_page(empty_tail, "owner".into(), None, 65536, None, None, false)
+            .await
+            .unwrap();
+        assert!(
+            settled["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["sourceTurnStatus"] == "interrupted")
+        );
+    }
 }
