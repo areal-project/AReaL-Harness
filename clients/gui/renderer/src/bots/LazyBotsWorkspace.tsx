@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from "react";
 import type { ComponentProps } from "react";
 import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
+import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotsWorkspace as BotsWorkspaceComponent } from "./BotsWorkspace.js";
 
 const loadBotsWorkspace = () => import("./BotsWorkspace.js");
@@ -15,6 +16,7 @@ const LazyBots = lazy(async () => {
 });
 
 export function LazyBotsWorkspace(props: ComponentProps<typeof BotsWorkspaceComponent>) {
+  const { t } = useI18n();
   return (
     <Suspense
       fallback={
@@ -24,7 +26,7 @@ export function LazyBotsWorkspace(props: ComponentProps<typeof BotsWorkspaceComp
             rail={props.rail}
             width={props.sidebarWidth}
             onWidthChange={props.onSidebarWidthChange}
-            aria-label="Bots"
+            aria-label={t("bots.navigation.label")}
             className="bot-sidebar"
             footer={<div className="bot-sidebar-footer" />}
           >

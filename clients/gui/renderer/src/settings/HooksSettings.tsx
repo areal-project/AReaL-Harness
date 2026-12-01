@@ -387,7 +387,7 @@ export function HooksSettings({
                   unstyled
                   data-slot={undefined}
                   aria-label={t("settings.hooksSettings.commandArgumentsJSONArray")}
-                  placeholder='["node", "scripts/check.mjs"]'
+                  placeholder={t("settings.hooksSettings.commandArgumentsPlaceholder")}
                   className="w-full min-h-32"
                   disabled={busy}
                   value={draft.argv}

@@ -583,7 +583,8 @@ def build_plan(paths, source, manifest):
             ("node-24.22.1", "python3", "git"),
             expected=portable,
         )
-        add("gui-audit", ["pnpm", "--dir", "clients/gui", "audit"], "gui-portable")
+        # clients/gui 的锁文件漏洞扫描由统一的 Dependency advisories（scripts/dependency-audit.py）承担，
+        # 所有代码改动都会触发 audit 组，这里不再重复请求实时 npm 审计端点。
     if affected["relay"]:
         _, _, renderer = gui_builds("relay:", "relay-build")
         add(

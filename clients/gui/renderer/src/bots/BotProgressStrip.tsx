@@ -378,7 +378,7 @@ export function BotProgressStrip({
         {nextCheckMs > 0 && (
           <span className="bot-progress-next">
             <Clock size={12} aria-hidden="true" />
-            下次 {formatClockTime(nextCheckMs)}
+            {t("bots.progressExtra.nextCheckAt", { time: formatClockTime(nextCheckMs) })}
           </span>
         )}
         {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -391,11 +391,13 @@ export function BotProgressStrip({
               <div className="bot-progress-section-head">
                 <strong>{primaryRoutine.title}</strong>
                 <Button type="button" variant="ghost" size="sm" onClick={onOpenRoutinesTab}>
-                  查看全部任务
+                  {t("bots.header.openTasks")}
                 </Button>
               </div>
               {primaryRoutine.doneCriteria && (
-                <p className="bot-progress-criteria">完工标准：{primaryRoutine.doneCriteria}</p>
+                <p className="bot-progress-criteria">
+                  {t("bots.progressExtra.doneCriteria", { criteria: primaryRoutine.doneCriteria })}
+                </p>
               )}
               {todoItems.length > 0 && (
                 <ul className="bot-todo-list">
@@ -417,12 +419,12 @@ export function BotProgressStrip({
                         }
                       >
                         {it.status === "done"
-                          ? "已完成"
+                          ? t("bots.progressExtra.todoDone")
                           : it.status === "blocked"
-                            ? "已阻塞"
+                            ? t("bots.progressExtra.todoBlocked")
                             : it.status === "in_progress"
-                              ? "进行中"
-                              : "待处理"}
+                              ? t("bots.progressExtra.todoInProgress")
+                              : t("bots.progressExtra.todoPending")}
                       </Badge>
                     </li>
                   ))}
@@ -461,12 +463,12 @@ export function BotProgressStrip({
                           }
                         >
                           {th.status === "replied"
-                            ? "已回复"
+                            ? t("bots.progressExtra.threadReplied")
                             : th.status === "escalated"
-                              ? "需介入"
+                              ? t("bots.progressExtra.threadEscalated")
                               : isGroupWatch
-                                ? "群监控中"
-                                : "等待回复"}
+                                ? t("bots.progressExtra.threadGroupWatching")
+                                : t("bots.progressExtra.threadAwaitingReply")}
                         </Badge>
                       </div>
                       <p className="bot-thread-purpose">{th.replySummary || th.purpose}</p>
@@ -483,7 +485,9 @@ export function BotProgressStrip({
                             onClick={() => void handleCheckThread(th.id)}
                           >
                             <RefreshCw size={12} />
-                            {isGroupWatch ? "立即查动态" : "立即查回复"}
+                            {isGroupWatch
+                              ? t("bots.progressExtra.checkGroupActivity")
+                              : t("bots.progressExtra.checkReply")}
                           </Button>
                         )}
                         {!isGroupWatch && (
@@ -497,7 +501,9 @@ export function BotProgressStrip({
                             }}
                           >
                             <MessageSquare size={12} />
-                            {th.status === "replied" ? "起草回复" : t("bots.toast.draftFollowUp")}
+                            {th.status === "replied"
+                              ? t("bots.progressExtra.draftReply")
+                              : t("bots.toast.draftFollowUp")}
                           </Button>
                         )}
                         <Button
@@ -508,7 +514,9 @@ export function BotProgressStrip({
                           onClick={() => void handleCloseThread(th.id)}
                         >
                           <X size={12} />
-                          {th.status === "replied" ? "关闭提示" : "停止跟进"}
+                          {th.status === "replied"
+                            ? t("bots.progressExtra.dismissNotice")
+                            : t("bots.inspector.stopWatch")}
                         </Button>
                       </div>
                     </li>
@@ -521,7 +529,11 @@ export function BotProgressStrip({
           {platformWatches.length > 0 && (
             <div className="bot-progress-section">
               <div className="bot-progress-section-head">
-                <strong>平台任务监听（{platformWatches.length}）</strong>
+                <strong>
+                  {t("bots.progressExtra.platformWatchesHeading", {
+                    count: platformWatches.length,
+                  })}
+                </strong>
               </div>
               <ul className="bot-thread-list">
                 {platformWatches.map((w) => (
@@ -531,11 +543,17 @@ export function BotProgressStrip({
                         {providerDisplayName(w.provider, connectorLabels)} ·{" "}
                         {w.targetSummary || w.externalRefId}
                       </span>
-                      <Badge tone="info">{w.lastStatus || "RUNNING"}</Badge>
+                      <Badge tone="info">
+                        {w.lastStatus || t("bots.progressExtra.platformRunning")}
+                      </Badge>
                     </div>
                     <p className="bot-thread-purpose">
-                      单号：{w.externalRefId}
-                      {w.nextPollAt ? ` · 下次自动检查 ${formatClockTime(w.nextPollAt)}` : ""}
+                      {w.nextPollAt
+                        ? t("bots.progressExtra.watchRefIdWithNextPoll", {
+                            refId: w.externalRefId,
+                            time: formatClockTime(w.nextPollAt),
+                          })
+                        : t("bots.progressExtra.watchRefId", { refId: w.externalRefId })}
                     </p>
                     {noticeById[w.id] && <p className="bot-thread-notice">{noticeById[w.id]}</p>}
                     <div className="bot-thread-actions">
@@ -548,7 +566,7 @@ export function BotProgressStrip({
                           onClick={() => void handleCheckPlatformWatch(w.id)}
                         >
                           <RefreshCw size={12} />
-                          立即查状态
+                          {t("bots.progressExtra.checkStatus")}
                         </Button>
                       )}
                       {onStopWatch && (
@@ -560,7 +578,7 @@ export function BotProgressStrip({
                           onClick={() => void handleStopPlatformWatch(w.id)}
                         >
                           <X size={12} />
-                          停止监听
+                          {t("bots.progressExtra.stopWatching")}
                         </Button>
                       )}
                     </div>

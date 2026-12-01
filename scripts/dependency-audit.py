@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCANS = [
@@ -34,26 +35,32 @@ def outcome(code, document):
     return "vulnerabilities" if hits else ("clean" if code == 0 else "scan_error")
 
 
-def scan_all(scans=SCANS, run=subprocess.run, root=ROOT):
+def scan_all(scans=SCANS, run=subprocess.run, root=ROOT, retries=0, sleep=time.sleep):
     results = []
     for name, command, directory in scans:
-        try:
-            process = run(
-                command, cwd=root / directory, text=True, capture_output=True, timeout=180
-            )
+        result = None
+        for attempt in range(retries + 1):
             try:
-                document = json.loads(process.stdout)
-            except json.JSONDecodeError:
-                document = None
-            result = {
-                "name": name,
-                "status": outcome(process.returncode, document),
-                "exitCode": process.returncode,
-                "report": document,
-                "stderr": process.stderr[-8192:],
-            }
-        except (OSError, subprocess.TimeoutExpired) as error:
-            result = {"name": name, "status": "scan_error", "error": str(error)}
+                process = run(
+                    command, cwd=root / directory, text=True, capture_output=True, timeout=180
+                )
+                try:
+                    document = json.loads(process.stdout)
+                except json.JSONDecodeError:
+                    document = None
+                result = {
+                    "name": name,
+                    "status": outcome(process.returncode, document),
+                    "exitCode": process.returncode,
+                    "report": document,
+                    "stderr": process.stderr[-8192:],
+                }
+            except (OSError, subprocess.TimeoutExpired) as error:
+                result = {"name": name, "status": "scan_error", "error": str(error)}
+            # 仅对瞬时扫描故障（网络/注册表 5xx/超时）做有界重试，真实漏洞命中立即返回。
+            if result["status"] != "scan_error" or attempt == retries:
+                break
+            sleep(2 * (attempt + 1))
         results.append(result)
     return results
 
@@ -61,7 +68,7 @@ def scan_all(scans=SCANS, run=subprocess.run, root=ROOT):
 if __name__ == "__main__":
     output = ROOT / "target/ci/audit"
     output.mkdir(parents=True, exist_ok=True)
-    results = scan_all()
+    results = scan_all(retries=2)
     revision = subprocess.run(
         ["git", "-C", str(Path.home() / ".cargo/advisory-db"), "rev-parse", "HEAD"],
         text=True,

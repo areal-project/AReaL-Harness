@@ -126,12 +126,12 @@ export function BotAccountView({
             }
           >
             {streamPhase === "connected"
-              ? "实时流已连接"
+              ? t("bots.accountExtra.streamConnected")
               : streamPhase === "connecting"
-                ? "正在连接…"
+                ? t("bots.accountExtra.streamConnecting")
                 : streamPhase === "error"
-                  ? "连接异常"
-                  : "未连接"}
+                  ? t("bots.accountExtra.streamError")
+                  : t("bots.accountExtra.streamDisconnected")}
           </Badge>
           {model.signedIn && (
             <Button
@@ -141,7 +141,7 @@ export function BotAccountView({
               onClick={() => void model.reconnectStream()}
             >
               <RefreshCw size={14} />
-              重连实时流
+              {t("bots.accountExtra.reconnectStream")}
             </Button>
           )}
         </div>
@@ -221,11 +221,21 @@ export function BotAccountView({
                 <strong>{probeResult.message}</strong>
                 {probeResult.ok && (
                   <div className="bot-probe-badges">
-                    {probeResult.version && <Badge tone="neutral">v{probeResult.version}</Badge>}
-                    {probeResult.arenaEnabled && <Badge tone="success">云端助手</Badge>}
-                    {probeResult.mcpEnabled && <Badge tone="success">MCP 工具</Badge>}
+                    {probeResult.version && (
+                      <Badge tone="neutral">
+                        {t("bots.accountExtra.versionTag", { version: probeResult.version })}
+                      </Badge>
+                    )}
+                    {probeResult.arenaEnabled && (
+                      <Badge tone="success">{t("bots.accountExtra.cloudAssistant")}</Badge>
+                    )}
+                    {probeResult.mcpEnabled && (
+                      <Badge tone="success">{t("bots.accountExtra.mcpTools")}</Badge>
+                    )}
                     {probeResult.keepAliveMode && (
-                      <Badge tone="neutral">保活：{probeResult.keepAliveMode}</Badge>
+                      <Badge tone="neutral">
+                        {t("bots.accountExtra.keepAliveBadge", { mode: probeResult.keepAliveMode })}
+                      </Badge>
                     )}
                   </div>
                 )}
@@ -241,7 +251,9 @@ export function BotAccountView({
               <h2>{t("bots.account.profileTitle")}</h2>
               <Badge tone="neutral">@{model.user.username}</Badge>
               {model.activeSessions > 0 && (
-                <Badge tone="info">{model.activeSessions} 台活跃设备</Badge>
+                <Badge tone="info">
+                  {t("bots.accountExtra.activeDevices", { count: model.activeSessions })}
+                </Badge>
               )}
             </div>
 
@@ -299,7 +311,7 @@ export function BotAccountView({
                 <Input
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
-                  placeholder="Asia/Shanghai"
+                  placeholder={t("bots.accountExtra.timezonePlaceholder")}
                 />
               </label>
 

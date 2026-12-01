@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "description": "Production build byte budgets with 5% headroom. HTML entries include static imports and modulepreloads. Review every budget change.",
-  "totalJsBytes": 22447997,
+  "totalJsBytes": 23632832,
   "entries": {
     "index.html": 4292557,
     "remote.html": 3669871
@@ -430,7 +430,7 @@
     "message-code-block": 100827,
     "WorkspacePdfPreview": 454089,
     "app-bridge": 30221,
-    "BotsWorkspace": 54276,
+    "BotsWorkspace": 237389,
     "diagram-reader": 5919,
     "GenUiHost": 2924,
     "host-services": 30051,

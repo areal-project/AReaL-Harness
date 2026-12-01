@@ -63,6 +63,7 @@ function StepsDisclosure({
   compact?: boolean;
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
   if (steps.length === 0) return null;
   const hasRunning = steps.some((step) => step.status === "running");
@@ -92,8 +93,14 @@ function StepsDisclosure({
                 action={humanizeStepLabel(step.label) || step.label}
                 running={step.status === "running"}
               />
-              {step.status === "error" && <ActivityRowStatus tone="failed">失败</ActivityRowStatus>}
-              {step.status === "running" && <ActivityRowStatus>进行中</ActivityRowStatus>}
+              {step.status === "error" && (
+                <ActivityRowStatus tone="failed">
+                  {t("bots.messagesExtra.stepFailed")}
+                </ActivityRowStatus>
+              )}
+              {step.status === "running" && (
+                <ActivityRowStatus>{t("bots.messagesExtra.stepRunning")}</ActivityRowStatus>
+              )}
             </ActivityRow>
           ))}
         </div>
@@ -438,7 +445,7 @@ export function BotMessages({
                       onClick={onRecoverUnknown}
                       data-testid="bot-recover-unknown-btn"
                     >
-                      恢复草稿重试
+                      {t("bots.messagesExtra.recoverDraftRetry")}
                     </Button>
                     <Button
                       type="button"
@@ -448,7 +455,7 @@ export function BotMessages({
                       onClick={onDismissUnknown}
                       data-testid="bot-dismiss-unknown-btn"
                     >
-                      忽略提示
+                      {t("bots.toast.dismiss")}
                     </Button>
                   </>
                 )}
@@ -535,7 +542,7 @@ export function BotMessages({
                           <span className="bot-user-pending">
                             {unknownSubmission && unknownSubmission.clientMsgId === msg.clientMsgId
                               ? t("bots.chat.pendingConfirm")
-                              : "发送中…"}
+                              : t("bots.messagesExtra.sending")}
                           </span>
                         )}
                       </div>
@@ -552,13 +559,13 @@ export function BotMessages({
                       {msg.kind === "bg_report" && (
                         <div className="bot-source-eyebrow">
                           <span className="bot-source-eyebrow-dot is-info" aria-hidden="true" />
-                          <span>后台进展简报</span>
+                          <span>{t("bots.messagesExtra.bgReportEyebrow")}</span>
                         </div>
                       )}
                       {msg.kind === "inbound" && (
                         <div className="bot-source-eyebrow">
                           <span className="bot-source-eyebrow-dot is-ok" aria-hidden="true" />
-                          <span>外部协同消息</span>
+                          <span>{t("bots.messagesExtra.inboundEyebrow")}</span>
                         </div>
                       )}
 
@@ -732,7 +739,8 @@ export function BotMessages({
               <Spinner />
               <div className="bot-live-activity-copy">
                 <span key={activity.label || "working"} className="bot-live-activity-label">
-                  {humanizeBotActivity(activity.label, activity.phase) || "正在处理…"}
+                  {humanizeBotActivity(activity.label, activity.phase) ||
+                    t("bots.messagesExtra.processing")}
                 </span>
                 {formatAssistantWaitHint(waitElapsedSec) && (
                   <span

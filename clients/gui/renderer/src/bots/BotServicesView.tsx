@@ -10,21 +10,21 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { Input } from "../components/ui/input.js";
-import { useI18n } from "../i18n/IntlProvider.js";
+import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
 import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
 import { BotServiceIcon, normalizeConnectorIcon } from "./BotServiceIcon.js";
 import type { DevicePairingPreview, PlatformConnectorProvider, UserDevice } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
-function sandboxLabel(mode: string): string {
+function sandboxLabel(mode: string, t: Translate): string {
   switch (mode) {
     case "read-only":
-      return "只读";
+      return t("bots.servicesExtra.sandboxReadOnly");
     case "danger-full-access":
-      return "完全访问";
+      return t("bots.servicesExtra.sandboxFullAccess");
     default:
-      return "工作区可写";
+      return t("bots.servicesExtra.sandboxWorkspaceWrite");
   }
 }
 
@@ -43,7 +43,7 @@ export function BotServicesView({
   onSelectBot: (botId: string) => void;
   onOpenExternal?: (url: string) => Promise<void> | void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [category, setCategory] = useState<"apps" | "builtin">("apps");
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -114,7 +114,7 @@ export function BotServicesView({
       setPairPreview(res.preview);
     } else {
       setPairPreview(null);
-      setPairError(res.error || "配对码无效或已过期");
+      setPairError(res.error || t("bots.servicesExtra.pairCodeInvalid"));
     }
   };
 
@@ -129,9 +129,13 @@ export function BotServicesView({
       setPairPreview(null);
       setPairCode("");
       setShowAddDevice(false);
-      setPairFeedback(`已确认授权“${res.deviceName || pairPreview.deviceName}”，等待电脑自动上线`);
+      setPairFeedback(
+        t("bots.servicesExtra.pairConfirmed", {
+          name: res.deviceName || pairPreview.deviceName,
+        }),
+      );
     } else {
-      setPairError(res.error || "配对确认失败");
+      setPairError(res.error || t("bots.servicesExtra.pairConfirmFailed"));
     }
   };
 
@@ -180,7 +184,7 @@ export function BotServicesView({
               data-testid="bot-services-refresh-all"
             >
               <RefreshCw size={13} />
-              {refreshingAll ? "同步中…" : t("bots.services.sync")}
+              {refreshingAll ? t("bots.servicesExtra.syncing") : t("bots.services.sync")}
             </Button>
           </div>
         </header>
@@ -202,15 +206,21 @@ export function BotServicesView({
                       iconKind={normalizeConnectorIcon(desc.icon)}
                       disconnectedDescription={
                         desc.disconnectedDescription ||
-                        "完成授权后，所有助手即可在审批边界内使用该服务能力。"
+                        t("bots.servicesExtra.connectorDisconnectedFallback")
                       }
                       authGuide={desc.authGuide}
-                      disconnectTitle={desc.disconnectTitle || `断开${desc.title}连接？`}
+                      disconnectTitle={
+                        desc.disconnectTitle ||
+                        t("bots.servicesExtra.connectorDisconnectTitle", { title: desc.title })
+                      }
                       disconnectDescription={
                         desc.disconnectDescription ||
-                        `断开后将清除服务端${desc.title}授权凭证，助手停止访问，随时可重连。`
+                        t("bots.servicesExtra.connectorDisconnectDesc", { title: desc.title })
                       }
-                      disconnectConfirmLabel={desc.disconnectConfirmLabel || `断开${desc.title}`}
+                      disconnectConfirmLabel={
+                        desc.disconnectConfirmLabel ||
+                        t("bots.servicesExtra.connectorDisconnectConfirm", { title: desc.title })
+                      }
                       scopeHeading={desc.scopeHeading}
                       scopeOptions={desc.scopeOptions}
                       tokenPageUrl={desc.tokenPageUrl}
@@ -235,7 +245,7 @@ export function BotServicesView({
                       <BotServiceIcon kind="devices" />
                       <div className="bot-service-copy">
                         <div className="bot-service-title-row">
-                          <h2>个人电脑</h2>
+                          <h2>{t("bots.servicesExtra.personalComputers")}</h2>
                           {model.userDevices.length > 0 && (
                             <span className="bot-svc-state-inline">
                               <span
@@ -246,14 +256,18 @@ export function BotServicesView({
                               />
                               <span>
                                 {onlineDeviceCount > 0
-                                  ? `${onlineDeviceCount} 台在线`
-                                  : `${model.userDevices.length} 台已绑定`}
+                                  ? t("bots.servicesExtra.devicesOnlineCount", {
+                                      count: onlineDeviceCount,
+                                    })
+                                  : t("bots.servicesExtra.devicesPairedCount", {
+                                      count: model.userDevices.length,
+                                    })}
                               </span>
                             </span>
                           )}
                         </div>
                         <p className="bot-row-sub">
-                          绑定本机电脑，授权指定 Bot 远程协助开发与运行允许目录下的项目。
+                          {t("bots.servicesExtra.personalComputersDesc")}
                         </p>
                       </div>
                     </div>
@@ -265,7 +279,9 @@ export function BotServicesView({
                       onClick={() => setShowAddDevice((open) => !open)}
                       data-testid="bot-devices-add-btn"
                     >
-                      {showAddDevice ? "收起" : "配对新电脑"}
+                      {showAddDevice
+                        ? t("bots.servicesExtra.collapse")
+                        : t("bots.servicesExtra.pairNewComputer")}
                     </Button>
                   </div>
 
@@ -273,8 +289,8 @@ export function BotServicesView({
                   {pairError && (
                     <BotErrorCallout
                       error={pairError}
-                      fallbackSummary="电脑配对暂时未能完成"
-                      fallbackGuidance="已绑定的设备不受影响，请确认配对码与网络后重试。"
+                      fallbackSummary={t("bots.servicesExtra.pairErrorSummary")}
+                      fallbackGuidance={t("bots.servicesExtra.pairErrorGuidance")}
                     />
                   )}
 
@@ -282,13 +298,13 @@ export function BotServicesView({
                     <div className="bot-device-flow-box">
                       <div className="bot-field">
                         <span className="bot-field-label">
-                          方式一：输入电脑终端显示的 6 位配对码
+                          {t("bots.servicesExtra.pairMethodCode")}
                         </span>
                         <div className="bot-code-input-row">
                           <Input
                             value={pairCode}
                             onChange={(e) => setPairCode(e.target.value)}
-                            placeholder="输入 6 位配对码"
+                            placeholder={t("bots.servicesExtra.pairCodePlaceholder")}
                             data-testid="bot-device-pair-code-input"
                           />
                           <Button
@@ -298,7 +314,7 @@ export function BotServicesView({
                             onClick={() => void handleLookupPairCode()}
                             data-testid="bot-device-pair-lookup-btn"
                           >
-                            查看设备信息
+                            {t("bots.servicesExtra.lookupDevice")}
                           </Button>
                         </div>
                       </div>
@@ -306,14 +322,24 @@ export function BotServicesView({
                       {pairPreview && (
                         <div className="bot-pair-preview">
                           <strong>
-                            {pairPreview.deviceName}（{pairPreview.hostname}）
+                            {t("bots.servicesExtra.pairPreviewTitle", {
+                              name: pairPreview.deviceName,
+                              hostname: pairPreview.hostname,
+                            })}
                           </strong>
                           <p className="bot-row-sub">
-                            系统：{pairPreview.os}/{pairPreview.arch} · 权限上限：
-                            {sandboxLabel(pairPreview.maxSandboxMode)}
+                            {t("bots.servicesExtra.pairPreviewMeta", {
+                              os: pairPreview.os,
+                              arch: pairPreview.arch,
+                              sandbox: sandboxLabel(pairPreview.maxSandboxMode, t),
+                            })}
                           </p>
                           <p className="bot-row-sub">
-                            允许目录：{pairPreview.allowedDirs.join("、") || "无"}
+                            {t("bots.servicesExtra.pairPreviewDirs", {
+                              dirs:
+                                pairPreview.allowedDirs.join(locale === "zh-CN" ? "、" : ", ") ||
+                                t("bots.servicesExtra.none"),
+                            })}
                           </p>
                           <div className="bot-form-row-actions">
                             <Button
@@ -323,7 +349,7 @@ export function BotServicesView({
                               onClick={() => void handleConfirmPair()}
                               data-testid="bot-device-pair-confirm-btn"
                             >
-                              确认授权此电脑
+                              {t("bots.servicesExtra.confirmPair")}
                             </Button>
                             <Button
                               type="button"
@@ -331,14 +357,16 @@ export function BotServicesView({
                               size="sm"
                               onClick={() => setPairPreview(null)}
                             >
-                              放弃配对
+                              {t("bots.servicesExtra.cancelPair")}
                             </Button>
                           </div>
                         </div>
                       )}
 
                       <div className="bot-field">
-                        <span className="bot-field-label">方式二：生成终端一键安装与配对命令</span>
+                        <span className="bot-field-label">
+                          {t("bots.servicesExtra.pairMethodCli")}
+                        </span>
                         <div className="bot-form-row-actions">
                           <Button
                             type="button"
@@ -351,7 +379,7 @@ export function BotServicesView({
                             }}
                             data-testid="bot-device-gen-cli-btn"
                           >
-                            生成配对命令
+                            {t("bots.servicesExtra.generatePairCommand")}
                           </Button>
                         </div>
                         {model.appPairing && (
@@ -371,7 +399,9 @@ export function BotServicesView({
                               }
                             >
                               {copiedId === "cli-cmd" ? <Check size={13} /> : <Copy size={13} />}
-                              {copiedId === "cli-cmd" ? "已复制命令" : "复制命令"}
+                              {copiedId === "cli-cmd"
+                                ? t("bots.servicesExtra.copiedCommand")
+                                : t("bots.servicesExtra.copyCommand")}
                             </Button>
                           </div>
                         )}
@@ -392,12 +422,21 @@ export function BotServicesView({
                                   className={dev.online ? "bot-cap-dot is-ok" : "bot-cap-dot"}
                                   aria-hidden="true"
                                 />
-                                <span>{dev.online ? "在线" : "离线"}</span>
+                                <span>
+                                  {dev.online
+                                    ? t("bots.servicesExtra.deviceOnline")
+                                    : t("bots.servicesExtra.deviceOffline")}
+                                </span>
                               </span>
-                              <Badge tone="neutral">{sandboxLabel(dev.maxSandboxMode)}</Badge>
+                              <Badge tone="neutral">{sandboxLabel(dev.maxSandboxMode, t)}</Badge>
                             </div>
                             <p className="bot-row-sub">
-                              {dev.hostname} · {dev.os}/{dev.arch} · {dev.projects.length} 个项目
+                              {t("bots.servicesExtra.deviceMeta", {
+                                hostname: dev.hostname,
+                                os: dev.os,
+                                arch: dev.arch,
+                                count: dev.projects.length,
+                              })}
                             </p>
                           </div>
                           <DropdownMenu>
@@ -407,7 +446,9 @@ export function BotServicesView({
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
-                                  aria-label={`管理电脑 ${dev.name}`}
+                                  aria-label={t("bots.servicesExtra.manageDeviceAria", {
+                                    name: dev.name,
+                                  })}
                                   data-testid={`user-device-menu-${dev.id}`}
                                 >
                                   <MoreHorizontal size={15} />
@@ -420,7 +461,7 @@ export function BotServicesView({
                                 onClick={() => setRevokeTarget(dev)}
                               >
                                 <Trash2 size={14} />
-                                解绑此电脑
+                                {t("bots.servicesExtra.revokeDevice")}
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
@@ -441,15 +482,13 @@ export function BotServicesView({
                 <BotServiceIcon kind="knowledge" />
                 <div className="bot-service-copy">
                   <div className="bot-service-title-row">
-                    <h2>协作知识库</h2>
+                    <h2>{t("bots.servicesExtra.builtinKnowledgeTitle")}</h2>
                     <span className="bot-svc-state-inline">
                       <span className="bot-cap-dot is-ok" aria-hidden="true" />
-                      <span>已就绪</span>
+                      <span>{t("bots.servicesExtra.builtinReady")}</span>
                     </span>
                   </div>
-                  <p className="bot-row-sub">
-                    自动沉淀个人偏好、长期记忆、调研简报与结构化交付物，跨设备持续接力。
-                  </p>
+                  <p className="bot-row-sub">{t("bots.servicesExtra.builtinKnowledgeDesc")}</p>
                 </div>
               </div>
             </div>
@@ -459,15 +498,13 @@ export function BotServicesView({
                 <BotServiceIcon kind="schedule" />
                 <div className="bot-service-copy">
                   <div className="bot-service-title-row">
-                    <h2>后台定时巡检</h2>
+                    <h2>{t("bots.servicesExtra.builtinScheduleTitle")}</h2>
                     <span className="bot-svc-state-inline">
                       <span className="bot-cap-dot is-ok" aria-hidden="true" />
-                      <span>已就绪</span>
+                      <span>{t("bots.servicesExtra.builtinReady")}</span>
                     </span>
                   </div>
-                  <p className="bot-row-sub">
-                    按日程追踪进展与委托，无变化保持安静，有进展或需审批时再触达。
-                  </p>
+                  <p className="bot-row-sub">{t("bots.servicesExtra.builtinScheduleDesc")}</p>
                 </div>
               </div>
             </div>
@@ -479,10 +516,10 @@ export function BotServicesView({
         open={Boolean(revokeTarget)}
         onOpenChange={(open) => !open && setRevokeTarget(null)}
         tone="destructive"
-        title={`解绑电脑“${revokeTarget?.name ?? ""}”？`}
-        description="解绑后所有 Bot 将无法再访问这台电脑上的项目，电脑本地文件不受影响。"
-        confirmLabel="解绑电脑"
-        cancelLabel="保留绑定"
+        title={t("bots.servicesExtra.revokeConfirmTitle", { name: revokeTarget?.name ?? "" })}
+        description={t("bots.servicesExtra.revokeConfirmDesc")}
+        confirmLabel={t("bots.servicesExtra.revokeConfirmAction")}
+        cancelLabel={t("bots.servicesExtra.revokeCancelAction")}
         onConfirm={() => {
           if (revokeTarget) void model.revokeDevice(revokeTarget.id);
           setRevokeTarget(null);

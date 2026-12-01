@@ -316,7 +316,7 @@ export function BotComposer({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="移除标签"
+                aria-label={t("bots.composerExtra.removeChip")}
                 onClick={() => updateChips(chips.filter((c) => c.id !== chip.id))}
               >
                 <X size={11} />
@@ -390,8 +390,8 @@ export function BotComposer({
               type="button"
               variant="ghost-subtle"
               size="icon"
-              aria-label="新建文本资料"
-              title="新建文本资料"
+              aria-label={t("bots.composerExtra.newTextNote")}
+              title={t("bots.composerExtra.newTextNote")}
               disabled={disabled || uploading || blockedByUnknown}
               onClick={() => setNoteDialogOpen(true)}
               data-testid="bot-upload-note-btn"
@@ -418,7 +418,9 @@ export function BotComposer({
                 />
                 <PopoverContent align="start" side="top">
                   <div className="bot-device-picker">
-                    <p className="bot-device-picker-title">指定本次对话使用的本机电脑</p>
+                    <p className="bot-device-picker-title">
+                      {t("bots.composerExtra.devicePickerTitle")}
+                    </p>
                     {grantedDevices.map((grant) => (
                       <div key={grant.device.id} className="bot-device-picker-group">
                         <Button
@@ -432,7 +434,9 @@ export function BotComposer({
                           <Laptop size={13} />
                           <span>{grant.device.name}</span>
                           <Badge tone={grant.device.online ? "success" : "neutral"}>
-                            {grant.device.online ? "在线" : "离线"}
+                            {grant.device.online
+                              ? t("bots.header.capDeviceOnline")
+                              : t("bots.header.capDeviceOffline")}
                           </Badge>
                         </Button>
                         {grant.device.projects.length > 0 && (
@@ -498,7 +502,7 @@ export function BotComposer({
                 shape="pill"
                 className="size-8"
                 aria-label={t("bots.chat.stop")}
-                title={`${t("bots.chat.stop")} (Esc)`}
+                title={t("bots.composerExtra.stopShortcut")}
                 onClick={onInterrupt}
                 data-testid="bot-stop-button"
               >
@@ -526,10 +530,8 @@ export function BotComposer({
       <Dialog open={Boolean(pendingFile)} onOpenChange={(open) => !open && setPendingFile(null)}>
         <DialogContent size="sm" data-testid="bot-file-upload-dialog">
           <DialogHeader>
-            <DialogTitle>上传文件给 {botName}</DialogTitle>
-            <DialogDescription>
-              文件将保存到该 Bot 的工作区中，并立即在对话里通知它处理。
-            </DialogDescription>
+            <DialogTitle>{t("bots.composerExtra.uploadFileTitle", { name: botName })}</DialogTitle>
+            <DialogDescription>{t("bots.composerExtra.uploadFileDesc")}</DialogDescription>
           </DialogHeader>
           {pendingFile && (
             <form className="bot-form-stack" onSubmit={(e) => void handleConfirmFileUpload(e)}>
@@ -539,11 +541,11 @@ export function BotComposer({
                 <Badge tone="neutral">{Math.max(1, Math.round(pendingFile.size / 1024))} KB</Badge>
               </div>
               <label className="bot-field">
-                <span className="bot-field-label">附言说明（可选）</span>
+                <span className="bot-field-label">{t("bots.composerExtra.fileNoteLabel")}</span>
                 <Input
                   value={fileNote}
                   onChange={(e) => setFileNote(e.target.value)}
-                  placeholder="告诉 Bot 这份文件需要怎么处理"
+                  placeholder={t("bots.composerExtra.fileNotePlaceholder")}
                 />
               </label>
               <DialogFooter>
@@ -553,10 +555,12 @@ export function BotComposer({
                   disabled={uploading}
                   onClick={() => setPendingFile(null)}
                 >
-                  放弃上传
+                  {t("bots.composerExtra.cancelUpload")}
                 </Button>
                 <Button type="submit" disabled={uploading} data-testid="bot-file-upload-confirm">
-                  {uploading ? "上传中…" : "确认上传"}
+                  {uploading
+                    ? t("bots.composerExtra.uploading")
+                    : t("bots.composerExtra.confirmUpload")}
                 </Button>
               </DialogFooter>
             </form>
@@ -567,36 +571,34 @@ export function BotComposer({
       <Dialog open={noteDialogOpen} onOpenChange={setNoteDialogOpen}>
         <DialogContent size="md" data-testid="bot-note-upload-dialog">
           <DialogHeader>
-            <DialogTitle>上传文本资料给 {botName}</DialogTitle>
-            <DialogDescription>
-              适合粘贴长文档、需求或参考资料，保存到 Bot 工作区供后续查阅。
-            </DialogDescription>
+            <DialogTitle>{t("bots.composerExtra.uploadNoteTitle", { name: botName })}</DialogTitle>
+            <DialogDescription>{t("bots.composerExtra.uploadNoteDesc")}</DialogDescription>
           </DialogHeader>
           <form className="bot-form-stack" onSubmit={(e) => void handleConfirmTextNote(e)}>
             <label className="bot-field">
-              <span className="bot-field-label">文件名</span>
+              <span className="bot-field-label">{t("bots.composerExtra.noteFilenameLabel")}</span>
               <Input
                 value={noteFilename}
                 onChange={(e) => setNoteFilename(e.target.value)}
-                placeholder="例如：brief.md"
+                placeholder={t("bots.composerExtra.noteFilenamePlaceholder")}
               />
             </label>
             <label className="bot-field">
-              <span className="bot-field-label">正文内容</span>
+              <span className="bot-field-label">{t("bots.composerExtra.noteContentLabel")}</span>
               <Textarea
                 rows={6}
                 value={noteContent}
                 onChange={(e) => setNoteContent(e.target.value)}
-                placeholder="粘贴或输入资料内容"
+                placeholder={t("bots.composerExtra.noteContentPlaceholder")}
                 data-testid="bot-note-content-input"
               />
             </label>
             <label className="bot-field">
-              <span className="bot-field-label">附言（可选）</span>
+              <span className="bot-field-label">{t("bots.composerExtra.noteRemarkLabel")}</span>
               <Input
                 value={noteRemark}
                 onChange={(e) => setNoteRemark(e.target.value)}
-                placeholder="例如：请结合这份文档整理风险点"
+                placeholder={t("bots.composerExtra.noteRemarkPlaceholder")}
               />
             </label>
             <DialogFooter>
@@ -606,14 +608,16 @@ export function BotComposer({
                 disabled={uploading}
                 onClick={() => setNoteDialogOpen(false)}
               >
-                暂不上传
+                {t("bots.composerExtra.skipUpload")}
               </Button>
               <Button
                 type="submit"
                 disabled={uploading || !noteContent.trim()}
                 data-testid="bot-note-upload-confirm"
               >
-                {uploading ? "上传中…" : "保存并发送"}
+                {uploading
+                  ? t("bots.composerExtra.uploading")
+                  : t("bots.composerExtra.saveAndSend")}
               </Button>
             </DialogFooter>
           </form>

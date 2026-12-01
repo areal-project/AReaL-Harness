@@ -1,3 +1,5 @@
+import { botChatMessages } from "../i18n/messages/botsChat.js";
+import type { Translate } from "../i18n/uiMessage.js";
 import { humanizeBotActivity } from "./botUserCopy.js";
 
 export type AvatarShape =
@@ -783,26 +785,52 @@ export const AVATAR_COLORS: readonly string[] = [
 export const QUICK_BOT_TEMPLATES: readonly QuickBotTemplate[] = [
   {
     key: "research",
-    title: "深度调研助手",
-    subtitle: "丢给它主题，后台调研并产出结构化简报",
+    title: botChatMessages["bots.templatesExtra.researchTitle"]["zh-CN"],
+    subtitle: botChatMessages["bots.templatesExtra.researchSubtitle"]["zh-CN"],
     shape: "cloud",
     color: "#FF6B1A",
   },
   {
     key: "watch",
-    title: "持续跟进观察员",
-    subtitle: "盯住某件事，没变化保持安静，有进展立刻通知",
+    title: botChatMessages["bots.templatesExtra.watchTitle"]["zh-CN"],
+    subtitle: botChatMessages["bots.templatesExtra.watchSubtitle"]["zh-CN"],
     shape: "blob",
     color: "#10B981",
   },
   {
     key: "digest",
-    title: "每日情报整理",
-    subtitle: "沉淀你的关注偏好，定期整理核心动态",
+    title: botChatMessages["bots.templatesExtra.digestTitle"]["zh-CN"],
+    subtitle: botChatMessages["bots.templatesExtra.digestSubtitle"]["zh-CN"],
     shape: "house",
     color: "#8B5CF6",
   },
 ];
+
+export function getQuickBotTemplates(t: Translate): QuickBotTemplate[] {
+  return [
+    {
+      key: "research",
+      title: t("bots.templatesExtra.researchTitle"),
+      subtitle: t("bots.templatesExtra.researchSubtitle"),
+      shape: "cloud",
+      color: "#FF6B1A",
+    },
+    {
+      key: "watch",
+      title: t("bots.templatesExtra.watchTitle"),
+      subtitle: t("bots.templatesExtra.watchSubtitle"),
+      shape: "blob",
+      color: "#10B981",
+    },
+    {
+      key: "digest",
+      title: t("bots.templatesExtra.digestTitle"),
+      subtitle: t("bots.templatesExtra.digestSubtitle"),
+      shape: "house",
+      color: "#8B5CF6",
+    },
+  ];
+}
 
 export function detectDeviceTimezone(): string {
   try {

@@ -1978,6 +1978,10 @@ export const pluginMessages = {
     "zh-CN": "命令参数（JSON 数组）",
     en: "Command arguments (JSON array)",
   },
+  "settings.hooksSettings.commandArgumentsPlaceholder": {
+    "zh-CN": '["node", "scripts/check.mjs"]',
+    en: '["node", "scripts/check.mjs"]',
+  },
   "settings.hooksSettings.timeoutMs": {
     "zh-CN": "超时（毫秒）",
     en: "Timeout (ms)",

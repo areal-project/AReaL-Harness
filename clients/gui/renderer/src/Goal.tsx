@@ -115,8 +115,60 @@ export function resolveGoalControlRequest({
   };
 }
 
+function candidateRunsForThread(task: Data, threadId: string): Data[] {
+  const seen = new Set<string>();
+  const runs: Data[] = [];
+  for (const run of [
+    ...(task.activeRun ? [task.activeRun] : []),
+    ...(task.latestRun ? [task.latestRun] : []),
+    ...(Array.isArray(task.runs) ? task.runs : []),
+  ]) {
+    if (!run || (run.threadId && run.threadId !== threadId)) continue;
+    const key = typeof run.id === "string" && run.id ? run.id : `${runs.length}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    runs.push(run);
+  }
+  return runs;
+}
+
+function candidatePriority(task: Data, threadId: string): [number, number] {
+  const runs = candidateRunsForThread(task, threadId);
+  let bestTier = 0;
+  let bestTime = 0;
+  for (const run of runs) {
+    const time = Number(run.startedAt ?? run.scheduledAt ?? 0);
+    const tier = canRetryScheduledRun(task, run)
+      ? 3
+      : run.status === "blocked" || run.status === "paused"
+        ? 2
+        : 1;
+    if (tier > bestTier || (tier === bestTier && time > bestTime)) {
+      bestTier = tier;
+      bestTime = time;
+    }
+  }
+  return [bestTier, bestTime];
+}
+
+function pickScheduledGoalCandidate(candidates: Data[], threadId: string): Data | undefined {
+  let best: Data | undefined;
+  let bestTier = -1;
+  let bestTime = -1;
+  for (const candidate of candidates) {
+    if (typeof candidate?.id !== "string" || !candidate.id) continue;
+    const [tier, time] = candidatePriority(candidate, threadId);
+    if (!best || tier > bestTier || (tier === bestTier && time > bestTime)) {
+      best = candidate;
+      bestTier = tier;
+      bestTime = time;
+    }
+  }
+  return best;
+}
+
 /**
- * 解析 Goal 控制请求：目录行不含 goalId 且可能尚未加载，恢复前按需读取权威任务详情确认归属并保留工作树 executionProjectId。
+ * 解析 Goal 控制请求：目录行不含 goalId 且可能尚未加载，恢复前按需读取最匹配的单个权威任务详情确认归属并保留工作树 executionProjectId。
  */
 export async function resolveAuthoritativeGoalControlRequest({
   operation,
@@ -166,39 +218,39 @@ export async function resolveAuthoritativeGoalControlRequest({
     }
   }
 
-  for (const candidate of candidates) {
-    if (typeof candidate?.id !== "string" || !candidate.id) continue;
-    const executionProjectId = executionProjectOf(candidate);
-    const detail = await action("manage", {
+  // 同一对话同时只存在一个可恢复的 Goal，挑选最匹配的单个定时任务做一次权威读取，避免循环扇出 RPC。
+  const candidate = pickScheduledGoalCandidate(candidates, threadId);
+  if (!candidate) return direct;
+
+  const executionProjectId = executionProjectOf(candidate);
+  const detail = await action("manage", {
+    projectId: String(project.id),
+    ...(executionProjectId ? { executionProjectId } : {}),
+    operation: "task",
+    taskId: candidate.id,
+  });
+  const matchedRun = Array.isArray(detail?.runs)
+    ? detail.runs.find((run: Data) => run?.goalId === goalId)
+    : undefined;
+  if (!matchedRun) return direct;
+  if (!canRetryScheduledRun(detail, matchedRun)) {
+    throw Object.assign(new Error("目标状态已更新，请刷新后重试。"), {
+      code: "TARGET_CHANGED",
+    });
+  }
+  return {
+    scheduled: true,
+    executionProjectId,
+    taskId: String(detail.id),
+    request: {
       projectId: String(project.id),
       ...(executionProjectId ? { executionProjectId } : {}),
-      operation: "task",
-      taskId: candidate.id,
-    });
-    const matchedRun = Array.isArray(detail?.runs)
-      ? detail.runs.find((run: Data) => run?.goalId === goalId)
-      : undefined;
-    if (!matchedRun) continue;
-    if (!canRetryScheduledRun(detail, matchedRun)) {
-      throw Object.assign(new Error("目标状态已更新，请刷新后重试。"), {
-        code: "TARGET_CHANGED",
-      });
-    }
-    return {
-      scheduled: true,
-      executionProjectId,
+      operation: "taskResumeRun",
       taskId: String(detail.id),
-      request: {
-        projectId: String(project.id),
-        ...(executionProjectId ? { executionProjectId } : {}),
-        operation: "taskResumeRun",
-        taskId: String(detail.id),
-        expectedRevision: Number(detail.revision),
-        expectedRunId: String(matchedRun.id),
-      },
-    };
-  }
-  return direct;
+      expectedRevision: Number(detail.revision),
+      expectedRunId: String(matchedRun.id),
+    },
+  };
 }
 
 const pendingGoal = (project: Data, thread: Data, scheduledTaskId?: string) =>

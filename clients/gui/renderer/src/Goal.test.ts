@@ -177,6 +177,57 @@ describe("resolveAuthoritativeGoalControlRequest", () => {
       },
     });
   });
+
+  it("picks the single resumable candidate without fanning out task detail RPCs across historical tasks", async () => {
+    const action = vi.fn(async (name: string, params: Record<string, unknown>) => {
+      if (name === "manage" && params.operation === "task") {
+        expect(params.taskId).toBe("task-blocked");
+        return {
+          id: "task-blocked",
+          mode: "scheduled",
+          revision: 9,
+          cancelled: false,
+          runs: [{ id: "run-new", goalId: "goal-new", status: "blocked", reason: "usageUnknown" }],
+        };
+      }
+      throw new Error(`unexpected call ${name}`);
+    }) as unknown as Action;
+
+    const project = {
+      id: "proj-1",
+      state: {
+        tasks: {
+          "task-old": {
+            id: "task-old",
+            mode: "scheduled",
+            revision: 3,
+            threadId: "thread-1",
+            latestRun: { id: "run-old", threadId: "thread-1", status: "completed", startedAt: 100 },
+          },
+          "task-blocked": {
+            id: "task-blocked",
+            mode: "scheduled",
+            revision: 9,
+            threadId: "thread-1",
+            activeRun: { id: "run-new", threadId: "thread-1", status: "blocked", startedAt: 200 },
+          },
+        },
+      },
+    };
+
+    const resolved = await resolveAuthoritativeGoalControlRequest({
+      operation: "goalResume",
+      project,
+      threadId: "thread-1",
+      goalId: "goal-new",
+      revision: 4,
+      action,
+    });
+
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(resolved.scheduled).toBe(true);
+    expect(resolved.taskId).toBe("task-blocked");
+  });
 });
 
 describe("resolveGoalControlRequest", () => {

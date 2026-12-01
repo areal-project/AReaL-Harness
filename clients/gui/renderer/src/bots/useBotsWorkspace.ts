@@ -48,11 +48,12 @@ import {
   asyncWatchToExternalThread,
   createDefaultConnectorState,
   detectDeviceTimezone,
+  getQuickBotTemplates,
   isExternalThreadWatch,
   isPlatformConnectorProvider,
   mergeWatchEntry,
-  QUICK_BOT_TEMPLATES,
 } from "./botTypes.js";
+import { useI18n } from "../i18n/IntlProvider.js";
 import { setGatewayToolLabels } from "./botUserCopy.js";
 import {
   collectPendingApprovals,
@@ -71,6 +72,9 @@ function sortBots(list: BotItem[]): BotItem[] {
 }
 
 export function useBotsWorkspace(service: BotServices | undefined, active: boolean) {
+  const { t, locale } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [gatewayStatus, setGatewayStatus] = useState<BotGatewayStatus | null>(null);
   const [statusReady, setStatusReady] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(false);
@@ -862,7 +866,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
                     ? {
                         active: true,
                         phase: p.phase || "thinking",
-                        label: p.label || "正在处理…",
+                        label: p.label || tRef.current("bots.stateExtra.processing"),
                         at: p.at || Date.now(),
                       }
                     : null,
@@ -1321,7 +1325,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         timelineStore.setActivity(created.id, {
           active: true,
           phase: "initializing",
-          label: "正在准备中…",
+          label: tRef.current("bots.stateExtra.preparing"),
           at: Date.now(),
         });
       }
@@ -1435,7 +1439,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       timelineStore.setActivity(botId, {
         active: true,
         phase: "thinking",
-        label: "正在思考…",
+        label: tRef.current("bots.stateExtra.thinking"),
         at: Date.now(),
       });
 
@@ -1549,7 +1553,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
       timelineStore.setActivity(botId, {
         active: true,
         phase: "reading",
-        label: "正在消化你上传的资料…",
+        label: tRef.current("bots.stateExtra.readingUpload"),
         at: Date.now(),
       });
       const res = await service.uploadAttachment(botId, params);
@@ -1645,7 +1649,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         timelineStore.setActivity(botId, {
           active: true,
           phase: "thinking",
-          label: "正在思考…",
+          label: tRef.current("bots.stateExtra.thinking"),
           at: Date.now(),
         });
       }
@@ -2139,9 +2143,12 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     const filteredGateway = gatewayQuickTemplates.filter(
       (tpl) => !tpl.requiresConnector || knownProviders.has(tpl.requiresConnector),
     );
-    const seen = new Set(filteredGateway.map((t) => t.key));
-    return [...filteredGateway, ...QUICK_BOT_TEMPLATES.filter((t) => !seen.has(t.key))];
-  }, [connectorDescriptors, gatewayQuickTemplates]);
+    const seen = new Set(filteredGateway.map((tpl) => tpl.key));
+    return [
+      ...filteredGateway,
+      ...getQuickBotTemplates(tRef.current).filter((tpl) => !seen.has(tpl.key)),
+    ];
+  }, [connectorDescriptors, gatewayQuickTemplates, locale]);
 
   const activeWatchesByBot = useMemo(() => {
     const out: Record<string, BotAsyncWatch[]> = {};

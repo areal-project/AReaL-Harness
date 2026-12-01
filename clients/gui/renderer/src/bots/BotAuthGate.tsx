@@ -93,11 +93,11 @@ export function BotAuthGate({
     }
     const trimmedUser = username.trim();
     if (trimmedUser.length < 2) {
-      setErrorMsg("请输入至少 2 位用户名");
+      setErrorMsg(t("bots.authExtra.usernameTooShort"));
       return;
     }
     if (password.length < 4) {
-      setErrorMsg("密码长度至少为 4 位");
+      setErrorMsg(t("bots.authExtra.passwordTooShort"));
       return;
     }
 
@@ -113,7 +113,7 @@ export function BotAuthGate({
           displayName,
         });
         if (!res.ok) {
-          setErrorMsg(res.error || "注册失败，请检查输入信息后重试");
+          setErrorMsg(res.error || t("bots.authExtra.registerFailed"));
         }
         return;
       }
@@ -136,11 +136,11 @@ export function BotAuthGate({
             ) {
               if (chk) setCheckInfo(chk);
               setMode("register");
-              setErrorMsg("检测到历史迁移账号，请设置密码后点击“认领账号并登录”");
+              setErrorMsg(t("bots.authExtra.claimDetected"));
             }
           }
         } else {
-          setErrorMsg(res.error || "登录失败，请核实用户名和密码");
+          setErrorMsg(res.error || t("bots.authExtra.loginFailed"));
         }
       }
     } finally {
@@ -220,7 +220,7 @@ export function BotAuthGate({
                   }}
                   data-testid="bot-auth-switch-claim-btn"
                 >
-                  切换到认领账号
+                  {t("bots.authExtra.switchToClaim")}
                 </Button>
               </div>
             )}

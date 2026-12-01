@@ -1,6 +1,7 @@
 import React from "react";
 import { Callout } from "@areal/ui";
 import { SettingsDisclosure } from "@areal/ui/compositions";
+import { useI18n } from "../i18n/IntlProvider.js";
 import { formatUserError } from "./botErrorCopy.js";
 
 /**
@@ -17,6 +18,7 @@ export function BotErrorCallout({
   fallbackGuidance?: string;
   tone?: "danger" | "warning";
 }) {
+  const { t } = useI18n();
   const copy = formatUserError(error, {
     summary: fallbackSummary,
     guidance: fallbackGuidance,
@@ -28,7 +30,11 @@ export function BotErrorCallout({
         <strong className="bot-error-summary">{copy.summary}</strong>
         <p className="bot-error-guidance">{copy.guidance}</p>
         {copy.detail && (
-          <SettingsDisclosure title="技术详情" expandLabel="展开" collapseLabel="收起">
+          <SettingsDisclosure
+            title={t("bots.errorExtra.technicalDetails")}
+            expandLabel={t("bots.errorExtra.expand")}
+            collapseLabel={t("bots.errorExtra.collapse")}
+          >
             <pre className="bot-card-pre">{copy.detail}</pre>
           </SettingsDisclosure>
         )}

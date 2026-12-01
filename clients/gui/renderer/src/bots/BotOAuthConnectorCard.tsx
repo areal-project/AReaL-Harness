@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { Input } from "../components/ui/input.js";
+import { useI18n } from "../i18n/IntlProvider.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
 import { BotServiceIcon, type BotServiceIconKind } from "./BotServiceIcon.js";
 import {
@@ -82,6 +83,7 @@ export function BotOAuthConnectorCard({
   onSelectBot,
   onOpenExternal,
 }: BotOAuthConnectorCardProps) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [editingToken, setEditingToken] = useState(false);
@@ -152,10 +154,10 @@ export function BotOAuthConnectorCard({
   const connectedIdentity = useMemo(() => {
     const parts: string[] = [];
     if (state.orgName) parts.push(state.orgName);
-    parts.push(state.accountName || state.externalUserId || "已认证");
+    parts.push(state.accountName || state.externalUserId || t("bots.oauthExtra.authenticated"));
     if (state.tokenHint) parts.push(state.tokenHint);
     return parts.join(" · ");
-  }, [state.accountName, state.externalUserId, state.orgName, state.tokenHint]);
+  }, [state.accountName, state.externalUserId, state.orgName, state.tokenHint, t]);
 
   const copyText = (key: string, value?: string) => {
     if (!value) return;
@@ -169,7 +171,7 @@ export function BotOAuthConnectorCard({
     setLocalError(null);
     const validated = validateSafeExternalAuthUrl(rawUrl);
     if (!validated) {
-      setLocalError("仅允许打开 HTTPS 或本机回环授权链接，请确认网关配置后重试。");
+      setLocalError(t("bots.oauthExtra.httpsOnlyError"));
       return;
     }
     try {
@@ -179,7 +181,7 @@ export function BotOAuthConnectorCard({
         window.open(validated, "_blank", "noopener,noreferrer");
       }
     } catch {
-      setLocalError("无法自动打开外部链接，请复制授权链接手动打开。");
+      setLocalError(t("bots.oauthExtra.openExternalError"));
     }
   };
 
@@ -219,7 +221,7 @@ export function BotOAuthConnectorCard({
     if (busy) return;
     const raw = tokenInput.trim();
     if (!raw) {
-      setLocalError("请先粘贴访问令牌（PAT）");
+      setLocalError(t("bots.oauthExtra.patRequired"));
       return;
     }
     setLocalError(null);
@@ -235,7 +237,7 @@ export function BotOAuthConnectorCard({
     setTokenInput("");
     setEditingToken(false);
     void model.loadAllBotsToolOps();
-    setLocalNotice({ tone: "info", text: `${title}已连接，凭据已在服务端加密保存。` });
+    setLocalNotice({ tone: "info", text: t("bots.oauthExtra.patConnectedNotice", { title }) });
   };
 
   const handleToggleScope = async (scope: string) => {
@@ -259,16 +261,16 @@ export function BotOAuthConnectorCard({
     setBusy(false);
     if (!notify) return;
     if (updated?.status === "connected") {
-      setLocalNotice({ tone: "info", text: `${title}连接正常。` });
+      setLocalNotice({ tone: "info", text: t("bots.oauthExtra.verifyConnected", { title }) });
     } else if (updated?.status === "expired") {
-      setLocalNotice({ tone: "warning", text: `${title}授权已过期，请重新连接以恢复服务。` });
+      setLocalNotice({ tone: "warning", text: t("bots.oauthExtra.verifyExpired", { title }) });
     } else if (updated?.status === "pending_auth") {
       setLocalNotice({
         tone: "info",
-        text: "尚未检测到授权完成，完成登录后可再次检查状态或等待自动同步。",
+        text: t("bots.oauthExtra.verifyPending"),
       });
     } else {
-      setLocalNotice({ tone: "warning", text: `${title}当前未连接。` });
+      setLocalNotice({ tone: "warning", text: t("bots.oauthExtra.verifyDisconnected", { title }) });
     }
   };
 
@@ -283,9 +285,9 @@ export function BotOAuthConnectorCard({
     if (res.ok) {
       setEditingToken(false);
       setTokenInput("");
-      setLocalNotice({ tone: "info", text: `已断开${title}连接。` });
+      setLocalNotice({ tone: "info", text: t("bots.oauthExtra.disconnectedNotice", { title }) });
     } else {
-      setLocalError(res.error || "断开连接失败，请稍后重试");
+      setLocalError(res.error || t("bots.oauthExtra.disconnectFailed"));
     }
   };
 
@@ -300,10 +302,10 @@ export function BotOAuthConnectorCard({
       if (res.submissionUnknown) {
         setLocalNotice({
           tone: "warning",
-          text: res.error || "网络中断，尚不确定是否已停止，正在刷新最新状态。",
+          text: res.error || t("bots.oauthExtra.stopWatchUnknown"),
         });
       } else {
-        setLocalError(res.error || "停止关注失败，请稍后重试");
+        setLocalError(res.error || t("bots.oauthExtra.stopWatchFailed"));
       }
     }
   };
@@ -321,19 +323,21 @@ export function BotOAuthConnectorCard({
               {isConnected ? (
                 <span className="bot-svc-state-inline">
                   <span className="bot-cap-dot is-ok" aria-hidden="true" />
-                  <span>{verifying ? "检查中…" : "已连接"}</span>
+                  <span>
+                    {verifying ? t("bots.oauthExtra.verifying") : t("bots.oauthExtra.connected")}
+                  </span>
                 </span>
               ) : !state.available ? (
-                <Badge tone="neutral">服务端暂未开启</Badge>
+                <Badge tone="neutral">{t("bots.oauthExtra.serverDisabled")}</Badge>
               ) : isPending ? (
                 <span className="bot-svc-state-inline is-warn">
                   <span className="bot-cap-dot is-warn" aria-hidden="true" />
-                  <span>等待完成授权</span>
+                  <span>{t("bots.oauthExtra.pendingAuth")}</span>
                 </span>
               ) : state.status === "expired" ? (
                 <span className="bot-svc-state-inline is-warn">
                   <span className="bot-cap-dot is-warn" aria-hidden="true" />
-                  <span>已过期</span>
+                  <span>{t("bots.oauthExtra.expired")}</span>
                 </span>
               ) : null}
             </div>
@@ -341,7 +345,7 @@ export function BotOAuthConnectorCard({
               {isConnected
                 ? connectedIdentity
                 : state.status === "expired"
-                  ? "授权已过期，请重新连接以恢复服务"
+                  ? t("bots.oauthExtra.expiredDescription")
                   : disconnectedDescription}
             </p>
           </div>
@@ -357,7 +361,7 @@ export function BotOAuthConnectorCard({
                   variant="ghost"
                   size="icon-sm"
                   disabled={busy}
-                  aria-label={`管理${title}`}
+                  aria-label={t("bots.oauthExtra.manageService", { title })}
                   data-testid={`${testIdPrefix}-menu-btn`}
                 >
                   <MoreHorizontal size={16} />
@@ -374,17 +378,17 @@ export function BotOAuthConnectorCard({
                   }}
                 >
                   <KeyRound size={14} />
-                  更换访问令牌
+                  {t("bots.oauthExtra.replaceToken")}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={() => void handleVerify(true)}>
                 <CheckCircle2 size={14} />
-                重新检查连接
+                {t("bots.oauthExtra.recheckConnection")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onClick={() => setDisconnectOpen(true)}>
                 <XCircle size={14} />
-                断开连接
+                {t("bots.oauthExtra.disconnect")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -399,14 +403,14 @@ export function BotOAuthConnectorCard({
             data-testid={`${testIdPrefix}-connect-btn`}
           >
             {busy
-              ? "处理中…"
+              ? t("bots.oauthExtra.processing")
               : isPending
-                ? "重新获取"
+                ? t("bots.oauthExtra.retryAuth")
                 : mode === "pat" && editingToken
-                  ? "收起"
+                  ? t("bots.oauthExtra.collapse")
                   : state.status === "expired"
-                    ? "重连"
-                    : "连接"}
+                    ? t("bots.oauthExtra.reconnect")
+                    : t("bots.oauthExtra.connect")}
           </Button>
         )}
       </div>
@@ -416,15 +420,15 @@ export function BotOAuthConnectorCard({
       {effectiveError && (
         <BotErrorCallout
           error={effectiveError}
-          fallbackSummary={`${title}暂时不可用`}
-          fallbackGuidance="请确认网络环境与授权状态后重试，已有记录未受影响。"
+          fallbackSummary={t("bots.oauthExtra.unavailableSummary", { title })}
+          fallbackGuidance={t("bots.oauthExtra.errorFallbackGuidance")}
         />
       )}
 
       {/* 待授权面板：oauth_device */}
       {mode === "oauth_device" && isPending && (
         <div className="bot-device-flow-box" data-testid={`${testIdPrefix}-pending-box`}>
-          <p className="bot-row-sub">{authGuide || "请打开授权页并确认登录："}</p>
+          <p className="bot-row-sub">{authGuide || t("bots.oauthExtra.deviceAuthGuide")}</p>
           {state.pendingAuth?.userCode && (
             <div className="bot-code-row">
               <code className="bot-device-code">{state.pendingAuth.userCode}</code>
@@ -435,7 +439,7 @@ export function BotOAuthConnectorCard({
                 onClick={() => copyText("code", state.pendingAuth?.userCode)}
               >
                 {copiedKey === "code" ? <Check size={13} /> : <Copy size={13} />}
-                {copiedKey === "code" ? "已复制" : "复制授权码"}
+                {copiedKey === "code" ? t("bots.oauthExtra.copied") : t("bots.oauthExtra.copyCode")}
               </Button>
             </div>
           )}
@@ -448,7 +452,7 @@ export function BotOAuthConnectorCard({
                 data-testid={`${testIdPrefix}-open-btn`}
               >
                 <ExternalLink size={13} />
-                打开授权页
+                {t("bots.oauthExtra.openAuthPage")}
               </Button>
             )}
             {authUrl && (
@@ -460,13 +464,13 @@ export function BotOAuthConnectorCard({
                 data-testid={`${testIdPrefix}-copy-url-btn`}
               >
                 {copiedKey === "url" ? <Check size={13} /> : <Copy size={13} />}
-                {copiedKey === "url" ? "已复制链接" : "复制授权链接"}
+                {copiedKey === "url"
+                  ? t("bots.oauthExtra.copiedUrl")
+                  : t("bots.oauthExtra.copyAuthUrl")}
               </Button>
             )}
             {hasUnsafeAuthUrl && (
-              <Callout tone="warning">
-                服务端授权链接不符合 HTTPS 安全策略，已阻止打开与复制，请检查网关配置。
-              </Callout>
+              <Callout tone="warning">{t("bots.oauthExtra.unsafeAuthUrl")}</Callout>
             )}
             <Button
               type="button"
@@ -477,7 +481,7 @@ export function BotOAuthConnectorCard({
               data-testid={`${testIdPrefix}-verify-btn`}
             >
               <RefreshCw size={13} />
-              已完成授权？检查状态
+              {t("bots.oauthExtra.checkAuthStatus")}
             </Button>
           </div>
         </div>
@@ -486,7 +490,7 @@ export function BotOAuthConnectorCard({
       {/* 待授权面板：oauth_browser */}
       {mode === "oauth_browser" && isPending && (
         <div className="bot-device-flow-box" data-testid={`${testIdPrefix}-pending-box`}>
-          <p className="bot-row-sub">{authGuide || "请在浏览器中打开授权链接完成登录："}</p>
+          <p className="bot-row-sub">{authGuide || t("bots.oauthExtra.browserAuthGuide")}</p>
           <div className="bot-form-row-actions">
             {authUrl && (
               <Button
@@ -496,7 +500,7 @@ export function BotOAuthConnectorCard({
                 data-testid={`${testIdPrefix}-open-url-btn`}
               >
                 <ExternalLink size={13} />
-                前往浏览器授权
+                {t("bots.oauthExtra.openBrowserAuth")}
               </Button>
             )}
             {authUrl && (
@@ -508,13 +512,13 @@ export function BotOAuthConnectorCard({
                 data-testid={`${testIdPrefix}-copy-url-btn`}
               >
                 {copiedKey === "url" ? <Check size={13} /> : <Copy size={13} />}
-                {copiedKey === "url" ? "已复制链接" : "复制链接"}
+                {copiedKey === "url"
+                  ? t("bots.oauthExtra.copiedUrl")
+                  : t("bots.oauthExtra.copyUrl")}
               </Button>
             )}
             {hasUnsafeAuthUrl && (
-              <Callout tone="warning">
-                服务端授权链接不符合 HTTPS 安全策略，已阻止打开与复制，请检查网关配置。
-              </Callout>
+              <Callout tone="warning">{t("bots.oauthExtra.unsafeAuthUrl")}</Callout>
             )}
             <Button
               type="button"
@@ -525,7 +529,7 @@ export function BotOAuthConnectorCard({
               data-testid={`${testIdPrefix}-verify-pending-btn`}
             >
               <RefreshCw size={13} />
-              已完成授权？检查状态
+              {t("bots.oauthExtra.checkAuthStatus")}
             </Button>
           </div>
         </div>
@@ -540,7 +544,7 @@ export function BotOAuthConnectorCard({
         >
           <div className="bot-pat-helper-row">
             <p className="bot-row-sub">
-              {tokenHelperText || "在对应平台生成个人访问令牌并粘贴至下方："}
+              {tokenHelperText || t("bots.oauthExtra.patHelperFallback")}
             </p>
             {safeTokenPageUrl && (
               <Button
@@ -551,17 +555,19 @@ export function BotOAuthConnectorCard({
                 data-testid={`${testIdPrefix}-open-pat-page`}
               >
                 <ExternalLink size={13} />
-                {tokenPageLabel || "生成 PAT"}
+                {tokenPageLabel || t("bots.oauthExtra.generatePat")}
               </Button>
             )}
           </div>
           <label className="bot-field">
-            <span className="bot-field-label">{title}访问令牌</span>
+            <span className="bot-field-label">
+              {t("bots.oauthExtra.tokenFieldLabel", { title })}
+            </span>
             <Input
               type="password"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder={tokenPlaceholder || "粘贴 Personal Access Token"}
+              placeholder={tokenPlaceholder || t("bots.oauthExtra.patPlaceholder")}
               autoComplete="off"
               data-testid={`${testIdPrefix}-pat-input`}
             />
@@ -573,7 +579,11 @@ export function BotOAuthConnectorCard({
               disabled={busy || !tokenInput.trim()}
               data-testid={`${testIdPrefix}-save-btn`}
             >
-              {busy ? "验证并保存中…" : isConnected ? "更新令牌" : "保存并连接"}
+              {busy
+                ? t("bots.oauthExtra.savingToken")
+                : isConnected
+                  ? t("bots.oauthExtra.updateToken")
+                  : t("bots.oauthExtra.saveAndConnect")}
             </Button>
             {isConnected && (
               <Button
@@ -588,7 +598,7 @@ export function BotOAuthConnectorCard({
                 }}
                 data-testid={`${testIdPrefix}-cancel-edit`}
               >
-                暂不更换
+                {t("bots.oauthExtra.cancelReplaceToken")}
               </Button>
             )}
           </div>
@@ -601,7 +611,7 @@ export function BotOAuthConnectorCard({
           {scopeOptions && scopeOptions.length > 0 && (
             <div className="bot-field">
               <span className="bot-field-label">
-                {scopeHeading || "已授权能力 · 高影响操作均需审批"}
+                {scopeHeading || t("bots.oauthExtra.scopesHeadingFallback")}
               </span>
               <div className="bot-scope-chips">
                 {scopeOptions.map((opt) => {
@@ -627,7 +637,9 @@ export function BotOAuthConnectorCard({
 
           {activeWatches.length > 0 && (
             <div className="bot-global-threads">
-              <span className="bot-field-label">后台监听中（{activeWatches.length}）</span>
+              <span className="bot-field-label">
+                {t("bots.oauthExtra.activeWatchesHeading", { count: activeWatches.length })}
+              </span>
               {activeWatches.map((w) => (
                 <div key={w.id} className="bot-global-thread-row" data-testid={`svc-watch-${w.id}`}>
                   <div className="bot-global-thread-copy">
@@ -646,14 +658,14 @@ export function BotOAuthConnectorCard({
                       size="sm"
                       onClick={() => onSelectBot(w.botId)}
                     >
-                      进入对话
+                      {t("bots.oauthExtra.openChat")}
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-sm"
                       disabled={stoppingWatchId === w.id}
-                      aria-label={`停止监听 ${w.summary}`}
+                      aria-label={t("bots.oauthExtra.stopWatchAria", { summary: w.summary })}
                       onClick={() => void handleStopWatch(w.botId, w.id)}
                       data-testid={`svc-watch-stop-${w.id}`}
                     >
@@ -674,7 +686,7 @@ export function BotOAuthConnectorCard({
         title={disconnectTitle}
         description={disconnectDescription}
         confirmLabel={disconnectConfirmLabel}
-        cancelLabel="保持连接"
+        cancelLabel={t("bots.oauthExtra.keepConnected")}
         onConfirm={() => void handleConfirmDisconnect()}
       />
     </section>

@@ -30,7 +30,7 @@ import {
 import { Switch } from "../components/ui/switch.js";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
-import { useI18n } from "../i18n/IntlProvider.js";
+import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import { BotColorSwatch, BotMascot } from "./BotMascot.js";
 import {
   AVATAR_COLORS,
@@ -49,46 +49,58 @@ import {
 } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
-function routineKindLabel(kind: BotRoutine["kind"]): string {
+function routineKindLabel(kind: BotRoutine["kind"], t: Translate): string {
   switch (kind) {
     case "async_once":
-      return "异步委托";
+      return t("bots.inspectorExtra.routineKindAsync");
     case "followup_at":
-      return "稍后跟进";
+      return t("bots.inspectorExtra.routineKindFollowUp");
     case "recurring":
-      return "周期巡检";
+      return t("bots.inspectorExtra.routineKindRecurring");
     default:
-      return "后台任务";
+      return t("bots.inspectorExtra.routineKindBackground");
   }
 }
 
-function routineStatusBadge(status: BotRoutine["status"]) {
+function routineStatusBadge(status: BotRoutine["status"], t: Translate) {
   switch (status) {
     case "running":
-      return { tone: "info" as const, label: "执行中" };
+      return { tone: "info" as const, label: t("bots.inspectorExtra.routineStatusRunning") };
     case "waiting_external":
-      return { tone: "warning" as const, label: "等待外部" };
+      return {
+        tone: "warning" as const,
+        label: t("bots.inspectorExtra.routineStatusWaitingExternal"),
+      };
     case "active":
-      return { tone: "success" as const, label: "已开启" };
+      return { tone: "success" as const, label: t("bots.inspectorExtra.routineStatusActive") };
     case "paused":
-      return { tone: "neutral" as const, label: "已暂停" };
+      return { tone: "neutral" as const, label: t("bots.inspectorExtra.routineStatusPaused") };
     case "done":
-      return { tone: "success" as const, label: "已完成" };
+      return { tone: "success" as const, label: t("bots.inspectorExtra.routineStatusDone") };
     default:
       return { tone: "neutral" as const, label: status };
   }
 }
 
-function guardrailSummary(rt: BotRoutine): string {
+function guardrailSummary(rt: BotRoutine, t: Translate): string {
   const parts: string[] = [];
   if (rt.maxRunsPerDay && rt.maxRunsPerDay > 0) {
-    parts.push(`今日 ${rt.runsToday ?? 0}/${rt.maxRunsPerDay}`);
+    parts.push(
+      t("bots.inspectorExtra.guardrailRunsToday", {
+        count: rt.runsToday ?? 0,
+        max: rt.maxRunsPerDay,
+      }),
+    );
   }
   if (rt.cooldownSec && rt.cooldownSec > 0) {
     const mins = Math.round(rt.cooldownSec / 60);
-    parts.push(mins >= 60 ? `冷却 ${Math.round(mins / 60)}h` : `冷却 ${mins}m`);
+    parts.push(
+      mins >= 60
+        ? t("bots.inspectorExtra.guardrailCooldownHours", { hours: Math.round(mins / 60) })
+        : t("bots.inspectorExtra.guardrailCooldownMinutes", { minutes: mins }),
+    );
   }
-  if (rt.trustScope) parts.push("已授权免问");
+  if (rt.trustScope) parts.push(t("bots.inspectorExtra.guardrailTrusted"));
   return parts.join(" · ");
 }
 
@@ -258,7 +270,7 @@ export function BotInspectorPane({
                   <BotMascot shape={editShape} color={editColor} size={56} interactive />
                   <form className="bot-form-stack w-full" onSubmit={(e) => void handleSaveEdit(e)}>
                     <label className="bot-field">
-                      <span className="bot-field-label">名称</span>
+                      <span className="bot-field-label">{t("bots.inspectorExtra.fieldName")}</span>
                       <Input
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
@@ -266,7 +278,7 @@ export function BotInspectorPane({
                       />
                     </label>
                     <div className="bot-field">
-                      <span className="bot-field-label">外观形状</span>
+                      <span className="bot-field-label">{t("bots.create.shapeLabel")}</span>
                       <div className="bot-shape-grid">
                         {AVATAR_SHAPES.map((sh) => (
                           <Button
@@ -285,7 +297,7 @@ export function BotInspectorPane({
                       </div>
                     </div>
                     <div className="bot-field">
-                      <span className="bot-field-label">主题色</span>
+                      <span className="bot-field-label">{t("bots.create.colorLabel")}</span>
                       <div className="bot-color-grid">
                         {AVATAR_COLORS.map((col) => (
                           <Button
@@ -311,7 +323,7 @@ export function BotInspectorPane({
                         shape="pill"
                         onClick={() => setEditing(false)}
                       >
-                        放弃修改
+                        {t("bots.inspectorExtra.discardChanges")}
                       </Button>
                       <Button
                         type="submit"
@@ -320,7 +332,9 @@ export function BotInspectorPane({
                         disabled={savingEdit || !editName.trim()}
                         data-testid="bot-edit-save-btn"
                       >
-                        {savingEdit ? "保存中…" : "保存资料"}
+                        {savingEdit
+                          ? t("bots.inspectorExtra.savingProfile")
+                          : t("bots.inspectorExtra.saveProfile")}
                       </Button>
                     </div>
                   </form>
@@ -339,7 +353,7 @@ export function BotInspectorPane({
                     onClick={onOpenServices}
                     data-testid="bot-boundaries-open-services"
                   >
-                    管理连接服务
+                    {t("bots.inspectorExtra.manageServices")}
                   </Button>
                 )}
               </div>
@@ -355,12 +369,12 @@ export function BotInspectorPane({
                         : "neutral";
                   const badgeLabel =
                     status === "connected"
-                      ? "已连接"
+                      ? t("bots.inspectorExtra.connectorConnected")
                       : status === "pending_auth"
-                        ? "待确认"
+                        ? t("bots.inspectorExtra.connectorPendingAuth")
                         : status === "expired"
-                          ? "已过期"
-                          : "未连接";
+                          ? t("bots.inspectorExtra.connectorExpired")
+                          : t("bots.inspectorExtra.connectorDisconnected");
                   return (
                     <React.Fragment key={desc.provider}>
                       <SettingsRow
@@ -368,7 +382,7 @@ export function BotInspectorPane({
                           <span className="bot-grant-title">
                             <span>{desc.title}</span>
                             <Badge tone="neutral" size="sm">
-                              账号级
+                              {t("bots.inspectorExtra.scopeAccount")}
                             </Badge>
                           </span>
                         }
@@ -391,11 +405,14 @@ export function BotInspectorPane({
                               <span className="bot-grant-title">
                                 <span>{opt.label}</span>
                                 <Badge tone="neutral" size="sm">
-                                  账号级
+                                  {t("bots.inspectorExtra.scopeAccount")}
                                 </Badge>
                               </span>
                             }
-                            description={opt.description || `${desc.title}授权能力开关`}
+                            description={
+                              opt.description ||
+                              t("bots.inspectorExtra.connectorScopeFallback", { title: desc.title })
+                            }
                             control={
                               <Switch
                                 checked={(st?.scopes ?? []).includes(opt.key)}
@@ -414,20 +431,20 @@ export function BotInspectorPane({
                 <SettingsRow
                   label={
                     <span className="bot-grant-title">
-                      <span>已放行免再问专项</span>
+                      <span>{t("bots.inspectorExtra.trustedRoutinesTitle")}</span>
                       <Badge tone="neutral" size="sm">
-                        专项级
+                        {t("bots.inspectorExtra.scopeRoutine")}
                       </Badge>
                     </span>
                   }
                   description={
                     trustedRoutines.length > 0
                       ? trustedRoutines.map((r) => r.title).join("、")
-                      : "当前无免问放行专项，所有高风险操作均会停下请你拍板。"
+                      : t("bots.inspectorExtra.trustedRoutinesEmpty")
                   }
                   control={
                     <Badge tone={trustedRoutines.length > 0 ? "info" : "neutral"}>
-                      {trustedRoutines.length} 项
+                      {t("bots.inspectorExtra.itemCount", { count: trustedRoutines.length })}
                     </Badge>
                   }
                 />
@@ -437,15 +454,13 @@ export function BotInspectorPane({
             <div className="bot-inspector-card">
               <div className="bot-inspector-card-head">
                 <Laptop size={15} />
-                <strong>已授权个人电脑</strong>
+                <strong>{t("bots.inspectorExtra.authorizedComputers")}</strong>
                 <Badge tone="neutral" size="sm">
-                  本 Bot 级
+                  {t("bots.inspectorExtra.scopeBot")}
                 </Badge>
               </div>
               {deviceGrants.length === 0 ? (
-                <p className="bot-row-sub">
-                  尚未绑定个人电脑。前往左侧底部“连接服务”完成配对后可在此按 Bot 授权。
-                </p>
+                <p className="bot-row-sub">{t("bots.inspectorExtra.noComputersHint")}</p>
               ) : (
                 <div className="bot-grant-list">
                   {deviceGrants.map((grant) => (
@@ -454,12 +469,16 @@ export function BotInspectorPane({
                         <div className="bot-grant-title">
                           <strong>{grant.device.name}</strong>
                           <Badge tone={grant.device.online ? "success" : "neutral"}>
-                            {grant.device.online ? "在线" : "离线"}
+                            {grant.device.online
+                              ? t("bots.header.capDeviceOnline")
+                              : t("bots.header.capDeviceOffline")}
                           </Badge>
                         </div>
                         <Switch
                           checked={grant.granted}
-                          aria-label={`授权 ${grant.device.name}`}
+                          aria-label={t("bots.inspectorExtra.grantDeviceAria", {
+                            name: grant.device.name,
+                          })}
                           onCheckedChange={(checked) => {
                             if (checked) {
                               void model.grantBotDevice(
@@ -487,13 +506,19 @@ export function BotInspectorPane({
                               )
                             }
                           >
-                            <SelectTrigger aria-label="权限级别">
+                            <SelectTrigger aria-label={t("bots.inspectorExtra.permissionLevel")}>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="read-only">只读</SelectItem>
-                              <SelectItem value="workspace-write">工作区可写</SelectItem>
-                              <SelectItem value="danger-full-access">完全访问</SelectItem>
+                              <SelectItem value="read-only">
+                                {t("bots.inspectorExtra.sandboxReadOnly")}
+                              </SelectItem>
+                              <SelectItem value="workspace-write">
+                                {t("bots.inspectorExtra.sandboxWorkspaceWrite")}
+                              </SelectItem>
+                              <SelectItem value="danger-full-access">
+                                {t("bots.inspectorExtra.sandboxFullAccess")}
+                              </SelectItem>
                             </SelectContent>
                           </Select>
                           {grant.device.projects.length > 0 && (
@@ -508,11 +533,15 @@ export function BotInspectorPane({
                                 )
                               }
                             >
-                              <SelectTrigger aria-label="默认项目">
-                                <SelectValue placeholder="默认项目（可选）" />
+                              <SelectTrigger aria-label={t("bots.inspectorExtra.defaultProject")}>
+                                <SelectValue
+                                  placeholder={t("bots.inspectorExtra.defaultProjectPlaceholder")}
+                                />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="__none__">不指定默认项目</SelectItem>
+                                <SelectItem value="__none__">
+                                  {t("bots.inspectorExtra.noDefaultProject")}
+                                </SelectItem>
                                 {grant.device.projects.map((p) => (
                                   <SelectItem key={p.path} value={p.path}>
                                     {p.name}
@@ -531,12 +560,12 @@ export function BotInspectorPane({
 
             <SettingsGroupCard density="compact">
               <SettingsRow
-                label="消息提醒"
-                description="任务完成或需要你拍板时发送提醒。"
+                label={t("bots.inspectorExtra.notificationsLabel")}
+                description={t("bots.inspectorExtra.notificationsDesc")}
                 control={
                   <Switch
                     checked={bot.notificationsEnabled}
-                    aria-label="消息提醒"
+                    aria-label={t("bots.inspectorExtra.notificationsLabel")}
                     onCheckedChange={(checked) =>
                       void model.updateBot(bot.id, { notificationsEnabled: checked })
                     }
@@ -563,7 +592,11 @@ export function BotInspectorPane({
         {tab === "routines" && (
           <div className="bot-inspector-section-stack" data-testid="inspector-routines-panel">
             <div className="bot-inspector-toolbar">
-              <span>共 {routines.length + openThreads.length + externalWatches.length} 项任务</span>
+              <span>
+                {t("bots.inspectorExtra.routineCount", {
+                  count: routines.length + openThreads.length + externalWatches.length,
+                })}
+              </span>
               <Button
                 type="button"
                 variant="ghost"
@@ -574,7 +607,7 @@ export function BotInspectorPane({
                 }}
               >
                 <RefreshCw size={13} />
-                刷新
+                {t("bots.inspectorExtra.refresh")}
               </Button>
             </div>
 
@@ -603,8 +636,8 @@ export function BotInspectorPane({
                       <div className="bot-routine-head">
                         <strong>
                           {th.status === "replied"
-                            ? `${th.peerName} 已回复`
-                            : `等待 ${th.peerName} 回复`}
+                            ? t("bots.inspectorExtra.peerReplied", { name: th.peerName })
+                            : t("bots.inspectorExtra.waitingPeerReply", { name: th.peerName })}
                         </strong>
                         <div className="bot-routine-badges">
                           <Badge tone="neutral">{t("bots.header.externalThread")}</Badge>
@@ -645,7 +678,10 @@ export function BotInspectorPane({
                                 [th.id]: {
                                   tone: res.ok ? "info" : "error",
                                   text:
-                                    res.message || (res.ok ? "已完成检查" : "检查失败，请稍后重试"),
+                                    res.message ||
+                                    (res.ok
+                                      ? t("bots.inspectorExtra.watchChecked")
+                                      : t("bots.inspectorExtra.watchCheckFailed")),
                                 },
                               }));
                             } finally {
@@ -685,8 +721,8 @@ export function BotInspectorPane({
                                   [th.id]: {
                                     tone: "error",
                                     text: res.submissionUnknown
-                                      ? "网络中断，尚不确定是否已停止监听，请刷新确认。"
-                                      : res.error || "停止监听失败，请稍后重试",
+                                      ? t("bots.inspectorExtra.watchStopUnknown")
+                                      : res.error || t("bots.inspectorExtra.watchStopFailed"),
                                   },
                                 }));
                               }
@@ -751,7 +787,10 @@ export function BotInspectorPane({
                                 [w.id]: {
                                   tone: res.ok ? "info" : "error",
                                   text:
-                                    res.message || (res.ok ? "已完成检查" : "检查失败，请稍后重试"),
+                                    res.message ||
+                                    (res.ok
+                                      ? t("bots.inspectorExtra.watchChecked")
+                                      : t("bots.inspectorExtra.watchCheckFailed")),
                                 },
                               }));
                             } finally {
@@ -778,8 +817,8 @@ export function BotInspectorPane({
                                   [w.id]: {
                                     tone: "error",
                                     text: res.submissionUnknown
-                                      ? "网络中断，尚不确定是否已停止监听，请刷新确认。"
-                                      : res.error || "停止监听失败，请稍后重试",
+                                      ? t("bots.inspectorExtra.watchStopUnknown")
+                                      : res.error || t("bots.inspectorExtra.watchStopFailed"),
                                   },
                                 }));
                               }
@@ -803,13 +842,13 @@ export function BotInspectorPane({
               <EmptyState
                 size="compact"
                 icon={<Clock size={22} />}
-                title="暂无后台任务"
-                description="在对话中让 Bot 异步调研、定时巡检或持续跟进，会自动在此建卡。"
+                title={t("bots.inspectorExtra.routinesEmptyTitle")}
+                description={t("bots.inspectorExtra.routinesEmptyDesc")}
               />
             ) : (
               routines.map((rt) => {
-                const st = routineStatusBadge(rt.status);
-                const guardrails = guardrailSummary(rt);
+                const st = routineStatusBadge(rt.status, t);
+                const guardrails = guardrailSummary(rt, t);
                 return (
                   <div
                     key={rt.id}
@@ -819,7 +858,7 @@ export function BotInspectorPane({
                     <div className="bot-routine-head">
                       <strong>{rt.title}</strong>
                       <div className="bot-routine-badges">
-                        <Badge tone="neutral">{routineKindLabel(rt.kind)}</Badge>
+                        <Badge tone="neutral">{routineKindLabel(rt.kind, t)}</Badge>
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </div>
                     </div>
@@ -828,7 +867,11 @@ export function BotInspectorPane({
                     <div className="bot-routine-meta">
                       {rt.scheduleLabel && <span>{rt.scheduleLabel}</span>}
                       {rt.nextRunAt > 0 && rt.status === "active" && (
-                        <span>下次：{formatNextRunTime(rt.nextRunAt, Date.now(), locale)}</span>
+                        <span>
+                          {t("bots.inspectorExtra.nextRun", {
+                            time: formatNextRunTime(rt.nextRunAt, Date.now(), locale),
+                          })}
+                        </span>
                       )}
                       {guardrails && <span>{guardrails}</span>}
                     </div>
@@ -842,7 +885,9 @@ export function BotInspectorPane({
                             onClick={() => void model.toggleRoutine(bot.id, rt)}
                           >
                             {rt.status === "paused" ? <Play size={12} /> : <Pause size={12} />}
-                            {rt.status === "paused" ? "恢复" : "暂停"}
+                            {rt.status === "paused"
+                              ? t("bots.inspectorExtra.resumeRoutine")
+                              : t("bots.inspectorExtra.pauseRoutine")}
                           </Button>
                           <Button
                             type="button"
@@ -850,7 +895,7 @@ export function BotInspectorPane({
                             size="sm"
                             onClick={() => void model.runRoutineNow(bot.id, rt.id)}
                           >
-                            立即运行
+                            {t("bots.inspectorExtra.runRoutineNow")}
                           </Button>
                         </>
                       )}
@@ -861,7 +906,7 @@ export function BotInspectorPane({
                         onClick={() => setPendingDeleteRoutine(rt)}
                       >
                         <Trash2 size={12} />
-                        删除
+                        {t("bots.inspectorExtra.deleteRoutine")}
                       </Button>
                     </div>
                   </div>
@@ -884,7 +929,7 @@ export function BotInspectorPane({
                 <EmptyState
                   size="compact"
                   icon={<BookOpen size={20} />}
-                  title="还没有沉淀记忆"
+                  title={t("bots.inspectorExtra.memoriesEmptyTitle")}
                   description={t("bots.inspector.memoriesEmptyDesc")}
                 />
               ) : (
@@ -899,7 +944,7 @@ export function BotInspectorPane({
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label="遗忘这条记忆"
+                        aria-label={t("bots.inspectorExtra.forgetMemoryAria")}
                         onClick={() => setPendingDeleteMemory(mem)}
                       >
                         <X size={13} />
@@ -921,8 +966,8 @@ export function BotInspectorPane({
                 <EmptyState
                   size="compact"
                   icon={<FileText size={20} />}
-                  title="还没有产出文档"
-                  description="后台调研简报、分析报告和归档交付物会保存在这里，随时预览或复制。"
+                  title={t("bots.inspectorExtra.artifactsEmptyTitle")}
+                  description={t("bots.inspectorExtra.artifactsEmptyDesc")}
                 />
               ) : (
                 <div className="bot-insp-flat-card">
@@ -954,7 +999,7 @@ export function BotInspectorPane({
           <div className="bot-inspector-section-stack" data-testid="inspector-computer-panel">
             <div className="bot-inspector-section-group">
               <div className="bot-inspector-sec-label">
-                <span>专属云端电脑</span>
+                <span>{t("bots.inspectorExtra.cloudComputerTitle")}</span>
               </div>
               <SettingsGroupCard density="compact">
                 <SettingsRow
@@ -962,7 +1007,12 @@ export function BotInspectorPane({
                   description={
                     bot.computerDetail ||
                     (computer
-                      ? `保活策略：${computer.keepAliveMode || "smart"} · ${computer.arenaEnabled ? "云端环境已启用" : "本地模式"}`
+                      ? t("bots.inspectorExtra.computerPolicy", {
+                          mode: computer.keepAliveMode || "smart",
+                          env: computer.arenaEnabled
+                            ? t("bots.inspectorExtra.computerEnvCloud")
+                            : t("bots.inspectorExtra.computerEnvLocal"),
+                        })
                       : t("bots.inspector.autoSleepDesc"))
                   }
                   control={
@@ -1008,7 +1058,7 @@ export function BotInspectorPane({
                   data-testid="bot-computer-wake-btn"
                 >
                   <Power size={13} />
-                  唤醒电脑
+                  {t("bots.inspectorExtra.wakeComputer")}
                 </Button>
                 <Button
                   type="button"
@@ -1018,7 +1068,7 @@ export function BotInspectorPane({
                   onClick={() => void model.sleepComputer(bot.id)}
                   data-testid="bot-computer-sleep-btn"
                 >
-                  休眠省电
+                  {t("bots.inspectorExtra.sleepComputer")}
                 </Button>
                 <Button
                   type="button"
@@ -1028,7 +1078,7 @@ export function BotInspectorPane({
                   onClick={() => void model.loadComputer(bot.id)}
                 >
                   <RefreshCw size={13} />
-                  刷新
+                  {t("bots.inspectorExtra.refresh")}
                 </Button>
               </div>
             </div>
@@ -1037,7 +1087,7 @@ export function BotInspectorPane({
               <div className="bot-inspector-card">
                 <div className="bot-inspector-card-head">
                   <Laptop size={15} />
-                  <strong>近期本机执行记录</strong>
+                  <strong>{t("bots.inspectorExtra.recentDeviceJobs")}</strong>
                 </div>
                 <div className="bot-device-jobs">
                   {deviceJobs.slice(0, 5).map((job) => (
@@ -1054,7 +1104,7 @@ export function BotInspectorPane({
                           onClick={() => void model.stopBotDeviceJob(bot.id, job.id)}
                         >
                           <Square size={12} />
-                          停止
+                          {t("bots.inspectorExtra.stopJob")}
                         </Button>
                       )}
                     </div>
@@ -1064,9 +1114,9 @@ export function BotInspectorPane({
             )}
 
             <div className="bot-inspector-card">
-              <strong>近期云端执行记录</strong>
+              <strong>{t("bots.inspectorExtra.recentCloudRuns")}</strong>
               {!computer || computer.runs.length === 0 ? (
-                <p className="bot-row-sub">暂无执行记录。</p>
+                <p className="bot-row-sub">{t("bots.inspectorExtra.noCloudRuns")}</p>
               ) : (
                 <div className="bot-run-list">
                   {computer.runs.slice(0, 15).map((run) => (
@@ -1080,7 +1130,7 @@ export function BotInspectorPane({
                       {run.summary && <p className="bot-row-sub">{run.summary}</p>}
                       {run.manifest?.model && (
                         <small className="bot-run-manifest">
-                          模型：{run.manifest.model}
+                          {t("bots.inspectorExtra.runModel", { model: run.manifest.model })}
                           {run.manifest.reasoningEffort ? ` · ${run.manifest.reasoningEffort}` : ""}
                         </small>
                       )}
@@ -1115,10 +1165,12 @@ export function BotInspectorPane({
         open={Boolean(pendingDeleteRoutine)}
         onOpenChange={(open) => !open && setPendingDeleteRoutine(null)}
         tone="destructive"
-        title={`删除任务“${pendingDeleteRoutine?.title ?? ""}”？`}
-        description="删除后停止后续自动执行与提醒，已产出文档仍保留在资料与记忆中。"
-        confirmLabel="删除任务"
-        cancelLabel="保留任务"
+        title={t("bots.inspectorExtra.deleteRoutineTitle", {
+          title: pendingDeleteRoutine?.title ?? "",
+        })}
+        description={t("bots.inspectorExtra.deleteRoutineConfirmDesc")}
+        confirmLabel={t("bots.inspectorExtra.deleteRoutineConfirm")}
+        cancelLabel={t("bots.inspectorExtra.deleteRoutineCancel")}
         onConfirm={() => {
           if (pendingDeleteRoutine) {
             void model.deleteRoutine(bot.id, pendingDeleteRoutine.id);
@@ -1131,10 +1183,10 @@ export function BotInspectorPane({
         open={Boolean(pendingDeleteMemory)}
         onOpenChange={(open) => !open && setPendingDeleteMemory(null)}
         tone="destructive"
-        title="遗忘这条记忆？"
-        description="删除后该 Bot 后续对话将不再引用这条记录。"
-        confirmLabel="删除记忆"
-        cancelLabel="保留记忆"
+        title={t("bots.inspectorExtra.forgetMemoryTitle")}
+        description={t("bots.inspectorExtra.forgetMemoryConfirmDesc")}
+        confirmLabel={t("bots.inspectorExtra.forgetMemoryConfirm")}
+        cancelLabel={t("bots.inspectorExtra.forgetMemoryCancel")}
         onConfirm={() => {
           if (pendingDeleteMemory) {
             void model.forgetMemory(bot.id, pendingDeleteMemory.id);
@@ -1166,7 +1218,9 @@ export function BotInspectorPane({
                   }
                 >
                   {copiedKey === previewArtifact.id ? <Check size={13} /> : <Copy size={13} />}
-                  {copiedKey === previewArtifact.id ? "已复制" : "复制全文"}
+                  {copiedKey === previewArtifact.id
+                    ? t("bots.inspectorExtra.copied")
+                    : t("bots.inspectorExtra.copyFullText")}
                 </Button>
               </div>
               <MessageResponse>

@@ -5,7 +5,7 @@ import { DecisionCard } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { Textarea } from "../components/ui/textarea.js";
-import { useI18n } from "../i18n/IntlProvider.js";
+import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import { classifyApprovalCard, formatSubmittedCardFields } from "./botReconcile.js";
 import {
   formatMessageTime,
@@ -181,7 +181,11 @@ export function BotApprovalCard({
       {approval.proposedAction && approval.actionDetail && (
         <p className="bot-card-detail">{approval.actionDetail}</p>
       )}
-      {approval.impact && <p className="bot-card-impact">影响范围：{approval.impact}</p>}
+      {approval.impact && (
+        <p className="bot-card-impact">
+          {t("bots.cardsExtra.impactPrefix", { impact: approval.impact })}
+        </p>
+      )}
     </div>
   ) : undefined;
 
@@ -207,7 +211,7 @@ export function BotApprovalCard({
                 data-testid={`approval-edit-btn-${approval.id}`}
               >
                 <Pencil size={11} />
-                修改草稿
+                {t("bots.cardsExtra.editDraft")}
               </Button>
             )}
             {timeLabel && (
@@ -238,7 +242,7 @@ export function BotApprovalCard({
                   disabled={resolving}
                   onClick={() => setRejecting(false)}
                 >
-                  返回审批
+                  {t("bots.cardsExtra.backToApproval")}
                 </Button>
                 <Button
                   type="button"
@@ -249,7 +253,7 @@ export function BotApprovalCard({
                   onClick={() => onResolve("rejected", rejectNote.trim(), "once")}
                   data-testid={`approval-confirm-reject-${approval.id}`}
                 >
-                  确认拒绝
+                  {t("bots.cardsExtra.confirmReject")}
                 </Button>
               </div>
             </div>
@@ -270,10 +274,10 @@ export function BotApprovalCard({
                 >
                   <Check size={13} />
                   {draftDirty
-                    ? "按修改后草稿批准"
+                    ? t("bots.cardsExtra.approveEditedDraft")
                     : meta.isHighRisk
                       ? t("bots.approval.confirmProceed")
-                      : "批准执行"}
+                      : t("bots.cardsExtra.approveAction")}
                 </Button>
                 {approval.routineId && (
                   <Button
@@ -288,7 +292,7 @@ export function BotApprovalCard({
                     }}
                     data-testid={`approval-approve-routine-${approval.id}`}
                   >
-                    批准且本专项免再问
+                    {t("bots.cardsExtra.approveRoutine")}
                   </Button>
                 )}
                 <Button
@@ -355,7 +359,9 @@ export function BotApprovalCard({
           )}
 
           {meta.contextText && (
-            <p className="bot-approval-context-line">参考上下文：{meta.contextText}</p>
+            <p className="bot-approval-context-line">
+              {t("bots.cardsExtra.contextPrefix", { context: meta.contextText })}
+            </p>
           )}
 
           {editingDraft ? (
@@ -383,7 +389,7 @@ export function BotApprovalCard({
                   size="sm"
                   onClick={() => finishEditingDraft(true)}
                 >
-                  还原原文
+                  {t("bots.cardsExtra.restoreOriginal")}
                 </Button>
                 <Button
                   type="button"
@@ -391,7 +397,7 @@ export function BotApprovalCard({
                   size="sm"
                   onClick={() => finishEditingDraft(false)}
                 >
-                  完成编辑
+                  {t("bots.cardsExtra.finishEditing")}
                 </Button>
               </div>
             </div>
@@ -415,7 +421,9 @@ export function BotApprovalCard({
                           <span className="bot-approval-draft-text">
                             {draftEmpty ? "" : draftDirty ? draftText : approval.proposedAction}
                           </span>
-                          {draftDirty && <Badge tone="info">已修改草稿</Badge>}
+                          {draftDirty && (
+                            <Badge tone="info">{t("bots.cardsExtra.draftEdited")}</Badge>
+                          )}
                         </span>
                       </Button>
                       {draftEmpty && (
@@ -455,6 +463,7 @@ export function BotPromptCardView({
     customText?: string;
   }) => void;
 }) {
+  const { t } = useI18n();
   const [customOpen, setCustomOpen] = useState(false);
   const [customOption, setCustomOption] = useState<BotPromptOption | null>(null);
   const [customText, setCustomText] = useState("");
@@ -478,7 +487,7 @@ export function BotPromptCardView({
           <span className="bot-prompt-settled-copy">
             {prompt.status === "answered" ? (
               <>
-                已选择 <strong>「{answerText}」</strong>
+                {t("bots.cardsExtra.selectedPrefix")} <strong>「{answerText}」</strong>
               </>
             ) : (
               answerText
@@ -492,7 +501,9 @@ export function BotPromptCardView({
               aria-expanded={showSettledQuestion}
               onClick={() => setShowSettledQuestion((prev) => !prev)}
             >
-              {showSettledQuestion ? "收起问题" : "查看原问题"}
+              {showSettledQuestion
+                ? t("bots.cardsExtra.hideQuestion")
+                : t("bots.cardsExtra.viewQuestion")}
             </Button>
           )}
         </div>
@@ -511,7 +522,7 @@ export function BotPromptCardView({
 
   return (
     <div className="bot-card bot-prompt-card" data-testid={`prompt-card-${prompt.id}`}>
-      <span className="bot-card-eyebrow">待你选择</span>
+      <span className="bot-card-eyebrow">{t("bots.cardsExtra.awaitingChoice")}</span>
       <p className="bot-card-title">{prompt.question}</p>
       <div className={usePillRow ? "bot-prompt-options is-pill-row" : "bot-prompt-options"}>
         {prompt.options.map((opt, idx) => {
@@ -586,7 +597,7 @@ export function BotPromptCardView({
             setCustomOpen(true);
           }}
         >
-          填写其他回复…
+          {t("bots.cardsExtra.otherReply")}
         </Button>
       )}
 
@@ -595,7 +606,7 @@ export function BotPromptCardView({
           <Input
             value={customText}
             onChange={(e) => setCustomText(e.target.value)}
-            placeholder="输入你的补充说明"
+            placeholder={t("bots.cardsExtra.customReplyPlaceholder")}
             autoFocus
             data-testid={`prompt-custom-input-${prompt.id}`}
           />
@@ -609,7 +620,7 @@ export function BotPromptCardView({
                 setCustomText("");
               }}
             >
-              返回选项
+              {t("bots.cardsExtra.backToOptions")}
             </Button>
             <Button
               type="button"
@@ -625,7 +636,7 @@ export function BotPromptCardView({
               }
               data-testid={`prompt-custom-submit-${prompt.id}`}
             >
-              提交回复
+              {t("bots.cardsExtra.submitReply")}
             </Button>
           </div>
         </div>
@@ -640,7 +651,7 @@ export function BotPromptCardView({
             disabled={answering}
             onClick={() => onAnswer({ status: "dismissed" })}
           >
-            暂不回答
+            {t("bots.cardsExtra.skipQuestion")}
           </Button>
         </div>
       )}
@@ -648,16 +659,16 @@ export function BotPromptCardView({
   );
 }
 
-function checklistTone(status: CardChecklistItem["status"]) {
+function checklistTone(status: CardChecklistItem["status"], t: Translate) {
   switch (status) {
     case "done":
-      return { tone: "success" as const, label: "已完成" };
+      return { tone: "success" as const, label: t("bots.cardsExtra.statusDone") };
     case "in_progress":
-      return { tone: "info" as const, label: "进行中" };
+      return { tone: "info" as const, label: t("bots.cardsExtra.statusInProgress") };
     case "blocked":
-      return { tone: "danger" as const, label: "已阻塞" };
+      return { tone: "danger" as const, label: t("bots.cardsExtra.statusBlocked") };
     default:
-      return { tone: "neutral" as const, label: "待处理" };
+      return { tone: "neutral" as const, label: t("bots.cardsExtra.statusPending") };
   }
 }
 
@@ -784,7 +795,7 @@ export function BotSurfaceCardView({
             {blk.title && <span className="bot-field-label">{blk.title}</span>}
             <ul className="bot-surface-checklist">
               {(blk.checks ?? []).map((item, i) => {
-                const meta = checklistTone(item.status);
+                const meta = checklistTone(item.status, t);
                 return (
                   <li key={item.id || i} className="bot-surface-check-item">
                     <div className="bot-surface-check-left">
@@ -815,7 +826,9 @@ export function BotSurfaceCardView({
         return (
           <div key={idx} className="bot-surface-block">
             <div className="bot-surface-diff-head">
-              <span className="bot-field-label">{blk.title || "代码变更摘要"}</span>
+              <span className="bot-field-label">
+                {blk.title || t("bots.cardsExtra.codeDiffSummary")}
+              </span>
               {blk.summary && <span className="bot-surface-diff-stat">{blk.summary}</span>}
             </div>
             <div
@@ -846,7 +859,9 @@ export function BotSurfaceCardView({
                 size="sm"
                 onClick={() => setExpandedDiffs((prev) => ({ ...prev, [idx]: !prev[idx] }))}
               >
-                {expanded ? "收起差异" : `展开全部 ${lines.length} 行`}
+                {expanded
+                  ? t("bots.cardsExtra.collapseDiff")
+                  : t("bots.cardsExtra.expandAllLines", { count: lines.length })}
               </Button>
             )}
           </div>
@@ -931,7 +946,7 @@ export function BotSurfaceCardView({
                 variant="outline"
                 onClick={() => void navigator.clipboard?.writeText(failedExternalUrl)}
               >
-                复制链接
+                {t("bots.cardsExtra.copyLink")}
               </Button>
             </div>
           )}
@@ -962,7 +977,7 @@ export function BotSurfaceCardView({
                 onClick={() => void handleAction(action)}
               >
                 {action.kind === "open_url" && <ExternalLink size={12} />}
-                {submittingActionId === action.id ? "提交中…" : action.label}
+                {submittingActionId === action.id ? t("bots.cardsExtra.submitting") : action.label}
               </Button>
             );
           })}
