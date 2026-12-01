@@ -248,25 +248,37 @@ pub(super) async fn register_with_bot_bearer(
 }
 
 pub(super) async fn list_bot_rooms(relay_base: &str, bearer_token: &str) -> Result<Value> {
-    let client = build_tls_http_client()?;
+    let client = build_tls_http_client()
+        .map_err(|_| error("relay-rooms-failed", "初始化中继 HTTP 客户端失败"))?;
     let mut response = client
         .get(format!("{relay_base}/api/v1/rooms"))
         .bearer_auth(bearer_token)
         .send()
-        .await?;
+        .await
+        .map_err(|_| {
+            error(
+                "relay-rooms-failed",
+                "读取账号中继房间列表失败，请检查网络连接",
+            )
+        })?;
     ensure!(
         response.status() == reqwest::StatusCode::OK,
         error("relay-rooms-failed", "读取账号中继房间列表失败")
     );
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| error("relay-rooms-failed", "读取账号中继房间列表响应中断"))?
+    {
         ensure!(
             bytes.len() + chunk.len() <= 65536,
-            "Relay rooms response too large"
+            error("relay-rooms-failed", "账号中继房间列表响应过大")
         );
         bytes.extend_from_slice(&chunk);
     }
-    let parsed: Value = serde_json::from_slice(&bytes)?;
+    let parsed: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| error("relay-rooms-failed", "账号中继房间列表响应格式无效"))?;
     Ok(parsed)
 }
 
@@ -279,25 +291,38 @@ pub(super) async fn revoke_bot_room(
         room.len() == 64 && room.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
         error("invalidRequest", "无效的 Relay Room ID")
     );
-    let client = build_tls_http_client()?;
+    let client = build_tls_http_client()
+        .map_err(|_| error("relay-revoke-failed", "初始化中继 HTTP 客户端失败"))?;
     let mut response = client
         .delete(format!("{relay_base}/api/v1/rooms/{room}"))
         .bearer_auth(bearer_token)
         .send()
-        .await?;
+        .await
+        .map_err(|_| {
+            error(
+                "relay-revoke-failed",
+                "撤销账号中继房间请求未送达或连接中断，请刷新房间列表确认",
+            )
+        })?;
     ensure!(
         response.status() == reqwest::StatusCode::OK,
         error("relay-revoke-failed", "撤销账号中继房间失败")
     );
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        error(
+            "relay-revoke-failed",
+            "撤销账号中继房间响应中断，请刷新房间列表确认",
+        )
+    })? {
         ensure!(
             bytes.len() + chunk.len() <= 4096,
-            "Relay revoke response too large"
+            error("relay-revoke-failed", "撤销账号中继房间响应过大")
         );
         bytes.extend_from_slice(&chunk);
     }
-    let parsed: Value = serde_json::from_slice(&bytes)?;
+    let parsed: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| error("relay-revoke-failed", "撤销账号中继房间响应格式无效"))?;
     Ok(parsed)
 }
 

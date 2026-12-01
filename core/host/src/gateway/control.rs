@@ -559,7 +559,30 @@ impl Host {
                     .active_session()?
                     .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
                 let relay_base = enrollment::bot_relay_base(&gw_url, None)?;
-                let res = enrollment::revoke_bot_room(&relay_base, &token, room).await?;
+                let res = match enrollment::revoke_bot_room(&relay_base, &token, room).await {
+                    Ok(res) => res,
+                    Err(revoke_err) => {
+                        // When the DELETE response is interrupted, verify authoritative room state
+                        // once so an already-revoked active room still settles local enabled=false.
+                        let already_revoked = enrollment::list_bot_rooms(&relay_base, &token)
+                            .await
+                            .ok()
+                            .and_then(|list| {
+                                list["rooms"].as_array().map(|rooms| {
+                                    rooms.iter().any(|item| {
+                                        item["room"].as_str() == Some(room)
+                                            && item["status"].as_str() == Some("revoked")
+                                    })
+                                })
+                            })
+                            .unwrap_or(false);
+                        if already_revoked {
+                            json!({"revoked": true, "room": room})
+                        } else {
+                            return Err(revoke_err);
+                        }
+                    }
+                };
                 if config["room"].as_str() != Some(room) {
                     return Ok(res);
                 }
