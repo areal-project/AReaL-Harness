@@ -1,9 +1,7 @@
 //! Responses 解码的临时结构、原生项顺序和保留字节。数据结构占用与模型输出计量分开。
 use super::*;
+use areal_protocol::{MAX_REASONING_PARTS, REASONING_PART_SLOT_BYTES, RESPONSE_STRUCTURE_BYTES};
 use std::{collections::BTreeMap, mem::size_of};
-
-// 限制空字符串、小项和稀疏数组的分配；文本、原始快照及整次回复另按各自的字节预算校验。
-const STRUCTURE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct ResponseStructure(usize);
@@ -15,7 +13,7 @@ impl ResponseStructure {
             .checked_add(bytes)
             .context("response structure size overflow")?;
         anyhow::ensure!(
-            total <= STRUCTURE_BYTES,
+            total <= RESPONSE_STRUCTURE_BYTES,
             "model response structure exceeds budget"
         );
         self.0 = total;
@@ -32,14 +30,17 @@ impl ResponseStructure {
             .checked_add(1)
             .context("invalid reasoning part index")?;
         anyhow::ensure!(
-            len <= STRUCTURE_BYTES / size_of::<String>(),
+            len <= MAX_REASONING_PARTS,
             "reasoning part index exceeds structure budget"
         );
         Ok(len)
     }
 
     pub(crate) fn grow_parts(&mut self, old: usize, new: usize) -> Result<()> {
-        self.take(new.saturating_sub(old).saturating_mul(size_of::<String>()))
+        self.take(
+            new.saturating_sub(old)
+                .saturating_mul(size_of::<String>().max(REASONING_PART_SLOT_BYTES)),
+        )
     }
 }
 

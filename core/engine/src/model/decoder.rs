@@ -238,6 +238,14 @@ impl ChatDecoder {
                 bail!("unexpected model choice index");
             }
             let delta = &choice["delta"];
+            if self.finished {
+                for field in ["content", "refusal", "reasoning_content"] {
+                    anyhow::ensure!(
+                        delta[field].is_null() || delta[field].is_string(),
+                        "invalid {field} after completion"
+                    );
+                }
+            }
             if let Some(reasoning) = delta["reasoning_content"]
                 .as_str()
                 .filter(|s| !s.is_empty())
@@ -296,11 +304,11 @@ impl ChatDecoder {
                     }
                 }
             }
-            if let Some(text) = delta["content"]
-                .as_str()
-                .or_else(|| delta["refusal"].as_str())
-                .filter(|text| !text.is_empty())
-            {
+            // 网关可同时发送空正文和非空 refusal；两者都有文字时仍按原协议优先正文。
+            let text = ["content", "refusal"]
+                .into_iter()
+                .find_map(|field| delta[field].as_str().filter(|s| !s.is_empty()));
+            if let Some(text) = text {
                 self.content_bytes = self.content_bytes.saturating_add(text.len());
                 if self.finished {
                     bail!("text received after model completion");
@@ -1221,6 +1229,18 @@ mod truncated_usage_tests {
                 "reasoning after completion",
             ),
             (
+                json!({"content":"","refusal":"late","reasoning_content":"","tool_calls":[]}),
+                "text received after model completion",
+            ),
+            (
+                json!({"reasoning_content":["late"]}),
+                "invalid reasoning_content after completion",
+            ),
+            (
+                json!({"content":"","refusal":{"text":"late"}}),
+                "invalid refusal after completion",
+            ),
+            (
                 json!({"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]}),
                 "tool data after completion",
             ),
@@ -1242,6 +1262,19 @@ mod truncated_usage_tests {
                 format!("{err:#}").contains(expected),
                 "expected {expected}, got {err:#}"
             );
+        }
+    }
+
+    #[test]
+    fn chat_text_prefers_nonempty_content_then_refusal() {
+        for (content, expected) in [("", "refused"), ("answer", "answer")] {
+            let mut decoder = Decoder::Chat(ChatDecoder::default());
+            let frame = json!({"choices":[{"index":0,"delta":{"content":content,"refusal":"refused"},"finish_reason":"stop"}]});
+            let events = decoder
+                .feed(format!("data: {frame}\n\n").as_bytes())
+                .unwrap();
+            assert!(matches!(events.as_slice(), [ModelEvent::TextDelta(text)] if text == expected));
+            decoder.finish().unwrap();
         }
     }
 

@@ -443,7 +443,9 @@ max_unreported_turns = 3
 turn_model_rounds = 0
 ```
 
-示例数字为默认值。`max_turns`、`max_active_seconds`、`turn_model_rounds` 的 0 表示无部署上限；正数分别接受 1–86400、1–86400、2–1024。显式请求/会话限制仍生效，并与正数部署上限取交集。未设置的 Goal token/轮次/时间预算保持无限。GUI 用 inferLimits 请求模型解释目标中的显式限制；需允许 goal_set_limits，有轮次限制时至少三轮。有上限的根 Turn 至少两轮，最后一轮禁用工具以交接。`max_unreported_turns` 仍默认 3（1–86400），属于进度完整性保护：连续根 Turn 未提交 goal_update 时暂停为 progressUnreported。
+示例数字为默认值。`max_turns`、`max_active_seconds`、`turn_model_rounds` 的 0 表示无部署上限；正数分别接受 1–86400、1–86400、2–1024。显式请求/会话限制仍生效，并与正数部署上限取交集。未设置的 Goal token/轮次/时间预算保持无限。GUI 用 inferLimits 请求模型解释目标中的显式限制；需允许 goal_set_limits，有轮次限制时至少三轮。有上限的 Goal 根 Turn 至少两轮，最后一轮禁用工具以交接。`max_unreported_turns` 仍默认 3（1–86400），属于进度完整性保护：连续根 Turn 未提交 goal_update 时暂停为 progressUnreported。
+
+普通 CLI 的 `exec --max-turns` 接受 1–1024，0 无效；设为 1 时第一轮就禁用工具。Chat 和 Responses 从每个有上限的 Turn 的第一条求解请求起就告诉模型总轮数，最后八轮逐轮提醒，最后一轮禁用工具。例如上限为 60 时，第 1 轮说明上限，第 2–52 轮不追加倒计时，第 53–60 轮提醒；上限为 8 时从第 1 轮开始倒计时。新对话没有上限时不发默认提示；若历史仍显示上一 Turn 的有限额度，取消上限时会明确一次。压缩移除了仍适用的额度时会补回。任务通道也只在可见状态变化时追加；工具余额、用户回复等其他真实变化仍可触发提醒。上述规则不保证供应商的缓存命中。
 
 活动时间包括根 Turn 的模型排队、执行、工具、交互等待和清理，子任务时间不叠加，轮次间容量等待、暂停和离线时间不计入。显式研究 worker 预算和 Runtime 硬限额继续生效；普通 Turn 没有总时限。Goal 请求禁用 HTTP 层隐式重试，以保留逐次消费的归因；未知消费会停止自动推进。使用与恢复见 [Goal 模式](clients.md#goals)。
 

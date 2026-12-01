@@ -146,7 +146,7 @@ Rust 模型适配器的完整 `ToolCallLimits` 结构体字面量需包含 `requ
 | Responses `response.reasoning_summary_text.delta` | `item/reasoning/summaryTextDelta`，`summary[summaryIndex]` |
 | Responses `response.reasoning_text.delta` | `item/reasoning/textDelta`，`content[contentIndex]` |
 
-Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`*.done`、`reasoning_summary_part.added/done`、`output_item.done` 及 `response.completed.output` 中的全文只补尚未透传的后缀；重复快照不重复追加，不一致快照判为协议错误。每段索引小于 64，解码器最多保留 128 个思考段、1 MiB 思考文本，Core 每次模型请求最多 64 个思考 Item，且受 Turn 输出限额约束。
+Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`*.done`、`reasoning_summary_part.added/done`、`output_item.done` 及 `response.completed.output` 中的全文只补尚未透传的后缀；重复快照不重复追加，不一致快照判为协议错误。第 65 个推理 Item 或分段不会仅因序号被拒绝。Responses 按结构预算（4 MiB）限制项、段和稀疏索引引起的内存分配；普通消息与工具调用不计作推理 Item。Chat 和 Responses 每次回复的可展示思考文本仍限 1 MiB，同时受回复和 Turn 的输出字节上限约束。
 
 ```json
 {"method":"item/reasoning/summaryTextDelta","params":{"threadId":"THREAD_ID","turnId":"TURN_ID","itemId":"REASONING_ITEM_ID","summaryIndex":0,"delta":"检查依赖关系"}}

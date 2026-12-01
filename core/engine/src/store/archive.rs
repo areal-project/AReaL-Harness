@@ -970,8 +970,20 @@ mod tests {
         store.archive_prefix(&mut empty_tail, 1).await.unwrap();
         assert!(empty_tail.turns[0].items.is_empty());
         empty_tail.turns[0].status = areal_protocol::TurnStatus::Interrupted;
+        empty_tail.turns[0].error = Some(areal_protocol::TurnError {
+            message: "interrupted after rollover".into(),
+            outcome: None,
+        });
         let settled = store
-            .own_history_page(empty_tail, "owner".into(), None, 65536, None, None, false)
+            .own_history_page(
+                empty_tail.clone(),
+                "owner".into(),
+                None,
+                65536,
+                None,
+                None,
+                false,
+            )
             .await
             .unwrap();
         assert!(
@@ -981,5 +993,40 @@ mod tests {
                 .iter()
                 .all(|row| row["sourceTurnStatus"] == "interrupted")
         );
+        // 后续轮次使唯一的终态头也进入冷段；它只属于原轮，不能套到相邻轮次。
+        empty_tail.turns.push(
+            serde_json::from_value(json!({
+                "id": "later", "status": "completed",
+                "items": [
+                    {"type":"userMessage","id":"u1","content":[]},
+                    {"type":"agentMessage","id":"a2","text":"later reply"}
+                ]
+            }))
+            .unwrap(),
+        );
+        store.archive_prefix(&mut empty_tail, 1).await.unwrap();
+        let both = store
+            .own_history_page(empty_tail, "owner".into(), None, 65536, None, None, false)
+            .await
+            .unwrap();
+        let rows = both["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(
+            rows[0]["turn"]["error"]["message"],
+            "interrupted after rollover"
+        );
+        assert_eq!(rows[0]["turn"]["completedAt"], 42);
+        assert_eq!(rows[0]["turn"]["usage"]["cachedInputTokens"], 80);
+        assert!(
+            rows[..4]
+                .iter()
+                .all(|row| row["sourceTurnStatus"] == "interrupted")
+        );
+        assert!(
+            rows[4..]
+                .iter()
+                .all(|row| row["sourceTurnStatus"] == "completed")
+        );
+        assert!(rows[4]["turn"]["error"].is_null());
     }
 }

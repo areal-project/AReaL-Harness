@@ -12,6 +12,8 @@ import {
   isCoreInteraction,
 } from "./core-model-contract.js";
 /** @import {CoreModelState,CoreThread,CoreInteractions,CoreQueue,CoreGoals,CorePlan,CoreTask} from './core-model-contract.js' */
+// 对应 Core 推理增量 schema 的索引范围。正文的内存和字节预算由 Core 统一执行。
+const MAX_REASONING_PARTS = Math.floor((4 * 1024 * 1024) / 24);
 /** 可重建的客户端投影；不持久化执行事实，不依赖 React 或平台模块。 */
 export class CoreTaskModel {
   constructor() {
@@ -322,9 +324,9 @@ export class CoreTaskModel {
         if (
           at < 0 ||
           typeof part !== "number" ||
-          !Number.isInteger(part) ||
+          !Number.isSafeInteger(part) ||
           part < 0 ||
-          part >= 64 ||
+          part >= MAX_REASONING_PARTS ||
           typeof params.delta !== "string"
         )
           return;

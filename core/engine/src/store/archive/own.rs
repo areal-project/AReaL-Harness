@@ -1,6 +1,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,12 +41,6 @@ fn storage(error: anyhow::Error) -> crate::Error {
     crate::Error::Storage(error.to_string())
 }
 
-fn turn_header(turn: &Turn) -> Turn {
-    let mut header = turn.clone();
-    header.items = Vec::new();
-    header
-}
-
 fn walk(
     root: &Path,
     thread: &Thread,
@@ -53,16 +48,12 @@ fn walk(
 ) -> crate::Result<()> {
     fn scan(
         turns: &[Turn],
-        latest_turn: &mut Option<Turn>,
+        newer: Option<&Turn>,
         visit: &mut impl FnMut(&Turn, &Item, bool) -> crate::Result<bool>,
     ) -> crate::Result<bool> {
         let oldest_turn = turns.iter().position(|turn| !turn.items.is_empty());
         for (turn_index, turn) in turns.iter().enumerate().rev() {
-            // 同一 Turn 被热滚动拆入冷段后，只有最新切片持有最终状态、错误与用量回执。
-            if latest_turn.as_ref().is_none_or(|newer| newer.id != turn.id) {
-                *latest_turn = Some(turn_header(turn));
-            }
-            let authoritative = latest_turn.as_ref().unwrap();
+            let authoritative = newer.filter(|header| header.id == turn.id).unwrap_or(turn);
             for (item_index, item) in turn.items.iter().enumerate().rev() {
                 if visit(
                     authoritative,
@@ -75,10 +66,11 @@ fn walk(
         }
         Ok(false)
     }
-    let mut latest_turn = None;
-    if scan(&thread.turns, &mut latest_turn, &mut visit)? {
+    if scan(&thread.turns, None, &mut visit)? {
         return Ok(());
     }
+    // 只有相邻段边界上的同一 Turn 能延续；最新切片即使没有 item 也持有权威终态。
+    let mut boundary = thread.turns.first().map(Cow::Borrowed);
     let mut cursor = thread.history_archive.clone();
     let mut seen = std::collections::HashSet::new();
     while let Some(reference) = cursor {
@@ -86,8 +78,17 @@ fn walk(
             return Err(crate::Error::Storage("cyclic history archive".into()));
         }
         let segment = read_segment(root, &reference.head).map_err(storage)?;
-        if scan(&segment.turns, &mut latest_turn, &mut visit)? {
+        if scan(&segment.turns, boundary.as_deref(), &mut visit)? {
             break;
+        }
+        if let Some(mut oldest) = segment.turns.into_iter().next()
+            && boundary
+                .as_ref()
+                .is_none_or(|header| header.id != oldest.id)
+        {
+            // 去掉冷段的正文再移动头部；小分页不应为读元数据复制整轮工具输出。
+            oldest.items = Vec::new();
+            boundary = Some(Cow::Owned(oldest));
         }
         cursor = segment.previous;
     }

@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::VecDeque;
 
+mod history;
+
 pub(super) async fn connect(local: &local::Local) -> Result<Rpc> {
     let rpc = Rpc::connect(&local.endpoint, &local.token).await?;
     rpc.call(
@@ -20,18 +22,11 @@ pub(super) struct Baseline {
     pub(super) open_interactions: BTreeMap<String, Value>,
 }
 
-pub(super) fn reconcile(
-    snapshot: &Value,
-    session: &str,
+fn admissions(
+    thread: &Value,
     accepted: &BTreeSet<String>,
     queued: &BTreeSet<String>,
-    settled: &BTreeSet<String>,
-) -> Result<Baseline> {
-    let thread = &snapshot["thread"];
-    ensure!(
-        thread["id"] == session,
-        "Core observation belongs to another thread"
-    );
+) -> Result<(BTreeSet<String>, bool)> {
     let mut known = accepted.clone();
     let mut waiting = false;
     if !queued.is_empty() {
@@ -61,6 +56,54 @@ pub(super) fn reconcile(
             }
         }
     }
+    Ok((known, waiting))
+}
+
+pub(super) fn has_bounded_history(caps: &Value) -> bool {
+    caps["features"]["boundedObservation"] == true && caps["features"]["boundedHistory"] == true
+}
+// Rpc 当前保留完整服务端 JSON 错误。只接受结构化 reason，不能把鉴权/超时等错误当作分页预算不足。
+pub(super) fn baseline_budget_error(error: &anyhow::Error) -> bool {
+    error
+        .to_string()
+        .strip_prefix("Core: ")
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .is_some_and(|v| v["data"]["reason"] == "HISTORY_BUDGET_TOO_SMALL")
+}
+pub(super) fn observation_params(session: &str) -> Value {
+    json!({"threadId":session,"mode":"bounded","maxBytes":areal_protocol::desktop::MAX_HISTORY_PAGE_BYTES})
+}
+pub(super) fn remember_start(anchors: &mut BTreeMap<String, String>, turn: &Value) {
+    if let (Some(id), Some(item)) = (turn["id"].as_str(), turn["items"].get(0))
+        && item["type"] == "userMessage"
+        && let Some(first) = item["id"].as_str()
+    {
+        anchors
+            .entry(id.to_owned())
+            .or_insert_with(|| first.to_owned());
+    }
+}
+pub(super) fn complete_hot(turn: &Value, anchor: Option<&String>) -> bool {
+    anchor.is_some_and(|id| {
+        turn["items"]
+            .get(0)
+            .is_some_and(|first| first["type"] == "userMessage" && first["id"] == id.as_str())
+    })
+}
+
+pub(super) fn reconcile(
+    snapshot: &Value,
+    session: &str,
+    accepted: &BTreeSet<String>,
+    queued: &BTreeSet<String>,
+    settled: &BTreeSet<String>,
+) -> Result<Baseline> {
+    let thread = &snapshot["thread"];
+    ensure!(
+        thread["id"] == session,
+        "Core observation belongs to another thread"
+    );
+    let (known, waiting) = admissions(thread, accepted, queued)?;
     let mut events = VecDeque::new();
     let mut active = None;
     let mut found = BTreeSet::new();
@@ -120,17 +163,94 @@ pub(super) fn reconcile(
     })
 }
 
-pub(super) async fn observe(local: &local::Local, session: &str) -> Result<(Rpc, Value)> {
+pub(super) async fn observe(
+    local: &local::Local,
+    session: &str,
+    bounded: bool,
+) -> Result<(Rpc, Value)> {
     let rpc = connect(local).await?;
-    // 在一次 Core 操作中同时建立订阅和完整基线；不调用 resume，也不接管工具宿主。
+    // 订阅与基线在 Core 内原子建立；不接管工具宿主。
     let snapshot = rpc
-        .call("areal/thread/observe", json!({"threadId":session}))
+        .call(
+            "areal/thread/observe",
+            if bounded {
+                observation_params(session)
+            } else {
+                json!({"threadId":session})
+            },
+        )
         .await?;
     Ok((rpc, snapshot))
 }
 
-// 断流时仍运行的轮可能有冷页；迟到的完成通知只含热后缀，必须读全原轮再投影结果。
-pub(super) async fn completed_turn(rpc: &Rpc, session: &str, turn: &str) -> Result<Value> {
+pub(super) struct Tracked<'a> {
+    pub(super) accepted: &'a BTreeSet<String>,
+    pub(super) queued: &'a BTreeSet<String>,
+    pub(super) settled: &'a BTreeSet<String>,
+    pub(super) anchors: &'a BTreeMap<String, String>,
+}
+pub(super) async fn recover(
+    rpc: &Rpc,
+    mut snapshot: Value,
+    session: &str,
+    tracked: Tracked<'_>,
+    native: bool,
+    bounded: bool,
+) -> Result<Baseline> {
+    let Tracked {
+        accepted,
+        queued,
+        settled,
+        anchors,
+    } = tracked;
+    ensure!(
+        snapshot["thread"]["id"] == session,
+        "Core observation belongs to another thread"
+    );
+    if bounded {
+        let (known, _) = admissions(&snapshot["thread"], accepted, queued)?;
+        let wanted = known.difference(settled).cloned().collect();
+        let (turns, window) = (
+            snapshot["thread"]["turns"].take(),
+            snapshot["history"].take(),
+        );
+        snapshot["thread"]["turns"] = Value::Array(
+            history::read(rpc, session, wanted, anchors, native, Some((turns, window))).await?,
+        );
+    }
+    reconcile(&snapshot, session, accepted, queued, settled)
+}
+
+pub(super) async fn completed_turn(
+    rpc: &Rpc,
+    session: &str,
+    turn: &str,
+    anchors: &BTreeMap<String, String>,
+    native: bool,
+    bounded: bool,
+) -> Result<Value> {
+    if bounded {
+        let mut turns = history::read(
+            rpc,
+            session,
+            BTreeSet::from([turn.to_owned()]),
+            anchors,
+            native,
+            None,
+        )
+        .await?;
+        let result = turns.pop().context("original turn receipt missing")?;
+        ensure!(
+            result["id"] == turn
+                && matches!(
+                    result["status"].as_str(),
+                    Some("completed" | "failed" | "interrupted")
+                ),
+            "original turn is not settled"
+        );
+        return Ok(result);
+    }
+    // 旧 Core 没有有界历史能力，只能读取其完整原轮回执；超限时仍保留 UNKNOWN。
     let snapshot = rpc
         .call(
             "thread/read",
@@ -182,3 +302,7 @@ mod tests {
         assert!(reconcile(&steered, "t", &accepted, &queued, &BTreeSet::new()).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "recovery/history_tests.rs"]
+mod history_tests;

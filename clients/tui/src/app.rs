@@ -2457,15 +2457,16 @@ impl App {
                         "contentIndex"
                     }]
                     .as_u64()
-                    .filter(|i| *i < 64),
+                    .and_then(|index| usize::try_from(index).ok())
+                    .filter(|&index| index < areal_protocol::MAX_REASONING_PARTS),
                 ) && let Some(turn) = thread.turns.iter_mut().find(|t| t.id == turn_id)
                     && let Some(Item::Reasoning {
                         content, summary, ..
                     }) = turn.items.iter_mut().find(|i| i.id() == item_id)
                 {
                     let parts = if is_summary { summary } else { content };
-                    parts.resize_with(parts.len().max(index as usize + 1), String::new);
-                    parts[index as usize].push_str(delta);
+                    parts.resize_with(parts.len().max(index + 1), String::new);
+                    parts[index].push_str(delta);
                     self.histories
                         .entry(id.into())
                         .or_default()
@@ -3209,6 +3210,12 @@ pub(crate) mod tests {
         app.receive(json!({"method":"item/reasoning/summaryTextDelta","params":{"threadId":"root","turnId":"turn","itemId":"r","summaryIndex":1,"delta":"摘要"}})).unwrap();
         assert!(
             matches!(&app.threads["root"].turns[0].items[0], Item::Reasoning {summary,..} if summary == &["", "摘要"])
+        );
+        for index in [64, u64::MAX] {
+            app.receive(json!({"method":"item/reasoning/summaryTextDelta","params":{"threadId":"root","turnId":"turn","itemId":"r","summaryIndex":index,"delta":"第 65 段"}})).unwrap();
+        }
+        assert!(
+            matches!(&app.threads["root"].turns[0].items[0], Item::Reasoning {summary,..} if summary.len() == 65 && summary[64] == "第 65 段")
         );
         app.receive(json!({"method":"areal/model/completionDiscarded","params":{"threadId":"root","itemIds":["r"]}})).unwrap();
         assert!(app.threads["root"].turns[0].items.is_empty());

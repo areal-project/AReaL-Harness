@@ -1216,12 +1216,10 @@ async fn round_warnings_wait_for_low_remaining_budget_and_task_context_tracks_ch
     let t = e.create("/workspace".into()).await.unwrap();
     e.goal_create("test".into(), request(&t.id)).await.unwrap();
     let first = next(&mut rx).await;
-    assert!(
-        !first
-            .messages
-            .iter()
-            .any(|m| m.text_content().starts_with("Model round "))
-    );
+    assert!(first.messages.iter().any(|m| {
+        m.text_content()
+            .starts_with("The model round limit for this Turn is 10,")
+    }));
     assert_eq!(
         first
             .messages
@@ -1241,6 +1239,16 @@ async fn round_warnings_wait_for_low_remaining_budget_and_task_context_tracks_ch
             .messages
             .iter()
             .any(|m| m.text_content().starts_with("Model round "))
+    );
+    assert_eq!(
+        second
+            .messages
+            .iter()
+            .filter(|m| m
+                .text_content()
+                .starts_with("The model round limit for this Turn is "))
+            .count(),
+        1
     );
     assert_eq!(
         second
@@ -1283,6 +1291,86 @@ async fn round_warnings_wait_for_low_remaining_budget_and_task_context_tracks_ch
     third.report("complete");
     next(&mut rx).await.answer("completed");
     assert_eq!(stopped(&e, &t.id).await["goal"]["status"], "completed");
+    e.shutdown().await;
+}
+
+#[tokio::test]
+async fn new_turn_replaces_old_round_and_channel_limits_without_repeating_defaults() {
+    let (_dir, e, mut rx) = controlled(Limits::default());
+    let t = e.create("/workspace".into()).await.unwrap();
+    let mut revision = 1;
+    let headless = "This execution is headless.";
+    let interactive = "This Turn is interactive and has no active task channel.";
+    let asynchronous = "Use the independent task channel for questions.";
+    let cases = [
+        (None, "interactive", None, None),
+        (
+            Some(1),
+            "headless",
+            Some("Model round 1 of 1."),
+            Some(headless),
+        ),
+        (
+            Some(60),
+            "interactive",
+            Some("The model round limit for this Turn is 60,"),
+            Some(interactive),
+        ),
+        (
+            None,
+            "asynchronous",
+            Some("This Turn has no model round limit."),
+            Some(asynchronous),
+        ),
+        (None, "interactive", None, Some(interactive)),
+        (None, "asynchronous", None, Some(asynchronous)),
+        (None, "asynchronous", None, None),
+    ];
+    for (i, (limit, mode, expected_budget, expected_mode)) in cases.into_iter().enumerate() {
+        let config = e
+            .configure_thread(
+                serde_json::from_value(json!({
+                    "threadId":t.id, "expectedRevision":revision,
+                    "options":{"maxModelRounds":limit, "interactionMode":mode}
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        revision = config.revision;
+        let input = format!("Turn {i}: user text quotes: This execution is headless.");
+        e.start(&t.id, vec![Input::text(&input)]).await.unwrap();
+        let call = next(&mut rx).await;
+        let user = call
+            .messages
+            .iter()
+            .rposition(|m| m.role == "user" && m.text_content() == input)
+            .unwrap();
+        let statuses: Vec<_> = call.messages[user + 1..]
+            .iter()
+            .filter(|m| m.role == "areal_context")
+            .map(Message::text_content)
+            .collect();
+        let expected: Vec<_> = [expected_budget, expected_mode]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(statuses.len(), expected.len(), "Turn {i}: {statuses:?}");
+        for prefix in expected {
+            assert!(
+                statuses.iter().any(|s| s.starts_with(prefix)),
+                "Turn {i}: {statuses:?}"
+            );
+        }
+        if i == 2 {
+            assert!(call.messages[..user].iter().any(|m| {
+                m.text_content()
+                    .contains("This is the final allowed round.")
+            }));
+        }
+        call.answer("settled");
+        e.wait(&t.id).await.unwrap();
+    }
     e.shutdown().await;
 }
 
