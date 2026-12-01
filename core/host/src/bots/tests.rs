@@ -23,13 +23,15 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+type WsAuthHeaderRecord = (Option<String>, Option<String>, String);
+
 #[derive(Clone)]
 struct MockGatewayState {
     expected_api_token: Option<String>,
     valid_session_token: Arc<Mutex<String>>,
     force_401: Arc<AtomicBool>,
     ws_tx: broadcast::Sender<String>,
-    ws_auth_headers: Arc<Mutex<Vec<(Option<String>, Option<String>, String)>>>,
+    ws_auth_headers: Arc<Mutex<Vec<WsAuthHeaderRecord>>>,
     logout_called: Arc<AtomicBool>,
 }
 

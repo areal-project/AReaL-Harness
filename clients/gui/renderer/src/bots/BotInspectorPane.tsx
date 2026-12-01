@@ -804,7 +804,7 @@ export function BotInspectorPane({
                 size="compact"
                 icon={<Clock size={22} />}
                 title="暂无后台任务"
-                description="在对话里直接让 Bot 帮你异步调研、定时巡检或持续跟进某件事，它会自动在这里建立任务卡片。"
+                description="在对话中让 Bot 异步调研、定时巡检或持续跟进，会自动在此建卡。"
               />
             ) : (
               routines.map((rt) => {
@@ -1116,7 +1116,7 @@ export function BotInspectorPane({
         onOpenChange={(open) => !open && setPendingDeleteRoutine(null)}
         tone="destructive"
         title={`删除任务“${pendingDeleteRoutine?.title ?? ""}”？`}
-        description="删除后将停止后续自动执行与提醒，已产出的文档仍保留在资料与记忆中。"
+        description="删除后停止后续自动执行与提醒，已产出文档仍保留在资料与记忆中。"
         confirmLabel="删除任务"
         cancelLabel="保留任务"
         onConfirm={() => {

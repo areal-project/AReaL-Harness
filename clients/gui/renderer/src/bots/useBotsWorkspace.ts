@@ -729,7 +729,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         resetSignedInData();
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause)); // raw-error-ok: 展示侧经 formatUserError/BotErrorCallout 格式化
     } finally {
       setStatusReady(true);
       setLoadingStatus(false);
@@ -1172,7 +1172,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         if (!res.status.signedIn) resetSignedInData();
         return true;
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError(cause instanceof Error ? cause.message : String(cause)); // raw-error-ok: 展示侧经 formatUserError/BotErrorCallout 格式化
         return false;
       }
     },
@@ -1195,7 +1195,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           mcpEnabled: false,
           pushEnabled: false,
           keepAliveMode: "",
-          message: cause instanceof Error ? cause.message : String(cause),
+          message: cause instanceof Error ? cause.message : String(cause), // raw-error-ok: 诊断态经 formatUserError 格式化展示
         };
       }
     },

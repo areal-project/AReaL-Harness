@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popove
 import { Textarea } from "../components/ui/textarea.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useBotLiveTimeline, type BotTimelineStore } from "./botTimelineStore.js";
+import { formatUserError } from "./botErrorCopy.js";
 import { humanizeBotActivity } from "./botUserCopy.js";
 import type { BotDeviceGrantView, BotSendOutcome, DeviceProjectInfo } from "./botTypes.js";
 import type { UploadAttachmentParams } from "../host-bots.js";
@@ -166,7 +167,7 @@ export function BotComposer({
     }
   };
 
-  const hasContent = Boolean(draft.trim() || chips.length > 0);
+  const hasContent = Boolean(draft.trim() || chips.length);
   const canSend = Boolean(hasContent && !blockedByUnknown && !sendingLocal);
   // 与主会话 Composer 保持同一交互语法：仅在 Bot 运行中且输入框为空时显示「停止」，有输入即刻切回「发送」以支持实时 Steer / 排队。
   const showStop = Boolean(effectiveBusy && !hasContent && !sendingLocal);
@@ -240,7 +241,7 @@ export function BotComposer({
       if (mountedRef.current && ok) setPendingFile(null);
     } catch (err) {
       if (mountedRef.current) {
-        setUploadError(err instanceof Error ? err.message : "上传失败");
+        setUploadError(formatUserError(err, { summary: "上传失败" }).summary);
       }
     } finally {
       if (mountedRef.current) setUploading(false);
@@ -568,7 +569,7 @@ export function BotComposer({
           <DialogHeader>
             <DialogTitle>上传文本资料给 {botName}</DialogTitle>
             <DialogDescription>
-              适合粘贴长文档、需求说明或参考资料，保存到 Bot 工作区供后续任务反复查阅。
+              适合粘贴长文档、需求或参考资料，保存到 Bot 工作区供后续查阅。
             </DialogDescription>
           </DialogHeader>
           <form className="bot-form-stack" onSubmit={(e) => void handleConfirmTextNote(e)}>

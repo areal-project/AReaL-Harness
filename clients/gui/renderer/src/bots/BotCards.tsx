@@ -711,13 +711,9 @@ export function BotSurfaceCardView({
         } else {
           window.open(url, "_blank", "noopener,noreferrer");
         }
-      } catch (cause) {
+      } catch {
         setFailedExternalUrl(url);
-        setValidationError(
-          cause instanceof Error
-            ? `打开外部链接失败（${cause.message}），可复制链接手动打开。`
-            : "打开外部链接失败，可复制链接手动打开。",
-        );
+        setValidationError("打开外部链接失败，可复制链接手动打开。");
       }
       return;
     }

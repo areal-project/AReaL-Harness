@@ -208,7 +208,7 @@ export function BotServicesView({
                       disconnectTitle={desc.disconnectTitle || `断开${desc.title}连接？`}
                       disconnectDescription={
                         desc.disconnectDescription ||
-                        `断开后将清除服务端保存的${desc.title}授权凭证，所有助手将停止访问该服务，随时可重新授权。`
+                        `断开后将清除服务端${desc.title}授权凭证，助手停止访问，随时可重连。`
                       }
                       disconnectConfirmLabel={desc.disconnectConfirmLabel || `断开${desc.title}`}
                       scopeHeading={desc.scopeHeading}
@@ -466,7 +466,7 @@ export function BotServicesView({
                     </span>
                   </div>
                   <p className="bot-row-sub">
-                    按日程追踪进展与异步委托，无变化保持安静，仅在有新进展或需审批时主动触达。
+                    按日程追踪进展与委托，无变化保持安静，有进展或需审批时再触达。
                   </p>
                 </div>
               </div>

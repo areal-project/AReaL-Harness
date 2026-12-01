@@ -11,7 +11,7 @@ import { goalReportItems } from "./data-shapes.js";
 import { canRetryScheduledRun, scheduledRunTask } from "./scheduleText.js";
 
 export const goalControlError = (cause: unknown) => {
-  const message = cause instanceof Error ? cause.message : "";
+  const message = cause instanceof Error ? cause.message : ""; // raw-error-ok: 仅匹配已知错误码，兜底经 currentErrorText 格式化
   if (message.includes("unknown field `inferLimits`"))
     return "当前 Core 不支持读取停止条件，请更新后重试。草稿已保留。";
   if (message.includes("prompt limits cannot replace a recurring Task budget"))
@@ -157,7 +157,9 @@ export async function resolveAuthoritativeGoalControlRequest({
       }
     } catch (cause) {
       // Remote 网页只支持直接控制会话 Goal，不提供任务目录观察接口；其余真实错误继续抛出避免误发 goalResume。
-      if (!(cause instanceof Error && cause.message === "此操作请在桌面处理")) {
+      const desktopOnlyMessage = "此操作请在桌面处理";
+      if (!(cause instanceof Error && cause.message === desktopOnlyMessage)) {
+        // raw-error-ok: 仅匹配远端不支持的桌面操作，不直接上屏
         throw cause;
       }
       return direct;

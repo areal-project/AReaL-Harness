@@ -532,7 +532,7 @@ export function createHostBots(client: BotsHostClient): {
       return unwrapCommandEnvelope(raw);
     } catch (cause) {
       // 本机 Host RPC 通道超时或断链时，写入可能已抵达 Host/Gateway，按未知结果上抛而不吞掉原操作语义。
-      const msg = cause instanceof Error ? cause.message : String(cause);
+      const msg = cause instanceof Error ? cause.message : String(cause); // raw-error-ok: 传输层异常封装为结构化 receipt，展示侧格式化
       return {
         receipt: {
           ok: false,

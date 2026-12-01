@@ -4,8 +4,7 @@ export const bugReportMessages = {
     en: "Report a bug",
   },
   "bugReport.local": {
-    "zh-CN":
-      "反馈会先保存在本机；如已配置远端接收服务，提交后将发送描述、截图和所选诊断信息，本机保留副本。",
+    "zh-CN": "反馈先存本机；配置远端服务后将上传描述、截图与诊断，本机留副本。",
     en: "Reports are saved locally first. When a remote intake endpoint is configured, submitting sends your description, screenshots, and selected diagnostics while retaining a local copy.",
   },
   "bugReport.description": {
@@ -86,8 +85,7 @@ export const bugReportMessages = {
     en: "Submitted. Report ID: {id}",
   },
   "bugReport.endpointUnconfigured": {
-    "zh-CN":
-      "当前版本未配置远端反馈接收地址，本机反馈已保留。可导出反馈包，或通过 AREAL_BUG_REPORT_URL 配置接收服务。",
+    "zh-CN": "未配置远端接收地址，反馈已存本机。可导出或用 AREAL_BUG_REPORT_URL 配置。",
     en: "No remote bug-report intake endpoint is configured in this build. Your local copy is retained; export the report package or configure AREAL_BUG_REPORT_URL.",
   },
   "bugReport.uploadTooLarge": {

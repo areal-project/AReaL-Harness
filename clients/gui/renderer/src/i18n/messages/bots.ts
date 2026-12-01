@@ -84,8 +84,7 @@ export const botMessages = {
     en: "Needs your OK",
   },
   "bots.inbox.subtitle": {
-    "zh-CN":
-      "集中处理各 Bot 触发外发消息、代码提交、发布或本机写入边界的操作，清零后自动恢复安静。",
+    "zh-CN": "集中处理外发消息、提交、发布或本机写入审批，清零后自动安静。",
     en: "Review outbound messages, code pushes, deploys, and local write actions across all bots.",
   },
   "bots.inbox.filterAll": {
@@ -837,8 +836,7 @@ export const botMessages = {
     en: "External follow-ups ({count})",
   },
   "bots.services.securityFooter": {
-    "zh-CN":
-      "一次个人授权对当前账号下所有 Bot 生效；凭证按用户严格隔离加密存储，所有对外操作均在审批边界内执行。",
+    "zh-CN": "一次授权对当前账号所有 Bot 生效；凭证加密隔离，对外操作需审批。",
     en: "Personal authorizations apply to all bots in your account; credentials are encrypted per user and external actions stay within approval boundaries.",
   },
   "bots.header.silentWatch": {

@@ -87,6 +87,7 @@ impl GatewayHttpClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn request(
         &self,
         method: Method,

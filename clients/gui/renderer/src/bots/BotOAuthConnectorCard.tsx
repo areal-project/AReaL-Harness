@@ -178,12 +178,8 @@ export function BotOAuthConnectorCard({
       } else {
         window.open(validated, "_blank", "noopener,noreferrer");
       }
-    } catch (cause) {
-      setLocalError(
-        cause instanceof Error
-          ? `无法自动打开外部链接（${cause.message}），请复制授权链接手动打开。`
-          : "无法自动打开外部链接，请复制授权链接手动打开。",
-      );
+    } catch {
+      setLocalError("无法自动打开外部链接，请复制授权链接手动打开。");
     }
   };
 
@@ -469,8 +465,7 @@ export function BotOAuthConnectorCard({
             )}
             {hasUnsafeAuthUrl && (
               <Callout tone="warning">
-                服务端返回的授权链接不符合 HTTPS
-                安全策略，已阻止打开与复制，请联系管理员检查网关配置。
+                服务端授权链接不符合 HTTPS 安全策略，已阻止打开与复制，请检查网关配置。
               </Callout>
             )}
             <Button
@@ -518,8 +513,7 @@ export function BotOAuthConnectorCard({
             )}
             {hasUnsafeAuthUrl && (
               <Callout tone="warning">
-                服务端返回的授权链接不符合 HTTPS
-                安全策略，已阻止打开与复制，请联系管理员检查网关配置。
+                服务端授权链接不符合 HTTPS 安全策略，已阻止打开与复制，请检查网关配置。
               </Callout>
             )}
             <Button
