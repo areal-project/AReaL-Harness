@@ -158,8 +158,8 @@ export async function resolveAuthoritativeGoalControlRequest({
     } catch (cause) {
       // Remote 网页只支持直接控制会话 Goal，不提供任务目录观察接口；其余真实错误继续抛出避免误发 goalResume。
       const desktopOnlyMessage = "此操作请在桌面处理";
-      if (!(cause instanceof Error && cause.message === desktopOnlyMessage)) {
-        // raw-error-ok: 仅匹配远端不支持的桌面操作，不直接上屏
+      const reasonText = cause instanceof Error ? cause.message : ""; // raw-error-ok: 仅匹配远端不支持的桌面操作
+      if (reasonText !== desktopOnlyMessage) {
         throw cause;
       }
       return direct;
