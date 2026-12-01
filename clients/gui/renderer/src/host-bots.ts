@@ -24,12 +24,17 @@ import type {
   BotUser,
   BotUserIdentity,
   ConnectorAuthMode,
+  ConnectorDescriptor,
+  ConnectorIconKind,
+  ConnectorScopeOption,
   DeviceCodexJob,
   DevicePairingAppInit,
   DevicePairingPreview,
   DeviceSandboxMode,
   OAuthCLIConnectorState,
+  OAuthConnectorCatalogResponse,
   PlatformConnectorProvider,
+  QuickBotTemplate,
   UserDevice,
   UsernameCheckResult,
 } from "./bots/botTypes.js";
@@ -57,12 +62,17 @@ export type {
   BotUser,
   BotUserIdentity,
   ConnectorAuthMode,
+  ConnectorDescriptor,
+  ConnectorIconKind,
+  ConnectorScopeOption,
   DeviceCodexJob,
   DevicePairingAppInit,
   DevicePairingPreview,
   DeviceSandboxMode,
   OAuthCLIConnectorState,
+  OAuthConnectorCatalogResponse,
   PlatformConnectorProvider,
+  QuickBotTemplate,
   UserDevice,
   UsernameCheckResult,
 };
@@ -264,6 +274,7 @@ export interface BotServices {
   wakeComputer(botId: string): Promise<GatewayApiResult<{ bot: BotItem }>>;
   sleepComputer(botId: string): Promise<GatewayApiResult<{ bot: BotItem }>>;
 
+  listOAuthConnectors(verify?: boolean): Promise<GatewayApiResult<OAuthConnectorCatalogResponse>>;
   getOAuthConnector(
     provider: string,
     verify?: boolean,
@@ -713,6 +724,8 @@ export function createHostBots(client: BotsHostClient): {
     wakeComputer: (botId) => mutateApi("POST", `/api/v1/bots/${enc(botId)}/computer/wake`, {}),
     sleepComputer: (botId) => mutateApi("POST", `/api/v1/bots/${enc(botId)}/computer/sleep`, {}),
 
+    listOAuthConnectors: (verify = false) =>
+      getApi(verify ? "/api/v1/oauth-connectors?verify=1" : "/api/v1/oauth-connectors"),
     getOAuthConnector: (provider, verify = false) =>
       getApi(
         verify

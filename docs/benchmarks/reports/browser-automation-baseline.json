@@ -78,7 +78,7 @@
     "runnerSHA256": "c15cdef41483d018a6366822b707e96ca1ba021de7b4c292b1ac345290c4fece",
     "coreBinarySHA256": "74a446c141bdea68efaf04e9fceff1d9a98a03e5e8c395acae60857e664f28d1",
     "resultSHA256": "eb1eb6996f936648bf03c2691b08deafbab7ad2564ce0b30298f9d889d3e1680",
-    "evidence": "/private/var/folders/06/v03n2mms0ks1nrrvkyzjllr40000gr/T/areal-automation-core-T4TnDY/run-manifest.json"
+    "evidence": "<tmp>/areal-automation-core-T4TnDY/run-manifest.json"
   },
   "failedAttempts": [
     ".scratch/browser-hillclimb/sensitivity-native/RESULT.json",

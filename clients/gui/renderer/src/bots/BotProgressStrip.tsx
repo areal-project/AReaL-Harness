@@ -3,7 +3,14 @@ import { ChevronDown, ChevronUp, Clock, MessageSquare, RefreshCw, X } from "luci
 import { Badge } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import type { BotAsyncWatch, BotExternalThread, BotRoutine, BotTodoItem } from "./botTypes.js";
+import {
+  isExternalThreadWatch,
+  type BotAsyncWatch,
+  type BotExternalThread,
+  type BotRoutine,
+  type BotTodoItem,
+  type ConnectorDescriptor,
+} from "./botTypes.js";
 
 function routineTodoStats(rt: BotRoutine | null) {
   const items: BotTodoItem[] = rt?.todoItems ?? [];
@@ -39,19 +46,14 @@ function routinePhaseLabel(rt: BotRoutine | null): string {
   }
 }
 
-function providerDisplayName(provider: string): string {
-  switch (provider.toLowerCase()) {
-    case "jiuzhou":
-      return "九州发布";
-    case "antcode":
-      return "AntCode";
-    case "arena":
-      return "Arena";
-    case "dingtalk":
-      return "钉钉";
-    default:
-      return provider || "外部服务";
-  }
+function providerDisplayName(
+  provider: string,
+  connectorLabels?: Readonly<Record<string, string>>,
+): string {
+  const key = provider.toLowerCase();
+  if (connectorLabels?.[key]) return connectorLabels[key];
+  if (connectorLabels?.[provider]) return connectorLabels[provider];
+  return provider || "外部服务";
 }
 
 function formatClockTime(ms?: number): string {
@@ -72,6 +74,7 @@ export function BotProgressStrip({
   routines,
   threads,
   watches = [],
+  connectorDescriptors = [],
   quietMode = false,
   onCheckThread,
   onCloseThread,
@@ -83,6 +86,7 @@ export function BotProgressStrip({
   routines: BotRoutine[];
   threads: BotExternalThread[];
   watches?: BotAsyncWatch[];
+  connectorDescriptors?: readonly ConnectorDescriptor[];
   /** 方向 B / A1 极简模式：平时静默监听零占位（全部收进顶栏状态浮层），仅外部有新回信或阻塞需介入时轻浮 1 行。 */
   quietMode?: boolean;
   onCheckThread: (
@@ -116,14 +120,27 @@ export function BotProgressStrip({
     () => openThreads.filter((t) => t.status === "awaiting_reply" || t.status === "escalated"),
     [openThreads],
   );
+  const connectorLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const desc of connectorDescriptors) {
+      map[desc.provider.toLowerCase()] = desc.shortLabel || desc.title;
+    }
+    return map;
+  }, [connectorDescriptors]);
+
   const watchingGroups = useMemo(
     () =>
-      openThreads.filter((t) => t.status === "watching" || t.channel === "dingtalk_group_watch"),
+      openThreads.filter(
+        (t) =>
+          t.status === "watching" ||
+          t.channel === "external_group_watch" ||
+          t.channel === "group_watch",
+      ),
     [openThreads],
   );
   const platformWatches = useMemo(
-    () => watches.filter((w) => w.active && w.provider !== "dingtalk"),
-    [watches],
+    () => watches.filter((w) => w.active && !isExternalThreadWatch(w, connectorDescriptors)),
+    [connectorDescriptors, watches],
   );
 
   const primaryRoutine = useMemo(() => {
@@ -169,7 +186,7 @@ export function BotProgressStrip({
               <span className="bot-inbound-toast-text">
                 <strong>
                   {isReplied
-                    ? `${urgentThread.peerName} 刚回复钉钉`
+                    ? `${urgentThread.peerName} 有新回复`
                     : `${urgentThread.peerName} 需要你介入`}
                 </strong>
                 {urgentThread.replySummary || urgentThread.purpose
@@ -260,7 +277,7 @@ export function BotProgressStrip({
   } else if (primaryRoutine && platformWatches.length > 0) {
     const todoPart = total > 0 ? `${doneCount}/${total}` : routinePhaseLabel(primaryRoutine);
     const first = platformWatches[0]!;
-    headline = `${todoPart} · ${providerDisplayName(first.provider)}监听中（${platformWatches.length}）`;
+    headline = `${todoPart} · ${providerDisplayName(first.provider, connectorLabels)}监听中（${platformWatches.length}）`;
   } else if (primaryRoutine) {
     headline =
       total > 0
@@ -269,19 +286,19 @@ export function BotProgressStrip({
   } else if (awaitingThreads.length === 1) {
     headline = `等 ${awaitingThreads[0]!.peerName} 回复 · ${awaitingThreads[0]!.replySummary || awaitingThreads[0]!.purpose}`;
   } else if (awaitingThreads.length > 1) {
-    headline = `正在跟进 ${awaitingThreads.length} 位同事单聊回复`;
+    headline = `正在跟进 ${awaitingThreads.length} 位协作者回复`;
   } else if (platformWatches.length === 1) {
     const w = platformWatches[0]!;
-    headline = `${providerDisplayName(w.provider)}监听中 · ${w.targetSummary || w.externalRefId}`;
+    headline = `${providerDisplayName(w.provider, connectorLabels)}监听中 · ${w.targetSummary || w.externalRefId}`;
   } else if (platformWatches.length > 1) {
     headline = `后台监听 ${platformWatches.length} 项平台进展`;
   } else if (watchingGroups.length > 0) {
     headline =
       watchingGroups.length === 1
         ? `群聊动态关注中 · ${watchingGroups[0]!.peerName}`
-        : `正在关注 ${watchingGroups.length} 个钉钉群聊动态`;
+        : `正在关注 ${watchingGroups.length} 个群聊动态`;
   } else if (openThreads.length > 0) {
-    headline = `钉钉协同 · ${openThreads[0]!.peerName} 已回复`;
+    headline = `外部协同 · ${openThreads[0]!.peerName} 已回复`;
   }
 
   const nextTimestamps = [
@@ -417,12 +434,16 @@ export function BotProgressStrip({
           {openThreads.length > 0 && (
             <div className="bot-progress-section">
               <div className="bot-progress-section-head">
-                <strong>钉钉协同跟进（{openThreads.length}）</strong>
+                <strong>
+                  {t("bots.progress.externalThreadsHeading", { count: openThreads.length })}
+                </strong>
               </div>
               <ul className="bot-thread-list">
                 {openThreads.map((th) => {
                   const isGroupWatch =
-                    th.status === "watching" || th.channel === "dingtalk_group_watch";
+                    th.status === "watching" ||
+                    th.channel === "external_group_watch" ||
+                    th.channel === "group_watch";
                   return (
                     <li key={th.id} className="bot-thread-item">
                       <div className="bot-thread-top">
@@ -507,7 +528,8 @@ export function BotProgressStrip({
                   <li key={w.id} className="bot-thread-item" data-testid={`bot-watch-item-${w.id}`}>
                     <div className="bot-thread-top">
                       <span className="bot-thread-peer">
-                        {providerDisplayName(w.provider)} · {w.targetSummary || w.externalRefId}
+                        {providerDisplayName(w.provider, connectorLabels)} ·{" "}
+                        {w.targetSummary || w.externalRefId}
                       </span>
                       <Badge tone="info">{w.lastStatus || "RUNNING"}</Badge>
                     </div>

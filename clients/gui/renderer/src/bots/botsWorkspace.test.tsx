@@ -18,6 +18,7 @@ import {
   humanizeBotActivity,
   humanizeErrorMessage,
   humanizeStepLabel,
+  setGatewayToolLabels,
 } from "./botUserCopy.js";
 import {
   classifyApprovalCard,
@@ -28,14 +29,15 @@ import {
 } from "./botReconcile.js";
 import {
   asyncWatchToExternalThread,
-  createDefaultConnectorsMap,
+  createDefaultConnectorState,
   mergeWatchEntry,
-  resolveDingTalkAuthUrls,
+  QUICK_BOT_TEMPLATES,
   validateSafeExternalAuthUrl,
   type BotAsyncWatch,
   type BotItem,
   type BotMessage,
   type BotRoutine,
+  type ConnectorDescriptor,
   type SurfaceCard,
 } from "./botTypes.js";
 import { openInBrowser } from "../host-workbench.js";
@@ -98,18 +100,66 @@ function sampleBot(overrides: Partial<BotItem> = {}): BotItem {
   };
 }
 
+function sampleConnectorDescriptors(): ConnectorDescriptor[] {
+  return [
+    {
+      provider: "chat-hub",
+      authMode: "oauth_device",
+      title: "团队消息",
+      shortLabel: "团队消息",
+      icon: "chat",
+      grantLabel: "团队消息（发前审批）",
+      supportsExternalThreads: true,
+      disconnectedDescription: "关联团队消息账号，支持单聊代发消息与感知回复",
+      scopeHeading: "已授权能力 · 发送前均需审批",
+      scopeOptions: [
+        { key: "dm_send", label: "单聊代发消息", description: "对外发送前强制停下请你拍板。" },
+        { key: "dm_read", label: "自动读取单聊回复", description: "静默感知回复并汇报进展。" },
+      ],
+    },
+    {
+      provider: "deploy-hub",
+      authMode: "oauth_browser",
+      title: "发布平台",
+      shortLabel: "发布平台",
+      icon: "deploy",
+      disconnectedDescription: "完成授权后可查询发布单与监听进度",
+    },
+    {
+      provider: "git-host",
+      authMode: "pat",
+      title: "代码托管",
+      shortLabel: "代码托管",
+      icon: "code",
+      disconnectedDescription: "绑定个人访问令牌后可操作代码仓库",
+      tokenPageUrl: "https://git.example.com/settings/tokens",
+    },
+    {
+      provider: "eval-suite",
+      authMode: "pat",
+      title: "评测平台",
+      shortLabel: "评测平台",
+      icon: "eval",
+      disconnectedDescription: "绑定令牌后可运行评测与任务查询",
+    },
+  ];
+}
+
 function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceModel {
+  const defaultDescriptors = sampleConnectorDescriptors();
   const defaultConnectors = {
-    ...createDefaultConnectorsMap(),
-    dingtalk: {
-      provider: "dingtalk",
+    "chat-hub": {
+      provider: "chat-hub",
       authMode: "oauth_device" as const,
       available: true,
       status: "connected" as const,
-      accountName: "程毅",
-      orgName: "蚂蚁集团",
+      accountName: "Alice",
+      orgName: "Example Org",
       scopes: ["dm_send", "dm_read"],
     },
+    "deploy-hub": createDefaultConnectorState("deploy-hub", "oauth_browser"),
+    "git-host": createDefaultConnectorState("git-host", "pat"),
+    "eval-suite": createDefaultConnectorState("eval-suite", "pat"),
   };
   return {
     available: true,
@@ -120,8 +170,8 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
       signedIn: true,
       user: {
         id: "u_1",
-        username: "zc",
-        displayName: "程毅",
+        username: "alice",
+        displayName: "Alice",
         avatarColor: "#FF6B1A",
         status: "active",
       },
@@ -132,8 +182,8 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     signedIn: true,
     user: {
       id: "u_1",
-      username: "zc",
-      displayName: "程毅",
+      username: "alice",
+      displayName: "Alice",
       avatarColor: "#FF6B1A",
       status: "active",
     },
@@ -174,8 +224,9 @@ function stubModel(overrides: Partial<BotsWorkspaceModel> = {}): BotsWorkspaceMo
     computerByBot: {},
     resolvingApproval: {},
     answeringPrompt: {},
+    connectorDescriptors: defaultDescriptors,
     connectors: defaultConnectors,
-    dingTalkConnector: defaultConnectors.dingtalk,
+    quickTemplates: [...QUICK_BOT_TEMPLATES],
     userDevices: [],
     userDevicesLoadState: "ready" as const,
     botDevicesByBot: {},
@@ -250,7 +301,7 @@ describe("botReconcile & helpers", () => {
         approval: {
           id: "a1",
           botId: "b1",
-          actionTitle: "发钉钉消息给张三",
+          actionTitle: "发消息给张三",
           actionDetail: "催一下审批",
           impact: "发送单聊",
           status: "approved",
@@ -279,7 +330,7 @@ describe("botReconcile & helpers", () => {
         approval: {
           id: "a1",
           botId: "b1",
-          actionTitle: "发钉钉消息给张三",
+          actionTitle: "发消息给张三",
           actionDetail: "催一下审批",
           impact: "发送单聊",
           status: "pending",
@@ -294,11 +345,11 @@ describe("botReconcile & helpers", () => {
     expect(merged[1]?.localPending).toBe(true);
   });
 
-  it("classifies server-driven approval cards, folds unclosed code fences safely, and builds DingTalk auth URLs", () => {
+  it("classifies server-driven approval cards and folds unclosed code fences safely", () => {
     const meta = classifyApprovalCard({
       id: "a1",
       botId: "b1",
-      actionTitle: "发送钉钉消息给张三",
+      actionTitle: "发送消息给张三",
       actionDetail: "确认进度（参考上下文：上次说周三给反馈）",
       proposedAction: "你好张三，请问最新进展如何？",
       editableDraft: true,
@@ -306,31 +357,31 @@ describe("botReconcile & helpers", () => {
       status: "pending",
       createdAt: 100,
       presentation: {
-        provider: "dingtalk",
-        providerLabel: "钉钉",
+        provider: "chat-hub",
+        providerLabel: "团队消息",
         tone: "info",
         icon: "send",
-        tagLabel: "钉钉外发确认",
+        tagLabel: "消息外发确认",
         sectionLabel: "待发送内容",
         summaryFields: [{ label: "接收人", value: "张三", highlight: true }],
       },
     });
-    expect(meta.kind).toBe("dingtalk");
-    expect(meta.providerKey).toBe("dingtalk");
+    expect(meta.kind).toBe("connector");
+    expect(meta.providerKey).toBe("chat-hub");
     expect(meta.summaryFields).toHaveLength(1);
     expect(meta.contextText).toBe("上次说周三给反馈");
 
-    const jzMeta = classifyApprovalCard({
+    const deployMeta = classifyApprovalCard({
       id: "a2",
       botId: "b1",
-      actionTitle: "触发九州生产发布",
+      actionTitle: "触发生产发布",
       actionDetail: "发布主站服务",
       impact: "生产环境变更",
       status: "pending",
       createdAt: 101,
       presentation: {
-        provider: "jiuzhou",
-        providerLabel: "九州发布",
+        provider: "deploy-hub",
+        providerLabel: "发布平台",
         riskLevel: "high",
         tone: "danger",
         icon: "shield",
@@ -342,10 +393,10 @@ describe("botReconcile & helpers", () => {
         ],
       },
     });
-    expect(jzMeta.kind).toBe("danger");
-    expect(jzMeta.isHighRisk).toBe(true);
-    expect(jzMeta.providerKey).toBe("jiuzhou");
-    expect(jzMeta.warnings).toHaveLength(1);
+    expect(deployMeta.kind).toBe("danger");
+    expect(deployMeta.isHighRisk).toBe(true);
+    expect(deployMeta.providerKey).toBe("deploy-hub");
+    expect(deployMeta.warnings).toHaveLength(1);
 
     const fallbackDevice = classifyApprovalCard({
       id: "a3",
@@ -363,13 +414,6 @@ describe("botReconcile & helpers", () => {
     const folded = foldMessageText(longCode, 300, 8);
     expect(folded.folded).toBe(true);
     expect((folded.preview.match(/^```/gm) ?? []).length % 2).toBe(0);
-
-    const urls = resolveDingTalkAuthUrls(
-      "https://login.dingtalk.com/oauth2/device/verify.htm",
-      "ABCD-1234",
-    );
-    expect(urls.webUrl).toContain("user_code=ABCD-1234");
-    expect(urls.appUrl).toContain("dingtalk://dingtalkclient/page/link");
 
     expect(
       isForegroundCompletionMessage({
@@ -439,19 +483,19 @@ describe("Gateway Bot UI surfaces", () => {
           id: "apr_1",
           botId: "bot_research",
           routineId: "rt_1",
-          actionTitle: "发送钉钉单聊给王五",
+          actionTitle: "发送单聊消息给王五",
           actionDetail: "确认需求评审时间",
           proposedAction: "王五你好，方便确认一下评审时间吗？",
           editableDraft: true,
-          impact: "向同事发送一条钉钉消息",
+          impact: "向同事发送一条单聊消息",
           status: "pending",
           createdAt: 1700000001000,
           presentation: {
-            provider: "dingtalk",
-            providerLabel: "钉钉",
+            provider: "chat-hub",
+            providerLabel: "团队消息",
             tone: "info",
             icon: "send",
-            tagLabel: "钉钉外发确认",
+            tagLabel: "消息外发确认",
             sectionLabel: "待发送内容",
             summaryFields: [{ label: "接收人", value: "王五", highlight: true }],
             warnings: ["发送后消息将带有 AI 代发标识。"],
@@ -526,7 +570,7 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
 
-    expect(html).toContain("钉钉外发确认");
+    expect(html).toContain("消息外发确认");
     expect(html).toContain('data-testid="approval-warnings-apr_1"');
     expect(html).toContain('data-testid="approval-fields-apr_1"');
     expect(html).toContain("修改草稿");
@@ -590,16 +634,26 @@ describe("Gateway Bot UI surfaces", () => {
         onSelectBot: vi.fn(),
       }),
     );
-    expect(servicesHtml).toContain("钉钉");
-    expect(servicesHtml).toContain("AntCode 蚂蚁代码");
-    expect(servicesHtml).toContain("Arena 评测平台");
-    expect(servicesHtml).toContain("九州发布");
+    expect(servicesHtml).toContain("团队消息");
+    expect(servicesHtml).toContain("代码托管");
+    expect(servicesHtml).toContain("评测平台");
+    expect(servicesHtml).toContain("发布平台");
     expect(servicesHtml).toContain("个人电脑");
     expect(servicesHtml).toContain("配对新电脑");
-    expect(servicesHtml).toContain('data-testid="bot-connector-dingtalk-menu-btn"');
-    expect(servicesHtml).toContain('data-testid="bot-connector-antcode-connect-btn"');
-    expect(servicesHtml).toContain('data-testid="bot-connector-arena-connect-btn"');
-    expect(servicesHtml).toContain('data-testid="bot-connector-jiuzhou-connect-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-chat-hub-menu-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-git-host-connect-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-eval-suite-connect-btn"');
+    expect(servicesHtml).toContain('data-testid="bot-connector-deploy-hub-connect-btn"');
+
+    // 当网关未下发任何连接器（例如公网/未授权用户）时，平台服务区块完全隐藏，不泄露任何平台卡片。
+    const emptyServicesHtml = renderZh(
+      createElement(BotServicesView, {
+        model: stubModel({ connectorDescriptors: [], connectors: {} }),
+        onSelectBot: vi.fn(),
+      }),
+    );
+    expect(emptyServicesHtml).not.toContain('data-testid="bot-platform-connectors-group"');
+    expect(emptyServicesHtml).toContain("个人电脑");
   });
 
   it("shows stop only when busy with empty draft, and switches back to send as soon as user types", () => {
@@ -644,7 +698,7 @@ describe("Gateway Bot UI surfaces", () => {
   it("partitions bot roster into on-duty vs standby, aggregates pending approvals, and hides brain files", () => {
     const activeBot = sampleBot({
       id: "bot_dt",
-      name: "蚂蚁钉工作管家",
+      name: "团队协同管家",
       computerState: "working",
       pendingApprovalCount: 1,
       activeRoutineCount: 1,
@@ -670,32 +724,32 @@ describe("Gateway Bot UI surfaces", () => {
       approval: {
         id: "apr_dt_1",
         botId: "bot_dt",
-        actionTitle: "发送钉钉单聊给林骁",
+        actionTitle: "发送单聊消息给林骁",
         actionDetail: "确认发版窗口",
         proposedAction: "林骁你好，今晚能合主干吗？",
         editableDraft: true,
-        impact: "发送一条钉钉单聊",
+        impact: "发送一条单聊消息",
         status: "pending",
         createdAt: 1700000005000,
         presentation: {
-          provider: "dingtalk",
-          providerLabel: "钉钉",
+          provider: "chat-hub",
+          providerLabel: "团队消息",
           tone: "info",
           icon: "send",
-          tagLabel: "钉钉外发确认",
+          tagLabel: "消息外发确认",
         },
       },
     };
     expect(findBotsNeedingApprovalHydration([activeBot, standbyBot], {})).toEqual(["bot_dt"]);
     const items = collectPendingApprovals([activeBot, standbyBot], { bot_dt: [msgWithApproval] });
     expect(items).toHaveLength(1);
-    expect(items[0]?.providerKey).toBe("dingtalk");
+    expect(items[0]?.providerKey).toBe("chat-hub");
     expect(collectApprovalInboxCategories(items)).toEqual([
-      { key: "dingtalk", label: "钉钉", count: 1 },
+      { key: "chat-hub", label: "团队消息", count: 1 },
     ]);
     expect(countGlobalPendingApprovals([activeBot, standbyBot], items)).toBe(1);
-    expect(filterApprovalInboxItems(items, "dingtalk")).toHaveLength(1);
-    expect(filterApprovalInboxItems(items, "jiuzhou")).toHaveLength(0);
+    expect(filterApprovalInboxItems(items, "chat-hub")).toHaveLength(1);
+    expect(filterApprovalInboxItems(items, "deploy-hub")).toHaveLength(0);
 
     const inboxHtml = renderZh(
       createElement(BotApprovalInbox, {
@@ -711,7 +765,7 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
     expect(inboxHtml).toContain("待你拍板");
-    expect(inboxHtml).toContain("蚂蚁钉工作管家");
+    expect(inboxHtml).toContain("团队协同管家");
     expect(inboxHtml).toContain("查看原对话");
 
     const quietSidebarHtml = renderZh(
@@ -722,7 +776,8 @@ describe("Gateway Bot UI surfaces", () => {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
-        dingTalk: stubModel().dingTalkConnector,
+        connectorDescriptors: stubModel().connectorDescriptors,
+        connectors: stubModel().connectors,
         bots: [activeBot, standbyBot],
         pendingApprovalTotal: 0,
         selectedBotId: "bot_dt",
@@ -864,7 +919,7 @@ describe("Gateway Bot UI surfaces", () => {
         approval: {
           id: "apr_dc_1",
           botId: "bot_research",
-          actionTitle: "发送钉钉单聊给王五",
+          actionTitle: "发送单聊消息给王五",
           actionDetail: "确认评审时间",
           proposedAction: "王五你好，下午三点方便评审吗？",
           editableDraft: true,
@@ -914,11 +969,25 @@ describe("Gateway Bot UI surfaces", () => {
     );
     expect(boundariesHtml).toContain("settings-group-card");
     expect(boundariesHtml).toContain("settings-field-row");
-    expect(boundariesHtml).toContain("钉钉单聊代发");
-    expect(boundariesHtml).toContain("AntCode 蚂蚁代码");
-    expect(boundariesHtml).toContain("Arena 评测平台");
-    expect(boundariesHtml).toContain("九州发布");
+    expect(boundariesHtml).toContain("单聊代发消息");
+    expect(boundariesHtml).toContain("代码托管");
+    expect(boundariesHtml).toContain("评测平台");
+    expect(boundariesHtml).toContain("发布平台");
     expect(boundariesHtml).toContain("管理连接服务");
+
+    // 无连接器声明时，检查器边界区不渲染任何外部连接器行
+    const emptyBoundariesHtml = renderZh(
+      createElement(BotInspectorPane, {
+        bot: sampleBot(),
+        model: stubModel({ connectorDescriptors: [], connectors: {} }),
+        tab: "overview",
+        onTabChange: vi.fn(),
+        onOpenServices: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(emptyBoundariesHtml).not.toContain("单聊代发消息");
+    expect(emptyBoundariesHtml).not.toContain("代码托管");
   });
 
   it("suppresses auth and empty-list flicker before initial status and bot list resolve", () => {
@@ -929,13 +998,8 @@ describe("Gateway Bot UI surfaces", () => {
       signedIn: false,
       user: null,
       gatewayStatus: null,
-      dingTalk: {
-        provider: "dingtalk" as const,
-        available: false,
-        status: "disconnected" as const,
-        scopes: [],
-        pendingAuth: null,
-      },
+      connectorDescriptors: [],
+      connectors: {},
       bots: [],
       pendingApprovalTotal: 0,
       selectedBotId: null,
@@ -1072,7 +1136,7 @@ describe("Gateway Bot UI surfaces", () => {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
-        dingTalk: stubModel().dingTalkConnector,
+        connectorDescriptors: stubModel().connectorDescriptors,
         connectors: stubModel().connectors,
         bots: [activeBot, standbyBot],
         pendingApprovalTotal: 1,
@@ -1104,7 +1168,7 @@ describe("Gateway Bot UI surfaces", () => {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
-        dingTalk: stubModel().dingTalkConnector,
+        connectorDescriptors: stubModel().connectorDescriptors,
         connectors: stubModel().connectors,
         bots: [activeBot, standbyBot],
         pendingApprovalTotal: 1,
@@ -1218,12 +1282,18 @@ describe("Gateway Bot UI surfaces", () => {
     expect(chatHtml).toContain("查看原问题");
   });
 
-  it("humanizes technical activity/steps/errors, formats three-part errors, and renders multi-platform watches", () => {
-    expect(humanizeBotActivity("正在调用网关工具 jiuzhou_deploy_status")).toBe(
-      "正在查看九州发布进度…",
-    );
-    expect(humanizeBotActivity("连接云端沙箱 pa-sandboxd")).toBe("正在准备中…");
-    expect(humanizeStepLabel("调用网关工具 antcode_create_pr")).toBe("处理代码仓库");
+  it("humanizes technical activity/steps/errors with gateway toolLabels, formats three-part errors, and renders multi-platform watches", () => {
+    setGatewayToolLabels({
+      deploy_status: "查看发布进度",
+      git_create_pr: "处理代码仓库",
+    });
+    try {
+      expect(humanizeBotActivity("正在调用网关工具 deploy_status")).toBe("正在查看发布进度…");
+      expect(humanizeBotActivity("连接云端沙箱 sandboxd")).toBe("正在准备中…");
+      expect(humanizeStepLabel("调用网关工具 git_create_pr")).toBe("处理代码仓库");
+    } finally {
+      setGatewayToolLabels(null);
+    }
     expect(humanizeErrorMessage("context deadline exceeded", 3)).toContain("已完成 3 步操作");
     expect(humanizeErrorMessage("HTTP 429 TPM rate limit")).toContain("短暂限流");
     expect(formatAssistantWaitHint(8)).toBe("");
@@ -1235,11 +1305,11 @@ describe("Gateway Bot UI surfaces", () => {
     expect(errCopy.guidance).toContain("数据安全");
     expect(errCopy.detail).toBe("HTTP 503 Bad Gateway");
 
-    const jzWatch: BotAsyncWatch = {
-      id: "w_jz_1",
+    const deployWatch: BotAsyncWatch = {
+      id: "w_dp_1",
       botId: "bot_research",
       ownerUserId: "u_1",
-      provider: "jiuzhou",
+      provider: "deploy-hub",
       watchKind: "deploy_release",
       externalRefId: "RDPY-20261127",
       targetSummary: "areal-web 灰度发布",
@@ -1249,11 +1319,11 @@ describe("Gateway Bot UI surfaces", () => {
       updatedAt: 2000,
       expiresAt: 9999999999999,
     };
-    const dtWatch: BotAsyncWatch = {
-      id: "w_dt_1",
+    const chatWatch: BotAsyncWatch = {
+      id: "w_ch_1",
       botId: "bot_research",
       ownerUserId: "u_1",
-      provider: "dingtalk",
+      provider: "chat-hub",
       watchKind: "group_watch",
       externalRefId: "cid_123",
       targetSummary: "发版群",
@@ -1263,15 +1333,16 @@ describe("Gateway Bot UI surfaces", () => {
       updatedAt: 2000,
       expiresAt: 9999999999999,
     };
-    const projected = asyncWatchToExternalThread(dtWatch);
+    const projected = asyncWatchToExternalThread(chatWatch);
     expect(projected.status).toBe("watching");
-    expect(projected.channel).toBe("dingtalk_group_watch");
+    expect(projected.channel).toBe("external_group_watch");
 
     const stripHtml = renderZh(
       createElement(BotProgressStrip, {
         routines: [],
         threads: [projected],
-        watches: [dtWatch, jzWatch],
+        watches: [chatWatch, deployWatch],
+        connectorDescriptors: sampleConnectorDescriptors(),
         onCheckThread: vi.fn(async () => ({ ok: true, foundReply: false, message: "" })),
         onCloseThread: vi.fn(async () => ({ ok: true })),
         onCheckWatch: vi.fn(async () => ({ ok: true, foundActivity: false, message: "" })),
@@ -1280,7 +1351,7 @@ describe("Gateway Bot UI surfaces", () => {
         onOpenRoutinesTab: vi.fn(),
       }),
     );
-    expect(stripHtml).toContain("九州发布监听中");
+    expect(stripHtml).toContain("发布平台监听中");
     expect(stripHtml).toContain("areal-web 灰度发布");
 
     const errorMsgHtml = renderZh(
@@ -1293,11 +1364,11 @@ describe("Gateway Bot UI surfaces", () => {
             role: "assistant",
             kind: "error",
             content: "context deadline exceeded",
-            steps: [{ label: "调用网关工具 antcode_push", status: "done" }],
+            steps: [{ label: "调用网关工具 git_push", status: "done" }],
             createdAt: 1700000000000,
           },
         ],
-        activity: { active: true, phase: "working", label: "连接云端沙箱 pa-sandboxd" },
+        activity: { active: true, phase: "working", label: "连接云端沙箱 sandboxd" },
         unknownSubmission: null,
         reconciling: false,
         resolvingApproval: {},
@@ -1317,12 +1388,12 @@ describe("Gateway Bot UI surfaces", () => {
     expect(errorMsgHtml).toContain("已完成 1 步操作");
     expect(errorMsgHtml).not.toContain("context deadline exceeded");
     expect(errorMsgHtml).toContain("正在准备中…");
-    expect(errorMsgHtml).not.toContain("pa-sandboxd");
+    expect(errorMsgHtml).not.toContain("sandboxd");
   });
 
-  it("enforces strict external auth URL validation, watch revision merging, and replied/escalated DingTalk follow-ups", async () => {
-    expect(validateSafeExternalAuthUrl("https://login.dingtalk.com/oauth2?x=1")).toBe(
-      "https://login.dingtalk.com/oauth2?x=1",
+  it("enforces strict external auth URL validation, watch revision merging, and replied/escalated external follow-ups", async () => {
+    expect(validateSafeExternalAuthUrl("https://auth.example.com/oauth2?x=1")).toBe(
+      "https://auth.example.com/oauth2?x=1",
     );
     expect(validateSafeExternalAuthUrl("http://localhost:8080/cb")).toBe(
       "http://localhost:8080/cb",
@@ -1334,15 +1405,15 @@ describe("Gateway Bot UI surfaces", () => {
     expect(validateSafeExternalAuthUrl("http://localhost.evil.com/auth")).toBeNull();
     expect(validateSafeExternalAuthUrl("http://127.0.0.1.attacker.test/auth")).toBeNull();
     expect(validateSafeExternalAuthUrl("https://user:pass@example.com/auth")).toBeNull();
-    expect(validateSafeExternalAuthUrl("dingtalk://dingtalkclient/page/link?url=x")).toBeNull();
+    expect(validateSafeExternalAuthUrl("custom-scheme://app/link?url=x")).toBeNull();
     await expect(openInBrowser("http://localhost.evil.com/auth")).rejects.toThrow("HTTPS");
 
     // 非法授权链接不得提供打开或复制入口，且应展示安全提示
     const unsafeModel = stubModel({
       connectors: {
-        ...createDefaultConnectorsMap(),
-        jiuzhou: {
-          provider: "jiuzhou",
+        ...stubModel().connectors,
+        "deploy-hub": {
+          provider: "deploy-hub",
           authMode: "oauth_browser",
           available: true,
           status: "pending_auth",
@@ -1357,11 +1428,11 @@ describe("Gateway Bot UI surfaces", () => {
     const unsafeCardHtml = renderZh(
       createElement(BotOAuthConnectorCard, {
         model: unsafeModel,
-        provider: "jiuzhou",
+        provider: "deploy-hub",
         authMode: "oauth_browser",
-        testIdPrefix: "bot-connector-jiuzhou",
-        title: "九州发布",
-        iconKind: "jiuzhou",
+        testIdPrefix: "bot-connector-deploy-hub",
+        title: "发布平台",
+        iconKind: "deploy",
         disconnectedDescription: "desc",
         disconnectTitle: "disconnect",
         disconnectDescription: "desc",
@@ -1369,8 +1440,8 @@ describe("Gateway Bot UI surfaces", () => {
         onSelectBot: vi.fn(),
       }),
     );
-    expect(unsafeCardHtml).not.toContain('data-testid="bot-connector-jiuzhou-open-url-btn"');
-    expect(unsafeCardHtml).not.toContain('data-testid="bot-connector-jiuzhou-copy-url-btn"');
+    expect(unsafeCardHtml).not.toContain('data-testid="bot-connector-deploy-hub-open-url-btn"');
+    expect(unsafeCardHtml).not.toContain('data-testid="bot-connector-deploy-hub-copy-url-btn"');
     expect(unsafeCardHtml).toContain("不符合 HTTPS 安全策略");
 
     // Watch revision 合并：已停止的高版本记录不被旧轮询响应复活
@@ -1378,9 +1449,9 @@ describe("Gateway Bot UI surfaces", () => {
       id: "w_race",
       botId: "bot_research",
       ownerUserId: "u_1",
-      provider: "jiuzhou",
+      provider: "deploy-hub",
       watchKind: "deploy_release",
-      externalRefId: "jz-100",
+      externalRefId: "dp-100",
       lastStatus: "closed",
       active: false,
       revision: 3,
@@ -1399,12 +1470,12 @@ describe("Gateway Bot UI surfaces", () => {
     expect(merged.active).toBe(false);
     expect(merged.revision).toBe(3);
 
-    // 钉钉单聊 replied / escalated 即使网关标为 active=false 仍保留跟进动作，而关闭的群监控不保留
+    // 外部单聊 replied / escalated 即使网关标为 active=false 仍保留跟进动作，而关闭的群监控不保留
     const repliedDm: BotAsyncWatch = {
       id: "w_dm_replied",
       botId: "bot_research",
       ownerUserId: "u_1",
-      provider: "dingtalk",
+      provider: "chat-hub",
       watchKind: "dm_reply",
       externalRefId: "peer_1",
       targetSummary: "同步上线时间",
@@ -1419,7 +1490,7 @@ describe("Gateway Bot UI surfaces", () => {
       id: "w_dm_escalated",
       botId: "bot_research",
       ownerUserId: "u_1",
-      provider: "dingtalk",
+      provider: "chat-hub",
       watchKind: "dm_reply",
       externalRefId: "peer_2",
       targetSummary: "催办审批",
@@ -1434,7 +1505,7 @@ describe("Gateway Bot UI surfaces", () => {
       id: "w_grp_closed",
       botId: "bot_research",
       ownerUserId: "u_1",
-      provider: "dingtalk",
+      provider: "chat-hub",
       watchKind: "group_watch",
       externalRefId: "grp_1",
       lastStatus: "stopped",
@@ -1464,7 +1535,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(stripHtml).toContain("等 李华 回复");
   });
 
-  it("renders Artideck A/B/C parity: quiet inbound toast, live steer tag, diff tinting, 3-tier 14-bot roster, 4 resilience states, and 10-second onboarding", () => {
+  it("renders workbench parity: quiet inbound toast, live steer tag, diff tinting, 3-tier 14-bot roster, 4 resilience states, and 10-second onboarding", () => {
     // 1. A1 quietMode: 静默监听零占位，仅外部同事新回信时轻浮 1 行
     const quietRoutine: BotRoutine = {
       id: "rt_quiet",
@@ -1504,7 +1575,7 @@ describe("Gateway Bot UI surfaces", () => {
           {
             id: "th_replied",
             botId: "bot_research",
-            channel: "dingtalk_dm",
+            channel: "external_dm",
             peerName: "林晓",
             purpose: "确认合并时间",
             status: "replied",
@@ -1521,7 +1592,7 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
     expect(toastStripHtml).toContain('data-testid="bot-inbound-toast"');
-    expect(toastStripHtml).toContain("林晓 刚回复钉钉");
+    expect(toastStripHtml).toContain("林晓 有新回复");
     expect(toastStripHtml).toContain("带入追问");
 
     // 2. A1/A2/B2: 实时插话眉标 + 流式光标 + 折叠渐隐 + Diff 增删着色 + 1 行审批结算 + WS 断线与服务过期恢复卡
@@ -1550,7 +1621,7 @@ describe("Gateway Bot UI surfaces", () => {
             approval: {
               id: "apr_done_1",
               botId: "bot_research",
-              actionTitle: "发给林晓 · 钉钉单聊",
+              actionTitle: "发给林晓 · 单聊消息",
               actionDetail: "",
               impact: "",
               status: "approved",
@@ -1567,7 +1638,7 @@ describe("Gateway Bot UI surfaces", () => {
             card: {
               version: "1",
               cardId: "diff_1",
-              title: "AntCode MR #482",
+              title: "PR #482",
               blocks: [
                 {
                   type: "code_diff",
@@ -1600,7 +1671,7 @@ describe("Gateway Bot UI surfaces", () => {
         resolvingApproval: {},
         answeringPrompt: {},
         streamDisconnected: true,
-        expiredService: { provider: "dingtalk", label: "钉钉" },
+        expiredService: { provider: "chat-hub", label: "团队消息" },
         steeredMsgIds: new Set(["m_steer"]),
         onReconnectStream: vi.fn(),
         onReauthExpiredService: vi.fn(),
@@ -1625,7 +1696,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(dynamicHtml).toContain("bot-stream-cursor");
     expect(dynamicHtml).toContain('data-testid="bot-ws-disconnected-notice"');
     expect(dynamicHtml).toContain('data-testid="bot-expired-service-notice"');
-    expect(dynamicHtml).toContain("重新授权钉钉");
+    expect(dynamicHtml).toContain("重新授权团队消息");
 
     // 3. B2 waking 居中唤醒态（不阻塞输入）
     const wakingHtml = renderZh(
@@ -1653,8 +1724,8 @@ describe("Gateway Bot UI surfaces", () => {
 
     // 4. B1 14-Bot 扩容：3 级轻分组（待拍板 / 值班运行中 / 静默待命）+ 自动常显搜索框
     const manyBots = [
-      sampleBot({ id: "b1", name: "钉钉管家", pendingApprovalCount: 1, activeRoutineCount: 0 }),
-      sampleBot({ id: "b2", name: "九州值班", pendingApprovalCount: 0, computerState: "working" }),
+      sampleBot({ id: "b1", name: "协同管家", pendingApprovalCount: 1, activeRoutineCount: 0 }),
+      sampleBot({ id: "b2", name: "发布值班", pendingApprovalCount: 0, computerState: "working" }),
       ...Array.from({ length: 6 }, (_, i) =>
         sampleBot({
           id: `b_idle_${i}`,
@@ -1673,7 +1744,7 @@ describe("Gateway Bot UI surfaces", () => {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
-        dingTalk: stubModel().dingTalkConnector,
+        connectorDescriptors: stubModel().connectorDescriptors,
         connectors: stubModel().connectors,
         bots: manyBots,
         pendingApprovalTotal: 1,
@@ -1718,6 +1789,7 @@ describe("Gateway Bot UI surfaces", () => {
     const createDialogHtml = renderZh(
       createElement(CreateBotCeremonyForm, {
         initialCount: 1,
+        connectorDescriptors: stubModel().connectorDescriptors,
         connectors: stubModel().connectors,
         userDevices: [
           {
@@ -1744,8 +1816,20 @@ describe("Gateway Bot UI surfaces", () => {
     expect(createDialogHtml).toContain("暂不创建");
     expect(createDialogHtml).toContain("bot-ceremony-identity-card");
     expect(createDialogHtml).toContain("bot-ceremony-tpl-grid");
-    expect(createDialogHtml).toContain("钉钉（发前审批）");
+    expect(createDialogHtml).toContain("团队消息（发前审批）");
     expect(createDialogHtml).toContain('data-testid="create-bot-device-grant-dev_mbp"');
+
+    // 无连接器声明且无设备时，不渲染平台授权徽标
+    const emptyCreateHtml = renderZh(
+      createElement(CreateBotCeremonyForm, {
+        initialCount: 0,
+        connectorDescriptors: [],
+        connectors: {},
+        userDevices: [],
+        onCreate: vi.fn(async () => sampleBot()),
+      }),
+    );
+    expect(emptyCreateHtml).not.toContain("bot-ceremony-grant-badge");
   });
 
   it("renders Codex review regressions: device loading/error, partial grant retry/verify, inspector watches, and mobile back nav", () => {
@@ -1803,14 +1887,14 @@ describe("Gateway Bot UI surfaces", () => {
     expect(grantStepHtml).toContain('data-testid="create-bot-grant-verify-dev_unk"');
     expect(grantStepHtml).toContain('data-testid="create-bot-grant-enter-chat"');
 
-    // 2. 右侧检查器“任务”页展示正在监听的钉钉协同与外部监听，支持聚焦高亮、检查、拟回复与停止
+    // 2. 右侧检查器“任务”页展示正在监听的外部协同与平台监听，支持聚焦高亮、检查、拟回复与停止
     const watchModel = stubModel({
       threadsByBot: {
         bot_research: [
           {
-            id: "w_dt_1",
+            id: "w_ch_1",
             botId: "bot_research",
-            channel: "dingtalk_dm",
+            channel: "external_dm",
             peerName: "林晓",
             status: "replied",
             purpose: "同步发布窗口",
@@ -1823,13 +1907,13 @@ describe("Gateway Bot UI surfaces", () => {
       activeWatchesByBot: {
         bot_research: [
           {
-            id: "w_jz_1",
+            id: "w_dp_1",
             botId: "bot_research",
             ownerUserId: "u_1",
-            provider: "jiuzhou",
+            provider: "deploy-hub",
             watchKind: "release_status",
             externalRefId: "REL-882",
-            targetSummary: "九州发布单 #882",
+            targetSummary: "发布单 #882",
             lastStatus: "灰度 30% 观察中",
             active: true,
             revision: 1,
@@ -1845,20 +1929,20 @@ describe("Gateway Bot UI surfaces", () => {
         bot: sampleBot(),
         model: watchModel,
         tab: "routines",
-        focusWatchId: "w_jz_1",
+        focusWatchId: "w_dp_1",
         onTabChange: vi.fn(),
         onDraftFollowUp: vi.fn(),
         onClose: vi.fn(),
       }),
     );
     expect(routinesHtml).toContain('data-testid="inspector-watches-section"');
-    expect(routinesHtml).toContain('data-testid="inspector-watch-w_dt_1"');
-    expect(routinesHtml).toContain('data-testid="inspector-watch-draft-w_dt_1"');
-    expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_dt_1"');
-    expect(routinesHtml).toContain('data-testid="inspector-watch-w_jz_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-w_ch_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-draft-w_ch_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_ch_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-w_dp_1"');
     expect(routinesHtml).toContain("bot-inspector-card is-focused");
-    expect(routinesHtml).toContain('data-testid="inspector-watch-check-w_jz_1"');
-    expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_jz_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-check-w_dp_1"');
+    expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_dp_1"');
 
     // 3. 窄屏移动端返回列表按钮挂载在审批箱与服务页
     const inboxMobileHtml = renderZh(

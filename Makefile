@@ -21,7 +21,7 @@ endif
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size lazy-mcp-compare \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene lazy-mcp-compare \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -144,7 +144,10 @@ check-transitional: ## 名字带 legacy/compat 的代码要写“过渡：到 <�
 check-rust-size: ## 输出 Rust 文件体积优化信号（不作为失败门禁）
 	python3 scripts/check-rust-size.py
 
-check-changed: check-refs check-transitional check-rust-size ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
+check-public-hygiene: ## 检查全仓不含内部域名/词汇、本机路径与高置信密钥
+	python3 scripts/check-public-hygiene.py
+
+check-changed: check-refs check-transitional check-rust-size check-public-hygiene ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
 	python3 scripts/check-changed.py --base "$(CI_BASE)" $(ARGS)
 
 ci-gui-static: ## 共享计划的 GUI 提交前静态、类型、生产构建与预算检查
@@ -194,7 +197,7 @@ integration-boundaries: ## 检查独立构建、发行与产品代码不依赖�
 launcher-test: build ## 构建后验证真实 Rust launcher；缺二进制必须失败
 	python3 -m unittest discover -s scripts/launcher-tests
 
-script-test: integration-boundaries ## 无需产品二进制的脚本、perf 与文档离线回归
+script-test: integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
 	python3 scripts/check-docs.py
 	node --test scripts/local-service-wait.test.mjs
 	node --test scripts/persisted-state-fixture.test.mjs

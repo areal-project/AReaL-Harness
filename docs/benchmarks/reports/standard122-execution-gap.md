@@ -17,7 +17,7 @@
 | 标识 | 位置 |
 |---|---|
 | E | 评测包的 `04_质量审计与复验证据/standard122-r3p12-20261019/` |
-| P | 评测包的 `02_EnvArena_上传包与线上发布/standard122-r3p12-20261019/` |
+| P | 评测包的 `benchmark-package/standard122-r3p12-20261019/` |
 | D | `E/documents-trajectory-analysis-v1/` |
 | N | `D/normalized/<engine>/<model>/<case>.json`；事件序号按数组从 1 开始 |
 | T | `E/tasks/<engine>/<model>/<case>/<sha256(task_id)前16位>/` |
@@ -101,7 +101,7 @@ DSH 对应四题均通过自动门禁，Codex 只通过其中两题。可归纳�
 
 ### 3.2 验证路径与交付路径不是同一个位置
 
-`N/areal/qwen/bx-doc-controls.json` 事件 11 已观察到模板实际位于 `/envarena/workspace/inputs`；事件 19、31 却把产物写到 `/var/lib/ah-state-…/repo/output/completed.docx`。事件 31 的重新加载、内容控件及保留性检查成功，最终自报完成；assessment 报候选目录缺 `completed.docx`。原生回执也是 OK，15 次请求且未耗尽预算。
+`N/areal/qwen/bx-doc-controls.json` 事件 11 已观察到模板实际位于 `/workspace/inputs`；事件 19、31 却把产物写到 `/var/lib/ah-state-…/repo/output/completed.docx`。事件 31 的重新加载、内容控件及保留性检查成功，最终自报完成；assessment 报候选目录缺 `completed.docx`。原生回执也是 OK，15 次请求且未耗尽预算。
 
 DSH/Codex 同题均为 1。此例说明：**验证了一个正确文件，不等于把它交到用户要求的位置**。Core 的 workspace URI、真实 cwd、私有状态根和 scratch 都可同时存在；模型拼出一个看似合理的 `repo` 不会自动映射成 workspace。改进边界是统一并显式呈现有效工作根、保持相对输出路径、核验最终交付集合；不是根据某个评测私有绝对路径写特例。
 

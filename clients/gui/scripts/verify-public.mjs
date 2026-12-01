@@ -60,7 +60,7 @@ async function scan(dir) {
       )
         rendererBridgeBypasses.push(rel);
       assert.ok(
-        !/\/Users\/|registry\.npmmirror|registry\.npm\.alibaba|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(
+        !/\/Users\/|\/private\/var\/folders\/|registry\.npmmirror|registry\.npm\.alibaba|alipay\.com|antgroup|antfin|antchat|antcode|jiuzhou|playforge|arenaonline|pa-sandboxd|蚂蚁集团|蚂蚁钉|蚂蚁代码|九州发布|\bBUC\b|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/i.test(
           text,
         ),
         `Private source value: ${rel}`,

@@ -23,6 +23,7 @@ import type {
   BotUser,
   BotUserIdentity,
   ConfigureGatewayParams,
+  ConnectorDescriptor,
   CreateBotParams,
   DeviceCodexJob,
   DevicePairingAppInit,
@@ -30,6 +31,7 @@ import type {
   DeviceSandboxMode,
   OAuthCLIConnectorState,
   PlatformConnectorProvider,
+  QuickBotTemplate,
   UpdateBotParams,
   UploadAttachmentParams,
   UserDevice,
@@ -44,13 +46,14 @@ import type {
 } from "./botTypes.js";
 import {
   asyncWatchToExternalThread,
-  createDefaultConnectorsMap,
   createDefaultConnectorState,
   detectDeviceTimezone,
+  isExternalThreadWatch,
   isPlatformConnectorProvider,
   mergeWatchEntry,
-  PLATFORM_CONNECTOR_PROVIDERS,
+  QUICK_BOT_TEMPLATES,
 } from "./botTypes.js";
+import { setGatewayToolLabels } from "./botUserCopy.js";
 import {
   collectPendingApprovals,
   countGlobalPendingApprovals,
@@ -115,9 +118,14 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const [hydratingApprovals, setHydratingApprovals] = useState(false);
   const [answeringPrompt, setAnsweringPrompt] = useState<Record<string, boolean>>({});
 
+  const [connectorDescriptors, setConnectorDescriptors] = useState<ConnectorDescriptor[]>([]);
+  const connectorDescriptorsRef = useRef(connectorDescriptors);
+  connectorDescriptorsRef.current = connectorDescriptors;
+  const [gatewayQuickTemplates, setGatewayQuickTemplates] = useState<QuickBotTemplate[]>([]);
+
   const [connectors, setConnectors] = useState<
     Record<PlatformConnectorProvider, OAuthCLIConnectorState>
-  >(() => createDefaultConnectorsMap());
+  >({});
   const connectorsRef = useRef(connectors);
   connectorsRef.current = connectors;
 
@@ -132,12 +140,7 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const accountEpochRef = useRef(0);
   const hostAuthEpochRef = useRef<number | undefined>(undefined);
   hostAuthEpochRef.current = gatewayStatus?.authEpoch;
-  const connectorVersionRef = useRef<Record<PlatformConnectorProvider, number>>({
-    dingtalk: 0,
-    antcode: 0,
-    arena: 0,
-    jiuzhou: 0,
-  });
+  const connectorVersionRef = useRef<Record<PlatformConnectorProvider, number>>({});
   const toolOpsVersionRef = useRef<Record<string, number>>({});
   const lastAuthIdentityRef = useRef("");
   const unknownByBotRef = useRef<Record<string, BotUnknownSubmission | null>>({});
@@ -161,8 +164,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
 
   const resetSignedInData = useCallback(() => {
     accountEpochRef.current += 1;
-    connectorVersionRef.current = { dingtalk: 0, antcode: 0, arena: 0, jiuzhou: 0 };
+    connectorVersionRef.current = {};
     toolOpsVersionRef.current = {};
+    setGatewayToolLabels(null);
     lastAuthIdentityRef.current = "";
     botSeqRef.current = {};
     lastFgEventMsRef.current = {};
@@ -192,7 +196,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     setComputerByBot({});
     setResolvingApproval({});
     setAnsweringPrompt({});
-    setConnectors(createDefaultConnectorsMap());
+    setConnectorDescriptors([]);
+    setGatewayQuickTemplates([]);
+    setConnectors({});
     setUserDevices([]);
     setUserDevicesLoadState("idle");
     setBotDevicesByBot({});
@@ -350,10 +356,10 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
         let watches: BotAsyncWatch[] = Array.isArray(res.data.watches) ? res.data.watches : [];
         let ops = Array.isArray(res.data.ops) ? res.data.ops : [];
 
-        // 网关全平台聚合接口单次共享 20 条上限；达到上限时按平台分片补齐，避免其他平台的活跃监听被截断。
-        if (watches.length >= 20) {
+        // 网关全平台聚合接口单次共享 20 条上限；达到上限时按当前网关下发的平台分片补齐，避免其他平台的活跃监听被截断。
+        if (watches.length >= 20 && connectorDescriptorsRef.current.length > 0) {
           const perProviderResults = await Promise.all(
-            PLATFORM_CONNECTOR_PROVIDERS.map((p) => service.getBotToolOps(botId, p)),
+            connectorDescriptorsRef.current.map((d) => service.getBotToolOps(botId, d.provider)),
           );
           if (epoch !== accountEpochRef.current) return null;
           if ((toolOpsVersionRef.current[botId] ?? 0) !== startVer) {
@@ -627,14 +633,51 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
   const loadAllConnectors = useCallback(
     async (mode: "cached" | "verify-active" = "cached") => {
       if (!service || !signedInRef.current) return;
-      await Promise.all(
-        PLATFORM_CONNECTOR_PROVIDERS.map((provider) => {
-          const st = connectorsRef.current[provider]?.status;
-          const shouldVerify =
-            mode === "verify-active" && (st === "connected" || st === "pending_auth");
-          return loadConnector(provider, shouldVerify);
-        }),
+      const epoch = accountEpochRef.current;
+      const startVersions: Record<string, number> = { ...connectorVersionRef.current };
+      const res = await service.listOAuthConnectors(mode === "verify-active");
+      if (epoch !== accountEpochRef.current) return;
+      if (!res.ok || !res.data) return;
+      const validDescriptors = (
+        Array.isArray(res.data.connectors) ? res.data.connectors : []
+      ).filter((item): item is ConnectorDescriptor =>
+        Boolean(
+          item && isPlatformConnectorProvider(item.provider) && typeof item.title === "string",
+        ),
       );
+      setConnectorDescriptors(validDescriptors);
+      setGatewayToolLabels(res.data.toolLabels ?? null);
+      setGatewayQuickTemplates(
+        Array.isArray(res.data.quickTemplates) ? res.data.quickTemplates : [],
+      );
+      setConnectors((prev) => {
+        const next: Record<PlatformConnectorProvider, OAuthCLIConnectorState> = {};
+        for (const desc of validDescriptors) {
+          const currentVer = connectorVersionRef.current[desc.provider] ?? 0;
+          const startVer = startVersions[desc.provider] ?? 0;
+          if (currentVer !== startVer && prev[desc.provider]) {
+            next[desc.provider] = prev[desc.provider]!;
+          } else if (desc.state) {
+            next[desc.provider] = desc.state;
+          } else if (prev[desc.provider]) {
+            next[desc.provider] = prev[desc.provider]!;
+          } else {
+            next[desc.provider] = createDefaultConnectorState(desc.provider, desc.authMode);
+          }
+        }
+        return next;
+      });
+      const missingState = validDescriptors.filter((desc) => !desc.state);
+      if (missingState.length > 0) {
+        await Promise.all(
+          missingState.map((desc) => {
+            const st = connectorsRef.current[desc.provider]?.status;
+            const shouldVerify =
+              mode === "verify-active" && (st === "connected" || st === "pending_auth");
+            return loadConnector(desc.provider, shouldVerify);
+          }),
+        );
+      }
     },
     [loadConnector, service],
   );
@@ -1955,8 +1998,8 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
           setConnectors((prev) => ({
             ...prev,
             [provider]: res.data ?? {
-              ...createDefaultConnectorState(provider),
-              available: prev[provider].available,
+              ...createDefaultConnectorState(provider, prev[provider]?.authMode),
+              available: prev[provider]?.available ?? true,
             },
           }));
         } else {
@@ -2091,7 +2134,14 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     await service.reconnectStream();
   }, [service]);
 
-  const dingTalkConnector = connectors.dingtalk;
+  const quickTemplates = useMemo(() => {
+    const knownProviders = new Set(connectorDescriptors.map((d) => d.provider));
+    const filteredGateway = gatewayQuickTemplates.filter(
+      (tpl) => !tpl.requiresConnector || knownProviders.has(tpl.requiresConnector),
+    );
+    const seen = new Set(filteredGateway.map((t) => t.key));
+    return [...filteredGateway, ...QUICK_BOT_TEMPLATES.filter((t) => !seen.has(t.key))];
+  }, [connectorDescriptors, gatewayQuickTemplates]);
 
   const activeWatchesByBot = useMemo(() => {
     const out: Record<string, BotAsyncWatch[]> = {};
@@ -2104,16 +2154,16 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
 
   const threadsByBot = useMemo(() => {
     const out: Record<string, BotExternalThread[]> = {};
-    // 钉钉协同跟进条从完整监听快照派生：保留活跃单聊/群聊，以及网关标为非活跃但仍待用户处理的 replied / escalated 单聊。
+    // 外部协同跟进条从完整监听快照派生：保留活跃单聊/群聊监听，以及网关标为非活跃但仍待用户处理的 replied / escalated 线程。
     for (const [botId, summary] of Object.entries(toolOpsByBot)) {
-      const dtThreads = (summary.watches ?? [])
-        .filter((w) => w.provider === "dingtalk")
+      const extThreads = (summary.watches ?? [])
+        .filter((w) => isExternalThreadWatch(w, connectorDescriptors))
         .map(asyncWatchToExternalThread)
         .filter((t) => t.status !== "closed");
-      if (dtThreads.length > 0) out[botId] = dtThreads;
+      if (extThreads.length > 0) out[botId] = extThreads;
     }
     return out;
-  }, [toolOpsByBot]);
+  }, [connectorDescriptors, toolOpsByBot]);
 
   const selectedBot = useMemo(
     () => bots.find((b) => b.id === selectedBotId) ?? null,
@@ -2177,8 +2227,9 @@ export function useBotsWorkspace(service: BotServices | undefined, active: boole
     resolvingApproval,
     answeringPrompt,
 
+    connectorDescriptors,
     connectors,
-    dingTalkConnector,
+    quickTemplates,
     userDevices,
     userDevicesLoadState,
     botDevicesByBot,

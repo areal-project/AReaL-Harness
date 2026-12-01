@@ -76,4 +76,4 @@ AReaL 使用关闭调试符号的 macOS arm64 debug/dev 包，Codex 使用官方
 
 40 个历史会话持久化文件逐字节不变；旧 Core 在冷备份私有副本、新 Core 在实际服务读取的完整历史投影规范化后 40/40 一致。最初按 JSON 对象键序计算哈希的检查失败，以及直接拿热存储片段对比归档恢复结果的检查失败均保留；最终比较仅规范化对象键序，不删除字段或改变数组顺序。旧 App、配置和用户数据冷备份保留，可审阅和回退。
 
-[机器摘要](complex-workflow-concurrency.json)保留三组统计、原生验证、剩余问题和部署状态。完整本地材料位于 `/Users/louis/Desktop/Agent训练数据与Benchmark/AReaL-Harness-ComplexWork10-v1.0`：`04_质量审计与复验证据/report.html` 为总入口，包含全部尝试、逐线程时间线、冻结补丁、Codex 源码对照及实际安装回执。原始轨迹未随仓库公开，不能声称第三方已取得全部独立复现材料；未发布 EnvArena，也未据开发集结果改变全局性能默认。
+[机器摘要](complex-workflow-concurrency.json)保留三组统计、原生验证、剩余问题和部署状态。完整本地材料位于 `<local-benchmark-archive>/AReaL-Harness-ComplexWork10-v1.0`：`04_质量审计与复验证据/report.html` 为总入口，包含全部尝试、逐线程时间线、冻结补丁、Codex 源码对照及实际安装回执。原始轨迹未随仓库公开，不能声称第三方已取得全部独立复现材料；未发布 EnvArena，也未据开发集结果改变全局性能默认。

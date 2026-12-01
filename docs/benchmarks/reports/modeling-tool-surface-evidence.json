@@ -3,7 +3,7 @@
   "model": "gpt-6-astra",
   "author_effort": "medium",
   "judge_effort": "max",
-  "resource": "Arena/HTNN; no account fallback",
+  "resource": "eval-gateway; no account fallback",
   "runtime_code_changes": 0,
   "rows": [
     {

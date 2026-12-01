@@ -293,15 +293,15 @@
 | `border-hover` | {"contrast":{"base":11.7,"slope":0.1},"source":"palette.source.preMigration"} |
 | `surface` | {"contrast":{"base":3,"slope":0.03},"source":"palette.source.preMigration"} |
 | `navigation-selected` | {"ratio":[2400,231],"source":"palette.source.preMigration"} |
-| `surface-elevated-mix` | {"value":{"light":4,"dark":7},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex OKLab 抬升卡片与代码块表面混合比例。"} |
-| `surface-tertiary-mix` | {"value":{"light":6.5,"dark":11},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex OKLab 三级嵌套表面混合比例。"} |
-| `surface-glass-opacity` | {"value":{"light":86,"dark":84},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 吸顶摘要头与半透明浮层玻璃不透明度。"} |
-| `border-subtle-mix` | {"contrast":{"base":{"light":5.5,"dark":6},"slope":0.06},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 内嵌极细分隔线 OKLab 对比度响应参数。"} |
-| `activity-summary-opacity` | {"value":60,"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 对话流工具组摘要行 60% 前景阶梯。"} |
+| `surface-elevated-mix` | {"value":{"light":4,"dark":7},"source":"design/foundations/tokens.md；Codex OKLab 抬升卡片与代码块表面混合比例。"} |
+| `surface-tertiary-mix` | {"value":{"light":6.5,"dark":11},"source":"design/foundations/tokens.md；Codex OKLab 三级嵌套表面混合比例。"} |
+| `surface-glass-opacity` | {"value":{"light":86,"dark":84},"source":"design/foundations/tokens.md；Codex 吸顶摘要头与半透明浮层玻璃不透明度。"} |
+| `border-subtle-mix` | {"contrast":{"base":{"light":5.5,"dark":6},"slope":0.06},"source":"design/foundations/tokens.md；Codex 内嵌极细分隔线 OKLab 对比度响应参数。"} |
+| `activity-summary-opacity` | {"value":60,"source":"design/foundations/tokens.md；Codex 对话流工具组摘要行 60% 前景阶梯。"} |
 | `text-floor` | {"value":4.5,"source":"D-005 R-DECISION-023：用户需要阅读的文字（含过程子步骤）对比度不低于 4.5:1；生成时把未达标的文字推深到达标。"} |
-| `activity-child-opacity` | {"value":36,"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 对话流工具组展开子项 36% 前景阶梯。"} |
-| `diff-surface-opacity` | {"value":{"light":10,"dark":14},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 顶栏与回合内 Pin Summary 增删行胶囊柔化底色比例。"} |
-| `focus-ring-soft-opacity` | {"value":{"light":22,"dark":28},"source":"design/archive/research/codex-design-system-review.md#阶段一；Codex 输入框与 Composer 柔和聚焦外发光混合比例。"} |
+| `activity-child-opacity` | {"value":36,"source":"design/foundations/tokens.md；Codex 对话流工具组展开子项 36% 前景阶梯。"} |
+| `diff-surface-opacity` | {"value":{"light":10,"dark":14},"source":"design/foundations/tokens.md；Codex 顶栏与回合内 Pin Summary 增删行胶囊柔化底色比例。"} |
+| `focus-ring-soft-opacity` | {"value":{"light":22,"dark":28},"source":"design/foundations/tokens.md；Codex 输入框与 Composer 柔和聚焦外发光混合比例。"} |
 
 ## 参考值与语义派生
 
@@ -431,15 +431,15 @@
 | `interaction-slider-selected-track` | `{"reference":"workbench-slider-selected-track"}` | `[]` | 输入器推理档位中已选轨道的半透明填充。 renderer/src/workbench.css .composer-slider-track i[data-selected=true]；D2 精确迁移，值来自原字面量债务。 |
 | `text-annotation-selected` | `{"reference":"workbench-annotation-selected-foreground"}` | `[]` | 浏览器标注模式已选入口的文字色。 renderer/src/workbench.css .browser-annotation-trigger[aria-pressed="true"]；D2 精确迁移，值来自原字面量债务。 |
 | `surface-annotation-selected` | `{"reference":"workbench-annotation-selected-surface"}` | `[]` | 浏览器标注模式已选入口的透明背景色。 renderer/src/workbench.css .browser-annotation-trigger[aria-pressed="true"]；D2 精确迁移，值来自原字面量债务。 |
-| `surface-elevated-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-elevated-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的抬升表面，用于代码块表头、决策卡片与二级面板。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-tertiary-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-tertiary-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的三级表面，用于内嵌徽章、分段底槽与代码块工具栏悬停。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-glass-oklab` | `{"mix":{"from":{"semantic":"surface-elevated-oklab"},"into":{"reference":"transparent"},"percent":"surface-glass-opacity","space":"oklab"}}` | `[]` | 基于 OKLab 派生的半透明毛玻璃表面，配合 backdrop-filter 用于吸顶摘要头与浮层顶栏。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `border-subtle-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"border-subtle-mix","space":"oklab"}}` | `[]` | 基于 OKLab 派生的极细内嵌分隔线，随 contrast 偏好平滑缩放。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `text-activity-summary` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-summary-opacity","space":"oklab"}}` | `[]` | 对话流工具调用聚合摘要行与折叠态过程行前景（60% OKLab 感知阶梯）。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `text-activity-child` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-child-opacity","space":"oklab"}}` | `[]` | 对话流工具调用组展开后的子步骤低强调前景（36% OKLab 感知阶梯）。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-diff-added` | `{"mix":{"from":{"reference":"workbench-diff-count-added"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的新增行柔化底色。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `surface-diff-removed` | `{"mix":{"from":{"reference":"workbench-diff-count-removed"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的删除行柔化底色。 design/archive/research/codex-design-system-review.md#阶段一 |
-| `interaction-focus-ring-soft` | `{"mix":{"from":{"input":"accent"},"into":{"reference":"transparent"},"percent":"focus-ring-soft-opacity","space":"oklab"}}` | `[]` | Composer 与表单控件聚焦态的柔和强调色光晕。 design/archive/research/codex-design-system-review.md#阶段一 |
+| `surface-elevated-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-elevated-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的抬升表面，用于代码块表头、决策卡片与二级面板。 design/foundations/tokens.md |
+| `surface-tertiary-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"input":"background"},"percent":"surface-tertiary-mix","space":"oklab"}}` | `[]` | 基于 OKLab 均匀感知插值派生的三级表面，用于内嵌徽章、分段底槽与代码块工具栏悬停。 design/foundations/tokens.md |
+| `surface-glass-oklab` | `{"mix":{"from":{"semantic":"surface-elevated-oklab"},"into":{"reference":"transparent"},"percent":"surface-glass-opacity","space":"oklab"}}` | `[]` | 基于 OKLab 派生的半透明毛玻璃表面，配合 backdrop-filter 用于吸顶摘要头与浮层顶栏。 design/foundations/tokens.md |
+| `border-subtle-oklab` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"border-subtle-mix","space":"oklab"}}` | `[]` | 基于 OKLab 派生的极细内嵌分隔线，随 contrast 偏好平滑缩放。 design/foundations/tokens.md |
+| `text-activity-summary` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-summary-opacity","space":"oklab"}}` | `[]` | 对话流工具调用聚合摘要行与折叠态过程行前景（60% OKLab 感知阶梯）。 design/foundations/tokens.md |
+| `text-activity-child` | `{"mix":{"from":{"input":"foreground"},"into":{"reference":"transparent"},"percent":"activity-child-opacity","space":"oklab"}}` | `[]` | 对话流工具调用组展开后的子步骤低强调前景（36% OKLab 感知阶梯）。 design/foundations/tokens.md |
+| `surface-diff-added` | `{"mix":{"from":{"reference":"workbench-diff-count-added"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的新增行柔化底色。 design/foundations/tokens.md |
+| `surface-diff-removed` | `{"mix":{"from":{"reference":"workbench-diff-count-removed"},"into":{"reference":"transparent"},"percent":"diff-surface-opacity","space":"oklab"}}` | `[]` | Pin Summary 与文件变更胶囊的删除行柔化底色。 design/foundations/tokens.md |
+| `interaction-focus-ring-soft` | `{"mix":{"from":{"input":"accent"},"into":{"reference":"transparent"},"percent":"focus-ring-soft-opacity","space":"oklab"}}` | `[]` | Composer 与表单控件聚焦态的柔和强调色光晕。 design/foundations/tokens.md |
 | `surface-tooltip` | `{"mode":{"light":{"reference":"tooltip-surface-light"},"dark":{"reference":"tooltip-surface-dark"}}}` | `[]` | 提示的实色浮层底。 renderer/src/styles.css .theme-areal-light/.theme-areal-dark；浮层规格迁入 Token 源，值不变。 |
 | `text-tooltip` | `{"mode":{"light":{"reference":"tooltip-text-light"},"dark":{"reference":"tooltip-text-dark"}}}` | `[]` | 提示文字。 renderer/src/styles.css .theme-areal-light/.theme-areal-dark；浮层规格迁入 Token 源，值不变。 |
 | `surface-tooltip-tag` | `{"mode":{"light":{"reference":"tooltip-tag-light"},"dark":{"reference":"tooltip-tag-dark"}}}` | `[]` | 提示里快捷键标签的底。 renderer/src/styles.css .theme-areal-light/.theme-areal-dark；浮层规格迁入 Token 源，值不变。 |

@@ -382,7 +382,7 @@ export interface BotRunManifest {
   memorySha256?: string;
   skillsCount?: number;
   mcpEnabled?: boolean;
-  dingTalkScopes?: string[];
+  connectorScopes?: Record<string, string[]>;
   autonomyLevel?: string;
   trustScope?: string;
   runsToday?: number;
@@ -411,21 +411,53 @@ export interface BotComputerData {
   keepAliveMode: string;
 }
 
-export const ANTCODE_PAT_SETTINGS_URL = "https://code.alipay.com/profile/personal_access_tokens";
-
 export type ConnectorAuthMode = "oauth_browser" | "oauth_device" | "pat";
 
-export type PlatformConnectorProvider = "dingtalk" | "antcode" | "arena" | "jiuzhou";
+export type PlatformConnectorProvider = string;
 
-export const PLATFORM_CONNECTOR_PROVIDERS: readonly PlatformConnectorProvider[] = [
-  "dingtalk",
-  "antcode",
-  "arena",
-  "jiuzhou",
-];
+export type ConnectorIconKind = "chat" | "code" | "deploy" | "eval" | "cloud" | "plug";
+
+const CONNECTOR_PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export function isPlatformConnectorProvider(value: unknown): value is PlatformConnectorProvider {
-  return value === "dingtalk" || value === "antcode" || value === "arena" || value === "jiuzhou";
+  return typeof value === "string" && CONNECTOR_PROVIDER_PATTERN.test(value);
+}
+
+export interface ConnectorScopeOption {
+  key: string;
+  label: string;
+  description?: string;
+  testId?: string;
+}
+
+/** 网关按登录用户/组织权限下发的连接器声明，前端只按此声明动态渲染，不硬编码任何特定内部平台。 */
+export interface ConnectorDescriptor {
+  provider: PlatformConnectorProvider;
+  authMode: ConnectorAuthMode;
+  title: string;
+  shortLabel?: string;
+  icon?: ConnectorIconKind;
+  disconnectedDescription?: string;
+  connectedDescription?: string;
+  authGuide?: string;
+  disconnectTitle?: string;
+  disconnectDescription?: string;
+  disconnectConfirmLabel?: string;
+  scopeHeading?: string;
+  scopeOptions?: ConnectorScopeOption[];
+  tokenPageUrl?: string;
+  tokenPageLabel?: string;
+  tokenPlaceholder?: string;
+  tokenHelperText?: string;
+  grantLabel?: string;
+  supportsExternalThreads?: boolean;
+  state?: OAuthCLIConnectorState;
+}
+
+export interface OAuthConnectorCatalogResponse {
+  connectors: ConnectorDescriptor[];
+  toolLabels?: Record<string, string>;
+  quickTemplates?: QuickBotTemplate[];
 }
 
 export interface OAuthCLIPendingAuth {
@@ -550,57 +582,29 @@ export interface BotToolOpsSummary {
 
 export function createDefaultConnectorState(
   provider: PlatformConnectorProvider,
+  authMode: ConnectorAuthMode = "oauth_browser",
+  scopes?: string[],
 ): OAuthCLIConnectorState {
-  switch (provider) {
-    case "dingtalk":
-      return {
-        provider: "dingtalk",
-        authMode: "oauth_device",
-        available: true,
-        status: "disconnected",
-        scopes: ["dm_send", "dm_read"],
-        pendingAuth: null,
-      };
-    case "antcode":
-      return {
-        provider: "antcode",
-        authMode: "pat",
-        available: true,
-        status: "disconnected",
-        pendingAuth: null,
-      };
-    case "arena":
-      return {
-        provider: "arena",
-        authMode: "pat",
-        available: true,
-        status: "disconnected",
-        pendingAuth: null,
-      };
-    case "jiuzhou":
-      return {
-        provider: "jiuzhou",
-        authMode: "oauth_browser",
-        available: true,
-        status: "disconnected",
-        pendingAuth: null,
-      };
-  }
-}
-
-export function createDefaultConnectorsMap(): Record<
-  PlatformConnectorProvider,
-  OAuthCLIConnectorState
-> {
   return {
-    dingtalk: createDefaultConnectorState("dingtalk"),
-    antcode: createDefaultConnectorState("antcode"),
-    arena: createDefaultConnectorState("arena"),
-    jiuzhou: createDefaultConnectorState("jiuzhou"),
+    provider,
+    authMode,
+    available: true,
+    status: "disconnected",
+    ...(scopes ? { scopes } : {}),
+    pendingAuth: null,
   };
 }
 
-/** 将统一异步监听记录投影为钉钉协同跟进视图模型（兼容单聊与群聊监控）。 */
+export function isExternalThreadWatch(
+  w: BotAsyncWatch,
+  descriptors?: readonly ConnectorDescriptor[],
+): boolean {
+  if (w.watchKind === "group_watch" || w.watchKind === "dm_reply") return true;
+  if (!descriptors?.length) return false;
+  return descriptors.some((d) => d.provider === w.provider && d.supportsExternalThreads === true);
+}
+
+/** 将统一异步监听记录投影为外部协同跟进视图模型（兼容单聊与群聊监控）。 */
 export function asyncWatchToExternalThread(w: BotAsyncWatch): BotExternalThread {
   let meta: {
     peerName?: string;
@@ -635,11 +639,11 @@ export function asyncWatchToExternalThread(w: BotAsyncWatch): BotExternalThread 
     id: w.id,
     botId: w.botId,
     routineId: meta.routineId || w.scopeKey || undefined,
-    channel: w.watchKind === "group_watch" ? "dingtalk_group_watch" : "dingtalk_dm",
-    peerName: meta.peerName || meta.groupName || w.targetSummary || w.externalRefId || "同事",
+    channel: isGroupWatch ? "external_group_watch" : "external_dm",
+    peerName: meta.peerName || meta.groupName || w.targetSummary || w.externalRefId || "协作者",
     peerId: w.externalRefId,
     role: meta.role,
-    purpose: meta.purpose || w.targetSummary || "钉钉跟进",
+    purpose: meta.purpose || w.targetSummary || "协同跟进",
     urgency: meta.urgency,
     status,
     replySummary: meta.replySummary,
@@ -751,7 +755,7 @@ export interface QuickBotTemplate {
   subtitle: string;
   shape: AvatarShape;
   color: string;
-  requiresDingTalk?: boolean;
+  requiresConnector?: PlatformConnectorProvider;
 }
 
 export const AVATAR_SHAPES: readonly AvatarShape[] = [
@@ -777,14 +781,6 @@ export const AVATAR_COLORS: readonly string[] = [
 ];
 
 export const QUICK_BOT_TEMPLATES: readonly QuickBotTemplate[] = [
-  {
-    key: "dingtalk-assistant",
-    title: "蚂蚁钉工作管家",
-    subtitle: "帮我联系同事、跟进答复与推进跨团队协作",
-    shape: "cloud",
-    color: "#0A84FF",
-    requiresDingTalk: true,
-  },
   {
     key: "research",
     title: "深度调研助手",
@@ -930,31 +926,4 @@ export function computerFriendlyBanner(bot: BotItem | null | undefined, locale =
     return bot.computerDetail || "Working in the background…";
   }
   return "";
-}
-
-export function resolveDingTalkAuthUrls(
-  verificationUrl?: string,
-  userCode?: string,
-): { webUrl: string; appUrl: string } {
-  let webUrl = (verificationUrl ?? "").trim();
-  const code = (userCode ?? "").trim();
-  if (!/^https?:\/\//i.test(webUrl)) {
-    return { webUrl: "", appUrl: "" };
-  }
-  if (
-    code &&
-    /^https:\/\/login\.dingtalk\.com\/oauth2\/device\/verify\.htm(?:[?#]|$)/i.test(webUrl) &&
-    !/[?&](?:user_code|code)=/i.test(webUrl)
-  ) {
-    const hashIdx = webUrl.indexOf("#");
-    const base = hashIdx >= 0 ? webUrl.slice(0, hashIdx) : webUrl;
-    const hash = hashIdx >= 0 ? webUrl.slice(hashIdx) : "";
-    const sep = base.includes("?") ? "&" : "?";
-    webUrl = `${base}${sep}user_code=${encodeURIComponent(code)}${hash}`;
-  }
-  const isDingTalkHost = /^https:\/\/([a-z0-9-]+\.)*dingtalk\.com(?:[:/]|$)/i.test(webUrl);
-  const appUrl = isDingTalkHost
-    ? `dingtalk://dingtalkclient/page/link?url=${encodeURIComponent(webUrl)}`
-    : "";
-  return { webUrl, appUrl };
 }

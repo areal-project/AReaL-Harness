@@ -154,7 +154,7 @@ function makeWatch(overrides: Partial<BotAsyncWatch> & { id: string }): BotAsync
   return {
     botId: "bot_1",
     ownerUserId: "u_1",
-    provider: "dingtalk",
+    provider: "chat-hub",
     watchKind: "dm_reply",
     externalRefId: overrides.id,
     targetSummary: `目标 ${overrides.id}`,
@@ -233,6 +233,49 @@ function makeMockService() {
     listRoutines: vi.fn(async () => ({ ok: true, status: 200, data: { routines: [] } })),
     listUserApprovals: vi.fn(async () => ({ ok: true, status: 200, data: { approvals: [] } })),
     markRead: vi.fn(async () => ({ ok: true, status: 200, data: { ok: true } })),
+    listOAuthConnectors: vi.fn<BotServices["listOAuthConnectors"]>(async () =>
+      okRes({
+        connectors: [
+          {
+            provider: "chat-hub",
+            authMode: "oauth_device" as const,
+            title: "团队消息",
+            icon: "chat" as const,
+            supportsExternalThreads: true,
+            state: {
+              provider: "chat-hub",
+              authMode: "oauth_device",
+              available: true,
+              status: "disconnected",
+            },
+          },
+          {
+            provider: "deploy-hub",
+            authMode: "oauth_browser" as const,
+            title: "发布平台",
+            icon: "deploy" as const,
+            state: {
+              provider: "deploy-hub",
+              authMode: "oauth_browser",
+              available: true,
+              status: "disconnected",
+            },
+          },
+          {
+            provider: "git-host",
+            authMode: "pat" as const,
+            title: "代码托管",
+            icon: "code" as const,
+            state: {
+              provider: "git-host",
+              authMode: "pat",
+              available: true,
+              status: "disconnected",
+            },
+          },
+        ],
+      }),
+    ),
     getOAuthConnector: vi.fn<BotServices["getOAuthConnector"]>(async (provider: string) =>
       okRes({
         provider,
@@ -305,46 +348,55 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
     // 1. 发起较慢的 GET（稍后将返回旧的 connected 状态）
     const slowGet = deferred<GatewayApiResult<OAuthCLIConnectorState>>();
     mocks.getOAuthConnector.mockImplementationOnce(() => slowGet.promise);
-    const getPromise = mounted.current.loadConnector("dingtalk", true);
+    const getPromise = mounted.current.loadConnector("chat-hub", true);
 
     // 2. 在 GET 尚未返回前执行断开连接
     mocks.disconnectOAuthConnector.mockResolvedValueOnce(
-      okRes({ provider: "dingtalk", available: true, status: "disconnected" }),
+      okRes({ provider: "chat-hub", available: true, status: "disconnected" }),
     );
-    const disc = await mounted.current.disconnectConnector("dingtalk");
+    const disc = await mounted.current.disconnectConnector("chat-hub");
     expect(disc.ok).toBe(true);
-    expect(mocks.disconnectOAuthConnector).toHaveBeenCalledWith("dingtalk", 7);
-    expect(mounted.current.connectors.dingtalk.status).toBe("disconnected");
+    expect(mocks.disconnectOAuthConnector).toHaveBeenCalledWith("chat-hub", 7);
+    expect(mounted.current.connectors["chat-hub"]?.status).toBe("disconnected");
 
     // 3. 迟到的 GET 带着旧的 connected 返回，不得把界面还原为已连接
     slowGet.resolve(
-      okRes({ provider: "dingtalk", available: true, status: "connected", accountName: "旧态" }),
+      okRes({ provider: "chat-hub", available: true, status: "connected", accountName: "旧态" }),
     );
     await getPromise;
-    expect(mounted.current.connectors.dingtalk.status).toBe("disconnected");
+    expect(mounted.current.connectors["chat-hub"]?.status).toBe("disconnected");
 
     // 4. 同理：WS connector.updated 晚于 GET 发起但在 GET 返回前抵达，迟到 GET 不得把 connected 回退为 pending_auth
     const stalePendingGet = deferred<GatewayApiResult<OAuthCLIConnectorState>>();
     mocks.getOAuthConnector.mockImplementationOnce(() => stalePendingGet.promise);
-    const pendingGetPromise = mounted.current.loadConnector("jiuzhou", false);
+    const pendingGetPromise = mounted.current.loadConnector("deploy-hub", false);
     emit({
       kind: "gatewayEvent",
       event: {
         type: "connector.updated",
-        payload: { provider: "jiuzhou", available: true, status: "connected", accountName: "程毅" },
+        payload: {
+          provider: "deploy-hub",
+          available: true,
+          status: "connected",
+          accountName: "Alice",
+        },
       },
     });
-    expect(mounted.current.connectors.jiuzhou.status).toBe("connected");
+    expect(mounted.current.connectors["deploy-hub"]?.status).toBe("connected");
     stalePendingGet.resolve(
       okRes({
-        provider: "jiuzhou",
+        provider: "deploy-hub",
         available: true,
         status: "pending_auth",
-        pendingAuth: { verificationUrl: "https://jz.example.com/old", startedAt: 1, expiresAt: 2 },
+        pendingAuth: {
+          verificationUrl: "https://deploy.example.com/old",
+          startedAt: 1,
+          expiresAt: 2,
+        },
       }),
     );
     await pendingGetPromise;
-    expect(mounted.current.connectors.jiuzhou.status).toBe("connected");
+    expect(mounted.current.connectors["deploy-hub"]?.status).toBe("connected");
   });
 
   it("forwards expectedAuthEpoch and redacts reflected PAT from error state", async () => {
@@ -356,18 +408,18 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
     mocks.connectOAuthConnectorWithToken.mockResolvedValueOnce(
       errRes(400, `upstream rejected PRIVATE-TOKEN=${sentinel}`),
     );
-    const res = await mounted.current.connectConnectorWithToken("antcode", sentinel);
-    expect(mocks.connectOAuthConnectorWithToken).toHaveBeenCalledWith("antcode", sentinel, 7);
+    const res = await mounted.current.connectConnectorWithToken("git-host", sentinel);
+    expect(mocks.connectOAuthConnectorWithToken).toHaveBeenCalledWith("git-host", sentinel, 7);
     expect(res.ok).toBe(false);
     expect(res.error).not.toContain(sentinel);
-    expect(mounted.current.connectors.antcode.lastError ?? "").not.toContain(sentinel);
+    expect(mounted.current.connectors["git-host"]?.lastError ?? "").not.toContain(sentinel);
   });
 
   it("prevents stale checkWatchNow response from resurrecting a stopped watch and surfaces unknown stop outcomes", async () => {
     const { service, mocks } = makeMockService();
     const initialWatch = makeWatch({
       id: "w_1",
-      provider: "jiuzhou",
+      provider: "deploy-hub",
       watchKind: "deploy_release",
       lastStatus: "RUNNING",
       active: true,
@@ -417,21 +469,21 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
     expect(mocks.getBotToolOps.mock.calls.length).toBeGreaterThan(beforeCalls);
   });
 
-  it("fans out per-provider watches past the shared 20 limit and retains replied/escalated DingTalk DMs in threadsByBot", async () => {
+  it("fans out per-provider watches past the shared 20 limit and retains replied/escalated external DMs in threadsByBot", async () => {
     const { service, mocks } = makeMockService();
-    const twentyDingtalk = Array.from({ length: 20 }, (_, i) =>
+    const twentyChat = Array.from({ length: 20 }, (_, i) =>
       makeWatch({
-        id: `dt_${i}`,
-        provider: "dingtalk",
+        id: `ch_${i}`,
+        provider: "chat-hub",
         watchKind: "dm_reply",
         active: i < 18,
         lastStatus: i === 18 ? "replied" : i === 19 ? "escalated" : "awaiting_reply",
         metaJson: JSON.stringify({ peerName: `同事${i}` }),
       }),
     );
-    const extraJiuzhou = makeWatch({
-      id: "jz_21",
-      provider: "jiuzhou",
+    const extraDeploy = makeWatch({
+      id: "dp_21",
+      provider: "deploy-hub",
       watchKind: "deploy_release",
       lastStatus: "RUNNING",
       active: true,
@@ -439,10 +491,10 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
 
     mocks.getBotToolOps.mockImplementation(async (_botId: string, provider?: string) => {
       if (!provider) {
-        return okRes({ watches: twentyDingtalk, ops: [] });
+        return okRes({ watches: twentyChat, ops: [] });
       }
-      if (provider === "jiuzhou") {
-        return okRes({ provider: "jiuzhou", watches: [extraJiuzhou], ops: [] });
+      if (provider === "deploy-hub") {
+        return okRes({ provider: "deploy-hub", watches: [extraDeploy], ops: [] });
       }
       return okRes({ provider, watches: [], ops: [] });
     });
@@ -451,16 +503,16 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
     await flushMicrotasks();
     await mounted.current.loadBotToolOps("bot_1");
 
-    // 超过共享 20 条上限后，第 21 条九州发布活跃监听仍被补齐可见
+    // 超过共享 20 条上限后，第 21 条发布平台活跃监听仍被补齐可见
     const activeIds = (mounted.current.activeWatchesByBot.bot_1 ?? []).map((w) => w.id);
-    expect(activeIds).toContain("jz_21");
-    expect(activeIds).not.toContain("dt_18");
-    expect(activeIds).not.toContain("dt_19");
+    expect(activeIds).toContain("dp_21");
+    expect(activeIds).not.toContain("ch_18");
+    expect(activeIds).not.toContain("ch_19");
 
-    // threadsByBot 从完整快照派生，保留非活跃但需处理的 replied 与 escalated 钉钉单聊
+    // threadsByBot 从完整快照派生，保留非活跃但需处理的 replied 与 escalated 外部单聊
     const threads = mounted.current.threadsByBot.bot_1 ?? [];
-    expect(threads.find((t) => t.id === "dt_18")?.status).toBe("replied");
-    expect(threads.find((t) => t.id === "dt_19")?.status).toBe("escalated");
+    expect(threads.find((t) => t.id === "ch_18")?.status).toBe("replied");
+    expect(threads.find((t) => t.id === "ch_19")?.status).toBe("escalated");
   });
 
   it("anchors BotMessages wait timer to active transition so phase updates never reset elapsed time", () => {
@@ -592,11 +644,11 @@ describe("useBotsWorkspace concurrency, ordering, and safety invariants", () => 
     await flushMicrotasks();
     expect(mount.current.steeredClientMsgIds.has(failClientId)).toBe(false);
 
-    // 4. 实时流重连时自动刷新连接器状态（清除另一端已完成重连的过期状态）
-    mocks.getOAuthConnector.mockClear();
+    // 4. 实时流重连时自动刷新连接器清单与状态（清除另一端已完成重连的过期状态）
+    mocks.listOAuthConnectors.mockClear();
     emit({ kind: "streamStateChanged", state: { phase: "connected", error: "" } });
     await flushMicrotasks();
-    expect(mocks.getOAuthConnector).toHaveBeenCalled();
+    expect(mocks.listOAuthConnectors).toHaveBeenCalled();
 
     firstSend.resolve(okRes({}));
     await p1;

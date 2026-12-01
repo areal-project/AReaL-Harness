@@ -75,17 +75,19 @@ export function BugReportDialog({
       const code = rawText(cause) ?? "";
       setError(
         t(
-          code.includes("UPLOAD_TOO_LARGE")
-            ? "bugReport.uploadTooLarge"
-            : code.includes("UPLOAD_UNCONFIRMED")
-              ? "bugReport.uploadUnconfirmed"
-              : code.includes("CAPACITY")
-                ? "bugReport.capacity"
-                : code.includes("EXPIRED")
-                  ? "bugReport.expired"
-                  : code === "image" || code.includes("IMAGE_INVALID")
-                    ? "bugReport.imageError"
-                    : "bugReport.error",
+          code.includes("ENDPOINT_UNCONFIGURED")
+            ? "bugReport.endpointUnconfigured"
+            : code.includes("UPLOAD_TOO_LARGE")
+              ? "bugReport.uploadTooLarge"
+              : code.includes("UPLOAD_UNCONFIRMED")
+                ? "bugReport.uploadUnconfirmed"
+                : code.includes("CAPACITY")
+                  ? "bugReport.capacity"
+                  : code.includes("EXPIRED")
+                    ? "bugReport.expired"
+                    : code === "image" || code.includes("IMAGE_INVALID")
+                      ? "bugReport.imageError"
+                      : "bugReport.error",
         ),
       );
     } finally {

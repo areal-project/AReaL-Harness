@@ -92,10 +92,6 @@ export const botMessages = {
     "zh-CN": "全部（{count}）",
     en: "All ({count})",
   },
-  "bots.inbox.filterDingtalk": {
-    "zh-CN": "钉钉代发（{count}）",
-    en: "DingTalk ({count})",
-  },
   "bots.inbox.filterDevice": {
     "zh-CN": "本机执行（{count}）",
     en: "Local device ({count})",
@@ -147,14 +143,6 @@ export const botMessages = {
   "bots.header.capCloudTitle": {
     "zh-CN": "云端助手 · {state}",
     en: "Cloud assistant · {state}",
-  },
-  "bots.header.capDingtalk": {
-    "zh-CN": "钉钉",
-    en: "DingTalk",
-  },
-  "bots.header.capDingtalkTitle": {
-    "zh-CN": "钉钉已连接 · 查看外发边界",
-    en: "DingTalk connected · View boundaries",
   },
   "bots.header.capDeviceCount": {
     "zh-CN": "{count} 台电脑",
@@ -752,22 +740,6 @@ export const botMessages = {
     "zh-CN": "云端电脑唤醒中",
     en: "Waking cloud computer",
   },
-  "bots.create.grantDingtalk": {
-    "zh-CN": "钉钉（发前审批）",
-    en: "DingTalk (approval required)",
-  },
-  "bots.create.grantJiuzhou": {
-    "zh-CN": "九州发布",
-    en: "Jiuzhou Release",
-  },
-  "bots.create.grantAntcode": {
-    "zh-CN": "AntCode",
-    en: "AntCode",
-  },
-  "bots.create.grantArena": {
-    "zh-CN": "Arena",
-    en: "Arena",
-  },
   "bots.inspector.editProfile": {
     "zh-CN": "编辑资料",
     en: "Edit profile",
@@ -848,9 +820,26 @@ export const botMessages = {
     "zh-CN": "静默巡检",
     en: "Silent patrol",
   },
-  "bots.header.dingtalkDm": {
-    "zh-CN": "钉钉单聊",
-    en: "DingTalk DM",
+  "bots.header.externalThread": {
+    "zh-CN": "外部协同",
+    en: "External thread",
+  },
+  "bots.inspector.connectorConnectedFallback": {
+    "zh-CN": "已连接，对全部助手生效。",
+    en: "Connected and available to all bots.",
+  },
+  "bots.inspector.connectorDisconnectedFallback": {
+    "zh-CN": "未连接，前往“连接服务”授权后生效。",
+    en: "Not connected. Authorize it in Connected Services to enable.",
+  },
+  "bots.progress.externalThreadsHeading": {
+    "zh-CN": "外部协同跟进（{count}）",
+    en: "External follow-ups ({count})",
+  },
+  "bots.services.securityFooter": {
+    "zh-CN":
+      "一次个人授权对当前账号下所有 Bot 生效；凭证按用户严格隔离加密存储，所有对外操作均在审批边界内执行。",
+    en: "Personal authorizations apply to all bots in your account; credentials are encrypted per user and external actions stay within approval boundaries.",
   },
   "bots.header.silentWatch": {
     "zh-CN": "静默监听",

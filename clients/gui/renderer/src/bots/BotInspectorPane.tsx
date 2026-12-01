@@ -37,6 +37,7 @@ import {
   AVATAR_SHAPES,
   formatNextRunTime,
   formatRelativeTime,
+  isExternalThreadWatch,
   type AvatarShape,
   type BotArtifact,
   type BotInspectorTab,
@@ -44,6 +45,7 @@ import {
   type BotMemoryItem,
   type BotRoutine,
   type DeviceSandboxMode,
+  type PlatformConnectorProvider,
 } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
@@ -150,45 +152,23 @@ export function BotInspectorPane({
   const routines = model.routinesByBot[bot.id] ?? [];
   const openThreads = (model.threadsByBot[bot.id] ?? []).filter((th) => th.status !== "closed");
   const externalWatches = (model.activeWatchesByBot[bot.id] ?? []).filter(
-    (w) => w.active && w.provider !== "dingtalk",
+    (w) => w.active && !isExternalThreadWatch(w, model.connectorDescriptors),
   );
   const trustedRoutines = routines.filter((r) => Boolean(r.trustScope));
   const library = model.libraryByBot[bot.id];
   const computer = model.computerByBot[bot.id];
   const deviceGrants = model.botDevicesByBot[bot.id] ?? [];
   const deviceJobs = model.deviceJobsByBot[bot.id] ?? [];
-  const dt = model.dingTalkConnector;
-  const hasDtScope = (scope: string) => (dt.scopes ?? []).includes(scope);
 
-  const handleToggleDingTalkScope = async (scope: string) => {
-    if (dtBusy || dt.status !== "connected") return;
+  const handleToggleConnectorScope = async (provider: PlatformConnectorProvider, scope: string) => {
+    const st = model.connectors?.[provider];
+    if (dtBusy || st?.status !== "connected") return;
     setDtBusy(true);
-    const cur = dt.scopes ?? [];
+    const cur = st.scopes ?? [];
     const next = cur.includes(scope) ? cur.filter((x) => x !== scope) : [...cur, scope];
-    await model.updateConnectorScopes("dingtalk", next);
+    await model.updateConnectorScopes(provider, next);
     setDtBusy(false);
   };
-
-  const accountConnectors = [
-    {
-      key: "antcode" as const,
-      label: "AntCode 蚂蚁代码",
-      connectedDesc: "支持拉取/推送分支，提 PR 前强制审批确认。",
-      disconnectedDesc: "未绑定 PAT，前往“连接服务”绑定后对全部 Bot 生效。",
-    },
-    {
-      key: "arena" as const,
-      label: "Arena 评测平台",
-      connectedDesc: "支持运行评测与数据流水线查询。",
-      disconnectedDesc: "未绑定令牌，前往“连接服务”绑定后对全部 Bot 生效。",
-    },
-    {
-      key: "jiuzhou" as const,
-      label: "九州发布",
-      connectedDesc: "可查询发布单，触发发布与灰度操作强制审批确认。",
-      disconnectedDesc: "未完成内网 BUC 授权，前往“连接服务”授权后生效。",
-    },
-  ];
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -364,58 +344,8 @@ export function BotInspectorPane({
                 )}
               </div>
               <SettingsGroupCard density="compact">
-                <SettingsRow
-                  label={
-                    <span className="bot-grant-title">
-                      <span>钉钉单聊代发</span>
-                      <Badge tone="neutral" size="sm">
-                        账号级
-                      </Badge>
-                    </span>
-                  }
-                  description={
-                    dt.status === "connected"
-                      ? "对外发送前强制停下请你拍板，可内联修改草稿。"
-                      : "未连接钉钉，前往左侧底部“连接服务”完成授权后生效。"
-                  }
-                  control={
-                    dt.status === "connected" ? (
-                      <Switch
-                        checked={hasDtScope("dm_send")}
-                        disabled={dtBusy}
-                        aria-label="允许钉钉单聊代发"
-                        onCheckedChange={() => void handleToggleDingTalkScope("dm_send")}
-                      />
-                    ) : (
-                      <Badge tone="neutral">未连接</Badge>
-                    )
-                  }
-                />
-                <SettingsRow
-                  label={
-                    <span className="bot-grant-title">
-                      <span>自动读取同事单聊回复</span>
-                      <Badge tone="neutral" size="sm">
-                        账号级
-                      </Badge>
-                    </span>
-                  }
-                  description="静默感知同事回复并汇报进展，无新消息不打扰。"
-                  control={
-                    dt.status === "connected" ? (
-                      <Switch
-                        checked={hasDtScope("dm_read")}
-                        disabled={dtBusy}
-                        aria-label="允许自动读取同事单聊回复"
-                        onCheckedChange={() => void handleToggleDingTalkScope("dm_read")}
-                      />
-                    ) : (
-                      <Badge tone="neutral">未连接</Badge>
-                    )
-                  }
-                />
-                {accountConnectors.map((item) => {
-                  const st = model.connectors?.[item.key];
+                {model.connectorDescriptors.map((desc) => {
+                  const st = model.connectors?.[desc.provider];
                   const status = st?.status ?? "disconnected";
                   const badgeTone =
                     status === "connected"
@@ -432,23 +362,53 @@ export function BotInspectorPane({
                           ? "已过期"
                           : "未连接";
                   return (
-                    <SettingsRow
-                      key={item.key}
-                      label={
-                        <span className="bot-grant-title">
-                          <span>{item.label}</span>
-                          <Badge tone="neutral" size="sm">
-                            账号级
-                          </Badge>
-                        </span>
-                      }
-                      description={
-                        status === "connected"
-                          ? st?.accountName || st?.tokenHint || item.connectedDesc
-                          : item.disconnectedDesc
-                      }
-                      control={<Badge tone={badgeTone}>{badgeLabel}</Badge>}
-                    />
+                    <React.Fragment key={desc.provider}>
+                      <SettingsRow
+                        label={
+                          <span className="bot-grant-title">
+                            <span>{desc.title}</span>
+                            <Badge tone="neutral" size="sm">
+                              账号级
+                            </Badge>
+                          </span>
+                        }
+                        description={
+                          status === "connected"
+                            ? st?.accountName ||
+                              st?.tokenHint ||
+                              desc.connectedDescription ||
+                              t("bots.inspector.connectorConnectedFallback")
+                            : desc.disconnectedDescription ||
+                              t("bots.inspector.connectorDisconnectedFallback")
+                        }
+                        control={<Badge tone={badgeTone}>{badgeLabel}</Badge>}
+                      />
+                      {status === "connected" &&
+                        (desc.scopeOptions ?? []).map((opt) => (
+                          <SettingsRow
+                            key={`${desc.provider}:${opt.key}`}
+                            label={
+                              <span className="bot-grant-title">
+                                <span>{opt.label}</span>
+                                <Badge tone="neutral" size="sm">
+                                  账号级
+                                </Badge>
+                              </span>
+                            }
+                            description={opt.description || `${desc.title}授权能力开关`}
+                            control={
+                              <Switch
+                                checked={(st?.scopes ?? []).includes(opt.key)}
+                                disabled={dtBusy}
+                                aria-label={opt.label}
+                                onCheckedChange={() =>
+                                  void handleToggleConnectorScope(desc.provider, opt.key)
+                                }
+                              />
+                            }
+                          />
+                        ))}
+                    </React.Fragment>
                   );
                 })}
                 <SettingsRow
@@ -647,7 +607,7 @@ export function BotInspectorPane({
                             : `等待 ${th.peerName} 回复`}
                         </strong>
                         <div className="bot-routine-badges">
-                          <Badge tone="neutral">{t("bots.header.dingtalkDm")}</Badge>
+                          <Badge tone="neutral">{t("bots.header.externalThread")}</Badge>
                           <Badge tone={th.status === "replied" ? "success" : "warning"}>
                             {th.status === "replied"
                               ? t("bots.inspector.watchReplied")

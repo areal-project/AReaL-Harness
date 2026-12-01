@@ -90,7 +90,7 @@
   "controlInterpretation": "Ordinary navigation differences are within observed variation; no ordinary-navigation improvement claim.",
   "evidence": {
     "paired": ".scratch/browser-hillclimb/h1-confirmed",
-    "core": "/private/var/folders/06/v03n2mms0ks1nrrvkyzjllr40000gr/T/areal-automation-core-sBLUUZ/run-manifest.json",
+    "core": "<tmp>/areal-automation-core-sBLUUZ/run-manifest.json",
     "recovery": ".scratch/browser-hillclimb/h1-confirmed/recovery/RESULT.json",
     "sensitivity": ".scratch/browser-hillclimb/h1-confirmed/sensitivity/RESULT.json"
   },

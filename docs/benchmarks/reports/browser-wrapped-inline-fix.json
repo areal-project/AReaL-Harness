@@ -52,7 +52,7 @@
       "checks": 33,
       "passed": true,
       "integrity": "verified",
-      "evidence": "/private/var/folders/06/v03n2mms0ks1nrrvkyzjllr40000gr/T/areal-automation-core-a0oJjQ/run-manifest.json",
+      "evidence": "<tmp>/areal-automation-core-a0oJjQ/run-manifest.json",
       "providerCalls": 0
     }
   },

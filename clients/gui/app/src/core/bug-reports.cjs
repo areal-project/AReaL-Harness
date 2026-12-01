@@ -12,16 +12,11 @@ const contract = require("@areal/workbench/desktop-contract/bug-report");
 
 class BugReports {
   /** @param {{root:string,collect:()=>Promise<Awaited<ReturnType<typeof import('@areal/workbench/node/diagnostics').collect>>>,normalizeImage:(data:string)=>string,endpoint?:string}} options */
-  constructor({
-    root,
-    collect,
-    normalizeImage,
-    endpoint = "https://playforge.alipay.com/api/public/bug-reports",
-  }) {
+  constructor({ root, collect, normalizeImage, endpoint = "" }) {
     this.root = root;
     this.collect = collect;
     this.normalizeImage = normalizeImage;
-    this.endpoint = endpoint;
+    this.endpoint = typeof endpoint === "string" ? endpoint.trim() : "";
     /** @type {Map<string,{at:number,text:string}>} */
     this.prepared = new Map();
     this.queue = Promise.resolve();
@@ -118,7 +113,13 @@ class BugReports {
     if (request.operation === "submit") {
       const report = await this.read(request.id);
       if (report.state === "submitted") return { report };
-      const endpoint = new URL(this.endpoint);
+      if (!this.endpoint) throw new Error("BUG_REPORT_ENDPOINT_UNCONFIGURED");
+      let endpoint;
+      try {
+        endpoint = new URL(this.endpoint);
+      } catch {
+        throw new Error("BUG_REPORT_ENDPOINT_INVALID");
+      }
       if (
         endpoint.protocol !== "https:" &&
         !(

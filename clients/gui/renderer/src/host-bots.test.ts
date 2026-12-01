@@ -172,7 +172,21 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        body: { provider: "arena", authMode: "pat", available: true, status: "disconnected" },
+        body: {
+          connectors: [
+            {
+              provider: "eval-suite",
+              authMode: "pat",
+              title: "Eval Suite",
+              icon: "eval",
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { provider: "eval-suite", authMode: "pat", available: true, status: "disconnected" },
       })
       .mockResolvedValueOnce({
         commandId: "cmd-pat",
@@ -183,7 +197,7 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
           ok: true,
           status: 200,
           body: {
-            provider: "arena",
+            provider: "eval-suite",
             authMode: "pat",
             available: true,
             status: "connected",
@@ -194,7 +208,7 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        body: { provider: "jiuzhou", watches: [], ops: [] },
+        body: { provider: "deploy-hub", watches: [], ops: [] },
       })
       .mockResolvedValueOnce({
         commandId: "cmd-stop-watch",
@@ -204,14 +218,22 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
         receipt: { ok: true, status: 200, body: { ok: true } },
       });
 
-    const arenaState = await bots.getOAuthConnector("arena", true);
-    expect(arenaState.ok).toBe(true);
+    const catalog = await bots.listOAuthConnectors(true);
+    expect(catalog.ok).toBe(true);
+    expect(catalog.data?.connectors).toHaveLength(1);
     expect(mock.workbench).toHaveBeenCalledWith("bots.read", {
       operation: "request",
-      path: "/api/v1/oauth-connectors/arena?verify=1",
+      path: "/api/v1/oauth-connectors?verify=1",
     });
 
-    const connected = await bots.connectOAuthConnectorWithToken("arena", "pat-secret", 7);
+    const evalState = await bots.getOAuthConnector("eval-suite", true);
+    expect(evalState.ok).toBe(true);
+    expect(mock.workbench).toHaveBeenCalledWith("bots.read", {
+      operation: "request",
+      path: "/api/v1/oauth-connectors/eval-suite?verify=1",
+    });
+
+    const connected = await bots.connectOAuthConnectorWithToken("eval-suite", "pat-secret", 7);
     expect(connected.ok).toBe(true);
     expect(connected.data?.tokenHint).toBe("****1234");
     expect(mock.workbench).toHaveBeenCalledWith(
@@ -219,18 +241,18 @@ describe("createHostBots (bot-gateway thin proxy)", () => {
       {
         operation: "request",
         method: "POST",
-        path: "/api/v1/oauth-connectors/arena/connect",
+        path: "/api/v1/oauth-connectors/eval-suite/connect",
         body: { token: "pat-secret" },
         expectedAuthEpoch: 7,
       },
       expect.any(String),
     );
 
-    const ops = await bots.getBotToolOps("bot_1", "jiuzhou");
+    const ops = await bots.getBotToolOps("bot_1", "deploy-hub");
     expect(ops.ok).toBe(true);
     expect(mock.workbench).toHaveBeenCalledWith("bots.read", {
       operation: "request",
-      path: "/api/v1/bots/bot_1/tool-ops?provider=jiuzhou",
+      path: "/api/v1/bots/bot_1/tool-ops?provider=deploy-hub",
     });
 
     const stopped = await bots.stopBotAsyncWatch("bot_1", "w_1");

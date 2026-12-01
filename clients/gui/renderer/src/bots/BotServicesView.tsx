@@ -13,13 +13,8 @@ import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
 import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
-import { BotServiceIcon } from "./BotServiceIcon.js";
-import {
-  ANTCODE_PAT_SETTINGS_URL,
-  type DevicePairingPreview,
-  type PlatformConnectorProvider,
-  type UserDevice,
-} from "./botTypes.js";
+import { BotServiceIcon, normalizeConnectorIcon } from "./BotServiceIcon.js";
+import type { DevicePairingPreview, PlatformConnectorProvider, UserDevice } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
 function sandboxLabel(mode: string): string {
@@ -192,95 +187,43 @@ export function BotServicesView({
 
         {category === "apps" ? (
           <>
-            <section className="bot-svc-group">
-              <div className="bot-svc-group-title">{t("bots.services.groupPlatforms")}</div>
-              <div className="bot-svc-group-list">
-                <BotOAuthConnectorCard
-                  key={`dingtalk:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-                  model={model}
-                  provider="dingtalk"
-                  authMode="oauth_device"
-                  testIdPrefix="bot-connector-dingtalk"
-                  title="钉钉"
-                  iconKind="dingtalk"
-                  disconnectedDescription="关联个人钉钉账号，支持单聊代发消息与感知同事回复"
-                  authGuide="请打开授权页并选择“蚂蚁集团”确认登录："
-                  disconnectTitle="断开钉钉连接？"
-                  disconnectDescription="断开后所有 Bot 将停止代发钉钉消息与感知同事回复，历史记录不受影响，随时可重新授权。"
-                  disconnectConfirmLabel="断开钉钉"
-                  scopeHeading="已授权能力 · 发送前均需审批"
-                  scopeOptions={[
-                    {
-                      key: "dm_send",
-                      label: "单聊代发消息",
-                      testId: "bot-connector-scope-dm-send",
-                    },
-                    {
-                      key: "dm_read",
-                      label: "自动读取单聊回复",
-                      testId: "bot-connector-scope-dm-read",
-                    },
-                  ]}
-                  onSelectBot={onSelectBot}
-                  onOpenExternal={onOpenExternal}
-                />
-
-                <BotOAuthConnectorCard
-                  key={`jiuzhou:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-                  model={model}
-                  provider="jiuzhou"
-                  authMode="oauth_browser"
-                  testIdPrefix="bot-connector-jiuzhou"
-                  title="九州发布"
-                  iconKind="jiuzhou"
-                  disconnectedDescription="完成内网 BUC 授权后，可查询发布单、经审批触发发布与监听进度"
-                  authGuide="请在内网浏览器中打开授权链接完成 BUC 登录；若当前不在内网环境，可复制链接到内网电脑打开："
-                  disconnectTitle="断开九州发布连接？"
-                  disconnectDescription="断开后将清除服务端保存的九州 BUC 登录态，所有 Bot 将无法查询或触发九州发布，随时可重新授权。"
-                  disconnectConfirmLabel="断开九州发布"
-                  onSelectBot={onSelectBot}
-                  onOpenExternal={onOpenExternal}
-                />
-
-                <BotOAuthConnectorCard
-                  key={`antcode:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-                  model={model}
-                  provider="antcode"
-                  authMode="pat"
-                  testIdPrefix="bot-connector-antcode"
-                  title="AntCode 蚂蚁代码"
-                  iconKind="antcode"
-                  disconnectedDescription="绑定个人访问令牌后，可拉取代码、推送分支并经审批提交 PR"
-                  disconnectTitle="断开 AntCode 连接？"
-                  disconnectDescription="断开后将清除服务端加密保存的个人 PAT，所有 Bot 将无法继续拉取或推送 AntCode 仓库，随时可重新绑定。"
-                  disconnectConfirmLabel="断开 AntCode"
-                  tokenPageUrl={ANTCODE_PAT_SETTINGS_URL}
-                  tokenPageLabel="前往生成 PAT"
-                  tokenPlaceholder="粘贴 AntCode Personal Access Token"
-                  tokenHelperText="在 AntCode 个人设置生成 PAT（勾选 api / read_repository / write_repository），凭证仅在服务端加密保存："
-                  onSelectBot={onSelectBot}
-                  onOpenExternal={onOpenExternal}
-                />
-
-                <BotOAuthConnectorCard
-                  key={`arena:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
-                  model={model}
-                  provider="arena"
-                  authMode="pat"
-                  testIdPrefix="bot-connector-arena"
-                  title="Arena 评测平台"
-                  iconKind="arena"
-                  disconnectedDescription="绑定 OpenAPI 令牌后，可运行评测、数据流水线与任务查询"
-                  disconnectTitle="断开 Arena 连接？"
-                  disconnectDescription="断开后将清除服务端加密保存的个人令牌，所有助手将停止调用 Arena 平台能力，随时可重新绑定。"
-                  disconnectConfirmLabel="断开 Arena"
-                  tokenPlaceholder="粘贴 Arena OpenAPI Token"
-                  tokenHelperText="在 Arena 控制台账户管理页面生成个人 OpenAPI 令牌，凭证仅在服务端加密保存："
-                  onSelectBot={onSelectBot}
-                  onOpenExternal={onOpenExternal}
-                />
-              </div>
-            </section>
+            {model.connectorDescriptors.length > 0 && (
+              <section className="bot-svc-group" data-testid="bot-platform-connectors-group">
+                <div className="bot-svc-group-title">{t("bots.services.groupPlatforms")}</div>
+                <div className="bot-svc-group-list">
+                  {model.connectorDescriptors.map((desc) => (
+                    <BotOAuthConnectorCard
+                      key={`${desc.provider}:${model.user?.id ?? ""}:${model.gatewayStatus?.authEpoch ?? 0}`}
+                      model={model}
+                      provider={desc.provider}
+                      authMode={desc.authMode}
+                      testIdPrefix={`bot-connector-${desc.provider}`}
+                      title={desc.title}
+                      iconKind={normalizeConnectorIcon(desc.icon)}
+                      disconnectedDescription={
+                        desc.disconnectedDescription ||
+                        "完成授权后，所有助手即可在审批边界内使用该服务能力。"
+                      }
+                      authGuide={desc.authGuide}
+                      disconnectTitle={desc.disconnectTitle || `断开${desc.title}连接？`}
+                      disconnectDescription={
+                        desc.disconnectDescription ||
+                        `断开后将清除服务端保存的${desc.title}授权凭证，所有助手将停止访问该服务，随时可重新授权。`
+                      }
+                      disconnectConfirmLabel={desc.disconnectConfirmLabel || `断开${desc.title}`}
+                      scopeHeading={desc.scopeHeading}
+                      scopeOptions={desc.scopeOptions}
+                      tokenPageUrl={desc.tokenPageUrl}
+                      tokenPageLabel={desc.tokenPageLabel}
+                      tokenPlaceholder={desc.tokenPlaceholder}
+                      tokenHelperText={desc.tokenHelperText}
+                      onSelectBot={onSelectBot}
+                      onOpenExternal={onOpenExternal}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* 个人电脑（Devices） */}
             <section className="bot-svc-group">
@@ -489,10 +432,7 @@ export function BotServicesView({
               </div>
             </section>
 
-            <p className="bot-row-sub">
-              一次个人授权对当前账号下所有 Bot
-              生效；凭证按用户严格隔离加密存储，发出的钉钉消息带“通过 AI 发送”标识。
-            </p>
+            <p className="bot-row-sub">{t("bots.services.securityFooter")}</p>
           </>
         ) : (
           <div className="bot-svc-group-list">

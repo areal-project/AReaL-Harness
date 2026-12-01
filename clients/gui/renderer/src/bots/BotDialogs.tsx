@@ -20,6 +20,7 @@ import {
   type AvatarShape,
   type BotDeviceGrantView,
   type BotProbeResult,
+  type ConnectorDescriptor,
   type OAuthCLIConnectorState,
   type PlatformConnectorProvider,
   type QuickBotTemplate,
@@ -46,24 +47,12 @@ export interface CreateBotGrantStepProps {
   onEnterChat: () => void;
 }
 
-const PLATFORM_GRANT_KEYS: Array<{
-  key: PlatformConnectorProvider;
-  labelKey:
-    | "bots.create.grantDingtalk"
-    | "bots.create.grantJiuzhou"
-    | "bots.create.grantAntcode"
-    | "bots.create.grantArena";
-}> = [
-  { key: "dingtalk", labelKey: "bots.create.grantDingtalk" },
-  { key: "jiuzhou", labelKey: "bots.create.grantJiuzhou" },
-  { key: "antcode", labelKey: "bots.create.grantAntcode" },
-  { key: "arena", labelKey: "bots.create.grantArena" },
-];
-
 export function CreateBotCeremonyForm({
   initialCount,
   resetKey = 0,
+  connectorDescriptors = [],
   connectors,
+  quickTemplates = QUICK_BOT_TEMPLATES,
   userDevices = [],
   devicesLoadState = "ready",
   submitting = false,
@@ -74,7 +63,9 @@ export function CreateBotCeremonyForm({
 }: {
   initialCount: number;
   resetKey?: number;
+  connectorDescriptors?: readonly ConnectorDescriptor[];
   connectors?: Record<PlatformConnectorProvider, OAuthCLIConnectorState>;
+  quickTemplates?: readonly QuickBotTemplate[];
   userDevices?: UserDevice[];
   devicesLoadState?: "idle" | "loading" | "ready" | "error";
   submitting?: boolean;
@@ -104,9 +95,12 @@ export function CreateBotCeremonyForm({
   }, [initialCount, resetKey]);
 
   const creating = Boolean(submitting || localCreating);
-  const connectedPlatforms = PLATFORM_GRANT_KEYS.filter(
-    (item) => connectors?.[item.key]?.status === "connected",
-  );
+  const connectedPlatforms = connectorDescriptors
+    .filter((desc) => connectors?.[desc.provider]?.status === "connected")
+    .map((desc) => ({
+      key: desc.provider,
+      label: desc.grantLabel || desc.shortLabel || desc.title,
+    }));
 
   const toggleDevice = (deviceId: string) => {
     setSelectedDeviceIds((prev) =>
@@ -332,7 +326,7 @@ export function CreateBotCeremonyForm({
       <div className="bot-field">
         <span className="bot-field-label">{t("bots.create.presetsLabel")}</span>
         <div className="bot-ceremony-tpl-grid">
-          {QUICK_BOT_TEMPLATES.map((tpl) => {
+          {quickTemplates.map((tpl) => {
             const selected = name === tpl.title;
             return (
               <Button
@@ -368,7 +362,7 @@ export function CreateBotCeremonyForm({
               {connectedPlatforms.map((item) => (
                 <span key={item.key} className="bot-ceremony-grant-badge">
                   <span className="bot-cap-dot is-ok" aria-hidden="true" />
-                  <span>{t(item.labelKey)}</span>
+                  <span>{item.label}</span>
                 </span>
               ))}
               {userDevices.map((dev) => {
@@ -445,7 +439,9 @@ export function CreateBotCeremonyForm({
 export function CreateBotDialog({
   open,
   initialCount,
+  connectorDescriptors = [],
   connectors,
+  quickTemplates = QUICK_BOT_TEMPLATES,
   userDevices = [],
   devicesLoadState = "ready",
   onReloadDevices,
@@ -457,7 +453,9 @@ export function CreateBotDialog({
 }: {
   open: boolean;
   initialCount: number;
+  connectorDescriptors?: readonly ConnectorDescriptor[];
   connectors?: Record<PlatformConnectorProvider, OAuthCLIConnectorState>;
+  quickTemplates?: readonly QuickBotTemplate[];
   userDevices?: UserDevice[];
   devicesLoadState?: "idle" | "loading" | "ready" | "error";
   onReloadDevices?: () => void;
@@ -625,7 +623,9 @@ export function CreateBotDialog({
         <CreateBotCeremonyForm
           initialCount={initialCount}
           resetKey={openSeq}
+          connectorDescriptors={connectorDescriptors}
           connectors={connectors}
+          quickTemplates={quickTemplates}
           userDevices={userDevices}
           devicesLoadState={devicesLoadState}
           submitting={submitting}

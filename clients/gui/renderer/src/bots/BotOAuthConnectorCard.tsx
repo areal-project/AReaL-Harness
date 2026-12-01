@@ -23,18 +23,15 @@ import { Input } from "../components/ui/input.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
 import { BotServiceIcon, type BotServiceIconKind } from "./BotServiceIcon.js";
 import {
-  resolveDingTalkAuthUrls,
+  createDefaultConnectorState,
   validateSafeExternalAuthUrl,
   type ConnectorAuthMode,
+  type ConnectorScopeOption,
   type PlatformConnectorProvider,
 } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
-export interface ConnectorScopeOption {
-  key: string;
-  label: string;
-  testId?: string;
-}
+export type { ConnectorScopeOption };
 
 export interface BotOAuthConnectorCardProps {
   model: BotsWorkspaceModel;
@@ -108,7 +105,7 @@ export function BotOAuthConnectorCard({
     setLocalNotice(null);
   }, [accountIdentity]);
 
-  const state = model.connectors[provider];
+  const state = model.connectors[provider] ?? createDefaultConnectorState(provider, authMode);
   const mode: ConnectorAuthMode = state.authMode ?? authMode;
   const isConnected = state.status === "connected";
   const isPending =
@@ -119,11 +116,8 @@ export function BotOAuthConnectorCard({
   const rawAuthUrl = useMemo(() => {
     const rawUrl = state.pendingAuth?.verificationUrl;
     if (!rawUrl) return "";
-    if (provider === "dingtalk") {
-      return resolveDingTalkAuthUrls(rawUrl, state.pendingAuth?.userCode).webUrl;
-    }
     return rawUrl.trim();
-  }, [provider, state.pendingAuth?.userCode, state.pendingAuth?.verificationUrl]);
+  }, [state.pendingAuth?.verificationUrl]);
 
   const authUrl = useMemo(() => validateSafeExternalAuthUrl(rawAuthUrl), [rawAuthUrl]);
   const hasUnsafeAuthUrl = Boolean(rawAuthUrl) && !authUrl;

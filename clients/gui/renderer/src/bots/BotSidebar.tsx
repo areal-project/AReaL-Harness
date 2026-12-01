@@ -14,6 +14,7 @@ import { BotConnectedServicesStack } from "./BotServiceIcon.js";
 import {
   type BotItem,
   type BotWorkspaceView,
+  type ConnectorDescriptor,
   type OAuthCLIConnectorState,
   type PlatformConnectorProvider,
 } from "./botTypes.js";
@@ -31,13 +32,6 @@ function resolveSidebarMascotMood(bot: BotItem): BotMascotMood {
   return "idle";
 }
 
-const PROVIDER_STACK_ORDER: PlatformConnectorProvider[] = [
-  "dingtalk",
-  "jiuzhou",
-  "antcode",
-  "arena",
-];
-
 export function BotSidebar({
   chrome,
   rail,
@@ -48,7 +42,7 @@ export function BotSidebar({
   botsReady = true,
   user,
   gatewayStatus,
-  dingTalk,
+  connectorDescriptors = [],
   connectors,
   bots,
   pendingApprovalTotal,
@@ -70,7 +64,7 @@ export function BotSidebar({
   botsReady?: boolean;
   user: BotUser | null;
   gatewayStatus: BotGatewayStatus | null;
-  dingTalk: OAuthCLIConnectorState;
+  connectorDescriptors?: readonly ConnectorDescriptor[];
   connectors?: Record<PlatformConnectorProvider, OAuthCLIConnectorState>;
   bots: BotItem[];
   pendingApprovalTotal: number;
@@ -152,15 +146,20 @@ export function BotSidebar({
   const compactServices = effectiveFooterWidth < rootFontPx * 19;
 
   const streamPhase = gatewayStatus?.streamState.phase ?? "disconnected";
-  const connectedProviders = useMemo(() => {
-    if (!connectors) {
-      return dingTalk.status === "connected" ? (["dingtalk"] as PlatformConnectorProvider[]) : [];
+  const connectedServices = useMemo(() => {
+    if (!connectors) return [];
+    if (connectorDescriptors.length > 0) {
+      return connectorDescriptors
+        .filter((desc) => connectors[desc.provider]?.status === "connected")
+        .map((desc) => ({ provider: desc.provider, icon: desc.icon }));
     }
-    return PROVIDER_STACK_ORDER.filter((key) => connectors[key]?.status === "connected");
-  }, [connectors, dingTalk.status]);
+    return Object.entries(connectors)
+      .filter(([, st]) => st.status === "connected")
+      .map(([provider]) => ({ provider }));
+  }, [connectorDescriptors, connectors]);
 
-  const allConnectorStates = connectors ? Object.values(connectors) : [dingTalk];
-  const connectedCount = connectedProviders.length;
+  const allConnectorStates = connectors ? Object.values(connectors) : [];
+  const connectedCount = connectedServices.length;
   const hasAttention = allConnectorStates.some(
     (c) => c.status === "pending_auth" || c.status === "expired",
   );
@@ -370,7 +369,7 @@ export function BotSidebar({
                 onClick={onOpenServices}
                 data-testid="bot-services-nav-btn"
               >
-                <BotConnectedServicesStack connectedProviders={connectedProviders} />
+                <BotConnectedServicesStack connectedServices={connectedServices} />
                 {!compactServices && <span>{t("bots.sidebar.services")}</span>}
                 {hasAttention && <span className="bot-sidebar-dot is-warn" aria-hidden="true" />}
               </Button>

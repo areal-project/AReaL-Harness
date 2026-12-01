@@ -43,28 +43,28 @@ python3 scripts/check-docs.py
 
 `plugin-hooks-smoke.mjs` 默认执行完整矩阵；`--defer-concurrency --defer-readonly-child` 是明确的独立子集，manifest 记录 deferred 和 `completeMatrix:false`，`--writable-child` 执行并发与生命周期，子任务明确选择 sharedWrite，也记录 `completeMatrix:false`。子集或选择不同策略后通过均不代表默认矩阵通过。
 
-- 有界组 Runtime56项：`/private/tmp/areal-p2-hook-write-lane/final-green.log`；冻结七文件增量 SHA256 `1ab41b6414b71e3936a51c2cad4946fba08bd134f8e2820c20b07de2bc155f39`。实际 Core21项：`/private/tmp/areal-plugin-hooks-3no58f/manifest.json`，Core `0eed11f6…`，运行期间未替换。
-- 独立子集16项：`/private/tmp/areal-plugin-hooks-E8XvmY/manifest.json`；包含真实人工等待、压缩与同连接 direct/queue steer 上传及同键去重。
-- 原生 GUI8项与可见命令/摘要截图：`/private/tmp/areal-plugin-gui-537du4/manifest.json`、`hook-review.png`，Core `0eed11f6…`；确认运行后未被替换。
-- Codex 基线：`/private/tmp/areal-codex-hooks-baseline/REPORT.md`；二进制 SHA256 `61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70`。
-- Core 上传锁与容量 RED/GREEN：`/private/tmp/areal-p2-submission-upload-{red,green}.log`、`/private/tmp/areal-p2-submission-budget-{red,green}.log`。
-- 包37项：`/private/tmp/areal-p2-plugins-final.log`。Engine 独立28项：`/private/tmp/areal-p2-engine-group-final.log`，明确 skip 下述已失败探针，不能称整个 suite 通过。
-- MCP：39项通过、1项跨进程探针失败、2项外部条件忽略；`/private/tmp/areal-p2-mcp-plugins-regression.log` 和 `areal-p2-mcp-remaining.log`。
-- 当前标准 schema：`/private/tmp/areal-p2-desktop-schemas-group-final.log`；故障出版保护：`/private/tmp/areal-p2-schema-publication-tests.log`；历史诊断：`/private/tmp/areal-p2-schema-diagnosis/README.md`。
+- 有界组 Runtime56项：`<tmp>/areal-p2-hook-write-lane/final-green.log`；冻结七文件增量 SHA256 `1ab41b6414b71e3936a51c2cad4946fba08bd134f8e2820c20b07de2bc155f39`。实际 Core21项：`<tmp>/areal-plugin-hooks-3no58f/manifest.json`，Core `0eed11f6…`，运行期间未替换。
+- 独立子集16项：`<tmp>/areal-plugin-hooks-E8XvmY/manifest.json`；包含真实人工等待、压缩与同连接 direct/queue steer 上传及同键去重。
+- 原生 GUI8项与可见命令/摘要截图：`<tmp>/areal-plugin-gui-537du4/manifest.json`、`hook-review.png`，Core `0eed11f6…`；确认运行后未被替换。
+- Codex 基线：`<tmp>/areal-codex-hooks-baseline/REPORT.md`；二进制 SHA256 `61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70`。
+- Core 上传锁与容量 RED/GREEN：`<tmp>/areal-p2-submission-upload-{red,green}.log`、`<tmp>/areal-p2-submission-budget-{red,green}.log`。
+- 包37项：`<tmp>/areal-p2-plugins-final.log`。Engine 独立28项：`<tmp>/areal-p2-engine-group-final.log`，明确 skip 下述已失败探针，不能称整个 suite 通过。
+- MCP：39项通过、1项跨进程探针失败、2项外部条件忽略；`<tmp>/areal-p2-mcp-plugins-regression.log` 和 `areal-p2-mcp-remaining.log`。
+- 当前标准 schema：`<tmp>/areal-p2-desktop-schemas-group-final.log`；故障出版保护：`<tmp>/areal-p2-schema-publication-tests.log`；历史诊断：`<tmp>/areal-p2-schema-diagnosis/README.md`。
 
 ## 本次后续验收证据
 
-前述临时路径是历史运行记录，不保证临时制品仍存在。此次另行批准的只读实现由各新 manifest 绑定真实 Core 二进制和源码摘要。两项 data 重定向 RED 分别保留在 `/private/tmp/areal-readonly-data-red-v2.log` 与 `/private/tmp/areal-readonly-data-parent-red.log`。
+前述临时路径是历史运行记录，不保证临时制品仍存在。此次另行批准的只读实现由各新 manifest 绑定真实 Core 二进制和源码摘要。两项 data 重定向 RED 分别保留在 `<tmp>/areal-readonly-data-red-v2.log` 与 `<tmp>/areal-readonly-data-parent-red.log`。
 
-原完整矩阵对普通命令设置1–3秒预算，在不同 steer/上传位置出现明确 command `timedOut` 收据；`/private/tmp/areal-readonly-full-matrix-final.log` 保留失败。普通命令夹具现采用有界10秒，并显式拒绝未预期的命令超时；产品/用户超时语义未修改。MCP 的1秒活跃预算与实际1.4秒人工等待不变。10秒运行在 `/private/tmp/areal-plugin-hooks-CFb85O/manifest.json` 通过21项默认场景，包含上传仅执行一次与确认清理；不能据此宣称宿主启动稳定在3秒内，也没有确认历史 SIGKILL 来源。
+原完整矩阵对普通命令设置1–3秒预算，在不同 steer/上传位置出现明确 command `timedOut` 收据；`<tmp>/areal-readonly-full-matrix-final.log` 保留失败。普通命令夹具现采用有界10秒，并显式拒绝未预期的命令超时；产品/用户超时语义未修改。MCP 的1秒活跃预算与实际1.4秒人工等待不变。10秒运行在 `<tmp>/areal-plugin-hooks-CFb85O/manifest.json` 通过21项默认场景，包含上传仅执行一次与确认清理；不能据此宣称宿主启动稳定在3秒内，也没有确认历史 SIGKILL 来源。
 
 最终冻结候选：三组验收统一使用 Core SHA256 `fa0e40040ed61fb4d97f095ba522e7dcdd01ece9fb4549a38513f18dba9aecb0`，运行期间不变；独立非作者评审核对行为源码摘要一致，对此限定改动给出 SHIP。
 
-- 只读10项：`/private/tmp/areal-readonly-hooks-86HCiw/manifest.json`，包含工作区/兄弟 data 叶重定向、父重定向预创建拒绝、真正根会话 idle Profile/SessionEnd。idle Profile RED 为 `/private/tmp/areal-readonly-idle-profile-root-red.log`；只测子会话 SessionEnd 的探针已舍弃，因为子会话本来就不发该事件。
-- 默认完整矩阵21项：`/private/tmp/areal-plugin-hooks-onHQuW/manifest.json`，无 defer selector，`completeMatrix:true`。
-- 源码桌面10项：`/private/tmp/areal-plugin-gui-tu6MJU/manifest.json` 与 `hook-readonly-consent.png`，独立同意 checkbox、丢失响应用原收据恢复和撤权。
-- 包37项与 Engine28项：`/private/tmp/areal-readonly-package-accepted.log`、`/private/tmp/areal-readonly-engine-accepted.log`；Engine 明确过滤此前失败的 epoch 子进程探针。Runtime56项在本次后续中先前已通过，源码未再变。GUI 类型/构建/public inventory1125项与公共文档149项通过。
-- 标准 schema exit0：`/private/tmp/areal-readonly-desktop-schemas.log`；可选/defaultfalse bool 只保留在本任务 Core schema。workspace 构建成功；已知 rust-objcopy SIGABRT/缺失 LLVM 布局警告仍单独记录。
+- 只读10项：`<tmp>/areal-readonly-hooks-86HCiw/manifest.json`，包含工作区/兄弟 data 叶重定向、父重定向预创建拒绝、真正根会话 idle Profile/SessionEnd。idle Profile RED 为 `<tmp>/areal-readonly-idle-profile-root-red.log`；只测子会话 SessionEnd 的探针已舍弃，因为子会话本来就不发该事件。
+- 默认完整矩阵21项：`<tmp>/areal-plugin-hooks-onHQuW/manifest.json`，无 defer selector，`completeMatrix:true`。
+- 源码桌面10项：`<tmp>/areal-plugin-gui-tu6MJU/manifest.json` 与 `hook-readonly-consent.png`，独立同意 checkbox、丢失响应用原收据恢复和撤权。
+- 包37项与 Engine28项：`<tmp>/areal-readonly-package-accepted.log`、`<tmp>/areal-readonly-engine-accepted.log`；Engine 明确过滤此前失败的 epoch 子进程探针。Runtime56项在本次后续中先前已通过，源码未再变。GUI 类型/构建/public inventory1125项与公共文档149项通过。
+- 标准 schema exit0：`<tmp>/areal-readonly-desktop-schemas.log`；可选/defaultfalse bool 只保留在本任务 Core schema。workspace 构建成功；已知 rust-objcopy SIGABRT/缺失 LLVM 布局警告仍单独记录。
 
 空闲 hooks 现在使用当前 desktop 配置，仅进行中的 Turn 使用固定配置。研究/nativeTaskAgent 与外部平台/供应商缺口仍按前述源码或未验边界记录。
 
@@ -79,13 +79,13 @@ python3 scripts/check-docs.py
 | 刷新锁范围 | 远程准备不持 Engine 刷新锁，Store 保留跨进程 CAS；目录从单次安装状态读取发布，排空在锁外。真实 loopback Git 下载被屏障阻塞时，禁用仍在 2 秒验收窗口内完成。 |
 | 增量刷新 | 状态轮询不读包内容；组件缓存复用解析结果，调用只校验所属包。1 MiB 资产连续刷新五次只完整读取一次；同长度篡改仍拒绝。元数据遍历仍存在，不承诺固定耗时或任意同 UID 目录替换隔离。 |
 
-四项原始断言 RED 保存在 `/private/tmp/plugin-review-{cleanup,revoke,lock,cache}-red.log`；再次断开清除 UNKNOWN 的 RED 为 `/private/tmp/plugin-review-cleanup-retention-red.log`。包 38 项通过（`plugin-review-package-final.log`）；Engine 四个集成目标 30 项通过且无过滤（`plugin-review-engine-frozen.log`），随后最终 MCP 两目标 15 项复验通过（`plugin-review-mcp-engine-accepted.log`）。两个专项检查分别见 `plugin-review-revoke-frozen.log` 与 `plugin-review-cleanup-accepted.log`。这些日志均在 `/private/tmp/`。
+四项原始断言 RED 保存在 `<tmp>/plugin-review-{cleanup,revoke,lock,cache}-red.log`；再次断开清除 UNKNOWN 的 RED 为 `<tmp>/plugin-review-cleanup-retention-red.log`。包 38 项通过（`plugin-review-package-final.log`）；Engine 四个集成目标 30 项通过且无过滤（`plugin-review-engine-frozen.log`），随后最终 MCP 两目标 15 项复验通过（`plugin-review-mcp-engine-accepted.log`）。两个专项检查分别见 `plugin-review-revoke-frozen.log` 与 `plugin-review-cleanup-accepted.log`。这些日志均在 `<tmp>/`。
 
-MCP 41 项通过、2 项原有 ignored（`/private/tmp/plugin-review-mcp-final.log`）：真实 GitHub 凭据用例本轮未执行，另一个是由父测试调用的跨进程入口。`cross_process_refresh_serializes` 父测试和 Engine 的 `mcp_only_discovery_trust_and_revocation` 本轮均通过；下文历史 SIGKILL 失败记录保留，原因仍 UNKNOWN。workspace 构建通过；已知 rust-objcopy 缺失 LLVM 布局警告仍在，未修改工具链。
+MCP 41 项通过、2 项原有 ignored（`<tmp>/plugin-review-mcp-final.log`）：真实 GitHub 凭据用例本轮未执行，另一个是由父测试调用的跨进程入口。`cross_process_refresh_serializes` 父测试和 Engine 的 `mcp_only_discovery_trust_and_revocation` 本轮均通过；下文历史 SIGKILL 失败记录保留，原因仍 UNKNOWN。workspace 构建通过；已知 rust-objcopy 缺失 LLVM 布局警告仍在，未修改工具链。
 
-原生验收首次在工具外层沙箱内因 `sandbox_apply: Operation not permitted` 失败，之后在外层沙箱之外执行，产品 Runtime 沙箱保持启用。最终候选第一轮完整矩阵在上传前的 5 秒模型就绪等待失败（`/private/tmp/areal-plugin-hooks-jmCyOE/manifest.json`）：前置 command hooks 收据成功，Turn 被夹具清理中断；夹具该等待调整为有界 15 秒，产品执行超时与业务断言不变。
+原生验收首次在工具外层沙箱内因 `sandbox_apply: Operation not permitted` 失败，之后在外层沙箱之外执行，产品 Runtime 沙箱保持启用。最终候选第一轮完整矩阵在上传前的 5 秒模型就绪等待失败（`<tmp>/areal-plugin-hooks-jmCyOE/manifest.json`）：前置 command hooks 收据成功，Turn 被夹具清理中断；夹具该等待调整为有界 15 秒，产品执行超时与业务断言不变。
 
-最终冻结候选 Core SHA256 `f0a2c3bb7ca26a101ee0ca6ee03b824c400cbacc8442c4fc7447293b9920be12`：默认完整 hooks 22 项通过（`/private/tmp/areal-plugin-hooks-VbWmUS/manifest.json`，`completeMatrix:true`），只读隔离 10 项通过（`/private/tmp/areal-readonly-hooks-lhkkmD/manifest.json`）。两者运行期间二进制不变，manifest 的本任务行为/测试源码摘要与最终文件一致。新增实际双 Core 场景确认共享 user 禁用无需原实例刷新即可清理空闲后代，并拒绝在途 Turn 的冻结 Stop hook。原生模型使用 loopback fixture；本轮未新增 GUI、安装包或真实供应商验收。公共文档 174 项、Rust 格式及 diff 检查通过；只提交上述修复，未 push。
+最终冻结候选 Core SHA256 `f0a2c3bb7ca26a101ee0ca6ee03b824c400cbacc8442c4fc7447293b9920be12`：默认完整 hooks 22 项通过（`<tmp>/areal-plugin-hooks-VbWmUS/manifest.json`，`completeMatrix:true`），只读隔离 10 项通过（`<tmp>/areal-readonly-hooks-lhkkmD/manifest.json`）。两者运行期间二进制不变，manifest 的本任务行为/测试源码摘要与最终文件一致。新增实际双 Core 场景确认共享 user 禁用无需原实例刷新即可清理空闲后代，并拒绝在途 Turn 的冻结 Stop hook。原生模型使用 loopback fixture；本轮未新增 GUI、安装包或真实供应商验收。公共文档 174 项、Rust 格式及 diff 检查通过；只提交上述修复，未 push。
 
 ## SIGKILL 分类
 
@@ -101,7 +101,7 @@ MCP 41 项通过、2 项原有 ignored（`/private/tmp/plugin-review-mcp-final.l
 
 已实现：由可信 Core/Runtime task-scope owner 受理 Ordinary/Hook 类型；按 Runtime epoch+验证过的任务 Scope 分组，每个成员仍保留自己的路径授权。同组至少一方是 Hook 时允许重叠，ordinary/ordinary 仍串行，跨组继续独占。跨组 FIFO 单位改为有界组 generation：首次受理设置固定截止，不随新成员延长；封口后新 generation 排在外部等待者之后。清理 UNKNOWN 不释放占用。路径扩张不得越过更早的外组等待者。
 
-这会允许同任务 hook 与普通工具实际并发写入，也会改变现有公平性的单位，用户已批准且已实施。窗口为1–min(task进程wall limit,60000)毫秒，Core 使用该界限允许的最大值。权限源是当前 connection root，Task/parent 祖先由 Runtime 验证。五项 Supervisor 集成场景及真实 Native 路径覆盖受理、伪造 metadata、封口/FIFO、扩张/取消及 UNKNOWN；没有宣称所有故障均做了原生注入。固定组界限无法保证任意长期依赖循环都无等待，不能同时宣称无限同组重入和跨组无饥饿。详细只读分析与九类失败契约保存在 `/private/tmp/areal-p2-hook-write-analysis/README.md`。
+这会允许同任务 hook 与普通工具实际并发写入，也会改变现有公平性的单位，用户已批准且已实施。窗口为1–min(task进程wall limit,60000)毫秒，Core 使用该界限允许的最大值。权限源是当前 connection root，Task/parent 祖先由 Runtime 验证。五项 Supervisor 集成场景及真实 Native 路径覆盖受理、伪造 metadata、封口/FIFO、扩张/取消及 UNKNOWN；没有宣称所有故障均做了原生注入。固定组界限无法保证任意长期依赖循环都无等待，不能同时宣称无限同组重入和跨组无饥饿。详细只读分析与九类失败契约保存在 `<tmp>/areal-p2-hook-write-analysis/README.md`。
 
 ## 已批准的限定只读子任务实现
 
@@ -119,15 +119,15 @@ Runtime 从实际 backend 确认 `restrictedScopeIsolation`。即使部署是 fu
 
 本轮从 `ef0f8edf` 在独立 `codex/plugins-acceptance` 工作树实现；主目录撤回插件集成的状态不变。Core 固定槽位、部署回执和 SHA256 见 [GitHub 补充验收](codex-plugins-p1-p3-acceptance.md#github-真实接入补充验收)。真实 Runtime 执行，模型使用 loopback 夹具；不新增桌面/安装包或真实模型供应商声明。
 
-`/private/tmp/areal-hooks-lifecycle-imX3bx/manifest.json` 默认完整矩阵11项通过，`completeMatrix:true`，Core `7d046b1c…` 运行期间不变：自动/手动压缩、同 Core 重复 attach 不重放、Fork、新 Core 首轮 resume 一次、真实 Interrupt、子任务自动压缩身份、自定义角色输入与 matcher、只读独立同意、默认关闭和父任务收窄。全部12类真实 command 事件均按固定上游 schema 验证，缺少必要字段的故障变体被拒绝；这不是全部事件的 Codex 二进制差分。原始 schema、许可证、NOTICE 与逐文件摘要保存在 [provenance](../../upstream/schemas/codex-hooks-0.162.1/provenance.json)，版本由 `upstream/pins.json` 绑定，测试离线执行。
+`<tmp>/areal-hooks-lifecycle-imX3bx/manifest.json` 默认完整矩阵11项通过，`completeMatrix:true`，Core `7d046b1c…` 运行期间不变：自动/手动压缩、同 Core 重复 attach 不重放、Fork、新 Core 首轮 resume 一次、真实 Interrupt、子任务自动压缩身份、自定义角色输入与 matcher、只读独立同意、默认关闭和父任务收窄。全部12类真实 command 事件均按固定上游 schema 验证，缺少必要字段的故障变体被拒绝；这不是全部事件的 Codex 二进制差分。原始 schema、许可证、NOTICE 与逐文件摘要保存在 [provenance](../../upstream/schemas/codex-hooks-0.162.1/provenance.json)，版本由 `upstream/pins.json` 绑定，测试离线执行。
 
-真实 RED `/private/tmp/plugin-hooks-child-red.log`（`ulH9PJ`）复现子任务 Pre/PostCompact 丢失 `agent_id`；修复后 GREEN 为 `/private/tmp/plugin-hooks-child-green.log`（`hu9KXv`，明确 `completeMatrix:false`，只作为子任务专项证据）。前两次新夹具因 portable 标识和错误的 AgentSpawn requestId 失败，不算产品 RED，日志 `plugin-hooks-lifecycle-red{,-v2}.log` 保留。较长子任务的本地模型等待发送 SSE 心跳，以免夹具自身触发网络 watchdog；产品超时不变。
+真实 RED `<tmp>/plugin-hooks-child-red.log`（`ulH9PJ`）复现子任务 Pre/PostCompact 丢失 `agent_id`；修复后 GREEN 为 `<tmp>/plugin-hooks-child-green.log`（`hu9KXv`，明确 `completeMatrix:false`，只作为子任务专项证据）。前两次新夹具因 portable 标识和错误的 AgentSpawn requestId 失败，不算产品 RED，日志 `plugin-hooks-lifecycle-red{,-v2}.log` 保留。较长子任务的本地模型等待发送 SSE 心跳，以免夹具自身触发网络 watchdog；产品超时不变。
 
 `AgentProfile.allowPluginSkills` 默认 false，false 不序列化，旧定义继续使用既有排除语义；部署使用不可变 Profile revision 选择加入。它不替代包/定义信任，也不能越过父任务范围或只读同意。输入角色和 matcher 来自同一受理配置，自动 Skill 发现的内部 Profile 仍标为 default；子任务压缩同样保留身份。
 
 Rust 验证：插件/MCP Engine 集成30、现有 agents/async_agents/admission_guards26、协议4及聚焦桌面子任务2项通过。workspace 构建与标准三份 schema 生成通过，生成差异仅新增可选 Profile 字段；历史 SIGKILL 原因仍 UNKNOWN。GitHub 真实9项单列在 P1/P3 补充记录中。
 
-既有默认完整 hooks22 项 `/private/tmp/areal-plugin-hooks-afiJDZ/manifest.json` 与只读隔离10 项 `/private/tmp/areal-readonly-hooks-ilbCZc/manifest.json` 均通过，同用上述固定 Core，运行期间未替换。最终核对六个行为源码文件与 GitHub/生命周期 manifest 摘要一致；Rust 格式、JS 语法和公共文档174项检查通过。子任务恢复及 clear/外部 supplied-history 仍未完成验收，不把根会话恢复结果扩展到这些路径。
+既有默认完整 hooks22 项 `<tmp>/areal-plugin-hooks-afiJDZ/manifest.json` 与只读隔离10 项 `<tmp>/areal-readonly-hooks-ilbCZc/manifest.json` 均通过，同用上述固定 Core，运行期间未替换。最终核对六个行为源码文件与 GitHub/生命周期 manifest 摘要一致；Rust 格式、JS 语法和公共文档174项检查通过。子任务恢复及 clear/外部 supplied-history 仍未完成验收，不把根会话恢复结果扩展到这些路径。
 
 ## 关闭最终兼容的条件
 

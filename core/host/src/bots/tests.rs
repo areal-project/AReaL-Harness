@@ -387,8 +387,11 @@ fn validates_gateway_urls_and_api_paths_strictly() {
     assert!(validate_api_path("GET", "/healthz").is_err());
     assert!(validate_api_path("POST", "/api/v1/unknown/route").is_err());
 
-    // 统一连接器与 0-Token 监听路由放行
-    for provider in ["dingtalk", "antcode", "arena", "jiuzhou"] {
+    // 统一连接器清单、单连接器与 0-Token 监听路由放行
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors").is_ok());
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors?verify=1").is_ok());
+    assert!(validate_api_path("POST", "/api/v1/oauth-connectors").is_err());
+    for provider in ["chat-hub", "git-host", "eval-suite", "deploy-hub"] {
         assert!(validate_api_path("GET", &format!("/api/v1/oauth-connectors/{provider}")).is_ok());
         assert!(
             validate_api_path(
@@ -416,19 +419,19 @@ fn validates_gateway_urls_and_api_paths_strictly() {
         );
     }
     assert!(validate_api_path("GET", "/api/v1/bots/bot_1/tool-ops").is_ok());
-    assert!(validate_api_path("GET", "/api/v1/bots/bot_1/tool-ops?provider=jiuzhou").is_ok());
+    assert!(validate_api_path("GET", "/api/v1/bots/bot_1/tool-ops?provider=deploy-hub").is_ok());
     assert!(validate_api_path("POST", "/api/v1/bots/bot_1/tool-ops/watches/w_1/check").is_ok());
     assert!(validate_api_path("DELETE", "/api/v1/bots/bot_1/tool-ops/watches/w_1").is_ok());
 
     // 非法 provider 段与已退役旧路由必须拒绝
-    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/AntCode").is_err());
-    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/ant.code").is_err());
-    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/ant%2fcode").is_err());
-    assert!(validate_api_path("POST", "/api/v1/oauth-connectors/dingtalk/unknown").is_err());
-    assert!(validate_api_path("GET", "/api/v1/connectors/dingtalk").is_err());
-    assert!(validate_api_path("POST", "/api/v1/connectors/dingtalk/connect").is_err());
-    assert!(validate_api_path("PATCH", "/api/v1/connectors/dingtalk/scopes").is_err());
-    assert!(validate_api_path("GET", "/api/v1/connectors/dingtalk/threads").is_err());
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/GitHost").is_err());
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/git.host").is_err());
+    assert!(validate_api_path("GET", "/api/v1/oauth-connectors/git%2fhost").is_err());
+    assert!(validate_api_path("POST", "/api/v1/oauth-connectors/chat-hub/unknown").is_err());
+    assert!(validate_api_path("GET", "/api/v1/connectors/chat-hub").is_err());
+    assert!(validate_api_path("POST", "/api/v1/connectors/chat-hub/connect").is_err());
+    assert!(validate_api_path("PATCH", "/api/v1/connectors/chat-hub/scopes").is_err());
+    assert!(validate_api_path("GET", "/api/v1/connectors/chat-hub/threads").is_err());
     assert!(validate_api_path("GET", "/api/v1/bots/bot_1/threads").is_err());
     assert!(validate_api_path("POST", "/api/v1/bots/bot_1/threads/th_1/check").is_err());
     assert!(validate_api_path("POST", "/api/v1/bots/bot_1/threads/th_1/close").is_err());
@@ -976,7 +979,7 @@ async fn connector_mutations_enforce_auth_epoch_and_redact_reflected_pat() {
             ),
         )
         .route(
-            "/api/v1/oauth-connectors/antcode/connect",
+            "/api/v1/oauth-connectors/git-host/connect",
             post(move |Json(body): Json<Value>| {
                 let hits = connect_hits_route.clone();
                 async move {
@@ -986,7 +989,7 @@ async fn connector_mutations_enforce_auth_epoch_and_redact_reflected_pat() {
                         StatusCode::BAD_REQUEST,
                         Json(json!({
                             "code": "invalid_pat",
-                            "error": format!("AntCode rejected PRIVATE-TOKEN={submitted} from upstream"),
+                            "error": format!("Git host rejected PRIVATE-TOKEN={submitted} from upstream"),
                             "echo": submitted,
                             "token": submitted
                         })),
@@ -1039,7 +1042,7 @@ async fn connector_mutations_enforce_auth_epoch_and_redact_reflected_pat() {
             &json!({
                 "operation": "request",
                 "method": "POST",
-                "path": "/api/v1/oauth-connectors/antcode/connect",
+                "path": "/api/v1/oauth-connectors/git-host/connect",
                 "body": { "token": "pat-never-sent-123456" },
                 "expectedAuthEpoch": current_epoch.saturating_sub(1),
             }),
@@ -1059,7 +1062,7 @@ async fn connector_mutations_enforce_auth_epoch_and_redact_reflected_pat() {
     let pat_cmd = json!({
         "operation": "request",
         "method": "POST",
-        "path": "/api/v1/oauth-connectors/antcode/connect",
+        "path": "/api/v1/oauth-connectors/git-host/connect",
         "body": { "token": sentinel_pat },
         "expectedAuthEpoch": current_epoch,
     });

@@ -80,7 +80,7 @@ export function shouldShowTimeDivider(
 }
 
 export interface ApprovalCardClassification {
-  kind: "dingtalk" | "device" | "general" | "danger";
+  kind: "connector" | "device" | "general" | "danger";
   providerKey: string;
   providerLabel: string;
   icon: "send" | "shield" | "terminal";
@@ -169,10 +169,10 @@ export function classifyApprovalCard(approval: BotApproval): ApprovalCardClassif
     const providerLabel = pres.providerLabel?.trim() || tagLabel;
     const kind: ApprovalCardClassification["kind"] = isHighRisk
       ? "danger"
-      : providerKey === "dingtalk"
-        ? "dingtalk"
-        : providerKey === "device"
-          ? "device"
+      : providerKey === "device"
+        ? "device"
+        : providerKey !== "general"
+          ? "connector"
           : "general";
     return {
       kind,

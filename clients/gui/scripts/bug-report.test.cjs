@@ -302,6 +302,24 @@ test("submission retains immutable report after lost receipt and persists confir
     assert.equal((await restarted.command({ operation: "list" })).reports[0].submittedId, id);
     await restarted.command({ operation: "submit", id });
     assert.equal(requests.length, 2);
+
+    const unconfigured = new BugReports({
+      root,
+      collect: async () => ({}),
+      normalizeImage: (image) => image,
+    });
+    const localId = randomUUID();
+    await unconfigured.command({
+      operation: "save",
+      id: localId,
+      description: "saved locally without endpoint",
+      screenshots: [],
+    });
+    await assert.rejects(
+      unconfigured.command({ operation: "submit", id: localId }),
+      /ENDPOINT_UNCONFIGURED/,
+    );
+    assert.equal((await unconfigured.read(localId)).state, "local-only");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

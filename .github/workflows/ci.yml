@@ -48,6 +48,8 @@ jobs:
           fetch-depth: 0
       - name: Validate shared plan and workflow declarations
         run: python3 scripts/check-workflows.py
+      - name: Check public repository hygiene
+        run: python3 scripts/check-public-hygiene.py
       - id: plan
         run: python3 scripts/ci-scope.py
 

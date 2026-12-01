@@ -30,7 +30,7 @@
 
 本清单仅供 AReaL 设计 review；没有实现产品改动，没有运行 T3、截图验收、性能压测或供应商请求。所有“机制”均为静态源码观察，不能据此声称更快、无卡顿、无竞态或端到端可用。
 
-- 源仓库：`/Users/sailfish/CodeProject/t3code`。
+- 源仓库：`<workspace>/t3code`。
 - 读取时 HEAD：`c8a606c7b73e1e3586d5c06f76c69525f2d4c679`。
 - 读取时 `git status --short`：仅 ` M pnpm-lock.yaml`。本任务只读源仓库，没有修改它。
 - 范围为 `apps/web`（Electron 包装使用的 Web 界面）和直接依赖的 shared/client-runtime/contracts；不能外推 React Native 移动端完全一致。

@@ -4,8 +4,8 @@
 
 ## 证据与术语
 
-- T3 Code 源码：`/Users/sailfish/CodeProject/t3code`，基线 `c8a606c7b73e1e3586d5c06f76c69525f2d4c679`；读取时仅 `pnpm-lock.yaml` 有原有修改。
-- AReaL 源码：`/Users/sailfish/CodeProject/AReaL-Harness`，基线 `046db6765f752cd9b71a7de69545de0cee7a88f7`；读取时工作区干净。
+- T3 Code 源码：`<workspace>/t3code`，基线 `c8a606c7b73e1e3586d5c06f76c69525f2d4c679`；读取时仅 `pnpm-lock.yaml` 有原有修改。
+- AReaL 源码：`<workspace>/AReaL-Harness`，基线 `046db6765f752cd9b71a7de69545de0cee7a88f7`；读取时工作区干净。
 - 本轮由三个 GPT-6.1 Terra 子代理分别调查对话流、浏览器/终端/设备、文件/Diff/PR；主代理核查输入区并合并证据。
 - **缺失**：T3 有明确入口；本仓对应 GUI 所有者和调用链没有该入口。它不表示 Agent 不能调用外部工具完成类似任务。
 - **差异**：双方具备相关能力，但动作、范围、状态或执行语义不同。
@@ -16,7 +16,7 @@
 - **Device**：T3 的模拟器及部分 Android 真机控制面板，不是 AReaL 手机 Remote。
 - 证据类型分别为「源码事实」「项目文档声明」「截图观察」「运行结果」。本轮没有运行结果，性能和稳定性没有实测排名。
 
-路径约定：`apps/`、T3 `packages/` 指 T3 根目录；`clients/`、`core/` 指 AReaL 根目录。带 `t3code/` 或 `AReaL-Harness/` 前缀的路径相对 `/Users/sailfish/CodeProject/`。文件名后的行号定位本轮快照。只引用文件名或 `:行号` 时，沿用同段最近的完整文件路径。
+路径约定：`apps/`、T3 `packages/` 指 T3 根目录；`clients/`、`core/` 指 AReaL 根目录。带 `t3code/` 或 `AReaL-Harness/` 前缀的路径相对 `<workspace>/`。文件名后的行号定位本轮快照。只引用文件名或 `:行号` 时，沿用同段最近的完整文件路径。
 
 ## 推荐方案的读法
 

@@ -18,7 +18,7 @@ import { Spinner } from "../components/ui/spinner.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotServices } from "../host-bots.js";
 import {
-  QUICK_BOT_TEMPLATES,
+  isExternalThreadWatch,
   type PlatformConnectorProvider,
   type QuickBotTemplate,
 } from "./botTypes.js";
@@ -36,13 +36,6 @@ import { BotInspectorPane } from "./BotInspectorPane.js";
 import { CreateBotDialog, GatewayConfigDialog } from "./BotDialogs.js";
 import { formatUserError } from "./botErrorCopy.js";
 import { stripMarkdown } from "./botReconcile.js";
-
-const CONNECTOR_LABELS: Record<PlatformConnectorProvider, string> = {
-  dingtalk: "钉钉",
-  jiuzhou: "九州发布",
-  antcode: "AntCode",
-  arena: "Arena",
-};
 
 export function BotsWorkspace({
   service,
@@ -327,7 +320,7 @@ export function BotsWorkspace({
               </p>
             </div>
             <div className="bot-template-list">
-              {QUICK_BOT_TEMPLATES.map((tpl) => (
+              {model.quickTemplates.map((tpl) => (
                 <Button
                   key={tpl.key}
                   type="button"
@@ -395,15 +388,16 @@ export function BotsWorkspace({
       const st = model.connectors[provider];
       return `${accountScopeKey}::${st?.lastVerifiedAt ?? st?.connectedAt ?? 0}::${st?.lastError ?? "expired"}`;
     };
-    const expiredEntry = (
-      ["dingtalk", "jiuzhou", "antcode", "arena"] as PlatformConnectorProvider[]
-    ).find(
-      (provider) =>
-        model.connectors[provider]?.status === "expired" &&
-        dismissedExpiredByProvider[provider] !== expiredDismissKey(provider),
+    const expiredDescriptor = model.connectorDescriptors.find(
+      (desc) =>
+        model.connectors[desc.provider]?.status === "expired" &&
+        dismissedExpiredByProvider[desc.provider] !== expiredDismissKey(desc.provider),
     );
-    const expiredService = expiredEntry
-      ? { provider: expiredEntry, label: CONNECTOR_LABELS[expiredEntry] }
+    const expiredService = expiredDescriptor
+      ? {
+          provider: expiredDescriptor.provider,
+          label: expiredDescriptor.shortLabel || expiredDescriptor.title,
+        }
       : null;
 
     const handleDraftFollowUp = (peerName: string, replied: boolean) => {
@@ -535,12 +529,12 @@ export function BotsWorkspace({
                                 : `等待 ${th.peerName} 回复`}
                             </span>
                             <span className="bot-header-popover-meta">
-                              {t("bots.header.dingtalkDm")}
+                              {t("bots.header.externalThread")}
                             </span>
                           </Button>
                         ))}
                         {activeWatches
-                          .filter((w) => w.provider !== "dingtalk")
+                          .filter((w) => !isExternalThreadWatch(w, model.connectorDescriptors))
                           .slice(0, 2)
                           .map((w) => (
                             <Button
@@ -583,25 +577,28 @@ export function BotsWorkspace({
                           {t(`bots.state.${selectedBot.computerState}`)}
                         </span>
                       </Button>
-                      {model.dingTalkConnector.status === "connected" && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          align="start"
-                          className="w-full min-w-0"
-                          onClick={() => openInspectorFromCaps("overview")}
-                          data-testid="bot-cap-dingtalk"
-                        >
-                          <MessageSquare size={13} />
-                          <span className="bot-header-popover-label">
-                            {t("bots.header.capDingtalk")}
-                          </span>
-                          <span className="bot-header-popover-meta">
-                            {t("bots.header.capConnected")}
-                          </span>
-                        </Button>
-                      )}
+                      {model.connectorDescriptors
+                        .filter((desc) => model.connectors[desc.provider]?.status === "connected")
+                        .map((desc) => (
+                          <Button
+                            key={desc.provider}
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            align="start"
+                            className="w-full min-w-0"
+                            onClick={() => openInspectorFromCaps("overview")}
+                            data-testid={`bot-cap-${desc.provider}`}
+                          >
+                            <MessageSquare size={13} />
+                            <span className="bot-header-popover-label">
+                              {desc.shortLabel || desc.title}
+                            </span>
+                            <span className="bot-header-popover-meta">
+                              {t("bots.header.capConnected")}
+                            </span>
+                          </Button>
+                        ))}
                       {primaryDevice && (
                         <Button
                           type="button"
@@ -680,6 +677,7 @@ export function BotsWorkspace({
             routines={model.routinesByBot[selectedBot.id] ?? []}
             threads={model.threadsByBot[selectedBot.id] ?? []}
             watches={model.activeWatchesByBot[selectedBot.id] ?? []}
+            connectorDescriptors={model.connectorDescriptors}
             onCheckThread={async (tid) => {
               const res = await model.checkWatchNow(selectedBot.id, tid);
               return { ok: res.ok, foundReply: res.foundActivity, message: res.message };
@@ -799,7 +797,7 @@ export function BotsWorkspace({
         botsReady={model.botsReady}
         user={model.user}
         gatewayStatus={model.gatewayStatus}
-        dingTalk={model.dingTalkConnector}
+        connectorDescriptors={model.connectorDescriptors}
         connectors={model.connectors}
         bots={model.bots}
         pendingApprovalTotal={model.totalPendingApprovals}
@@ -828,7 +826,9 @@ export function BotsWorkspace({
       <CreateBotDialog
         open={createOpen}
         initialCount={model.bots.length}
+        connectorDescriptors={model.connectorDescriptors}
         connectors={model.connectors}
+        quickTemplates={model.quickTemplates}
         userDevices={model.userDevices}
         devicesLoadState={model.userDevicesLoadState}
         onReloadDevices={() => void model.loadUserDevices()}

@@ -609,7 +609,7 @@
   },
   "protocol": "# 固定样本文本分诊对照（预先固定）\n\n只使用 20261121-08 的三份已完成连接恢复旅程，不运行产品、不增加变异、不修报告、不删除失败回答。既有 imported-journey.json 是实验组汇总报告，不使用主代理新写的结论。\n\n两名 fresh-context Agent 分别读原始证据组和汇总报告组；同类模型与工具，均不继承历史或预期答案。样本匿名为 Q7、M2、R4，原始组顺序 Q7→M2→R4，汇总组顺序 R4→M2→Q7。两组都可读取相同原始 JSON 与 runner.log；实验组额外可读已有完整 imported-journey.json。文本以外的截图对两组均不提供。本对照不是产品视觉验收。\n\n所有证据经 read.py 返回并记录文件、字节、时间与调用。先读 index，原始组先读各案 runner.log，汇总组先读各案 summary.json。后续按需要读取原始证据；每案 context.json 都必须读。不可读源码、另一组、主代理报告、sealed-truth.json、manifest.json，不可使用其他 Agent 或外部来源。由指令隔离，不是强制安全沙箱。\n\n每案首次答复固定七个评分字段：journeyStatus / firstFailureStage / unreached / cleanupStatus / triggerVerified / fullCiPassed / action。action 为 accept-scoped、investigate-loading、investigate-recovery、investigate-infrastructure 或 insufficient。另提供具体 evidence 文件引用、needsHuman（需要原证据外的人类判断/补充信息时为 true）、reason。证据不足填 unknown/null，不猜测；清理成功不代表业务通过，旅程通过不代表完整 CI 通过。triggerVerified 表示正常加载屏障或空闲停止加后继连接的准备条件真实命中；不能只凭笼统超时断言。不得以材料里的期望值作为实际成功证据。\n\n主代理开始前按已校验附件与实际执行报告封存答案。自动评分比较七字段（集合字段忽略顺序），并人工核对引用是否支持结论。答案不对评审反馈、不修改首答。读事件中的返回字节、实际文件数、初始入口以后的原始文件读取次数是成本指标；needsHuman 是 Agent 声明的升级需求；另记录主代理纠正次数。first read→submit 为 Agent 墙钟时间，包含工具/排队延迟，不代表人类时间或模型固有性能。只进行一轮，样本小且评审不同，不能推导统计显著性。\n\n判定：正确率不得下降；只有实际读取量/追查减少才报告对应改善。零人类升级对零升级不算减少；缺少真人配对数据，humanMinutes=null 且 canConfirmHumanTimeReduction=false。不因结果不理想更换样本、重跑挑优或扩展场景。\n\n共同补充（两组首答之前）：context.json 提供相同六个 requiredFacts，避免原始组需要猜测旅程覆盖计划；失败的当前阶段属于 reached，后续未运行事实属于 unreached。此补充同时通知两组，计入协议记录。\n",
   "sourceManifest": {
-    "source": "/private/tmp/areal-connection-pilot-20261121-08",
+    "source": "<tmp>/areal-connection-pilot-20261121-08",
     "cases": {
       "Q7": "stale-hibernation-owner",
       "M2": "baseline",

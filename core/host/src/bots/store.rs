@@ -290,6 +290,7 @@ fn is_allowed_route(method: &str, segs: &[&str]) -> bool {
         ("GET", ["bots", _, "artifacts", _]) => true,
         ("GET", ["bots", _, "computer"]) => true,
         ("POST", ["bots", _, "computer", "wake" | "sleep"]) => true,
+        ("GET", ["oauth-connectors"]) => true,
         ("GET" | "DELETE", ["oauth-connectors", provider])
             if is_valid_provider_segment(provider) =>
         {
