@@ -174,6 +174,18 @@ impl BotGatewayService {
         self.events.subscribe()
     }
 
+    /// Returns `(gateway_url, session_token)` when the user is signed into a Bot gateway.
+    /// Kept strictly inside the Rust Host process so Bearer tokens are never sent to the renderer.
+    pub(crate) fn active_session(&self) -> Result<Option<(String, String)>> {
+        let resolved = self.store.resolve()?;
+        match (resolved.gateway_url, resolved.session_token) {
+            (Some(url), Some(tok)) if !url.trim().is_empty() && !tok.trim().is_empty() => {
+                Ok(Some((url, tok)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn emit(&self, payload: Value) {
         let _ = self.events.send(payload);
     }
@@ -892,6 +904,10 @@ impl Bots {
 
     pub(crate) fn in_flight_commands(&self) -> usize {
         self.service.in_flight_commands()
+    }
+
+    pub(crate) fn active_session(&self) -> Result<Option<(String, String)>> {
+        self.service.active_session()
     }
 }
 

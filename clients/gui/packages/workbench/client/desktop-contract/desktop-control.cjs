@@ -14,7 +14,7 @@ const { resourceInspection } = require("./desktop-control-resources.cjs");
 /** @typedef {{operation:'status'|'install'|'uninstall'}} HostInstallationRequest */
 /** @typedef {{operation:'status'|'check'}|{operation:'prepare'|'apply',requestId:string,targetVersion:string}} HostUpdateRequest */
 /** @typedef {{installed:boolean,label?:string}} HostInstallation */
-/** @typedef {{operation:'relayServiceStartLocal'|'relayServiceStopLocal'|'relayServiceUpgrade'|'relayServiceInspect'}|{operation:'relayUse',origin:string}|{operation:'relayServiceDeploy',target:string,port:number,address:string}|{operation:'relayServiceRemove',removeData:boolean}|{operation:'status'|'networkInspect'|'disable'|'enableDirect'|'disableDirect'|'cancelPair'|'forgetRevoked'}|{operation:'reject'|'revoke',id:string}|{operation:'renameDevice',id:string,name:string}|{operation:'approve'|'updateGrant',id:string,projects:string[],preset:'Observer'|'Operator',manage?:boolean}|{operation:'pair',transport?:'direct'|'relay'}|{operation:'networkPropose',httpsPort?:number}|{operation:'networkProposeScope',scope:'private'|'public'}|{operation:'networkApply',proposalId:string,confirmed:true}|{operation:'networkChangeScope',proposalId:string,confirmed:true,publicConfirmed?:boolean}|{operation:'networkRecover'|'networkRemove',confirmed:true}|{operation:'networkConfigureOrganization',publicOrigin:string,visibility:'private'|'public',confirmed:true,publicConfirmed?:boolean}|{operation:'enable',relay:string,code?:string,confirmed:true}} RemoteRequest */
+/** @typedef {{operation:'relayServiceStartLocal'|'relayServiceStopLocal'|'relayServiceUpgrade'|'relayServiceInspect'|'relayRoomsList'}|{operation:'relayRoomRevoke',room:string}|{operation:'relayUse',origin:string}|{operation:'relayServiceDeploy',target:string,port:number,address:string}|{operation:'relayServiceRemove',removeData:boolean}|{operation:'status'|'networkInspect'|'disable'|'enableDirect'|'disableDirect'|'cancelPair'|'forgetRevoked'}|{operation:'reject'|'revoke',id:string}|{operation:'renameDevice',id:string,name:string}|{operation:'approve'|'updateGrant',id:string,projects:string[],preset:'Observer'|'Operator',manage?:boolean}|{operation:'pair',transport?:'direct'|'relay'}|{operation:'networkPropose',httpsPort?:number}|{operation:'networkProposeScope',scope:'private'|'public'}|{operation:'networkApply',proposalId:string,confirmed:true}|{operation:'networkChangeScope',proposalId:string,confirmed:true,publicConfirmed?:boolean}|{operation:'networkRecover'|'networkRemove',confirmed:true}|{operation:'networkConfigureOrganization',publicOrigin:string,visibility:'private'|'public',confirmed:true,publicConfirmed?:boolean}|{operation:'enable',relay?:string,code?:string,authMode?:'code'|'bot',label?:string,confirmed:true}} RemoteRequest */
 /** @typedef {{bugReport:import("./bug-report.cjs").Request,serviceLifecycle:{operation:'check'}|{operation:'update'}|{operation:'stop'}|{operation:'recover'}|{operation:'quitInterface'}|{operation:'stopAndQuit'},hostInstallation:HostInstallationRequest,hostUpdate:HostUpdateRequest,serviceStatus:Record<string,never>,stopService:Record<string,never>,recoverResources:Record<string,never>,browserData:{operation:'status'}|{operation:'importChrome'}|{operation:'clearCache'}|{operation:'clearAll'},exportDiagnostics:Record<string,never>,connectService:Record<string,never>,remoteControl:RemoteRequest}} Requests */
 /** @typedef {keyof Requests} Name */
 /** @template {Name} N @typedef {Requests[N]} Request */
@@ -188,12 +188,20 @@ function isRemoteRequest(value) {
         (value.publicConfirmed === undefined || typeof value.publicConfirmed === "boolean") &&
         only(value, ["operation", "publicOrigin", "visibility", "confirmed", "publicConfirmed"])
       );
+    case "relayRoomsList":
+      return only(value, ["operation"]);
+    case "relayRoomRevoke":
+      return typeof value.room === "string" && only(value, ["operation", "room"]);
     case "enable":
       return (
-        typeof value.relay === "string" &&
+        (value.authMode === undefined || value.authMode === "code" || value.authMode === "bot") &&
+        (value.authMode === "bot"
+          ? value.relay === undefined || typeof value.relay === "string"
+          : typeof value.relay === "string") &&
         (value.code === undefined || typeof value.code === "string") &&
+        (value.label === undefined || typeof value.label === "string") &&
         value.confirmed === true &&
-        only(value, ["operation", "relay", "code", "confirmed"])
+        only(value, ["operation", "relay", "code", "authMode", "label", "confirmed"])
       );
   }
   return false;
@@ -235,7 +243,12 @@ function networkInspection(value) {
 function relayServiceStatus(value) {
   return (
     modelRecord(value) &&
-    only(value, ["local", "deployment", "job", "profiles"]) &&
+    only(value, ["local", "deployment", "job", "profiles", "botGateway"]) &&
+    (value.botGateway === undefined ||
+      (modelRecord(value.botGateway) &&
+        only(value.botGateway, ["available", "relayBase"]) &&
+        typeof value.botGateway.available === "boolean" &&
+        typeof value.botGateway.relayBase === "string")) &&
     modelRecord(value.local) &&
     only(value.local, ["phase", "address", "error", "version", "suggestedOrigin"]) &&
     ["stopped", "starting", "running", "failed"].includes(String(value.local.phase)) &&
@@ -276,7 +289,7 @@ function relayServiceStatus(value) {
         only(item, ["origin", "kind", "active"]) &&
         typeof item.origin === "string" &&
         typeof item.active === "boolean" &&
-        ["local", "ssh", "external"].includes(String(item.kind)),
+        ["local", "ssh", "external", "bot"].includes(String(item.kind)),
     )
   );
 }

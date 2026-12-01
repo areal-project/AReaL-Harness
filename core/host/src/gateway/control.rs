@@ -184,7 +184,14 @@ impl Host {
         if let Some(suggested) = crate::local_relay::suggested_origin(config) {
             local_state["suggestedOrigin"] = json!(suggested);
         }
-        state["relayService"] = json!({"local":local_state,"deployment":null,"job":null,"profiles":config["relayProfiles"].as_array().into_iter().flatten().map(|profile|json!({"origin":profile["origin"],"kind":profile["kind"],"active":config["enabled"]==true && config["relay"]==profile["origin"]})).collect::<Vec<_>>()});
+        let bot_relay = match self.bots.active_session() {
+            Ok(Some((gw_url, _))) => match enrollment::bot_relay_base(&gw_url, None) {
+                Ok(base) => json!({"available": true, "relayBase": base}),
+                Err(_) => json!({"available": false, "relayBase": ""}),
+            },
+            _ => json!({"available": false, "relayBase": ""}),
+        };
+        state["relayService"] = json!({"local":local_state,"deployment":null,"job":null,"botGateway":bot_relay,"profiles":config["relayProfiles"].as_array().into_iter().flatten().map(|profile|json!({"origin":profile["origin"],"kind":profile["kind"],"active":config["enabled"]==true && config["relay"]==profile["origin"]})).collect::<Vec<_>>()});
         Ok(state)
     }
     pub(in crate::server) async fn gateway_control(
@@ -283,9 +290,18 @@ impl Host {
             | "forgetRevoked"
             | "cancelPair"
             | "relayServiceStartLocal"
-            | "relayServiceStopLocal" => &["operation"],
+            | "relayServiceStopLocal"
+            | "relayRoomsList" => &["operation"],
+            "relayRoomRevoke" => &["operation", "room"],
             "pair" => &["operation", "transport"],
-            "enable" => &["operation", "relay", "code", "confirmed"],
+            "enable" => &[
+                "operation",
+                "relay",
+                "code",
+                "authMode",
+                "label",
+                "confirmed",
+            ],
             "relayUse" => &["operation", "origin"],
             "revoke" | "reject" => &["operation", "id"],
             "renameDevice" => &["operation", "id", "name"],
@@ -525,14 +541,66 @@ impl Host {
                     prepared = Some(next);
                 }
             }
+            "relayRoomsList" => {
+                let (gw_url, token) = self
+                    .bots
+                    .active_session()?
+                    .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
+                let relay_base = enrollment::bot_relay_base(&gw_url, None)?;
+                return enrollment::list_bot_rooms(&relay_base, &token).await;
+            }
+            "relayRoomRevoke" => {
+                let room = input.request["room"]
+                    .as_str()
+                    .context("Remote room is missing")?;
+                let (gw_url, token) = self
+                    .bots
+                    .active_session()?
+                    .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
+                let relay_base = enrollment::bot_relay_base(&gw_url, None)?;
+                let res = enrollment::revoke_bot_room(&relay_base, &token, room).await?;
+                if config["room"].as_str() != Some(room) {
+                    return Ok(res);
+                }
+                config["enabled"] = json!(false);
+            }
             "enable" => {
                 ensure!(
                     input.request["confirmed"] == true,
                     error("invalidRequest", "Relay confirmation is required")
                 );
-                let relay = enrollment::origin(&input.request["relay"])?;
-                if let Some(value) = input.request.get("code") {
-                    let code = enrollment::code(value)?;
+                let auth_mode = input
+                    .request
+                    .get("authMode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("code");
+                ensure!(
+                    matches!(auth_mode, "code" | "bot"),
+                    error("invalidRequest", "Unsupported Relay authMode")
+                );
+                if auth_mode == "bot" {
+                    ensure!(
+                        input.request.get("code").is_none(),
+                        error("invalidRequest", "账号中继登记不需要一次性登记码")
+                    );
+                    let (gw_url, token) = self
+                        .bots
+                        .active_session()?
+                        .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
+                    let relay = enrollment::bot_relay_base(&gw_url, input.request.get("relay"))?;
+                    let label = input
+                        .request
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            std::env::var("HOSTNAME")
+                                .or_else(|_| std::env::var("COMPUTERNAME"))
+                                .unwrap_or_else(|_| "AReaL Desktop".to_owned())
+                        });
+                    let label: String = label.chars().take(64).collect();
                     self.remote.begin_enrollment(
                         &input.request_id,
                         &input.source_id,
@@ -542,7 +610,7 @@ impl Host {
                             .as_u64()
                             .context("missing Remote revision")?,
                     )?;
-                    match enrollment::register(relay, code).await {
+                    match enrollment::register_with_bot_bearer(&relay, &token, &label).await {
                         Ok(enrollment::Outcome::Registered(registration)) => {
                             config["room"] = registration["room"].clone();
                             config["capability"] = registration["capability"].clone();
@@ -551,7 +619,7 @@ impl Host {
                             self.remote.reject_enrollment(&input.request_id)?;
                             return Err(error(
                                 "enrollment-failed",
-                                "Relay 登记失败，请检查 HTTPS 和登记码",
+                                "账号中继登记失败，请检查 Bot 登录状态或桌面房间配额",
                             ));
                         }
                         Ok(enrollment::Outcome::CertificateRejected(code)) => {
@@ -566,7 +634,7 @@ impl Host {
                         Err(_) => {
                             return Err(error(
                                 "enrollment-failed",
-                                "Relay 登记结果未知，请核查原请求；不会重复消费登记码",
+                                "账号中继登记结果未知，请稍后核查房间列表",
                             ));
                         }
                     }
@@ -575,19 +643,71 @@ impl Host {
                         .cloned()
                         .unwrap_or_default();
                     profiles.retain(|profile| profile["origin"] != relay);
-                    profiles.push(json!({"origin":relay,"kind":"external","room":config["room"],"capability":config["capability"]}));
+                    profiles.push(json!({"origin":relay,"kind":"bot","room":config["room"],"capability":config["capability"]}));
                     config["relayProfiles"] = json!(profiles);
                     config["relay"] = json!(relay);
                     config["relayProtocol"] = json!("areal.remote.v2");
                     enrolled = true;
                 } else {
-                    ensure!(
-                        input.request["relay"] == config["relay"]
-                            && config["relayProtocol"] == "areal.remote.v2"
-                            && config["room"].is_string()
-                            && config["capability"].is_string(),
-                        error("enrollment-required", "请使用管理员登记码登记此 Relay")
-                    );
+                    let relay = enrollment::origin(&input.request["relay"])?;
+                    if let Some(value) = input.request.get("code") {
+                        let code = enrollment::code(value)?;
+                        self.remote.begin_enrollment(
+                            &input.request_id,
+                            &input.source_id,
+                            &self.identity,
+                            &digest,
+                            snapshot["revision"]
+                                .as_u64()
+                                .context("missing Remote revision")?,
+                        )?;
+                        match enrollment::register(&relay, code).await {
+                            Ok(enrollment::Outcome::Registered(registration)) => {
+                                config["room"] = registration["room"].clone();
+                                config["capability"] = registration["capability"].clone();
+                            }
+                            Ok(enrollment::Outcome::Rejected) => {
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "Relay 登记失败，请检查 HTTPS 和登记码",
+                                ));
+                            }
+                            Ok(enrollment::Outcome::CertificateRejected(code)) => {
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    format!(
+                                        "Relay HTTPS 证书验证失败（{code}）。请检查证书域名、有效期和桌面进程信任的 CA。"
+                                    ),
+                                ));
+                            }
+                            Err(_) => {
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "Relay 登记结果未知，请核查原请求；不会重复消费登记码",
+                                ));
+                            }
+                        }
+                        let mut profiles = config["relayProfiles"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        profiles.retain(|profile| profile["origin"] != relay);
+                        profiles.push(json!({"origin":relay,"kind":"external","room":config["room"],"capability":config["capability"]}));
+                        config["relayProfiles"] = json!(profiles);
+                        config["relay"] = json!(relay);
+                        config["relayProtocol"] = json!("areal.remote.v2");
+                        enrolled = true;
+                    } else {
+                        ensure!(
+                            config["relay"].as_str() == Some(relay.as_str())
+                                && config["relayProtocol"] == "areal.remote.v2"
+                                && config["room"].is_string()
+                                && config["capability"].is_string(),
+                            error("enrollment-required", "请使用管理员登记码登记此 Relay")
+                        );
+                    }
                 }
                 config["enabled"] = json!(true);
             }

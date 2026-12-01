@@ -245,23 +245,24 @@ fn relay(config: &Value, local: &Value) -> Result<Option<RelayConfig>> {
         config["relayProtocol"] == "areal.remote.v2",
         "unsupported Relay protocol"
     );
-    let mut origin = url::Url::parse(
-        config["relay"]
-            .as_str()
-            .context("Remote Relay origin missing")?,
-    )?;
+    let raw_relay = config["relay"]
+        .as_str()
+        .context("Remote Relay origin missing")?;
+    let mut origin = url::Url::parse(raw_relay)?;
     ensure!(
         origin.username().is_empty()
             && origin.password().is_none()
             && origin.query().is_none()
-            && origin.fragment().is_none()
-            && origin.path() == "/",
+            && origin.fragment().is_none(),
         "invalid Relay origin"
     );
+    let clean_path = enrollment::normalize_relay_path(raw_relay, origin.path())?;
     let is_local_tls = origin.scheme() == "https"
+        && clean_path.is_empty()
         && config["relayLocal"]["origin"].as_str()
             == Some(origin.origin().ascii_serialization().as_str());
     let local_host = if origin.scheme() == "http" || is_local_tls {
+        ensure!(clean_path.is_empty(), "local Relay cannot use path prefix");
         let expected = crate::local_relay::local_origin(config)?;
         ensure!(
             config["relayLocal"]["enabled"] == true
@@ -297,7 +298,7 @@ fn relay(config: &Value, local: &Value) -> Result<Option<RelayConfig>> {
     origin
         .set_scheme(if local_host.is_some() { "ws" } else { "wss" })
         .map_err(|_| anyhow::anyhow!("Relay scheme"))?;
-    origin.set_path("/remote/socket");
+    origin.set_path(&format!("{clean_path}/remote/socket"));
     Ok(Some(RelayConfig {
         url: origin.to_string(),
         room: config["room"]
@@ -799,5 +800,15 @@ mod local_relay_tests {
             relay(&changed, &json!({})).unwrap().unwrap().local_host,
             None
         );
+
+        let mut prefixed = config.clone();
+        prefixed["relay"] = json!("https://gateway.example.org/app/bot/relay");
+        prefixed["relayLocal"]["enabled"] = json!(false);
+        let parsed = relay(&prefixed, &json!({})).unwrap().unwrap();
+        assert_eq!(
+            parsed.url,
+            "wss://gateway.example.org/app/bot/relay/remote/socket"
+        );
+        assert!(parsed.local_host.is_none());
     }
 }
