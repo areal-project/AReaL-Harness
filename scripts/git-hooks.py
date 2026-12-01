@@ -165,6 +165,34 @@ def precommit():
                 ],
                 cwd=snapshot,
             )
+        protocol_touch = any(
+            path == "schemas/areal-host-protocol-v1.json"
+            or path.startswith(
+                (
+                    "core/protocol/generated/",
+                    "clients/gui/packages/remote-client/generated/",
+                    "clients/gui/packages/workbench/client/desktop-contract/",
+                )
+            )
+            or path in ("core/host/src/remote_commands.rs", "core/host/src/gateway/control.rs")
+            for path in paths
+            if path
+        )
+        if protocol_touch:
+            if (snapshot / "scripts/generate-host-protocol.py").is_file():
+                run(
+                    [
+                        sys.executable,
+                        str(snapshot / "scripts/generate-host-protocol.py"),
+                        "--check",
+                    ],
+                    cwd=snapshot,
+                )
+            if (snapshot / "clients/gui/scripts/desktop-contract-types.test.cjs").is_file():
+                run(
+                    ["node", "scripts/desktop-contract-types.test.cjs"],
+                    cwd=snapshot / "clients/gui",
+                )
         run(["make", "fmt-check"], cwd=snapshot)
 
 

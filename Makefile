@@ -345,7 +345,11 @@ desktop-schemas: ## 从 Rust 类型导出 AReaL 桌面契约
 desktop-schema-check: ## 临时生成并规范化比较三份桌面 schema，不修改已提交文件
 	python3 scripts/desktop-schemas.py
 
-.PHONY: host-protocol-check
+.PHONY: host-protocol-fast host-protocol-check
+host-protocol-fast: ## 秒级检查 A0 协议生成物一致性与桌面契约类型/运行时校验
+	python3 scripts/generate-host-protocol.py --check
+	cd clients/gui && node scripts/desktop-contract-types.test.cjs
+
 host-protocol-static: ## 检查 A0 协议生成物、TS 类型与桌面 IPC 冻结反例（不重编 Rust，CI 复用 Rust 单测分片）
 	python3 scripts/generate-host-protocol.py --check
 	python3 -m unittest scripts.tests.test_host_protocol_schema

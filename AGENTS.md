@@ -8,13 +8,13 @@
 
 - 仅停止本次启动并记录 PID 的进程，或经本次隔离目录确认归属的进程。禁止按名称、命令行或工作树路径批量杀进程。
 - `~/.areal` 和 `~/Library/Application Support/AReaL Harness GUI` 是真实安装数据。可读、可复制。测试与服务使用隔离的 `AREAL_GUI_USER_DATA`、`AREAL_CORE_HOME`、`AREAL_HARNESS_SERVICE_HOME`、`AREAL_HARNESS_HOME`，真实数据只复制进隔离目录，禁止用软链或回写。
-- 凭据和票据不进入日志、URL、命令行参数或提交。本机 WebSocket 地址与端口不写进构建产物。
+- 凭据和票据不进入日志、URL、命令行参数或提交。本机 WebSocket 地址与端口不写进构建产物。本仓为对外开源仓库，对外标识符、配置键与文案保持通用命名（由 `scripts/check-public-hygiene.py` 强制检查）。
 - 发布、使用真实凭据、写外部系统、破坏性 Git 操作、大范围删除、Core Store 格式或迁移契约、移动数据目录、改 CI 必需检查或 hooks，均需明确授权。授权后直接执行范围内工作。
 
 ## 架构与交付
 
 - 依赖从 Runtime 经 Core、Host 到客户端。Runtime 负责工具执行、隔离与清理。Core 持有项目内 Thread、Turn、Task 和回执。项目服务监督进程、锁和退出。每系统用户一个 Host，负责认证、凭据、跨项目业务和调度唤醒，是客户端的统一入口。过渡期跨项目业务可留在 Host 监督的工作台服务。
-- 跨层改动先确定读写所有者、目标身份、代际及完成信号。调用方通过现有适配器消费权威状态。协议从 schema 同步到 Rust 和 TypeScript。恢复查原操作的权威回执，保留 UNKNOWN。停止受理后仍要核实退出与清理。
+- 跨层改动先确定读写所有者、目标身份、代际及完成信号。调用方通过现有适配器消费权威状态。协议改动先改 [areal-host-protocol-v1.json](schemas/areal-host-protocol-v1.json) 并运行 `python3 scripts/generate-host-protocol.py` 同步 Rust/TS，再用 `make host-protocol-fast` 快检。恢复查原操作的权威回执，保留 UNKNOWN。停止受理后仍要核实退出与清理。
 - 对照实际支持的入口验证行为，包括桌面、网页、CLI/TUI、移动端，以及适用的命令与快捷键、本机/中继/远程、多项目/设备、Agent 和定时任务。共享能力落在服务层，并提供可观察的状态和适用的撤销入口。
 - 前期 Beta 不支持降级。需要迁移时使用一次停机导入，长期只保留一套实现。按 `make check-transitional` 为 `legacy`、`compat` 命名和过渡开关标记“过渡：到 <版本> 删”，随旧实现删除其测试。
 - 职责或依赖变化查 [架构](docs/design/architecture.md) 与 [ADR 0017](docs/adr/0017-one-protocol-one-ui.md)。Host 或协议变化查 [Host API](docs/api/host.md) 与 [本地服务契约](docs/api/local-service.md)。工具、提示词、上下文、预算或调度行为改动查 [Agent 改进方法](docs/development/agent-improvement.md)。

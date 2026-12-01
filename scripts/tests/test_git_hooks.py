@@ -325,6 +325,55 @@ class GitHooks(unittest.TestCase):
             self.git("show", ":clients/gui/renderer/src/example.ts").stdout, "invalid\n"
         )
 
+    def test_precommit_runs_protocol_and_desktop_contract_checks_when_touched(self):
+        self.put("clients/gui/renderer/src/example.ts", "staged\n")
+        self.put(
+            "scripts/generate-host-protocol.py",
+            "import pathlib,sys\nassert sys.argv[1:] == ['--check']\nsys.exit(41 if 'stale' in pathlib.Path('schemas/areal-host-protocol-v1.json').read_text() else 0)\n",
+        )
+        self.put(
+            "clients/gui/scripts/desktop-contract-types.test.cjs",
+            "const fs=require('node:fs');process.exit(fs.readFileSync('packages/workbench/client/desktop-contract/desktop-control.cjs','utf8').includes('bad')?42:0);\n",
+        )
+        self.put("schemas/areal-host-protocol-v1.json", '{"status":"stale"}\n')
+        self.put(
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "module.exports = {};\n",
+        )
+        self.git(
+            "add",
+            "clients/gui/renderer/src/example.ts",
+            "scripts/generate-host-protocol.py",
+            "clients/gui/scripts/desktop-contract-types.test.cjs",
+            "schemas/areal-host-protocol-v1.json",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+        )
+        stale = self.hook("pre-commit")
+        self.assertEqual(stale.returncode, 41, stale.stderr)
+
+        self.put("schemas/areal-host-protocol-v1.json", '{"status":"fresh"}\n')
+        self.put(
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "module.exports = { bad: true };\n",
+        )
+        self.git(
+            "add",
+            "schemas/areal-host-protocol-v1.json",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+        )
+        bad_contract = self.hook("pre-commit")
+        self.assertEqual(bad_contract.returncode, 42, bad_contract.stderr)
+
+        self.put(
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "module.exports = { ok: true };\n",
+        )
+        self.git(
+            "add", "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs"
+        )
+        ok = self.hook("pre-commit")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
