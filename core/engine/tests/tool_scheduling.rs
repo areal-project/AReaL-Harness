@@ -131,6 +131,12 @@ impl Pending {
             .send(json!({"error":{"code":"UNAVAILABLE","message":"fixture unknown result"}}))
             .unwrap();
     }
+
+    fn fail(self) {
+        self.release
+            .send(json!({"error":{"code":"INVALID_ARGUMENT","message":"fixture rejected read"}}))
+            .unwrap();
+    }
 }
 
 struct Runtime {
@@ -460,15 +466,76 @@ async fn safe_reads_refill_a_free_slot_before_the_slowest_read_finishes() {
 }
 
 #[tokio::test]
-async fn defaults_finite_output_repeated_failure_limits_and_hooks_keep_serial_execution() {
-    for case in 0..4 {
+async fn default_reads_overlap_with_failure_accounting_but_identical_failures_are_serial() {
+    let dir = tempfile::tempdir().unwrap();
+    let extensions = ToolExtensions::default();
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![call("fs_stat", "a"), call("fs_stat", "b")],
+        Limits {
+            max_repeated_tool_failures: 1,
+            ..Default::default()
+        },
+        extensions.clone(),
+    )
+    .await;
+    // 两个真实请求在任一释放前已到 Runtime，证明不是墙钟推断的并发。
+    let (a, b) = runtime.pair("/a", "/b").await;
+    b.succeed();
+    a.succeed();
+    assert_eq!(
+        bounded(engine.wait(&thread)).await.unwrap().turns[0].status,
+        TurnStatus::Completed
+    );
+    close(engine, runtime).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let calls = (0..4)
+        .map(|index| {
+            let mut call = call("fs_stat", "same");
+            call.id = format!("same-{index}");
+            call
+        })
+        .collect();
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        calls,
+        Limits {
+            max_repeated_tool_failures: 1,
+            ..Default::default()
+        },
+        extensions,
+    )
+    .await;
+    let first = runtime.next().await;
+    runtime.assert_no_dispatch().await;
+    first.fail();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Failed);
+    assert!(
+        runtime.seen.try_recv().is_err(),
+        "repeated probes must be rejected before Runtime"
+    );
+    assert_eq!(
+        done.turns[0]
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::DynamicToolCall { .. }))
+            .count(),
+        3
+    );
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn explicit_serial_finite_output_and_hooks_keep_serial_execution() {
+    for case in 0..3 {
         let dir = tempfile::tempdir().unwrap();
         let mut extensions = parallel();
         let mut limits = Limits::default();
         match case {
-            0 => extensions = ToolExtensions::default(),
+            0 => extensions.policy.parallel_read_calls = 1,
             1 => limits.max_output_bytes = 1_000_000,
-            2 => limits.max_repeated_tool_failures = 2,
             _ => extensions.hooks.push(HookDefinition {
                 name: "matching".into(),
                 event: HookEvent::PostToolUseFailure,
@@ -951,8 +1018,28 @@ async fn program_composes_return_values_keeps_journals_and_projects_only_selecte
     let messages = model.received.lock().await;
     let results: Vec<_> = messages.iter().filter(|m| m.role == "tool").collect();
     assert_eq!(results.len(), 1);
-    assert!(results[0].text_content().contains("selected"));
-    assert!(!results[0].text_content().contains("workspace://repo/a"));
+    let parts: Vec<Value> = results[0]
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            areal_engine::model::ContentPart::Text(text) => {
+                Some(serde_json::from_str(text).unwrap())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[1], json!({"selected":3}), "只展示程序选择的正文");
+    assert_eq!(
+        parts[0]["children"][0]["fileObservation"]["path"],
+        "workspace://repo/a"
+    );
+    assert!(
+        parts[0]["children"][0]["fileObservation"]
+            .get("text")
+            .is_none(),
+        "定位元数据不能携带未选择的正文"
+    );
     drop(messages);
     let definitions = model.declarations.lock().await;
     assert!(
@@ -1345,5 +1432,160 @@ async fn program_parent_preserves_earlier_failure_after_later_success() {
     assert_eq!(receipt["children"][0]["error"]["code"], "NOT_FOUND");
     assert_eq!(receipt["children"][1]["success"], true);
     assert!(runtime.seen.try_recv().is_err());
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_promise_all_overlaps_reads_and_keeps_writes_as_fifo_barriers() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = "const r=await Promise.all([tools.fs_stat({path:'workspace://repo/a'}),tools.fs_stat({path:'workspace://repo/b'}),tools.fs_create({path:'workspace://repo/c',text:'new'}),tools.fs_stat({path:'workspace://repo/d'}),tools.fs_stat({path:'workspace://repo/e'})]);for(const x of r)text(x);";
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![program(code)],
+        Limits {
+            max_output_bytes: 16 * 1024 * 1024,
+            max_repeated_tool_failures: 2,
+            ..Default::default()
+        },
+        program_policy(),
+    )
+    .await;
+    let (a, b) = runtime.pair("/a", "/b").await;
+    b.succeed();
+    runtime.assert_no_dispatch().await;
+    a.succeed();
+    let write = runtime.next().await;
+    assert!(write.path().ends_with("/c"));
+    runtime.assert_no_dispatch().await;
+    write.succeed();
+    let (d, e) = runtime.pair("/d", "/e").await;
+    e.succeed();
+    d.succeed();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert_eq!(
+        done.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        done.turns[0].error
+    );
+    let paths: Vec<_> = done.turns[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::DynamicToolCall {
+                arguments,
+                execution,
+                ..
+            } if execution.parent_call_id.as_deref() == Some("program-parent") => {
+                Some(arguments["path"].as_str().unwrap())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "workspace://repo/a",
+            "workspace://repo/b",
+            "workspace://repo/c",
+            "workspace://repo/d",
+            "workspace://repo/e"
+        ]
+    );
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn parallel_program_cancel_settles_both_reads_without_crossing_write_barrier() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _, mut runtime, thread, turn) = open(
+        dir.path(),
+        vec![program(
+            "await Promise.all([tools.fs_stat({path:'workspace://repo/a'}),tools.fs_stat({path:'workspace://repo/b'}),tools.fs_create({path:'workspace://repo/tail',text:'x'})]);",
+        )],
+        Limits::default(),
+        program_policy(),
+    )
+    .await;
+    let (_a, _b) = runtime.pair("/a", "/b").await;
+    engine.interrupt(&thread, &turn).await.unwrap();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Failed);
+    assert!(runtime.seen.try_recv().is_err());
+    assert_eq!(
+        done.turns[0]
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::DynamicToolCall { execution, .. } if execution.parent_call_id.is_some()))
+            .count(),
+        2
+    );
+    assert_eq!(runtime.closed.load(Ordering::SeqCst), 1);
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_identical_failed_reads_cannot_hide_behind_pending_promises() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = "await Promise.all([tools.fs_stat({path:'workspace://repo/same'}),tools.fs_stat({path:'workspace://repo/same'}),tools.fs_stat({path:'workspace://repo/same'}),tools.fs_create({path:'workspace://repo/tail',text:'x'})]);";
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![program(code)],
+        Limits {
+            max_repeated_tool_failures: 1,
+            ..Default::default()
+        },
+        program_policy(),
+    )
+    .await;
+    let first = runtime.next().await;
+    runtime.assert_no_dispatch().await;
+    first.fail();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Failed);
+    assert!(runtime.seen.try_recv().is_err());
+    assert_eq!(
+        done.turns[0]
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::DynamicToolCall { execution, .. } if execution.parent_call_id.is_some()))
+            .count(),
+        3
+    );
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_unknown_drains_parallel_reads_and_never_starts_the_queued_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = "try{await Promise.all([tools.fs_stat({path:'workspace://repo/a'}),tools.fs_stat({path:'workspace://repo/b'}),tools.fs_create({path:'workspace://repo/tail',text:'x'})]);}catch(e){}";
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![program(code)],
+        Limits::default(),
+        program_policy(),
+    )
+    .await;
+    let (_a, b) = runtime.pair("/a", "/b").await;
+    b.unknown();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Failed);
+    assert!(runtime.seen.try_recv().is_err());
+    let children: Vec<_> = done.turns[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::DynamicToolCall { execution, .. } if execution.parent_call_id.is_some() => {
+                Some(execution.outcome.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(children.len(), 2);
+    assert!(
+        children
+            .iter()
+            .all(|outcome| matches!(outcome, ToolOutcome::Unknown | ToolOutcome::Cancelled))
+    );
     close(engine, runtime).await;
 }

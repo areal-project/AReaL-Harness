@@ -43,11 +43,11 @@ impl Default for ToolPolicy {
             programmatic_direct_tools: Vec::new(),
             compact_tools: false,
             lazy_mcp_schemas: false,
-            parallel_read_calls: 1,
+            parallel_read_calls: 4,
             completion_focus: false,
             execution_focus: false,
             result_views: ResultViewPolicy::default(),
-            command_wait_ms: 120_000,
+            command_wait_ms: 30_000,
             pty_wait_ms: 1000,
             read_wait_ms: 120_000,
             output_quiet_ms: 0,
@@ -60,8 +60,8 @@ impl Default for ToolPolicy {
 #[serde(rename_all = "lowercase")]
 pub enum ResultViewMode {
     Off,
-    #[default]
     Observe,
+    #[default]
     On,
 }
 
@@ -80,7 +80,7 @@ pub struct ResultViewPolicy {
 impl Default for ResultViewPolicy {
     fn default() -> Self {
         Self {
-            mode: ResultViewMode::Observe,
+            mode: ResultViewMode::On,
             search_groups: true,
             repeat_lines: true,
             file_lines: true,

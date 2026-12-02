@@ -135,8 +135,8 @@ listen = "127.0.0.1:4500"
 provider = "example"
 name = "your-model-id"
 # context_window_tokens = 131072
-# max_output_tokens = 16384
-max_retries = 2
+# max_output_tokens = 16384 # Chat Completions 默认；Responses 未配置时不发送
+max_retries = 4
 max_request_bytes = 16777216
 [model.providers.example]
 protocol = "responses"
@@ -164,6 +164,7 @@ max_side_tool_calls = 16
 max_side_turn_seconds = 300
 max_children_per_turn = 64
 max_agent_depth = 8
+default_child_model_rounds = 0
 max_response_tool_calls = 128
 max_response_bytes = 4194304
 max_tool_buffer_bytes = 4194304
@@ -171,7 +172,7 @@ max_tool_buffer_bytes = 4194304
 [network]
 retry_mode = "persistent"
 model_request_timeout_seconds = 300
-stream_idle_timeout_seconds = 30
+stream_idle_timeout_seconds = 300
 [logging]
 filter = "info"
 ```
@@ -193,7 +194,7 @@ history_thinking = "omit"
 
 AReaL 训练使用配套 OpenAI proxy 实现，并透传 `x-areal-history-thinking` 请求头。`preserve` 允许合法父 token 续接，并检查模板没有丢失已提供的明文 thinking；`omit` 重新编码完整请求，不续接父 token，concat 导出将各请求保留为独立根。两种模式都保存本轮完整输出 tokens 和真实 loss mask；omit 的 Responses WebSocket 禁用服务端响应续接并发送完整输入。中间代理也必须保留该请求头；其他模型服务是否消费 `reasoning_content` 由其接口与模板决定，精确制样仍应取实际引擎 tokens。详见[轨迹制样与 SFT](training-data.md)。
 
-`reasoning_effort` 可为 none/minimal/low/medium/high/xhigh/max，供应商需支持；配置值 `default` 明确使用服务默认，出站时省略此参数；`model.max_output_tokens` 默认 16384（16k），映射到协议对应字段；这是单次请求的可覆盖默认值，需大于零，不是整个 Turn 的累计预算。全局显式值、模型和供应商默认参数、环境变量仍按既有优先级覆盖；省略值（含旧模型快照中的空值）使用新默认。OpenAI 推理模型的额度包含推理与可见输出，复杂任务可按模型调大，例如 32768，并确保窗口留有输入空间。`max_retries` 为 0–8，控制接受流之前的有限 HTTP 重试，涵盖传输错误、HTTP 408/429 和全部 5xx。该额度耗尽后，默认启用的 Core watchdog 仍会继续网络恢复。
+`reasoning_effort` 可为 none/minimal/low/medium/high/xhigh/max，供应商需支持；配置值 `default` 明确使用服务默认，出站时省略此参数；`model.max_output_tokens` 仅在 Chat Completions 下默认 16384（16k；省略值及旧模型快照中的空值采用该默认），Responses 未配置时不发送该字段；这是单次请求的可覆盖默认值，需大于零，不是整个 Turn 的累计预算。全局显式值、模型和供应商默认参数、环境变量仍按既有优先级覆盖。OpenAI 推理模型的额度包含推理与可见输出，复杂任务可按模型调大，例如 32768，并确保窗口留有输入空间。`max_retries` 默认 4、范围 0–8，控制接受流之前的有限 HTTP 重试，涵盖传输错误、HTTP 408/429 和全部 5xx（若 JSON 响应体本身带永久错误分类则不重放）。该额度耗尽后，默认启用的 Core watchdog 仍会继续网络恢复。
 
 可选 `model.reasoning_summary = "auto"`（也可为 `concise` / `detailed`）仅适用于 `responses`，映射到请求的 `reasoning.summary`；环境变量为 `AREAL_HARNESS_REASONING_SUMMARY`。默认省略，不向 Chat Completions 或未选择此功能的模型附加摘要参数。端点/模型必须支持所选摘要模式；是否返回摘要取决于供应商，不保证始终有思考文本。
 
@@ -220,7 +221,7 @@ AReaL 训练使用配套 OpenAI proxy 实现，并透传 `x-areal-history-thinki
 
 内置值依据 [OpenAI API](https://developers.openai.com/api/docs/models/gpt-6.1-terra)、[Codex 产品默认](https://learn.chatgpt.com/docs/models)、[Codex 目录](https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json)、[Claude](https://platform.claude.com/docs/en/models/overview)、[DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/)、[Qwen 3.6](https://help.aliyun.com/en/model-studio/qwen3-6-plus)、[Qwen 3.8 Max](https://help.aliyun.com/en/model-studio/qwen3-8-max)、[Flash](https://help.aliyun.com/en/model-studio/qwen3-8-flash)、[3.7 Max](https://help.aliyun.com/en/model-studio/qwen3-7-max)、[Plus](https://help.aliyun.com/en/model-studio/qwen3-7-plus)、[Flash](https://help.aliyun.com/en/model-studio/qwen3-7-flash)、[Qwen Plus](https://help.aliyun.com/en/model-studio/qwen-plus)、[Kimi](https://platform.kimi.ai/docs/pricing/chat) 与 [GLM](https://docs.z.ai/guides/llm/glm-5)。GLM 文档仅写 200K，内置值沿用保守的 200000；渠道报告或用户设置可覆盖。Sol 订阅产品文档与客户端内置目录数值不同，缺少账号报告时采用产品默认 500000。完整匹配表由 `core/engine/src/model/context_windows.rs` 维护，第三方目录不参与运行时拉取。
 
-输出预留取 `context.output_reserve_tokens`（默认 8192）与当前模型输出上限的较大值；默认 HTTP 模型因此预留 16384 token，使用 131072 兜底窗口时完整输入最多为 114688 token（其中还需容纳动态指令与工具 schema）。小窗口模型应同时调低输出上限和必要的预留。每次求解请求在发送前检查完整消息、动态指令和工具 schema 是否落在窗口减预留以内。估算按 ASCII 约 3 字节/token、非 ASCII 约 2 token/字符及媒体代理成本计算；在同次 generation、同模型与相同工具 schema 下，已结算完整输入用量（含缓存）加 10% 余量替代未变前缀的原始估算，再全额计入新增内容；压缩触发和最终硬预检共用该值。历史或工具变化、usage 缺失、媒体来自可变 URL/文件时回退原始估算；压缩后重置。估计不等于供应商 tokenizer 精确计数。
+输出预留取 `context.output_reserve_tokens`（默认 8192）与当前模型输出上限的较大值；默认 Chat Completions HTTP 模型因此预留 16384 token，使用 131072 兜底窗口时完整输入最多为 114688 token（而默认省略 `max_output_tokens` 的 Responses 模型预留 8192 token，完整输入最多为 122880 token，其中还需容纳动态指令与工具 schema）。小窗口模型应同时调低输出上限和必要的预留。每次求解请求在发送前检查完整消息、动态指令和工具 schema 是否落在窗口减预留以内。估算按 ASCII 约 3 字节/token、非 ASCII 约 2 token/字符及媒体代理成本计算；在同次 generation、同模型与相同工具 schema 下，已结算完整输入用量（含缓存）加 10% 余量替代未变前缀的原始估算，再全额计入新增内容；压缩触发和最终硬预检共用该值。历史或工具变化、usage 缺失、媒体来自可变 URL/文件时回退原始估算；压缩后重置。估计不等于供应商 tokenizer 精确计数。
 
 常规使用只需设置模型窗口、输出上限和 `context.mode`。`context.target_tokens=0` 自动选择可用输入窗口的 60%；正数必须小于输入上限。`context.recent_tokens` 默认改为 0（自动），正数和旧 `context_recent_bytes` 仍作为兼容边界偏好，诊断保留配置来源；常用示例不再固定近期额度。Core 使用同一完整请求预算分配近期完整轮次、用户原文、摘要和历史证据，删除用户原文/证据各自的固定 8192 软配额，也不再永久优先首问。最新真实用户请求及附件必须完整保留；其他原文从近到远分配，旧附件超额时可保留其文字并明确标记附件省略。未完成或 UNKNOWN 工具操作不得纳入压缩前缀。旧原文与完整附件仍在磁盘，可通过 `read_history` 查回。
 
@@ -230,9 +231,9 @@ AReaL 训练使用配套 OpenAI proxy 实现，并透传 `x-areal-history-thinki
 
 `areal/context/read` 的 `budget` 提供窗口、输出预留/上限、历史估算、含已记录指令与当前工具的输入估算、窗口来源及保留策略；它是下一次请求的历史投影诊断，不包含尚未构造的动态控制。`areal/context/compactionFailed` 提供失败分类与 `checkpointPreserved=true`，不表示整个 Turn 必然失败。自动模式下，提供方在任何输出/工具调用之前返回明确的上下文溢出错误时，最多压缩恢复一次，仍受 Goal 计量约束，不重放工具副作用。
 
-`context.mode` 可为 `auto`（默认）、`manual`（仅显式压缩）或 `disabled`（自动/手动均关闭）。后两者在请求超限时停止。Schema 1 与旧 `[limits]` 显式值仍可使用：`context_compaction_enabled=false` 对应 disabled；`context_window_bytes` 与 `context_recent_bytes` 作为旧字节保护选项保留，默认均为 0。旧 `context_window_tokens=0` 只关闭全局 token 兜底，模型窗口优先。不要同时配置新旧别名，或同时配置旧压缩开关与 `context.mode`，冲突会拒绝。关闭委派可设置资源中的子任务数/深度为 0；显式开启研究扩展时需要非零子任务限额。
+`context.mode` 可为 `auto`（默认）、`manual`（仅显式压缩）或 `disabled`（自动/手动均关闭）。后两者在请求超限时停止。Schema 1 与旧 `[limits]` 显式值仍可使用：`context_compaction_enabled=false` 对应 disabled；`context_window_bytes` 与 `context_recent_bytes` 作为旧字节保护选项保留，默认均为 0。旧 `context_window_tokens=0` 只关闭全局 token 兜底，模型窗口优先。不要同时配置新旧别名，或同时配置旧压缩开关与 `context.mode`，冲突会拒绝。关闭委派可设置资源中的子任务数/深度为 0；显式开启研究扩展时需要非零子任务限额。`resources.default_child_model_rounds` 默认 0（范围 0–1024），保留子任务沿用父轮次上限/无上限的既定语义；设为正数时为每个直接子任务分配独立的默认轮次预算（仍受父轮次和 Side 上限约束），无需限制父任务自身。
 
-网络 watchdog 默认启用，网络错误没有重试次数上限。设置 `AREAL_HARNESS_WATCHDOG_DISABLE=1` 关闭，删除该变量或设为 `0` 恢复默认；也接受 `true`/`false`，对应 TOML `limits.watchdog_disable`。环境变量覆盖 TOML。watchdog 覆盖连接/传输失败、请求与流空闲超时、提前断流、HTTP 408/429/5xx，以及 SSE 明确报告的限流/服务不可用。求解、子 Agent 与上下文摘要采用同一策略，250 ms 指数退避、最长 30 秒；取消、显式 Goal/研究 worker 时间预算及显式 Workgroup 实际请求预算仍有效。401/403、无效请求、额度不足、长度上限和空回复不进入无限重试。
+网络 watchdog 默认启用，已分类的瞬态网络错误在 `persistent` 模式下没有重试次数上限；未分类的提供方流错误（`providerStream`）与网络重试计数分开，无论 `retry_mode` 为何均最多有限重试 3 次（按 1s/2s/4s 退避）。设置 `AREAL_HARNESS_WATCHDOG_DISABLE=1` 关闭，删除该变量或设为 `0` 恢复默认；也接受 `true`/`false`，对应 TOML `limits.watchdog_disable`。环境变量覆盖 TOML。watchdog 覆盖连接/传输失败、请求与流空闲超时、提前断流、HTTP 408/429/5xx（未附带永久流错误的响应体），以及 SSE 明确报告的限流/服务不可用。求解、子 Agent 与上下文摘要采用同一策略，网络错误采用 250 ms 指数退避、最长 30 秒；取消、显式 Goal/研究 worker 时间预算及显式 Workgroup 实际请求预算仍有效。401/403、无效请求、额度不足、长度上限和空回复不进入无限重试。
 
 求解和摘要的 HTTP 请求共用 Engine 与共享模型池容量；外层恢复和 HTTP 内部重试均先释放失败请求的全部许可，再退避、排队并重新计入请求额度。退避不计入模型池活动占用，活跃流仍持有许可。已准入但在取消时未观察到最终用量的尝试保持 UNKNOWN，不假设为零。`network.retry_mode="bounded"` 对每个当前求解或摘要请求最多执行五次 Core 网络恢复，再报告失败；`persistent` 仍保留持续恢复。五次额度耗尽后不借 `max_completion_retries` 继续网络重放；接受完整响应后新的逻辑请求重新计数。HTTP `model.max_retries` 仍独立存在，所有实际准入都参与原请求/任务预算。未知用量和已执行工具不因恢复而清零或重放。本地部署可以显式选择 bounded；这不宣称其在所有可用性条件下优于 persistent。
 
@@ -252,7 +253,7 @@ Goal 的共享预算与未知用量约束优先于重试配置。Goal 请求禁�
 
 `[budget]` 中 `max_tool_calls`、`max_output_bytes`、`max_history_bytes` 默认 0（无限）；正数分别显式限制每 Turn 调用数/累计输出和每 Thread 存储历史，压缩不会重置这些预算。历史计入热快照和引用的冷分段。旧配置中的显式有限值保持原意，两个 schema 版本中省略字段均采用新的无限默认。资源容量仍需正数，子任务数/深度可为 0。`max_threads=20000` 是部署会话容量，不是单会话长度预算。空闲超时用于检测停滞请求，不是整个任务的运行时长。`[network] retry_mode` 默认 persistent，也可为 bounded（当前请求最多五次 Core 网络恢复）。`config show` 展示新分组并保留旧 `limits` 诊断对象；旧别名来源键继续归一化，`network.retry_mode` 保留独立来源。
 
-`network.model_request_timeout_seconds` 默认 300，限制每次模型请求到首个成功事件的总等待时间，包括共享模型许可等待、请求准备与 HTTP 重试。收到响应头不会重置该期限。首个事件之后，`network.stream_idle_timeout_seconds` 默认 30，限制相邻事件间的空闲时间。Activity 和用量事件即使没有可见文本也会刷新空闲期限。两项配置均接受 1–86400 秒，对求解与压缩摘要请求生效，也可使用 `[limits]` 下的同名字段。超时保留 `LLM_RESPONSE_TIMEOUT` 分类及现有 watchdog 恢复策略。这些限制不约束整个 Turn 的运行时长。
+`network.model_request_timeout_seconds` 默认 300，限制每次模型请求到首个成功事件的总等待时间，包括共享模型许可等待、请求准备与 HTTP 重试。收到响应头不会重置该期限。首个事件之后，`network.stream_idle_timeout_seconds` 默认 300，限制相邻事件间的空闲时间。Activity 和用量事件即使没有可见文本也会刷新空闲期限。两项配置均接受 1–86400 秒，对求解与压缩摘要请求生效，也可使用 `[limits]` 下的同名字段。超时保留 `LLM_RESPONSE_TIMEOUT` 分类及现有 watchdog 恢复策略。这些限制不约束整个 Turn 的运行时长。
 
 | 环境变量（前缀 `AREAL_HARNESS_`） | 对应配置 |
 |---|---|
@@ -261,7 +262,7 @@ Goal 的共享预算与未知用量约束优先于重试配置。Goal 请求禁�
 | `TEMPERATURE`, `TOP_P`, `TOP_K`, `MIN_P`, `PRESENCE_PENALTY`, `REPETITION_PENALTY` | 采样参数 |
 | `CONTEXT_WINDOW_TOKENS`, `CONTEXT_OUTPUT_RESERVE_TOKENS`, `CONTEXT_COMPACTION_ENABLED` | 可选上下文 token 预算与压缩开关 |
 | `LISTEN`, `DATA_DIR`, `TOOL_EXTENSIONS`, `LOG_FILTER` | server、扩展文件与日志 |
-| `MODEL_CONCURRENCY`, `MAX_THREADS`, `MAX_ACTIVE_TURNS`, `MAX_CHILDREN_PER_TURN`, `MAX_AGENT_DEPTH` | 并发与任务容量 |
+| `MODEL_CONCURRENCY`, `MAX_THREADS`, `MAX_ACTIVE_TURNS`, `MAX_CHILDREN_PER_TURN`, `MAX_AGENT_DEPTH`, `DEFAULT_CHILD_MODEL_ROUNDS` | 并发与任务容量 |
 | `MODEL_REQUEST_TIMEOUT_SECONDS`, `STREAM_IDLE_TIMEOUT_SECONDS` | 首个模型事件期限与后续流空闲期限 |
 | `NETWORK_RETRY_MODE` | `network.retry_mode`；persistent 或 bounded，默认 persistent |
 | `WATCHDOG_DISABLE` | `limits.watchdog_disable`；`1` 关闭，默认 `0` |
@@ -608,7 +609,7 @@ export OTEL_EXPORTER_OTLP_TIMEOUT=10000
 
 ## 缓存诊断
 
-`[model] responses_prompt_cache = true` 或 `AREAL_HARNESS_RESPONSES_PROMPT_CACHE=true` 显式启用实验性 Responses 正文缓存键；默认 false。可信模型装配和目录中的 Responses Provider 均生效，Chat Completions 不发送该字段；选定 Chat 协议时配置为 true 会提前拒绝。键根据 Core 线程、模型、凭据和请求用途派生为不含原文的 64 位十六进制摘要，同线程跨 Turn 与进程重建保持稳定；摘要与求解共享缓存键；更换线程、模型、凭据或其它辅助用途会更换键。HTTP/WebSocket continuation 状态仍按真实请求用途隔离。无有效 Core 所有者的直接调用不设置键。该选项不改变输入、工具、预算、重试或压缩，也不保存服务端响应状态。更改可信启动配置后需按已有服务兼容性流程重启。旧配置和归档省略此字段时仍可读取；旧二进制不能读取记录了 true 的新配置归档，实验与回退使用独立状态目录。
+Responses 正文缓存键默认启用，可用 `[model] responses_prompt_cache = false` 或 `AREAL_HARNESS_RESPONSES_PROMPT_CACHE=false` 关闭。可信模型装配和目录中的 Responses Provider 均生效，Chat Completions 不发送该字段；选定 Chat 协议时配置为 true 会提前拒绝。键根据 Core 线程、模型、凭据和请求用途派生为不含原文的 64 位十六进制摘要，同线程跨 Turn 与进程重建保持稳定；摘要与求解共享缓存键；更换线程、模型、凭据或其它辅助用途会更换键。HTTP/WebSocket continuation 状态仍按真实请求用途隔离。无有效 Core 所有者的直接调用不设置键。该选项不改变输入、工具、预算、重试或压缩，也不保存服务端响应状态。更改可信启动配置后需按已有服务兼容性流程重启。旧配置和归档省略此字段时仍可读取；旧二进制不能读取记录了 true 的新配置归档，实验与回退使用独立状态目录。
 
 该字段只为公开协议支持的缓存分组提供身份，不能保证命中或降低时延；网关对正文键和会话头的处理可能不同。[OpenAI 缓存指南](https://developers.openai.com/api/docs/guides/prompt-caching)说明 GPT-6 官方 API 的路由不要求此键，其他网关应实测后显式选用。审计仅增加 `promptCacheKeySha256` 摘要，null 表示本请求未发送键，旧记录缺字段保持未知；缓存报告将键变化与输入前缀变化分开。它仍是实验候选，不代表完整制题流水线提速或默认策略晋级。
 

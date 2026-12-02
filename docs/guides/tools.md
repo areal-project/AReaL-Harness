@@ -73,7 +73,7 @@ areal exec --config ./config.toml --workspace ./artifact-workspace \
 
 `run_command` 的非 PTY stdin 默认关闭；显式 `stdinOpen:true` 保持管道以供后续写入，`stdinOpen:false` 明确关闭，PTY 行为不变。`write_process {processId,text?,close?}` 可写入非空文本、用 `close:true` 单独发送 EOF，或先写入再关闭；不能同时省略文本与关闭动作。不重启命令，仍要求当前 Turn 所有权和 Runtime 权限。`stdinMode` 报告 closed/pipe/pty；旧配置可显式选择默认开放管道，见配置指南。
 
-命令 timeoutMs 默认 600000，受 Runtime 授权截断并返回 effectiveTimeoutMs。普通命令/续读默认等 120 秒，PTY 1 秒；`yieldMs` / `waitMs` 接受非负 u64，0 不等待新输出，但会在收集上限内读取已保留字节。等待不改变进程期限或持有模型许可；`tools.policy.outputPageBytes`（默认 8192）限制展示量和 raw 页，auto 的收集上限独立。JSON 转义也计入展示预算。Jest、Karma、Mocha、Cargo test、Pytest 和 Go test 的成功进度行可折叠，完整保留其他行和 stdout/stderr 边界；只在包含元数据的序列化结果更小时启用视图。未知命令和复合 shell 命令不做格式猜测；大结果仍有显式的有界预览，输出丢失不会被隐藏。无输出或早期输出默认都继续等待；显式设置 outputQuietMs>0 才按静默窗口提前返回，底层轮询每次最多 1 秒。
+命令 timeoutMs 默认 600000，受 Runtime 授权截断并返回 effectiveTimeoutMs。普通命令默认等 30 秒，进程续读默认等 120 秒，PTY 1 秒；`yieldMs` / `waitMs` 接受非负 u64，0 不等待新输出，但会在收集上限内读取已保留字节。等待不改变进程期限或持有模型许可；`tools.policy.outputPageBytes`（默认 8192）限制展示量和 raw 页，auto 的收集上限独立。JSON 转义也计入展示预算。Jest、Karma、Mocha、Cargo test、Pytest 和 Go test 的成功进度行可折叠，完整保留其他行和 stdout/stderr 边界；只在包含元数据的序列化结果更小时启用视图。未知命令和复合 shell 命令不做格式猜测；大结果仍有显式的有界预览，输出丢失不会被隐藏。无输出或早期输出默认都继续等待；显式设置 outputQuietMs>0 才按静默窗口提前返回，底层轮询每次最多 1 秒。
 
 单独 EOF 使用该工具调用已持久化的 Runtime operation ID；写入后再关闭使用两个不同操作 ID，保留执行顺序，避免审计身份指向未执行的操作。
 
@@ -95,13 +95,13 @@ read_process 省略 after 接续本 Turn 最近返回的游标，显式 null 从
 
 回取 `maxBytes` 为 4–8192，默认 8192 原始 UTF-8 字节；转义和元数据可能使实际页更小。使用返回的 nextCursor 续页直到 eof。它读取历史快照；`read_process` 继续观察进程，受 Runtime 缓冲保留期约束。
 
-扩展 JSON 的 `policy.resultViews` 支持 `mode: off|observe|on`，默认 observe，以及 `searchGroups`、`repeatLines` 两个独立开关（默认 true）。off 停用新增结构转换；observe 计算候选并保留可用原文快照，但不为未变且未超限的结果增加 `rawResult` 包装；on 才发送通过门槛的候选。既有成功进度折叠和大结果回取不依赖这个开关。
+扩展 JSON 的 `policy.resultViews` 支持 `mode: off|observe|on`，默认 on，以及 `searchGroups`、`repeatLines` 两个独立开关（默认 true）。off 停用新增结构转换；observe 计算候选并保留可用原文快照，但不为未变且未超限的结果增加 `rawResult` 包装；on 才发送通过门槛的候选。既有成功进度折叠和大结果回取不依赖这个开关。
 
 ```json
 {"policy":{"resultViews":{"mode":"on","searchGroups":true,"repeatLines":true}}}
 ```
 
-搜索视图 `search-groups-v1` 返回连续的 matchGroups，每组共享 path，rows 按 `[line,kind,text]` 保留全部已返回行和顺序；limited 仍要求缩小搜索。`repeat-lines-v1` 只处理已识别命令的完整输出，stdoutRuns/stderrRuns 的每项为 `[repeat,text]`，按顺序重复拼接即可还原；没有改写的流保留原字段。两者都做还原校验，候选的完整表示（含回取元数据）相对实际发送的基线至少减少 15% 且 256 字节、估算 token 不增加才启用；不能先扩大基线再计算节省。未知格式和无收益结果透传；不做抽样、源码删减或跨任务记忆学习。
+搜索视图 `search-groups-v2` 返回连续的 matchGroups，每组共享 path，rows 按 `[line,kind,text,metadata]` 保留全部已返回行、顺序及原始截断字段；正文可为 null，定位仍保留。未知字段或已有结构视图不覆盖；limited 仍要求缩小搜索。`repeat-lines-v1` 只处理已识别命令的完整输出，stdoutRuns/stderrRuns 的每项为 `[repeat,text]`，按顺序重复拼接即可还原；没有改写的流保留原字段。两者都做还原校验，候选的完整表示（含回取元数据）相对实际发送的基线至少减少 15% 且 256 字节、估算 token 不增加才启用；不能先扩大基线再计算节省。未知格式和无收益结果透传；不做抽样、源码删减或跨任务记忆学习。
 
 已发送的视图随历史固定，配置变化不追溯重写。`execution.outputProjection` 记录字节、token 估算、转换原因及预处理耗时；`execution.resultSnapshot` 保存 Blob 引用。observe 指标不是实际 token 节省。compaction 保留原引用，并附最近 16 个快照的回取索引；更早引用仍可读取，但不保证摘要包含它们。
 

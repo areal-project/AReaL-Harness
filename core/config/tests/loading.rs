@@ -237,7 +237,7 @@ fn model_request_timeout_is_independent_and_preserves_configuration_sources() {
     let mut i = inputs(root.path());
     let defaults = load_config(&i).unwrap();
     assert_eq!(defaults.model_request_timeout_seconds, 300);
-    assert_eq!(defaults.stream_idle_timeout_seconds, 30);
+    assert_eq!(defaults.stream_idle_timeout_seconds, 300);
     assert!(matches!(
         defaults.sources["limits.model_request_timeout_seconds"],
         ConfigSource::Default
@@ -1342,10 +1342,13 @@ fn responses_websocket_is_opt_in_and_rejects_chat_protocol() {
 }
 
 #[test]
-fn responses_prompt_cache_is_opt_in_and_rejects_chat_protocol() {
+fn responses_prompt_cache_defaults_on_only_for_responses_and_can_be_disabled() {
     let temp = tempfile::tempdir().unwrap();
     let mut i = inputs(temp.path());
     assert!(!load_config(&i).unwrap().model.responses_prompt_cache);
+    i.overrides.model_protocol = Some("responses".into());
+    assert!(load_config(&i).unwrap().model.responses_prompt_cache);
+    i.overrides.model_protocol = None;
     write(
         &mut i,
         "schema_version=1\n[model]\nresponses_prompt_cache=true\n",
@@ -1367,6 +1370,35 @@ fn responses_prompt_cache_is_opt_in_and_rejects_chat_protocol() {
             .contains("responses_prompt_cache")
     );
     assert_ne!(disabled.model.fingerprint(), configured.model.fingerprint());
+}
+
+#[test]
+fn responses_output_cap_is_explicit_while_reserve_and_transport_defaults_are_independent() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut i = inputs(temp.path());
+    i.overrides.model_protocol = Some("responses".into());
+    let defaults = load_config(&i).unwrap();
+    assert_eq!(defaults.model.max_output_tokens, None);
+    assert_eq!(defaults.model.max_retries, 4);
+    assert_eq!(defaults.context_output_reserve_tokens, 8192);
+    assert_eq!(defaults.stream_idle_timeout_seconds, 300);
+    write(
+        &mut i,
+        "schema_version=2\n[model]\nmax_output_tokens=8192\nmax_retries=1\nresponses_prompt_cache=false\n[network]\nstream_idle_timeout_seconds=11\n[context]\noutput_reserve_tokens=0\n",
+    );
+    let explicit = load_config(&i).unwrap();
+    assert_eq!(explicit.model.max_output_tokens, Some(8192));
+    assert_eq!(explicit.model.max_retries, 1);
+    assert!(!explicit.model.responses_prompt_cache);
+    assert_eq!(explicit.stream_idle_timeout_seconds, 11);
+    assert_eq!(explicit.context_output_reserve_tokens, 0);
+    set(&mut i, "AREAL_HARNESS_MAX_OUTPUT_TOKENS", "4096");
+    set(&mut i, "AREAL_HARNESS_MODEL_MAX_RETRIES", "6");
+    set(&mut i, "AREAL_HARNESS_STREAM_IDLE_TIMEOUT_SECONDS", "17");
+    let overridden = load_config(&i).unwrap();
+    assert_eq!(overridden.model.max_output_tokens, Some(4096));
+    assert_eq!(overridden.model.max_retries, 6);
+    assert_eq!(overridden.stream_idle_timeout_seconds, 17);
 }
 
 #[test]
@@ -1918,5 +1950,64 @@ fn tool_presentation_rejects_ambiguous_rules_and_invalid_custom_profiles() {
     ] {
         write(&mut i, &format!("schema_version=2\n{invalid}"));
         assert_eq!(failure(&i).field, "tools.presentation");
+    }
+}
+
+#[test]
+fn default_child_model_rounds_is_validated_from_files_aliases_and_env() {
+    let root = tempfile::tempdir().unwrap();
+    let mut i = inputs(root.path());
+    write(&mut i, "schema_version=2\n");
+    let defaults = load_config(&i).unwrap();
+    assert_eq!(defaults.default_child_model_rounds, 0);
+
+    write(
+        &mut i,
+        "schema_version=2\n[resources]\ndefault_child_model_rounds=1024\n",
+    );
+    let from_file = load_config(&i).unwrap();
+    assert_eq!(from_file.default_child_model_rounds, 1024);
+    let diagnostic = from_file.diagnostic(false);
+    assert_eq!(diagnostic["resources"]["default_child_model_rounds"], 1024);
+    assert_eq!(diagnostic["limits"]["default_child_model_rounds"], 1024);
+    assert!(matches!(
+        from_file.sources["limits.default_child_model_rounds"],
+        ConfigSource::File { .. }
+    ));
+
+    write(
+        &mut i,
+        "schema_version=2\n[limits]\ndefault_child_model_rounds=12\n",
+    );
+    assert!(is_config_environment_name(
+        "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS"
+    ));
+    set(&mut i, "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS", "512");
+    let from_env = load_config(&i).unwrap();
+    assert_eq!(from_env.default_child_model_rounds, 512);
+    assert!(
+        matches!(&from_env.sources["limits.default_child_model_rounds"], ConfigSource::Env { name } if name == "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS")
+    );
+
+    for invalid in ["1025", "-1"] {
+        let mut invalid_env = i.clone();
+        set(
+            &mut invalid_env,
+            "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS",
+            invalid,
+        );
+        assert_eq!(failure(&invalid_env).kind, ConfigErrorKind::InvalidValue);
+    }
+
+    i.env.remove(std::ffi::OsStr::new(
+        "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS",
+    ));
+    for text in [
+        "schema_version=2\n[resources]\ndefault_child_model_rounds=1025\n",
+        "schema_version=2\n[resources]\ndefault_child_model_rounds=-1\n",
+        "schema_version=2\n[resources]\ndefault_child_model_rounds=12\n[limits]\ndefault_child_model_rounds=12\n",
+    ] {
+        write(&mut i, text);
+        assert!(load_config(&i).is_err(), "{text}");
     }
 }

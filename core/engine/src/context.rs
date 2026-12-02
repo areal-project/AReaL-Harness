@@ -1391,7 +1391,7 @@ impl Engine {
             let mut accepted = None;
             let storage_only = storage_trigger && !token_trigger && !byte_trigger && !force;
             let mut attempt = 0;
-            let mut network_retries: usize = 0;
+            let mut retry_counts = watchdog::RetryCounters::default();
             let summary_logical_id = id();
             // 只有存储压力时使用已记录证据，不为不可回放的推理再次付费摘要。
             while attempt < 2 && !storage_only {
@@ -1541,7 +1541,7 @@ impl Engine {
                 request.finish(response.as_ref().err().map(|_| "model_request_failed"));
                 drop(request);
                 usage.add_assign(&attempt_usage);
-                self.store.save_audit(json!({"kind":"contextSummary","threadId":snapshot.id,"attempt":attempt+1,"networkRetries":network_retries,"beforeBytes":before_bytes,"estimatedInputTokens":estimated_tokens,"tokenWindow":budget.window,"outputReserveTokens":budget.reserve,"inputMode":if preserved_prefix.is_some(){"preservedPrefix"}else{"quotedEvidence"},"prefixMessages":preserved_prefix.map(|(count,_)|count),"response":summary,"rejectedTools":rejected_tools,"usage":attempt_usage,"error":response.as_ref().err().map(|e|e.to_string()),"cancelled":cancel.is_cancelled()})).await?;
+                self.store.save_audit(json!({"kind":"contextSummary","threadId":snapshot.id,"attempt":attempt+1,"networkRetries":retry_counts.network,"unclassifiedRetries":retry_counts.unclassified,"beforeBytes":before_bytes,"estimatedInputTokens":estimated_tokens,"tokenWindow":budget.window,"outputReserveTokens":budget.reserve,"inputMode":if preserved_prefix.is_some(){"preservedPrefix"}else{"quotedEvidence"},"prefixMessages":preserved_prefix.map(|(count,_)|count),"response":summary,"rejectedTools":rejected_tools,"usage":attempt_usage,"error":response.as_ref().err().map(|e|e.to_string()),"cancelled":cancel.is_cancelled()})).await?;
                 anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
                 let error = match response {
                     Ok(()) => {
@@ -1555,15 +1555,20 @@ impl Engine {
                     let diagnostic = format!("{blocker}: {error}");
                     return Err(error.context(diagnostic));
                 }
-                if let Some(delay) =
-                    watchdog::retry_delay(self.limits.watchdog_disable, self.limits.network_retry_mode, &error, network_retries)
-                {
-                    network_retries = network_retries.saturating_add(1);
-                    cell.emit("areal/model/watchdogRetry", json!({"threadId":snapshot.id,"turnId":snapshot.turns.last().map(|t| &t.id),"purpose":"summary","retry":network_retries,"delayMs":delay.as_millis() as u64}));
+                if let Some(delay) = watchdog::retry_delay(
+                    self.limits.watchdog_disable,
+                    self.limits.network_retry_mode,
+                    &error,
+                    retry_counts.count(&error),
+                ) {
+                    let retry_kind = watchdog::retry_kind(&error);
+                    let retries = retry_counts.record(&error);
+                    cell.emit("areal/model/watchdogRetry", json!({"threadId":snapshot.id,"turnId":snapshot.turns.last().map(|t| &t.id),"purpose":"summary","retryKind":retry_kind,"retry":retries,"delayMs":delay.as_millis() as u64}));
                     tracing::warn!(
-                        retry = network_retries,
+                        retry = retries,
+                        retry_kind,
                         delay_ms = delay.as_millis() as u64,
-                        "network watchdog retrying context summary"
+                        "watchdog retrying context summary"
                     );
                     let mut retry_trace = self.trace_begin(cell, "retryWait", "摘要重试等待", None, Some(&summary_logical_id)).await?;
                     self.trace_retry(cell, &summary_logical_id, Some(delay.as_millis() as u64), None).await?;
@@ -1574,15 +1579,20 @@ impl Engine {
                     self.trace_finish(cell, &mut retry_trace, None).await?;
                     continue;
                 }
-                if watchdog::exhausted(self.limits.network_retry_mode, &error, network_retries) {
+                if watchdog::exhausted(
+                    self.limits.network_retry_mode,
+                    &error,
+                    retry_counts.count(&error),
+                ) {
                     self.trace_retry(cell, &summary_logical_id, None, Some("exhausted")).await?;
-                    return Err(error.context(CompactionFailure("bounded Core network recovery exhausted after 5 retries")));
+                    let message = watchdog::exhausted_message(&error);
+                    return Err(error.context(CompactionFailure(message)));
                 }
                 if !validation_failed {
                     return Err(error.context(CompactionFailure("summary request failed")));
                 }
                 attempt += 1;
-                network_retries = 0;
+                retry_counts.clear();
                 if model.supports_quoted_summary_retry() && preserved_prefix.take().is_some() {
                     // 已观察到前缀摘要格式失效；在原有第二次额度内改用引用证据，避免继续诱发历史工具调用。
                     input = summary_input(&summary_history);

@@ -107,6 +107,11 @@ const ENV: &[(&str, &str, &str)] = &[
         "limits.max_agent_depth",
     ),
     (
+        "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS",
+        "",
+        "limits.default_child_model_rounds",
+    ),
+    (
         "AREAL_HARNESS_REASONING_EFFORT",
         "",
         "model.reasoning_effort",
@@ -564,6 +569,12 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
                 return Err(reject("unsupported session catalog"));
             }
         }
+        "default_child_model_rounds" => {
+            let number = value.parse::<usize>().ok();
+            if !value.bytes().all(|b| b.is_ascii_digit()) || number.is_none_or(|n| n > 1024) {
+                return Err(reject("default child model rounds must be 0..1024"));
+            }
+        }
         "model_concurrency"
         | "max_threads"
         | "max_active_turns"
@@ -772,8 +783,9 @@ pub(crate) fn load_mode(
         ("limits.max_side_turn_seconds", "300"),
         ("limits.max_children_per_turn", "64"),
         ("limits.max_agent_depth", "8"),
+        ("limits.default_child_model_rounds", "0"),
         ("limits.model_request_timeout_seconds", "300"),
-        ("limits.stream_idle_timeout_seconds", "30"),
+        ("limits.stream_idle_timeout_seconds", "300"),
         ("limits.max_history_bytes", "0"),
         ("limits.max_output_bytes", "0"),
         ("limits.max_tool_calls", "0"),
@@ -788,7 +800,7 @@ pub(crate) fn load_mode(
         ("limits.context_recent_bytes", "0"),
         ("limits.context_recent_tokens", "0"),
         ("limits.context_mode", "auto"),
-        ("model.max_retries", "2"),
+        ("model.max_retries", "4"),
         ("model.max_request_bytes", "16777216"),
         ("model.responses_websocket", "false"),
         ("model.responses_prompt_cache", "false"),
@@ -998,13 +1010,6 @@ pub(crate) fn load_mode(
                 .or_insert(Entry { value, source });
         }
     }
-    // 输出默认值最后补齐，避免遮住模型目录中的显式参数。
-    values
-        .entry("model.max_output_tokens".into())
-        .or_insert(Entry {
-            value: "16384".into(),
-            source: default.clone(),
-        });
     let prefix = format!("model.providers.{provider}");
     values.entry(format!("{prefix}.protocol")).or_insert(Entry {
         value: "chat-completions".into(),
@@ -1012,6 +1017,21 @@ pub(crate) fn load_mode(
     });
     for (key, entry) in provider_overrides {
         values.insert(format!("{prefix}.{key}"), entry);
+    }
+    // 协议确定后才补缺省值；显式文件/环境/目录参数仍优先。
+    let responses = values[&format!("{prefix}.protocol")].value == "responses";
+    if !responses {
+        values
+            .entry("model.max_output_tokens".into())
+            .or_insert(Entry {
+                value: "16384".into(),
+                source: default.clone(),
+            });
+    }
+    if let Some(cache) = values.get_mut("model.responses_prompt_cache")
+        && matches!(cache.source, ConfigSource::Default)
+    {
+        cache.value = responses.to_string();
     }
     // Only legacy ad-hoc default providers inherit the historical optional key.
     let legacy_endpoint =
@@ -1231,6 +1251,10 @@ pub(crate) fn load_mode(
             .parse()
             .unwrap(),
         max_agent_depth: values["limits.max_agent_depth"].value.parse().unwrap(),
+        default_child_model_rounds: values["limits.default_child_model_rounds"]
+            .value
+            .parse()
+            .unwrap(),
         model_request_timeout_seconds: values["limits.model_request_timeout_seconds"]
             .value
             .parse()

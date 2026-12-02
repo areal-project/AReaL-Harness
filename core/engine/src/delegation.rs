@@ -549,9 +549,13 @@ impl Engine {
                             approval_tools: child.options.approval_tools,
                             system_prompt: child.options.system_prompt,
                             append_instructions: child.options.append_instructions,
-                            max_model_rounds: request
-                                .max_model_rounds
-                                .or(child.options.max_model_rounds),
+                            max_model_rounds: agents::allocate_child_model_rounds(
+                                self.limits.default_child_model_rounds,
+                                request.max_model_rounds,
+                                child.options.max_model_rounds,
+                                None,
+                            )?
+                            .or(child.options.max_model_rounds),
                             default_model_revision: child.default_model_revision,
                             agent_profile: child.profile.as_ref().map(|p| {
                                 areal_protocol::desktop::VersionRef {

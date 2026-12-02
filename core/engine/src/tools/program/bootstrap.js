@@ -10,15 +10,20 @@
   const nativeIds = new WeakMap();
   const originalViews = new WeakMap();
   const emittedViews = new WeakMap();
+  const pending = new Map();
   const tools = Object.create(null);
   for (const name of parse(namesJson)) {
     tools[name] = function (args) {
       // 省略参数等同空对象，仍由原生 schema 校验必填字段；显式 null 不改写。
-      const result = parse(hostCall(name, stringify(args === undefined ? {} : args)));
-      nativeResults.add(result);
-      nativeIds.set(result, result.itemId);
-      originalViews.set(result, stringify({ itemId: result.itemId, data: result.data }));
-      return result;
+      return new Promise((resolve, reject) => {
+        const id = hostCall(name, stringify(args === undefined ? {} : args));
+        pending.set(id, { resolve, reject });
+      }).then((result) => {
+        nativeResults.add(result);
+        nativeIds.set(result, result.itemId);
+        originalViews.set(result, stringify({ itemId: result.itemId, data: result.data }));
+        return result;
+      });
     };
   }
   Object.freeze(tools);
@@ -120,6 +125,13 @@
     return result;
   }
   return {
+    settle: (id, ok, payload) => {
+      const waiting = pending.get(id);
+      if (!waiting) throw new Error("unknown native response");
+      pending.delete(id);
+      if (ok) waiting.resolve(parse(payload));
+      else waiting.reject(new Error(payload));
+    },
     execute: (code, inputJson) =>
       new AsyncFunction("tools", "text", "image", "collect", "input", '"use strict";\n' + code)(
         tools,

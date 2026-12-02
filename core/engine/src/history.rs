@@ -187,7 +187,7 @@ pub(crate) fn compact_file_text(text: &str) -> Option<String> {
     object.insert("lineCount".into(), json!(count));
     object.insert("source".into(), json!(source));
     let compact = value.to_string();
-    (compact.len() + 128 < text.len()).then_some(compact)
+    (compact.len() < text.len()).then_some(compact)
 }
 
 // 有界工作集保存已观察的具体接口；不携带编辑句柄、不读取工作区，也不推断当前文件未变。
@@ -1348,6 +1348,27 @@ mod file_view_tests {
         let other = receipt("other", "read_file", "b.js", &"c".repeat(64));
         let items = [&a, &other];
         assert!(context::text_tokens(&json!(working_set(&items, 1)).to_string()) <= 4096);
+    }
+    #[test]
+    fn compact_short_file_keeps_metadata_and_requires_exact_line_structure() {
+        let raw = json!({"path":"workspace://repo/a","sha256":"observed","fileVersion":"handle","eof":false,"nextLine":5,
+            "lines":[{"number":1,"text":"a\n"},{"number":2,"text":"b\n"},{"number":3,"text":"c\n"},{"number":4,"text":"d"}],"futureMetadata":{"keep":true}});
+        let compact: Value =
+            serde_json::from_str(&compact_file_text(&raw.to_string()).unwrap()).unwrap();
+        assert_eq!(compact["source"], "a\nb\nc\nd");
+        assert_eq!(compact["firstLine"], 1);
+        assert_eq!(compact["lineCount"], 4);
+        for (key, value) in raw.as_object().unwrap() {
+            if key != "lines" {
+                assert_eq!(&compact[key], value);
+            }
+        }
+        let mut non_contiguous = raw.clone();
+        non_contiguous["lines"][2]["number"] = json!(7);
+        assert!(compact_file_text(&non_contiguous.to_string()).is_none());
+        let mut partial = raw;
+        partial["lines"][1]["complete"] = json!(false);
+        assert!(compact_file_text(&partial.to_string()).is_none());
     }
     #[test]
     fn compact_file_view_preserves_exact_unicode_lines_and_metadata() {

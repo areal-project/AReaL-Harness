@@ -807,7 +807,7 @@ impl Engine {
                 model.as_ref(),
             )
             .await?;
-            let mut network_retries: usize = 0;
+            let mut retry_counts = watchdog::RetryCounters::default();
             let logical_request_id = id();
             'request: loop {
                 self.prediction_preemption.send_replace(());
@@ -1038,6 +1038,7 @@ impl Engine {
                         ) => match next { Ok(next) => next, Err(_) => Some(Err(response_deadline.idle_error("model"))) },
                     };
                     let Some(delta) = next else {
+                        retry_counts.clear();
                         // 只有成功消费本请求之后才允许常规历史压缩；网络失败不能视为已读。
                         if let Some(active) = cell.state.lock().await.active.as_mut() {
                             active.pending_skill_loads.clear();
@@ -1549,28 +1550,30 @@ impl Engine {
                                 self.limits.watchdog_disable,
                                 self.limits.network_retry_mode,
                                 &error,
-                                network_retries,
+                                retry_counts.count(&error),
                             ) {
+                                let retry_kind = watchdog::retry_kind(&error);
                                 if !self
                                     .discard_completion(
                                         cell,
                                         &completion_items,
                                         &calls,
                                         &error,
-                                        (network_retries, "network"),
+                                        (retry_counts.count(&error), retry_kind),
                                     )
                                     .await?
                                 {
                                     return Err(error);
                                 }
-                                network_retries = network_retries.saturating_add(1);
+                                let retries = retry_counts.record(&error);
                                 text_output_bytes = output_before.0;
                                 media_output_bytes = output_before.1;
-                                cell.emit("areal/model/watchdogRetry", json!({"threadId":thread_id,"turnId":turn_id,"purpose":"solve","retry":network_retries,"delayMs":delay.as_millis() as u64}));
+                                cell.emit("areal/model/watchdogRetry", json!({"threadId":thread_id,"turnId":turn_id,"purpose":"solve","retryKind":retry_kind,"retry":retries,"delayMs":delay.as_millis() as u64}));
                                 tracing::warn!(
-                                    retry = network_retries,
+                                    retry = retries,
+                                    retry_kind,
                                     delay_ms = delay.as_millis() as u64,
-                                    "network watchdog retrying model completion"
+                                    "watchdog retrying model completion"
                                 );
                                 let mut retry_trace = self
                                     .trace_begin(
@@ -1600,7 +1603,7 @@ impl Engine {
                             if watchdog::exhausted(
                                 self.limits.network_retry_mode,
                                 &error,
-                                network_retries,
+                                retry_counts.count(&error),
                             ) {
                                 self.trace_retry(
                                     cell,
@@ -1609,9 +1612,8 @@ impl Engine {
                                     Some("exhausted"),
                                 )
                                 .await?;
-                                return Err(error.context(
-                                    "bounded Core network recovery exhausted after 5 retries",
-                                ));
+                                let message = watchdog::exhausted_message(&error);
+                                return Err(error.context(message));
                             }
                             if self
                                 .recover_completion(
