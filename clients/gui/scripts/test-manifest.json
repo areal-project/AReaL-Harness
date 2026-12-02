@@ -147,7 +147,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["schedules"],
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["browser", "core-binary", "git", "gui-build"]
   },
   {
     "script": "test:execution-artifact-ui",
