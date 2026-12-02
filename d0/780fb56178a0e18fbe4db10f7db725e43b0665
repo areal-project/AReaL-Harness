@@ -1,0 +1,27 @@
+docs/benchmarks/reports/tool-concurrency-settlement.en.md
+  s_6806c25d57cf63::t_5bce5d3865079a 1-10,15-18,23-30,34,36-37
+  s_6806c25d57cf63::t_642557583e7ac2 11-14,19-22,35
+  s_6806c25d57cf63::t_e0622643b31d71 31-33
+docs/benchmarks/reports/tool-concurrency-settlement.md
+  s_6806c25d57cf63::t_642557583e7ac2 11-14,19-22,35
+  s_6806c25d57cf63::t_e0622643b31d71 31-33
+  s_6806c25d57cf63::t_5bce5d3865079a 1-10,15-18,23-30,34,36-37
+docs/benchmarks/reports/tool-concurrency-settlement.json
+  s_6806c25d57cf63::t_b26bd737ec01e7 1-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "d0780fb56178a0e18fbe4db10f7db725e43b0665",
+  "prompts": {},
+  "sessions": {
+    "s_6806c25d57cf63": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a232f6-be69-7531-9ed6-41a768230631",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
