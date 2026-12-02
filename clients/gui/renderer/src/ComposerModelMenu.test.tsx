@@ -2,7 +2,11 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { OpenSettingsContext } from "./settings/openSettingsContext.js";
-import { ComposerModelMenu, composerModelOption } from "./ComposerModelMenu.js";
+import {
+  ComposerModelMenu,
+  composerModelOption,
+  shouldRestoreComposerFocus,
+} from "./ComposerModelMenu.js";
 
 vi.mock("./i18n/IntlProvider.js", () => ({
   useI18n: () => ({ t: (id: string) => id }),
@@ -305,5 +309,17 @@ describe("unavailable model guidance", () => {
       }),
     );
     expect(markup).toContain("chat.composer.noModels");
+  });
+
+  it("restores composer focus only when focus did not move to another control", () => {
+    const triggerChild = {} as Element;
+    const contentChild = {} as Element;
+    const externalButton = {} as Element;
+    const trigger = { contains: (node: Node | null) => node === triggerChild } as unknown as Node;
+    const content = { contains: (node: Node | null) => node === contentChild } as unknown as Node;
+    expect(shouldRestoreComposerFocus(trigger, content, null)).toBe(true);
+    expect(shouldRestoreComposerFocus(trigger, content, triggerChild)).toBe(true);
+    expect(shouldRestoreComposerFocus(trigger, content, contentChild)).toBe(true);
+    expect(shouldRestoreComposerFocus(trigger, content, externalButton)).toBe(false);
   });
 });

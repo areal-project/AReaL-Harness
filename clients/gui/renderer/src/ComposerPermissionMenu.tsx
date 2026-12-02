@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { AskPermissionIcon, AutoPermissionIcon } from "./permissionIcons.js";
+import { shouldRestoreComposerFocus } from "./ComposerModelMenu.js";
 import { Button } from "./components/ui/button.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import {
@@ -127,6 +129,8 @@ export function ComposerPermissionMenu({
                   ? "chat.permissions.unsupported"
                   : "chat.permissions.custom",
       );
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   return (
     <DropdownMenu>
       <span className="group/permission inline-flex" data-composer-collapse-priority="0">
@@ -134,6 +138,7 @@ export function ComposerPermissionMenu({
           <DropdownMenuTrigger
             render={
               <Button
+                ref={triggerRef}
                 type="button"
                 variant="ghost-subtle"
                 size="none"
@@ -153,12 +158,13 @@ export function ComposerPermissionMenu({
         </ControlHintTooltip>
       </span>
       <DropdownMenuContent
+        ref={contentRef}
         side="top"
         sideOffset={4}
         className="w-75"
         aria-label={t("chat.permissions.choose")}
         finalFocus={() => {
-          onClose();
+          if (shouldRestoreComposerFocus(triggerRef.current, contentRef.current)) onClose();
           return false;
         }}
       >
