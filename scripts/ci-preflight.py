@@ -129,7 +129,7 @@ def environment(item, root):
     env["AREAL_VERIFICATION_INPUT_HASH"] = item.get("inputHash", "")
     if item["group"] == "verify":
         env.setdefault("CARGO_TEST_ARGS", "--exclude areal-runtime-exec-native")
-    if item["group"] in ("core-contracts", "gui-native-checks", "smoke"):
+    if item["group"] in ("core-contracts", "gui-native-checks", "smoke", "gui-web-core"):
         env["AREAL_CORE_BIN"] = str(matching_core(root))
     if item["id"] == "gui-portable" or item["group"] == "gui-browser":
         env.pop("AREAL_CORE_BIN", None)
@@ -246,7 +246,7 @@ def capabilities(root, env):
 def artifacts(item, root):
     files = []
     # Cargo 测试会重写可变构建目录；只有发布给其他 job 的 GUI bundle 在此冻结。
-    if item["id"] == "gui-core-build":
+    if item["id"] in ("gui-core-build", "gui-linux-core-build"):
         files = [
             root / "target/debug" / name
             for name in ("areal", "areal-runtime", "areal-runtime-fs", "areal-runtime-reaper")
@@ -406,7 +406,7 @@ def run_plan(
                                 identity, sort_keys=True
                             )
                         # 复用产物身份检查，在启动任何源码 GUI 场景前拒绝混用构建。
-                        if item["group"] == "smoke":
+                        if item["group"] in ("smoke", "gui-web-core"):
                             startup = output / (item["id"].replace(":", "_") + "-startup.json")
                             preflight = runner(
                                 [
@@ -620,11 +620,16 @@ def main():
         result["id"] == "verify-core-build" and result["status"] == "passed"
         for result in report["results"]
     )
+    linux_gui_core_ready = fresh and any(
+        result["id"] == "gui-linux-core-build" and result["status"] == "passed"
+        for result in report["results"]
+    )
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
             print("artifact_ready=" + str(ready).lower(), file=stream)
             print("portable_ready=" + str(portable_ready).lower(), file=stream)
             print("linux_build_ready=" + str(linux_build_ready).lower(), file=stream)
+            print("linux_gui_core_ready=" + str(linux_gui_core_ready).lower(), file=stream)
     if not fresh:
         report["status"] = "invalidated"
         report["reason"] = "inputs changed before finalization"

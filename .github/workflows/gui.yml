@@ -51,13 +51,17 @@ jobs:
       release: ${{ steps.scope.outputs.release }}
       smoke_matrix: ${{ steps.scope.outputs.smoke_matrix }}
       smoke_shards: ${{ steps.scope.outputs.smoke_shards }}
+      smoke: ${{ steps.scope.outputs.smoke }}
       browser_matrix: ${{ steps.scope.outputs.browser_matrix }}
+      web_core_required_matrix: ${{ steps.scope.outputs.web_core_required_matrix }}
       web_core_matrix: ${{ steps.scope.outputs.web_core_matrix }}
       core_matrix: ${{ steps.scope.outputs.core_matrix }}
       smoke_parallel: ${{ steps.scheduling.outputs.parallel }}
       gui_health: ${{ steps.scope.outputs.gui_health }}
       gui_portable: ${{ steps.scope.outputs.gui_portable }}
       gui_browser: ${{ steps.scope.outputs.gui_browser }}
+      gui_web_core_build: ${{ steps.scope.outputs.gui_web_core_build }}
+      gui_web_core: ${{ steps.scope.outputs.gui_web_core }}
       relay: ${{ steps.scope.outputs.relay }}
       gui_build: ${{ steps.scope.outputs.gui_build }}
       baseline_matrix: ${{ steps.tests.outputs.baseline }}
@@ -340,12 +344,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # 非阻断 Linux 影子通道共享构建：单次编译 Linux Core 与 Runtime，供全部 shadow 场景并行复用。
+  # Linux 零 Electron Web+Core 共享构建：单次编译 Linux Core 与 Runtime，
+  # 供已转正的 Linux 必选门禁（gui-web-core）和尚未转正的影子准入通道共同复用。
   gui-linux-core-build:
-    name: Linux Web+Core build (shadow)
+    name: Linux Web+Core build
     needs: [scope]
-    if: ${{ needs.scope.outputs.gui_portable == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
-    continue-on-error: true
+    if: ${{ needs.scope.outputs.gui_web_core_build == 'true' || (needs.scope.outputs.gui_portable == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}') }}
     outputs:
       core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' }}
     runs-on: ubuntu-24.04
@@ -354,7 +358,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 0
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
@@ -378,22 +382,36 @@ jobs:
             done
           fi
       - name: Build matching Linux Core and Runtime
+        id: build
+        env:
+          REQUIRED_BUILD: ${{ needs.scope.outputs.gui_web_core_build }}
         run: |
           rustup show
-          make build
-      - name: Archive Linux Core build outputs for shadow journeys
+          if [ "$REQUIRED_BUILD" = "true" ]; then
+            python3 scripts/ci-preflight.py --groups gui-web-core-build --output target/ci/checks/gui-linux-core-build
+          else
+            make build
+          fi
+      - name: Archive Linux Core build outputs for Web+Core journeys
+        if: ${{ always() && !cancelled() && (needs.scope.outputs.gui_web_core_build != 'true' || steps.build.outputs.linux_gui_core_ready == 'true') }}
         run: |
           mkdir -p target/ci/gui
           git rev-parse HEAD > target/ci/gui/linux-source.sha
-          tar -czf target/ci/gui/linux-gui-core-build.tar.gz \
-            target/ci/gui/linux-source.sha \
-            target/debug/verification-build.json \
-            target/debug/areal \
-            target/debug/areal-runtime \
-            target/debug/areal-runtime-fs \
+          archive_paths=(
+            target/ci/gui/linux-source.sha
+            target/debug/verification-build.json
+            target/debug/areal
+            target/debug/areal-runtime
+            target/debug/areal-runtime-fs
             target/debug/areal-runtime-reaper
+          )
+          if [ -f target/ci/checks/gui-linux-core-build/report.json ]; then
+            archive_paths+=(target/ci/checks/gui-linux-core-build/report.json)
+          fi
+          tar -czf target/ci/gui/linux-gui-core-build.tar.gz "${archive_paths[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: core-artifact
+        if: ${{ always() && !cancelled() && (needs.scope.outputs.gui_web_core_build != 'true' || steps.build.outputs.linux_gui_core_ready == 'true') }}
         with:
           name: linux-gui-core-build-${{ github.run_id }}
           path: target/ci/gui/linux-gui-core-build.tar.gz
@@ -401,8 +419,118 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-linux-core-build
+          path: target/ci/checks/gui-linux-core-build/
+          if-no-files-found: warn
+          retention-days: 7
 
-  # 非阻断 Linux 影子通道：对无 Electron 依赖的真实 Host/Core Web 旅程收集首次通过样本；
+  # 已在 main 分支通过 10/10 连续准入（run 46993138264）的零 Electron 真实 Host/Core 旅程，
+  # 从 macOS smoke 分片迁入 Linux 必选门禁并行执行。
+  gui-web-core:
+    name: Linux Web+Core (${{ matrix.scenario }})
+    needs: [scope, gui-portable, gui-linux-core-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_web_core == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.scope.outputs.web_core_required_matrix) }}
+    steps:
+      - name: Prepare isolated Web+Core temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-web-core"
+          echo "TMPDIR=$RUNNER_TEMP/gui-web-core" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@11.7.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Prepare native Linux sandbox and headless GUI dependencies
+        run: |
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+          for attempt in 1 2 3; do
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 ci.yml 保持一致，不修改全局 sysctl。
+          sudo apparmor_parser --replace <<'APPARMOR'
+          abi <abi/4.0>,
+          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          APPARMOR
+          mkdir -p "$TMPDIR"
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-core-build-${{ github.run_id }}
+          path: target/ci/gui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and renderer builds
+        run: |
+          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
+          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
+          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -x target/debug/areal
+          test -x target/debug/areal-runtime
+          test -x target/debug/areal-runtime-fs
+          test -x target/debug/areal-runtime-reaper
+          test -f clients/gui/renderer/dist/index.html
+      - name: Run ${{ matrix.scenario }} Web+Core checks
+        timeout-minutes: 12
+        env:
+          WEB_CORE_ITEM: ${{ matrix.item }}
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: python3 scripts/ci-preflight.py --groups gui-web-core --item "$WEB_CORE_ITEM" --dependencies target/ci/checks/gui-portable/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.scenario }}" 2>&1 | tee target/ci/gui/web-core.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-web-core-required-${{ matrix.scenario }}-evidence
+          path: |
+            target/ci/gui/web-core.log
+            .scratch/gui-evidence/
+            ${{ runner.temp }}/gui-web-core/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-web-core-${{ matrix.scenario }}
+          path: target/ci/checks/gui-web-core-${{ matrix.scenario }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 非阻断 Linux 影子通道：对尚未完成 10/10 准入的无 Electron 真实 Host/Core 旅程收集样本；
   # 达到 10/10 资格并经评审授权前，不替代 macOS smoke 必需门禁。
   gui-web-core-shadow:
     name: Linux Web+Core shadow (${{ matrix.scenario }})
@@ -410,7 +538,7 @@ jobs:
     if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -814,7 +942,7 @@ jobs:
   smoke:
     name: macOS GUI smoke (${{ matrix.shard }})
     needs: [scope, gui]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_build == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
+    if: ${{ always() && !cancelled() && needs.scope.outputs.smoke == 'true' && needs.scope.outputs.gui_build == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
@@ -1017,7 +1145,7 @@ jobs:
 
   gate:
     name: GUI gate
-    needs: [scope, gui-health, gui-portable, gui-browser, relay-contracts, gui, core-contracts, smoke]
+    needs: [scope, gui-health, gui-portable, gui-browser, gui-linux-core-build, gui-web-core, relay-contracts, gui, core-contracts, smoke]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

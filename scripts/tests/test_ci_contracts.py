@@ -406,9 +406,19 @@ class CiContracts(unittest.TestCase):
         for path in (
             "README.md",
             "AGENTS.md",
+            "CLAUDE.md",
+            "core/AGENTS.md",
+            "clients/gui/AGENTS.md",
             "REVIEW.md",
             ".gitignore",
             ".worktreeinclude",
+            ".agents/skills/testing/SKILL.md",
+            ".claude/skills",
+            ".codex/hooks.json",
+            ".mbx.toml",
+            ".mobilebuildmcp/config.yaml",
+            ".prettierrc.json",
+            ".prettierignore",
             "tests/guides/gui.md",
             "docs/guides/configuration.md",
             "website/src/App.tsx",
@@ -416,6 +426,44 @@ class CiContracts(unittest.TestCase):
             with self.subTest(path=path):
                 plan, _ = self.gate_fixture([path], workflow="verify")
                 self.assertEqual({item["group"] for item in plan["items"]}, {"early"})
+                self.assertFalse(scope.applicable("gui", [path]))
+                self.assertFalse(scope.applicable("release", [path]))
+
+    def test_verify_only_and_marketplace_paths_stay_scoped_without_unknown_fallback(self):
+        for path in (
+            "tests/perf/perf.py",
+            "tests/e2e/docker/Dockerfile.ci-fast",
+            "tests/support/proxy.rs",
+            "examples/telemetry/collector-pins.json",
+            "examples/tool-profiles/compact-composition.json",
+            ".dockerignore",
+        ):
+            with self.subTest(verify_only=path):
+                impact = scope.impact([path])
+                self.assertEqual(impact["unknown"], [])
+                self.assertTrue(impact["verify"])
+                self.assertFalse(impact["gui"])
+                self.assertFalse(scope.applicable("gui", [path]))
+                self.assertFalse(scope.applicable("release", [path]))
+                plan, _ = self.gate_fixture([path], workflow="verify")
+                groups = {item["group"] for item in plan["items"]}
+                self.assertTrue({"early", "verify", "container"} <= groups)
+                self.assertFalse(groups & scope.WORKFLOW_GROUPS["gui"])
+
+        marketplace = "examples/plugin-marketplace/browser-control/skills/browser-control/SKILL.md"
+        impact = scope.impact([marketplace])
+        self.assertEqual(impact["unknown"], [])
+        self.assertTrue(impact["gui"])
+        self.assertFalse(impact["verify"])
+        plan, _ = self.gate_fixture([marketplace], workflow="gui")
+        groups = {item["group"] for item in plan["items"]}
+        self.assertTrue({"gui-portable", "smoke"} <= groups)
+        self.assertFalse(groups & {"verify", "verify-tests", "container"})
+
+        unknown_impact = scope.impact(["unmapped/new-driver.ts"])
+        self.assertEqual(unknown_impact["unknown"], ["unmapped/new-driver.ts"])
+        self.assertTrue(unknown_impact["verify"])
+        self.assertTrue(unknown_impact["gui"])
 
     def test_timing_collects_attempt_specific_runs_and_jobs(self):
         run = {"id": 7, "run_attempt": 2}
@@ -816,6 +864,8 @@ class CiContracts(unittest.TestCase):
             "gui-health",
             "gui-portable",
             "gui-browser",
+            "gui-linux-core-build",
+            "gui-web-core",
             "relay-contracts",
             "gui",
             "core-contracts",
@@ -1043,6 +1093,59 @@ class CiContracts(unittest.TestCase):
         self.assertIn("max-parallel: 5", shadow_job)
         self.assertNotIn("make build", shadow_job)
         self.assertIn("Acquire::Retries=", shadow_job)
+        required_job = gui_text.split("  gui-web-core:\n", 1)[1].split(
+            "  # 非阻断 Linux 影子通道", 1
+        )[0]
+        self.assertIn("needs: [scope, gui-portable, gui-linux-core-build]", required_job)
+        self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", required_job)
+        self.assertIn("--groups gui-web-core", required_job)
+        self.assertIn(
+            "--dependencies target/ci/checks/gui-linux-core-build/report.json", required_job
+        )
+        gate_job = gui_text.split("  gate:\n", 1)[1]
+        self.assertIn("gui-linux-core-build, gui-web-core", gate_job)
+
+    def test_qualified_linux_web_core_suites_move_out_of_macos_smoke_into_required_linux_gate(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan, reports = self.gate_fixture(("core/host/src/client.rs",))
+        items = {item["id"]: item for item in plan["items"]}
+        self.assertIn("gui-linux-core-build", items)
+        self.assertEqual(items["gui-linux-core-build"]["group"], "gui-web-core-build")
+        self.assertEqual(items["gui-linux-core-build"]["platforms"], ["linux"])
+
+        required_matrix = scope.linux_web_core_required_matrix(plan, manifest)
+        required_scripts = {row["script"] for row in required_matrix["include"]}
+        self.assertTrue(scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS <= required_scripts)
+
+        macos_shards = scope.smoke_shards(plan, manifest)
+        macos_items = {
+            item_id for shard in macos_shards["include"] for item_id in shard["items"].split(",")
+        }
+        for script in scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS:
+            item_id = f"smoke:{script}"
+            self.assertEqual(items[item_id]["group"], "gui-web-core")
+            self.assertEqual(items[item_id]["platforms"], ["linux"])
+            self.assertNotIn(item_id, macos_items)
+
+        # 未完成 10/10 准入的零 Electron 套件仍保留在 macOS smoke 分片和 Linux 影子通道。
+        self.assertEqual(items["smoke:test:model-selection-core"]["group"], "smoke")
+        self.assertIn("smoke:test:model-selection-core", macos_items)
+        shadow_scripts = {
+            row["script"] for row in scope.linux_web_core_matrix(plan, manifest)["include"]
+        }
+        self.assertIn("test:model-selection-core", shadow_scripts)
+        self.assertFalse(shadow_scripts & scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS)
+
+        # 缺失任一迁入 Linux 必选门禁的用例必须被 GUI gate 拒绝。
+        missing = copy.deepcopy(reports)
+        for report in missing:
+            report["results"] = [
+                row for row in report["results"] if row["id"] != "smoke:test:queue"
+            ]
+        self.assertIn(
+            "missing required check smoke:test:queue",
+            gate.validate(plan, missing, scope.WORKFLOW_GROUPS["gui"], ("run", "2")),
+        )
 
     def test_gate_selects_latest_attempt_per_slot_and_rejects_stale_or_mismatched_artifacts(self):
         plan, reports = self.gate_fixture()
