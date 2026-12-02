@@ -301,6 +301,9 @@ impl Engine {
                     return Ok((state.thread.clone(), turn));
                 }
             }
+            if !engine.accepting_work() {
+                return Err(Error::Closed);
+            }
             if !matches!(request.workspace_access.as_str(), "none" | "readOnly") {
                 return Err(invalid("invalid workspaceAccess"));
             }
@@ -312,6 +315,9 @@ impl Engine {
             }
             let source_cell = engine.raw_cell(&request.source_thread_id).await?;
             let source_state = source_cell.state.lock().await;
+            if source_cell.archiving.load(Ordering::Acquire) {
+                return Err(Error::Conflict);
+            }
             if source_state.thread.parent_thread_id.is_some()
                 || source_state.thread.is_side()
                 || source_state

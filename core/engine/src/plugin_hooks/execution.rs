@@ -86,6 +86,7 @@ impl Engine {
         cancel: CancellationToken,
     ) -> HookOutput {
         let result = async {
+            anyhow::ensure!(!cancel.is_cancelled(), "hook cancelled before admission");
             ensure_current(self, &cell, &hook).await?;
             if hook.packaged && !hook.read_only {
                 tokio::fs::create_dir_all(&hook.data_root).await?;
@@ -183,11 +184,6 @@ impl Engine {
             }
             let invocation = id();
             let asynchronous = hook.definition.r#async;
-            let token = if asynchronous {
-                cell.hooks.cancel.child_token()
-            } else {
-                cancel.child_token()
-            };
             let mut state = cell.state.lock().await;
             anyhow::ensure!(
                 state.active.as_ref().map(|a| &a.id) == activation.as_ref()
@@ -198,7 +194,22 @@ impl Engine {
                 event == HookEvent::SessionEnd || !cell.hooks.closing.load(Ordering::Acquire),
                 "hook session closing before admission"
             );
-            let turn_tasks = state.active.as_ref().map(|a| a.hook_tasks.clone());
+            hook.turn_owner = activation
+                .clone()
+                .filter(|_| state.thread.parent_thread_id.is_some());
+            let owned_async = asynchronous && hook.turn_owner.is_some();
+            let token = if owned_async {
+                state.active.as_ref().unwrap().cancel.child_token()
+            } else if asynchronous {
+                cell.hooks.cancel.child_token()
+            } else {
+                cancel.child_token()
+            };
+            let turn_tasks = state
+                .active
+                .as_ref()
+                .filter(|_| !asynchronous || owned_async)
+                .map(|a| a.hook_tasks.clone());
             let mut candidate = state.thread.clone();
             let turn_id = state.active.as_ref().map(|a| a.id.clone());
             let runs = &mut candidate
@@ -244,23 +255,13 @@ impl Engine {
                 let capacity=if asynchronous{tokio::select!{_ = token.cancelled()=>None,p=cell.hooks.capacity.acquire()=>p.ok()}}else{None};
                 let output=engine.invoke_hook(cell.clone(),hook,input,invocation,token).await;drop(capacity);output
             }});
+            let handle = if let Some(tasks) = turn_tasks {
+                tasks.spawn(async move { handle.await.unwrap_or_default() })
+            } else {
+                handle
+            };
             if !asynchronous {
-                if let Some(tasks) = turn_tasks {
-                    let joined = tasks.spawn(async move { handle.await.unwrap_or_default() });
-                    pending.push(
-                        Box::pin(async move { (order, joined.await.unwrap_or_default()) })
-                            as std::pin::Pin<
-                                Box<dyn std::future::Future<Output = (usize, HookOutput)> + Send>,
-                            >,
-                    );
-                } else {
-                    pending.push(
-                        Box::pin(async move { (order, handle.await.unwrap_or_default()) })
-                            as std::pin::Pin<
-                                Box<dyn std::future::Future<Output = (usize, HookOutput)> + Send>,
-                            >,
-                    );
-                }
+                pending.push(async move { (order, handle.await.unwrap_or_default()) });
             }
             // Receipt, execution task and Turn tracker are admitted while the same
             // thread lock prevents terminal settlement from observing half an admission.

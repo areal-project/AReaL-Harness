@@ -49,6 +49,13 @@ fn unknown(error: impl std::fmt::Display) -> rt::Error {
     rt::Error::new(rt::ErrorCode::Unavailable, error.to_string())
 }
 
+fn command_scope_is_idle(result: &Value) -> bool {
+    result["state"] == "exited"
+        && result["cleanupConfirmed"] == true
+        && result["cleanupError"].is_null()
+        && (result["exitCode"].is_i64() ^ result["signal"].is_string())
+}
+
 impl Engine {
     pub(crate) async fn permission_journal(
         &self,
@@ -435,6 +442,88 @@ impl Engine {
             .insert(parent.into(), scope.clone());
         // 子作用域继承原读取边界和累计预算，由原 Turn 的父作用域统一取消、结算。
         Ok(scope)
+    }
+
+    pub(crate) async fn checkout_command_scope(
+        &self,
+        cell: &Cell,
+        call_id: &str,
+        parent: &str,
+    ) -> rt::Result<String> {
+        let reusable = {
+            let mut state = cell.state.lock().await;
+            state
+                .active
+                .as_mut()
+                .unwrap()
+                .handles
+                .idle_command_scopes
+                .get_mut(parent)
+                .and_then(Vec::pop)
+        };
+        if let Some(scope) = reusable {
+            self.permission_journal(cell, call_id, |execution| {
+                execution.scope_id = scope.clone();
+                execution.permission_scopes.push(
+                    json!({"kind":"command","scopeId":scope,"parentScopeId":parent,"reused":true}),
+                );
+            })
+            .await?;
+            return Ok(scope);
+        }
+        // 命令创建应答到达前还没有 processId；只撤销这次启动独占的权限域。
+        self.permission_scope(
+            cell,
+            Some(call_id),
+            "command",
+            parent.to_owned(),
+            Default::default(),
+            Default::default(),
+        )
+        .await
+    }
+
+    pub(crate) async fn return_command_scope(
+        &self,
+        cell: &Cell,
+        parent: &str,
+        scope: &str,
+        result: &Value,
+    ) {
+        let Some(id) = result["processId"].as_str() else {
+            return;
+        };
+        let mut state = cell.state.lock().await;
+        let handles = &mut state.active.as_mut().unwrap().handles;
+        if command_scope_is_idle(result) {
+            handles
+                .idle_command_scopes
+                .entry(parent.to_owned())
+                .or_default()
+                .push(scope.to_owned());
+        } else {
+            handles
+                .running_command_scopes
+                .insert(id.to_owned(), (parent.to_owned(), scope.to_owned()));
+        }
+    }
+
+    pub(crate) async fn collect_command_scope(&self, cell: &Cell, result: &Value) {
+        if !command_scope_is_idle(result) {
+            return;
+        }
+        let Some(id) = result["processId"].as_str() else {
+            return;
+        };
+        let mut state = cell.state.lock().await;
+        let handles = &mut state.active.as_mut().unwrap().handles;
+        if let Some((parent, scope)) = handles.running_command_scopes.remove(id) {
+            handles
+                .idle_command_scopes
+                .entry(parent)
+                .or_default()
+                .push(scope);
+        }
     }
 
     pub(crate) async fn approved_operation_scope(

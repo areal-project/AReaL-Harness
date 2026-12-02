@@ -2,11 +2,13 @@
 use super::registry::RegisteredTool;
 use super::*;
 use std::time::Instant;
+mod batch;
 mod js;
 
 const PROGRAM_DESCRIPTION: &str = include_str!("program/description.md");
 
 const MAX_CALLS: usize = 64;
+const JS_READ_BATCH: &str = "\0readBatch";
 const MAX_CODE: usize = 64 * 1024;
 const MAX_TEXT: usize = 1024 * 1024;
 const RECEIPT_RESERVE: usize = 96 * 1024;
@@ -393,6 +395,35 @@ impl Engine {
                     arguments,
                     reply,
                 } = request;
+                if name == JS_READ_BATCH {
+                    let value = self
+                        .run_program_reads(
+                            invocation,
+                            &allowed,
+                            arguments,
+                            &cancel,
+                            deadline,
+                            (&mut remaining, &mut reserved_calls),
+                        )
+                        .await;
+                    match value {
+                        Ok(results) => {
+                            executed += results.len();
+                            if reply.send(Ok(Value::Array(results))).is_err() {
+                                fatal = Some(error(
+                                    rt::ErrorCode::InvalidArgument,
+                                    "program stopped before observing batch results; effects retained",
+                                ));
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            fatal = Some(e);
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 // 批量入口的叶子也计入程序上限，不能通过容器扩大执行预算。
                 let work = 1 + if name == "edit_files" {
                     arguments["files"].as_array().map_or(0, Vec::len)

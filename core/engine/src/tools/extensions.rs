@@ -17,6 +17,8 @@ pub(super) struct Invocation<'a> {
     pub host: Option<Arc<dyn DynamicToolHost>>,
     pub entry: Arc<RegisteredTool>,
     pub remaining_output: usize,
+    pub nested: bool,
+    pub nested_halt: &'a std::sync::atomic::AtomicBool,
     pub nested_output_bytes: &'a std::sync::atomic::AtomicUsize,
 }
 
@@ -50,7 +52,10 @@ fn uncertain(error: &rt::Error) -> bool {
 }
 
 impl Invocation<'_> {
-    pub async fn run(mut self, post_hook_failed: &mut bool) -> rt::Result<(bool, Value)> {
+    pub async fn run(
+        mut self,
+        post_hook_failure: &mut Option<rt::Error>,
+    ) -> rt::Result<(bool, Value)> {
         let mut arguments: Value = serde_json::from_str(&self.call.arguments).map_err(invalid)?;
         self.validate(&arguments)?;
         {
@@ -129,8 +134,16 @@ impl Invocation<'_> {
             }
         }
         let (hook_name, hook_input) = crate::plugin_hooks::tool_input(&self.call.name, &arguments);
-        let effects=self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PreToolUse,
-            json!({"tool_name":hook_name,"tool_input":hook_input,"tool_use_id":self.call.id,"__areal_caller_admitted":!matches!(self.entry.backend,Backend::Agent|Backend::Coordination|Backend::Core)}),self.cancel).await.map_err(unknown)?;
+        let effects = self
+            .engine
+            .plugin_hook_event(
+                self.cell,
+                areal_plugins::hooks::HookEvent::PreToolUse,
+                json!({"tool_name":hook_name,"tool_input":hook_input,"tool_use_id":self.call.id}),
+                self.cancel,
+            )
+            .await
+            .map_err(unknown)?;
         if let Some(reason) = effects.block {
             return Ok((false, json!({"blockedByHook":true,"reason":reason})));
         }
@@ -158,8 +171,11 @@ impl Invocation<'_> {
                 ));
             }
             // Core 编排负责收齐已准入叶子；取消不能在外层丢弃解释器与结算 future。
+            let _owner = self.admit_execution(admission::Stage::Tool).await?;
             let (success, value) = self.invoke(&arguments, None).await?;
-            return self.codex_post(&arguments, success, value).await;
+            return self
+                .codex_post(&arguments, success, value, post_hook_failure)
+                .await;
         }
         for hook in self.hooks(HookEvent::PreToolUse) {
             let response = self.hook(hook, &arguments, None).await?;
@@ -240,6 +256,7 @@ impl Invocation<'_> {
                 .host
                 .as_ref()
                 .ok_or_else(|| invalid("browser host unavailable"))?;
+            let _plan_resources = self.admit_execution(admission::Stage::BrowserPlan).await?;
             let prepared = host.prepare_browser(json!({"threadId":self.thread_id,"turnId":self.turn_id,"itemId":self.item_id,
                 "callId":self.call.id,"tool":"browser_v1","arguments":arguments,"hostGeneration":host.id()}),
                 self.cancel.clone()).await.map_err(invalid)?
@@ -304,17 +321,33 @@ impl Invocation<'_> {
                 browser_plan.as_ref().map(|plan| (plan, self.item_id)),
                 self.cancel,
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if error.code == rt::ErrorCode::ScopeClosed {
+                    admission::not_sent("tool cancelled before approval completed")
+                } else {
+                    error
+                }
+            })?;
         if self.cancel.is_cancelled() {
-            return Err(rt::Error::new(
-                rt::ErrorCode::ScopeClosed,
-                "cancelled after approval",
-            ));
+            return Err(admission::not_sent("cancelled after approval"));
         }
+        let pooled_command = self.nested
+            && matches!(self.entry.backend, Backend::Builtin)
+            && matches!(self.call.name.as_str(), "run_command" | "verify_command")
+            && requested_permissions.is_none();
+        // 只对实际派发持有叶子许可；此前的人审和已完成的 pre-hook 不占用它。
+        let resources = self.admit_execution(admission::Stage::Tool).await?;
         if let Some(permissions) = requested_permissions {
             self.granted_scope = Some(
                 self.engine
                     .approved_operation_scope(self.cell, &self.call.id, permissions)
+                    .await?,
+            );
+        } else if pooled_command {
+            self.granted_scope = Some(
+                self.engine
+                    .checkout_command_scope(self.cell, &self.call.id, self.scope)
                     .await?,
             );
         } else if matches!(
@@ -353,11 +386,9 @@ impl Invocation<'_> {
             }
         }
         if self.cancel.is_cancelled() {
-            return Err(rt::Error::new(
-                rt::ErrorCode::ScopeClosed,
-                "cancelled before dispatch",
-            ));
+            return Err(admission::not_sent("cancelled before dispatch"));
         }
+        let trusted_observation = admission::observation(&self.entry);
         let result = if matches!(self.entry.backend, Backend::Mcp(_) | Backend::Plugin(_)) {
             // These backends own cancellation and cleanup; do not drop their futures first.
             self.invoke(&arguments, browser_plan.as_ref()).await
@@ -369,10 +400,7 @@ impl Invocation<'_> {
         {
             self.invoke(&arguments, browser_plan.as_ref()).await
         } else if matches!(self.entry.backend, Backend::Builtin)
-            && matches!(
-                self.call.name.as_str(),
-                "run_command" | "read_process" | "verify_command"
-            )
+            && matches!(self.call.name.as_str(), "run_command" | "verify_command")
         {
             let runtime = self
                 .engine
@@ -384,10 +412,16 @@ impl Invocation<'_> {
                 biased;
                 result = &mut invocation => result,
                 _ = self.cancel.cancelled() => {
+                    // 嵌套预算不属于 Turn。只撤销该调用借用的私有域；整轮取消才可关闭共享域。
+                    let turn_cancelled = self.cell.state.lock().await.active.as_ref().is_some_and(|a| a.id==self.turn_id && a.cancel.is_cancelled());
+                    if self.execution_scope()==self.scope && !turn_cancelled {
+                        return Err(unknown("command cancellation has no confirmed private scope; inspect the original operation"));
+                    }
                     let cleanup = runtime.client.close_scope(self.execution_scope()).await;
                     let result = invocation.await;
                     match cleanup {
-                        Ok(_) => result,
+                        Ok(scope) if scope.scope_id==self.execution_scope() && scope.state==rt::ScopeState::Closed && scope.active_processes==0 && scope.cleanup_error.is_none() => result,
+                        Ok(_) => Err(unknown("Runtime did not confirm cleanup of the original command scope")) ,
                         Err(error) => {
                             let mut failure = unknown("Runtime scope cleanup failed; tool outcome is UNKNOWN");
                             failure.details = Some(json!({"cleanupError":error,"invocationResult":result}));
@@ -399,19 +433,41 @@ impl Invocation<'_> {
         } else {
             tokio::select! {
                 biased;
-                _ = self.cancel.cancelled() => Err(unknown("interrupted tool invocation; outcome is UNKNOWN")),
                 result = self.invoke(&arguments, browser_plan.as_ref()) => result,
+                _ = self.cancel.cancelled() => {
+                    if trusted_observation || matches!(self.entry.backend, Backend::Builtin) && self.call.name=="read_process" {
+                        let mut error=rt::Error::new(rt::ErrorCode::ScopeClosed,"observation cancelled; no result was collected; no process was terminated");
+                        error.details=Some(json!({"processId":arguments.get("processId"),"observationCancelled":true}));
+                        Err(error)
+                    } else {
+                        Err(unknown("interrupted tool invocation; outcome is UNKNOWN"))
+                    }
+                },
             }
         };
+        drop(resources);
+        if pooled_command
+            && !self.cancel.is_cancelled()
+            && let Ok((_, value)) = &result
+            && self.execution_scope() != self.scope
+        {
+            self.engine
+                .return_command_scope(self.cell, self.scope, self.execution_scope(), value)
+                .await;
+        } else if self.call.name == "read_process"
+            && let Ok((_, value)) = &result
+        {
+            self.engine.collect_command_scope(self.cell, value).await;
+        }
         // Known capture failures still run ordinary failure hooks. A cancelled
         // capture never submitted the write and must not start effectful hooks.
         if result.as_ref().is_err_and(|error| {
             uncertain(error)
                 || self.cancel.is_cancelled()
-                    && error
-                        .details
-                        .as_ref()
-                        .is_some_and(|details| details["reason"] == "FILE_BEFORE_CAPTURE_FAILED")
+                    && (error.code == rt::ErrorCode::ScopeClosed
+                        || error.details.as_ref().is_some_and(|details| {
+                            details["reason"] == "FILE_BEFORE_CAPTURE_FAILED"
+                        }))
         }) {
             return result;
         }
@@ -451,17 +507,14 @@ impl Invocation<'_> {
             .await?;
         }
         for hook in hooks {
-            if self
-                .hook(hook, &hook_arguments, Some(&value))
-                .await
-                .is_err()
-            {
-                *post_hook_failed = true;
+            if let Err(failure) = self.hook(hook, &hook_arguments, Some(&value)).await {
+                *post_hook_failure = Some(failure);
                 break;
             }
         }
 
-        self.codex_post(&hook_arguments, success, value).await
+        self.codex_post(&hook_arguments, success, value, post_hook_failure)
+            .await
     }
 
     async fn codex_post(
@@ -469,6 +522,7 @@ impl Invocation<'_> {
         args: &Value,
         success: bool,
         value: Value,
+        post_hook_failure: &mut Option<rt::Error>,
     ) -> rt::Result<(bool, Value)> {
         // Persist actual outcome before effectful post handlers; feedback cannot roll back
         // a write or make it replayable. The model projection may be replaced separately.
@@ -491,8 +545,15 @@ impl Invocation<'_> {
         .await?;
 
         let (name, input) = crate::plugin_hooks::tool_input(&self.call.name, args);
-        let effects=self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PostToolUse,
-            json!({"tool_name":name,"tool_input":input,"tool_response":value,"tool_use_id":self.call.id,"__areal_caller_admitted":!matches!(self.entry.backend,Backend::Agent|Backend::Coordination|Backend::Core)}),self.cancel).await.map_err(unknown)?;
+        let effects = match self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PostToolUse,
+            json!({"tool_name":name,"tool_input":input,"tool_response":value,"tool_use_id":self.call.id}),self.cancel).await {
+            Ok(effects) => effects,
+            Err(error) => {
+                // 迟到的是 hook 故障；原操作已经结算，不得把实际写入覆盖成 UNKNOWN。
+                *post_hook_failure = Some(unknown(error));
+                return Ok((success, value));
+            }
+        };
         if let Some(reason) = effects.block.or(effects.stop) {
             return Ok((
                 success,
@@ -1037,32 +1098,7 @@ impl Invocation<'_> {
         result: Option<&Value>,
     ) -> rt::Result<HookResponse> {
         self.engine.approval(self.cell, &self.call.id, &format!("hook:{}",hook.name), &json!({"argv":hook.argv,"event":hook.event,"tool":self.call.name,"arguments":args}),self.cancel).await?;
-        let agent_control = matches!(self.entry.backend, Backend::Agent);
-        let exclusive = self
-            .cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .is_some_and(|active| active.workspace_exclusive);
-        // Agent 主体仅协调子任务；hook 可能写源码，必须单独参与工作区互斥。
-        let _workspace = if agent_control && !exclusive {
-            Some(tokio::select! {biased;
-                _ = self.cancel.cancelled() => return Err(rt::Error::new(rt::ErrorCode::ScopeClosed, "cancelled before hook workspace admission")),
-                guard = self.engine.workspace_gate.clone().read_owned() => guard,
-            })
-        } else {
-            None
-        };
-        let _permit = if agent_control {
-            Some(tokio::select! {biased;
-                _ = self.cancel.cancelled() => return Err(rt::Error::new(rt::ErrorCode::ScopeClosed, "cancelled before hook execution admission")),
-                permit = self.engine.tool_permits.acquire() => permit.map_err(unknown)?,
-            })
-        } else {
-            None
-        };
+        let _resources = self.admit_execution(admission::Stage::Hook).await?;
         let runtime = self.engine.runtime.as_ref().expect("hooks require Runtime");
         let operation = runtime.client.operation_id();
         self.edit(|execution, _| {

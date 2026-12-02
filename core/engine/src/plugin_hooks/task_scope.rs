@@ -118,6 +118,13 @@ impl Engine {
         }
     }
     pub(super) async fn close_hook_task_scope(&self, cell: &Cell) -> anyhow::Result<()> {
+        self.retire_hook_task_scope(cell, true).await
+    }
+    pub(crate) async fn retire_hook_task_scope(
+        &self,
+        cell: &Cell,
+        end_session: bool,
+    ) -> anyhow::Result<()> {
         let mut anchor = cell.hooks.task_scope.lock().await;
         let scope = match anchor.as_ref() {
             Some(Anchor::Ready(scope)) => scope.scope_id.clone(),
@@ -133,7 +140,8 @@ impl Engine {
                     && closed.active_processes == 0
                     && closed.cleanup_error.is_none() =>
             {
-                *anchor = Some(Anchor::Closed);
+                // 子 Turn 清理确认后仍须人工检查未决效果；后续受理必须取得全新作用域。
+                *anchor = end_session.then_some(Anchor::Closed);
                 Ok(())
             }
             _ => {

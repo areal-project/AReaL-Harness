@@ -810,10 +810,11 @@ async fn serve(
             _ = &mut reload => unreachable!(),
             result = &mut server => { engine.shutdown().await; result?; },
             _ = stopping.cancelled() => {
-                engine.shutdown().await;
                 stop.cancel();
-                // WebSocket clients have independent lifetimes; process shutdown is bounded.
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut server).await;
+                engine.shutdown().await;
+                // 保留进程退出时限；未完成的连接清理不能作为正常停止上报。
+                tokio::time::timeout(std::time::Duration::from_secs(2), &mut server)
+                    .await.context("Core WebSocket service did not confirm shutdown")??;
             }
         }
         Ok(())

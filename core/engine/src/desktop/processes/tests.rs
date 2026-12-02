@@ -9,7 +9,7 @@ impl Model for NoModel {
         "resource-fixture"
     }
     async fn stream(&self, _: Vec<Message>) -> anyhow::Result<model::ModelStream> {
-        unreachable!()
+        Ok(Box::pin(futures_util::stream::pending()))
     }
 }
 
@@ -93,6 +93,7 @@ impl Fixture {
                         json!({"protocolVersion":"areal.runtime.v0","runtimeEpoch":epoch,
                         "connectionId":"fixture","rootScopeId":root,"capabilities":{"methods":["fs.execute","scope.check","process.start"],"filesystem":{"writeSerialization":"filePaths"}}})
                     }
+                    "scope.check" => json!({"available":true}),
                     "scope.get" | "scope.revoke" | "scope.waitClosed" => {
                         let mut scope = scopes[params["scopeId"].as_str().unwrap()].clone();
                         if method == "scope.waitClosed" {
@@ -104,6 +105,7 @@ impl Fixture {
                         let mut scope = scopes[params["parentScopeId"].as_str().unwrap()].clone();
                         scope.parent_scope_id = Some(scope.scope_id.clone());
                         scope.scope_id = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
+                        scope.owner = serde_json::from_value(params["owner"].clone()).unwrap();
                         scopes.insert(scope.scope_id.clone(), scope.clone());
                         json!(scope)
                     }
@@ -121,6 +123,10 @@ impl Fixture {
                                         .wall_time_ms)
                         );
                         json!({"processId":format!("{epoch}:process:{}",uuid::Uuid::new_v4()),"scopeId":params["scopeId"]})
+                    }
+                    "fs.execute" => {
+                        peer_write.write_all(format!("{}\n",json!({"id":request["id"],"error":{"code":"PERMISSION_DENIED","message":"fixture denied write after admission"}})).as_bytes()).await.unwrap();
+                        continue;
                     }
                     "connection.close" => json!({"closed":true}),
                     _ => panic!("unexpected method {method}"),
@@ -208,6 +214,121 @@ fn request(thread: &Thread, timeout: u64) -> ProcessStart {
         "argv":["fixture-service"],"timeoutMs":timeout}),
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn deferred_writer_leaves_resource_gate_free_and_hands_off_to_a_managed_start() {
+    let fixture = Fixture::new(false).await;
+    let engine = fixture.engine.clone();
+    let parent = fixture.thread().await;
+    let parent_turn = engine
+        .start(&parent.id, vec![Input::text("hold parent")])
+        .await
+        .unwrap();
+    let (child, turn) = engine.spawn_delegated_child(serde_json::from_value(json!({
+        "parentThreadId":parent.id,"input":[{"type":"text","text":"hold child"}],"workspaceMode":"sharedWrite"
+    })).unwrap(),parent_turn.id.clone(),true,None).await.unwrap();
+    let cell = engine.cell(&child.id).await.unwrap();
+    let limit = std::time::Duration::from_secs(7);
+    tokio::time::timeout(limit, async {
+        while cell
+            .state
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .unwrap()
+            .workspace_version
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("child must start with a versioned, non-exclusive view");
+    engine.ensure_turn_scope(&cell, None).await.unwrap();
+    let first_reader = engine.workspace_gate.clone().read_owned().await;
+    let cancel = cell
+        .state
+        .lock()
+        .await
+        .active
+        .as_ref()
+        .unwrap()
+        .cancel
+        .clone();
+    let operation = {
+        let engine = engine.clone();
+        let target = cell.clone();
+        tokio::spawn(async move {
+            engine
+                .tool(
+                    &target,
+                    &cancel,
+                    model::ToolCall {
+                        id: "first-write".into(),
+                        name: "fs_create".into(),
+                        arguments: json!({"path":"file","text":"new"}).to_string(),
+                    },
+                    usize::MAX,
+                )
+                .await
+        })
+    };
+    // 公平读写锁拒绝新的读者，证明首写已排入工作区队列；这时旧实现还占着资源门。
+    tokio::time::timeout(limit, async {
+        while engine.workspace_gate.try_read().is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("child write did not wait for workspace ownership");
+    assert!(
+        cell.resource_gate.try_lock().is_ok(),
+        "child writer held the resource gate while waiting for existing workspace readers"
+    );
+    let managed = {
+        let engine = engine.clone();
+        let mut req = request(&child, 1000);
+        req.lifetime = "turn".into();
+        tokio::spawn(async move { engine.process_start("new-start".into(), req).await })
+    };
+    // 前一个读者释放后，首写先取得 W；它真正让出后，后到的受管进程才可进入。
+    drop(first_reader);
+    tokio::time::timeout(limit, operation)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        fixture
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["method"] == "fs.execute")
+    );
+    engine.yield_settled_workspace_lease(&cell).await;
+    let accepted = tokio::time::timeout(limit, managed)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let record = desktop(&engine.read(&child.id, false).await.unwrap())
+        .processes
+        .pop()
+        .unwrap();
+    assert_eq!(accepted["id"], record.id);
+    assert_eq!(record.turn_id.as_deref(), Some(turn.id.as_str()));
+    assert_eq!(record.state, "running");
+    engine.interrupt(&child.id, &turn.id).await.unwrap();
+    let finished = tokio::time::timeout(limit, engine.wait(&child.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(desktop(&finished).processes[0].cleanup_confirmed);
+    engine.interrupt(&parent.id, &parent_turn.id).await.unwrap();
+    fixture.close().await;
 }
 
 #[tokio::test]

@@ -1221,20 +1221,7 @@ impl Engine {
                             return Err(error);
                         }
                         // 冲突回执必须确实进入已接受的请求；恢复决策前不让出其保护租约。
-                        if state
-                            .active
-                            .as_ref()
-                            .unwrap()
-                            .workspace_conflict_call
-                            .as_ref()
-                            .is_some_and(|id| {
-                                messages.iter().any(|m| {
-                                    m.role == "tool" && m.tool_call_id.as_ref() == Some(id)
-                                })
-                            })
-                        {
-                            state.active.as_mut().unwrap().workspace_conflict_call = None;
-                        }
+                        crate::workspace::accept_workspace_observations(&mut state, &messages);
                         // 仅已完成且被接受的响应确认输入消费；预检、断流或 steer 不提前确认。
                         child_observations.observe_request(
                             &state,

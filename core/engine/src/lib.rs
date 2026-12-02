@@ -253,6 +253,7 @@ struct Active {
     deferred_workspace_guard: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
     workspace_lease_pinned: bool,
     workspace_version: Option<workspace::Version>,
+    workspace_recheck: Option<workspace::WorkspaceRecheck>,
     workspace_conflict_call: Option<String>,
     // Includes queued model work, tool waits and cleanup. Never wait for this
     // permit during admission: waiting parents must not deadlock their children.
@@ -282,6 +283,7 @@ struct State {
     // Failed cleanup or final persistence is not evidence that capacity is
     // reusable. Keep the reservation until this Engine is dropped/recovered.
     quarantined_admission: Option<OwnedSemaphorePermit>,
+    quarantined_hook_workspace: Option<(String, tokio::sync::OwnedRwLockWriteGuard<()>)>,
 }
 struct Cell {
     browser_permits: Mutex<HashSet<String>>,
@@ -309,6 +311,10 @@ struct Cell {
     settled: watch::Sender<bool>,
     interaction_changed: watch::Sender<u64>,
     resource_gate: Mutex<()>,
+    // 只有升级和让出本 Turn 写租约的路径持有；普通进程和只读工具不依赖它。
+    workspace_transition: Mutex<()>,
+    // 原 Thread 在锁外执行 SessionEnd 时仍不接纳新工作。
+    archiving: AtomicBool,
     delegation_creation: Mutex<()>,
 }
 impl Cell {
@@ -370,6 +376,8 @@ impl Cell {
             settled: watch::channel(true).0,
             interaction_changed: watch::channel(0).0,
             resource_gate: Mutex::new(()),
+            workspace_transition: Mutex::new(()),
+            archiving: AtomicBool::new(false),
             delegation_creation: Mutex::new(()),
         })
     }
@@ -981,6 +989,9 @@ impl Engine {
     }
     async fn cell(&self, thread_id: &str) -> Result<Arc<Cell>> {
         let cell = self.raw_cell(thread_id).await?;
+        if cell.archiving.load(Ordering::Acquire) {
+            return Err(Error::Conflict);
+        }
         if cell
             .state
             .lock()

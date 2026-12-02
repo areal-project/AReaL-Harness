@@ -40,9 +40,12 @@ fn unexecuted_workspace_conflict(item: &Item) -> bool {
         })
 }
 
+fn repeat_arguments(call: &ToolCall) -> Value {
+    serde_json::from_str(&call.arguments).unwrap_or_else(|_| Value::String(call.arguments.clone()))
+}
+
 fn previous_matching_failures(items: &[Item], call: &ToolCall, current_id: &str) -> usize {
-    let arguments = serde_json::from_str(&call.arguments)
-        .unwrap_or_else(|_| Value::String(call.arguments.clone()));
+    let arguments = repeat_arguments(call);
     // 只比较本 Turn 的原始调用；观察其他状态不会证明原调用已经恢复。
     // 同一调用的成功、未知或未完成结果都中断计数，不能推测它们没有副作用。
     items
@@ -70,8 +73,7 @@ fn previous_matching_failures(items: &[Item], call: &ToolCall, current_id: &str)
 }
 
 fn consecutive_matching_failures(items: &[Item], call: &ToolCall) -> usize {
-    let arguments = serde_json::from_str::<Value>(&call.arguments)
-        .unwrap_or_else(|_| Value::String(call.arguments.clone()));
+    let arguments = repeat_arguments(call);
     let mut count = 0;
     for item in items.iter().rev() {
         if unexecuted_workspace_conflict(item) {
@@ -124,6 +126,9 @@ pub(crate) fn side_file_tool(name: &str, backend: &registry::Backend) -> bool {
 pub(crate) struct Handles {
     processes: BTreeMap<String, String>,
     process_scopes: BTreeMap<String, String>,
+    // 仅复用同一 Turn、同一权限父域下、已证明进程清理完毕的专用命令域。
+    pub(crate) idle_command_scopes: BTreeMap<String, Vec<String>>,
+    pub(crate) running_command_scopes: BTreeMap<String, (String, String)>,
     process_commands: BTreeMap<String, Vec<String>>,
     cursors: BTreeMap<String, (String, String)>,
     versions: BTreeMap<String, (String, String)>,
@@ -141,6 +146,11 @@ fn short_handle(kind: char) -> String {
 }
 
 impl Handles {
+    pub(crate) fn clear_file_versions(&mut self) {
+        self.versions.clear();
+        self.version_order.clear();
+    }
+
     fn resolve(&self, name: &str, args: &mut Value, runtime: &RuntimeConfig) -> anyhow::Result<()> {
         if matches!(name, "fs_list" | "search_files") && args.get("path").is_none() {
             args["path"] = json!(".");
@@ -354,6 +364,7 @@ impl Handles {
             "guidance":"Only this Turn's observed handles are valid. Process state is the last observation: read_process refreshes it. File versions may be stale after shell/external edits: Runtime CAS still checks. Lists are byte bounded; re-read omitted files. Handles expire at Turn completion/restart. An omitted after resumes the current process cursor."})
     }
 }
+mod admission;
 mod agents;
 mod composition;
 mod conversation_context;
@@ -857,7 +868,10 @@ impl Engine {
         {
             let state = cell.state.lock().await;
             let active = state.active.as_ref().unwrap();
-            anyhow::ensure!(!active.sealed && !cancel.is_cancelled(), "cancelled");
+            anyhow::ensure!(
+                !active.sealed && !cancel.is_cancelled(),
+                admission::not_sent("cancelled before tool task admission")
+            );
             active.tools.spawn(
                 async move {
                     let result = std::panic::AssertUnwindSafe(engine.tool_owned(
@@ -1026,9 +1040,6 @@ impl Engine {
         let coordination = entry
             .as_ref()
             .is_ok_and(|e| matches!(e.backend, Backend::Coordination | Backend::Core));
-        let agent_control = entry
-            .as_ref()
-            .is_ok_and(|e| matches!(e.backend, Backend::Agent));
         // 协调/等待不持工作区锁；独占子作者的工具复用整个Turn的写租约。
         let exclusive = cell
             .state
@@ -1083,117 +1094,6 @@ impl Engine {
                 "inspection workers cannot start Thread-lifetime services; ask the parent to own the service",
             ));
         }
-        let pure_read = self.extensions.hooks.is_empty()
-            && entry.as_ref().is_ok_and(|tool| {
-                // 包括使用固定 Python 助手的行读取；不能因实现为命令就误占整轮写租约。
-                matches!(tool.backend, Backend::Builtin)
-                    && matches!(
-                        call.name.as_str(),
-                        "read_file"
-                            | "image_read"
-                            | "fs_read"
-                            | "fs_list"
-                            | "fs_stat"
-                            | "search_files"
-                    )
-            });
-        if deferred && !coordination && rejection.is_none() {
-            // 受管命令由 Runtime 证明结算；外部宿主与 hooks 的延迟副作用不可猜测。
-            let pin = !self.extensions.hooks.is_empty()
-                || cell
-                    .state
-                    .lock()
-                    .await
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| !active.hooks.is_empty())
-                || entry.as_ref().is_ok_and(|tool| {
-                    !matches!(
-                        tool.backend,
-                        Backend::Builtin | Backend::Coordination | Backend::Agent
-                    ) && !matches!(
-                        call.name.as_str(),
-                        "plan_read"
-                            | "plan_update"
-                            | "task_state"
-                            | "read_history"
-                            | "read_conversation_context"
-                            | "read_tool_result"
-                    )
-                });
-            if pin {
-                cell.state
-                    .lock()
-                    .await
-                    .active
-                    .as_mut()
-                    .unwrap()
-                    .workspace_lease_pinned = true;
-            }
-        }
-        if deferred && !exclusive && !coordination && rejection.is_none() && !pure_read {
-            // 租约由 Turn 持有，覆盖 yield 后仍运行的进程及清理；不能凭 inspect 标签判断无副作用。
-            let _resources = tokio::select! {biased;
-                _=cancel.cancelled()=>anyhow::bail!("cancelled before inherited writer admission"),
-                guard=cell.resource_gate.lock()=>guard,
-            };
-            if !cell
-                .state
-                .lock()
-                .await
-                .active
-                .as_ref()
-                .unwrap()
-                .workspace_exclusive
-            {
-                let guard = tokio::select! {biased;
-                    _=cancel.cancelled()=>anyhow::bail!("cancelled before inherited writer admission"),
-                    guard=self.workspace_gate.clone().write_owned()=>guard,
-                };
-                self.ensure_workspace_processes_settled().await?;
-                anyhow::ensure!(
-                    !cancel.is_cancelled(),
-                    "cancelled before inherited writer execution"
-                );
-                let mut state = cell.state.lock().await;
-                let active = state.active.as_mut().unwrap();
-                active.workspace_exclusive = true;
-                active.deferred_workspace_guard = Some(guard);
-                drop(state);
-                if let Some(conflict) = self.check_workspace_version(cell, &call.id).await {
-                    rejection = Some(conflict);
-                }
-            }
-        }
-        let exclusive = exclusive
-            || cell
-                .state
-                .lock()
-                .await
-                .active
-                .as_ref()
-                .unwrap()
-                .workspace_exclusive;
-        // 旧研究 Agent 的等待也不能持读租约，否则排队作者会阻止其子任务继续读取。
-        // 它仍保留原 Runtime scope 与 hooks；每个 hook 单独取得执行租约。
-        let _workspace_guard = if coordination || agent_control || exclusive || rejection.is_some()
-        {
-            None
-        } else {
-            Some(tokio::select! {biased;
-                _=cancel.cancelled()=>anyhow::bail!("cancelled before workspace admission"),
-                guard=self.workspace_gate.clone().read_owned()=>guard,
-            })
-        };
-        let _permit = if coordination || agent_control || rejection.is_some() {
-            None
-        } else {
-            Some(tokio::select! {
-                biased;
-                _ = cancel.cancelled() => anyhow::bail!("cancelled"),
-                permit = self.tool_permits.acquire() => permit?,
-            })
-        };
         let mut runtime = if coordination || rejection.is_some() {
             None
         } else {
@@ -1202,16 +1102,9 @@ impl Engine {
         let (thread_id, turn_id) = {
             let state = cell.state.lock().await;
             let active = state.active.as_ref().unwrap();
-            anyhow::ensure!(
-                !state.thread.turns.last().unwrap().items.iter().any(
-                    |item| matches!(item, Item::DynamicToolCall {call_id,..} if call_id==&call.id)
-                ),
-                "duplicate tool call ID; refusing replay"
-            );
             (state.thread.id.clone(), active.id.clone())
         };
         let mut scope = String::new();
-        anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
         let started = std::time::Instant::now();
         let item_id = id();
         let operation_id = runtime.map_or_else(id, |r| r.client.operation_id());
@@ -1273,8 +1166,18 @@ impl Engine {
         };
         {
             let mut state = cell.state.lock().await;
+            anyhow::ensure!(
+                state
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.id == turn_id && !a.sealed)
+                    && !cancel.is_cancelled(),
+                admission::not_sent("cancelled before tool intent")
+            );
             let mut candidate = state.thread.clone();
-            candidate.turns.last_mut().unwrap().items.push(item.clone());
+            let turn = candidate.turns.last_mut().unwrap();
+            anyhow::ensure!(!turn.items.iter().any(|item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == &call.id)), "duplicate tool call ID; refusing replay");
+            turn.items.push(item.clone());
             self.persist(&candidate).await?; // The journal must reach durable storage BEFORE submission.
             state.thread = candidate;
             state
@@ -1311,7 +1214,8 @@ impl Engine {
         let invocation_started = std::time::Instant::now();
         let submitted = !cancel.is_cancelled() && rejection.is_none();
         let nested_output_bytes = std::sync::atomic::AtomicUsize::new(0);
-        let mut post_hook_failed = false;
+        let nested_halt = std::sync::atomic::AtomicBool::new(false);
+        let mut post_hook_failure = None;
         let result = if let Some(error) = rejection {
             Err(error)
         } else if let Err(error) = entry {
@@ -1334,15 +1238,14 @@ impl Engine {
                 host: bindings.host,
                 entry: entry.unwrap(),
                 remaining_output,
+                nested: parent_call_id.is_some(),
                 nested_output_bytes: &nested_output_bytes,
+                nested_halt: &nested_halt,
             })
-            .run(&mut post_hook_failed)
+            .run(&mut post_hook_failure)
             .await
         } else {
-            Err(rt::Error::new(
-                rt::ErrorCode::ScopeClosed,
-                "cancelled before submission",
-            ))
+            Err(admission::not_sent("cancelled before submission"))
         };
         let invocation_ms = invocation_started.elapsed().as_secs_f64() * 1000.0;
         let projection_started = std::time::Instant::now();
@@ -1647,19 +1550,37 @@ impl Engine {
         if let Some(result) = mcp_event {
             cell.emit("areal/mcp/tool/result", result);
         }
-        anyhow::ensure!(
-            !repeat_blocked || repeats == repeat_limit,
-            "repeated tool failure recovery exhausted; rejected calls were not executed"
-        );
-        anyhow::ensure!(
-            !unknown,
-            "tool outcome is UNKNOWN; inspect the workspace before continuing; automatic replay is disabled"
-        );
-        anyhow::ensure!(
-            !post_hook_failed,
-            "post-tool hook failed; tool result is retained; automatic replay is disabled"
-        );
-        Ok(bytes.saturating_add(nested_output_bytes.load(Ordering::Relaxed)))
+        let bytes = bytes.saturating_add(nested_output_bytes.load(Ordering::Relaxed));
+        // 原操作已经结算。是否停止本轮派发与副作用是否未知是两件事。
+        let stop = if unknown {
+            Some(rt::Error::new(
+                rt::ErrorCode::Unavailable,
+                "tool outcome is UNKNOWN; inspect the workspace before continuing; automatic replay is disabled",
+            ))
+        } else if repeat_blocked && repeats > repeat_limit {
+            Some(rt::Error::new(
+                rt::ErrorCode::InvalidArgument,
+                "repeated tool failure recovery exhausted; rejected calls were not executed",
+            ))
+        } else if let Some(failure) = post_hook_failure {
+            Some(rt::Error::new(
+                failure.code,
+                format!(
+                    "post-tool hook failed; tool result is retained; automatic replay is disabled: {failure}"
+                ),
+            ))
+        } else if nested_halt.load(Ordering::Relaxed) {
+            Some(rt::Error::new(
+                rt::ErrorCode::InvalidArgument,
+                "composition stopped after a settled child; inspect its original receipt",
+            ))
+        } else {
+            None
+        };
+        match stop {
+            Some(error) => Err(composition::SettledStop { bytes, error }.into()),
+            None => Ok(bytes),
+        }
     }
 }
 
@@ -1982,6 +1903,12 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
 
 async fn owned_process(client: &Client, scope: &str, process: &str) -> rt::Result<rt::ProcessInfo> {
     let info = client.process(process).await?;
+    if info.process_id != process {
+        return Err(rt::Error::new(
+            rt::ErrorCode::Unavailable,
+            "Runtime returned a different process identity; original outcome is UNKNOWN",
+        ));
+    }
     if info.scope_id != scope {
         return Err(rt::Error::new(
             rt::ErrorCode::PermissionDenied,
@@ -2150,11 +2077,14 @@ async fn process_output(
     let stderr_text = String::from_utf8_lossy(&stderr).into_owned();
     // 保留 Runtime 的退出事实；137 也可能是程序自行返回，不能据此猜测信号或终止来源。
     let mut result = json!({"processId":read.process_id, "state":info.state, "returnReason":return_reason, "exitCode":info.exit_code, "signal":info.signal, "sandboxDenied":info.sandbox_denied, "stopReason":info.stop_reason, "stdout":stdout_text, "stderr":stderr_text, "stdoutBytes":stdout.len(), "stderrBytes":stderr.len(), "outputPageBytes":output_page_bytes, "nextCursor":after, "outputClosed":closed, "gap":gap, "truncated":truncated,
-        "commandStatus":command_status,"processComplete":info.state == rt::ProcessState::Exited,"outputReadComplete":closed,
+        "commandStatus":command_status,"cleanupConfirmed":info.cleanup_confirmed,"processComplete":info.state == rt::ProcessState::Exited,"outputReadComplete":closed,
         "collectedFromCursor":from_cursor,"collectionLimitBytes":collection_limit,"collectionPages":pages,
         "evidenceStatus":if gap || truncated { "incomplete" } else if closed { "collected" } else { "partial" },
         "outputIntegrity":if gap || truncated { "incomplete" } else { "retained" },
         "nextAction":if !closed { "Process or collection remains unfinished. Continue the same process within the remaining budget when necessary; omit after to resume." } else { "Retained output has been read to its end. Evaluate the actual checks; exit zero alone does not prove correctness." }});
+    if let Some(error) = info.cleanup_error {
+        result["cleanupError"] = json!(error);
+    }
     if read.view == OutputView::Auto
         && std::str::from_utf8(&stdout).is_ok()
         && std::str::from_utf8(&stderr).is_ok()

@@ -5,6 +5,7 @@ pub(crate) struct Lifecycle {
     pub draining: AtomicBool,
     pub execution_enabled: AtomicBool,
     pub gate: Mutex<()>,
+    drain_gate: Mutex<()>,
     idle_clock: std::sync::Mutex<IdleClock>,
 }
 struct IdleClock {
@@ -17,6 +18,7 @@ impl Default for Lifecycle {
             draining: AtomicBool::new(false),
             execution_enabled: AtomicBool::new(true),
             gate: Mutex::new(()),
+            drain_gate: Mutex::new(()),
             idle_clock: std::sync::Mutex::new(IdleClock {
                 since: std::time::Instant::now(),
                 busy: false,
@@ -114,6 +116,12 @@ impl Engine {
             let s = cell.state.lock().await;
             // 冷目录保留全部持久轮次的最大活动时间，不能只用尾轮摘要提前回收。
             latest_activity = latest_activity.max(s.latest_activity_at());
+            if cell.archiving.load(Ordering::Acquire) {
+                resources.push(json!({"threadId":s.thread.id,"kind":"archive","state":"closing"}));
+            }
+            if let Some((turn_id, _)) = &s.quarantined_hook_workspace {
+                resources.push(json!({"threadId":s.thread.id,"turnId":turn_id,"kind":"hookWorkspace","state":"cleanupUnknown"}));
+            }
             if cell.hooks.closing.load(Ordering::Acquire)
                 && !cell.hooks.ended.load(Ordering::Acquire)
             {
@@ -305,7 +313,8 @@ impl Engine {
         let engine = self.clone();
         // 断线只放弃响应；已开始的结算仍由进程持有。
         tokio::spawn(async move {
-            let _guard = engine.desktop.lifecycle.gate.lock().await;
+            let _drain = engine.desktop.lifecycle.drain_gate.lock().await;
+            let admission = engine.desktop.lifecycle.gate.lock().await;
             if strategy == "runtimeRotation" {
                 // 不接管其它停止/排空意图；成功响应必须证明本次维护取得了准入关闭权。
                 if !engine.accepting_work() {
@@ -343,6 +352,8 @@ impl Engine {
                 .lifecycle
                 .draining
                 .store(true, Ordering::Release);
+            // 准入已关闭；仍持工作区租约的请求必须能取得准入门，观察 draining 并退出。
+            drop(admission);
             engine.drain_task_modes().await?;
             let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
             for cell in &cells {

@@ -3,6 +3,51 @@
 use crate::*;
 use sha2::{Digest, Sha256};
 
+// 缺少完整版本时，首次写只建立稳定的观察窗口；直到模型收到锁内的新读证据才能改动。
+pub(crate) enum WorkspaceRecheck {
+    OnFirstWrite,
+    ReadAfter(String),
+}
+
+/// 嵌套叶子不会作为模型的独立 tool 响应回放。追溯已持久化的同一 Turn 父链。
+fn model_receipt_id<'a>(items: &'a [Item], mut id: &'a str) -> &'a str {
+    for item in items.iter().rev() {
+        if let Item::DynamicToolCall {
+            call_id, execution, ..
+        } = item
+            && call_id == id
+            && let Some(parent) = &execution.parent_call_id
+        {
+            id = parent;
+        }
+    }
+    id
+}
+
+pub(crate) fn accept_workspace_observations(state: &mut State, messages: &[model::Message]) {
+    let items = &state.thread.turns.last().unwrap().items;
+    let active = state.active.as_mut().unwrap();
+    let observed = |id: &str| {
+        messages
+            .iter()
+            .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(id))
+    };
+    if active
+        .workspace_conflict_call
+        .as_deref()
+        .is_some_and(|id| observed(model_receipt_id(items, id)))
+    {
+        active.workspace_conflict_call = None;
+    }
+    if let Some(WorkspaceRecheck::ReadAfter(conflict)) = &active.workspace_recheck
+        && let Some(start) = items.iter().position(|item| matches!(item, Item::DynamicToolCall {call_id,..} if call_id == conflict))
+        && items[start+1..].iter().any(|item| matches!(item, Item::DynamicToolCall {call_id,tool,success:Some(true),execution,..}
+            if execution.parent_call_id.is_none() && execution.outcome == areal_protocol::ToolOutcome::Succeeded
+            && execution.backend.as_deref() == Some("runtime") && execution.hooks.is_empty()
+            && matches!(tool.as_str(),"fs_read" | "read_file" | "fs_list" | "fs_stat" | "search_files")
+            && observed(call_id)))
+    { active.workspace_recheck = None; }
+}
 pub(crate) struct Version {
     files: BTreeMap<String, (String, u32)>,
 }
@@ -163,6 +208,64 @@ impl Engine {
         received.await??
     }
 
+    pub(crate) async fn workspace_refresh_guard(
+        &self,
+        cell: &Cell,
+    ) -> areal_runtime_protocol::Result<()> {
+        if cell
+            .state
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .is_some_and(|a| matches!(a.workspace_recheck, Some(WorkspaceRecheck::ReadAfter(_))))
+        {
+            return Err(areal_runtime_protocol::Error::new(
+                areal_runtime_protocol::ErrorCode::Conflict,
+                "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. First inspect current inputs with a directly exposed native file read in a separate model round under the retained lease.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn can_reinspect_workspace(&self, cell: &Arc<Cell>) -> bool {
+        let (thread, config, menu) = {
+            let state = cell.state.lock().await;
+            let active = state.active.as_ref().unwrap();
+            (
+                state.thread.clone(),
+                state
+                    .thread
+                    .turns
+                    .last()
+                    .and_then(|t| t.configuration.clone())
+                    .unwrap_or_default(),
+                self.extensions.tool_menu(Some(active.model.as_ref())),
+            )
+        };
+        let visible = self
+            .visible_tools_for_menu(
+                cell,
+                &config,
+                thread.desktop.is_some(),
+                &thread,
+                menu.compact,
+            )
+            .await;
+        let visible = self.project_native_tools(cell, visible, &menu).await;
+        let bindings = cell.bindings.read().await;
+        visible
+            .iter()
+            .filter_map(|d| d["function"]["name"].as_str())
+            .any(|n| {
+                (!menu.program_only || menu.direct.iter().any(|d| d == n))
+                    && bindings
+                        .registry
+                        .get(n)
+                        .is_ok_and(|entry| self.supports_parallel_read_call(&entry))
+            })
+    }
+
     pub(crate) async fn initialize_workspace_view(
         &self,
         cell: &Arc<Cell>,
@@ -208,6 +311,17 @@ impl Engine {
                     .workspace_version = Some(version)
             }
             Err(error) => {
+                if self.can_reinspect_workspace(cell).await {
+                    cell.state
+                        .lock()
+                        .await
+                        .active
+                        .as_mut()
+                        .unwrap()
+                        .workspace_recheck = Some(WorkspaceRecheck::OnFirstWrite);
+                    cell.emit("areal/workspace/lease", json!({"status":"deferred","reason":tools::prefix(&error.to_string(),1024)}));
+                    return Ok(());
+                }
                 cell.emit(
                     "areal/workspace/lease",
                     json!({"status":"pinned","reason":tools::prefix(&error.to_string(),1024)}),
@@ -233,6 +347,23 @@ impl Engine {
         cell: &Arc<Cell>,
         call_id: &str,
     ) -> Option<areal_runtime_protocol::Error> {
+        {
+            let mut state = cell.state.lock().await;
+            let active = state.active.as_mut().unwrap();
+            if matches!(
+                active.workspace_recheck,
+                Some(WorkspaceRecheck::OnFirstWrite)
+            ) {
+                active.workspace_lease_pinned = true;
+                active.workspace_conflict_call = Some(call_id.to_owned());
+                active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter(call_id.to_owned()));
+                active.handles.clear_file_versions();
+                return Some(areal_runtime_protocol::Error::new(
+                    areal_runtime_protocol::ErrorCode::Conflict,
+                    "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. A stable writer lease was acquired for an unversionable workspace. Inspect current inputs with a directly exposed native file read before deciding on another write; the lease remains pinned.",
+                ));
+            }
+        }
         let current = self.current_workspace_version(cell).await;
         let mut state = cell.state.lock().await;
         let active = state.active.as_mut().unwrap();
@@ -240,9 +371,11 @@ impl Engine {
             active.workspace_lease_pinned = true;
             active.workspace_version.as_ref()?;
             active.workspace_conflict_call = Some(call_id.to_owned());
+            active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter(call_id.to_owned()));
+            active.handles.clear_file_versions();
             return Some(areal_runtime_protocol::Error::new(
                 areal_runtime_protocol::ErrorCode::Conflict,
-                "WORKSPACE_CHANGED_BEFORE_EXECUTION: this call was NOT executed because the shared workspace version is no longer verifiable. Inspect current inputs before a new decision; the lease remains pinned.",
+                "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. The workspace can no longer be versioned. Inspect current inputs with a directly exposed native read before a new write decision, or return a handoff if no direct read is available. The lease remains pinned.",
             ));
         };
         let changes = active
@@ -260,6 +393,7 @@ impl Engine {
     }
 
     pub(crate) async fn yield_settled_workspace_lease(&self, cell: &Arc<Cell>) {
+        let _transition = cell.workspace_transition.lock().await;
         let _resources = cell.resource_gate.lock().await;
         let (scope, thread_id, turn_id) = {
             let state = cell.state.lock().await;
@@ -353,3 +487,6 @@ mod tests {
         assert!(Version::read(temp.path()).is_err());
     }
 }
+
+#[cfg(all(test, feature = "native-tests"))]
+mod lease_recheck_test;

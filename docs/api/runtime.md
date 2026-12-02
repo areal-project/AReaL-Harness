@@ -103,7 +103,11 @@ Rust Client 的 `launch_with_limits` 投影可信 PATH 并向 Runtime 传递上�
 
 `runtime.status.rotationRecommended` 在 Scope、operation 保留量或累计输出用量达到 80% 时为 true，已关闭 Scope 仍占用保留容量。此信号不自动删除记录或重置 epoch；共享服务由可信宿主执行[空闲轮换](../guides/runtime.md#生命周期)，旧 epoch 的句柄与去重语义保持不变。
 
-`fs.execute` 的内部文件进程和显式 `process.startQueued` 在祖先并发名额耗尽时等待释放；排队计入原进程期限，预留名额与检查在同一临界区完成，不提高并发上限。等待前登记并保留本 epoch 的操作回执；重复 ID 复用同一等待与结果，撤销 Scope 会终止等待。累计输出、权限或操作记录容量耗尽仍立即拒绝，不重试已有副作用。`process.start` 保持立即准入或拒绝的行为。Core 的短文件读取与搜索协商使用排队入口；旧 Runtime 未公布该方法时仍使用原入口，不在失败后重放。
+`fs.execute` 和 `process.startQueued` 在同一处检查冲突路径和所有祖先的执行名额，两者都可用才分配。等待计入原进程期限，不占执行名额；已受理且路径冲突的写按序，无关路径可先执行。普通 `process.start` 遇到已用尽的执行额度仍立即拒绝；已受理的路径等待不丢失原操作。重复 ID 共享回执，撤销 Scope 取消尚未启动的工作；已耗尽的累计输出、权限或操作记录容量不靠再次派发来恢复。Core 的短文件读取与搜索使用协商的排队入口，不在失败后重放。
+
+`scope.get.activeProcesses` 和 `runtime.status.activeProcesses` 计入已受理的进程（含排队、启动或清理未确认），用于判断何时可安全交接，可能大于 `maxProcesses`。后者只限制实际执行额度：`runtime.status.executingProcesses` 统计已获执行名额、尚未确认清理的进程，`queuedProcesses` 单列尚未获得名额的进程。等待项及回执受连接的操作记录上限约束。
+
+导航辅助进程在具备并实测通过 `restrictedScopeIsolation` 的部署中使用强制只读 Scope（macOS Seatbelt、Linux Bubblewrap）。能力缺失时，Core 的原回执记明 `navigationInherited / restrictedScopeIsolationUnavailable`；若继承可写父 Scope 且采用默认写协调，辅助进程按父写根排队，即使 Core 已派发多个读取，也可能在 Runtime 串行。不得据工具名、命令参数或“只读”自报跳过该约束。
 
 Runtime daemon 可用 `--cumulative-output-bytes` 独立设置部署及 Scope 后代累计输出上限；省略时等于 `--output-bytes`，且不得小于单进程上限。进程仍受 `--output-bytes` 限制，输出窗口另由 `--output-window-bytes` 约束。stdout/stderr 的真实接受字节对每个祖先累计一次；重复读取保留输出不再收费。文件助手的 JSON/base64 响应也是进程输出。
 
@@ -117,7 +121,7 @@ Core 使用 `readForHistory` 捕获条件编辑的历史前像。仅这一经过
 
 `scope.createParticipant` 仅供连接所有者受理。`authorityScopeId` 必须等于当前 epoch 的不透明 connection root；`scope` 使用既有 `scope.create` 字段。`participation` 为 `{kind:"task",admissionWindowMs}` 或 `{kind:"hook",taskScopeId}`。Task 只能在现有组之外创建；Hook 的 parent 必须已属于指定且验证过的 Task Scope。普通子 Scope 继承参与身份；复制 owner metadata 不构成授权。旧 `scope.create` 与 `ScopeInfo` 不变；不支持的新方法明确拒绝，不使用放宽权限的 fallback。
 
-受理窗口为 1–min(task 进程 wall limit,60000) 毫秒。第一次写入受理固定 generation 截止，后续成员不能延长。已占有覆盖路径上，同组至少一方为 Hook 时可重叠；ordinary/ordinary 仍串行，跨组冲突继续独占。路径扩张须完整申请新的预约并排在已有外组等待者之后。封口后新成员进入下一 generation 的 FIFO 位置，旧进程保留各自期限与 lease，直到确认清理。UNKNOWN 关闭准入，不把未确认副作用当成已释放。显式类型参与者始终采用此调度，即使开启旧 concurrent-write 选项；未分组的旧行为不变。
+受理窗口为 1–min(task 进程 wall limit,60000) 毫秒。第一次写入受理固定 generation 截止，后续成员不能延长。已占有覆盖路径上，同组至少一方为 Hook 时可重叠；ordinary/ordinary 仍串行，跨组冲突继续独占。路径扩张须完整申请新的预约并排在已有外组等待者之后。用于规避路径别名的保守冲突范围不能证明实际扩张路径已被覆盖。封口后新成员进入下一 generation 的 FIFO 位置，旧进程保留各自期限与 lease，直到确认清理。UNKNOWN 关闭准入，不把未确认副作用当成已释放。显式类型参与者始终采用此调度，即使开启旧 concurrent-write 选项；未分组的旧行为不变。
 
 公平性单位因此改为有界组，同任务 hook/工具可以实际并发写入。它不授予新路径、不保证事务隔离，也不保证封口后的任意依赖链可重入。Core 持有每个 Session 的 Task Scope，普通工具与 hook 从其派生，等待 hook 任务与 SessionEnd 后关闭。每进程权限收窄与 hook 秘密排除继续生效。
 

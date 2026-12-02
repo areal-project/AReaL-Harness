@@ -323,6 +323,7 @@ impl Engine {
             deferred_workspace_guard: None,
             workspace_lease_pinned: false,
             workspace_version: None,
+            workspace_recheck: None,
             workspace_conflict_call: None,
             _admission: admission,
             id: turn.id.clone(),
@@ -823,32 +824,62 @@ impl Engine {
                 .await;
         }
         // 关闭子任务准入并传播取消，再等待子树；整个过程不持有父会话锁。
-        let (children, tools) = {
+        let (children, tools, hook_tasks, finish_hooks) = {
             let mut state = cell.state.lock().await;
             if cancel.is_cancelled() {
                 result = Err(anyhow::anyhow!("cancelled"));
             }
-            let children = state.active.as_ref().unwrap().children.clone();
-            state.active.as_mut().unwrap().sealed = true;
-            cancel.cancel();
-            (children, state.active.as_ref().unwrap().tools.clone())
+            let child = state.thread.parent_thread_id.is_some();
+            let active = state.active.as_mut().unwrap();
+            active.sealed = true;
+            let finish_hooks = child && result.is_ok() && !active.hook_tasks.is_empty();
+            (
+                active.children.clone(),
+                active.tools.clone(),
+                active.hook_tasks.clone(),
+                finish_hooks,
+            )
         };
+        // 正常交付让原作者已接纳的 hook 自然收尾；外部中断仍通过原 Turn token 生效。
+        // 准入已在同一状态锁内封闭，没有后续 hook 能插入 tracker。
+        hook_tasks.close();
+        if finish_hooks {
+            hook_tasks.wait().await;
+            if cancel.is_cancelled() {
+                result = Err(anyhow::anyhow!("cancelled"));
+            }
+        }
+        cancel.cancel();
         tools.close();
         tools.wait().await;
-        let hook_tasks = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .unwrap()
-            .hook_tasks
-            .clone();
-        hook_tasks.close();
         hook_tasks.wait().await;
         let mut cleanup_failed = false;
         let mut dependency_failed = false;
-        let active_id = cell.state.lock().await.active.as_ref().unwrap().id.clone();
+        let (active_id, unsettled_hooks) = {
+            let mut state = cell.state.lock().await;
+            let active_id = state.active.as_ref().unwrap().id.clone();
+            if state.thread.parent_thread_id.is_some()
+                && let Some(data) = &mut state.thread.desktop
+            {
+                for run in &mut data.hook_runs {
+                    if run.turn_id.as_ref() == Some(&active_id) && run.outcome == "running" {
+                        // 该 Turn 的 tracker 已排空，未写下终态的任务不能再按在途或成功处理。
+                        run.outcome = "unknown".into();
+                    }
+                }
+            }
+            let unsettled = plugin_hooks::unresolved_turn_hook(&state.thread, &active_id);
+            (active_id, unsettled)
+        };
+        if unsettled_hooks {
+            result = Err(anyhow::anyhow!(
+                "child hook outcome is UNKNOWN; inspect before workspace handoff"
+            ));
+            // 未决启动仍可能到达 Runtime；先撤销原作者的权威作用域，迟到请求不能换代执行。
+            if self.retire_hook_task_scope(&cell, false).await.is_err() {
+                cleanup_failed = true;
+            }
+        }
         if let Err(error) = self.close_managed(&cell, Some(&active_id)).await {
             cleanup_failed = true;
             result = Err(anyhow::anyhow!("managed process cleanup failed: {error}"));
@@ -1140,15 +1171,19 @@ impl Engine {
             ));
         }
         // 副作用与清理均已结束；必须先释放写租约，再发布资源已结算的观察结果。
-        drop(workspace_guard);
-        drop(
+        let lease = workspace_guard.or_else(|| {
             state
                 .active
                 .as_mut()
                 .unwrap()
                 .deferred_workspace_guard
-                .take(),
-        );
+                .take()
+        });
+        if unsettled_hooks {
+            state.quarantined_hook_workspace = lease.map(|guard| (active_id.clone(), guard));
+        } else {
+            drop(lease);
+        }
         // 轨迹发送仅观察最终结算，不参与请求成败；时间来自执行记录而非上传时钟。
         if let Some(turn) = state.thread.turns.last() {
             let status = match turn.status {
