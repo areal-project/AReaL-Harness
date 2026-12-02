@@ -1351,7 +1351,8 @@ mod local_relay_tests {
 
     #[test]
     fn local_relay_migration_targets_only_previous_local_and_never_touches_custom_external() {
-        let hosted = Some("https://gateway.example.org/bot/relay");
+        let hosted_url = "https://gateway.example.org/bot/relay";
+        let hosted = Some(hosted_url);
         let previous_local = json!({
             "enabled": true,
             "relay": "http://192.168.1.10:47820",
@@ -1405,23 +1406,23 @@ mod local_relay_tests {
         apply_local_to_hosted_migration(
             &mut signed_in_cfg,
             LocalMigrationOutcome::SwitchToHosted {
-                relay_base: hosted.unwrap(),
+                relay_base: hosted_url,
                 owner_user_id: "user-a",
                 room: &room_a,
                 capability: "cap-a",
             },
         );
         assert_eq!(signed_in_cfg["enabled"], true);
-        assert_eq!(signed_in_cfg["relay"], hosted.unwrap());
+        assert_eq!(signed_in_cfg["relay"], hosted_url);
         assert_eq!(signed_in_cfg["relayLocal"]["enabled"], false);
         assert_eq!(signed_in_cfg["relayLocal"]["migrationHandled"], true);
         assert_eq!(signed_in_cfg["relayLocal"]["migratedToHosted"], true);
         assert_eq!(
-            find_candidate_bot_profile(&signed_in_cfg, hosted.unwrap(), "user-a"),
+            find_candidate_bot_profile(&signed_in_cfg, hosted_url, "user-a"),
             Some((room_a.clone(), "cap-a".to_owned()))
         );
         assert_eq!(
-            find_candidate_bot_profile(&signed_in_cfg, hosted.unwrap(), "user-b"),
+            find_candidate_bot_profile(&signed_in_cfg, hosted_url, "user-b"),
             None,
             "account B must never reuse account A's cached room on the same gateway"
         );

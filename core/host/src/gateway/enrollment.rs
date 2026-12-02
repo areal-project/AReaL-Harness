@@ -96,17 +96,18 @@ pub(super) fn https_base_url(value: &Value) -> Result<String> {
 pub(super) fn bot_relay_base(gateway_url: &str, requested: Option<&Value>) -> Result<String> {
     let gw = https_base_url(&json!(gateway_url))?;
     let expected = format!("{gw}/relay");
-    if let Some(req_val) = requested {
-        if !req_val.is_null() && req_val.as_str().map(str::trim).unwrap_or_default() != "" {
-            let normalized = https_base_url(req_val)?;
-            ensure!(
-                normalized == expected,
-                error(
-                    "invalid-origin",
-                    "账号中继地址必须与当前已登录的 Bot 网关一致"
-                )
-            );
-        }
+    if let Some(req_val) = requested
+        && !req_val.is_null()
+        && req_val.as_str().map(str::trim).unwrap_or_default() != ""
+    {
+        let normalized = https_base_url(req_val)?;
+        ensure!(
+            normalized == expected,
+            error(
+                "invalid-origin",
+                "账号中继地址必须与当前已登录的 Bot 网关一致"
+            )
+        );
     }
     Ok(expected)
 }

@@ -405,6 +405,7 @@ impl RemoteState {
         )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn dispatch_async_fenced(
         &self,
         method: &str,
