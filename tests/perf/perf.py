@@ -279,6 +279,9 @@ def load_model_config(path: Path, model_override: str | None = None) -> dict[str
     verbosity = parameters.get("verbosity")
     if verbosity is not None and verbosity not in {"low", "medium", "high"}:
         raise PerfError("parameters.verbosity must be low, medium, or high")
+    allow_lossy = raw.get("allow_lossy_reasoning_bridge", False)
+    if not isinstance(allow_lossy, bool):
+        raise PerfError("allow_lossy_reasoning_bridge must be a boolean")
     runner_upstreams = raw.get("runner_upstreams", {})
     if not isinstance(runner_upstreams, dict):
         raise PerfError("runner_upstreams must be a table")
@@ -319,6 +322,7 @@ def load_model_config(path: Path, model_override: str | None = None) -> dict[str
         "api_key_env": api_key_env,
         "parameters": parameters,
         "runner_upstreams": runner_upstreams,
+        "allow_lossy_reasoning_bridge": allow_lossy,
     }
 
 
@@ -1013,6 +1017,10 @@ def run_environment_trial(
         "--env",
         f"AREAL_PERF_GATEWAY_URL={gateway['url']}",
         "--env",
+        f"AREAL_PERF_UPSTREAM_PROTOCOL={model_config.get('protocol', 'responses')}",
+        "--env",
+        f"AREAL_PERF_ALLOW_LOSSY_REASONING={int(model_config.get('allow_lossy_reasoning_bridge', False))}",
+        "--env",
         f"AREAL_PERF_MODEL_PARAMETERS={json.dumps(model_config['parameters'])}",
         "--env",
         f"AREAL_PERF_REDACT_ENV_NAMES={','.join(sorted(set(pass_env)))}",
@@ -1245,6 +1253,10 @@ def run_trial(
                 f"AREAL_PERF_MODEL={model_config['model']}",
                 "--env",
                 f"AREAL_PERF_GATEWAY_URL={gateway['url']}",
+                "--env",
+                f"AREAL_PERF_UPSTREAM_PROTOCOL={model_config.get('protocol', 'responses')}",
+                "--env",
+                f"AREAL_PERF_ALLOW_LOSSY_REASONING={int(model_config.get('allow_lossy_reasoning_bridge', False))}",
                 "--env",
                 f"AREAL_PERF_MODEL_PARAMETERS={json.dumps(model_config['parameters'], separators=(',', ':'))}",
             ]

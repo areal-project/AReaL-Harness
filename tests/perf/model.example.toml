@@ -8,6 +8,10 @@ base_url = "http://127.0.0.1:8000/v1"
 # completions, responses, or anthropic. Omit this field to use responses.
 protocol = "responses"
 
+# Optional: permit lossy replay of Responses reasoning items on a Chat-only
+# upstream. Such requests are counted separately in the trial evidence.
+# allow_lossy_reasoning_bridge = true
+
 # Store the secret in this environment variable, never in this file.
 api_key_env = "AREAL_PERF_API_KEY"
 

@@ -548,5 +548,35 @@
       "verbosity": "low"
     },
     "error": true
+  },
+  {
+    "input": {
+      "model": "fixture",
+      "stream": true,
+      "input": [],
+      "prompt_cache_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "hints": {},
+    "output": {
+      "model": "fixture",
+      "input": [],
+      "instructions": "You are a helpful assistant.",
+      "stream": true,
+      "store": false,
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "prompt_cache_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    }
+  },
+  {
+    "input": {
+      "model": "fixture",
+      "stream": true,
+      "input": [],
+      "prompt_cache_key": "wrong\nvalue"
+    },
+    "hints": {},
+    "error": true
   }
 ]

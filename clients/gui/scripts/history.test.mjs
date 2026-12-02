@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CoreTaskModel } from "../packages/workbench/client/core-model.js";
 
@@ -27,6 +28,31 @@ function fixture() {
   const turn = () => model.state.threads.thread.turns.at(-1);
   return { model, previous, items, event, turn };
 }
+
+test("reasoning deltas beyond 64 parts appear before completion and reject oversized indices", () => {
+  const { event, turn } = fixture();
+  const { notifications } = JSON.parse(
+    readFileSync(new URL("../../../schemas/areal-core-v1.json", import.meta.url), "utf8"),
+  );
+  event("item/started", { item: { type: "reasoning", id: "r", summary: [], content: [] } });
+  for (const [field, index, method] of [
+    ["summary", "summaryIndex", "item/reasoning/summaryTextDelta"],
+    ["content", "contentIndex", "item/reasoning/textDelta"],
+  ]) {
+    for (const part of [63, 64, Number.MAX_SAFE_INTEGER]) {
+      event(method, { itemId: "r", [index]: part, delta: String(part) });
+    }
+    const parts = turn().items.at(-1)[field];
+    assert.equal(parts.length, 65);
+    assert.deepEqual(parts.slice(63), ["63", "64"]);
+    const max = notifications[method].properties[index].maximum;
+    event(method, { itemId: "r", [index]: max, delta: "last" });
+    event(method, { itemId: "r", [index]: max + 1, delta: "invalid" });
+    const boundary = turn().items.at(-1)[field];
+    assert.equal(boundary.length, max + 1);
+    assert.equal(boundary.at(-1), "last");
+  }
+});
 
 test("tool replacements and removals survive a late snapshot of the old catalog", () => {
   const model = new CoreTaskModel();

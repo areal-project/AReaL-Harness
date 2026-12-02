@@ -448,3 +448,171 @@ async fn responses_summary_is_opt_in_and_provider_context_replays_once() {
         let _ = server.await;
     }
 }
+
+#[tokio::test]
+async fn engine_projects_many_reasoning_items_and_bounds_sparse_indices() {
+    use areal_engine::model::ReasoningKind;
+
+    struct Many {
+        sparse: bool,
+    }
+    #[async_trait]
+    impl Model for Many {
+        fn name(&self) -> &str {
+            "local-reasoning-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            let delta = |id: usize, index, text: &str| ModelEvent::ReasoningDelta {
+                item_id: format!("r{id}"),
+                kind: ReasoningKind::Summary,
+                index,
+                delta: text.into(),
+            };
+            let mut out = Vec::new();
+            if self.sparse {
+                out.push(delta(0, usize::MAX, "refuse before resizing"));
+            } else {
+                for id in 0..65 {
+                    out.push(delta(id, 0, &format!("#{id}")));
+                }
+                for i in (1..=64).rev() {
+                    out.push(delta(64, i, &format!("part:{i}")));
+                }
+                for id in (0..65).rev() {
+                    out.push(delta(id, 0, "!"));
+                }
+            }
+            out.push(ModelEvent::text("finished"));
+            Ok(Box::pin(futures_util::stream::iter(
+                out.into_iter().map(Ok),
+            )))
+        }
+    }
+    for sparse in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(Many { sparse }),
+            Limits {
+                max_completion_retries: 0,
+                max_empty_completion_retries: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("inspect")])
+            .await
+            .unwrap();
+        let state = engine.wait(&thread.id).await.unwrap();
+        let turn = state.turns.last().unwrap();
+        if sparse {
+            assert_eq!(turn.status, TurnStatus::Failed);
+            assert!(turn.error.as_ref().unwrap().message.contains("part index"));
+        } else {
+            assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+            let items: Vec<_> = turn
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Reasoning { summary, .. } => Some(summary),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(items.len(), 65);
+            for (i, summary) in items.iter().enumerate() {
+                assert_eq!(summary[0], format!("#{i}!"));
+                assert_eq!(summary.len(), if i == 64 { 65 } else { 1 });
+            }
+            for (i, part) in items[64].iter().enumerate().skip(1) {
+                assert_eq!(part, &format!("part:{i}"));
+            }
+        }
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn response_budget_boundary_preserves_reasoning_and_native_retention_without_recharging_snapshots()
+ {
+    let reason = json!({"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"r".repeat(1200)}]});
+    let answer = json!({"type":"message","id":"msg_end","status":"completed","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ok","annotations":[]}]});
+    assert_eq!(
+        serde_json::to_vec(&json!({"type":"areal_response_output","items":[reason,answer]}))
+            .unwrap()
+            .len(),
+        1482
+    );
+    for repeated in [false, true] {
+        let mut frames = Vec::new();
+        if repeated {
+            frames.extend([
+                json!({"type":"response.reasoning_summary_text.delta","item_id":"rs_1","summary_index":0,"delta":"r".repeat(1200)}),
+                json!({"type":"response.output_item.done","output_index":0,"item":reason}),
+                json!({"type":"response.output_item.done","output_index":0,"item":reason}),
+                json!({"type":"response.output_item.done","output_index":1,"item":answer})
+            ]);
+        }
+        frames.push(json!({"type":"response.completed","response":{"status":"completed","output":[reason,answer]}}));
+        let wire: String = frames
+            .into_iter()
+            .map(|e| format!("data: {e}\n\n"))
+            .collect();
+        let app = Router::new().route(
+            "/",
+            post(move || {
+                let wire = wire.clone();
+                async move { ([("content-type", "text/event-stream")], wire) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model = Arc::new(
+            HttpModel::with_protocol(
+                format!("http://{}/", listener.local_addr().unwrap()),
+                "fixture".into(),
+                None,
+                ModelProtocol::Responses,
+            )
+            .unwrap(),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for cap in [1800, 2681, 2682] {
+            let dir = tempfile::tempdir().unwrap();
+            let engine = Engine::open(
+                dir.path(),
+                model.clone(),
+                Limits {
+                    max_response_bytes: cap,
+                    max_completion_retries: 0,
+                    max_empty_completion_retries: 0,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            engine
+                .start(&thread.id, vec![Input::text("inspect")])
+                .await
+                .unwrap();
+            let state = engine.wait(&thread.id).await.unwrap();
+            let turn = state.turns.last().unwrap();
+            if cap == 2682 {
+                assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+                assert_eq!(turn.items.iter().filter(|v|matches!(v,Item::Reasoning{summary,..} if summary.first().is_some_and(|s|s.len()==1200))).count(),1);
+            } else {
+                assert_eq!(turn.status, TurnStatus::Failed);
+                assert!(
+                    turn.error
+                        .as_ref()
+                        .unwrap()
+                        .message
+                        .contains("response byte limit")
+                );
+            }
+            engine.shutdown().await;
+        }
+        server.abort();
+        let _ = server.await;
+    }
+}

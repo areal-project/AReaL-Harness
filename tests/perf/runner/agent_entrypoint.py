@@ -406,7 +406,11 @@ def main() -> int:
             from model_observer import ModelObserver
 
             observer = ModelObserver(
-                environment["AREAL_PERF_GATEWAY_URL"], OUTPUT / "model-requests.jsonl", started
+                environment["AREAL_PERF_GATEWAY_URL"],
+                OUTPUT / "model-requests.jsonl",
+                started,
+                upstream_protocol=environment.get("AREAL_PERF_UPSTREAM_PROTOCOL"),
+                allow_lossy_reasoning=environment.get("AREAL_PERF_ALLOW_LOSSY_REASONING") == "1",
             )
             environment["AREAL_PERF_GATEWAY_URL"] = observer.url
         command = runner_command(task, runner, prompt, environment)

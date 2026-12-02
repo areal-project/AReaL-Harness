@@ -572,6 +572,18 @@ class ModelConfigTests(unittest.TestCase):
 
 
 class RunnerConfigTests(unittest.TestCase):
+    def test_core_uses_the_native_chat_route_only_for_a_chat_upstream(self):
+        route = "http://gateway:8765/"
+        self.assertEqual(
+            core_adapter.model_route(route, "completions"),
+            ("chat-completions", "http://gateway:8765/v1/chat/completions"),
+        )
+        for protocol in ("responses", "anthropic"):
+            self.assertEqual(
+                core_adapter.model_route(route, protocol),
+                ("responses", "http://gateway:8765/v1/responses"),
+            )
+
     def test_claudecode_uses_messages_gateway_and_pinned_model(self) -> None:
         environment = {
             "AREAL_PERF_MODEL": "model-x",

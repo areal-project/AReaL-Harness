@@ -655,11 +655,11 @@ pub fn projections() -> (Value, Value) {
     );
     notifications.insert(
         "item/reasoning/textDelta".into(),
-        object(json!({"threadId":string,"turnId":string,"itemId":string,"contentIndex":{"type":"integer","minimum":0},"delta":string})),
+        object(json!({"threadId":string,"turnId":string,"itemId":string,"contentIndex":{"type":"integer","minimum":0,"maximum":areal_protocol::MAX_REASONING_PARTS-1},"delta":string})),
     );
     notifications.insert(
         "item/reasoning/summaryTextDelta".into(),
-        object(json!({"threadId":string,"turnId":string,"itemId":string,"summaryIndex":{"type":"integer","minimum":0},"delta":string})),
+        object(json!({"threadId":string,"turnId":string,"itemId":string,"summaryIndex":{"type":"integer","minimum":0,"maximum":areal_protocol::MAX_REASONING_PARTS-1},"delta":string})),
     );
     notifications.insert("areal/context/compactionFailed".into(), object(json!({"threadId":string,"code":{"const":"LLM_CONTEXT_COMPACTION_FAILED"},"reason":string,"checkpointPreserved":boolean,"windowTokens":number,"outputReserveTokens":number,"inputLimitTokens":number,"beforeEstimatedTokens":number})));
     notifications.insert("areal/context/compacted".into(),object(json!({"threadId":string,"beforeBytes":number,"afterBytes":number,"durationMs":number,"usage":nullable(schema::<ModelUsage>())})));

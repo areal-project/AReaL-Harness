@@ -1,15 +1,17 @@
 //! 已压缩历史按不可变分段追加；先同步分段，再提交引用它的当前状态快照。
 use super::*;
 use areal_protocol::{HistoryArchive, Turn};
+pub(super) mod model;
 pub(crate) mod own;
+mod usage;
 
 const MAX_SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Segment {
+pub(super) struct Segment<T = Turn> {
     version: u32,
     pub(super) previous: Option<HistoryArchive>,
-    pub(super) turns: Vec<Turn>,
+    pub(super) turns: Vec<T>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) source_thread_ids: Vec<String>,
 }
@@ -23,6 +25,13 @@ fn segment_path(root: &Path, digest: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn read_segment(root: &Path, digest: &str) -> Result<Segment> {
+    read_segment_as(root, digest)
+}
+
+fn read_segment_as<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    digest: &str,
+) -> Result<Segment<T>> {
     let path = segment_path(root, digest)?;
     anyhow::ensure!(
         std::fs::metadata(&path)?.len() <= MAX_SEGMENT_BYTES,
@@ -32,14 +41,25 @@ pub(super) fn read_segment(root: &Path, digest: &str) -> Result<Segment> {
     decode_segment(&bytes, digest)
 }
 
-pub(super) fn decode_segment(bytes: &[u8], digest: &str) -> Result<Segment> {
+pub(super) fn decode_segment<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    digest: &str,
+) -> Result<Segment<T>> {
     anyhow::ensure!(
         format!("{:x}", Sha256::digest(bytes)) == digest,
         "history segment integrity check failed"
     );
-    let segment: Segment = serde_json::from_slice(bytes)?;
+    let segment: Segment<T> = serde_json::from_slice(bytes)?;
     anyhow::ensure!(segment.version == 1, "unsupported history segment version");
     Ok(segment)
+}
+
+fn check_previous(reference: &HistoryArchive, previous: Option<&HistoryArchive>) -> Result<()> {
+    anyhow::ensure!(
+        previous.is_none_or(|p| p.bytes < reference.bytes && p.items < reference.items),
+        "nondecreasing or cyclic history archive"
+    );
+    Ok(())
 }
 
 fn append_segment(root: &Path, bytes: &[u8]) -> Result<String> {
@@ -480,6 +500,241 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cold_rollover_keeps_model_prefix_and_originals_across_restart_and_policy_switch() {
+        use crate::model::{HistoryThinking, project_history};
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut raw = thread();
+        let r = "private synthetic content ".repeat(1024);
+        let opaque = "fixture-only ciphertext";
+        raw.turns.push(serde_json::from_value(json!({"id":"one","status":"completed","items":[
+            {"type":"userMessage","id":"initial","content":[{"type":"text","text":"base requirement"}]},
+            {"type":"modelContext","id":"rc0","value":{"type":"areal_request_context","messages":[{"role":"areal_context","text":"fixed snapshot"}]}},
+            {"type":"agentMessage","id":"a","text":"visible"},
+            {"type":"modelContext","id":"rs","value":{"type":"areal_response_output","items":[{"type":"reasoning","id":"r","summary":[{"type":"summary_text","text":r}],"encrypted_content":opaque},{"type":"message","id":"msg","role":"assistant","content":[{"type":"output_text","text":"visible"}]}],"visibleMessageId":"a"}},
+            {"type":"userMessage","id":"u2","content":[{"type":"text","text":"correction"}]},
+            {"type":"agentMessage","id":"a2","text":"answer"},
+            {"type":"modelContext","id":"rc","value":{"type":"chat_reasoning","reasoning_content":r}},
+            {"type":"userMessage","id":"u3","content":[{"type":"text","text":"continue"}]}
+        ]})).unwrap());
+        let project = |snapshot: &Thread, store: &Store, policy| {
+            let view = store.model_thread(snapshot, policy).unwrap();
+            project_history(
+                crate::history::history_with_tool_sources(view.as_ref(), store, None).unwrap(),
+                policy,
+            )
+        };
+        let expected_raw = serde_json::to_value(&raw).unwrap();
+        let mut hot = raw.clone();
+        store.archive_prefix(&mut hot, 4).await.unwrap();
+        store.archive_prefix(&mut hot, 3).await.unwrap();
+        store
+            .save_encoded(&hot.id, encode(&hot).unwrap())
+            .await
+            .unwrap();
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut restored = store.read_thread_record(&hot.id).await.unwrap();
+        assert!(restored.context_checkpoint.is_none());
+        for policy in [
+            HistoryThinking::Omit,
+            HistoryThinking::Preserve,
+            HistoryThinking::Omit,
+        ] {
+            assert_eq!(
+                project(&restored, &store, policy),
+                project(&raw, &store, policy)
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(store.read_thread(&hot.id).await.unwrap()).unwrap(),
+            expected_raw
+        );
+        let original = store.history_page(&restored, None, 16).await.unwrap();
+        assert!(
+            original["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["itemId"] == "rs")
+        );
+        let checkpoint=serde_json::from_value(json!({"throughItemId":"rs","summary":"real semantic checkpoint","compactions":1,"retainedInputs":[],"appReferenceSeen":false})).unwrap();
+        restored.context_checkpoint = Some(checkpoint);
+        raw.context_checkpoint = restored.context_checkpoint.clone();
+        for policy in [HistoryThinking::Omit, HistoryThinking::Preserve] {
+            assert_eq!(
+                project(&restored, &store, policy),
+                project(&raw, &store, policy)
+            );
+        }
+        let compaction_source = store
+            .context_source(restored, HistoryThinking::Omit)
+            .unwrap();
+        let restored_inputs = compaction_source
+            .context_checkpoint
+            .unwrap()
+            .retained_inputs
+            .unwrap();
+        assert_eq!(
+            restored_inputs
+                .iter()
+                .map(|i| i.item_id.as_str())
+                .collect::<Vec<_>>(),
+            ["initial"]
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_rereads_local_originals_in_order_without_turning_continuation_into_a_request()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut hot = thread();
+        let user = |id: &str| json!({"type":"userMessage","id":id,"content":[{"type":"text","text":format!("original {id}")}]});
+        hot.turns.push(
+            serde_json::from_value(
+                json!({"id":"one","status":"completed","items":[user("objective"),user("later")]}),
+            )
+            .unwrap(),
+        );
+        hot.turns.push(serde_json::from_value(json!({"id":"two","status":"completed","goal":{"goalId":"goal","sequence":2,"origin":"continuation","predecessorTurnId":"one"},"items":[user("automatic control"),user("actual correction"),{"type":"agentMessage","id":"answer","text":"verified"}]})).unwrap());
+        store.archive_prefix(&mut hot, 3).await.unwrap();
+        store.archive_prefix(&mut hot, 1).await.unwrap();
+        hot.context_checkpoint=Some(serde_json::from_value(json!({"throughItemId":"actual correction","summary":"existing","compactions":1,
+            "retainedInputs":[{"itemId":"fork-source","content":[{"type":"text","text":"frozen source"}]},{"itemId":"actual correction","content":[{"type":"text","text":"older sparse copy"}]}]})).unwrap());
+        let view = store
+            .context_source(hot, crate::model::HistoryThinking::Omit)
+            .unwrap();
+        let rows = view.context_checkpoint.unwrap().retained_inputs.unwrap();
+        assert_eq!(
+            rows.iter().map(|i| i.item_id.as_str()).collect::<Vec<_>>(),
+            ["fork-source", "objective", "later", "actual correction"]
+        );
+        assert!(
+            matches!(&rows[3].content[0],areal_protocol::Input::Text{text,..} if text=="original actual correction")
+        );
+    }
+
+    #[tokio::test]
+    async fn own_usage_streams_latest_turn_receipts_across_pages_and_checks_original_hashes() {
+        use areal_protocol::{ModelUsage, context::GenerationStats};
+        let dir = tempfile::tempdir().unwrap();
+        let engine = crate::Engine::open(
+            dir.path(),
+            Arc::new(crate::model::UnconfiguredModel),
+            crate::Limits::default(),
+        )
+        .unwrap();
+        let store = &engine.store;
+        let mut hot = thread();
+        let usage = |tokens| {
+            Some(ModelUsage {
+                input_tokens: tokens,
+                cached_input_tokens: tokens / 2,
+                output_tokens: tokens / 4,
+            })
+        };
+        let generation = |output, duration, measured, unmeasured, known, missing| {
+            Some(GenerationStats {
+                output_tokens: output,
+                duration_ms: duration,
+                measured_requests: measured,
+                unmeasured_requests: unmeasured,
+                usage_requests: known,
+                missing_usage_requests: missing,
+            })
+        };
+        for (id, items, bill, stats) in [
+            ("unknown", 1, None, generation(0, 0, 0, 1, 0, 2)),
+            (
+                "settled-cold",
+                3,
+                usage(400),
+                generation(400, 400, 40, 40, 40, 40),
+            ),
+            (
+                "changed-hot",
+                3,
+                usage(800),
+                generation(800, 800, 80, 80, 80, 80),
+            ),
+            ("missing-generation", 1, usage(8), None),
+        ] {
+            let rows = (0..items).map(|i| json!({"type":"agentMessage","id":format!("{id}_{i}"),"text":"record body"})).collect::<Vec<_>>();
+            let mut turn: Turn =
+                serde_json::from_value(json!({"id":id,"status":"completed","items":rows})).unwrap();
+            turn.usage = bill;
+            turn.generation = stats;
+            hot.turns.push(turn);
+        }
+        store.archive_prefix(&mut hot, 2).await.unwrap();
+        let first = hot.history_archive.as_ref().unwrap().head.clone();
+        assert_eq!(hot.turns[0].id, "settled-cold");
+        hot.turns[0].usage = usage(12);
+        hot.turns[0].generation = generation(3, 7, 1, 0, 1, 1);
+        store.archive_prefix(&mut hot, 3).await.unwrap();
+        assert_eq!(hot.turns[0].id, "changed-hot");
+        store.archive_prefix(&mut hot, 1).await.unwrap();
+        hot.turns[0].usage = usage(28);
+        hot.turns[0].generation = generation(7, 20, 2, 1, 2, 0);
+        let actual = engine.session_usage(&hot).await.unwrap();
+        let full = store.hydrate(hot.clone()).await.unwrap();
+        {
+            let _occupied = store.fork_reads.clone().try_acquire_many_owned(2).unwrap();
+            let via_full = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                engine.session_usage(&full),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(actual, via_full);
+        }
+        assert_eq!(
+            actual,
+            json!({"scope":"ownTurns","knownTurns":3,"unknownTurns":1,"partialTurns":2,
+            "usage":{"inputTokens":48,"cachedInputTokens":24,"outputTokens":12},
+            "generation":{"outputTokens":10,"durationMs":27,"measuredRequests":3,"unmeasuredRequests":2,"usageRequests":3,"missingUsageRequests":3}})
+        );
+        hot.turns[0].usage = None;
+        hot.turns[0].generation = None;
+        let latest = engine.session_usage(&hot).await.unwrap();
+        assert_eq!(
+            latest,
+            engine
+                .session_usage(&store.hydrate(hot.clone()).await.unwrap())
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            (
+                latest["knownTurns"].as_u64(),
+                latest["unknownTurns"].as_u64()
+            ),
+            (Some(2), Some(2))
+        );
+        assert_eq!(latest["usage"]["inputTokens"], 20);
+        // 只改变被忽略的空白，业务字段仍可解析，但整段 SHA 必须失败。
+        std::io::Write::write_all(
+            &mut OpenOptions::new()
+                .append(true)
+                .open(store.root().join("history").join(first))
+                .unwrap(),
+            b"\n",
+        )
+        .unwrap();
+        assert!(
+            engine
+                .session_usage(&hot)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("integrity check failed")
+        );
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn segments_restore_split_turns_page_originals_and_keep_blobs() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
@@ -638,5 +893,140 @@ mod tests {
             observed.unwrap_or(false),
             "snapshot reads must leave the async executor responsive and admit at most two blocking jobs"
         );
+    }
+
+    #[tokio::test]
+    async fn split_turn_cold_rollover_projects_settled_turn_status_in_own_history_and_observe() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut hot = thread();
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "split-turn",
+                "status": "inProgress",
+                "items": [
+                    {"type": "userMessage", "id": "u0", "content": [{"type": "text", "text": "check"}]},
+                    {"type": "agentMessage", "id": "a0", "text": "reading"},
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "t0",
+                        "callId": "c0",
+                        "tool": "read_file",
+                        "arguments": {"path": "notes.txt"},
+                        "status": "completed",
+                        "success": true,
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op0", "outcome": "succeeded"},
+                        "contentItems": [{"type": "inputText", "text": "x".repeat(2048)}]
+                    },
+                    {"type": "agentMessage", "id": "a1", "text": "done"}
+                ]
+            }))
+            .unwrap(),
+        );
+        // 模拟运行中热记录滚动：前 3 项落入冷段时 Turn 仍为 inProgress，随后本轮正常结束。
+        store.archive_prefix(&mut hot, 3).await.unwrap();
+        hot.turns[0].status = areal_protocol::TurnStatus::Completed;
+        hot.turns[0].completed_at = Some(42);
+        hot.turns[0].usage = Some(areal_protocol::ModelUsage {
+            input_tokens: 100,
+            cached_input_tokens: 80,
+            output_tokens: 10,
+        });
+
+        let own = store
+            .own_history_page(hot.clone(), "owner".into(), None, 65536, None, None, false)
+            .await
+            .unwrap();
+        let rows = own["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter()
+                .all(|row| row["sourceTurnStatus"] == "completed")
+        );
+        assert_eq!(rows[0]["turn"]["status"], "completed");
+        assert_eq!(rows[0]["turn"]["usage"]["inputTokens"], 100);
+
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        let observed = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                None,
+                65536,
+                Some(envelope),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        let turns = observed["thread"]["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["status"], "completed");
+        assert_eq!(turns[0]["items"][2]["type"], "historyDeferred");
+
+        // 即使冷滚动带走了最后一项且热尾部随后以空 items 结算，只读观察仍须看到终态。
+        let mut empty_tail = hot;
+        store.archive_prefix(&mut empty_tail, 1).await.unwrap();
+        assert!(empty_tail.turns[0].items.is_empty());
+        empty_tail.turns[0].status = areal_protocol::TurnStatus::Interrupted;
+        empty_tail.turns[0].error = Some(areal_protocol::TurnError {
+            message: "interrupted after rollover".into(),
+            outcome: None,
+        });
+        let settled = store
+            .own_history_page(
+                empty_tail.clone(),
+                "owner".into(),
+                None,
+                65536,
+                None,
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(
+            settled["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["sourceTurnStatus"] == "interrupted")
+        );
+        // 后续轮次使唯一的终态头也进入冷段；它只属于原轮，不能套到相邻轮次。
+        empty_tail.turns.push(
+            serde_json::from_value(json!({
+                "id": "later", "status": "completed",
+                "items": [
+                    {"type":"userMessage","id":"u1","content":[]},
+                    {"type":"agentMessage","id":"a2","text":"later reply"}
+                ]
+            }))
+            .unwrap(),
+        );
+        store.archive_prefix(&mut empty_tail, 1).await.unwrap();
+        let both = store
+            .own_history_page(empty_tail, "owner".into(), None, 65536, None, None, false)
+            .await
+            .unwrap();
+        let rows = both["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(
+            rows[0]["turn"]["error"]["message"],
+            "interrupted after rollover"
+        );
+        assert_eq!(rows[0]["turn"]["completedAt"], 42);
+        assert_eq!(rows[0]["turn"]["usage"]["cachedInputTokens"], 80);
+        assert!(
+            rows[..4]
+                .iter()
+                .all(|row| row["sourceTurnStatus"] == "interrupted")
+        );
+        assert!(
+            rows[4..]
+                .iter()
+                .all(|row| row["sourceTurnStatus"] == "completed")
+        );
+        assert!(rows[4]["turn"]["error"].is_null());
     }
 }

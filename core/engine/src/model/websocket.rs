@@ -116,6 +116,7 @@ impl HttpModel {
         body: Value,
         purpose: RequestPurpose,
         limits: ToolCallLimits,
+        response_limit: usize,
     ) -> Result<ModelStream> {
         let owner = REQUEST_OWNER.try_with(Clone::clone).ok();
         // 摘要不共享求解连接；池只属于此模型实例，凭据变更会重建模型。
@@ -273,7 +274,10 @@ impl HttpModel {
             request: body,
             output: Vec::new(),
             response_id: None,
-            decoder: Decoder::Responses(ResponsesDecoder::new(limits)),
+            decoder: Decoder::Responses(ResponsesDecoder::with_retain_limit(
+                limits,
+                response_limit,
+            )),
             queue: VecDeque::new(),
             complete: false,
             failed: false,
@@ -311,6 +315,8 @@ impl HttpModel {
                         state.socket.take();
                         state.audit.value["outcome"] = json!("failed");
                         state.audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
+                        state.audit.value["finalUsageConfirmed"] =
+                            json!(error.is::<FinalUsageError>());
                         return Some((Err(error), state));
                     }
                     if state.complete {
@@ -320,8 +326,12 @@ impl HttpModel {
                             state.response_id.take(),
                             state.socket.take(),
                         ) {
-                            let bytes = state.request.to_string().len()
-                                + serde_json::to_vec(&state.output).map_or(0, |v| v.len());
+                            let bytes = response_output::json_bytes(&state.request)
+                                .unwrap_or(usize::MAX)
+                                .saturating_add(
+                                    response_output::json_bytes(&state.output)
+                                        .unwrap_or(usize::MAX),
+                                );
                             // 无后续请求时也释放空闲连接；定时器只持有弱引用。
                             let weak_pool = Arc::downgrade(&state.pool);
                             let expire_owner = owner.clone();
@@ -342,8 +352,8 @@ impl HttpModel {
                                 owner,
                                 Cached {
                                     socket,
-                                    request: state.request.clone(),
-                                    output: state.output.clone(),
+                                    request: std::mem::take(&mut state.request),
+                                    output: std::mem::take(&mut state.output),
                                     response_id,
                                     touched: Instant::now(),
                                     bytes,
@@ -377,25 +387,13 @@ impl HttpModel {
                         let event: Value = serde_json::from_str(&text)
                             .context("invalid Responses WebSocket JSON")?;
                         let is_complete = event["type"] == "response.completed";
-                        if event["type"] == "response.output_item.done" {
-                            anyhow::ensure!(
-                                state
-                                    .output
-                                    .iter()
-                                    .map(|v| v.to_string().len())
-                                    .sum::<usize>()
-                                    + event["item"].to_string().len()
-                                    <= MAX_SSE_BYTES,
-                                "WebSocket response output exceeds budget"
-                            );
-                            state.output.push(event["item"].clone());
-                        }
+                        // 续接只信终态完整 output；逐项缓存一份随即被替换的副本会反复扫描历史。
                         let events = state.decoder.feed(format!("data: {text}\n\n").as_bytes());
                         state.audit.value["usageDetails"] = state.decoder.usage_details();
                         telemetry::usage(&state.audit.value["usageDetails"]);
                         let mut events = events?;
-                        if is_complete {
-                            events.extend(state.decoder.finish()?);
+                        // 解码器在终态校验失败时先交付同帧已知的 usage，再报告错误。
+                        if is_complete && state.decoder.done() {
                             state.response_id = event["response"]["id"]
                                 .as_str()
                                 .filter(|id| {
@@ -410,7 +408,9 @@ impl HttpModel {
                                 .as_array()
                                 .filter(|items| !items.is_empty())
                             {
-                                state.output = output.clone();
+                                if state.owner.is_some() && state.response_id.is_some() {
+                                    state.output = output.clone();
+                                }
                             } else {
                                 // 没有完整输出基线时不能发送 delta，否则会重复回放已生成文本。
                                 state.response_id = None;
@@ -527,6 +527,65 @@ mod tests {
                 ..Default::default()
             })
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn responses_transports_keep_request_buffer_limit_and_failure_usage_across_tasks() {
+        let (ws_endpoint, _rx, _, ws_server) = fixture().await;
+        let app = Router::new().route("/responses", axum::routing::post(|| async {
+            let item = json!({"type":"message","id":"msg_fixture","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]});
+            let frame = json!({"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[item],"usage":{"input_tokens":10,"output_tokens":1}}});
+            ([("content-type","text/event-stream")], format!("data: {frame}\n\n"))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let http_endpoint = format!("http://{}/responses", listener.local_addr().unwrap());
+        let http_server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for (endpoint, ws) in [(ws_endpoint, true), (http_endpoint, false)] {
+            let model = HttpModel::with_protocol(
+                endpoint,
+                "fixture".into(),
+                None,
+                ModelProtocol::Responses,
+            )
+            .unwrap()
+            .with_options(ModelOptions {
+                responses_websocket: ws,
+                ..Default::default()
+            })
+            .unwrap();
+            for limit in [16, 1024] {
+                let stream = RESPONSE_BUFFER_LIMIT
+                    .scope(
+                        limit,
+                        model.chat(vec![Message::text("user", "hello")], vec![]),
+                    )
+                    .await
+                    .unwrap();
+                let events = tokio::spawn(async move { stream.collect::<Vec<_>>().await })
+                    .await
+                    .unwrap();
+                let counts=events.iter().filter(|e| matches!(e,Ok(ModelEvent::Usage(u)) if u.input_tokens==10 && u.output_tokens==1)).count();
+                assert_eq!(counts, 1, "limit={limit}, ws={ws}");
+                if limit == 16 {
+                    let error = events.last().and_then(|e| e.as_ref().err()).unwrap();
+                    assert!(
+                        error.is::<FinalUsageError>()
+                            && format!("{error:#}").contains("response byte limit"),
+                        "{error:#}"
+                    );
+                    assert!(!events.iter().any(|e| matches!(
+                        e,
+                        Ok(ModelEvent::ProviderContext(_) | ModelEvent::ToolCall(_))
+                    )));
+                } else {
+                    assert!(events.iter().all(Result::is_ok));
+                    assert!(events.iter().any(|e| matches!(e,Ok(ModelEvent::ProviderContext(v)) if v["items"][0]["id"]=="msg_fixture")));
+                }
+            }
+        }
+        http_server.abort();
+        ws_server.abort();
+        let _ = tokio::join!(http_server, ws_server);
     }
 
     #[tokio::test]

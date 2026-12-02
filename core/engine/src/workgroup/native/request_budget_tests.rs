@@ -101,6 +101,15 @@ type ObservedBudget = (RequestPurpose, usize, usize, Option<u64>);
 struct BudgetModel(Mutex<Vec<ObservedBudget>>);
 #[async_trait]
 impl Model for BudgetModel {
+    fn replay_protocol(&self) -> Option<crate::model::ModelProtocol> {
+        Some(crate::model::ModelProtocol::ChatCompletions)
+    }
+    fn history_thinking(&self) -> crate::model::HistoryThinking {
+        crate::model::HistoryThinking::Omit
+    }
+    fn supports_quoted_summary_retry(&self) -> bool {
+        true
+    }
     fn name(&self) -> &str {
         "budget-fixture"
     }
@@ -129,7 +138,7 @@ async fn worker_forwards_solve_and_summary_budgets_without_protocol_checkpoints(
     let workspace = tempfile::tempdir().unwrap();
     let inner = Arc::new(BudgetModel(Mutex::new(Vec::new())));
     let worker = ProgressModel {
-        inner: inner.clone(),
+        inner: SharedModel::new(inner.clone(), 1, 0).unwrap(),
         stalled: Arc::new(AtomicBool::new(false)),
         failure: Arc::new(Mutex::new(None)),
         workspace: workspace.path().into(),
@@ -145,6 +154,16 @@ async fn worker_forwards_solve_and_summary_budgets_without_protocol_checkpoints(
         max_unchanged_rounds: 0,
         command_tools_only: false,
     };
+    assert_eq!(
+        worker.replay_protocol(),
+        Some(crate::model::ModelProtocol::ChatCompletions)
+    );
+    assert_eq!(
+        worker.history_thinking(),
+        crate::model::HistoryThinking::Omit
+    );
+    assert!(worker.supports_quoted_summary_retry());
+    assert!(worker.load().is_some());
     for purpose in [RequestPurpose::Solve, RequestPurpose::Summary] {
         let mut stream = worker
             .chat_with_limits(

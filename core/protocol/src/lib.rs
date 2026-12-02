@@ -17,6 +17,10 @@ pub mod desktop;
 pub const CODEX_PROTOCOL_VERSION: &str = "0.145.0";
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// Responses 的项与稀疏段共享结构预算；每个字符串槽按 64 位表示至少预留 24 字节。
+pub const RESPONSE_STRUCTURE_BYTES: usize = 4 * 1024 * 1024;
+pub const REASONING_PART_SLOT_BYTES: usize = 24;
+pub const MAX_REASONING_PARTS: usize = RESPONSE_STRUCTURE_BYTES / REASONING_PART_SLOT_BYTES;
 /// 工具的文本/结构化原文接收上限；模型可见页仍单独限制为 16 KiB。
 pub const MAX_TOOL_RESULT_BYTES: usize = 8 * 1024 * 1024;
 

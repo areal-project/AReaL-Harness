@@ -1136,17 +1136,20 @@ impl Engine {
         let adapter = self.provider_model(&provider, &name, &parameters, None)?;
         let probe = async {
             let _permit = self.permits.acquire().await.map_err(invalid)?;
-            let mut stream = adapter
-                .chat_with_limits(
-                    vec![model::Message::text("user", "Reply with OK.")],
-                    vec![],
-                    model::RequestPurpose::Solve,
-                    model::ToolCallLimits {
-                        require_call: false,
-                        max_calls: 0,
-                        max_buffer_bytes: self.limits.max_tool_buffer_bytes,
-                    },
-                    None,
+            let mut stream = model::CHAT_RUNTIME_POLICY
+                .scope(
+                    model::ChatRuntimePolicy::Standalone,
+                    adapter.chat_with_limits(
+                        vec![model::Message::text("user", "Reply with OK.")],
+                        vec![],
+                        model::RequestPurpose::Solve,
+                        model::ToolCallLimits {
+                            require_call: false,
+                            max_calls: 0,
+                            max_buffer_bytes: self.limits.max_tool_buffer_bytes,
+                        },
+                        None,
+                    ),
                 )
                 .await
                 .map_err(invalid)?;

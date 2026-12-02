@@ -62,8 +62,18 @@ pub(crate) fn turn_error(error: &anyhow::Error) -> TurnError {
                 json!({"reason":"unclassified"}),
             )
         });
+    let message = if error.is::<crate::model::FinalUsageError>() {
+        let marker = crate::model::FinalUsageError.to_string();
+        error
+            .chain()
+            .map(ToString::to_string)
+            .find(|text| text != &marker)
+            .unwrap_or(marker)
+    } else {
+        error.to_string()
+    };
     TurnError {
-        message: error.to_string(),
+        message,
         outcome: Some(classified),
     }
 }
@@ -110,6 +120,22 @@ mod tests {
         assert_eq!(
             turn_error(&error).outcome.unwrap().code,
             "HARNESS_INTERNAL_ERROR"
+        );
+        let byte_limit = anyhow::anyhow!("model response byte limit exceeded")
+            .context(crate::model::FinalUsageError);
+        let converted = turn_error(&byte_limit);
+        assert_eq!(converted.message, "model response byte limit exceeded");
+        assert_eq!(converted.outcome.unwrap().code, "HARNESS_INTERNAL_ERROR");
+        let truncated = anyhow::Error::new(crate::model::ModelFailure::Truncated)
+            .context(crate::model::FinalUsageError);
+        let converted = turn_error(&truncated);
+        assert_eq!(
+            converted.message,
+            crate::model::ModelFailure::Truncated.to_string()
+        );
+        assert_eq!(
+            converted.outcome.unwrap().code,
+            "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED"
         );
     }
 }

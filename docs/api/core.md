@@ -146,7 +146,7 @@ Rust 模型适配器的完整 `ToolCallLimits` 结构体字面量需包含 `requ
 | Responses `response.reasoning_summary_text.delta` | `item/reasoning/summaryTextDelta`，`summary[summaryIndex]` |
 | Responses `response.reasoning_text.delta` | `item/reasoning/textDelta`，`content[contentIndex]` |
 
-Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`*.done`、`reasoning_summary_part.added/done`、`output_item.done` 及 `response.completed.output` 中的全文只补尚未透传的后缀；重复快照不重复追加，不一致快照判为协议错误。每段索引小于 64，解码器最多保留 128 个思考段、1 MiB 思考文本，Core 每次模型请求最多 64 个思考 Item，且受 Turn 输出限额约束。
+Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`*.done`、`reasoning_summary_part.added/done`、`output_item.done` 及 `response.completed.output` 中的全文只补尚未透传的后缀；重复快照不重复追加，不一致快照判为协议错误。第 65 个推理 Item 或分段不会仅因序号被拒绝。Responses 按结构预算（4 MiB）限制项、段和稀疏索引引起的内存分配；普通消息与工具调用不计作推理 Item。Chat 和 Responses 每次回复的可展示思考文本仍限 1 MiB，同时受回复和 Turn 的输出字节上限约束。
 
 ```json
 {"method":"item/reasoning/summaryTextDelta","params":{"threadId":"THREAD_ID","turnId":"TURN_ID","itemId":"REASONING_ITEM_ID","summaryIndex":0,"delta":"检查依赖关系"}}
@@ -219,7 +219,7 @@ Checkpoint 的 `retainedInputs: [{itemId, content}]` 与 `evidence: string[]` �
 
 `areal/context/compacted` 保留前后字节、估算 token、targetTokens/targetMet、摘要预算、degradationReason、retainedUserMessages、trigger（manual/tokens/bytes/storage）与用量；`degradationReason=storage_archive` 只标识未调用摘要器的存储归档。新增 `areal/context/compactionFailed {threadId,code:"LLM_CONTEXT_COMPACTION_FAILED",reason,checkpointPreserved:true,windowTokens,outputReserveTokens,inputLimitTokens,beforeEstimatedTokens}`，并登记于 capabilities 和 JSON Schema。它表示候选没有提交，不等同于 Turn 失败。
 
-`areal/context/read` 的 `budget` 新增 `outputLimitTokens`（自定义模型可为 null）、`historyEstimatedTokens`、`estimatedInputTokens`、`estimateScope:"historyWithRecordedInstructionsAndCurrentTools"` 与 `retentionStrategy:"automatic"|"legacyRecentBoundary"`，保留窗口、输出预留、输入上限、目标与窗口来源。估算包含已记录固定指令与当前工具，不声称包含下一次尚未构造的动态提示。求解与手动压缩复用固定指令装配和计量入口，最终求解额外计入实际动态提示。自动模式在任何输出/工具调用之前遇到明确提供方上下文溢出时，可恢复一次，仍受 Goal 计量约束。
+`areal/context/read` 的 `budget` 新增 `outputLimitTokens`（自定义模型可为 null）、`historyEstimatedTokens`、`estimatedInputTokens`、`estimateScope:"historyWithRecordedInstructionsAndCurrentTools"` 与 `retentionStrategy:"automatic"|"legacyRecentBoundary"`，保留窗口、输出预留、输入上限、目标与窗口来源。预览和历史估算共用有效模型的推理回放策略。模型不可用时仍可读取可见历史，不回放隐藏推理；返回 `modelUnavailable` 和空预算。同一响应的 `sessionUsage` 逐段读取本会话用量，拆段 Turn 只计最新回执。估算包含已记录固定指令与当前工具，不声称包含下一次尚未构造的动态提示。求解与手动压缩复用固定指令装配和计量入口，最终求解额外计入实际动态提示。自动模式在任何输出/工具调用之前遇到明确提供方上下文溢出时，可恢复一次，仍受 Goal 计量约束。
 
 `areal/context/read` 同时提供 `contextUsage` 与 `sessionUsage`。`contextUsage` 的 `basis` 绑定 provider、model、配置 revision、默认模型 revision 和 Turn；运行时使用本轮冻结配置，空闲时使用桌面当前选择。`kind:"ready"` 提供 `budget`、`scope` 和 `estimate:{tokens,parts}`；`scope.kind:"assembledRequest"` 是最后一次完成组装与观察投影的实际请求（仅保存最新数字读数），`recordedHistory` 是保存的指令、历史和当前工具的估算。切换模型后不能复用旧指令估算时，返回 `kind:"unavailable"`、新容量及 `reason:"instructionBasisChanged"`；另有 `awaitingRequest` 和 `modelUnavailable`。此时旧 `budget.estimatedInputTokens` 省略，不能按零处理。旧 budget 的 `estimateScope` 与可用时的 `estimatedInputTokens` 继续表示历史、已保存指令和当前工具，不改为实时请求口径。模型切换省略 parameters 时采用新模型默认值；同模型更新和明确覆盖保留现有规则。
 

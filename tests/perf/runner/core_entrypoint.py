@@ -15,6 +15,12 @@ import time
 from pathlib import Path
 
 
+def model_route(base_url, upstream):
+    if upstream == "completions":
+        return "chat-completions", base_url.rstrip("/") + "/v1/chat/completions"
+    return "responses", base_url.rstrip("/") + "/v1/responses"
+
+
 def emit(value):
     print(json.dumps(value, separators=(",", ":")), flush=True)
 
@@ -93,13 +99,16 @@ def main():
             if key in {"reasoning_effort", "max_output_tokens"}
         }
         timeout = int(os.environ.get("AREAL_PERF_TASK_TIMEOUT", "300"))
-        endpoint = os.environ["AREAL_PERF_GATEWAY_URL"].rstrip("/") + "/v1/responses"
+        protocol, endpoint = model_route(
+            os.environ["AREAL_PERF_GATEWAY_URL"],
+            os.environ.get("AREAL_PERF_UPSTREAM_PROTOCOL", "responses"),
+        )
         config.write_text(
             'schema_version=1\n[model]\nprovider="perf"\nname='
             + quote(os.environ["AREAL_MODEL"])
             + "\n"
             + "".join(f"{key}={quote(value)}\n" for key, value in applied.items())
-            + '[model.providers.perf]\nprotocol="responses"\nendpoint='
+            + f"[model.providers.perf]\nprotocol={quote(protocol)}\nendpoint="
             + quote(endpoint)
             + '\napi_key_env="AREAL_API_KEY"\n[limits]\n'
             + "stream_idle_timeout_seconds=180\n"
@@ -138,7 +147,7 @@ def main():
                 "requested_parameters": parameters,
                 "unapplied_parameters": sorted(set(parameters) - set(applied)),
                 "parameter_policy": "explicit Core configuration; upstream acceptance is checked separately",
-                "model_protocol": "responses",
+                "model_protocol": protocol,
                 "stream_idle_timeout_seconds": 180,
                 "tool_network": "inherit-container",
                 "concurrent_commands": True,

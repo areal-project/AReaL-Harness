@@ -12,6 +12,7 @@ pub(crate) mod archive;
 pub(crate) mod baseline;
 mod lazy;
 pub(crate) mod persisted;
+pub(crate) use archive::model::{ColdModelView, ModelArchiveLimit};
 pub(crate) use lazy::RestoredSession;
 
 pub(crate) fn fit_history_fragment(
@@ -80,6 +81,7 @@ pub struct Store {
     fork_reads: Arc<Semaphore>,
     own_history_entry: Arc<std::sync::Mutex<Option<Arc<CachedOwnHistoryEntry>>>>,
     baseline: Arc<baseline::BaselineStore>,
+    model_pages: std::sync::Mutex<archive::model::ModelPageCache>,
     lazy: lazy::LazyState,
     #[cfg(test)]
     fork_fault: std::sync::Mutex<Option<ForkFault>>,
@@ -137,6 +139,7 @@ impl Store {
             fork_reads: Arc::new(Semaphore::new(2)),
             own_history_entry: Arc::new(std::sync::Mutex::new(None)),
             baseline: Arc::new(baseline::BaselineStore::default()),
+            model_pages: Default::default(),
             lazy: lazy::LazyState::default(),
             #[cfg(test)]
             fork_fault: std::sync::Mutex::new(None),

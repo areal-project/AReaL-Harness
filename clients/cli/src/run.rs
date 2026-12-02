@@ -12,6 +12,8 @@ use tokio::sync::mpsc;
 #[path = "run_tests.rs"]
 mod tests;
 
+mod recovery;
+
 pub fn emit(value: &Value) -> Result<()> {
     let mut out = std::io::stdout().lock();
     serde_json::to_writer(&mut out, value)?;
@@ -215,14 +217,7 @@ fn output_result(args: &Cli, result: &Value) -> Result<()> {
     }
 }
 async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec<Value>)> {
-    let mut rpc = Rpc::connect(&local.endpoint, &local.token).await?;
-    rpc.call(
-        "initialize",
-        json!({"clientInfo":{"name":"areal-claude-cli","version":env!("CARGO_PKG_VERSION")}}),
-    )
-    .await?;
-    rpc.send(json!({"method":"initialized","params":{}}))
-        .await?;
+    let mut rpc = recovery::connect(local).await?;
     let capabilities = rpc
         .call("areal/capabilities", json!({"apiVersion":"areal.core.v1"}))
         .await?;
@@ -271,8 +266,22 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
         .map(|model| json!({"providerId":model["providerId"],"modelId":model["modelId"]}));
     let thread = if let Some(id) = &args.resume {
         // 旧 Core 通过 turn/start 订阅事件；只读恢复避免接管桌面工具宿主。
-        let method = resume_method(&capabilities);
-        rpc.call(method, json!({"threadId":id})).await
+        if resume_method(&capabilities) == "areal/thread/observe" {
+            let mut params = recovery::observation_params(id);
+            if capabilities["features"]["conversationObservation"] == true {
+                params["mode"] = json!("conversation");
+            }
+            match rpc.call("areal/thread/observe", params).await {
+                Err(error) if recovery::baseline_budget_error(&error) => {
+                    rpc.call("thread/read", json!({"threadId":id,"includeTurns":false}))
+                        .await
+                }
+                result => result,
+            }
+        } else {
+            rpc.call("thread/read", json!({"threadId":id,"includeTurns":false}))
+                .await
+        }
     } else {
         rpc.call(
             "areal/thread/start",
@@ -476,8 +485,13 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
     let mut pending = BTreeMap::<String, Value>::new();
     let mut started = BTreeMap::new();
     let mut failed = false;
-    let mut rounds = BTreeMap::<String, usize>::new();
+    let bounded = recovery::has_bounded_history(&capabilities);
+    let mut anchors = BTreeMap::<String, String>::new();
     let mut terminating = false;
+    let mut settled = BTreeSet::<String>::new();
+    let mut recovered = std::collections::VecDeque::new();
+    let mut reconnects = 0u8;
+    let mut interrupted_streams = BTreeSet::<String>::new();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     loop {
@@ -499,33 +513,59 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
         if args.output_format=="stream-json"{emit(&json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":{}}}))?;}continue;}
                   ensure!(outstanding<32,"CLI input queue capacity reached");let content=input(&value,&session)?;let request=value.get("uuid").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(key);
                   let method=if outstanding>0{"areal/turn/enqueue"}else{"areal/turn/start"};let result=rpc.call(method,json!({"requestId":request,"threadId":session,"input":content,"expectedConfigRevision":effective["revision"],"interactionMode":if !eof && args.input_format=="stream-json" && args.output_format=="stream-json" && args.permission_mode!="dontAsk" {"interactive"} else {"headless"}})).await?;
-                  if let Some(turn)=result["turn"]["id"].as_str(){if accepted.insert(turn.into()){outstanding+=1;started.insert(turn.to_owned(),std::time::Instant::now());}active=Some(turn.into());}else{let id=result["queueItemId"].as_str().context("missing queue receipt")?;if queued.insert(id.into()){outstanding+=1;}}
+                  if let Some(turn)=result["turn"]["id"].as_str(){recovery::remember_start(&mut anchors,&result["turn"]);if accepted.insert(turn.into()){outstanding+=1;started.insert(turn.to_owned(),std::time::Instant::now());}active=Some(turn.into());}else{let id=result["queueItemId"].as_str().context("missing queue receipt")?;if queued.insert(id.into()){outstanding+=1;}}
                  }
-                 event=rpc.events.recv()=>{
-                  let event=event.context("Core event stream disconnected; no successful result can be inferred")?;let p=&event["params"];let method=event["method"].as_str().unwrap_or("");
-                  if args.include_native_events && event.get("id").is_none() { emit(&json!({"type":"areal_event","event":event}))?; }
+                 event=async { if let Some(e)=recovered.pop_front() {Some((e,true))} else {rpc.events.recv().await.map(|e|(e,false))} }=>{
+                  let Some((event,from_snapshot))=event else {
+                    ensure!(outstanding>0 && reconnects<3, "Core event stream disconnected; original turn result is UNKNOWN");
+                    reconnects+=1;
+                    let (new_rpc, snapshot)=tokio::time::timeout(Duration::from_secs(10), recovery::observe(local,&session,bounded)).await
+                        .context("Core observation timed out; original turn result is UNKNOWN")?
+                        .context("Core event stream disconnected; original turn result is UNKNOWN")?;
+                    let baseline=recovery::recover(&new_rpc,snapshot,&session,recovery::Tracked{accepted:&accepted,queued:&queued,settled:&settled,anchors:&anchors},args.include_native_events,bounded).await
+                        .context("Core receipts could not be reconciled; original turn result is UNKNOWN")?;
+                    rpc=new_rpc;accepted=baseline.known;active=baseline.active;recovered=baseline.events;
+                    if let Some(turn) = &active {interrupted_streams.insert(turn.clone());}
+                    pending.retain(|id,old| baseline.open_interactions.get(id)==Some(old));
+                    for (id,request) in baseline.open_interactions {if !pending.contains_key(&id){recovered.push_back(json!({"method":"areal/interaction/requested","params":{"interaction":request}}));}}
+                    if args.output_format=="stream-json" {emit(&json!({"type":"system","subtype":"stream_reconnected","session_id":session,"uuid":key(),"missed_events":true}))?;}
+                    continue;
+                  };
+                  let p=&event["params"];let method=event["method"].as_str().unwrap_or("");
+                  if args.include_native_events && !from_snapshot && event.get("id").is_none() { emit(&json!({"type":"areal_event","event":event}))?; }
                   if event.get("id").is_some(){rpc.send(json!({"id":event["id"],"error":{"code":-32601,"message":"CLI has no ambient tool host"}})).await?;continue;}
-                  if method=="areal/interaction/requested" {let r=&p["interaction"];if r["threadId"]!=session{continue;}let id=r["requestId"].as_str().context("invalid interaction")?.to_owned();
+                  if method=="areal/interaction/requested" {let r=&p["interaction"];if r["threadId"]!=session||r["turnId"].as_str().is_none_or(|id| !accepted.contains(id)||settled.contains(id)){continue;}let id=r["requestId"].as_str().context("invalid interaction")?.to_owned(); if pending.get(&id)==Some(r){continue;}
                    if eof||args.input_format!="stream-json"||args.output_format!="stream-json"||args.permission_mode=="dontAsk"{failed=true;rpc.call("turn/interrupt",json!({"threadId":session,"turnId":r["turnId"]})).await?;continue;}
                    emit(&json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool","tool_name":if r["kind"]=="question"{json!("AskUserQuestion")}else{r["tool"].clone()},"input":if r["kind"]=="question"{json!({"questions":r["questions"]})}else{r["effectiveArguments"].clone()},"tool_use_id":r["callId"]}}))?;pending.insert(id,r.clone());continue;
                   }
                   if p["threadId"]!=session{continue;}
                   let turn=p["turnId"].as_str().or_else(||p["turn"]["id"].as_str()).unwrap_or("");
                   if method=="turn/started"&&!accepted.contains(turn)&&!queued.is_empty(){let q=rpc.call("areal/queue/list",json!({"threadId":session})).await?;if q["items"].as_array().unwrap().iter().any(|i|i["turnId"]==turn&&queued.contains(i["id"].as_str().unwrap_or(""))){accepted.insert(turn.into());started.insert(turn.into(),std::time::Instant::now());active=Some(turn.into());}}
-                  if !accepted.contains(turn){continue;}
+                  if !accepted.contains(turn)||settled.contains(turn){continue;}
+                  if method=="turn/started"{recovery::remember_start(&mut anchors,&p["turn"]);}
                   let item=&p["item"];let stream=args.output_format=="stream-json";
-                  if method=="item/started"&&item["type"]=="agentMessage"{*rounds.entry(turn.into()).or_default()+=1;if stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[]}}}))?;emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;}}
+                  if method=="item/started"&&item["type"]=="agentMessage"&&stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[]}}}))?;emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;}
                   if method=="item/agentMessage/delta"&&stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":p["delta"]}}}))?;}
                   if method=="item/started"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{emit(&json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"tool_use","id":item["callId"],"name":item["tool"],"input":item["arguments"]}]}}))?;}
-                  if method=="item/completed"&&item["type"]=="agentMessage"{if stream&&args.include_partial_messages{for e in [json!({"type":"content_block_stop","index":0}),json!({"type":"message_stop"})]{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":e}))?;}}
+                  if method=="item/completed"&&item["type"]=="agentMessage"{
+                   if stream&&args.include_partial_messages{for e in [json!({"type":"content_block_stop","index":0}),json!({"type":"message_stop"})]{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":e}))?;}}
         if stream&&args.verbose{emit(&json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"text","text":item["text"]}]}}))?;}}
-                  if !args.include_native_events&&method=="item/completed"&&item["type"]=="dynamicToolCall"&&item["contentItems"].as_array().is_some_and(|items|items.iter().any(|c|c["type"]!="inputText")){failed=true;}
-                  if method=="item/completed"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{let contents=item["contentItems"].as_array().map(|items|items.iter().map(|c|{if c["type"]=="inputText"{json!({"type":"text","text":c["text"]})}else{if !args.include_native_events {failed=true;}json!({"type":"text","text":if args.include_native_events {"Media retained in native Core event"} else {"UNSUPPORTED_CLI_MEDIA: read media through authenticated Core API"}})}}).collect::<Vec<_>>()).unwrap_or_default();emit(&json!({"type":"user","uuid":key(),"session_id":session,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":item["callId"],"is_error":item["success"]!=true,"content":contents}]}}))?;}
+                  if method=="item/completed"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{let contents=item["contentItems"].as_array().map(|items|items.iter().map(|c|{if c["type"]=="inputText"{json!({"type":"text","text":c["text"]})}else{json!({"type":"text","text":if args.include_native_events {"Media retained in native Core event"} else {"UNSUPPORTED_CLI_MEDIA: read media through authenticated Core API"}})}}).collect::<Vec<_>>()).unwrap_or_default();emit(&json!({"type":"user","uuid":key(),"session_id":session,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":item["callId"],"is_error":item["success"]!=true,"content":contents}]}}))?;}
                   if method=="turn/completed"{
-                   let t=&p["turn"];let success=t["status"]=="completed"&&!failed;failed|=!success;outstanding=outstanding.saturating_sub(1);active=None;pending.clear();
-                   let text=t["items"].as_array().unwrap().iter().filter(|i|i["type"]=="agentMessage").filter_map(|i|i["text"].as_str()).collect::<Vec<_>>().join("\n");
+                   let after_gap=interrupted_streams.remove(turn);
+                   let receipt;
+                   // 原始用户项仍在热尾首位，才证明完成通知含整轮；事件可能重复、被撤销或完全没送达。
+                   let t=if !from_snapshot && (after_gap || !recovery::complete_hot(&p["turn"],anchors.get(turn))) {
+                       receipt=recovery::completed_turn(&rpc,&session,turn,&anchors,args.include_native_events,bounded).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
+                   } else {&p["turn"]};settled.insert(turn.to_owned());anchors.remove(turn);
+                   let items=t["items"].as_array().context("Core receipt has no turn items")?;
+                   let rounds=items.iter().filter(|i|i["type"]=="agentMessage").count();
+                   if !args.include_native_events && items.iter().any(|i|i["type"]=="dynamicToolCall" && i["contentItems"].as_array().is_some_and(|c|c.iter().any(|e|e["type"]!="inputText"))) {failed=true;}
+                   let success=t["status"]=="completed"&&!failed;failed|=!success;outstanding=outstanding.saturating_sub(1);
+                   if active.as_deref()==Some(turn){active=None;}pending.retain(|_,request|request["turnId"]!=turn);
+                   let text=turn_result_text(t);
                    let subtype=if success{"success"}else if t["error"]["message"].as_str().is_some_and(|m|m.contains("MAX_MODEL_ROUNDS")){"error_max_turns"}else{"error_during_execution"};
-                   let mut result=json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":started.get(turn).map(|v|v.elapsed().as_millis()),"num_turns":rounds.get(turn).copied().unwrap_or(0),"stop_reason":null});
+                   let mut result=json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":started.get(turn).map(|v|v.elapsed().as_millis()),"num_turns":rounds,"stop_reason":null});
                    if success {result["result"]=json!(text);} else {result["errors"]=json!([t["error"]["message"].as_str().unwrap_or(if t["status"]=="interrupted"{"Turn interrupted"}else{"Turn failed or output could not be represented"})]);}
                    if !t["error"].is_null(){result["error"]=t["error"].clone();}
                    if !t["usage"].is_null(){let u=&t["usage"];result["usage"]=json!({"input_tokens":u["inputTokens"],"output_tokens":u["outputTokens"],"cache_read_input_tokens":u["cachedInputTokens"]});}
@@ -550,10 +590,23 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
     Ok((if failed { 1 } else { 0 }, terminal_results))
 }
 
-fn resume_method(capabilities: &Value) -> &'static str {
-    if capabilities["methods"]
+fn turn_result_text(turn: &Value) -> String {
+    turn["items"]
         .as_array()
-        .is_some_and(|methods| methods.iter().any(|m| m == "areal/thread/observe"))
+        .unwrap()
+        .iter()
+        .filter(|i| i["type"] == "agentMessage")
+        .filter_map(|i| i["text"].as_str())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn resume_method(capabilities: &Value) -> &'static str {
+    if recovery::has_bounded_history(capabilities)
+        && capabilities["methods"]
+            .as_array()
+            .is_some_and(|methods| methods.iter().any(|m| m == "areal/thread/observe"))
     {
         "areal/thread/observe"
     } else {
@@ -571,8 +624,23 @@ mod resume_compatibility {
             "thread/read"
         );
         assert_eq!(
-            resume_method(&json!({"methods":["areal/thread/observe", "thread/read"]})),
+            resume_method(
+                &json!({"methods":["areal/thread/observe", "thread/read"],"features":{"boundedObservation":true,"boundedHistory":true}})
+            ),
             "areal/thread/observe"
         );
+    }
+
+    #[test]
+    fn turn_result_omits_empty_tool_round_placeholders() {
+        let turn = json!({
+            "items": [
+                {"type": "agentMessage", "text": ""},
+                {"type": "dynamicToolCall", "tool": "read_file"},
+                {"type": "agentMessage", "text": ""},
+                {"type": "agentMessage", "text": "Done."}
+            ]
+        });
+        assert_eq!(turn_result_text(&turn), "Done.");
     }
 }

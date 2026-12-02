@@ -449,3 +449,304 @@ fn canonical_context_counts_visible_bytes_once_without_changing_other_limits() {
         serde_json::to_vec(&opaque).unwrap().len()
     );
 }
+
+fn response_context(events: &[ModelEvent]) -> &Value {
+    let mut contexts = events.iter().filter_map(|e| match e {
+        ModelEvent::ProviderContext(v) => Some(v),
+        _ => None,
+    });
+    let context = contexts.next().unwrap();
+    assert!(contexts.next().is_none());
+    context
+}
+
+fn displayed(events: &[ModelEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            ModelEvent::TextDelta(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn responses_structure_boundaries_keep_native_order() {
+    for count in [64, 65, 96] {
+        let mut canonical: Vec<_> = (0..128)
+            .map(|i| message(&format!("m{i}"), Some("commentary"), "."))
+            .collect();
+        let call = function(Some(json!("completed")), "{}");
+        canonical.insert(0, call);
+        for i in 0..count {
+            canonical.push(json!({"type":"reasoning","id":format!("r{i}"),
+                "summary":[{"type":"summary_text","text":format!("#{i}")}], "encrypted_content":format!("opaque-{i}")}));
+        }
+        canonical.push(
+            json!({"type":"reasoning","id":"opaque","summary":[],"encrypted_content":"only"}),
+        );
+        for reverse in [false, true] {
+            let mut frames: Vec<_> = canonical
+                .iter()
+                .map(|item| json!({"type":"response.output_item.done","item":item}))
+                .collect();
+            if reverse {
+                frames.reverse();
+            }
+            frames.push(frames[0].clone());
+            let (events, result) = decode(frames, canonical.clone(), true, 1, 701);
+            result.unwrap();
+            assert_eq!(response_context(&events)["items"], json!(canonical));
+            assert_eq!(displayed(&events), ".".repeat(128));
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|v| matches!(v, ModelEvent::ToolCall(_)))
+                    .count(),
+                1
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|v| matches!(v, ModelEvent::ReasoningDelta { .. }))
+                    .count(),
+                count
+            );
+        }
+    }
+    for count in [64, 65, 129] {
+        let summary: Vec<_> = (0..count)
+            .map(|i| json!({"type":"summary_text","text":format!("s{i}")}))
+            .collect();
+        let content: Vec<_> = (0..count)
+            .map(|i| json!({"type":"reasoning_text","text":format!("c{i}")}))
+            .collect();
+        let raw = json!({"type":"reasoning","id":"many","summary":summary,"content":content,"encrypted_content":"keep"});
+        let prefix = vec![
+            json!({"type":"response.reasoning_summary_text.delta", "item_id":"many","summary_index":count-1,"delta":"s"}),
+            json!({"type":"response.output_item.done","item":raw}),
+            json!({"type":"response.output_item.done","item":raw}),
+        ];
+        let (events, result) = decode(prefix, vec![raw.clone()], true, 0, 113);
+        result.unwrap();
+        assert_eq!(response_context(&events)["items"], json!([raw]));
+        for kind in [ReasoningKind::Summary, ReasoningKind::Text] {
+            let mut text = vec![String::new(); count];
+            for e in &events {
+                if let ModelEvent::ReasoningDelta {
+                    kind: k,
+                    index,
+                    delta,
+                    ..
+                } = e
+                    && *k == kind
+                {
+                    text[*index].push_str(delta);
+                }
+            }
+            let prefix = if kind == ReasoningKind::Summary {
+                "s"
+            } else {
+                "c"
+            };
+            assert_eq!(
+                text,
+                (0..count)
+                    .map(|i| format!("{prefix}{i}"))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn responses_mixed_message_parts_emit_once() {
+    let first = message("a", Some("commentary"), "先");
+    let mut second = message("b", Some("final_answer"), "答");
+    second["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"refusal","refusal":"复"}));
+    let call = function(Some(json!("completed")), "{}");
+    let done =
+        |n, item: &Value| json!({"type":"response.output_item.done","output_index":n,"item":item});
+    for prior_done in [false, true] {
+        let mut frames = vec![
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"a","content":[]}}),
+            json!({"type":"response.refusal.delta","output_index":1,"content_index":1,"item_id":"b","delta":"复"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"item_id":"b","delta":"答"}),
+        ];
+        if prior_done {
+            frames.push(done(1, &second));
+        }
+        frames.extend([
+            done(0, &first),
+            done(2, &call),
+            done(1, &second),
+            done(0, &first),
+        ]);
+        let ordered = vec![first.clone(), second.clone(), call.clone()];
+        for chunk in [1, usize::MAX] {
+            let (events, result) = decode(frames.clone(), ordered.clone(), true, 1, chunk);
+            result.unwrap();
+            assert_eq!(displayed(&events), "先答复");
+            assert_eq!(response_context(&events)["items"], json!(ordered));
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|v| matches!(v, ModelEvent::ToolCall(_)))
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn responses_structure_and_snapshot_conflicts_hold_tools() {
+    let call = function(Some(json!("completed")), "{}");
+    let mut many: Vec<_> = (0..17_000)
+        .map(|i| json!({"type":"reasoning","id":format!("r{i}"),"summary":[]}))
+        .collect();
+    many.insert(0, call.clone());
+    let (events, result) = decode(vec![], many, true, 1, usize::MAX);
+    assert!(format!("{:#}", result.unwrap_err()).contains("structure exceeds budget"));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ModelEvent::ToolCall(_) | ModelEvent::ProviderContext(_)))
+    );
+
+    for (frame, raw, reason) in [
+        (
+            json!({"type":"response.reasoning_summary_text.delta","item_id":"r","summary_index":2,"delta":"x"}),
+            json!({"type":"reasoning","id":"r","summary":[]}),
+            "absent from completed",
+        ),
+        (
+            json!({"type":"response.reasoning_text.delta","item_id":"r","content_index":0,"delta":"x"}),
+            json!({"type":"reasoning","id":"r","content":[{"type":"unknown","text":"x"}]}),
+            "conflicting reasoning",
+        ),
+        (
+            json!({"type":"response.output_text.delta","item_id":"a","output_index":0,"content_index":1,"delta":"x"}),
+            message("a", None, "ab"),
+            "absent from completion",
+        ),
+        (
+            json!({"type":"response.refusal.delta","item_id":"a","output_index":0,"content_index":0,"delta":"a"}),
+            message("a", None, "abc"),
+            "conflicting completed message",
+        ),
+        (
+            json!({"type":"response.output_item.done","item":{"type":"reasoning","id":"r","summary":[],"encrypted_content":"one"}}),
+            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"two"}),
+            "conflicting encrypted",
+        ),
+    ] {
+        let (events, result) = decode(vec![frame], vec![call.clone(), raw], true, 1, 997);
+        let err = result.unwrap_err();
+        assert!(
+            err.is::<FinalUsageError>() && format!("{err:#}").contains(reason),
+            "{err:#}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::ToolCall(_) | ModelEvent::ProviderContext(_)))
+        );
+    }
+}
+
+#[test]
+fn item_done_without_terminal_array_replays_native_indices_in_visible_order() {
+    let a = message("a", Some("commentary"), "A");
+    let b = message("b", Some("final_answer"), "B");
+    let call = function(Some(json!("completed")), "{}");
+    let mut wire = String::new();
+    for event in [
+        json!({"type":"response.output_item.done","output_index":2,"item":call}),
+        json!({"type":"response.output_text.delta","output_index":1,"item_id":"b","content_index":0,"delta":"B"}),
+        json!({"type":"response.output_item.done","output_index":1,"item":b}),
+        json!({"type":"response.output_item.done","output_index":0,"item":a}),
+        json!({"type":"response.completed","response":{"status":"completed"}}),
+    ] {
+        wire.push_str(&format!("data: {event}\n\n"));
+    }
+    let mut decoder = Decoder::Responses(ResponsesDecoder::default());
+    let mut events = decoder.feed(wire.as_bytes()).unwrap();
+    events.extend(decoder.finish().unwrap());
+    assert_eq!(response_context(&events)["items"], json!([a, b, call]));
+    assert_eq!(displayed(&events), "AB");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|v| matches!(v, ModelEvent::ToolCall(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn conflicting_native_call_identity_never_authorizes_two_side_effects() {
+    let first = function(Some(json!("completed")), "{}");
+    let mut second = first.clone();
+    second["call_id"] = json!("distinct-call");
+    for conflict in ["item_id", "index"] {
+        let prefix = if conflict == "index" {
+            second["id"] = json!("distinct-item");
+            vec![
+                json!({"type":"response.output_item.done","output_index":0,"item":first}),
+                json!({"type":"response.output_item.done","output_index":0,"item":second}),
+            ]
+        } else {
+            vec![]
+        };
+        let (events, result) = decode(prefix, vec![first.clone(), second.clone()], true, 2, 97);
+        assert!(format!("{:#}", result.unwrap_err()).contains("conflicting"));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::ToolCall(_) | ModelEvent::ProviderContext(_)))
+        );
+    }
+}
+
+#[test]
+fn unambiguous_first_visible_delta_stays_live_and_later_parts_wait_for_order() {
+    let mut decoder = Decoder::Responses(ResponsesDecoder::default());
+    let mut send = |event: Value| {
+        decoder
+            .feed(format!("data: {event}\n\n").as_bytes())
+            .unwrap()
+    };
+    assert!(displayed(&send(json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"r"}}))).is_empty());
+    assert!(displayed(&send(json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"a","content":[]}}))).is_empty());
+    assert_eq!(
+        displayed(&send(
+            json!({"type":"response.output_text.delta","item_id":"a","content_index":0,"delta":"A"})
+        )),
+        "A"
+    );
+    assert!(displayed(&send(json!({"type":"response.output_text.delta","output_index":2,"item_id":"b","content_index":0,"delta":"B"}))).is_empty());
+    let reasoning = json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"opaque"});
+    let a = message("a", Some("commentary"), "A!");
+    let b = message("b", Some("final_answer"), "B.");
+    assert_eq!(
+        displayed(&send(
+            json!({"type":"response.output_item.done","output_index":1,"item":a})
+        )),
+        "!"
+    );
+    assert_eq!(
+        displayed(&send(
+            json!({"type":"response.output_item.done","output_index":2,"item":b})
+        )),
+        "B."
+    );
+    let end = send(
+        json!({"type":"response.completed","response":{"status":"completed","output":[reasoning,a,b]}}),
+    );
+    assert!(displayed(&end).is_empty());
+    assert_eq!(response_context(&end)["items"], json!([reasoning, a, b]));
+}

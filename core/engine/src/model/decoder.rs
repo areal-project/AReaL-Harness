@@ -111,6 +111,7 @@ pub(super) struct ChatDecoder {
     pub(super) stop_reason: Option<String>,
     pub(super) truncated: bool,
     final_usage_observed: bool,
+    cumulative_usage: Option<ModelUsage>,
     pub(super) content_bytes: usize,
     frames: SseFrames,
     finished: bool,
@@ -211,8 +212,21 @@ impl ChatDecoder {
                             )
                     })
                 });
-            self.usage_details.observe(&event["usage"]);
-            output.push(ModelEvent::Usage(usage));
+            // Chat 流里的 usage 是本次请求累计值；下游账本接收的是增量。
+            self.usage_details.observe_snapshot(&event["usage"]);
+            let first = self.cumulative_usage.is_none();
+            let previous = self.cumulative_usage.get_or_insert_with(Default::default);
+            let increment = ModelUsage {
+                input_tokens: usage.input_tokens.saturating_sub(previous.input_tokens),
+                cached_input_tokens: usage
+                    .cached_input_tokens
+                    .saturating_sub(previous.cached_input_tokens),
+                output_tokens: usage.output_tokens.saturating_sub(previous.output_tokens),
+            };
+            if first || increment != ModelUsage::default() {
+                previous.add_assign(&increment);
+                output.push(ModelEvent::Usage(increment));
+            }
         }
         for (choice_position, choice) in event["choices"]
             .as_array()
@@ -224,25 +238,32 @@ impl ChatDecoder {
                 bail!("unexpected model choice index");
             }
             let delta = &choice["delta"];
-            if let Some(reasoning) = delta["reasoning_content"].as_str() {
+            if self.finished {
+                for field in ["content", "refusal", "reasoning_content"] {
+                    anyhow::ensure!(
+                        delta[field].is_null() || delta[field].is_string(),
+                        "invalid {field} after completion"
+                    );
+                }
+            }
+            if let Some(reasoning) = delta["reasoning_content"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
                 anyhow::ensure!(!self.finished, "reasoning after completion");
                 anyhow::ensure!(
                     self.reasoning_bytes + reasoning.len() <= 1024 * 1024,
                     "reasoning exceeds 1 MiB"
                 );
                 self.reasoning_bytes += reasoning.len();
-                if !reasoning.is_empty() {
-                    output.push(ModelEvent::reasoning(reasoning));
-                }
+                output.push(ModelEvent::reasoning(reasoning));
             }
             if let Some(calls) = delta.get("tool_calls").filter(|v| !v.is_null()) {
-                anyhow::ensure!(!self.finished, "tool data after completion");
-                for (position, fragment) in calls
-                    .as_array()
-                    .context("invalid tool_calls")?
-                    .iter()
-                    .enumerate()
-                {
+                let calls = calls.as_array().context("invalid tool_calls")?;
+                if !calls.is_empty() {
+                    anyhow::ensure!(!self.finished, "tool data after completion");
+                }
+                for (position, fragment) in calls.iter().enumerate() {
                     let index = tool_index(
                         fragment,
                         self.event_number,
@@ -283,11 +304,11 @@ impl ChatDecoder {
                     }
                 }
             }
-            if let Some(text) = delta["content"]
-                .as_str()
-                .or_else(|| delta["refusal"].as_str())
-                .filter(|text| !text.is_empty())
-            {
+            // 网关可同时发送空正文和非空 refusal；两者都有文字时仍按原协议优先正文。
+            let text = ["content", "refusal"]
+                .into_iter()
+                .find_map(|field| delta[field].as_str().filter(|s| !s.is_empty()));
+            if let Some(text) = text {
                 self.content_bytes = self.content_bytes.saturating_add(text.len());
                 if self.finished {
                     bail!("text received after model completion");
@@ -355,10 +376,11 @@ pub(super) struct ResponsesDecoder {
     audio: String,
     finished: bool,
     done: bool,
-    contexts: Vec<Value>,
-    visible_text: String,
-    calls: Vec<ToolCall>,
-    item_ids: std::collections::HashSet<String>,
+    contexts: response_output::ResponseOutputs,
+    tool_item_ids: std::collections::BTreeMap<String, String>,
+    visible: response_output::VisibleOutput,
+    shape: ResponseStructure,
+    retain_limit: Option<usize>,
     budget: ToolCallBudget,
     reasoning: std::collections::BTreeMap<(String, ReasoningKind, usize), String>,
     reasoning_bytes: usize,
@@ -366,125 +388,191 @@ pub(super) struct ResponsesDecoder {
 }
 
 impl ResponsesDecoder {
+    #[cfg(test)]
     pub(super) fn new(limits: ToolCallLimits) -> Self {
+        Self::with_retain_limit(limits, MAX_SSE_BYTES)
+    }
+
+    pub(super) fn with_retain_limit(limits: ToolCallLimits, retain_limit: usize) -> Self {
         Self {
             budget: ToolCallBudget::new(limits),
+            retain_limit: Some(retain_limit),
             ..Self::default()
         }
     }
 
-    fn record_item(&mut self, item: &Value, output: &mut Vec<ModelEvent>) -> Result<()> {
-        match item["type"].as_str() {
+    fn record_item(
+        &mut self,
+        item: &Value,
+        output_index: Option<u64>,
+        output: &mut Vec<ModelEvent>,
+    ) -> Result<()> {
+        let (kind, id, single_limit) = match item["type"].as_str() {
             Some("message") => {
-                let id = item["id"].as_str().context("message item missing ID")?;
-                anyhow::ensure!(item["role"] == "assistant", "invalid output message role");
-                anyhow::ensure!(item["content"].is_array(), "invalid output message content");
                 anyhow::ensure!(
-                    !id.is_empty() && id.len() <= 256 && item.to_string().len() <= MAX_SSE_BYTES,
-                    "output message exceeds limit"
+                    item["role"] == "assistant" && item["content"].is_array(),
+                    "invalid output message"
                 );
-                if let Some(existing) = self
-                    .contexts
-                    .iter_mut()
-                    .find(|v| v["type"] == "message" && v["id"] == id)
-                {
+                (
+                    "message",
+                    item["id"].as_str().context("message item missing ID")?,
+                    MAX_SSE_BYTES,
+                )
+            }
+            Some("reasoning") => (
+                "reasoning",
+                item["id"].as_str().context("reasoning item missing ID")?,
+                256 * 1024,
+            ),
+            Some("function_call") => (
+                "function_call",
+                item["call_id"].as_str().context("missing call ID")?,
+                MAX_SSE_BYTES,
+            ),
+            Some("computer_call" | "custom_tool_call") => bail!("unsupported Responses tool type"),
+            _ => return Ok(()),
+        };
+        let pos = self.contexts.position((kind, id));
+        let bytes = response_output::json_bytes(item)?;
+        anyhow::ensure!(
+            bytes <= single_limit,
+            "{kind} context exceeds item byte limit"
+        );
+        if kind != "function_call" {
+            anyhow::ensure!(!id.is_empty() && id.len() <= 256, "invalid {kind} item ID");
+        }
+        match kind {
+            "message" => {
+                if let Some(i) = pos {
+                    let old = self.contexts.raw(i);
                     anyhow::ensure!(
-                        existing["content"] == item["content"],
+                        old["content"] == item["content"],
                         "conflicting message snapshot"
                     );
                     anyhow::ensure!(
-                        existing.get("phase").is_none()
-                            || item.get("phase").is_none()
-                            || existing["phase"] == item["phase"],
+                        old["phase"].is_null()
+                            || item["phase"].is_null()
+                            || old["phase"] == item["phase"],
                         "conflicting message phase"
                     );
-                    // 完整快照补充元数据；缺省字段不擦除已收到的阶段。
-                    existing
-                        .as_object_mut()
-                        .unwrap()
-                        .extend(item.as_object().unwrap().clone());
-                } else {
-                    anyhow::ensure!(self.contexts.len() < 128, "too many output items");
-                    self.contexts.push(item.clone());
                 }
             }
-            Some("reasoning") => {
-                let id = item["id"].as_str().context("reasoning item missing ID")?;
+            "reasoning" => {
+                for field in ["summary", "content"] {
+                    anyhow::ensure!(
+                        item[field].is_null() || item[field].is_array(),
+                        "invalid reasoning snapshot"
+                    );
+                }
+                if let Some(i) = pos {
+                    let old = self.contexts.raw(i);
+                    anyhow::ensure!(
+                        old["encrypted_content"].is_null()
+                            || item["encrypted_content"].is_null()
+                            || old["encrypted_content"] == item["encrypted_content"],
+                        "conflicting encrypted reasoning snapshot"
+                    );
+                    for field in ["summary", "content"] {
+                        if let (Some(before), Some(after)) =
+                            (old[field].as_array(), item[field].as_array())
+                        {
+                            anyhow::ensure!(
+                                after.len() >= before.len()
+                                    && before
+                                        .iter()
+                                        .zip(after)
+                                        .all(|(a, b)| a["type"] == b["type"]),
+                                "conflicting reasoning snapshot"
+                            );
+                        }
+                    }
+                }
                 for (field, kind, part_type) in [
                     ("summary", ReasoningKind::Summary, "summary_text"),
                     ("content", ReasoningKind::Text, "reasoning_text"),
                 ] {
                     if let Some(parts) = item[field].as_array() {
-                        anyhow::ensure!(parts.len() <= 64, "too many reasoning parts");
+                        anyhow::ensure!(
+                            !self
+                                .reasoning
+                                .range(
+                                    (id.to_owned(), kind, parts.len())
+                                        ..=(id.to_owned(), kind, usize::MAX)
+                                )
+                                .any(|(_, text)| !text.is_empty()),
+                            "streamed reasoning part absent from completed snapshot"
+                        );
                         for (index, part) in parts.iter().enumerate() {
                             if part["type"] == part_type {
-                                let text = part["text"]
-                                    .as_str()
-                                    .context("reasoning text must be a string")?;
-                                self.reasoning_part(id, kind, index, text, true, output)?;
+                                self.reasoning_part(
+                                    id,
+                                    kind,
+                                    index,
+                                    part["text"]
+                                        .as_str()
+                                        .context("reasoning text must be a string")?,
+                                    true,
+                                    output,
+                                )?;
+                            } else {
+                                anyhow::ensure!(
+                                    self.reasoning
+                                        .get(&(id.to_owned(), kind, index))
+                                        .is_none_or(String::is_empty),
+                                    "conflicting reasoning snapshot"
+                                );
                             }
                         }
                     }
                 }
-                anyhow::ensure!(
-                    item.to_string().len() <= 256 * 1024,
-                    "reasoning context exceeds 256 KiB"
-                );
-                if self.item_ids.insert(id.to_owned()) {
-                    anyhow::ensure!(self.contexts.len() < 64, "too many reasoning items");
-                    self.contexts.push(item.clone());
-                } else if let Some(existing) = self
-                    .contexts
-                    .iter_mut()
-                    .find(|v| v["type"] == "reasoning" && v["id"] == id)
-                {
-                    existing
-                        .as_object_mut()
-                        .unwrap()
-                        .extend(item.as_object().unwrap().clone());
-                }
             }
-            Some("function_call") => {
-                let id = item["call_id"].as_str().context("missing call ID")?;
+            _ => {
                 let name = item["name"].as_str().context("missing function name")?;
                 let arguments = item["arguments"]
                     .as_str()
                     .context("missing function arguments")?;
                 anyhow::ensure!(!id.is_empty() && id.is_ascii(), "invalid call ID");
                 anyhow::ensure!(!name.is_empty() && name.is_ascii(), "invalid function name");
-                if let Some(existing) = self.calls.iter().find(|call| call.id == id) {
+                if let Some(i) = pos {
+                    let old = self.contexts.raw(i);
                     anyhow::ensure!(
-                        existing.name == name && existing.arguments == arguments,
+                        old["name"] == name
+                            && old["arguments"] == arguments
+                            && (old["id"].is_null()
+                                || item["id"].is_null()
+                                || old["id"] == item["id"]),
                         "conflicting function call replay"
                     );
-                    // 终态快照可确认或撤回先前的完成状态；缺省字段不能擦除已有的未完成证据。
-                    if let Some(status) = item.get("status").filter(|status| !status.is_null()) {
-                        let context = self
-                            .contexts
-                            .iter_mut()
-                            .find(|context| {
-                                context["type"] == "function_call" && context["call_id"] == id
-                            })
-                            .context("missing retained function context")?;
-                        context["status"] = status.clone();
-                    }
                 } else {
                     self.budget
                         .reserve(true, [0; 3], [id.len(), name.len(), arguments.len()])?;
-                    // 参数可能在输出上限处截断；先保留有界原文，等待响应终态确认调用完整。
-                    // 保留 Responses 原始 item ID、参数字节与字段，用于后续 wire 回放。
-                    self.contexts.push(item.clone());
-                    self.calls.push(ToolCall {
-                        id: id.into(),
-                        name: name.into(),
-                        arguments: arguments.into(),
-                    });
+                }
+                // 同一原生项不能以两个 call_id 授权两次执行；旧端点可不提供该可选标识。
+                if let Some(native_id) = item["id"].as_str().filter(|s| !s.is_empty()) {
+                    if let Some(prior) = self.tool_item_ids.get(native_id) {
+                        anyhow::ensure!(prior == id, "conflicting function call replay");
+                    } else {
+                        self.shape.entry(native_id)?;
+                        self.tool_item_ids
+                            .insert(native_id.to_owned(), id.to_owned());
+                    }
                 }
             }
-            Some("computer_call" | "custom_tool_call") => bail!("unsupported Responses tool type"),
-            _ => {}
         }
-        Ok(())
+        let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
+        if let Some(i) = pos {
+            self.contexts
+                .merge(i, item, output_index, limit, single_limit)
+        } else {
+            self.contexts.insert(
+                (kind, id),
+                item,
+                output_index,
+                bytes,
+                limit,
+                &mut self.shape,
+            )
+        }
     }
 
     fn complete_response_output(
@@ -492,72 +580,31 @@ impl ResponsesDecoder {
         response: &Value,
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
-        if let Some(items) = response["output"].as_array() {
+        let items = response["output"].as_array();
+        if let Some(items) = items {
             for item in items {
-                self.record_item(item, output)?;
+                self.record_item(item, None, output)?;
             }
         }
-        // 这里只确认协议终态；参数 JSON 与 schema 由共享工具边界校验并返回可纠正错误。
-        // 未完成响应仍不得发布任何调用，不能把截断误当作一次普通工具失败。
-        for item in &self.contexts {
-            if item["type"] == "function_call"
-                && item
-                    .get("status")
-                    .is_some_and(|status| !status.is_null() && status != "completed")
-            {
+        let contexts = self.contexts.finish(items);
+        let mut calls = Vec::new();
+        for item in contexts.iter().filter(|i| i["type"] == "function_call") {
+            if !item["status"].is_null() && item["status"] != "completed" {
                 return Err(anyhow::Error::new(ModelFailure::Incomplete)
                     .context("completed response contains an unfinished function call"));
             }
+            calls.push(ToolCall {
+                id: item["call_id"].as_str().unwrap().into(),
+                name: item["name"].as_str().unwrap().into(),
+                arguments: item["arguments"].as_str().unwrap().into(),
+            });
         }
-        // 以终态 output 数组为权威顺序。done 事件的到达顺序不是消息语义顺序。
-        // 缺省 output 的旧兼容端点仍使用已完成 item，不能推测缺失的 phase。
-        let contexts = if let Some(items) = response["output"].as_array() {
-            let mut ordered = Vec::new();
-            for item in items {
-                if let Some(index) = self.contexts.iter().position(|v| {
-                    v["type"] == item["type"]
-                        && if v["type"] == "function_call" {
-                            v["call_id"] == item["call_id"]
-                        } else {
-                            v["id"] == item["id"]
-                        }
-                }) {
-                    ordered.push(self.contexts.remove(index));
-                }
-            }
-            // 兼容仅在 done 事件提供 item 的端点；已完成调用不丢失、不重放。
-            ordered.append(&mut self.contexts);
-            ordered
-        } else {
-            std::mem::take(&mut self.contexts)
-        };
-        let has_messages = contexts.iter().any(|v| v["type"] == "message");
-        if has_messages {
-            let text = super::response_message_text(&contexts);
-            let suffix = text
-                .strip_prefix(&self.visible_text)
-                .context("conflicting completed message text")?;
-            if !suffix.is_empty() {
-                output.push(ModelEvent::text(suffix));
-            }
-        }
-        let mut calls = Vec::new();
-        for item in &contexts {
-            if item["type"] == "function_call"
-                && let Some(index) = self
-                    .calls
-                    .iter()
-                    .position(|call| call.id == item["call_id"])
-            {
-                calls.push(self.calls.remove(index));
-            }
-        }
-        anyhow::ensure!(self.calls.is_empty(), "missing completed call context");
-        // 全部终态输出完成校验后才一次性发布工具；错误路径只保留已观察内容和真实计量。
+        self.visible.finish(&contexts, output)?;
+        // 所有快照、顺序和状态均已确认。中途失败的响应不会提前发出工具调用。
         if !contexts.is_empty() {
-            output.push(ModelEvent::ProviderContext(
-                json!({"type":"areal_response_output","items":contexts}),
-            ));
+            let mut native = json!({"type":"areal_response_output"});
+            native["items"] = Value::Array(contexts);
+            output.push(ModelEvent::ProviderContext(native));
         }
         output.extend(calls.into_iter().map(ModelEvent::ToolCall));
         Ok(())
@@ -576,13 +623,15 @@ impl ResponsesDecoder {
             !item_id.is_empty() && item_id.len() <= 256,
             "invalid reasoning item ID"
         );
-        anyhow::ensure!(index < 64, "reasoning part index exceeds limit");
+        ResponseStructure::part_len(index)?;
         let key = (item_id.to_owned(), kind, index);
-        anyhow::ensure!(
-            self.reasoning.contains_key(&key) || self.reasoning.len() < 128,
-            "too many reasoning parts"
-        );
-        let current = self.reasoning.entry(key).or_default();
+        let current = match self.reasoning.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                self.shape.entry(item_id)?;
+                entry.insert(String::new())
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        };
         // done/part.done/最终 output 都是同一前缀的快照，只补尚未透传的后缀。
         let delta = if snapshot {
             text.strip_prefix(current.as_str())
@@ -593,6 +642,14 @@ impl ResponsesDecoder {
         anyhow::ensure!(
             self.reasoning_bytes + delta.len() <= 1024 * 1024,
             "reasoning exceeds 1 MiB"
+        );
+        anyhow::ensure!(
+            delta.len()
+                <= self
+                    .retain_limit
+                    .unwrap_or(MAX_SSE_BYTES)
+                    .saturating_sub(self.reasoning_bytes),
+            "model response byte limit exceeded"
         );
         if !delta.is_empty() {
             self.reasoning_bytes += delta.len();
@@ -669,14 +726,20 @@ impl ResponsesDecoder {
             | "response.reasoning_summary_part.added"
             | "response.reasoning_summary_part.done") => {
                 let summary = kind.starts_with("response.reasoning_summary_");
-                let snapshot = !kind.ends_with(".delta");
+                if kind.contains("_part.") && event["part"]["type"] != "summary_text" {
+                    return Ok(());
+                }
                 let text = if kind.contains("_part.") {
                     &event["part"]["text"]
-                } else if snapshot {
+                } else if !kind.ends_with(".delta") {
                     &event["text"]
                 } else {
                     &event["delta"]
                 };
+                let text = text.as_str().context("reasoning text must be a string")?;
+                // 初始化帧可为空占位且可能晚于首个增量到达，不将空占位当作终态快照覆盖校验。
+                let snapshot =
+                    !(kind.ends_with(".delta") || kind.ends_with(".added") && text.is_empty());
                 self.reasoning_part(
                     event["item_id"]
                         .as_str()
@@ -692,23 +755,26 @@ impl ResponsesDecoder {
                         "content_index"
                     }]
                     .as_u64()
-                    .filter(|i| *i < 64)
-                    .context("invalid reasoning part index")? as usize,
-                    text.as_str().context("reasoning text must be a string")?,
+                    .and_then(|i| usize::try_from(i).ok())
+                    .context("invalid reasoning part index")?,
+                    text,
                     snapshot,
                     output,
                 )?;
             }
-            "response.output_text.delta" | "response.refusal.delta" => {
-                if let Some(delta) = event["delta"].as_str().filter(|v| !v.is_empty()) {
-                    anyhow::ensure!(
-                        self.visible_text.len() + delta.len() <= MAX_SSE_BYTES,
-                        "output text exceeds SSE size limit"
-                    );
-                    self.visible_text.push_str(delta);
-                    output.push(ModelEvent::text(delta));
-                }
-            }
+            "response.output_item.added" => self.visible.output_item(
+                &event["item"],
+                event["output_index"].as_u64(),
+                false,
+                output,
+            )?,
+            "response.output_text.delta" | "response.refusal.delta" => self.visible.delta(
+                &event,
+                event["type"] == "response.refusal.delta",
+                self.retain_limit.unwrap_or(MAX_SSE_BYTES),
+                &mut self.shape,
+                output,
+            )?,
             "response.audio.delta" => {
                 if let Some(delta) = event["delta"].as_str() {
                     self.audio.push_str(delta);
@@ -730,7 +796,9 @@ impl ResponsesDecoder {
             }
             "response.output_item.done" => {
                 let item = &event["item"];
-                self.record_item(item, output)?;
+                self.record_item(item, event["output_index"].as_u64(), output)?;
+                self.visible
+                    .output_item(item, event["output_index"].as_u64(), true, output)?;
                 if item["type"] == "image_generation_call"
                     && let Some(result) = item["result"].as_str()
                 {
@@ -821,6 +889,20 @@ impl UsageDetails {
             self.response_id = Some(id.to_owned());
         }
     }
+    fn observe_snapshot(&mut self, value: &Value) {
+        let mut current = Self::default();
+        current.observe(value);
+        // 未报告的可选详情在此次快照中仍是未知；相同累计统计不重复相加。
+        self.cached = current.cached.map(|v| v.max(self.cached.unwrap_or(0)));
+        self.cache_write = current
+            .cache_write
+            .map(|v| v.max(self.cache_write.unwrap_or(0)));
+        self.reasoning = current
+            .reasoning
+            .map(|v| v.max(self.reasoning.unwrap_or(0)));
+        self.seen = true;
+    }
+
     fn observe(&mut self, value: &Value) {
         // 缺失的可选计数保留 unknown；不改变现有预算使用的 ModelUsage。
         let cached = value
@@ -1047,6 +1129,34 @@ mod truncated_usage_tests {
     }
 
     #[test]
+    fn chat_cumulative_usage_counts_each_request_once_even_with_duplicate_trailers() {
+        let mut d = Decoder::Chat(ChatDecoder::default());
+        let mut total = ModelUsage::default();
+        for value in [
+            json!({"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":1}}),
+            json!({"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}),
+            json!({"choices":[],"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":80},"completion_tokens":2}}),
+            json!({"choices":[],"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":80},"completion_tokens":2}}),
+        ] {
+            for event in d.feed(format!("data: {value}\n\n").as_bytes()).unwrap() {
+                if let ModelEvent::Usage(u) = event {
+                    total.add_assign(&u);
+                }
+            }
+        }
+        d.finish().unwrap();
+        assert_eq!(
+            (
+                total.input_tokens,
+                total.cached_input_tokens,
+                total.output_tokens
+            ),
+            (100, 80, 2)
+        );
+        assert_eq!(d.usage_details()["cachedInputTokens"], 80);
+    }
+
+    #[test]
     fn intermediate_usage_before_length_is_not_final_consumption() {
         let mut decoder = Decoder::Chat(ChatDecoder::default());
         decoder.feed(b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n").unwrap();
@@ -1098,6 +1208,97 @@ mod truncated_usage_tests {
                 matches!(decoder, Decoder::Chat(ref chat) if chat.stop_reason.as_deref() == Some("length"))
             );
         }
+    }
+
+    #[test]
+    fn chat_trailing_empty_fields_succeed_while_nonempty_post_completion_fails() {
+        let mut ok = Decoder::Chat(ChatDecoder::default());
+        for frame in [
+            json!({"choices":[{"index":0,"delta":{"reasoning_content":"plan"},"finish_reason":null}]}),
+            json!({"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}),
+            json!({"choices":[{"index":0,"delta":{"content":"","reasoning_content":"","tool_calls":[]},"finish_reason":null}],"usage":{"prompt_tokens":9,"completion_tokens":3}}),
+        ] {
+            ok.feed(format!("data: {frame}\n\n").as_bytes()).unwrap();
+        }
+        ok.feed(b"data: [DONE]\n\n").unwrap();
+        assert!(ok.done());
+
+        for (bad_delta, expected) in [
+            (
+                json!({"reasoning_content":"late"}),
+                "reasoning after completion",
+            ),
+            (
+                json!({"content":"","refusal":"late","reasoning_content":"","tool_calls":[]}),
+                "text received after model completion",
+            ),
+            (
+                json!({"reasoning_content":["late"]}),
+                "invalid reasoning_content after completion",
+            ),
+            (
+                json!({"content":"","refusal":{"text":"late"}}),
+                "invalid refusal after completion",
+            ),
+            (
+                json!({"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]}),
+                "tool data after completion",
+            ),
+            (json!({"tool_calls":"bad"}), "invalid tool_calls"),
+        ] {
+            let mut d = Decoder::Chat(ChatDecoder::default());
+            d.feed(b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+                .unwrap();
+            let err = d
+                .feed(
+                    format!(
+                        "data: {}\n\n",
+                        json!({"choices":[{"index":0,"delta":bad_delta,"finish_reason":null}]})
+                    )
+                    .as_bytes(),
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err:#}").contains(expected),
+                "expected {expected}, got {err:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_text_prefers_nonempty_content_then_refusal() {
+        for (content, expected) in [("", "refused"), ("answer", "answer")] {
+            let mut decoder = Decoder::Chat(ChatDecoder::default());
+            let frame = json!({"choices":[{"index":0,"delta":{"content":content,"refusal":"refused"},"finish_reason":"stop"}]});
+            let events = decoder
+                .feed(format!("data: {frame}\n\n").as_bytes())
+                .unwrap();
+            assert!(matches!(events.as_slice(), [ModelEvent::TextDelta(text)] if text == expected));
+            decoder.finish().unwrap();
+        }
+    }
+
+    #[test]
+    fn responses_late_empty_part_added_and_non_summary_parts_do_not_conflict() {
+        let mut d = Decoder::Responses(ResponsesDecoder::default());
+        for frame in [
+            json!({"type":"response.reasoning_summary_text.delta","item_id":"rs_1","summary_index":0,"delta":"step 1"}),
+            json!({"type":"response.reasoning_summary_part.added","item_id":"rs_1","summary_index":0,"part":{"type":"summary_text","text":""}}),
+            json!({"type":"response.reasoning_summary_part.added","item_id":"rs_1","summary_index":1,"part":{"type":"other_part"}}),
+            json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"step 1"}]}]}}),
+        ] {
+            d.feed(format!("data: {frame}\n\n").as_bytes()).unwrap();
+        }
+        assert!(d.done());
+
+        let mut conflict = Decoder::Responses(ResponsesDecoder::default());
+        conflict
+            .feed(b"data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"summary_index\":0,\"delta\":\"step 1\"}\n\n")
+            .unwrap();
+        let err = conflict
+            .feed(b"data: {\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_1\",\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"different\"}}\n\n")
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("conflicting reasoning snapshot"));
     }
 }
 
@@ -1444,7 +1645,12 @@ mod tests {
         let mut decoder = Decoder::Responses(ResponsesDecoder::default());
         decoder.feed(response_frame(json!({"type":"response.reasoning_summary_text.delta","item_id":"r","summary_index":0,"delta":"prefix"})).as_bytes()).unwrap();
         assert!(decoder.feed(response_frame(json!({"type":"response.reasoning_summary_text.done","item_id":"r","summary_index":0,"text":"different"})).as_bytes()).is_err());
-        for index in [json!(-1), json!(64), json!(u64::MAX), json!(null)] {
+        for index in [
+            json!(-1),
+            json!(usize::MAX / 2),
+            json!(u64::MAX),
+            json!(null),
+        ] {
             let mut decoder = Decoder::Responses(ResponsesDecoder::default());
             assert!(decoder.feed(response_frame(json!({"type":"response.reasoning_text.delta","item_id":"r","content_index":index,"delta":"x"})).as_bytes()).is_err());
         }

@@ -95,6 +95,13 @@ pub(super) fn encode(body: &Value, hints: &Value) -> Result<Value, ()> {
         }
     }
     let mut value = json!({"model":model,"input":output,"instructions":if instructions.is_empty() { "You are a helpful assistant.".into() } else { instructions.join("\n\n") },"stream":true,"store":false,"include":["reasoning.encrypted_content"]});
+    if let Some(key) = body.get("prompt_cache_key").filter(|v| !v.is_null()) {
+        let key = key
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_graphic()))
+            .ok_or(())?;
+        value["prompt_cache_key"] = json!(key);
+    }
     for field in ["service_tier", "parallel_tool_calls"] {
         if let Some(field_value) = body.get(field) {
             value[field] = field_value.clone();

@@ -119,7 +119,51 @@ fn basis(
     }
 }
 
+struct ContextHistory {
+    messages: Vec<Message>,
+    logical: Thread,
+}
+
+pub(crate) struct ContextReading {
+    pub(crate) messages: Vec<Message>,
+    pub(crate) usage: ContextUsage,
+    pub(crate) estimated_input_tokens: Option<u64>,
+    pub(crate) output_limit_tokens: Option<usize>,
+}
+
 impl Engine {
+    async fn context_history(
+        self: &Arc<Self>,
+        thread: Thread,
+        policy: model::HistoryThinking,
+    ) -> anyhow::Result<ContextHistory> {
+        let engine = self.clone();
+        // 普通热会话不占冷读槽，不能让短请求排在其他会话的长归档或 Fork 读取后面。
+        let permit = if thread.history_archive.is_some() || thread.conversation.is_some() {
+            Some(self.store.model_page_permit().await?)
+        } else {
+            None
+        };
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let view = engine.store.model_thread(&thread, policy)?;
+            let messages = model::project_history(
+                crate::history::history_with_tool_sources(&view, &engine.store, None)?,
+                policy,
+            );
+            let logical = if view.model_history_seed().is_some() {
+                crate::history::logical_history(&view, &engine.store)?
+            } else {
+                match view {
+                    std::borrow::Cow::Owned(view) => view,
+                    std::borrow::Cow::Borrowed(_) => thread,
+                }
+            };
+            Ok(ContextHistory { messages, logical })
+        })
+        .await?
+    }
+
     pub(crate) fn context_configuration(
         &self,
         thread: &Thread,
@@ -150,25 +194,32 @@ impl Engine {
 
     fn context_estimate(
         &self,
-        thread: &Thread,
+        history: &ContextHistory,
+        prefix: &[Message],
         messages: &[Message],
         schemas: &[Value],
         registry: Option<&tools::Registry>,
-        model: &dyn Model,
     ) -> anyhow::Result<ContextEstimate> {
-        let original = crate::history::history_for(thread, &self.store, model)?;
-        let logical = crate::history::logical_history(thread, &self.store)?;
+        let logical = &history.logical;
         let attachments: Vec<_> = logical
             .turns
             .iter()
             .flat_map(|turn| &turn.items)
             .filter_map(|item| match item {
-                Item::UserMessage { content, .. } => Some(
-                    content
+                Item::UserMessage { content, .. }
+                    if content
                         .iter()
-                        .map(|input| crate::history::uploaded_content(input, thread, &self.store))
-                        .collect::<anyhow::Result<Vec<_>>>(),
-                ),
+                        .any(|input| !matches!(input, Input::Text { .. })) =>
+                {
+                    Some(
+                        content
+                            .iter()
+                            .map(|input| {
+                                crate::history::uploaded_content(input, logical, &self.store)
+                            })
+                            .collect::<anyhow::Result<Vec<_>>>(),
+                    )
+                }
                 _ => None,
             })
             .collect::<anyhow::Result<_>>()?;
@@ -176,12 +227,17 @@ impl Engine {
             .turns
             .last()
             .filter(|turn| turn.instruction_snapshot.is_some());
-        let summary = thread
+        let summary = logical
             .context_checkpoint
             .as_ref()
             .map(crate::history::summary_message);
         let mut parts = vec![part(Kind::Other, "请求封套", 512)];
-        for message in messages {
+        let recorded = std::ptr::eq(messages, history.messages.as_slice());
+        for (message, recorded) in prefix
+            .iter()
+            .map(|m| (m, false))
+            .chain(messages.iter().map(|m| (m, recorded)))
+        {
             if let Some(output) = message.responses_output() {
                 // 与实际 Responses 投影同一计量边界，不再重复统计 Chat 兼容正文和调用。
                 parts.push(part(Kind::Other, "消息封套", 16));
@@ -197,7 +253,7 @@ impl Engine {
             }
             let text = message.text_content();
             let cost = context::text_tokens(&text);
-            let preserved = original.iter().any(|source| source == message);
+            let preserved = recorded || history.messages.contains(message);
             let instruction = instruction.filter(|turn| {
                 message.role == "system"
                     && turn.instruction_snapshot.as_deref() == Some(text.as_str())
@@ -352,7 +408,9 @@ impl Engine {
             context::text_tokens(&encoded) - before,
         ));
         let parts = group(parts);
-        let tokens = context::request_tokens(messages, schemas)? as u64;
+        let tokens = context::estimate_tokens(prefix)
+            .saturating_add(context::request_tokens(messages, schemas)?)
+            as u64;
         anyhow::ensure!(
             parts.iter().map(|part| part.estimated_tokens).sum::<u64>() == tokens,
             "context attribution does not match request estimate"
@@ -361,29 +419,37 @@ impl Engine {
     }
 
     pub(crate) async fn publish_context_usage(
-        &self,
+        self: &Arc<Self>,
         cell: &Cell,
         messages: &[Message],
         schemas: &[Value],
         configuration: &areal_protocol::desktop::EffectiveConfig,
         model: &dyn Model,
     ) -> anyhow::Result<()> {
-        let mut state = cell.state.lock().await;
-        let estimate = self.context_estimate(
-            &state.thread,
-            messages,
-            schemas,
-            state
+        let (thread, owner, registry) = {
+            let state = cell.state.lock().await;
+            let active = state
                 .active
                 .as_ref()
-                .and_then(|active| active.registry.as_ref().ok()),
-            model,
-        )?;
-        let basis = basis(configuration, Some(model), state.thread.turns.last());
+                .context("active context owner missing")?;
+            (
+                state.thread.clone(),
+                active.id.clone(),
+                active.registry.as_ref().ok().cloned(),
+            )
+        };
+        let basis = basis(configuration, Some(model), thread.turns.last());
+        let history = self
+            .context_history(thread, model.history_thinking())
+            .await?;
+        let estimate =
+            self.context_estimate(&history, &[], messages, schemas, registry.as_ref())?;
+        let mut state = cell.state.lock().await;
         let active = state
             .active
             .as_mut()
-            .context("active context owner missing")?;
+            .filter(|active| active.id == owner)
+            .context("active context owner changed")?;
         active.context_sequence += 1;
         active.context_usage = Some(ContextUsage::Ready {
             basis,
@@ -396,90 +462,111 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) async fn context_usage(
-        &self,
+    pub(crate) async fn context_reading(
+        self: &Arc<Self>,
         cell: &Cell,
         thread: &Thread,
-    ) -> anyhow::Result<ContextUsage> {
-        let (active, configuration, model) = {
-            let state = cell.state.lock().await;
-            if let Some(reading) = state
-                .active
-                .as_ref()
-                .and_then(|active| active.context_usage.clone())
-            {
-                return Ok(reading);
-            }
-            let configuration = self.context_configuration(thread, state.active.is_some());
-            let model = state
-                .active
-                .as_ref()
-                .map(|active| active.model.clone())
-                .or_else(|| self.configured_model(&configuration).ok());
-            (state.active.is_some(), configuration, model)
+        active: Option<(Arc<dyn Model>, Option<ContextUsage>)>,
+    ) -> anyhow::Result<ContextReading> {
+        let is_active = active.is_some();
+        let configuration = self.context_configuration(thread, is_active);
+        let (model, reading) = match active {
+            Some((model, reading)) => (Some(model), reading),
+            None => (self.configured_model(&configuration).ok(), None),
         };
         let basis = basis(&configuration, model.as_deref(), thread.turns.last());
+        let policy = model
+            .as_deref()
+            .map_or(model::HistoryThinking::Omit, Model::history_thinking);
+        let history = self.context_history(thread.clone(), policy).await?;
+        let output_limit_tokens = model
+            .as_ref()
+            .and_then(|m| m.capabilities().max_output_tokens);
+        let finish = |messages, usage, estimated_input_tokens| ContextReading {
+            messages,
+            usage,
+            estimated_input_tokens,
+            output_limit_tokens,
+        };
         let Some(model) = model else {
-            return Ok(ContextUsage::Unavailable {
-                basis,
-                budget: None,
-                reason: ContextUnavailable::ModelUnavailable,
-            });
+            return Ok(finish(
+                history.messages,
+                ContextUsage::Unavailable {
+                    basis,
+                    budget: None,
+                    reason: ContextUnavailable::ModelUnavailable,
+                },
+                None,
+            ));
         };
         let budget = budget(&self.limits, model.as_ref())?;
-        if active {
-            return Ok(ContextUsage::Unavailable {
-                basis,
-                budget: Some(budget),
-                reason: ContextUnavailable::AwaitingRequest,
-            });
+        if is_active && reading.is_none() {
+            return Ok(finish(
+                history.messages,
+                ContextUsage::Unavailable {
+                    basis,
+                    budget: Some(budget),
+                    reason: ContextUnavailable::AwaitingRequest,
+                },
+                None,
+            ));
         }
-        let logical = crate::history::logical_history(thread, &self.store)?;
-        if logical
-            .turns
-            .last()
-            .is_some_and(|turn| turn.instruction_snapshot.is_some() && turn.configuration.is_none())
-        {
-            return Ok(ContextUsage::Unavailable {
-                basis,
-                budget: Some(budget),
-                reason: ContextUnavailable::InstructionBasisChanged,
-            });
-        }
-        if let Some(previous) = logical
-            .turns
-            .last()
-            .and_then(|turn| turn.configuration.as_ref())
-        {
-            let mut current = self.freeze_configuration(configuration.clone());
-            current.revision = previous.revision;
-            let mut previous = previous.clone();
-            for value in [&mut current, &mut previous] {
-                value.context_window = None;
-                value.parameters.context_window_tokens = None;
-                if let Some(provider) = &mut value.provider {
-                    provider.context_source = None;
-                    provider.parameters.context_window_tokens = None;
-                    for parameters in provider.model_parameters.values_mut() {
-                        parameters.context_window_tokens = None;
-                    }
-                    provider
-                        .model_parameters
-                        .retain(|_, parameters| *parameters != Default::default());
-                }
+        let logical = &history.logical;
+        let basis_changed = || {
+            if let Some(instructions) = logical
+                .turns
+                .last()
+                .filter(|turn| turn.configuration.is_none())
+                .and_then(|turn| turn.instruction_snapshot.as_deref())
+            {
+                // 无 Runtime 的普通 headless Chat 可只保存这一条常量，不需要臆造旧配置。
+                return !(thread.desktop.is_none()
+                    && self.runtime.is_none()
+                    && !thread.is_read_only_side()
+                    && model.replay_protocol() == Some(model::ModelProtocol::ChatCompletions)
+                    && instructions == model::CHAT_RUNTIME_STATUS);
             }
-            if current != previous {
-                return Ok(ContextUsage::Unavailable {
+            if let Some(previous) = logical
+                .turns
+                .last()
+                .and_then(|turn| turn.configuration.as_ref())
+            {
+                let mut current = self.freeze_configuration(configuration.clone());
+                current.revision = previous.revision;
+                let mut previous = previous.clone();
+                for value in [&mut current, &mut previous] {
+                    value.context_window = None;
+                    value.parameters.context_window_tokens = None;
+                    if let Some(provider) = &mut value.provider {
+                        provider.context_source = None;
+                        provider.parameters.context_window_tokens = None;
+                        for parameters in provider.model_parameters.values_mut() {
+                            parameters.context_window_tokens = None;
+                        }
+                        provider
+                            .model_parameters
+                            .retain(|_, parameters| *parameters != Default::default());
+                    }
+                }
+                return current != previous;
+            }
+            false
+        };
+        if !is_active && basis_changed() {
+            return Ok(finish(
+                history.messages,
+                ContextUsage::Unavailable {
                     basis,
                     budget: Some(budget),
                     reason: ContextUnavailable::InstructionBasisChanged,
-                });
-            }
+                },
+                None,
+            ));
         }
         let schemas = self
             .visible_tools(cell, &configuration, thread.desktop.is_some(), thread)
             .await;
-        let mut messages = self.request_prefix(
+        let prefix = self.request_prefix(
             cell,
             &configuration,
             logical
@@ -487,55 +574,86 @@ impl Engine {
                 .last()
                 .and_then(|turn| turn.instruction_snapshot.as_deref()),
         );
-        messages.extend(crate::history::history_for(
-            thread,
-            &self.store,
-            model.as_ref(),
-        )?);
+        if let Some(usage) = reading {
+            // 运行读数绑定最后一次已组装请求；旧 budget 仍表示同一模型的已记录历史。
+            let tokens = matches!(usage, ContextUsage::Ready { .. })
+                .then(|| context::request_tokens(&prefix, &schemas))
+                .transpose()?
+                .map(|overhead| {
+                    context::estimate_tokens(&history.messages).saturating_add(overhead) as u64
+                });
+            return Ok(finish(history.messages, usage, tokens));
+        }
         let registry = self.managed_registry(thread, cell.research).ok();
         let estimate = self.context_estimate(
-            thread,
-            &messages,
+            &history,
+            &prefix,
+            &history.messages,
             &schemas,
             registry.as_ref(),
-            model.as_ref(),
         )?;
-        Ok(ContextUsage::Ready {
-            basis,
-            budget,
-            scope: ContextScope::RecordedHistory,
-            estimate,
-        })
+        let tokens = estimate.tokens;
+        Ok(finish(
+            history.messages,
+            ContextUsage::Ready {
+                basis,
+                budget,
+                scope: ContextScope::RecordedHistory,
+                estimate,
+            },
+            Some(tokens),
+        ))
     }
 
     pub(crate) async fn session_usage(&self, thread: &Thread) -> anyhow::Result<Value> {
-        let thread = self.store.hydrate(thread.clone()).await?;
-        let mut usage = areal_protocol::ModelUsage::default();
-        let mut generation = GenerationStats::default();
-        let (mut known, mut unknown, mut partial) = (0, 0, 0);
-        for turn in &thread.turns {
-            if let Some(value) = &turn.usage {
-                usage.add_assign(value);
-                known += 1;
-            } else {
-                unknown += 1;
+        let totals = self
+            .store
+            .fold_own_turn_usage(thread, SessionUsage::add)
+            .await?;
+        Ok(json!({
+            "usage":(totals.known > 0).then_some(totals.usage), "generation":totals.generation,
+            "knownTurns":totals.known, "unknownTurns":totals.unknown, "partialTurns":totals.partial,
+            "scope":"ownTurns",
+        }))
+    }
+}
+
+#[derive(Default)]
+struct SessionUsage {
+    usage: areal_protocol::ModelUsage,
+    generation: GenerationStats,
+    known: u64,
+    unknown: u64,
+    partial: u64,
+}
+
+impl SessionUsage {
+    fn add(
+        &mut self,
+        usage: Option<&areal_protocol::ModelUsage>,
+        generation: Option<&GenerationStats>,
+    ) {
+        if let Some(usage) = usage {
+            self.usage.add_assign(usage);
+            self.known += 1;
+            if generation.is_none_or(|g| g.missing_usage_requests > 0) {
+                self.partial += 1;
             }
-            if let Some(value) = &turn.generation {
-                generation.output_tokens += value.output_tokens;
-                generation.duration_ms += value.duration_ms;
-                generation.measured_requests += value.measured_requests;
-                generation.unmeasured_requests += value.unmeasured_requests;
-                generation.usage_requests += value.usage_requests;
-                generation.missing_usage_requests += value.missing_usage_requests;
-                if turn.usage.is_some() && value.missing_usage_requests > 0 {
-                    partial += 1;
-                }
-            } else if turn.usage.is_some() {
-                partial += 1;
-            }
+        } else {
+            self.unknown += 1;
         }
-        Ok(
-            json!({"usage":(known > 0).then_some(usage),"generation":generation,"knownTurns":known,"unknownTurns":unknown,"partialTurns":partial,"scope":"ownTurns"}),
-        )
+        if let Some(source) = generation {
+            let g = &mut self.generation;
+            g.output_tokens = g.output_tokens.saturating_add(source.output_tokens);
+            g.duration_ms = g.duration_ms.saturating_add(source.duration_ms);
+            g.measured_requests = g.measured_requests.saturating_add(source.measured_requests);
+            g.unmeasured_requests = g
+                .unmeasured_requests
+                .saturating_add(source.unmeasured_requests);
+            g.usage_requests = g.usage_requests.saturating_add(source.usage_requests);
+            g.missing_usage_requests = g
+                .missing_usage_requests
+                .saturating_add(source.missing_usage_requests);
+        }
     }
 }

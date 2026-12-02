@@ -570,6 +570,9 @@ impl Model for MeteredModel {
     fn supports_prefix_summary(&self) -> bool {
         self.inner.supports_prefix_summary()
     }
+    fn supports_quoted_summary_retry(&self) -> bool {
+        self.inner.supports_quoted_summary_retry()
+    }
     fn capabilities(&self) -> ModelCapabilities {
         self.inner.capabilities()
     }
@@ -771,6 +774,9 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl Model for Known {
+        fn supports_quoted_summary_retry(&self) -> bool {
+            true
+        }
         fn name(&self) -> &str {
             "known"
         }
@@ -873,6 +879,7 @@ mod tests {
         let nested = SharedModel::new(budget.wrap(pool), 2, 10).unwrap();
         let configured = nested.configure(&Default::default()).unwrap();
         let switched = configured.share_capacity(Arc::new(Known));
+        assert!(switched.supports_quoted_summary_retry());
         for purpose in [RequestPurpose::Solve, RequestPurpose::Summary] {
             let mut stream = switched
                 .chat_for(vec![Message::text("user", "work")], vec![], purpose)

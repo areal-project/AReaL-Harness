@@ -1,6 +1,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,13 +56,15 @@ fn walk_scoped(
 ) -> crate::Result<()> {
     fn scan(
         turns: &[Turn],
+        newer: Option<&Turn>,
         visit: &mut impl FnMut(&Turn, &Item, bool) -> crate::Result<bool>,
     ) -> crate::Result<bool> {
         let oldest_turn = turns.iter().position(|turn| !turn.items.is_empty());
         for (turn_index, turn) in turns.iter().enumerate().rev() {
+            let authoritative = newer.filter(|header| header.id == turn.id).unwrap_or(turn);
             for (item_index, item) in turn.items.iter().enumerate().rev() {
                 if visit(
-                    turn,
+                    authoritative,
                     item,
                     Some(turn_index) == oldest_turn && item_index == 0,
                 )? {
@@ -71,9 +74,11 @@ fn walk_scoped(
         }
         Ok(false)
     }
-    if scan(&thread.turns, &mut visit)? || !walk_archive {
+    if scan(&thread.turns, None, &mut visit)? || !walk_archive {
         return Ok(());
     }
+    // 只有相邻段边界上的同一 Turn 能延续；最新切片即使没有 item 也持有权威终态。
+    let mut boundary = thread.turns.first().map(Cow::Borrowed);
     let mut cursor = thread.history_archive.clone();
     let mut seen = std::collections::HashSet::new();
     while let Some(reference) = cursor {
@@ -81,8 +86,17 @@ fn walk_scoped(
             return Err(crate::Error::Storage("cyclic history archive".into()));
         }
         let segment = read_segment(root, &reference.head).map_err(storage)?;
-        if scan(&segment.turns, &mut visit)? {
+        if scan(&segment.turns, boundary.as_deref(), &mut visit)? {
             break;
+        }
+        if let Some(mut oldest) = segment.turns.into_iter().next()
+            && boundary
+                .as_ref()
+                .is_none_or(|header| header.id != oldest.id)
+        {
+            // 去掉冷段的正文再移动头部；小分页不应为读元数据复制整轮工具输出。
+            oldest.items = Vec::new();
+            boundary = Some(Cow::Owned(oldest));
         }
         cursor = segment.previous;
     }
