@@ -257,7 +257,7 @@ try {
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await until(async () => project(await snapshot())?.state?.connected, "project connected");
-  await page.getByRole("button", { name: "更改权限", exact: true }).click();
+  await page.getByRole("button", { name: /^更改权限/ }).click();
   await page.getByRole("menuitemradio", { name: /^请求审批/ }).click();
   await page.getByTestId("chat-input").fill("HANDOFF_GUI_INPUT");
   await page.getByTestId("chat-send-button").click();

@@ -188,6 +188,11 @@ export function ComposerModelMenu({
         </span>
       </TitleTooltip>
     );
+  const chooseModelLabel = t("chat.composer.chooseModel");
+  const modelTriggerAriaLabel =
+    label === chooseModelLabel ? chooseModelLabel : `${chooseModelLabel} · ${label}`;
+  const effortDisplayLabel = fast ? `Fast · ${effortLabel}` : effortLabel;
+  const effortTriggerAriaLabel = `${t("chat.composer.chooseEffort")} · ${effortDisplayLabel}`;
   return (
     <div className="composer-model-controls">
       <Popover
@@ -209,7 +214,7 @@ export function ComposerModelMenu({
             <Button
               type="button"
               variant="ghost"
-              aria-label={t("chat.composer.chooseModel")}
+              aria-label={modelTriggerAriaLabel}
               title={modelLabel}
               disabled={disabled || pending}
               aria-busy={pending || undefined}
@@ -328,8 +333,8 @@ export function ComposerModelMenu({
               <Button
                 type="button"
                 variant="ghost-subtle"
-                aria-label={t("chat.composer.chooseEffort")}
-                title={fast ? `Fast · ${effortLabel}` : effortLabel}
+                aria-label={effortTriggerAriaLabel}
+                title={effortDisplayLabel}
                 disabled={disabled || pending}
                 aria-busy={pending || undefined}
                 className="min-w-0 max-w-55 shrink-0 gap-1"
@@ -338,7 +343,7 @@ export function ComposerModelMenu({
           >
             {fast && <Zap size={14} className="composer-fast-indicator" aria-hidden="true" />}
             <span className="truncate font-normal text-foreground-subtle">
-              {fast ? `Fast · ${effortLabel}` : effortLabel}
+              {effortDisplayLabel}
             </span>
           </PopoverTrigger>
           <PopoverContent

@@ -319,7 +319,7 @@ try {
   // 旅程 W2：发送 → 审批卡出现、输入框仍在 → 审批中继续排队 → 允许 → 本轮完成。
   stage = "coldStartFirstSend";
   const input = page.getByTestId("chat-input").first();
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   await input.fill("给 src/math.ts 加一个 clamp 函数");
   await sendReady(page);
@@ -475,7 +475,7 @@ try {
 
   // FM-CHAT-04：中途切换模型后发下一条引导消息，核对出站请求命中新模型且前序轮次完整。
   stage = "modelSwitchNextTurn";
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture-alt", exact: true }).click();
   await input.fill("切换模型后的引导消息");
   await sendReady(page);
@@ -511,7 +511,7 @@ try {
     priorTurnsIntact: true,
   });
   // 切回默认 fixture，保持后续 W2b/W3/W6 基线一致。
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
 
   // FM-CHAT-05：生成中触发停止/取消，核对权威中断态，并验证随后可继续发新消息完成。

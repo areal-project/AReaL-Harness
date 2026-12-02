@@ -332,7 +332,7 @@ try {
     "provider catalog",
   );
   const input = () => page.getByTestId("chat-input");
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   await input().fill("hold queue");
   await button("发送").click();

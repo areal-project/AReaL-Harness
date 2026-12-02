@@ -546,7 +546,7 @@ export function desktopSettingsSmoke(scratch, workspace) {
         assert.equal(activation.state, "ready", "explicitly activate the persisted Thread's Core");
         assert.ok(activation.serviceGeneration);
         assert.equal(received.length, requestsBefore, "Core activation does not submit a Turn");
-        await button("更改权限").click();
+        await button(/^更改权限/).click();
         await page.getByRole("menuitemradio", { name: /^完全访问/ }).click();
         await until(async () => {
           const thread = await readThread(terminalThread);

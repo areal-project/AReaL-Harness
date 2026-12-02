@@ -252,7 +252,7 @@ try {
   const send = page.getByTestId("chat-send-button");
   for (const name of ["completed", "interrupted", "failed"]) {
     if (cases.length > 0) await createProjectConversation(page, "demo");
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
     activeCase = { name, rounds: 0, observed: Promise.withResolvers() };
     const previous = await workbench.getAttribute("data-thread-id");

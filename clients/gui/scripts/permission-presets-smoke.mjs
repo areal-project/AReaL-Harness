@@ -436,7 +436,7 @@ async function closeOwned() {
   host = undefined;
 }
 async function choosePreset(preset, capture = false) {
-  await page.getByRole("button", { name: "更改权限", exact: true }).click();
+  await page.getByRole("button", { name: /^更改权限/ }).click();
   const choices = page.getByRole("menuitemradio");
   await choices.first().waitFor();
   assert.equal(
@@ -453,12 +453,12 @@ async function choosePreset(preset, capture = false) {
   await page.getByRole("menuitemradio", { name: new RegExp(`^${preset.label}`) }).click();
 }
 async function assertSelectedPreset(preset, label, capture = false) {
-  const chooseModel = page.getByRole("button", { name: "选择模型", exact: true });
+  const chooseModel = page.getByRole("button", { name: /^选择模型/ });
   if (await chooseModel.isVisible()) {
     await chooseModel.click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
   }
-  await page.getByRole("button", { name: "更改权限", exact: true }).click();
+  await page.getByRole("button", { name: /^更改权限/ }).click();
   const choice = page.getByRole("menuitemradio", { name: new RegExp(`^${preset.label}`) });
   assert.equal(await choice.getAttribute("aria-checked"), "true", label);
   const alignment = await choice.evaluate((element) => {
@@ -560,7 +560,7 @@ try {
     await selectConversation(page, threadId);
     const preset = presets.find((item) => item.id === id);
     assertPreset((await readCoreThread(threadId)).desktop.configuration, preset);
-    await page.getByRole("button", { name: "更改权限", exact: true }).click();
+    await page.getByRole("button", { name: /^更改权限/ }).click();
     assert.equal(
       await page
         .getByRole("menuitemradio", { name: new RegExp(`^${preset.label}`) })

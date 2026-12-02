@@ -96,8 +96,8 @@ describe("composer model provider identity", () => {
         onClose: vi.fn(),
       }),
     );
-    expect(markup).toContain('aria-label="chat.composer.chooseModel"');
-    expect(markup).toContain('aria-label="chat.composer.chooseEffort"');
+    expect(markup).toContain('aria-label="chat.composer.chooseModel · Shared model"');
+    expect(markup).toContain('aria-label="chat.composer.chooseEffort · custom-effort"');
     expect(markup).toContain('aria-description="custom-effort"');
   });
 
@@ -206,8 +206,10 @@ describe("composer confirmed Fast status", () => {
         onClose: vi.fn(),
       }),
     );
+    const expectedEffort =
+      serviceTier === "fast" ? "Fast · chat.composer.effort.max" : "chat.composer.effort.max";
     expect(markup.includes("Fast · chat.composer.effort.max")).toBe(serviceTier === "fast");
-    expect(markup).toContain('aria-label="chat.composer.chooseEffort"');
+    expect(markup).toContain(`aria-label="chat.composer.chooseEffort · ${expectedEffort}"`);
   });
 });
 

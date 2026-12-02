@@ -262,7 +262,7 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await ready.waitFor();
   await openProjectInDesktop(app, page, workspace);
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const workbench = page.getByTestId("areal-workbench");
   const input = page.getByTestId("chat-input");
@@ -467,7 +467,7 @@ try {
     );
   }
   await createProjectConversation(page, "demo");
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const lostCreationText = "Keep this draft unsent when the original creation reply is lost.";
   const modelCount = requests.length;
@@ -536,7 +536,7 @@ try {
   );
 
   await createProjectConversation(page, "demo");
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const retainedText = "Keep the original UNKNOWN creation for inspection.";
   const beforeRetain = commands.length;

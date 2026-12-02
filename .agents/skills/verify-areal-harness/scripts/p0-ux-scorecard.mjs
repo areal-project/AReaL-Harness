@@ -327,7 +327,7 @@ async function main() {
     // 4. 模型选择响应计时 + 键盘斜杠命令退出不误发
     const input = page.getByTestId("chat-input").first();
     const tModelStart = performance.now();
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).waitFor();
     scorecard.dimensions.responsiveness.metrics.modelMenuMs = Math.round(performance.now() - tModelStart);
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
@@ -390,7 +390,7 @@ async function main() {
     await page.evaluate(() => {
       window.__p0EditorEl = document.querySelector('[data-testid="chat-input"]');
     });
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture-alt", exact: true }).click();
     await input.fill("切换模型后的引导消息");
     await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 30_000 });
@@ -414,7 +414,7 @@ async function main() {
     scorecard.dimensions.functional.facts["chat-switch-model"] = true;
 
     // 切回 fixture 并验证中断 + 续发（chat-cancel-continue）
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
     await input.fill("触发可取消的长任务");
     await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 30_000 });

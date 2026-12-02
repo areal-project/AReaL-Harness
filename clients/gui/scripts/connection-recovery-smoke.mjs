@@ -623,8 +623,7 @@ async function exploreRecovery({ projectId, uiProjectId, modelSelection }) {
       );
       targetAssertion(
         "exploration-model-selection",
-        (await page.getByRole("button", { name: "选择模型", exact: true }).innerText()) ===
-          modelSelection,
+        (await page.getByRole("button", { name: /^选择模型/ }).innerText()) === modelSelection,
         "recovery must preserve model selection",
       );
       // 每个后续事件后复核已完成的提交，防止迟到重放发生在原发送断言之后。
@@ -928,11 +927,9 @@ try {
     "",
     "The regression requires an empty project without a Thread",
   );
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
-  const modelSelection = await page
-    .getByRole("button", { name: "选择模型", exact: true })
-    .innerText();
+  const modelSelection = await page.getByRole("button", { name: /^选择模型/ }).innerText();
   if (explorationMode) {
     const scheduleReady = await until(
       () => scheduleContext(uiProjectId),
@@ -1147,10 +1144,7 @@ try {
     assert.equal(await readInput(), draft);
     assert.equal(await workbench.getAttribute("data-project-id"), uiProjectId);
     assert.equal(await workbench.getAttribute("data-thread-id"), "");
-    assert.equal(
-      await page.getByRole("button", { name: "选择模型", exact: true }).innerText(),
-      modelSelection,
-    );
+    assert.equal(await page.getByRole("button", { name: /^选择模型/ }).innerText(), modelSelection);
     await pass(
       stage,
       {

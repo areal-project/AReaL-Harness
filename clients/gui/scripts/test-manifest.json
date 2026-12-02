@@ -1044,8 +1044,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer", "settings", "conversation"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
-    "notes": "High-frequency journeys (no model → settings, send and queue during approval, task summary) with five deterministic UX checks: feedback within 400ms, no raw errors, no mixed language, no overlapping layers, no running status while awaiting approval."
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "notes": "High-frequency journeys in Chromium against headless GuiSourceSession and real Host/Core (no Electron): no model -> settings, send and queue during approval, task summary, with deterministic UX checks."
   },
   {
     "script": "test:web-journeys",

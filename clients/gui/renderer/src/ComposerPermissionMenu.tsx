@@ -112,6 +112,21 @@ export function ComposerPermissionMenu({
         )}
       </div>
     );
+  const permissionLabel = selected
+    ? t(selected.labelId)
+    : t(
+        effectiveValue === "readOnly"
+          ? "chat.permissions.readOnly"
+          : effectiveValue === "plan"
+            ? "chat.permissions.plan"
+            : effectiveValue === "auto"
+              ? "chat.permissions.auto"
+              : effectiveValue === "restricted"
+                ? "chat.permissions.restricted"
+                : effectiveValue === "unsupported"
+                  ? "chat.permissions.unsupported"
+                  : "chat.permissions.custom",
+      );
   return (
     <DropdownMenu>
       <span className="group/permission inline-flex" data-composer-collapse-priority="0">
@@ -123,27 +138,13 @@ export function ComposerPermissionMenu({
                 variant="ghost-subtle"
                 size="none"
                 disabled={disabled}
-                aria-label={t("chat.permissions.change")}
+                aria-label={`${t("chat.permissions.change")} · ${permissionLabel}`}
                 className="size-7 @xl/composer:w-auto group-data-[composer-compact=true]/permission:w-7"
               >
                 <span className="inline-flex items-center gap-1 px-0 @xl/composer:px-2 group-data-[composer-compact=true]/permission:px-0">
                   <Icon />
                   <span className="hidden @xl/composer:inline group-data-[composer-compact=true]/permission:hidden">
-                    {selected
-                      ? t(selected.labelId)
-                      : t(
-                          effectiveValue === "readOnly"
-                            ? "chat.permissions.readOnly"
-                            : effectiveValue === "plan"
-                              ? "chat.permissions.plan"
-                              : effectiveValue === "auto"
-                                ? "chat.permissions.auto"
-                                : effectiveValue === "restricted"
-                                  ? "chat.permissions.restricted"
-                                  : effectiveValue === "unsupported"
-                                    ? "chat.permissions.unsupported"
-                                    : "chat.permissions.custom",
-                        )}
+                    {permissionLabel}
                   </span>
                 </span>
               </Button>

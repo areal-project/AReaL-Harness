@@ -108,7 +108,7 @@ try {
   const open = page.getByRole("menuitem").first();
   if (await open.isVisible()) await open.click();
   await page.getByRole("button", { name: "在项目 demo 中新建对话" }).click({ force: true });
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const input = page.getByTestId("chat-input").first();
   const send = async (text) => {

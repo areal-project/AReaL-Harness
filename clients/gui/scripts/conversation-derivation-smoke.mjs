@@ -722,7 +722,7 @@ try {
     projectId,
   );
   // 新草稿需显式选择目录中的模型，再开始本专项的来源对话。
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("tab", { name: "fixture", exact: true }).click();
   await page.locator('[data-model-value="fixture/fixture"]').getByRole("radio").click();
   await page.keyboard.press("Escape");

@@ -306,7 +306,7 @@ try {
   const fences = await Promise.all(originalPaths.map((path) => readFile(path)));
 
   await createProjectConversation(page, "workspace");
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   await button("新会话工作区").click();
   const worktreeToggle = page.getByRole("switch", { name: "在新工作树中工作", exact: true });
@@ -438,7 +438,7 @@ try {
   configuration = { threadId, writes: [] };
   const unsent = "Keep this draft during configuration recovery.";
   await input.fill(unsent);
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await page.getByRole("radio", { name: "fixture-configured", exact: true }).click();
   await until(
     () => configuration.dropped || configuration.errorCode,

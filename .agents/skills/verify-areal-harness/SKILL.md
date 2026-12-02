@@ -98,7 +98,7 @@ Read [features/README.md](./features/README.md) first, then follow the matching 
 - Workbench root & active identities: `[data-testid="areal-workbench"]` (`data-project-id`, `data-thread-id`)
 - Application rail (`nav[aria-label="应用导航"]`): Home (`首页`), Scheduled Tasks (`定时任务`), Plugins (`插件`), Settings (`button[aria-label*="设置"]`)
 - Project open & new draft: `button[aria-label="项目分类"]`, `button[aria-label="打开项目"]`, `button[aria-label="在项目 demo 中新建对话"]`
-- Composer: `[data-testid="chat-input"]`, `button[aria-label="选择模型"]` (`role="radio"`), `button[aria-label="发送"]`, `button[aria-label="暂停执行"]`, `button[aria-label="继续执行"]`, `.composer-queue`
+- Composer: `[data-testid="chat-input"]`, `button[aria-label^="选择模型"]` (`role="radio"`), `button[aria-label="发送"]`, `button[aria-label="暂停执行"]`, `button[aria-label="继续执行"]`, `.composer-queue`
 - Permission approval & turns: `.decision-card[data-interaction="approval"]` (`允许` / `拒绝`), `[data-turn-status="completed"][data-latest-turn="true"]`, `section[data-turn-status="interrupted"]`
 - Side Chat: type `/side` -> `role="option"` -> `[data-testid="side-chat-pane"]`, `[data-testid="side-chat-input"]`, `[data-testid="side-chat-send"]`
 - Settings modal: `role="dialog"` (`aria-label="设置"`), `.settings-navigation-item`, close `button[aria-label="返回应用"]`
