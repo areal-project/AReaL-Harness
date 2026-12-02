@@ -39,6 +39,8 @@ export function ComposerPermissionMenu({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const supported =
     !capabilitiesPending && (permissionsSupported === true || !!configuration?.permissions);
   const fullAccess =
@@ -129,8 +131,6 @@ export function ComposerPermissionMenu({
                   ? "chat.permissions.unsupported"
                   : "chat.permissions.custom",
       );
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const contentRef = useRef<HTMLDivElement | null>(null);
   return (
     <DropdownMenu>
       <span className="group/permission inline-flex" data-composer-collapse-priority="0">

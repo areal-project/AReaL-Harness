@@ -87,6 +87,10 @@ export function ComposerModelMenu({
   const [sliderFocused, setSliderFocused] = useState(false);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
   const pointerActive = useRef(false);
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const effortMenuRef = useRef<HTMLDivElement | null>(null);
   const availableOptions = options.filter(
     (option) => !option.unavailableReason && !option.historical,
   );
@@ -214,10 +218,6 @@ export function ComposerModelMenu({
     label === chooseModelLabel ? chooseModelLabel : `${chooseModelLabel} · ${label}`;
   const effortDisplayLabel = fast ? `Fast · ${effortLabel}` : effortLabel;
   const effortTriggerAriaLabel = `${t("chat.composer.chooseEffort")} · ${effortDisplayLabel}`;
-  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const modelMenuRef = useRef<HTMLDivElement | null>(null);
-  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const effortMenuRef = useRef<HTMLDivElement | null>(null);
   return (
     <div className="composer-model-controls">
       <Popover

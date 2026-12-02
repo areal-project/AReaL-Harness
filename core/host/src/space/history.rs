@@ -271,6 +271,8 @@ mod tests {
         let owner = storage::open_private(&data.join("owner.lock"), false).unwrap();
         owner.try_lock_exclusive().unwrap();
         assert!(read(&manifest, query()).is_err());
+        // 显式解锁再关闭，避免并行测试 fork 子进程在 exec 前短暂共享 fd 导致 Linux flock 未立即释放。
+        owner.unlock().unwrap();
         drop(owner);
         let loaded = read(&manifest, query()).unwrap();
         assert_eq!(loaded["page"]["thread"]["turns"][0]["status"], "inProgress");
