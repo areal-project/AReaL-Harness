@@ -4,6 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "scripts": {
+    "test": "node ../../scripts/host-client.test.mjs"
+  },
   "dependencies": {
     "@areal/remote-client": "workspace:*",
     "@areal/workbench": "workspace:*"

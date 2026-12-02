@@ -8,6 +8,7 @@ import noTransitionAll from "./rules/no-transition-all.ts";
 import noRestyle from "./rules/no-restyle.ts";
 import noSmokeTransportPatch from "./rules/no-smoke-transport-patch.ts";
 import noAsyncWaitForFunction from "./rules/no-async-wait-for-function.ts";
+import noSilentIdbTxAbort from "./rules/no-silent-idb-tx-abort.ts";
 
 import noUncheckedArrayMethod from "./rules/no-unchecked-array-method.ts";
 
@@ -24,5 +25,6 @@ export default definePlugin({
     "no-restyle": noRestyle,
     "no-smoke-transport-patch": noSmokeTransportPatch,
     "no-async-wait-for-function": noAsyncWaitForFunction,
+    "no-silent-idb-tx-abort": noSilentIdbTxAbort,
   },
 });

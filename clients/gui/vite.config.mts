@@ -64,6 +64,11 @@ export default defineConfig({
         files: ["renderer/src/**/*.{jsx,tsx}", "packages/*/src/**/*.{js,jsx,ts,tsx}"],
         rules: { "areal/no-native-title": "error", "areal/no-transition-all": "error" },
       },
+      {
+        // IndexedDB 写/删事务的 onabort/onerror 不得静默 resolve() 吞掉失败。
+        files: ["renderer/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
+        rules: { "areal/no-silent-idb-tx-abort": "error" },
+      },
     ],
     settings: {
       "jsx-a11y": {
