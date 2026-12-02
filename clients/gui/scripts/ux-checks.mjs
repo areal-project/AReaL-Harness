@@ -371,13 +371,23 @@ export async function expectFeedback(page, step, act, { timeout = 400, until, ta
 
   const startedAt = performance.now();
   await act();
-  const remaining = Math.max(1, Math.round(timeout - (performance.now() - startedAt)));
   let changed = false;
   if (observedTarget.attached) {
-    changed = await page
-      .waitForFunction(() => window.__uxChanged, null, { timeout: remaining })
-      .then(() => true)
-      .catch(() => false);
+    // 先直接读取一次，避免 Playwright 的 act() 协议往返耗尽 remaining 后，
+    // waitForFunction 因 1ms 边界超时而漏报动作期间已经发生的 DOM 反馈。
+    changed = await page.evaluate(() => Boolean(window.__uxChanged));
+    if (!changed) {
+      const remaining = Math.round(timeout - (performance.now() - startedAt));
+      if (remaining > 0) {
+        changed = await page
+          .waitForFunction(() => window.__uxChanged, null, { timeout: remaining })
+          .then(() => true)
+          .catch(() => false);
+      }
+      if (!changed) {
+        changed = await page.evaluate(() => Boolean(window.__uxChanged));
+      }
+    }
   } else if (until) {
     // target 在动作前尚未挂载时，仅以目标 until 的真实出现/变化作为反馈，不退化到全页 body。
     const deadline = startedAt + timeout;

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   CONTENT_OWNED_SELECTORS,
   UX_RULE_IDS,
+  expectFeedback,
   hasTargetDelta,
   inspectState,
   mixedLanguage,
@@ -170,4 +171,32 @@ test("hasTargetDelta requires a post-action change when the target already exist
     true,
   );
   assert.equal(hasTargetDelta({ count: 1, lastText: "旧排队" }, { count: 0, lastText: "" }), false);
+});
+
+test("expectFeedback observes DOM mutations that already occurred during a slow act()", async () => {
+  let mutated = false;
+  let waitCalled = false;
+  const page = {
+    async evaluate(fn) {
+      const source = String(fn);
+      if (source.includes("MutationObserver")) return { attached: true, scoped: false };
+      if (source.includes("disconnect")) return undefined;
+      return mutated;
+    },
+    async waitForFunction() {
+      waitCalled = true;
+      throw new Error("Timeout 1ms exceeded");
+    },
+  };
+  const result = await expectFeedback(
+    page,
+    "慢 CDP 动作期间已产生 DOM 变化",
+    async () => {
+      mutated = true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    },
+    { timeout: 10 },
+  );
+  assert.equal(waitCalled, false);
+  assert.deepEqual(result.problems, []);
 });
