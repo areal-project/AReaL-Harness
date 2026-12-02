@@ -1846,9 +1846,20 @@ try {
       "Side plugin picker remains inside the viewport",
     );
     await page.getByRole("option", { name: /composer-plugin.*Composer plugin fixture/ }).click();
+    await sideInput.locator('[data-mention-category="plugins"]').waitFor();
     assert.equal(received.length, beforeSidePlugin);
     await shot("plugin-mention-side-draft");
-    await sidePane.getByRole("button", { name: "发送", exact: true }).click();
+    const sideSend = sidePane.getByRole("button", { name: "发送", exact: true });
+    await page.waitForFunction(
+      () => {
+        const btn = document.querySelector(
+          '[data-testid="side-chat-pane"] button[aria-label="发送"]',
+        );
+        return btn instanceof HTMLButtonElement && !btn.disabled;
+      },
+      { timeout: 15_000 },
+    );
+    await sideSend.click();
     let sidePluginThread;
     await until(async () => {
       if (

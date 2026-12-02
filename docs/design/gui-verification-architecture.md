@@ -30,7 +30,7 @@
   - 静态组件/视觉巡检（`test:design`、`test:ui-audit`、`test:conversation-reading`）在纯 Chromium 运行；
   - 共享业务旅程（`test:web-journeys`、`test:connection-recovery` 等）通过 `journey-fixture.mjs` 的 `launchWebWorkbench()`（真实 `areal` Host + 无头 `GuiSourceSession` + Chromium，零 Electron）运行；
   - `clients/gui/scripts/ux-checks.mjs` 提供按 `locale`、`region`、实体作用域、DOM 实例嵌套与动作起算时间精确判定的 UX 探针及可审计豁免。
-- **L3 原生外壳、故障注入与状态机探索**：保留真实依赖 Electron 原生能力的测试与签名包/升级/旧数据验收；高危状态机复用 `connection-recovery-explore.mjs` 的有界随机序列、同错缩减与纯数据回放机制；Mobile 在定位受控源码与构建产物后接入 Relay、模拟器与真机证据，不以窄屏 Chromium 冒充。
+- **L3 原生外壳、故障注入与状态机探索**：保留真实依赖 Electron 原生能力的测试与签名包/升级/旧数据验收；高危状态机复用 `connection-recovery-explore.mjs` 的有界随机序列、同错缩减与纯数据回放机制；Mobile 在定位受控源码与构建产物后接入 Relay、模拟器与真机证据，不以窄屏 Chromium 冒充；候选发布阶段通过 `make release-acceptance-summary`（`scripts/release-acceptance-summary.py`）在同一候选提交与产物 SHA 下统一汇总源码、Linux 影子资格、签名 `.app`、升级恢复、隔离旧数据、脱敏真模型、L4 Release 盲审与移动端证据，缺项严格保持 `unverified`。
 - **L4 Agentic Evaluator 独立盲审与探索（非 CI 阻断）**：零上下文只读子代理，遵守 3 轮成本上限与不可篡改边界，将可复现缺陷持续沉淀为 L1–L3 回归资产。
 
 ## 四、旧脚本安全退役门槛与结果指标

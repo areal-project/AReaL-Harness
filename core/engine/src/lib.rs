@@ -1023,43 +1023,48 @@ impl Engine {
         Ok(cell)
     }
     async fn persist(&self, thread: &Thread) -> Result<()> {
-        // 同一份编码同时用于容量检查与原子落盘，避免重复序列化及深拷贝。
-        let started = std::time::Instant::now();
-        let attention = task_mode::directory::thread_attention(thread)?;
-        let bytes = store::encode(thread).map_err(|e| Error::Storage(e.to_string()))?;
-        tracing::debug!(target: "areal::persistence", thread_id = %thread.id, bytes = bytes.len(),
-            serialize_ms = started.elapsed().as_secs_f64() * 1000.0, "thread encoded");
-        if self.limits.max_history_bytes > 0
-            && (bytes.len() as u64)
-                .saturating_add(thread.history_archive.as_ref().map_or(0, |a| a.bytes))
-                .saturating_add(match &thread.conversation {
-                    Some(areal_protocol::Conversation::Fork { history_seed, .. }) => {
-                        history_seed.logical_bytes as u64
-                    }
-                    Some(areal_protocol::Conversation::Side {
-                        reference_snapshot, ..
-                    }) => reference_snapshot.logical_bytes as u64,
-                    _ => 0,
-                })
-                > self.limits.max_history_bytes as u64
-        {
-            return Err(Error::Exhausted(
-                "session history limit reached; start a new thread".into(),
-            ));
-        }
-        let file_stamp = self
-            .store
-            .save_encoded(&thread.id, bytes)
-            .instrument(info_span!("persist_thread", areal.thread.id = %thread.id))
-            .await
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        if let Some(file_stamp) = file_stamp {
-            self.store.publish_baseline(thread, file_stamp).await;
-        }
-        self.task_modes
-            .directory
-            .publish_thread(&thread.id, attention, true);
-        Ok(())
+        // 把持久化与基线发布隔离到堆上 Future，避免每个 self.persist().await 调用点把
+        // BaselineSlice / FileStamp 内联进外层异步状态机并撑爆 Linux debug 2 MiB 线程栈。
+        Box::pin(async move {
+            // 同一份编码同时用于容量检查与原子落盘，避免重复序列化及深拷贝。
+            let started = std::time::Instant::now();
+            let attention = task_mode::directory::thread_attention(thread)?;
+            let bytes = store::encode(thread).map_err(|e| Error::Storage(e.to_string()))?;
+            tracing::debug!(target: "areal::persistence", thread_id = %thread.id, bytes = bytes.len(),
+                serialize_ms = started.elapsed().as_secs_f64() * 1000.0, "thread encoded");
+            if self.limits.max_history_bytes > 0
+                && (bytes.len() as u64)
+                    .saturating_add(thread.history_archive.as_ref().map_or(0, |a| a.bytes))
+                    .saturating_add(match &thread.conversation {
+                        Some(areal_protocol::Conversation::Fork { history_seed, .. }) => {
+                            history_seed.logical_bytes as u64
+                        }
+                        Some(areal_protocol::Conversation::Side {
+                            reference_snapshot, ..
+                        }) => reference_snapshot.logical_bytes as u64,
+                        _ => 0,
+                    })
+                    > self.limits.max_history_bytes as u64
+            {
+                return Err(Error::Exhausted(
+                    "session history limit reached; start a new thread".into(),
+                ));
+            }
+            let file_stamp = self
+                .store
+                .save_encoded(&thread.id, bytes)
+                .instrument(info_span!("persist_thread", areal.thread.id = %thread.id))
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            if let Some(file_stamp) = file_stamp {
+                self.store.publish_baseline(thread, file_stamp).await;
+            }
+            self.task_modes
+                .directory
+                .publish_thread(&thread.id, attention, true);
+            Ok(())
+        })
+        .await
     }
 
     // 磁盘写入一旦开始就由 Core 持有。丢弃 API future 只丢弃响应等待，

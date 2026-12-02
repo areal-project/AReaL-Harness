@@ -689,7 +689,7 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
 
     /// 事实落盘成功后更新派生 SQLite 首屏投影；失败只记录日志，绝不反向破坏已提交事实。
     pub(crate) async fn publish_baseline(&self, thread: &Thread, file_stamp: baseline::FileStamp) {
-        let slice = baseline::tail_clone_for_baseline(thread);
+        let slice = Box::new(baseline::tail_clone_for_baseline(thread));
         let root = self.root.clone();
         let baseline = self.baseline.clone();
         let thread_id = slice.thread.id.clone();

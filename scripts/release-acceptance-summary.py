@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""汇总同一候选版本下的发布验收矩阵，诚实区分已验证、过期与未验证项。"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import importlib.util
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# 候选发布验收矩阵固定分项；缺证据时一律标为 unverified，绝不由源码测试代偿。
+ITEMS = (
+    (
+        "source-web-core",
+        "源码无 Electron 真实 Core 网页旅程（P0 Scorecard / 旅程报告）",
+        "source-build",
+        "pnpm --dir clients/gui run test:web-journeys && pnpm --dir clients/gui run test:ux-journeys && pnpm --dir clients/gui run test:connection-recovery",
+    ),
+    (
+        "linux-web-core-shadow",
+        "Linux Web+Core 影子资格采样（10/10 首次通过、零阻塞）",
+        "source-build",
+        "gh workflow run gui.yml --ref <branch> -f qualification=linux-web-core",
+    ),
+    (
+        "signed-app-lifecycle",
+        "签名与公证 .app 启动、退出与重开验收",
+        "packaged-app",
+        "在 Mac 隔离目录验证签名 .app（spctl/codesign + 启动→退出→重开）并产出验收 JSON",
+    ),
+    (
+        "upgrade-and-recovery",
+        "升级与失败恢复验收",
+        "packaged-app",
+        "pnpm --dir clients/gui run test:desktop-upgrade && pnpm --dir clients/gui run test:update",
+    ),
+    (
+        "isolated-legacy-data",
+        "真实旧数据隔离副本续跑验收（禁写 ~/.areal）",
+        "isolated-data-copy",
+        "复制真实数据至隔离 AREAL_GUI_USER_DATA / AREAL_CORE_HOME 后执行 history-upgrade / 续跑验收",
+    ),
+    (
+        "real-provider-smoke",
+        "按需授权真实模型供应商脱敏验证",
+        "real-provider",
+        "使用授权凭据在隔离环境执行一次脱敏真实模型对话验收",
+    ),
+    (
+        "l4-blind-critique",
+        "L4 视觉与失忆交互盲审（Release 级）",
+        "visual-ux",
+        "按 areal-ui-critique Skill 的 Release 级清单完成明暗多视口实拍与独立失忆盲审",
+    ),
+    (
+        "mobile-client",
+        "移动端（Relay / 模拟器 / 真机）验收",
+        "mobile",
+        "待移动端源码与候选产物落位后接入 Relay/模拟器/真机验收",
+    ),
+)
+
+
+@dataclass
+class CandidateIdentity:
+    version: str
+    candidate_revision: str
+    artifact_sha: str | None
+
+
+def workspace_version(root: Path = ROOT) -> str:
+    cargo = root / "Cargo.toml"
+    if not cargo.is_file():
+        return "unknown"
+    match = re.search(r'^version\s*=\s*"([^"]+)"', cargo.read_text(encoding="utf-8"), re.M)
+    return match.group(1) if match else "unknown"
+
+
+def git_head(root: Path = ROOT) -> str:
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True, stderr=subprocess.DEVNULL
+    ).strip()
+
+
+def load_journey_coverage(root: Path = ROOT) -> dict[str, Any]:
+    script = root / "scripts/check-journeys.py"
+    spec = importlib.util.spec_from_file_location("check_journeys", script)
+    if spec is None or spec.loader is None:
+        return {"schemaVersion": 1, "journeys": []}
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    journey_manifest = json.loads(
+        (root / "clients/gui/scripts/journey-manifest.json").read_text(encoding="utf-8")
+    )
+    test_manifest = json.loads(
+        (root / "clients/gui/scripts/test-manifest.json").read_text(encoding="utf-8")
+    )
+    return module.coverage_view(journey_manifest, test_manifest)
+
+
+def _read_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    if not path.is_file():
+        return None, f"missing evidence file: {path}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"unreadable evidence JSON: {exc}"
+    if not isinstance(data, dict):
+        return None, "evidence JSON root must be an object"
+    return data, None
+
+
+def _evidence_revision(data: dict[str, Any]) -> str | None:
+    for key in ("candidateRevision", "sourceRevision", "headRevision", "commit"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    identity = data.get("identity")
+    if isinstance(identity, dict):
+        for key in ("candidateRevision", "sourceRevision", "headRevision"):
+            value = identity.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+def _evidence_passed(data: dict[str, Any]) -> bool:
+    if data.get("passed") is True:
+        return True
+    overall = data.get("overall")
+    if isinstance(overall, str) and overall.upper() == "PASS":
+        return True
+    status = data.get("status")
+    if isinstance(status, str) and status.lower() in {"passed", "pass"}:
+        return True
+    return False
+
+
+def _evaluate_item(
+    item_id: str,
+    title: str,
+    artifact_kind: str,
+    command_hint: str,
+    path: Path | None,
+    candidate: CandidateIdentity,
+) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "id": item_id,
+        "title": title,
+        "artifactKind": artifact_kind,
+        "status": "unverified",
+        "evidence": str(path) if path else None,
+        "reason": "no evidence supplied for this candidate",
+        "nextCommand": command_hint,
+    }
+    if path is None:
+        return base
+
+    data, error = _read_json(path)
+    if error or data is None:
+        return {**base, "status": "failed", "reason": error}
+
+    # 校验候选提交 SHA；历史提交的绿灯不能充当当前候选版本的结论。
+    rev = _evidence_revision(data)
+    if rev is None:
+        return {
+            **base,
+            "status": "stale",
+            "reason": "evidence is missing candidateRevision/sourceRevision",
+        }
+    if not (
+        candidate.candidate_revision.startswith(rev) or rev.startswith(candidate.candidate_revision)
+    ):
+        return {
+            **base,
+            "status": "stale",
+            "reason": f"evidence revision {rev[:12]} differs from candidate {candidate.candidate_revision[:12]}",
+        }
+
+    # 按分项补充真实边界校验，避免源码或未签名结果冒充发布项通过。
+    if item_id == "linux-web-core-shadow":
+        attempts = data.get("attempts")
+        passed_runs = data.get("passedAttempts")
+        blocked_runs = data.get("blockedAttempts", 0)
+        if not isinstance(attempts, int) or not isinstance(passed_runs, int):
+            return {
+                **base,
+                "status": "failed",
+                "reason": "linux qualification report requires integer attempts and passedAttempts",
+            }
+        if attempts < 10 or passed_runs < 10 or blocked_runs != 0 or passed_runs != attempts:
+            return {
+                **base,
+                "status": "failed",
+                "reason": (
+                    f"qualification requires >=10/10 first-attempt passes with 0 blocks "
+                    f"(got {passed_runs}/{attempts}, blocked={blocked_runs})"
+                ),
+            }
+        return {
+            **base,
+            "status": "passed",
+            "reason": f"{passed_runs}/{attempts} first-attempt passes on Linux with 0 blocks",
+        }
+
+    if item_id == "signed-app-lifecycle":
+        if not candidate.artifact_sha:
+            return {
+                **base,
+                "status": "unverified",
+                "reason": "candidate --artifact-sha is required to verify a packaged .app",
+            }
+        ev_sha = data.get("artifactSha")
+        if ev_sha != candidate.artifact_sha:
+            return {
+                **base,
+                "status": "stale",
+                "reason": f"artifactSha mismatch (expected {candidate.artifact_sha[:12]}, got {str(ev_sha)[:12]})",
+            }
+        if data.get("signed") is not True:
+            return {
+                **base,
+                "status": "failed",
+                "reason": "packaged app report must confirm signed=true",
+            }
+
+    if item_id == "isolated-legacy-data" and data.get("isolatedCopy") is not True:
+        return {
+            **base,
+            "status": "failed",
+            "reason": "legacy data report must confirm isolatedCopy=true (never mutate ~/.areal)",
+        }
+
+    if item_id == "real-provider-smoke" and data.get("sanitized") is not True:
+        return {
+            **base,
+            "status": "failed",
+            "reason": "real provider report must confirm sanitized=true",
+        }
+
+    if item_id == "l4-blind-critique":
+        level = str(data.get("level", "")).lower()
+        if level != "release":
+            return {
+                **base,
+                "status": "failed",
+                "reason": f"release acceptance requires L4 level='release' (got {level!r})",
+            }
+
+    if not _evidence_passed(data):
+        return {
+            **base,
+            "status": "failed",
+            "reason": str(data.get("reason") or "evidence reported failure"),
+        }
+
+    return {
+        **base,
+        "status": "passed",
+        "reason": str(data.get("summary") or "verified for current candidate"),
+    }
+
+
+def build_summary(
+    candidate: CandidateIdentity,
+    evidence_paths: dict[str, Path | None],
+    root: Path = ROOT,
+) -> dict[str, Any]:
+    items = [
+        _evaluate_item(
+            item_id=item_id,
+            title=title,
+            artifact_kind=artifact_kind,
+            command_hint=command_hint,
+            path=evidence_paths.get(item_id),
+            candidate=candidate,
+        )
+        for item_id, title, artifact_kind, command_hint in ITEMS
+    ]
+    counts = {
+        "passed": sum(1 for item in items if item["status"] == "passed"),
+        "failed": sum(1 for item in items if item["status"] == "failed"),
+        "stale": sum(1 for item in items if item["status"] == "stale"),
+        "unverified": sum(1 for item in items if item["status"] == "unverified"),
+    }
+    if counts["failed"] > 0 or counts["stale"] > 0:
+        overall = "blocked"
+    elif counts["unverified"] > 0:
+        overall = "incomplete"
+    else:
+        overall = "ready"
+
+    return {
+        "schemaVersion": 1,
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "candidate": {
+            "version": candidate.version,
+            "candidateRevision": candidate.candidate_revision,
+            "artifactSha": candidate.artifact_sha,
+        },
+        "overall": overall,
+        "counts": counts,
+        "items": items,
+        "unverifiedItems": [item["id"] for item in items if item["status"] == "unverified"],
+        "journeyCoverage": load_journey_coverage(root),
+    }
+
+
+def render_markdown(summary: dict[str, Any]) -> str:
+    cand = summary["candidate"]
+    counts = summary["counts"]
+    lines = [
+        "# Candidate Release Acceptance Summary",
+        "",
+        f"- **Version:** `{cand['version']}`",
+        f"- **Candidate Revision:** `{cand['candidateRevision']}`",
+        f"- **Packaged Artifact SHA256:** `{cand['artifactSha'] or 'unprovided (packaged items remain unverified)'}`",
+        f"- **Overall Readiness:** **{summary['overall'].upper()}** "
+        f"(passed={counts['passed']}, failed={counts['failed']}, stale={counts['stale']}, unverified={counts['unverified']})",
+        "",
+        "## Acceptance Matrix",
+        "",
+        "| Item | Artifact Scope | Status | Evidence / Reason |",
+        "|---|---|---|---|",
+    ]
+    for item in summary["items"]:
+        detail = item["reason"]
+        if item["evidence"]:
+            detail = f"`{item['evidence']}` — {detail}"
+        lines.append(
+            f"| `{item['id']}` ({item['title']}) | `{item['artifactKind']}` | **{item['status']}** | {detail} |"
+        )
+
+    pending = [item for item in summary["items"] if item["status"] != "passed"]
+    if pending:
+        lines.extend(["", "## Remaining Gaps & Next Commands", ""])
+        for item in pending:
+            lines.append(f"- **`{item['id']}`** ({item['status']}): `{item['nextCommand']}`")
+
+    journeys = summary.get("journeyCoverage", {}).get("journeys", [])
+    if journeys:
+        lines.extend(
+            [
+                "",
+                "## Journey × Surface × Artifact Coverage",
+                "",
+                "| Journey | Executable Surfaces | Unverified Surfaces | Packaged App |",
+                "|---|---|---|---|",
+            ]
+        )
+        for row in journeys:
+            exec_s = ", ".join(row.get("executableSurfaces", [])) or "none"
+            unver_s = ", ".join(row.get("unverifiedSurfaces", [])) or "none"
+            pkg_state = row.get("artifacts", {}).get("packagedApp", "unverified")
+            lines.append(f"| `{row['id']}` | `{exec_s}` | `{unver_s}` | `{pkg_state}` |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--candidate-revision", default=None, help="Candidate git commit SHA (default: HEAD)"
+    )
+    parser.add_argument(
+        "--version", default=None, help="Candidate version (default: Cargo.toml workspace version)"
+    )
+    parser.add_argument(
+        "--artifact-sha", default=None, help="SHA256 of packaged .app/DMG candidate"
+    )
+    parser.add_argument("--source-web-core", type=Path, default=None)
+    parser.add_argument("--linux-web-core-shadow", type=Path, default=None)
+    parser.add_argument("--signed-app-lifecycle", type=Path, default=None)
+    parser.add_argument("--upgrade-and-recovery", type=Path, default=None)
+    parser.add_argument("--isolated-legacy-data", type=Path, default=None)
+    parser.add_argument("--real-provider-smoke", type=Path, default=None)
+    parser.add_argument("--l4-blind-critique", type=Path, default=None)
+    parser.add_argument("--mobile-client", type=Path, default=None)
+    parser.add_argument(
+        "--json-out", type=Path, default=None, help="Write machine-readable JSON summary"
+    )
+    parser.add_argument("--md-out", type=Path, default=None, help="Write Markdown summary")
+    parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    parser.add_argument(
+        "--strict", action="store_true", help="Exit non-zero unless overall == ready"
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    candidate = CandidateIdentity(
+        version=args.version or workspace_version(ROOT),
+        candidate_revision=args.candidate_revision or git_head(ROOT),
+        artifact_sha=args.artifact_sha,
+    )
+    evidence_paths = {
+        "source-web-core": args.source_web_core,
+        "linux-web-core-shadow": args.linux_web_core_shadow,
+        "signed-app-lifecycle": args.signed_app_lifecycle,
+        "upgrade-and-recovery": args.upgrade_and_recovery,
+        "isolated-legacy-data": args.isolated_legacy_data,
+        "real-provider-smoke": args.real_provider_smoke,
+        "l4-blind-critique": args.l4_blind_critique,
+        "mobile-client": args.mobile_client,
+    }
+    summary = build_summary(candidate, evidence_paths, ROOT)
+    markdown = render_markdown(summary)
+    if args.json_out:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    if args.md_out:
+        args.md_out.parent.mkdir(parents=True, exist_ok=True)
+        args.md_out.write_text(markdown, encoding="utf-8")
+    if args.format == "json":
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(markdown, end="")
+    if args.strict and summary["overall"] != "ready":
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -339,27 +339,24 @@ export function MobileSettings({
         setHostedEnableFailed(true);
         return;
       }
-      let connected = Boolean(enabledState["connected"]) && enabledState.relay === base;
-      for (
-        let attempt = 0;
-        !connected && attempt < 20 && mountedRef.current && hostedWaitSeqRef.current === seq;
-        attempt++
-      ) {
+      const waitHostedReady = async (attempt: number): Promise<boolean> => {
+        if (attempt >= 20 || !mountedRef.current || hostedWaitSeqRef.current !== seq) return false;
         await new Promise((resolve) => setTimeout(resolve, 400));
-        if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return;
+        if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return false;
         try {
           const latest = await action("remoteControl", { operation: "status" });
-          if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return;
+          if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return false;
           setState(latest);
           directUrl.current = latest.directUrl ?? "";
-          if (latest.enabled && latest["connected"] && latest.relay === base) {
-            connected = true;
-            break;
-          }
+          if (latest.enabled && latest["connected"] && latest.relay === base) return true;
         } catch {
-          break;
+          return false;
         }
-      }
+        return waitHostedReady(attempt + 1);
+      };
+      const connected =
+        (Boolean(enabledState["connected"]) && enabledState.relay === base) ||
+        (await waitHostedReady(0));
       if (connected && mountedRef.current && hostedWaitSeqRef.current === seq) {
         startAdding("relay");
       }

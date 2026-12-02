@@ -376,6 +376,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap cmake
+          # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 ci.yml 保持一致，不修改全局 sysctl。
+          sudo apparmor_parser --replace <<'APPARMOR'
+          abi <abi/4.0>,
+          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          APPARMOR
           mkdir -p "$TMPDIR"
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
@@ -404,7 +411,7 @@ jobs:
           QUALIFICATION_MODE: ${{ inputs.qualification }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
         run: |
-          out_dir="target/ci/gui/linux-web-core-${SHADOW_SCENARIO}"
+          out_dir="${GITHUB_WORKSPACE}/target/ci/gui/linux-web-core-${SHADOW_SCENARIO}"
           mkdir -p "$out_dir"
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$QUALIFICATION_MODE" = "linux-web-core" ]; then
             passed=0
