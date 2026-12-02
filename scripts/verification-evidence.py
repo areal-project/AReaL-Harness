@@ -20,7 +20,37 @@ def current_identity(plan):
     }
 
 
-def validate_journey_report(detail, contract, identity, imported=False):
+def parse_ci_attempt(value):
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        return None
+    attempt = int(value)
+    return attempt if attempt >= 1 and str(attempt) == value else None
+
+
+def identity_matches(candidate, expected, *, allow_earlier_attempt=False):
+    if not isinstance(candidate, dict) or not isinstance(expected, dict):
+        return False
+    if set(candidate) != set(expected):
+        return False
+    for key, value in expected.items():
+        if key == "ciAttempt":
+            continue
+        if candidate.get(key) != value:
+            return False
+    if not allow_earlier_attempt or expected.get("ciRunId") is None:
+        return candidate.get("ciAttempt") == expected.get("ciAttempt")
+    candidate_attempt = parse_ci_attempt(candidate.get("ciAttempt"))
+    expected_attempt = parse_ci_attempt(expected.get("ciAttempt"))
+    return (
+        candidate_attempt is not None
+        and expected_attempt is not None
+        and candidate_attempt <= expected_attempt
+    )
+
+
+def validate_journey_report(
+    detail, contract, identity, imported=False, *, allow_earlier_attempt=False
+):
     if not isinstance(detail, dict) or not all(
         key in detail for key in ("facts", "firstFailure", "reached", "unreached", "cleanup")
     ):
@@ -28,7 +58,9 @@ def validate_journey_report(detail, contract, identity, imported=False):
     if (
         detail.get("schemaVersion") != 1
         or detail.get("journeyId") != contract["journeyId"]
-        or detail.get("identity") != identity
+        or not identity_matches(
+            detail.get("identity"), identity, allow_earlier_attempt=allow_earlier_attempt
+        )
     ):
         raise ValueError("journey report identity differs from its current plan/run")
     if (
@@ -146,7 +178,7 @@ def indexed(rows, label):
     return values
 
 
-def summarize(plan, results, report_status, identity):
+def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=False):
     by_id = indexed(results, "result")
     journeys = []
     for name in plan.get("affectedJourneys", []):
@@ -185,7 +217,13 @@ def summarize(plan, results, report_status, identity):
             owner = by_id.get(contract["check"])
             detail = owner.get("journeyEvidence") if owner else None
             if detail:
-                validate_journey_report(detail, contract, identity, imported=True)
+                validate_journey_report(
+                    detail,
+                    contract,
+                    identity,
+                    imported=True,
+                    allow_earlier_attempt=allow_earlier_attempt,
+                )
                 if owner["status"] == "passed" and detail["status"] != "passed":
                     raise ValueError("passed runner has unsuccessful business evidence")
                 states.append(detail["status"])

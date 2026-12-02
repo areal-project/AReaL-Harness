@@ -158,6 +158,7 @@ jobs:
           name: linux-gui-health
           path: target/ci/gui/health.json
           if-no-files-found: warn
+          overwrite: true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -239,10 +240,11 @@ jobs:
         id: browser-inputs
         if: ${{ always() && !cancelled() && steps.portable.outputs.portable_ready == 'true' }}
         with:
-          name: linux-gui-browser-inputs-${{ github.run_attempt }}
+          name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui/gui-browser-inputs.tar.gz
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
       - name: Record portable interval
         if: always()
@@ -261,6 +263,7 @@ jobs:
             target/ci/gui/portable-*.json
             target/ci/gui/portable/**/report.json
           if-no-files-found: warn
+          overwrite: true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -307,7 +310,7 @@ jobs:
           "$chrome" --version
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: linux-gui-browser-inputs-${{ github.run_attempt }}
+          name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify matching browser build
         run: |
@@ -327,6 +330,7 @@ jobs:
             target/ci/gui/browser.log
             ${{ runner.temp }}/gui-browser/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -336,18 +340,80 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # 非阻断 Linux 影子通道共享构建：单次编译 Linux Core 与 Runtime，供全部 shadow 场景并行复用。
+  gui-linux-core-build:
+    name: Linux Web+Core build (shadow)
+    needs: [scope]
+    if: ${{ needs.scope.outputs.gui_portable == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
+    continue-on-error: true
+    outputs:
+      core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: host-debug-${{ runner.os }}
+          save-if: false
+      - name: Ensure cmake is available for Linux Core build
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+            for attempt in 1 2 3; do
+              if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends cmake; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "apt-get failed after 3 attempts" >&2
+                exit 1
+              fi
+              sleep $((attempt * 5))
+            done
+          fi
+      - name: Build matching Linux Core and Runtime
+        run: |
+          rustup show
+          make build
+      - name: Archive Linux Core build outputs for shadow journeys
+        run: |
+          mkdir -p target/ci/gui
+          git rev-parse HEAD > target/ci/gui/linux-source.sha
+          tar -czf target/ci/gui/linux-gui-core-build.tar.gz \
+            target/ci/gui/linux-source.sha \
+            target/debug/verification-build.json \
+            target/debug/areal \
+            target/debug/areal-runtime \
+            target/debug/areal-runtime-fs \
+            target/debug/areal-runtime-reaper
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: core-artifact
+        with:
+          name: linux-gui-core-build-${{ github.run_id }}
+          path: target/ci/gui/linux-gui-core-build.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   # 非阻断 Linux 影子通道：对无 Electron 依赖的真实 Host/Core Web 旅程收集首次通过样本；
   # 达到 10/10 资格并经评审授权前，不替代 macOS smoke 必需门禁。
   gui-web-core-shadow:
     name: Linux Web+Core shadow (${{ matrix.scenario }})
-    needs: [scope, gui-portable]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
+    needs: [scope, gui-portable, gui-linux-core-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 5
       matrix: ${{ fromJSON(needs.scope.outputs.web_core_matrix) }}
     steps:
       - name: Prepare isolated shadow temporary root
@@ -357,7 +423,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
@@ -368,14 +434,19 @@ jobs:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
       - name: Prepare native Linux sandbox and headless GUI dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap cmake
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+          for attempt in 1 2 3; do
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 ci.yml 保持一致，不修改全局 sysctl。
           sudo apparmor_parser --replace <<'APPARMOR'
           abi <abi/4.0>,
@@ -391,18 +462,24 @@ jobs:
           echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
           echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
           "$chrome" --version
-      - name: Build matching Linux Core and Runtime
-        run: |
-          rustup show
-          make build
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: linux-gui-browser-inputs-${{ github.run_attempt }}
+          name: linux-gui-core-build-${{ github.run_id }}
           path: target/ci/gui
-      - name: Restore and verify matching renderer build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and renderer builds
         run: |
+          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
           tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
           test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -x target/debug/areal
+          test -x target/debug/areal-runtime
+          test -x target/debug/areal-runtime-fs
+          test -x target/debug/areal-runtime-reaper
           test -f clients/gui/renderer/dist/index.html
       - name: Run headless Web+Core shadow journey (${{ matrix.script }})
         env:
@@ -438,6 +515,7 @@ jobs:
           name: linux-gui-web-core-${{ matrix.scenario }}-evidence
           path: target/ci/gui/linux-web-core-${{ matrix.scenario }}/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   relay-contracts:
@@ -497,6 +575,7 @@ jobs:
             target/ci/gui/relay-contracts.log
             target/ci/gui/relay-node-version.txt
           if-no-files-found: warn
+          overwrite: true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -591,10 +670,11 @@ jobs:
         id: smoke-inputs
         if: ${{ always() && !cancelled() && steps.build.outputs.artifact_ready == 'true' }}
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_attempt }}
+          name: macos-gui-smoke-inputs-${{ github.run_id }}
           path: target/ci/gui/gui-smoke-inputs.tar.gz
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -606,6 +686,7 @@ jobs:
             target/ci/gui/bundle-report.json
             clients/gui/renderer/dist/bundle-analysis.json
             ${{ runner.temp }}/gui-build/
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -669,7 +750,7 @@ jobs:
           pnpm --dir clients/gui install --frozen-lockfile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_attempt }}
+          name: macos-gui-smoke-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify matching build
         run: |
@@ -704,6 +785,7 @@ jobs:
             target/ci/gui/native-checks.log
             target/ci/gui/core-contracts/**/report.json
             ${{ runner.temp }}/gui-core-contracts/
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -775,7 +857,7 @@ jobs:
           make gui-install
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_attempt }}
+          name: macos-gui-smoke-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify smoke build
         run: |
@@ -811,6 +893,7 @@ jobs:
           path: gui-smoke-evidence.tar.gz
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -840,8 +923,17 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
       - name: Prepare native Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 cmake
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+          for attempt in 1 2 3; do
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 cmake; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           npm install --global pnpm@11.7.0
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
@@ -864,6 +956,7 @@ jobs:
             target/ci/gui/linux-feasibility/
             .scratch/startup-connection-investigation/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   macos-baseline:
@@ -896,7 +989,7 @@ jobs:
           pnpm --dir clients/gui build:desktop
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_attempt }}
+          name: macos-gui-smoke-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and freeze matching Core inputs
         run: |
@@ -919,6 +1012,7 @@ jobs:
             .scratch/side-chat-parity/
             .scratch/startup-connection-investigation/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 7
 
   gate:
@@ -937,9 +1031,9 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-*
+          pattern: ci-checks-${{ github.run_id }}-*
           path: target/ci/checks
-      - name: Require every applicable current-attempt check and runner test
+      - name: Require every applicable current-run check and runner test
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci-gate.py --workflow gui

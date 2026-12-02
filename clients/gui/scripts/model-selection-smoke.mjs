@@ -2,14 +2,14 @@ import { readCoreThread as observeCoreThread } from "./support/core-observation.
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import { desktopBridge, until as untilValue } from "./support/desktop-fixture.mjs";
+import { launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
 import {
   assertApplicationStopped,
-  closeSmokeApplication,
+  cleanupSyntheticHostKeychain,
   readFixtureHost,
-  settleFixtureHostAfterQuit,
+  stopFixtureHost,
 } from "./application-cleanup.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,10 +25,8 @@ import {
   selectConversation,
 } from "./smoke-navigation.mjs";
 
-// 模型可用性来自真实 Core；仅上游推理使用本地确定性服务。
+// 模型可用性来自真实 Core；无 Electron 网页工作台 + 真实 Host/Core，仅上游推理使用本地确定性服务。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { _electron: electron } = require("playwright-core");
 const scratch = await makeTempDir("ams-");
 const workspace = join(scratch, "workspace"),
   userHome = join(scratch, "user");
@@ -174,11 +172,10 @@ const coreBinary = process.env.AREAL_GUI_EXECUTABLE
 const coreSha256 = createHash("sha256")
   .update(await readFile(coreBinary))
   .digest("hex");
-let app,
+let webSession,
   page,
-  stoppingAdapter,
   stoppingHost,
-  stoppingGuiPid = null,
+  persistedLocalStorage = {},
   failure = null,
   passed = false;
 const checks = [],
@@ -452,38 +449,32 @@ async function waitForServiceIdle({ canStop = false } = {}) {
   try {
     await untilValue(
       async () => {
-        const reply = await page.evaluate(() => window.arealDesktop.command("serviceStatus", {}));
-        if (!reply.ok) return { ok: false };
-        const { busy, activeCommands, starting, providerUpdating, canStop, clients, projects } =
-          reply.value;
+        const snapshot = await state();
+        const hostStatus = await webSession.host.gatewayRead("host.status", {});
+        const projects = snapshot.projects ?? [];
+        const activePending = projects.some((project) => (project.pending?.length ?? 0) > 0);
+        const activeTurns = projects.some((project) =>
+          Object.values(project.state?.threads ?? {}).some((thread) =>
+            (thread.turns ?? []).some((turn) => turn.status === "inProgress"),
+          ),
+        );
+        const starting = (hostStatus.projects ?? []).some(
+          (project) => project.state === "starting" || project.state === "stopping",
+        );
+        const ready = snapshot.connection?.state === "ready" && hostStatus.state === "running";
         return {
-          ok: true,
-          busy,
-          activeCommands,
+          ok: ready,
+          connectionState: snapshot.connection?.state ?? null,
+          hostState: hostStatus.state ?? null,
+          busy: activePending || activeTurns,
           starting,
-          providerUpdating,
-          canStop,
-          clients,
-          projects: projects.map((project) => ({
-            observation: project.observation,
-            restartSafe: project.restartSafe,
-            activeTasks: project.activeTasks,
-            waitingMessages: project.waitingMessages,
-            goals: project.goalThreads?.length,
-            tasks: project.tasks?.map((task) => ({ paused: task.paused })),
-          })),
+          canStop: ready && !activePending && !activeTurns && !starting,
         };
       },
       canStop ? "service can stop" : "service operations settled",
       {
         accept: (status) =>
-          status.ok &&
-          (canStop
-            ? status.canStop
-            : !status.busy &&
-              !status.activeCommands &&
-              !status.starting &&
-              !status.providerUpdating),
+          status.ok && (canStop ? status.canStop : !status.busy && !status.starting),
       },
     );
   } catch (error) {
@@ -494,6 +485,36 @@ async function waitForServiceIdle({ canStop = false } = {}) {
     }
     throw error;
   }
+}
+async function openProjectPath(path) {
+  let handled = false;
+  const dialogPromise = new Promise((resolveDialog, rejectDialog) => {
+    page.once("dialog", (dialog) => {
+      handled = true;
+      dialog.accept(path).then(resolveDialog, rejectDialog);
+    });
+  });
+  await button("打开项目").click();
+  if (!handled) {
+    const choice = page.getByRole("menuitem").first();
+    if (await choice.isVisible().catch(() => false)) await choice.click();
+  }
+  await dialogPromise;
+}
+async function cancelOpenProject() {
+  let handled = false;
+  const dialogPromise = new Promise((resolveDialog, rejectDialog) => {
+    page.once("dialog", (dialog) => {
+      handled = true;
+      dialog.dismiss().then(resolveDialog, rejectDialog);
+    });
+  });
+  await button("打开项目").click();
+  if (!handled) {
+    const choice = page.getByRole("menuitem").first();
+    if (await choice.isVisible().catch(() => false)) await choice.click();
+  }
+  await dialogPromise;
 }
 const fixtureProject = (snapshot) =>
   snapshot.projects.find((project) => project.root === workspace);
@@ -509,16 +530,11 @@ async function showModel(name) {
 async function stopServiceImpl() {
   console.log("[model-selection] stopping isolated Host");
   if (!stoppingHost) return;
-  const receipt = await settleFixtureHostAfterQuit(coreBinary, env, scratch, {
-    host: stoppingHost,
-    pid: stoppingGuiPid,
-  });
+  const receipt = await stopFixtureHost(coreBinary, env.AREAL_HARNESS_SERVICE_HOME, scratch);
   assert.equal(receipt?.state, "completed", "original fixture Host stop remains UNKNOWN");
-  await assertApplicationStopped(coreBinary, env, stoppingAdapter);
+  await assertApplicationStopped(coreBinary, env, { hostPid: stoppingHost.pid });
   stoppedServices.push({ pid: stoppingHost.pid, exited: true });
   stoppingHost = undefined;
-  stoppingAdapter = undefined;
-  stoppingGuiPid = null;
 }
 async function readCoreThread(threadId) {
   return observeCoreThread({
@@ -546,94 +562,60 @@ async function waitForCoreTurn(threadId, { text, status = "completed", count, la
   return turn;
 }
 async function launchImpl() {
-  console.log("[model-selection] launching GUI");
-  app = await electron.launch({
-    executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
-    args: process.env.AREAL_GUI_EXECUTABLE ? [] : [join(gui, "app")],
+  console.log("[model-selection] launching Web workbench");
+  const savedStorage = { ...persistedLocalStorage };
+  const useLargeFont = composerPicker || composerFast;
+  webSession = await launchWebWorkbenchBrowser({
+    binary: coreBinary,
     env,
-    timeout: 120000,
-  });
-  page = await app.firstWindow();
-  page.setDefaultTimeout(15000);
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
-  // 本专项统计执行请求；提示预测由独立专项验收，避免辅助请求混入不重放断言。
-  const preferencesChanged = await page.evaluate((picker) => {
-    const key = "areal-gui:application-preferences";
-    const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
-    if (picker) localStorage.setItem("areal-gui:font-size", "18");
-    if (preferences.nextPromptSuggestions === false && !picker) return false;
-    localStorage.setItem(key, JSON.stringify({ ...preferences, nextPromptSuggestions: false }));
-    return true;
-  }, composerPicker || composerFast);
-  if (preferencesChanged) {
-    await page.reload();
-    await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
-  }
-  await until((s) => s.connection?.state === "ready", "desktop ready");
-  await app.evaluate(({ dialog, BrowserWindow }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-    dialog.showMessageBox = async () => ({ response: 1 });
-    BrowserWindow.getAllWindows()[0].setSize(1440, 960);
-  }, workspace);
-}
-async function closeGuiImpl() {
-  console.log("[model-selection] closing GUI");
-  const current = app;
-  if (!current) return;
-  const child = current.process();
-  stoppingGuiPid = child?.pid ?? null;
-  stoppingHost = await readFixtureHost(env);
-  try {
-    await closeSmokeApplication(
-      {
-        process: () => child,
-        close: async () => {
-          try {
-            stoppingAdapter = await readFile(join(scratch, "core/service.json"), "utf8")
-              .then(JSON.parse)
-              .catch((error) => {
-                if (error.code === "ENOENT") return null;
-                throw error;
-              });
-            if (!failure) {
-              // 模型回合完成后仍可能结算后台读取与配置更新；确认可空闲停止后只发起一次退出。
-              await waitForServiceIdle({ canStop: true });
+    viewport: { width: 1440, height: 960 },
+    setupPage: async (target, context) => {
+      target.on("pageerror", (error) => errors.push(error.message));
+      // 本专项统计执行请求；提示预测由独立专项验收，避免辅助请求混入不重放断言。
+      await context.addInitScript(
+        ({ saved, largeFont }) => {
+          if (sessionStorage.getItem("__areal_smoke_storage_seeded") !== "1") {
+            for (const [key, value] of Object.entries(saved)) {
+              localStorage.setItem(key, value);
             }
-            if (failure) {
-              await current
-                .evaluate(({ app }) => app.exit(1))
-                .catch((error) => {
-                  if (child.exitCode === null) throw error;
-                });
-            } else {
-              await current
-                .evaluate(({ Menu }) => {
-                  const quit = Menu.getApplicationMenu().items[0].submenu.items.find(
-                    (item) => item.label === "退出 AReaL Harness",
-                  );
-                  if (!quit) throw new Error("Safe application quit menu is missing");
-                  quit.click();
-                })
-                .catch((error) => {
-                  if (child.exitCode === null) throw error;
-                });
-            }
-            const deadline = Date.now() + 15000;
-            while (child.exitCode === null && Date.now() < deadline)
-              await new Promise((resolve) => setTimeout(resolve, 50));
-            assert.notEqual(child.exitCode, null, "owned Electron process exits");
-          } catch (error) {
-            await captureSmokeFailure(page, scratch, error);
-            throw error;
+            const prefKey = "areal-gui:application-preferences";
+            const preferences = JSON.parse(localStorage.getItem(prefKey) ?? "{}");
+            localStorage.setItem(
+              prefKey,
+              JSON.stringify({ ...preferences, nextPromptSuggestions: false }),
+            );
+            if (largeFont) localStorage.setItem("areal-gui:font-size", "18");
+            sessionStorage.setItem("__areal_smoke_storage_seeded", "1");
           }
         },
-        // 外层覆盖就绪观察与失败取证；菜单退出本身仍必须在原有 15 秒内完成。
-      },
-      40000,
-    );
+        { saved: savedStorage, largeFont: useLargeFont },
+      );
+    },
+  });
+  page = webSession.page;
+  page.setDefaultTimeout(15000);
+  await until((s) => s.connection?.state === "ready", "web workbench ready");
+}
+async function closeGuiImpl() {
+  console.log("[model-selection] closing Web workbench");
+  const current = webSession;
+  if (!current) return;
+  stoppingHost = await readFixtureHost(env);
+  try {
+    if (!failure) {
+      // 模型回合完成后仍可能结算后台读取与配置更新；确认可空闲停止后再关闭浏览器与会话。
+      await waitForServiceIdle({ canStop: true });
+      persistedLocalStorage = await page
+        .evaluate(() => Object.fromEntries(Object.entries(localStorage)))
+        .catch(() => persistedLocalStorage);
+    }
+  } catch (error) {
+    await captureSmokeFailure(page, scratch, error);
+    throw error;
   } finally {
-    if (child.exitCode !== null || child.signalCode !== null) app = undefined;
+    await current.close();
+    webSession = undefined;
+    page = undefined;
   }
 }
 const launch = () => timed("GUI launch", launchImpl);
@@ -1368,7 +1350,6 @@ async function verifyModelDefaults(projectId) {
     JSON.stringify(await state(), null, 2),
   );
   await closeGui();
-  app = undefined;
   await stopService();
   await launch();
   await until((snapshot) => {
@@ -1446,10 +1427,7 @@ async function verifyModelDefaults(projectId) {
   const secondWorkspace = join(scratch, "second-workspace");
   await mkdir(secondWorkspace);
   execFileSync("git", ["init", "-b", "main"], { cwd: secondWorkspace, stdio: "ignore" });
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-  }, secondWorkspace);
-  await button("打开项目").click();
+  await openProjectPath(secondWorkspace);
   await until((snapshot) => {
     const target = snapshot.projects.find((item) => item.root === secondWorkspace);
     return target && (target.state?.connected || target.models?.length > 0);
@@ -1488,7 +1466,6 @@ async function verifyModelDefaults(projectId) {
     "configured high, concrete medium, explicit none, and historical unspecified labels match actual model requests; first strength is selectable",
   );
   await closeGui();
-  app = undefined;
   await stopService();
   await writeFile(
     config,
@@ -1563,7 +1540,6 @@ async function verifyModelDefaults(projectId) {
     hasEffort: true,
   });
   await closeGui();
-  app = undefined;
   await stopService();
   await launch();
   await until((snapshot) => {
@@ -1741,14 +1717,14 @@ async function verifyComposerPicker() {
   assert.equal(modelRequests.length, before + 1);
   assert.deepEqual(modelRequests.at(-1), { model: "beta-model", effort: "high", hasEffort: true });
   for (const theme of ["dark", "light"]) {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+    await page.setViewportSize({ width: 1440, height: 960 });
     await button("设置").click();
     await button("外观").click();
     await page
       .getByRole("radio", { name: theme === "dark" ? "深色" : "浅色", exact: true })
       .click();
     await button("返回应用").click();
-    await resizeConversation(app, page, 640, 800);
+    await resizeConversation(null, page, 640, 800);
     await button(/^选择模型/).click();
     await page.getByRole("dialog", { name: "选择模型", exact: true }).waitFor();
     await page.screenshot({
@@ -1764,7 +1740,7 @@ async function verifyComposerPicker() {
     });
     await page.keyboard.press("Escape");
   }
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+  await page.setViewportSize({ width: 1440, height: 960 });
   await openSideChat(page);
   const side = page.getByTestId("side-chat-pane").filter({ visible: true });
   await side.getByRole("button", { name: /^选择模型/ }).click();
@@ -1866,7 +1842,6 @@ async function verifyComposerFast() {
   await send("Persist fast", "alpha-model", "low", "fast");
   const beforeRestart = modelRequests.length;
   await closeGui();
-  app = undefined;
   await stopService();
   await launch();
   await until(
@@ -1884,14 +1859,14 @@ async function verifyComposerFast() {
   await send("Persisted fast after restart", "alpha-model", "low", "fast");
   const computedFonts = {};
   for (const theme of ["dark", "light"]) {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+    await page.setViewportSize({ width: 1440, height: 960 });
     await button("设置").click();
     await button("外观").click();
     await page
       .getByRole("radio", { name: theme === "dark" ? "深色" : "浅色", exact: true })
       .click();
     await button("返回应用").click();
-    await resizeConversation(app, page, 640, 800);
+    await resizeConversation(null, page, 640, 800);
     assert.equal(
       await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--ui-font-size").trim(),
@@ -1930,7 +1905,7 @@ async function verifyComposerFast() {
     join(scratch, "fast-computed-fonts.json"),
     JSON.stringify(computedFonts, null, 2),
   );
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+  await page.setViewportSize({ width: 1440, height: 960 });
   menu = await openEffort();
   await page.waitForFunction(() => {
     const element = document.querySelector('.composer-effort-menu[role="dialog"]');
@@ -2223,10 +2198,7 @@ async function runFullModelSelection() {
   const projectBeforeCancel = await page
     .getByTestId("areal-workbench")
     .getAttribute("data-project-id");
-  await app.evaluate(({ dialog }) => {
-    dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
-  });
-  await button("打开项目").click();
+  await cancelOpenProject();
   assert.equal(
     (await page.getByTestId("chat-input").textContent()).trim(),
     "OPEN_PROJECT_CANCEL_DRAFT",
@@ -2236,10 +2208,7 @@ async function runFullModelSelection() {
     projectBeforeCancel,
   );
   assert.equal((await state()).projects.filter((item) => item.root === workspace).length, 1);
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-  }, workspace);
-  await button("打开项目").click();
+  await openProjectPath(workspace);
   assert.equal(
     (await state()).projects.filter((item) => item.root === workspace).length,
     1,
@@ -2343,9 +2312,14 @@ async function runFullModelSelection() {
   );
   // 重启本次隔离后台，证明凭据从安全存储恢复，而非沿用旧进程的内存。
   await closeGui();
-  app = undefined;
   await stopService();
   await launch();
+  // Web 冷重启默认以持久化历史态打开而不自动预热 Core；显式连接目标项目以核验安全存储凭据恢复且不重放请求。
+  const reopenedSnapshot = await until(
+    (s) => Boolean(fixtureProject(s)),
+    "fixture project present after cold reopen",
+  );
+  await call("connect", { projectId: fixtureProject(reopenedSnapshot).id });
   providerStatus = page.getByRole("status", { name: "供应商状态", exact: true });
   await until(
     (s) =>
@@ -2703,9 +2677,6 @@ async function runFullModelSelection() {
     "catalog loading does not produce a preference warning",
   );
   assert.equal(await button("发送").isDisabled(), true);
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setMinimumSize(640, 620),
-  );
   for (const theme of ["dark", "light"]) {
     await openModelSettings();
     await button("外观").click();
@@ -2719,10 +2690,7 @@ async function runFullModelSelection() {
     await button("返回应用").click();
     for (const width of [1440, 980, 640]) {
       if (width === 640 && (await button("收起侧栏").count())) await button("收起侧栏").click();
-      await app.evaluate(
-        ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 960),
-        width,
-      );
+      await page.setViewportSize({ width, height: 960 });
       await page.waitForFunction((width) => innerWidth === width, width);
       await page.waitForFunction(() => {
         const bar = document.querySelector(".composer-project-bar")?.getBoundingClientRect();
@@ -2738,13 +2706,10 @@ async function runFullModelSelection() {
         animations: "disabled",
       });
     }
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+    await page.setViewportSize({ width: 1440, height: 960 });
     if (await button("展开侧栏").count()) await button("展开侧栏").click();
   }
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setMinimumSize(980, 620),
-  );
+  await page.setViewportSize({ width: 1440, height: 960 });
   recordCheck(
     "Empty model guidance stays on one line within the toolbar in dark/light themes at 1440, 980 and 640 pixels; the project bar stays attached to the composer",
   );
@@ -2794,10 +2759,7 @@ async function verifyFirstSendContinuity() {
   const secondProject = join(scratch, "other-project");
   await mkdir(secondProject);
   execFileSync("git", ["init", "-b", "main"], { cwd: secondProject, stdio: "ignore" });
-  await app.evaluate(({ dialog }, root) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] });
-  }, secondProject);
-  await button("打开项目").click();
+  await openProjectPath(secondProject);
   await createProjectConversation(page, "other-project");
   await until(
     (snapshot) =>
@@ -2892,7 +2854,7 @@ try {
   markPhase("business");
   await launch();
   console.log("[model-selection] creating project conversation");
-  await button("打开项目").click();
+  await openProjectPath(workspace);
   await createProjectConversation(page, "workspace");
   if (sendContinuity) {
     await verifyFirstSendContinuity();
@@ -2921,28 +2883,24 @@ try {
     passed = false;
     process.exitCode = 1;
   };
-  if (app) {
+  if (webSession) {
     await page
       ?.evaluate(() => {
         globalThis.modelApplyReceipt?.entry?.releaseResponse?.();
         globalThis.modelApplyReceipt?.restore?.();
       })
       .catch((error) => cleanupFailure("release receipt", error));
-    // 失败时保留原始断言；销毁本次测试窗口避免未保存设置的 beforeunload 阻塞清理。
-    if (!passed)
-      await app
-        .evaluate(({ BrowserWindow }) => {
-          for (const window of BrowserWindow.getAllWindows()) window.destroy();
-        })
-        .catch((error) => cleanupFailure("destroy failed window", error));
-    // 先断开 GUI，避免设置页的刷新请求与安全停止竞争。
-    await closeGui().catch((error) => cleanupFailure("close GUI", error));
+    // 先断开网页工作台，避免设置页的刷新请求与安全停止竞争。
+    await closeGui().catch((error) => cleanupFailure("close Web workbench", error));
   }
   try {
     await stopService();
   } catch (error) {
     cleanupFailure("stop service", error);
   }
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch((error) =>
+    cleanupFailure("cleanup keychain", error),
+  );
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   markPhase("report");
@@ -3024,9 +2982,11 @@ try {
         source: execFileSync("git", ["rev-parse", "HEAD"], { cwd: gui, encoding: "utf8" }).trim(),
         hashes,
         core: { binary: coreBinary, sha256: coreSha256, unchanged: coreUnchanged },
-        executable: process.env.AREAL_GUI_EXECUTABLE || "source Electron",
+        executable: "headless Chromium Web workbench",
+        ownerMode: "headless-gui-source",
+        actualSurface: "web",
         scope:
-          "isolated Electron/Core model selection, defaults, and cold recovery; deterministic local authenticated fixture",
+          "isolated zero-Electron Web/Core model selection, defaults, and cold recovery; deterministic local authenticated fixture",
       },
       null,
       2,

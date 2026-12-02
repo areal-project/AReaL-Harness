@@ -1,10 +1,19 @@
 import {
-  closeSmokeApplication,
+  assertApplicationStopped,
+  cleanupSyntheticHostKeychain,
   readFixtureHost,
-  settleFixtureHostAfterQuit,
+  stopFixtureHost,
 } from "./application-cleanup.mjs";
-import { openProjectInDesktop } from "./support/journey-fixture.mjs";
-import { fixtureWorkbench, until as waitFor } from "./support/desktop-fixture.mjs";
+import {
+  callWorkbenchCommand,
+  launchWebWorkbenchBrowser,
+  openProjectInWeb,
+} from "./support/journey-fixture.mjs";
+import {
+  fixtureWorkbench,
+  readDesktopSnapshot,
+  until as waitFor,
+} from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -27,7 +36,6 @@ const sourceRenderer = resolve(
   process.env.AREAL_COMPOSER_RENDERER_DIR || join(gui, "renderer/dist"),
 );
 const require = createRequire(join(sourceDesktop, "package.json"));
-const { _electron: electron } = require("playwright-core");
 const binary = process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 await mkdir(join(root, ".scratch/gui-evidence"), { recursive: true });
 const scratch = await trackedMkdtemp(join(root, ".scratch/gui-evidence/conversation-continue-"));
@@ -57,9 +65,9 @@ Object.assign(env, {
   AREAL_CORE_BIN: binary,
   AREAL_CORE_HOME: join(scratch, "core"),
   AREAL_CORE_USER_HOME: join(scratch, "user-home"),
-  AREAL_HARNESS_SERVICE_HOME: registry,
+  AREAL_HARNESS_SERVICE_HOME: join(registry, "host"),
   AREAL_GUI_USER_DATA: join(scratch, "electron"),
-  AREAL_HARNESS_HOME: registry,
+  AREAL_HARNESS_HOME: join(registry, "host"),
   NO_PROXY: "127.0.0.1,localhost",
   no_proxy: "127.0.0.1,localhost",
 });
@@ -87,15 +95,15 @@ const WebSocket = require("ws");
 const marker = randomUUID();
 const pausePrompt = `HOLD_${marker} finish the original work`;
 const mainDraft = `UNSENT_${marker}`;
-let app,
+let webSession,
   page,
   server,
   threadId,
+  persistedLocalStorage = {},
   passed = false,
   failure,
   cleanupResult;
-const snapshot = () =>
-  withSmokeDeadline("desktop snapshot", () => page.evaluate(() => window.arealDesktop.snapshot()));
+const snapshot = () => withSmokeDeadline("web workbench snapshot", () => readDesktopSnapshot(page));
 async function checkpoint(step) {
   run.step = step;
   console.log(JSON.stringify({ step }));
@@ -189,44 +197,35 @@ function observeEditSocket(socket) {
 const input = () => page.getByTestId("chat-input");
 const shot = (name) => page.screenshot({ path: join(scratch, name), animations: "disabled" });
 async function launch() {
-  await checkpoint("launch Electron");
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: [desktop],
+  await checkpoint("launch Web workbench");
+  const savedStorage = { ...persistedLocalStorage };
+  webSession = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    viewport: { width: 1440, height: 960 },
+    setupPage: async (target, context) => {
+      target.on("pageerror", (error) => pageErrors.push(error.message));
+      await target.routeWebSocket(/\/host\/socket$/, observeEditSocket);
+      await context.addInitScript((saved) => {
+        if (sessionStorage.getItem("__areal_continue_storage_seeded") !== "1") {
+          for (const [key, value] of Object.entries(saved)) {
+            localStorage.setItem(key, value);
+          }
+          localStorage.setItem(
+            "areal-gui:application-preferences",
+            JSON.stringify({ locale: "zh-CN", nextPromptSuggestions: false }),
+          );
+          if (!localStorage.getItem("areal-gui:theme")) {
+            localStorage.setItem("areal-gui:theme", "system");
+          }
+          sessionStorage.setItem("__areal_continue_storage_seeded", "1");
+        }
+      }, savedStorage);
+    },
   });
-  app.process().stderr.on("data", (chunk) => stderr.push(String(chunk)));
-  page = await app.firstWindow();
+  page = webSession.page;
   page.setDefaultTimeout(20000);
-  page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.waitForFunction(
-    () =>
-      document.querySelector('[data-testid="areal-workbench"]') ||
-      document.body.innerText.includes("GUI 未构建"),
-    null,
-    { timeout: 60000 },
-  );
-  assert.equal(
-    await page.getByTestId("areal-workbench").count(),
-    1,
-    `workbench loaded from frozen renderer: ${await page.locator("body").innerText()}`,
-  );
-  await app.evaluate(({ BrowserWindow, dialog }) => {
-    BrowserWindow.getAllWindows()[0].setSize(1440, 960);
-    // 本夹具验证暂停与重启后的会话，退出确认由独立场景覆盖。
-    dialog.showMessageBox = async () => ({ response: 1 });
-  });
   const ready = page.locator('[data-testid="areal-workbench"][data-startup-ready="true"]');
-  await ready.waitFor({ timeout: 120000 });
-  await page.routeWebSocket(/\/host\/socket$/, observeEditSocket);
-  await page.evaluate(() =>
-    localStorage.setItem(
-      "areal-gui:application-preferences",
-      JSON.stringify({ locale: "zh-CN", nextPromptSuggestions: false }),
-    ),
-  );
-  await page.reload({ waitUntil: "domcontentloaded" });
   await ready.waitFor({ timeout: 120000 });
   const host = await waitFor(() => readFixtureHost(env), "isolated Host published");
   run.hostGenerations.push({ hostId: host.hostId, generation: host.generation, pid: host.pid });
@@ -236,7 +235,23 @@ async function command(name, request) {
   const params = { projectId, threadId, ...request };
   commands.push({ name, request: params });
   const response = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
+    async ({ name, params }) => {
+      const observer = globalThis[Symbol.for("areal.host.read")];
+      if (typeof observer?.call === "function") {
+        try {
+          return { ok: true, value: await observer.call(name, params) };
+        } catch (error) {
+          return {
+            ok: false,
+            error: {
+              code: error?.code ?? "internalError",
+              message: error?.message ?? String(error),
+            },
+          };
+        }
+      }
+      return { ok: false, error: { code: "unavailable", message: "Workbench bridge unavailable" } };
+    },
     { name, params },
   );
   return response.ok
@@ -244,11 +259,7 @@ async function command(name, request) {
     : { error: response.error?.message, code: response.error?.code };
 }
 async function reconnectCore() {
-  const result = await page.evaluate(
-    (projectId) => window.arealDesktop.command("connect", { projectId }),
-    projectId,
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
+  await callWorkbenchCommand(page, "connect", { projectId });
   await waitFor(
     async () =>
       (await coreInstances()).find((row) => row.workspace === workspace && row.state === "ready"),
@@ -319,16 +330,22 @@ async function pause() {
 }
 async function closeGeneration(label) {
   const host = await readFixtureHost(env);
-  const pid = app.process().pid;
   const evidence = join(scratch, label);
   await mkdir(evidence);
   const inventory = await coreInstances();
   rpcClient?.close();
   rpcClient = null;
-  await closeSmokeApplication(app);
-  app = null;
-  const receipt = await settleFixtureHostAfterQuit(binary, env, evidence, { host, pid });
+  if (page && !page.isClosed()) {
+    persistedLocalStorage = await page
+      .evaluate(() => Object.fromEntries(Object.entries(localStorage)))
+      .catch(() => persistedLocalStorage);
+  }
+  await webSession.close();
+  webSession = null;
+  page = null;
+  const receipt = await stopFixtureHost(binary, env.AREAL_HARNESS_SERVICE_HOME, evidence);
   assert.equal(receipt?.state, "completed");
+  await assertApplicationStopped(binary, env, { hostPid: host?.pid });
   return inventory.find(({ workspace: root }) => root === workspace)?.dataDir;
 }
 async function coreInstances() {
@@ -369,12 +386,18 @@ async function coreInstances() {
   await saveRun();
   return instances;
 }
-async function cleanup(host, pid) {
+async function cleanup(host) {
   const result = { passed: false, coreStopped: false, desktopExited: false, errors: [] };
   try {
     rpcClient?.close();
     rpcClient = null;
-    result.hostStop = await settleFixtureHostAfterQuit(binary, env, scratch, { host, pid });
+    if (host) {
+      result.hostStop = await stopFixtureHost(binary, env.AREAL_HARNESS_SERVICE_HOME, scratch);
+      await assertApplicationStopped(binary, env, { hostPid: host.pid });
+    } else {
+      await assertApplicationStopped(binary, env, null);
+    }
+    await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, registry);
     result.desktopExited = true;
     result.coreServices = await coreInstances();
     result.coreStopped = true;
@@ -499,7 +522,7 @@ try {
   );
   env.AREAL_CORE_CONFIG = config;
   await launch();
-  await openProjectInDesktop(app, page, workspace);
+  await openProjectInWeb(page, workspace, "demo");
   projectId = await page.getByTestId("areal-workbench").getAttribute("data-project-id");
   assert.ok(projectId, "project picker selected the isolated project");
   await page.getByTestId("composer-model-trigger").click();
@@ -524,14 +547,7 @@ try {
   await page.getByRole("button", { name: "暂停执行", exact: true }).click();
   await until((s) => s?.turns?.at(-1)?.status !== "inProgress", "Runtime pause settled");
   const runtimePaused = await readTurnToolDetails({
-    command: async (name, params) => {
-      const result = await page.evaluate(
-        ({ name, params }) => window.arealDesktop.command(name, params),
-        { name, params },
-      );
-      assert.equal(result.ok, true, JSON.stringify(result));
-      return result.value;
-    },
+    command: (name, params) => callWorkbenchCommand(page, name, params),
     readThread,
     projectId,
     threadId,
@@ -861,14 +877,12 @@ try {
   assert.equal(forcedFocus.style, "solid", "forced colors retains a visible shell focus indicator");
   assert.notEqual(forcedFocus.width, "0px");
   await page.emulateMedia({ forcedColors: "none" });
-  const originalTheme = await page.evaluate(() => window.arealDesktop.theme());
+  const originalDark = await page.evaluate(() =>
+    document.documentElement.classList.contains("dark"),
+  );
   const layoutEvidence = [];
   for (const colorScheme of ["light", "dark"]) {
-    await page.evaluate(
-      (theme) => window.arealDesktop.theme(theme),
-      colorScheme === "dark" ? "data-dense" : "soft-glass",
-    );
-    await app.evaluate(({ nativeTheme }) => nativeTheme.emit("updated"));
+    await page.emulateMedia({ colorScheme });
     await page.waitForFunction(
       (dark) => document.documentElement.classList.contains("dark") === dark,
       colorScheme === "dark",
@@ -906,7 +920,7 @@ try {
       layoutFailures.push(`${colorScheme}: wide attachment row should align card tops`);
     await shot(`02-editing-${colorScheme}-wide.png`);
     layoutEvidence.push({ colorScheme, viewport: "wide", ...layout });
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 960));
+    await page.setViewportSize({ width: 860, height: 960 });
     const narrow = await page.locator(".composer-attachment-row").evaluate((row) => {
       const { width, height } = row.getBoundingClientRect();
       const style = getComputedStyle(row);
@@ -942,13 +956,12 @@ try {
       layoutFailures.push(`${colorScheme}: attachment row should wrap when cards exceed its width`);
     await shot(`02-editing-${colorScheme}-narrow.png`);
     layoutEvidence.push({ colorScheme, viewport: "narrow", ...narrow });
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+    await page.setViewportSize({ width: 1440, height: 960 });
   }
-  await page.evaluate((theme) => window.arealDesktop.theme(theme), originalTheme.id);
-  await app.evaluate(({ nativeTheme }) => nativeTheme.emit("updated"));
+  await page.emulateMedia({ colorScheme: originalDark ? "dark" : "light" });
   await page.waitForFunction(
     (dark) => document.documentElement.classList.contains("dark") === dark,
-    originalTheme.dark,
+    originalDark,
   );
   await writeFile(join(scratch, "composer-layout.json"), JSON.stringify(layoutEvidence, null, 2));
   await shot("02-editing-prompt.png");
@@ -1508,7 +1521,6 @@ try {
   process.exitCode = 1;
   if (page) await captureSmokeFailure(page, scratch, error);
 } finally {
-  const guiPid = app?.process().pid;
   let originalHost;
   try {
     originalHost = await readFixtureHost(env);
@@ -1517,18 +1529,20 @@ try {
     failure ||= error.stack || String(error);
   }
   await checkpoint("capture final evidence and clean up owned services");
-  if (app) {
+  if (webSession) {
     await writeFile(
       join(scratch, "final-snapshot.json"),
       JSON.stringify(await snapshot().catch(() => null), null, 2),
     );
-    await closeSmokeApplication(app).catch((error) => {
+    await webSession.close().catch((error) => {
       passed = false;
       failure ||= error.stack || String(error);
     });
+    webSession = null;
+    page = null;
   }
   try {
-    cleanupResult = await cleanup(originalHost, guiPid);
+    cleanupResult = await cleanup(originalHost);
   } catch (error) {
     cleanupResult = { passed: false, errors: [error.stack || String(error)] };
   }
@@ -1569,8 +1583,10 @@ try {
         sourceDiffSha256: createHash("sha256")
           .update(execFileSync("git", ["diff", "HEAD"], { cwd: root }))
           .digest("hex"),
+        ownerMode: "headless-gui-source",
+        actualSurface: "web",
         evidenceBoundary:
-          "real source Electron/Core and local SSE model; recovery/UNKNOWN records injected after isolated service stop; no physical reboot, provider or installed-package claim",
+          "real zero-Electron Chromium Web workbench with real Host/Core and local SSE model; recovery/UNKNOWN records injected after isolated service stop; no physical reboot, provider or installed-package claim",
       },
       null,
       2,

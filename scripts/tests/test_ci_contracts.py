@@ -976,6 +976,191 @@ class CiContracts(unittest.TestCase):
         reports = copy.deepcopy(original)
         reports[0]["status"] = "invalidated"
         self.assertTrue(gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")))
+        # 未来 attempt（高于当前 run_attempt）和非法 attempt 必须拒绝；同 run 的更早 attempt 在 rerun-failed-jobs 中允许。
+        future = copy.deepcopy(original)
+        future[0]["identity"]["ciAttempt"] = "3"
+        future[0]["evidence"] = preflight.verification_evidence.build(plan, future[0])
+        self.assertIn(
+            "report is from another CI run or attempt",
+            gate.validate(plan, future, scope.WORKFLOW_GROUPS["gui"], ("run", "2")),
+        )
+        earlier = copy.deepcopy(original)
+        earlier[0]["identity"]["ciAttempt"] = "1"
+        for result in earlier[0]["results"]:
+            if "journeyEvidence" in result:
+                result["journeyEvidence"]["identity"]["ciAttempt"] = "1"
+        earlier[0]["evidence"] = preflight.verification_evidence.build(plan, earlier[0])
+        self.assertEqual(
+            gate.validate(plan, earlier, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
+        )
+
+    def test_workflows_support_rerun_failed_jobs_and_share_shadow_linux_core_build(self):
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
+        audit_text = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
+        for name, text in (("ci.yml", ci_text), ("gui.yml", gui_text)):
+            with self.subTest(workflow=name):
+                # 构建产物名不得绑定 run_attempt，否则 rerun-failed-jobs 下载上游构建必然 404。
+                for artifact in (
+                    "linux-core-build-",
+                    "linux-gui-browser-inputs-",
+                    "linux-gui-core-build-",
+                    "macos-gui-smoke-inputs-",
+                ):
+                    self.assertNotIn(artifact + "${{ github.run_attempt }}", text)
+                # 门禁必须按 run_id 拉取全部 attempt 报告，再由 ci-gate.py 按 slot 取最新 attempt。
+                self.assertIn("pattern: ci-checks-${{ github.run_id }}-*", text)
+                self.assertNotIn(
+                    "pattern: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-*", text
+                )
+        # 所有不含 run_attempt 的 upload-artifact 必须开启 overwrite: true，避免 rerun 409 冲突。
+        for name, text in (
+            ("ci.yml", ci_text),
+            ("gui.yml", gui_text),
+            ("dependency-audit.yml", audit_text),
+        ):
+            lines = text.splitlines()
+            for index, line in enumerate(lines):
+                if "uses: actions/upload-artifact@" not in line:
+                    continue
+                indent = len(line) - len(line.lstrip())
+                block_lines = [line]
+                for follow in lines[index + 1 :]:
+                    if follow.strip() and (len(follow) - len(follow.lstrip())) <= indent:
+                        break
+                    block_lines.append(follow)
+                block = "\n".join(block_lines)
+                if "github.run_attempt" not in block:
+                    self.assertIn(
+                        "overwrite: true", block, f"{name}: missing overwrite: true in:\n{block}"
+                    )
+        # Linux shadow 通道只编译一次 Rust Core，并行下载复用且不再各自运行 make build。
+        shadow_job = gui_text.split("  gui-web-core-shadow:\n", 1)[1].split(
+            "  relay-contracts:\n", 1
+        )[0]
+        self.assertIn("needs: [scope, gui-portable, gui-linux-core-build]", shadow_job)
+        self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", shadow_job)
+        self.assertIn("max-parallel: 5", shadow_job)
+        self.assertNotIn("make build", shadow_job)
+        self.assertIn("Acquire::Retries=", shadow_job)
+
+    def test_gate_selects_latest_attempt_per_slot_and_rejects_stale_or_mismatched_artifacts(self):
+        plan, reports = self.gate_fixture()
+        linux_report = next(report for report in reports if report["platform"] == "linux")
+        darwin_report = next(report for report in reports if report["platform"] == "darwin")
+        for report in (linux_report, darwin_report):
+            report["identity"]["ciAttempt"] = "1"
+            for result in report["results"]:
+                if "journeyEvidence" in result:
+                    result["journeyEvidence"]["identity"]["ciAttempt"] = "1"
+            report["evidence"] = preflight.verification_evidence.build(plan, report)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # attempt 1 的 linux 通过，darwin 失败；attempt 2 重跑 darwin 并通过。
+            failed_darwin = copy.deepcopy(darwin_report)
+            failed_darwin["status"] = "failed"
+            failed_darwin["results"][0]["status"] = "failed"
+            failed_darwin["results"][0]["exitCode"] = 1
+            failed_darwin["evidence"] = preflight.verification_evidence.build(plan, failed_darwin)
+
+            passed_darwin_v2 = copy.deepcopy(darwin_report)
+            passed_darwin_v2["identity"]["ciAttempt"] = "2"
+            for result in passed_darwin_v2["results"]:
+                if "journeyEvidence" in result:
+                    result["journeyEvidence"]["identity"]["ciAttempt"] = "2"
+            passed_darwin_v2["evidence"] = preflight.verification_evidence.build(
+                plan, passed_darwin_v2
+            )
+
+            for name, payload in (
+                ("ci-checks-run-1-linux", linux_report),
+                ("ci-checks-run-1-darwin", failed_darwin),
+                ("ci-checks-run-2-darwin", passed_darwin_v2),
+            ):
+                slot_dir = root / name
+                slot_dir.mkdir()
+                (slot_dir / "report.json").write_text(json.dumps(payload))
+
+            loaded, load_failures = gate.load_reports(root, ("run", "2"))
+            self.assertEqual(load_failures, [])
+            self.assertEqual(
+                gate.validate(plan, loaded, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
+            )
+
+            # attempt 2 失败不能被 attempt 1 的通过掩盖，且 attempt 2 目录整体覆盖 attempt 1（不会混用旧子报告）。
+            failed_v2 = copy.deepcopy(passed_darwin_v2)
+            failed_v2["status"] = "failed"
+            failed_v2["results"][0]["status"] = "failed"
+            failed_v2["results"][0]["exitCode"] = 1
+            failed_v2["evidence"] = preflight.verification_evidence.build(plan, failed_v2)
+            (root / "ci-checks-run-1-darwin" / "report.json").write_text(json.dumps(darwin_report))
+            (root / "ci-checks-run-2-darwin" / "report.json").write_text(json.dumps(failed_v2))
+            loaded, load_failures = gate.load_reports(root, ("run", "2"))
+            self.assertEqual(load_failures, [])
+            self.assertTrue(gate.validate(plan, loaded, scope.WORKFLOW_GROUPS["gui"], ("run", "2")))
+
+            # 产物目录名声明 attempt 2 但报告体内仍是 attempt 1 必须拒绝。
+            (root / "ci-checks-run-2-darwin" / "report.json").write_text(json.dumps(darwin_report))
+            _loaded, load_failures = gate.load_reports(root, ("run", "2"))
+            self.assertTrue(
+                any("report artifact identity mismatch" in msg for msg in load_failures)
+            )
+
+    def test_preflight_dependencies_accept_same_run_earlier_attempt_and_reject_future_or_other_run(
+        self,
+    ):
+        plan, _ = self.gate_fixture(("Makefile",), workflow="verify")
+        item = next(row for row in plan["items"] if row["id"] == "format")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def dep_report(run_id, attempt):
+                return {
+                    "schemaVersion": 1,
+                    "kind": "verification-report",
+                    "status": "passed",
+                    "platform": "linux",
+                    "identity": {
+                        "planHash": plan["planHash"],
+                        **plan["source"],
+                        "ciRunId": run_id,
+                        "ciAttempt": attempt,
+                    },
+                    "results": [{"id": "verify-core-build", "status": "passed", "exitCode": 0}],
+                }
+
+            with patch.dict(os.environ, {"GITHUB_RUN_ID": "run-42", "GITHUB_RUN_ATTEMPT": "2"}):
+                report = preflight.run_plan(
+                    plan,
+                    root,
+                    [item],
+                    root / "ok",
+                    runner=lambda *a, **kw: subprocess.CompletedProcess(a[0], 0),
+                    capability_probe=lambda *a, **kw: {"python3"},
+                    input_probe=lambda: plan["source"]["inputHash"],
+                    dependencies=[dep_report("run-42", "1")],
+                    platform="linux",
+                )
+                self.assertEqual(report["status"], "passed")
+                for bad_run, bad_attempt in (("run-42", "3"), ("run-99", "1"), ("run-42", "stale")):
+                    with (
+                        self.subTest(run=bad_run, attempt=bad_attempt),
+                        self.assertRaisesRegex(
+                            ValueError, "different source, plan, run or attempt"
+                        ),
+                    ):
+                        preflight.run_plan(
+                            plan,
+                            root,
+                            [item],
+                            root / f"bad-{bad_run}-{bad_attempt}",
+                            runner=lambda *a, **kw: subprocess.CompletedProcess(a[0], 0),
+                            capability_probe=lambda *a, **kw: {"python3"},
+                            input_probe=lambda: plan["source"]["inputHash"],
+                            dependencies=[dep_report(bad_run, bad_attempt)],
+                            platform="linux",
+                        )
 
     def test_duplicate_unexpected_and_wrong_platform_receipts_fail(self):
         plan, original = self.gate_fixture()

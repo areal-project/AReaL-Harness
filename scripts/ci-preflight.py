@@ -302,7 +302,10 @@ def run_plan(
     for report in dependencies:
         if report.get("status") in {"running", "invalidated", "cancelled"}:
             raise ValueError("dependency report is unfinished or invalidated")
-        if report.get("identity") != identity:
+        # GitHub Actions rerun-failed-jobs 只重跑失败 job，上游已通过构建留在同 run 的更早 attempt。
+        if not verification_evidence.identity_matches(
+            report.get("identity"), identity, allow_earlier_attempt=True
+        ):
             raise ValueError("dependency report has a different source, plan, run or attempt")
         for result in report["results"]:
             if result["id"] in previous:
