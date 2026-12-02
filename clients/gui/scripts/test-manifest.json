@@ -161,14 +161,16 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["tasks"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
+    "requires": ["browser", "core-binary", "gui-build", "git", "python3"],
+    "notes": "Zero-Electron Web workbench with real Host/Core: 30 cold irrelevant owners stay stopped while persisted scheduled tasks render first and explicit refresh activates only the selected owner."
   },
   {
     "script": "test:task-catalog-startup",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["tasks"],
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "notes": "Zero-Electron Web workbench with real Host/Core: intercepts project activation over Host WebSocket to prove persisted task catalog renders before activation completes and upgrades live without duplicating rows."
   },
   {
     "script": "test:schedule-reliability",
@@ -290,7 +292,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
+    "requires": ["browser", "core-binary", "gui-build", "git", "python3"],
+    "notes": "Zero-Electron Web workbench with real Host/Core and Chromium CDP IME: covers Tab acceptance, own/IME hiding, main/Side concurrency preemption, Host/Core cold restart cache restoration, and General settings toggle."
   },
   {
     "script": "test:model-selection",
@@ -480,8 +483,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "design"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git"],
-    "notes": "Isolated desktop with deterministic SSE: streaming diagrams, zoom/pan/focus, table scrolling, Markdown copy and CSV download."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git"],
+    "notes": "Zero-Electron Web workbench with real Host/Core and deterministic SSE: streaming diagrams, zoom/pan/focus, table scrolling, Markdown copy and CSV download."
   },
   {
     "script": "test:conversation-flow",

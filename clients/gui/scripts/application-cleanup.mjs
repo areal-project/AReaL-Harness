@@ -108,7 +108,22 @@ export async function stopFixtureHost(binary, home, evidence) {
       );
     } catch {
       host.close();
-      receipt = await readOfflineHostReceipt(binary, reference);
+      const pollOfflineReceipt = async (targetReference) => {
+        const deadline = Date.now() + 60_000;
+        let current = await readOfflineHostReceipt(binary, targetReference);
+        // 宿主按顺序排空大量项目（如 30+ 冷启动项目）时，30s 控制调用可能先超时，
+        // 此时只轮询同一原始停机回执直到离开进行中状态，不重放新的停机请求。
+        while (
+          current &&
+          (current.state === "acceptedPending" || current.state === "partial") &&
+          Date.now() < deadline
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          current = await readOfflineHostReceipt(binary, targetReference);
+        }
+        return current;
+      };
+      receipt = await pollOfflineReceipt(reference);
       if (!receipt) {
         // 退出时的 releaseWhenUnused 可能先于显式 cancel 完成原代际停机；只认领同一 hostId+generation 的离线回执。
         const [stopped, release] = await Promise.all([
@@ -122,7 +137,7 @@ export async function stopFixtureHost(binary, home, evidence) {
               ? { requestId: release.stopRequestId, strategy: "ifIdle" }
               : null;
         if (matched?.requestId) {
-          receipt = await readOfflineHostReceipt(binary, { ...reference, ...matched });
+          receipt = await pollOfflineReceipt({ ...reference, ...matched });
         }
       }
     }
