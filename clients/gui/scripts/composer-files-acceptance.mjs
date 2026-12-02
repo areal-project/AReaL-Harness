@@ -687,7 +687,12 @@ export async function runComposerFilesAcceptance({
     active = thread.turns.find((turn) => !beforeHold.has(turn.id) && turn.status === "inProgress");
     return fixture.held.size && active;
   }, "active fixture stream");
+  // 等渲染端完成本轮发送的 pending 投影，避免外部文件投放被 editorDisabled 吞掉。
+  await page.locator(`[data-turn-id="${active.id}"][data-turn-status="inProgress"]`).waitFor();
+  await page.getByTestId("pending-message").waitFor({ state: "hidden" });
+  await until(async () => project(await state()).pending.length === 0, "hold submission settled");
   await injectFile("drop", "queue.json", "application/json", '{"queue":"完整"}\n');
+  await button("移除附件 queue.json").waitFor();
   await input().fill("FILES_QUEUED");
   await button("发送").click();
   const pending = async () => {
@@ -701,6 +706,7 @@ export async function runComposerFilesAcceptance({
   );
   const queued = (await pending()).items.find((item) => item.status === "pending");
   const originalQueueFile = queued.input.find((part) => part.type === "file");
+  assert.ok(originalQueueFile?.url, "queued message preserved dropped queue.json attachment");
   const editQueued = async () => {
     await page
       .locator(".composer-queue-row")
@@ -742,6 +748,7 @@ export async function runComposerFilesAcceptance({
   );
   await editQueued();
   await injectFile("paste", "edit.yaml", "application/yaml", "edited: 完整\n");
+  await button("移除附件 edit.yaml").waitFor();
   await input().fill("FILES_QUEUE_EDITED");
   await button("保存").click();
   await until(
