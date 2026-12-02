@@ -415,8 +415,8 @@ impl Engine {
         conversation: bool,
     ) -> Result<(Value, broadcast::Receiver<Value>)> {
         let started = std::time::Instant::now();
-        if conversation {
-            if let Some(hit) = Box::pin(async {
+        if conversation
+            && let Some(hit) = Box::pin(async {
                 let cell = self.lookup_cell(thread_id).await?;
                 let state = cell.state.lock().await;
                 let loaded = cell.state.is_loaded();
@@ -461,9 +461,8 @@ impl Engine {
                 Ok(None)
             })
             .await?
-            {
-                return Ok(hit);
-            }
+        {
+            return Ok(hit);
         }
         let cell = self.raw_cell(thread_id).await?;
         let materialized = started.elapsed();
