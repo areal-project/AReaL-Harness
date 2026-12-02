@@ -44,17 +44,17 @@ impl Model for FiveChildModel {
                     "input": {"paths": ["src/lib", "src/components", "src/scripts", "src/data"]},
                     "timeoutMs": 5000
                 });
-                return Ok(Box::pin(futures_util::stream::iter([Ok(ModelEvent::ToolCall(
-                    ToolCall {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
                         id: format!("c-{}", uuid::Uuid::new_v4()),
                         name: "tool_program".into(),
                         arguments: args.to_string(),
-                    },
-                ))])));
+                    }),
+                )])));
             }
-            return Ok(Box::pin(futures_util::stream::iter([Ok(ModelEvent::text(
-                "CHILD_DONE",
-            ))])));
+            return Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("CHILD_DONE"),
+            )])));
         }
         if !has_tool_result {
             let calls: Vec<_> = (0..5)
@@ -73,9 +73,9 @@ impl Model for FiveChildModel {
                 .collect();
             return Ok(Box::pin(futures_util::stream::iter(calls)));
         }
-        Ok(Box::pin(futures_util::stream::iter([Ok(ModelEvent::text(
-            "PARENT_DONE",
-        ))])))
+        Ok(Box::pin(futures_util::stream::iter([Ok(
+            ModelEvent::text("PARENT_DONE"),
+        )])))
     }
 }
 
@@ -94,9 +94,9 @@ impl Model for ContentionModel {
     async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
         let text_all: String = messages.iter().map(Message::text_content).collect();
         if messages.iter().any(|m| m.role == "tool") {
-            return Ok(Box::pin(futures_util::stream::iter([Ok(ModelEvent::text(
-                "DONE",
-            ))])));
+            return Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("DONE"),
+            )])));
         }
         let (name, args) = if text_all.contains("SHORT_TIMEOUT") {
             // 占用满后触发较短 timeoutMs，验证 start_nested_tool 等待许可期间仍按期超时。
@@ -167,7 +167,11 @@ async fn mock_runtime(
                         }
                     }),
                     "scope.check" => json!({"available": true}),
-                    "scope.create" | "scope.createParticipant" | "scope.get" | "scope.revoke" | "scope.waitClosed" => {
+                    "scope.create"
+                    | "scope.createParticipant"
+                    | "scope.get"
+                    | "scope.revoke"
+                    | "scope.waitClosed" => {
                         let sid = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
                         json!({
                             "scopeId": sid,
@@ -224,15 +228,21 @@ async fn five_children_parallel_fs_list_in_program_completes() {
     for sub in ["src/lib", "src/components", "src/scripts", "src/data"] {
         std::fs::create_dir_all(workspace.join(sub)).unwrap();
         for j in 0..10 {
-            std::fs::write(workspace.join(sub).join(format!("f{j}.ts")), "export const v = 1;\n").unwrap();
+            std::fs::write(
+                workspace.join(sub).join(format!("f{j}.ts")),
+                "export const v = 1;\n",
+            )
+            .unwrap();
         }
     }
     let (client, runtime) = mock_runtime(&workspace, Duration::from_millis(20), None).await;
     let model = Arc::new(FiveChildModel(AtomicUsize::new(0)));
-    let mut limits = Limits::default();
-    limits.max_children_per_turn = 96;
-    limits.max_agent_depth = 12;
-    limits.max_active_turns = 384;
+    let limits = Limits {
+        max_children_per_turn: 96,
+        max_agent_depth: 12,
+        max_active_turns: 384,
+        ..Limits::default()
+    };
     let engine = Engine::open_with_runtime(
         &dir.path().join("data"),
         model,
@@ -246,8 +256,14 @@ async fn five_children_parallel_fs_list_in_program_completes() {
         },
     )
     .unwrap();
-    let thread = engine.create(workspace.to_str().unwrap().into()).await.unwrap();
-    engine.start(&thread.id, vec![Input::text("go")]).await.unwrap();
+    let thread = engine
+        .create(workspace.to_str().unwrap().into())
+        .await
+        .unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("go")])
+        .await
+        .unwrap();
     let done = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
         .await
         .expect("five children parallel fs_list hung")
@@ -287,11 +303,20 @@ async fn program_deadline_fires_while_tool_permits_saturated() {
     .unwrap();
     let mut blockers = Vec::new();
     for _ in 0..4 {
-        let t = engine.create(workspace.to_str().unwrap().into()).await.unwrap();
-        engine.start(&t.id, vec![Input::text("hold")]).await.unwrap();
+        let t = engine
+            .create(workspace.to_str().unwrap().into())
+            .await
+            .unwrap();
+        engine
+            .start(&t.id, vec![Input::text("hold")])
+            .await
+            .unwrap();
         blockers.push(t.id);
     }
-    let victim = engine.create(workspace.to_str().unwrap().into()).await.unwrap();
+    let victim = engine
+        .create(workspace.to_str().unwrap().into())
+        .await
+        .unwrap();
     engine
         .start(&victim.id, vec![Input::text("SHORT_TIMEOUT")])
         .await

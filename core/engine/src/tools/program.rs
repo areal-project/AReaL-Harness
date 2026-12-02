@@ -453,10 +453,12 @@ impl Engine {
             let mut reserved_calls = 0usize;
             let mut output = js::Output::default();
             let width = self.parallel_read_width(invocation.cell).await;
+            type ChildReply = std::sync::mpsc::SyncSender<std::result::Result<Value, String>>;
+            type SettledChild = (String, usize, ChildReply, rt::Result<(Value, usize)>);
             struct StartingChild<'s> {
                 signature: String,
                 reservation: usize,
-                reply: std::sync::mpsc::SyncSender<std::result::Result<Value, String>>,
+                reply: ChildReply,
                 future: std::pin::Pin<
                     Box<
                         dyn std::future::Future<Output = rt::Result<composition::NestedTool>>
@@ -489,78 +491,80 @@ impl Engine {
                     while pending.next().await.is_some() {}
                     break;
                 }
-                if starting.is_none() && !serial_pending && pending.len() < width {
-                    if let Some(request) = queued.front() {
-                        let parallel = invocation
-                            .cell
-                            .bindings
-                            .read()
-                            .await
-                            .registry
-                            .get(&request.name)
-                            .is_ok_and(|tool| self.supports_parallel_read_call(&tool));
-                        let signature = format!("{}:{}", request.name, request.arguments);
-                        let duplicate_in_flight = self.limits.max_repeated_tool_failures != 0
-                            && in_flight.contains(&signature);
-                        if (parallel || pending.is_empty()) && !duplicate_in_flight {
-                            let call = ToolCall {
-                                id: id(),
-                                name: request.name.clone(),
-                                arguments: request.arguments.to_string(),
+                if starting.is_none()
+                    && !serial_pending
+                    && pending.len() < width
+                    && let Some(request) = queued.front()
+                {
+                    let parallel = invocation
+                        .cell
+                        .bindings
+                        .read()
+                        .await
+                        .registry
+                        .get(&request.name)
+                        .is_ok_and(|tool| self.supports_parallel_read_call(&tool));
+                    let signature = format!("{}:{}", request.name, request.arguments);
+                    let duplicate_in_flight = self.limits.max_repeated_tool_failures != 0
+                        && in_flight.contains(&signature);
+                    if (parallel || pending.is_empty()) && !duplicate_in_flight {
+                        let call = ToolCall {
+                            id: id(),
+                            name: request.name.clone(),
+                            arguments: request.arguments.to_string(),
+                        };
+                        let minimum = self.tool_output_budget(invocation.cell, &call).await;
+                        // 与顶层读取相同的保守回执预留；剩余不足时只执行单叶，不能借用在途预算。
+                        let bound = minimum
+                            .saturating_mul(24)
+                            .saturating_add(call.id.len().saturating_mul(24));
+                        let can_admit = (remaining >= minimum || pending.is_empty())
+                            && (!parallel || remaining >= bound || pending.is_empty());
+                        if can_admit {
+                            let reservation = if parallel {
+                                bound.min(remaining)
+                            } else {
+                                remaining
                             };
-                            let minimum = self.tool_output_budget(invocation.cell, &call).await;
-                            // 与顶层读取相同的保守回执预留；剩余不足时只执行单叶，不能借用在途预算。
-                            let bound = minimum
-                                .saturating_mul(24)
-                                .saturating_add(call.id.len().saturating_mul(24));
-                            let can_admit = (remaining >= minimum || pending.is_empty())
-                                && (!parallel || remaining >= bound || pending.is_empty());
-                            if can_admit {
-                                let reservation = if parallel {
-                                    bound.min(remaining)
-                                } else {
-                                    remaining
-                                };
-                                let js::Request {
-                                    name,
-                                    arguments,
+                            let js::Request {
+                                name,
+                                arguments,
+                                reply,
+                            } = queued.pop_front().unwrap();
+                            let work = 1 + if name == "edit_files" {
+                                arguments["files"].as_array().map_or(0, Vec::len)
+                            } else {
+                                0
+                            };
+                            if !allowed.contains(&name)
+                                || reserved_calls.saturating_add(work) > MAX_CALLS
+                            {
+                                fatal = Some(error(
+                                    rt::ErrorCode::ResourceExhausted,
+                                    "program tool is unavailable or call limit exhausted",
+                                ));
+                                let _ = reply.send(Err("program dispatch stopped".into()));
+                            } else {
+                                reserved_calls += work;
+                                remaining -= reservation;
+                                serial_pending = !parallel;
+                                in_flight.insert(signature.clone());
+                                let start_cancel = cancel.clone();
+                                starting = Some(StartingChild {
+                                    signature,
+                                    reservation,
                                     reply,
-                                } = queued.pop_front().unwrap();
-                                let work = 1 + if name == "edit_files" {
-                                    arguments["files"].as_array().map_or(0, Vec::len)
-                                } else {
-                                    0
-                                };
-                                if !allowed.contains(&name)
-                                    || reserved_calls.saturating_add(work) > MAX_CALLS
-                                {
-                                    fatal = Some(error(
-                                        rt::ErrorCode::ResourceExhausted,
-                                        "program tool is unavailable or call limit exhausted",
-                                    ));
-                                    let _ = reply.send(Err("program dispatch stopped".into()));
-                                } else {
-                                    reserved_calls += work;
-                                    remaining -= reservation;
-                                    serial_pending = !parallel;
-                                    in_flight.insert(signature.clone());
-                                    let start_cancel = cancel.clone();
-                                    starting = Some(StartingChild {
-                                        signature,
-                                        reservation,
-                                        reply,
-                                        future: Box::pin(async move {
-                                            self.start_nested_tool(
-                                                invocation,
-                                                &start_cancel,
-                                                call,
-                                                reservation,
-                                                deadline,
-                                            )
-                                            .await
-                                        }),
-                                    });
-                                }
+                                    future: Box::pin(async move {
+                                        self.start_nested_tool(
+                                            invocation,
+                                            &start_cancel,
+                                            call,
+                                            reservation,
+                                            deadline,
+                                        )
+                                        .await
+                                    }),
+                                });
                             }
                         }
                     }
@@ -573,7 +577,7 @@ impl Engine {
                     _=invocation.cancel.cancelled()=>{fatal=Some(error(rt::ErrorCode::ScopeClosed,"program cancelled"));}
                     _=tokio::time::sleep_until(deadline.into())=>{fatal=Some(error(rt::ErrorCode::ResourceExhausted,"program deadline exhausted"));}
                     settled=pending.next(), if !pending.is_empty()=>{
-                        let (signature,reservation,reply,result):(String,usize,std::sync::mpsc::SyncSender<std::result::Result<Value,String>>,rt::Result<(Value,usize)>)=settled.unwrap();
+                        let (signature,reservation,reply,result):SettledChild=settled.unwrap();
                         in_flight.remove(&signature);
                         serial_pending=false;
                         match result {

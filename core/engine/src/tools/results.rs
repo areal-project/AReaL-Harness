@@ -915,7 +915,7 @@ fn search_groups(raw: &Value) -> Option<(&'static str, Value)> {
             )
         }) || !row["path"].is_string()
             || !(row["text"].is_string() || row.get("text").is_some_and(Value::is_null))
-            || !row["line"].as_u64().is_some_and(|line| line > 0)
+            || row["line"].as_u64().is_none_or(|line| line == 0)
             || !matches!(row["kind"].as_str(), Some("match" | "context"))
             || ["sourceLineBytes", "textOmittedBytes"]
                 .iter()

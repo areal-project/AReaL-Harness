@@ -1999,8 +1999,9 @@ fn default_child_model_rounds_is_validated_from_files_aliases_and_env() {
         assert_eq!(failure(&invalid_env).kind, ConfigErrorKind::InvalidValue);
     }
 
-    i.env
-        .remove(std::ffi::OsStr::new("AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS"));
+    i.env.remove(std::ffi::OsStr::new(
+        "AREAL_HARNESS_DEFAULT_CHILD_MODEL_ROUNDS",
+    ));
     for text in [
         "schema_version=2\n[resources]\ndefault_child_model_rounds=1025\n",
         "schema_version=2\n[resources]\ndefault_child_model_rounds=-1\n",

@@ -390,7 +390,7 @@ fn patch_newline_diagnostic(source: &str, old_text: &str, prior_patches: usize) 
             let mut value = String::with_capacity(text.len());
             for line in text.split_inclusive('\n') {
                 let body = line.strip_suffix('\n').unwrap_or(line);
-                value.push_str(body.trim_end_matches(|c| c == ' ' || c == '\t'));
+                value.push_str(body.trim_end_matches([' ', '\t']));
                 if line.ends_with('\n') {
                     value.push('\n');
                 }

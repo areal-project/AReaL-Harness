@@ -125,7 +125,9 @@ impl Engine {
                 // UNKNOWN/重复失败门禁可能在保存收据后返回错误；仍计入已归档字节。
                 if let Some(item) = item {
                     let bytes = serde_json::to_vec(&item).map_or(0, |bytes| bytes.len());
-                    invocation.nested_output_bytes.fetch_add(bytes, Ordering::Relaxed);
+                    invocation
+                        .nested_output_bytes
+                        .fetch_add(bytes, Ordering::Relaxed);
                 }
                 return Err(rt::Error::new(
                     rt::ErrorCode::Unavailable,
@@ -136,8 +138,8 @@ impl Engine {
         invocation
             .nested_output_bytes
             .fetch_add(bytes, Ordering::Relaxed);
-        let item =
-            item.ok_or_else(|| rt::Error::new(rt::ErrorCode::Unavailable, "missing child journal"))?;
+        let item = item
+            .ok_or_else(|| rt::Error::new(rt::ErrorCode::Unavailable, "missing child journal"))?;
         Ok((program::child_view(&item), bytes))
     }
 }

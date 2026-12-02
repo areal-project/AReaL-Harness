@@ -571,7 +571,7 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         }
         "default_child_model_rounds" => {
             let number = value.parse::<usize>().ok();
-            if !value.bytes().all(|b| b.is_ascii_digit()) || !number.is_some_and(|n| n <= 1024) {
+            if !value.bytes().all(|b| b.is_ascii_digit()) || number.is_none_or(|n| n > 1024) {
                 return Err(reject("default child model rounds must be 0..1024"));
             }
         }
