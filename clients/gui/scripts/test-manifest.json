@@ -332,14 +332,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer"],
-    "requires": ["electron", "core-binary", "git", "gui-build", "python3"]
-  },
-  {
-    "script": "test:subscription-send",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["provider", "worktree"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
+    "requires": ["browser", "core-binary", "git", "gui-build", "python3"]
   },
   {
     "script": "test:provider-hot-apply",
@@ -456,8 +449,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["history"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build"],
-    "notes": "Native Electron writes and real Host/Core history with a local synthetic model."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build"],
+    "notes": "Zero-Electron Chromium Web workbench and real Host/Core history with a local synthetic model."
   },
   {
     "script": "test:architecture",
@@ -541,7 +534,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "requires": ["browser", "core-binary", "git", "gui-build"],
     "ciSmoke": "queue"
   },
   {
@@ -812,7 +805,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["conversation"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "requires": ["browser", "core-binary", "git", "gui-build"],
     "ciSmoke": "conversation-derivation"
   },
   {

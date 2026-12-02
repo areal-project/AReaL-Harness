@@ -9,22 +9,24 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertApplicationStopped,
-  closeSmokeApplication,
+  cleanupSyntheticHostKeychain,
   readFixtureHost,
   settleFixtureHostAfterQuit,
   stopFixtureHost,
 } from "./application-cleanup.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
-import { withSmokeDeadline } from "./smoke-deadline.mjs";
 import { captureSmokeFailure, createProjectConversation } from "./smoke-navigation.mjs";
-import { openProjectInDesktop, sendReady } from "./support/journey-fixture.mjs";
+import {
+  launchWebWorkbenchBrowser,
+  openProjectInWeb,
+  sendReady,
+} from "./support/journey-fixture.mjs";
 import { readCoreThread, withCore } from "./support/core-observation.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
-const { _electron: electron } = require("playwright-core");
-const binary = process.env.AREAL_CORE_BIN;
+const binary = process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 const failList = process.env.AREAL_SEND_LIST_FAILURE === "1";
 assert.ok(binary && isAbsolute(binary), "Set AREAL_CORE_BIN to an absolute fixed Core binary");
 const scratch = await makeTempDir("send-admission-");
@@ -178,7 +180,7 @@ const source = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding:
 const guiDiffHash = createHash("sha256")
   .update(execFileSync("git", ["diff", "HEAD", "--", "clients/gui"], { cwd: root }))
   .digest("hex");
-let app, page, originalHost, electronPid, stopReceipt, failure;
+let session, page, originalHost, stopReceipt, failure;
 let passed = false;
 async function until(read, label, timeout = 25000) {
   const deadline = Date.now() + timeout;
@@ -229,39 +231,35 @@ try {
     env.AREAL_CORE_CONFIG,
     `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${server.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n`,
   );
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: [
-      ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
-      join(gui, "app"),
-      ...(process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : []),
-    ],
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    viewport: { width: 1440, height: 960 },
+    setupPage: async (target, context) => {
+      target.setDefaultTimeout(20000);
+      target.on("pageerror", (error) => errors.push(error.stack));
+      await target.routeWebSocket(/\/host\/socket$/, proxyHostSocket);
+      await context.addInitScript(() => {
+        if (!localStorage.getItem("areal-gui:application-preferences")) {
+          localStorage.setItem(
+            "areal-gui:application-preferences",
+            JSON.stringify({
+              locale: "zh-CN",
+              nextPromptSuggestions: false,
+            }),
+          );
+        }
+      });
+    },
   });
-  electronPid = app.process().pid;
-  page = await app.firstWindow();
-  page.setDefaultTimeout(20000);
-  page.on("pageerror", (error) => errors.push(error.stack));
+  page = session.page;
   const ready = page.locator('[data-testid="areal-workbench"][data-startup-ready="true"]');
   await ready.waitFor({ timeout: 120000 });
   originalHost = await until(async () => {
     const descriptor = await readFixtureHost(env);
     return descriptor?.pid > 1 ? descriptor : false;
   }, "Isolated Host identity published");
-  await page.routeWebSocket(/\/host\/socket$/, proxyHostSocket);
-  await page.evaluate(() =>
-    localStorage.setItem(
-      "areal-gui:application-preferences",
-      JSON.stringify({
-        locale: "zh-CN",
-        nextPromptSuggestions: false,
-      }),
-    ),
-  );
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await ready.waitFor();
-  await openProjectInDesktop(app, page, workspace);
+  await openProjectInWeb(page, workspace);
   await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const workbench = page.getByTestId("areal-workbench");
@@ -394,16 +392,13 @@ try {
       } else {
         assert.equal(await editorText(), "");
         await page.getByTestId("chat-input").focus();
-        await app.evaluate(async ({ BrowserWindow }) => {
-          const debug = BrowserWindow.getAllWindows()[0].webContents.debugger;
-          debug.attach("1.3");
-          await debug.sendCommand("Input.imeSetComposition", {
+        const cdp = await page.context().newCDPSession(page);
+        try {
+          await cdp.send("Input.imeSetComposition", {
             text: "你好",
             selectionStart: 2,
             selectionEnd: 2,
           });
-        });
-        try {
           await page.waitForFunction(
             () =>
               document
@@ -415,11 +410,9 @@ try {
             null,
             "Uncommitted input after send stays out of recovery storage",
           );
-          await app.evaluate(async ({ BrowserWindow }) =>
-            BrowserWindow.getAllWindows()[0].webContents.debugger.sendCommand("Input.insertText", {
-              text: "你好",
-            }),
-          );
+          await cdp.send("Input.insertText", {
+            text: "你好",
+          });
           await page.waitForFunction((key) => localStorage.getItem(key) === "你好", draftKey);
           assert.equal(
             requests.length,
@@ -430,9 +423,7 @@ try {
             "After send, native Chromium composition remains local until commitment and never triggers submission",
           );
         } finally {
-          await app.evaluate(({ BrowserWindow }) =>
-            BrowserWindow.getAllWindows()[0].webContents.debugger.detach(),
-          );
+          await cdp.detach();
         }
       }
     } else {
@@ -631,25 +622,20 @@ try {
       errors.push(`Host stop: ${error.message}`);
     }
   }
-  if (app) {
-    await withSmokeDeadline("Electron quit preparation", () =>
-      app.evaluate(({ dialog }) => {
-        dialog.showMessageBox = async () => ({ response: 0 });
-      }),
-    ).catch((error) => errors.push(error.message));
+  if (session) {
     try {
-      await closeSmokeApplication(app, 60000);
+      await session.close();
     } catch (error) {
-      errors.push(`Electron cleanup: ${error.message}`);
+      errors.push(`Web workbench cleanup: ${error.message}`);
     }
   }
   try {
-    if (originalHost)
-      await assertApplicationStopped(binary, env, { pid: electronPid, hostPid: originalHost.pid });
-    else stopReceipt = await settleFixtureHostAfterQuit(binary, env, scratch, { pid: electronPid });
+    if (originalHost) await assertApplicationStopped(binary, env, { hostPid: originalHost.pid });
+    else stopReceipt = await settleFixtureHostAfterQuit(binary, env, scratch, {});
   } catch (error) {
     errors.push(`Host cleanup: ${error.message}`);
   }
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch(() => {});
   server.closeAllConnections();
   if (server.listening) await new Promise((resolve) => server.close(resolve));
   assert.equal(await hash(), coreHash, "Core binary stays unchanged");
@@ -664,7 +650,6 @@ try {
         binary,
         coreHash,
         failList,
-        electronPid,
         hostPid: originalHost?.pid,
         stopRequestId: stopReceipt?.requestId,
         checks,

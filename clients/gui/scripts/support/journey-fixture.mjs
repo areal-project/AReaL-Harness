@@ -113,6 +113,264 @@ export async function startModel() {
   };
 }
 
+/** 无 Electron 窗口启动真实 Host、发布 GUI source 并挂接 Core 订阅，供共享 Web 旅程复用。 */
+export async function startWebWorkbenchHost({
+  binary = coreBin,
+  env,
+  legacyServiceHome,
+  desktopConfig,
+  defaultProfile,
+}) {
+  const source = {
+    profile: env.AREAL_GUI_USER_DATA,
+    coreHome: env.AREAL_CORE_HOME,
+    legacyServiceHome:
+      legacyServiceHome ?? join(env.AREAL_HARNESS_HOME || env.AREAL_HARNESS_SERVICE_HOME, "legacy"),
+  };
+  for (const dir of [
+    env.AREAL_HARNESS_SERVICE_HOME,
+    env.AREAL_HARNESS_HOME,
+    source.profile,
+    source.coreHome,
+    source.legacyServiceHome,
+  ].filter(Boolean)) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+  }
+  // 用隔离环境变量直接启动真实 Host 并开启本机 loopback Web 入口，不拉起 Electron。
+  await execFileAsync(binary, ["web", "--json"], { env, timeout: 30_000 });
+  const { GuiSourceSession } = require("@areal/client/gui-source");
+  const session = new GuiSourceSession({
+    binary,
+    home: env.AREAL_HARNESS_SERVICE_HOME,
+    source,
+    singletonHeld: true,
+  });
+  const resolvedDesktopConfig =
+    desktopConfig ??
+    env.AREAL_CORE_DESKTOP_CONFIG ??
+    join(gui, "packages/workbench/assets/desktop-profile.json");
+  const resolvedDefaultProfile =
+    defaultProfile !== undefined
+      ? defaultProfile
+      : !desktopConfig && !env.AREAL_CORE_DESKTOP_CONFIG
+        ? { id: "areal-standard", revision: "v2" }
+        : undefined;
+  try {
+    await session.publish({ deferCredentials: true });
+    const launch = await session.prepareNative(
+      {
+        binary,
+        home: session.source.coreHome,
+        guiProfile: session.source.profile,
+        hostHome: env.AREAL_HARNESS_SERVICE_HOME,
+        harnessHome: session.source.legacyServiceHome,
+        userHome: env.AREAL_CORE_USER_HOME,
+        configHome: env.AREAL_CORE_USER_HOME,
+        config: env.AREAL_CORE_CONFIG,
+        toolExtensions: env.AREAL_HARNESS_TOOL_EXTENSIONS,
+        sandboxProfile: env.AREAL_CORE_SANDBOX_PROFILE,
+        workgroupPolicy: env.AREAL_CORE_WORKGROUP_POLICY,
+        workgroupToolchain: env.AREAL_CORE_WORKGROUP_TOOLCHAIN,
+        desktopConfig: resolvedDesktopConfig,
+        desktopProcesses: true,
+        ...(resolvedDefaultProfile ? { defaultProfile: resolvedDefaultProfile } : {}),
+      },
+      env,
+    );
+    session.client.desktopCoreEvent = () => {};
+    const { attachmentId } = await session.client.request("desktop.core.subscribe", {
+      sourceId: session.sourceId,
+      options: launch.options,
+      environmentCredentials: launch.environmentCredentials,
+    });
+    if (!attachmentId) throw new Error("Failed to subscribe headless Web workbench source");
+    const { port } = JSON.parse(
+      await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json"), "utf8"),
+    );
+    const endpoint = JSON.parse(
+      await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json"), "utf8"),
+    );
+    const WebSocket = require("ws");
+    /** 无 Electron 时经本机 WebSocket 网关发起一次只读工作台 RPC（如 manage.read）。 */
+    const gatewayRead = async (method, params = {}) => {
+      const origin = "areal-ui://app";
+      const ticket = await session.client.request("web.ticket", {
+        origin,
+        expectedGeneration: session.client.generation,
+        profile: session.source.profile,
+      });
+      return await new Promise((resolveRequest, rejectRequest) => {
+        const socket = new WebSocket(ticket.websocketUrl, { origin, followRedirects: false });
+        let settled = false;
+        const finish = (fn, value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try {
+            socket.close();
+          } catch {}
+          fn(value);
+        };
+        const timer = setTimeout(
+          () => finish(rejectRequest, new Error(`Gateway read timeout: ${method}`)),
+          15_000,
+        );
+        socket.on("error", (error) => finish(rejectRequest, error));
+        socket.on("close", () =>
+          finish(rejectRequest, new Error(`Gateway read closed before reply: ${method}`)),
+        );
+        socket.on("open", () => {
+          socket.send(
+            JSON.stringify({
+              version: 1,
+              id: "1",
+              method: "hello",
+              params: {
+                protocolVersions: [1],
+                capabilities: ["gui-read-v1", "gui-write-v1", "persistedHistoryV1"],
+                ticket: ticket.ticket,
+                expectedGeneration: ticket.generation,
+              },
+            }),
+          );
+        });
+        socket.on("message", (raw) => {
+          let frame;
+          try {
+            frame = JSON.parse(String(raw));
+          } catch (error) {
+            finish(rejectRequest, error);
+            return;
+          }
+          if (frame.id === "1") {
+            if (frame.error) {
+              finish(
+                rejectRequest,
+                new Error(frame.error.message || frame.error.code || "Host hello failed"),
+              );
+              return;
+            }
+            socket.send(
+              JSON.stringify({
+                version: 1,
+                id: "2",
+                method,
+                params,
+              }),
+            );
+            return;
+          }
+          if (frame.id === "2") {
+            if (frame.error) {
+              const detail = [frame.error.code, frame.error.message].filter(Boolean).join(": ");
+              finish(rejectRequest, new Error(detail || `Gateway ${method} failed`));
+            } else {
+              finish(resolveRequest, frame.result);
+            }
+          }
+        });
+      });
+    };
+    const close = async () => {
+      session.close();
+    };
+    return {
+      env,
+      port,
+      origin: endpoint.origin,
+      hostId: session.client.hostId,
+      generation: session.client.generation,
+      sourceId: session.sourceId,
+      session,
+      gatewayRead,
+      close,
+    };
+  } catch (error) {
+    session.close();
+    throw error;
+  }
+}
+
+/** 启动无 Electron 真实 Host + Chromium 网页工作台并完成本机设备授权。 */
+export async function launchWebWorkbenchBrowser({
+  binary = coreBin,
+  env,
+  legacyServiceHome,
+  desktopConfig,
+  defaultProfile,
+  viewport = { width: 1440, height: 960 },
+  locale = "zh-CN",
+  recordVideo,
+  setupPage,
+  waitForTestId = "areal-workbench",
+  timeout = 120_000,
+}) {
+  const host = await startWebWorkbenchHost({
+    binary,
+    env,
+    legacyServiceHome,
+    desktopConfig,
+    defaultProfile,
+  });
+  const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
+  const browser = await playwright.chromium.launch({
+    ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
+    args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
+  });
+  let context;
+  let page;
+  const close = async () => {
+    await browser.close().catch(() => {});
+    await host.close().catch(() => {});
+  };
+  try {
+    context = await browser.newContext({
+      viewport,
+      locale,
+      ...(recordVideo ? { recordVideo } : {}),
+    });
+    page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    if (setupPage) await setupPage(page, context, host);
+    await page.goto(`${host.origin}/`);
+    const pending = page.getByText(/areal host web approve [0-9a-f-]{36}/);
+    await pending.waitFor({ timeout });
+    const device = (await pending.innerText()).match(/approve ([0-9a-f-]{36})/)[1];
+    execFileSync(
+      binary,
+      ["host", "web", "approve", device, "--scope", "observe,submit,approve,manage"],
+      { env, stdio: "ignore" },
+    );
+    await page.getByText("检查批准状态").click();
+    await page.getByTestId(waitForTestId).first().waitFor({ timeout });
+    return { browser, context, page, host, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/** 在网页工作台里通过路径提示框把示例项目加进侧边栏，再新建一个对话。 */
+export async function openProjectInWeb(page, projectDir, projectName = "demo") {
+  page.once("dialog", (dialog) => dialog.accept(projectDir));
+  const categories = page.locator('button[aria-label="项目分类"]');
+  if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();
+  await page.locator('button[aria-label="打开项目"]').click();
+  const choice = page.getByRole("menuitem").first();
+  if (await choice.isVisible().catch(() => false)) await choice.click();
+  const create = page.locator(`button[aria-label="在项目 ${projectName} 中新建对话"]`);
+  await create.waitFor({ timeout: 60_000 });
+  await page.waitForFunction(
+    (name) => {
+      const button = document.querySelector(`button[aria-label="在项目 ${name} 中新建对话"]`);
+      return button instanceof HTMLButtonElement && !button.disabled;
+    },
+    projectName,
+    { timeout: 60_000 },
+  );
+  await create.click({ force: true });
+}
+
 /** 一个隔离现场：临时目录、示例项目、启动 Electron 所需的环境变量。 */
 export async function createScene(prefix) {
   const scratch = await makeTempDir(prefix);
@@ -165,160 +423,13 @@ export async function createScene(prefix) {
   /** 无 Electron 窗口启动真实 Host、发布 GUI source 并挂接 Core 订阅，供共享 Web 旅程使用。 */
   async function launchWebWorkbench(name, modelPort, options) {
     const env = await environment(name, modelPort, options);
-    const root = join(scratch, name);
-    const legacyServiceHome = join(root, "legacy");
-    const source = {
-      profile: env.AREAL_GUI_USER_DATA,
-      coreHome: env.AREAL_CORE_HOME,
-      legacyServiceHome,
-    };
-    for (const dir of [
-      env.AREAL_HARNESS_SERVICE_HOME,
-      env.AREAL_HARNESS_HOME,
-      source.profile,
-      source.coreHome,
-      source.legacyServiceHome,
-    ]) {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-    }
-    // 用隔离环境变量直接启动真实 Host 并开启本机 loopback Web 入口，不拉起 Electron。
-    await execFileAsync(coreBin, ["web", "--json"], { env, timeout: 30_000 });
-    const { GuiSourceSession } = require("@areal/client/gui-source");
-    const session = new GuiSourceSession({
+    return startWebWorkbenchHost({
       binary: coreBin,
-      home: env.AREAL_HARNESS_SERVICE_HOME,
-      source,
-      singletonHeld: true,
+      env,
+      legacyServiceHome: join(scratch, name, "legacy"),
+      desktopConfig: options?.desktopConfig,
+      defaultProfile: options?.defaultProfile,
     });
-    try {
-      await session.publish({ deferCredentials: true });
-      const launch = await session.prepareNative(
-        {
-          binary: coreBin,
-          home: session.source.coreHome,
-          guiProfile: session.source.profile,
-          hostHome: env.AREAL_HARNESS_SERVICE_HOME,
-          harnessHome: session.source.legacyServiceHome,
-          userHome: env.AREAL_CORE_USER_HOME,
-          configHome: env.AREAL_CORE_USER_HOME,
-          config: env.AREAL_CORE_CONFIG,
-          desktopConfig: join(gui, "packages/workbench/assets/desktop-profile.json"),
-          defaultProfile: { id: "areal-standard", revision: "v2" },
-        },
-        env,
-      );
-      session.client.desktopCoreEvent = () => {};
-      const { attachmentId } = await session.client.request("desktop.core.subscribe", {
-        sourceId: session.sourceId,
-        options: launch.options,
-        environmentCredentials: launch.environmentCredentials,
-      });
-      if (!attachmentId) throw new Error("Failed to subscribe headless Web workbench source");
-      const { port } = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json"), "utf8"),
-      );
-      const endpoint = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json"), "utf8"),
-      );
-      const WebSocket = require("ws");
-      /** 无 Electron 时经本机 WebSocket 网关发起一次只读工作台 RPC（如 manage.read）。 */
-      const gatewayRead = async (method, params = {}) => {
-        const origin = "areal-ui://app";
-        const ticket = await session.client.request("web.ticket", {
-          origin,
-          expectedGeneration: session.client.generation,
-          profile: session.source.profile,
-        });
-        return await new Promise((resolveRequest, rejectRequest) => {
-          const socket = new WebSocket(ticket.websocketUrl, { origin, followRedirects: false });
-          let settled = false;
-          const finish = (fn, value) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            try {
-              socket.close();
-            } catch {}
-            fn(value);
-          };
-          const timer = setTimeout(
-            () => finish(rejectRequest, new Error(`Gateway read timeout: ${method}`)),
-            15_000,
-          );
-          socket.on("error", (error) => finish(rejectRequest, error));
-          socket.on("close", () =>
-            finish(rejectRequest, new Error(`Gateway read closed before reply: ${method}`)),
-          );
-          socket.on("open", () => {
-            socket.send(
-              JSON.stringify({
-                version: 1,
-                id: "1",
-                method: "hello",
-                params: {
-                  protocolVersions: [1],
-                  capabilities: ["gui-read-v1", "gui-write-v1", "persistedHistoryV1"],
-                  ticket: ticket.ticket,
-                  expectedGeneration: ticket.generation,
-                },
-              }),
-            );
-          });
-          socket.on("message", (raw) => {
-            let frame;
-            try {
-              frame = JSON.parse(String(raw));
-            } catch (error) {
-              finish(rejectRequest, error);
-              return;
-            }
-            if (frame.id === "1") {
-              if (frame.error) {
-                finish(
-                  rejectRequest,
-                  new Error(frame.error.message || frame.error.code || "Host hello failed"),
-                );
-                return;
-              }
-              socket.send(
-                JSON.stringify({
-                  version: 1,
-                  id: "2",
-                  method,
-                  params,
-                }),
-              );
-              return;
-            }
-            if (frame.id === "2") {
-              if (frame.error) {
-                const detail = [frame.error.code, frame.error.message].filter(Boolean).join(": ");
-                finish(rejectRequest, new Error(detail || `Gateway ${method} failed`));
-              } else {
-                finish(resolveRequest, frame.result);
-              }
-            }
-          });
-        });
-      };
-      const close = async () => {
-        session.close();
-      };
-      return {
-        env,
-        port,
-        origin: endpoint.origin,
-        hostId: session.client.hostId,
-        generation: session.client.generation,
-        sourceId: session.sourceId,
-        session,
-        gatewayRead,
-        close,
-      };
-    } catch (error) {
-      session.close();
-      throw error;
-    }
   }
 
   /** 启动桌面窗口，等输入框出现；返回 Electron 应用、窗口与关闭方法。 */

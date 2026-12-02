@@ -4635,3 +4635,69 @@ it("watched sessions reuse sanitized display cache immediately on reopen and evi
     disposeHostReadServices(services);
   }
 });
+
+it("retains authorized Web capabilities across transient disconnect and updates on reconnect", async () => {
+  const wire = transport();
+  let disconnect: (() => void) | undefined;
+  let resumeConnect: (() => void) | undefined;
+  let attempt = 0;
+  let writeMethods = ["desktop.command", "session.send", "session.control", "session.create"];
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      attempt += 1;
+      if (attempt === 2) {
+        await new Promise<void>((resolve) => {
+          resumeConnect = resolve;
+        });
+      }
+      disconnect = lifecycle.onClose;
+      const base = await wire.factory(lifecycle);
+      return {
+        ...base,
+        identity: {
+          ...base.identity,
+          preferredSourceId: "source",
+          writeMethods,
+        },
+        transport: {
+          ...base.transport,
+          async write() {
+            return {};
+          },
+        },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(services.capabilities).toMatchObject({
+      mutations: true,
+      conversationSubmit: true,
+      conversationCreate: true,
+    });
+    // 模拟 WebSocket 瞬时断线进入 connecting：已授权能力保留，避免卸载输入框/排队编辑。
+    disconnect?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect((await services.snapshot()).connection?.state).toBe("connecting");
+    expect(services.capabilities).toMatchObject({
+      mutations: true,
+      conversationSubmit: true,
+      conversationCreate: true,
+    });
+    // 重连后若 Host 收窄为只读授权，立即按权威连接刷新为只读。
+    writeMethods = [];
+    resumeConnect?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await services.snapshot()).connection?.state).toBe("ready");
+    expect(services.capabilities).toMatchObject({
+      mutations: false,
+      conversationSubmit: false,
+      conversationCreate: false,
+    });
+  } finally {
+    resumeConnect?.();
+    disposeHostReadServices(services);
+  }
+});

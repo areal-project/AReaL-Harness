@@ -68,14 +68,18 @@ export async function resizeConversation(app, page, width, height) {
   // 窄窗的对话区由现有侧栏状态控制，先完成用户可见的收起操作。
   const collapse = page.getByRole("button", { name: "收起侧栏", exact: true });
   if (await collapse.isVisible()) await collapse.click();
-  await app.evaluate(
-    ({ BrowserWindow }, size) => {
-      const window = BrowserWindow.getAllWindows()[0];
-      window.setMinimumSize(Math.min(640, size.width), 480);
-      window.setSize(size.width, size.height);
-    },
-    { width, height },
-  );
+  if (app) {
+    await app.evaluate(
+      ({ BrowserWindow }, size) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        window.setMinimumSize(Math.min(640, size.width), 480);
+        window.setSize(size.width, size.height);
+      },
+      { width, height },
+    );
+  } else {
+    await page.setViewportSize({ width, height });
+  }
   await page.waitForFunction((target) => innerWidth <= target, width);
   await page.getByTestId("chat-input").waitFor();
 }

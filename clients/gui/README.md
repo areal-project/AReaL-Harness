@@ -107,7 +107,7 @@ macOS GUI 后台自动读取系统静态 HTTP、HTTPS 和 SOCKS 代理，供 Cor
 
 新一次发送或调整方向会清除上一操作的界面错误提示；本次失败仍显示原因并保留草稿，受理结果未知的消息不会自动重发。
 
-已配置的 ChatGPT 订阅消息在受理和首次回复前不刷新模型目录。启动、登录完成和模型设置刷新负责更新目录；目录请求失败后，请在模型设置中刷新再重试消息。认证仍由实际模型传输检查。`pnpm --dir clients/gui run test:subscription-send` 先运行 Rust Host/Core 的合成订阅测试，再运行隔离 Electron 的恢复和工作树旅程。真实账号验收需另行执行。
+已配置的 ChatGPT 订阅消息在受理和首次回复前不刷新模型目录。启动、登录完成和模型设置刷新负责更新目录；目录请求失败后，请在模型设置中刷新再重试消息。认证仍由实际模型传输检查。合成订阅流在 `cargo test --locked -p areal-host subscription::stream_tests::` 验证，恢复与工作树桌面旅程分别由 `pnpm --dir clients/gui run test:lifecycle` 和 `test:worktree-environment` 验证。真实账号验收需另行执行。
 
 图片显示缩略图。主聊天与新草稿可从文件选择器、剪贴板文件或拖放附加非空 UTF-8 文本和源码，包括 Markdown、JSON、YAML、CSV 与日志。Core 根据原始字节校验内容，将文本 MIME 规范为 `text/plain`；历史保留原文件名与可下载字节，Chat Completions 和 Responses 收到带文件名的完整文本。无 MIME 的文本同样支持。二进制、无效 UTF-8、控制字符和伪造媒体类型被拒绝。单件上传上限仍为 16 MiB；每次提交的正文与文本附件合计上限为 1 MiB，包含文件名标签，不截断，拒绝时保留草稿。图片与 PDF 沿用原模型支持范围。
 
@@ -301,11 +301,11 @@ Renderer 的 `[composer-skills]` JSON 将 Skills 读取分为 `core` 与可选�
 
 订阅状态从 Desktop 的共享公开快照读取。首次快照先读取活动账号的本地授权事实，设置页据此分组，不以模型数量判断登录。`chatgpt.status` 立即返回上次状态并在后台刷新；刷新图标表示进度，结果通过快照推送。成功目录以 `subscription-catalog.json` 缓存公开模型元数据，并绑定当前账号与注册身份。退出、切换和重新授权使不匹配缓存失效，文件不含令牌。缓存只供展示，不能授权发送。
 
-Composer 保留所选及最后受理模型，目录确认中不显示不可用警报，也不因 `available=false` 禁用发送。仅已确认失效的模型在标签中标记。首次订阅提交在写操作之前等待必要的目录与项目配置准备，之后由 Core 校验；明确拒绝显示原因并保留草稿。依赖写入或提交结果未知时沿用原请求核查。项目共享同一次账号检查，同项目同步串行，不同项目并行。本地转发端口与传输令牌仍先准备，再启动 Core。Rust Host 的订阅与模型配置测试覆盖被动读取、账号并发和 Core 代际隔离；`AREAL_CORE_BIN=/absolute/path/to/areal node clients/gui/scripts/subscription-send-smoke.mjs --startup` 运行 Rust 的目录等待与原会话续发测试，并在隔离 Electron 中验证历史和草稿恢复。使用订阅模型的桌面冷启动需在 Mac 验收。
+Composer 保留所选及最后受理模型，目录确认中不显示不可用警报，也不因 `available=false` 禁用发送。仅已确认失效的模型在标签中标记。首次订阅提交在写操作之前等待必要的目录与项目配置准备，之后由 Core 校验；明确拒绝显示原因并保留草稿。依赖写入或提交结果未知时沿用原请求核查。项目共享同一次账号检查，同项目同步串行，不同项目并行。本地转发端口与传输令牌仍先准备，再启动 Core。Rust Host 的订阅与模型配置测试覆盖被动读取、账号并发和 Core 代际隔离；`cargo test --locked -p areal-host subscription::stream_tests::` 覆盖目录等待与原会话续发，`pnpm --dir clients/gui run test:lifecycle` 覆盖隔离 Electron 的历史和草稿恢复。使用订阅模型的桌面冷启动需在 Mac 验收。
 
 新会话显式选择 ChatGPT 订阅模型时，创建会等待该模型在目标 Core 完成同步与就绪校验。新 Worktree 的独立 Core 也遵循此规则；普通模型不等待订阅同步，已就绪模型不重复查询账号。
 
-从 `clients/gui` 运行 `AREAL_CORE_BIN=/absolute/path/to/areal node scripts/subscription-send-smoke.mjs --worktree`，验证 Rust Core 在目录等待时的普通模型工作树首发、目录就绪后的订阅工作树首发，以及 Electron 的工作树创建与首发。使用订阅账号从桌面选择工作树并首发需在 Mac 验收。
+运行 `cargo test --locked -p areal-host subscription::stream_tests::` 与 `pnpm --dir clients/gui run test:worktree-environment`，验证 Rust Core 在目录等待时的普通模型工作树首发、目录就绪后的订阅工作树首发，以及 Electron 的工作树创建与首发。使用订阅账号从桌面选择工作树并首发需在 Mac 验收。
 
 经验证的本机 HTTP 服务探测不加载未使用的 TLS 根证书；远端 HTTPS 的证书验证保持原样。
 
