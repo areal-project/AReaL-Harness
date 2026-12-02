@@ -941,7 +941,9 @@ impl Engine {
         let span = operation.span.clone();
         let result = async {
             tracing::event!(target: trajectory::TARGET, tracing::Level::INFO, { "event.name" = "areal.tool.call" });
-            self.tool_inner(cell, cancel, call, ready, remaining_output, parent_call_id).await
+            // 将大型工具分发状态机移至堆上，避免与上层 generate 叠加耗尽 debug 栈。
+            Box::pin(self.tool_inner(cell, cancel, call, ready, remaining_output, parent_call_id))
+                .await
         }
         .instrument(span)
         .await;

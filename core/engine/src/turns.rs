@@ -768,9 +768,10 @@ impl Engine {
                 cell.bindings.write().await.registry = registry;
                 self.plugin_hooks_before_turn(&cell,&cancel).await?;
                 if let Some(call) = direct {
-                    self.tool(&cell, &cancel, call, usize::MAX).await.map(|_| ())
+                    Box::pin(self.tool(&cell, &cancel, call, usize::MAX)).await.map(|_| ())
                 } else {
-                    self.generate(&cell, &cancel, &mut steer).await
+                    // 将长轮次生成状态机移至堆上，避免 Linux debug 2 MiB 线程栈溢出。
+                    Box::pin(self.generate(&cell, &cancel, &mut steer)).await
                 }
             }).catch_unwind();
             tokio::pin!(generation);
