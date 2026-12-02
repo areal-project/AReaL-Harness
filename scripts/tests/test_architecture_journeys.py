@@ -472,14 +472,19 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 path = root / str(index)
                 path.mkdir()
                 (path / "report.json").write_text(json.dumps(report))
-            for attempt in ("2", "3"):
+            for run_id, attempt, should_pass in (
+                ("run", "2", True),
+                ("run", "3", True),
+                ("run", "1", False),
+                ("other-run", "2", False),
+            ):
                 env = {
                     "NEEDS_JSON": json.dumps(jobs),
-                    "GITHUB_RUN_ID": "run",
+                    "GITHUB_RUN_ID": run_id,
                     "GITHUB_RUN_ATTEMPT": attempt,
                 }
                 with (
-                    self.subTest(attempt=attempt),
+                    self.subTest(run_id=run_id, attempt=attempt),
                     patch.dict("os.environ", env),
                     patch.object(gate.scope, "repository_plan", return_value=plan),
                     patch.object(
@@ -489,7 +494,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 ):
                     code = gate.main()
                     result = json.loads(output.getvalue())
-                    if attempt == "2":
+                    if should_pass:
                         self.assertEqual(code, 0, result["failures"])
                         self.assertEqual(result["journeys"][0]["status"], "passed")
                         self.assertEqual(result["journeys"][0]["facts"], detail["facts"])

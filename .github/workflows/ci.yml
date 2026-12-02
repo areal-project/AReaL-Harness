@@ -152,6 +152,7 @@ jobs:
         with:
           name: ${{ runner.os }}-host-logs
           path: target/ci/
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -210,10 +211,11 @@ jobs:
         id: core-artifact
         if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
         with:
-          name: linux-core-build-${{ github.run_attempt }}
+          name: linux-core-build-${{ github.run_id }}
           path: target/ci/linux-core-build.tar.gz
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -246,7 +248,7 @@ jobs:
           save-if: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: linux-core-build-${{ github.run_attempt }}
+          name: linux-core-build-${{ github.run_id }}
           path: target/ci
       - name: Restore matching Linux Core binaries
         run: |
@@ -297,8 +299,17 @@ jobs:
           save-if: false
       - name: Prepare native Bubblewrap prerequisites and SDK dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+          for attempt in 1 2 3; do
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           sudo apparmor_parser --replace <<'APPARMOR'
           abi <abi/4.0>,
           profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
@@ -308,7 +319,7 @@ jobs:
           make setup-node
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: linux-core-build-${{ github.run_attempt }}
+          name: linux-core-build-${{ github.run_id }}
           path: target/ci
       - name: Restore matching Linux Core binaries
         run: |
@@ -329,6 +340,7 @@ jobs:
         with:
           name: linux-integration-${{ matrix.shard }}-logs
           path: target/ci/
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -392,6 +404,7 @@ jobs:
         with:
           name: macOS-host-logs
           path: target/ci/
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -448,7 +461,7 @@ jobs:
       - if: needs.plan.outputs.container_full != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: linux-core-build-${{ github.run_attempt }}
+          name: linux-core-build-${{ github.run_id }}
           path: target/ci
       - name: Stage host binaries and native test executables for fast container verification
         if: needs.plan.outputs.container_full != 'true'
@@ -530,6 +543,7 @@ jobs:
         with:
           name: linux-container-logs
           path: target/ci/
+          overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -553,7 +567,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-*
+          pattern: ci-checks-${{ github.run_id }}-*
           path: target/ci/checks
       - name: Require every planned host, native, container and audit check
         env:
