@@ -1056,7 +1056,14 @@ impl Engine {
                 .instrument(info_span!("persist_thread", areal.thread.id = %thread.id))
                 .await
                 .map_err(|e| Error::Storage(e.to_string()))?;
-            if let Some(file_stamp) = file_stamp {
+            if let Some(file_stamp) = file_stamp
+                && !thread
+                    .turns
+                    .last()
+                    .is_some_and(|turn| turn.status == TurnStatus::InProgress)
+            {
+                // 进行中的轮次不会命中基线快路径（sessions::snapshot_and_subscribe_bounded 仅在空闲/归档时启用），
+                // 跳过中间持久化可避免长工具轮次反复克隆大回合与同步写 SQLite；轮次终态落盘时立即发布最新基线。
                 self.store.publish_baseline(thread, file_stamp).await;
             }
             self.task_modes
