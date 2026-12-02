@@ -402,9 +402,7 @@ export function MobileSettings({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setAuthError(
-          err instanceof Error ? err.message : t("settings.mobileConnect.signInUnavailable"),
-        );
+        setAuthError(presentError(t, err).message || t("settings.mobileConnect.signInUnavailable"));
       }
     } finally {
       if (mountedRef.current) setAuthBusy(false);

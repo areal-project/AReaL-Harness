@@ -851,8 +851,7 @@
     "layer": "unit",
     "platforms": ["darwin", "linux"],
     "areas": ["testing"],
-    "requires": [],
-    "testFiles": ["scripts/support/manifest-requirements.mjs"]
+    "requires": []
   },
   {
     "script": "test:unit",

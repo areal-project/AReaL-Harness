@@ -167,7 +167,7 @@ async function main() {
           .map((item) => `${item.file}:${item.line} platform-specific temporary path ${item.value}`)
           .join("\n"),
       );
-    const { auditManifestRequirements } = await import("./support/manifest-requirements.mjs");
+    const { auditManifestRequirements } = await import("./support/manifest-requirements.mts");
     const requirementViolations = await auditManifestRequirements(root, manifest);
     if (requirementViolations.length)
       throw new Error(

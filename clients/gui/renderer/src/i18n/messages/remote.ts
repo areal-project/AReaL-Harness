@@ -1996,8 +1996,7 @@ export const remoteMessages = {
     en: "Connects through the default hosted relay ({host}). One click enrolls this computer and shows a pairing QR code.",
   },
   "settings.mobileConnect.notSetUpSignInDescription": {
-    "zh-CN":
-      "登录 Bot 账号即可自动开启默认托管中继（{host}），无需自建或手填地址；也可在下方改用本机局域网中继。",
+    "zh-CN": "登录 Bot 账号开启托管中继（{host}），或下方改用本机中继。",
     en: "Sign in to your Bot account to enable the default hosted relay ({host}) with zero setup, or choose local LAN relay below.",
   },
   "settings.mobileConnect.enableHostedAndAdd": {
@@ -2049,17 +2048,15 @@ export const remoteMessages = {
     en: "Inline sign-in is unavailable here. Sign in from the Bot workbench and return to enable.",
   },
   "settings.mobileConnect.migratedRescanNotice": {
-    "zh-CN": "已自动从本机中继切换至默认托管中继，请用手机重新扫码或更新连接链接。",
+    "zh-CN": "已切至默认托管中继，请用手机重新扫码或更新连接。",
     en: "Automatically switched from local relay to the default hosted relay. Scan the new QR code or update the link on your phone.",
   },
   "settings.mobileConnect.migratedSignInNotice": {
-    "zh-CN":
-      "原默认本机中继已暂停，登录 Bot 账号即可切换至更稳定的默认托管中继；如需继续使用本机中继，可在下方“中继方式与高级选项”重新开启。",
+    "zh-CN": "原默认本机中继已暂停，请登录切换托管中继，或下方重开。",
     en: "The previous default local relay has been paused. Sign in to your Bot account to switch to the hosted relay, or re-enable local relay in the options below.",
   },
   "settings.mobileConnect.hostedRelayOfflineDescription": {
-    "zh-CN":
-      "无法连接默认托管中继（{host}），请确认已接入公司网络或开启 VPN；同局域网下也可临时切回本机中继。",
+    "zh-CN": "无法连接托管中继（{host}），请检查内网或 VPN，也可切回本机。",
     en: "Cannot reach the default hosted relay ({host}). Confirm corporate network or VPN access, or switch temporarily to local LAN relay.",
   },
   "settings.mobileConnect.ready": {
