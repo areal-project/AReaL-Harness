@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vite-plus/test";
 import { ScheduledTaskRow } from "./ScheduledTasks.js";
+import { ScheduledTaskConversation } from "./ScheduledTaskConversation.js";
 
 const editorImport = vi.hoisted(() => vi.fn());
 vi.mock("./ScheduledTaskEditDialog.js", () => {
@@ -145,4 +146,82 @@ test("runtime transport guard rejects N*2 preview+observe dual reads and O(N^2) 
     }),
   ).rejects.toMatchObject({ code: "FANOUT_DUPLICATE_TARGET_FORBIDDEN" });
   await firstTurnCall;
+});
+
+test("ScheduledTaskConversation renders cached staleHistory preview read-only without flashing readingSource, and delays cold loading", () => {
+  const rendered: Array<{ readOnly?: boolean; threadId?: string }> = [];
+  const baseTask = {
+    id: "task-1",
+    objective: "Daily digest",
+    mode: "scheduled",
+    delivery: "thread",
+    threadId: "sched-thread",
+    runs: [],
+    schedule: { kind: "once", at: 2000000000 },
+    nextRunAt: 2000000000,
+  };
+  const renderConversation = (
+    _project: Record<string, unknown>,
+    thread: Record<string, unknown>,
+    _override?: unknown,
+    opts?: { readOnly?: boolean },
+  ) => {
+    rendered.push({ readOnly: opts?.readOnly, threadId: String(thread.id) });
+    return createElement("div", { "data-testid": "conv-body" }, "cached-schedule-body");
+  };
+
+  // 1. 已有缓存预览线程（staleHistory=true）且 open 尚未返回：首帧即渲染正文且强制只读，不闪 readingSource。
+  const previewMarkup = renderToStaticMarkup(
+    createElement(ScheduledTaskConversation, {
+      task: baseTask,
+      project: {
+        id: "project",
+        core: { connectionGeneration: "gen-1" },
+        state: {
+          connected: true,
+          threads: {
+            "sched-thread": {
+              id: "sched-thread",
+              staleHistory: true,
+              turns: [],
+            },
+          },
+        },
+        pending: [],
+      },
+      action: vi.fn(),
+      disabled: false,
+      history: null,
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+      renderConversation,
+      renderResources: () => null,
+    }),
+  );
+  expect(previewMarkup).toContain("cached-schedule-body");
+  expect(previewMarkup).not.toContain("operations.schedules.readingSource");
+  expect(rendered).toEqual([{ readOnly: true, threadId: "sched-thread" }]);
+
+  // 2. 冷启动无缓存预览时：DelayedVisible 默认首帧不立即闪出 readingSource。
+  rendered.length = 0;
+  const coldMarkup = renderToStaticMarkup(
+    createElement(ScheduledTaskConversation, {
+      task: baseTask,
+      project: {
+        id: "project",
+        core: { connectionGeneration: "gen-1" },
+        state: { connected: true, threads: {} },
+        pending: [],
+      },
+      action: vi.fn(),
+      disabled: false,
+      history: null,
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+      renderConversation,
+      renderResources: () => null,
+    }),
+  );
+  expect(coldMarkup).not.toContain("operations.schedules.readingSource");
+  expect(rendered).toEqual([]);
 });

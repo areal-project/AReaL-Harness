@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
   HostClientOptions,
+  HostReadCache,
   JsonObject,
   SessionRead,
   ShellProject,
@@ -4478,5 +4479,159 @@ it("clears cached body and evicts cache when Host reports PERSISTED_HISTORY_UNAV
       releaseOpen?.();
       disposeHostReadServices(services);
     }
+  }
+});
+
+it("watched sessions reuse sanitized display cache immediately on reopen and evict on authoritative unavailable", async () => {
+  let watchCount = 0;
+  let holdSecondWatch = false;
+  let releaseSecondWatch!: () => void;
+  let failThirdWatch = false;
+  const saved: unknown[] = [];
+  const deleted: unknown[] = [];
+  const mem = new Map<string, SessionRead>();
+
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+    },
+    transport: {
+      close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-watch-cache",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  state: "ready",
+                  serviceGeneration: "core-gen",
+                  summaries: {
+                    state: "fresh",
+                    items: [{ id: "sched-thread", desktop: { archived: false } }],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.watch") {
+          watchCount += 1;
+          if (failThirdWatch) {
+            throw Object.assign(new Error("THREAD_NOT_FOUND"), { code: "THREAD_NOT_FOUND" });
+          }
+          if (holdSecondWatch) {
+            await new Promise<void>((resolve) => {
+              releaseSecondWatch = resolve;
+            });
+          }
+          const body = watchCount === 1 ? "first-run-body" : "second-run-body";
+          return {
+            ...identity,
+            subscriptionId: `watch-${watchCount}`,
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: "core-gen",
+            threadId: String(params.threadId),
+            view: "conversation",
+            snapshot: {
+              ...observation,
+              thread: {
+                ...observation.thread,
+                id: String(params.threadId),
+                sessionId: String(params.threadId),
+                turns: [
+                  {
+                    id: `turn-${watchCount}`,
+                    status: "completed",
+                    items: [{ id: `item-${watchCount}`, type: "agentMessage", text: body }],
+                  },
+                ],
+              },
+            },
+          };
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+
+  const cache: HostReadCache = {
+    peekSession(target) {
+      return mem.get(`${target.projectId}:${target.threadId}`);
+    },
+    saveSession(session) {
+      saved.push(session);
+      mem.set(`${session.projectId}:${session.threadId}`, session);
+    },
+    deleteSession(target) {
+      deleted.push(target);
+      mem.delete(`${target.projectId}:${target.threadId}`);
+    },
+  };
+
+  const services = createHostReadServices(undefined, { ...options(factory), cache });
+  try {
+    await until(services);
+    // 等待 shell 基线落地（避免在 shell 未就绪前触发一次空 reopen）
+    await new Promise<void>((resolve) => {
+      const check = (snap: Snapshot) => {
+        if (snap.projects.length > 0) {
+          stop();
+          resolve();
+        }
+      };
+      const stop = services.onState(check);
+      void services.snapshot().then(check);
+    });
+    // 1. 首次观察定时任务会话并完成加载 -> 写入展示缓存。
+    const releaseFirst = services.reads!.watch!({ projectId: "alias", threadId: "sched-thread" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const afterFirst = (await services.snapshot()).projects[0].state.threads["sched-thread"];
+    expect(afterFirst?.staleHistory).toBeUndefined();
+    expect(afterFirst?.turns[0]?.items[0]?.text).toBe("first-run-body");
+    expect(saved.length).toBeGreaterThanOrEqual(1);
+    releaseFirst();
+
+    // 2. 再次观察同一会话且 session.watch 在途：立即同步返回带 staleHistory 的只读预览，零加载空白。
+    holdSecondWatch = true;
+    const releaseSecond = services.reads!.watch!({ projectId: "alias", threadId: "sched-thread" });
+    const duringPending = (await services.snapshot()).projects[0].state.threads["sched-thread"];
+    expect(duringPending?.staleHistory).toBe(true);
+    expect(duringPending?.turns[0]?.items[0]?.text).toBe("first-run-body");
+
+    releaseSecondWatch();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const afterFresh = (await services.snapshot()).projects[0].state.threads["sched-thread"];
+    expect(afterFresh?.staleHistory).toBeUndefined();
+    expect(afterFresh?.turns[0]?.items[0]?.text).toBe("second-run-body");
+    releaseSecond();
+
+    // 3. 权威报错 THREAD_NOT_FOUND 时立即驱逐缓存并清空旧预览。
+    holdSecondWatch = false;
+    failThirdWatch = true;
+    const releaseThird = services.reads!.watch!({ projectId: "alias", threadId: "sched-thread" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const afterDeleted = (await services.snapshot()).projects[0].state.threads["sched-thread"];
+    expect(afterDeleted).toBeUndefined();
+    expect(deleted).toEqual([
+      { hostId: "host", projectId: project.projectId, threadId: "sched-thread" },
+    ]);
+    releaseThird();
+  } finally {
+    releaseSecondWatch?.();
+    disposeHostReadServices(services);
   }
 });

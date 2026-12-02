@@ -201,6 +201,16 @@ export class HostClient {
     changed: () => {
       for (const listener of this.#readListeners) listener();
     },
+    peekCached: (target) => {
+      const project = previous(this.#reads.shell)?.snapshot.projects.find(
+        (value) => value.projectId === target.projectId,
+      );
+      return this.#peekCachedSession(project, target);
+    },
+    cacheSession: (session) => this.#cacheDisplaySession(session, true),
+    evictCached: (target) => this.#evictCachedSession(target),
+    isAuthoritativeUnavailable: (error) =>
+      isAuthoritativeSessionUnavailable(readFailure(error, "").code),
   });
   #cacheTimer?: ReturnType<typeof setTimeout>;
   #sessionPersistTimer?: ReturnType<typeof setTimeout>;
@@ -316,6 +326,19 @@ export class HostClient {
       return sanitizeSessionDisplay(peeked);
     }
     return undefined;
+  }
+  #evictCachedSession(target: { projectId: string; threadId: string }) {
+    const hostId = this.#state.connection === "ready" ? this.#state.identity.hostId : undefined;
+    if (hostId) {
+      this.#sessionCache.delete(sessionDisplayKey(hostId, target));
+    }
+    void Promise.resolve(
+      this.options.cache?.deleteSession?.({
+        ...(hostId ? { hostId } : {}),
+        projectId: target.projectId,
+        threadId: target.threadId,
+      }),
+    ).catch(() => {});
   }
   hasCachedSession(target: { projectId: string; threadId: string }): boolean {
     const project = previous(this.#reads.shell)?.snapshot.projects.find(
@@ -930,17 +953,7 @@ export class HostClient {
       // 当 Host 权威报告历史源已不存在/不可用/归属不匹配时，无论缓存先到还是后到都必须清除旧正文并淘汰缓存；
       // 瞬时故障（如 CORE_UNAVAILABLE / RESOURCE_BUSY / 断线）仍保留 stale 预览。
       if (isAuthoritativeSessionUnavailable(failure.code)) {
-        const hostId = this.#state.connection === "ready" ? this.#state.identity.hostId : undefined;
-        if (hostId) {
-          this.#sessionCache.delete(sessionDisplayKey(hostId, target));
-        }
-        void Promise.resolve(
-          this.options.cache?.deleteSession?.({
-            ...(hostId ? { hostId } : {}),
-            projectId: target.projectId,
-            threadId: target.threadId,
-          }),
-        ).catch(() => {});
+        this.#evictCachedSession(target);
         return stale<SessionRead>({ state: "unavailable" }, failure);
       }
       const latestPrevious = previous(this.#reads.session);

@@ -1,4 +1,4 @@
-import { TitleTooltip } from "@areal/ui";
+import { DelayedVisible, TitleTooltip } from "@areal/ui";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { NavigationBackIcon } from "./interfaceIcons.js";
 import { useEffect, useState, type ReactNode } from "react";
@@ -43,7 +43,12 @@ export function ScheduledTaskConversation({
   const { t } = useI18n();
   const platformReads = usePlatformReads();
   const taskReadOnly = useTaskReadOnly();
-  const [read, setRead] = useState<{ status: "pending" | "ready" | "error"; error?: string }>({
+  const [read, setRead] = useState<{
+    scope: string;
+    status: "pending" | "ready" | "error";
+    error?: string;
+  }>({
+    scope: "",
     status: "pending",
   });
   const [retry, setRetry] = useState(0);
@@ -58,23 +63,26 @@ export function ScheduledTaskConversation({
   const target: string | undefined = bound ?? task.sourceThreadId ?? task.threadId ?? undefined;
   const connected = task.executionConnected ?? project.state?.connected;
   const generation = task.executionCore?.connectionGeneration ?? project.core?.connectionGeneration;
+  const readScope = `${project.id}:${target ?? ""}:${generation ?? ""}:${retry}`;
+  const effectiveRead =
+    read.scope === readScope ? read : { scope: readScope, status: "pending" as const };
   useEffect(() => {
     if (!connected || !target) return;
     let live = true;
     const release = platformReads?.watch?.({ projectId: project.id, threadId: target });
-    setRead({ status: "pending" });
+    setRead({ scope: readScope, status: "pending" });
     void action("open", { projectId: project.id, threadId: target })
       .then(() => {
-        if (live) setRead({ status: "ready" });
+        if (live) setRead({ scope: readScope, status: "ready" });
       })
       .catch((cause) => {
-        if (live) setRead({ status: "error", error: currentErrorText(cause) });
+        if (live) setRead({ scope: readScope, status: "error", error: currentErrorText(cause) });
       });
     return () => {
       live = false;
       release?.();
     };
-  }, [action, platformReads, project.id, connected, generation, target, retry]);
+  }, [action, platformReads, project.id, connected, generation, target, retry, readScope]);
   const thread = target ? project.state?.threads?.[target] : undefined;
   return (
     <main
@@ -98,7 +106,7 @@ export function ScheduledTaskConversation({
           <Button
             size="sm"
             variant="ghost"
-            disabled={read.status !== "ready" || !thread}
+            disabled={effectiveRead.status !== "ready" || !thread}
             onClick={() => onOpenThread(project.id, task.sourceThreadId)}
           >
             {t("operations.schedules.openSource")}
@@ -139,30 +147,35 @@ export function ScheduledTaskConversation({
           </p>
         )}
       </section>
-      {target && read.status === "error" && (
+      {target && effectiveRead.status === "error" && (
         <p role="alert" className="task-plan-note">
           {t("operations.schedules.sourceUnavailable")}
-          {read.error}
+          {effectiveRead.error}
           <Button size="sm" variant="ghost" onClick={() => setRetry((value) => value + 1)}>
             {t("operations.schedules.retrySource")}
           </Button>
         </p>
       )}
-      {bound && read.status === "pending" && (
+      <DelayedVisible
+        active={Boolean(bound && connected && effectiveRead.status === "pending" && !thread)}
+      >
         <p role="status" className="task-plan-note">
           {t("operations.schedules.readingSource")}
         </p>
-      )}
-      {bound && thread && read.status === "ready" && (
+      </DelayedVisible>
+      {bound && thread && effectiveRead.status !== "error" && (
         <div className="task-conversation-body">
           <section className="task-chat-pane">
             {renderConversation(project, thread, undefined, {
-              readOnly: !!thread.desktop?.archived,
+              readOnly:
+                effectiveRead.status !== "ready" ||
+                Boolean(thread.staleHistory) ||
+                !!thread.desktop?.archived,
             })}
           </section>
         </div>
       )}
-      {bound && !thread && read.status !== "pending" && (
+      {bound && !thread && effectiveRead.status !== "pending" && (
         <div className="task-plan-note">
           <p>{t("operations.schedules.sourceMissing")}</p>
           {history}
