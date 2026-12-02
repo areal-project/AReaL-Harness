@@ -171,7 +171,7 @@ function ConversationContent() {
                       message={loadState.detail || t(loadState.message)}
                       detail={viewFailure ? diagnosticDetail(viewFailure) : undefined}
                     />
-                  ) : loadState.kind === "starting" ? (
+                  ) : loadState.kind === "starting" && startup.isCloudSession ? (
                     <p>{t(loadState.message)}</p>
                   ) : (
                     <DelayedVisible active>
@@ -823,7 +823,7 @@ function DraftConversation() {
                       variant="ghost-subtle"
                       size="chip"
                       className="shrink-0"
-                      aria-label={t("workspace.environment")}
+                      aria-label={`${t("workspace.environment")} · ${inCloud ? t("workspace.cloud") : t("workspace.local")}`}
                       data-testid="draft-environment-trigger"
                     >
                       {inCloud ? (

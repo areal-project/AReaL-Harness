@@ -173,7 +173,7 @@ export async function runComposerFolderVisionAcceptance({
     project(await state()).state.threads[
       await page.getByTestId("areal-workbench").getAttribute("data-thread-id")
     ];
-  await page.getByRole("button", { name: "更改权限", exact: true }).click();
+  await page.getByRole("button", { name: /^更改权限/ }).click();
   await page.getByRole("menuitemradio", { name: /^请求审批/ }).click();
   await input.fill("请逐张识别这个文件夹中的三张图片： ");
   const cdp = await page.context().newCDPSession(page);

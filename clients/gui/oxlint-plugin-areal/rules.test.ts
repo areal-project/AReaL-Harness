@@ -508,3 +508,25 @@ describe("no-unchecked-array-method", () => {
     expect(result.status, result.output).toBe(0);
   });
 });
+
+describe("no-silent-idb-tx-abort", () => {
+  test.each([
+    'new Promise<void>((resolve) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").delete(k); tx.onabort = () => resolve(); });',
+    'new Promise<void>((resolve) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").put(v, k); tx.onerror = () => { resolve(); }; });',
+    'new Promise<void>((resolve) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").clear(); tx.onerror = tx.onabort = () => resolve(); });',
+  ])("rejects silent mutating IDB abort/error resolve: %s", (source) => {
+    const result = lint("no-silent-idb-tx-abort", source, "fixture.ts");
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("areal(no-silent-idb-tx-abort)");
+  });
+
+  test.each([
+    'new Promise<boolean>((resolve) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").delete(k); tx.oncomplete = () => resolve(true); tx.onabort = () => resolve(false); tx.onerror = () => resolve(false); });',
+    'new Promise<void>((resolve, reject) => { const tx = db.transaction("s", "readwrite"); tx.objectStore("s").put(v, k); tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error); });',
+    'new Promise<void>((resolve) => { const tx = db.transaction("s", "readonly"); tx.objectStore("s").get(k); tx.oncomplete = () => resolve(); tx.onabort = () => resolve(); tx.onerror = () => resolve(); });',
+    "new Promise<void>((resolve) => { socket.onerror = () => resolve(); });",
+  ])("accepts explicit failure or readonly IDB handler: %s", (source) => {
+    const result = lint("no-silent-idb-tx-abort", source, "fixture.ts");
+    expect(result.status, result.output).toBe(0);
+  });
+});

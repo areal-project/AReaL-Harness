@@ -245,23 +245,24 @@ fn relay(config: &Value, local: &Value) -> Result<Option<RelayConfig>> {
         config["relayProtocol"] == "areal.remote.v2",
         "unsupported Relay protocol"
     );
-    let mut origin = url::Url::parse(
-        config["relay"]
-            .as_str()
-            .context("Remote Relay origin missing")?,
-    )?;
+    let raw_relay = config["relay"]
+        .as_str()
+        .context("Remote Relay origin missing")?;
+    let mut origin = url::Url::parse(raw_relay)?;
     ensure!(
         origin.username().is_empty()
             && origin.password().is_none()
             && origin.query().is_none()
-            && origin.fragment().is_none()
-            && origin.path() == "/",
+            && origin.fragment().is_none(),
         "invalid Relay origin"
     );
+    let clean_path = enrollment::normalize_relay_path(raw_relay, origin.path())?;
     let is_local_tls = origin.scheme() == "https"
+        && clean_path.is_empty()
         && config["relayLocal"]["origin"].as_str()
             == Some(origin.origin().ascii_serialization().as_str());
     let local_host = if origin.scheme() == "http" || is_local_tls {
+        ensure!(clean_path.is_empty(), "local Relay cannot use path prefix");
         let expected = crate::local_relay::local_origin(config)?;
         ensure!(
             config["relayLocal"]["enabled"] == true
@@ -297,7 +298,7 @@ fn relay(config: &Value, local: &Value) -> Result<Option<RelayConfig>> {
     origin
         .set_scheme(if local_host.is_some() { "ws" } else { "wss" })
         .map_err(|_| anyhow::anyhow!("Relay scheme"))?;
-    origin.set_path("/remote/socket");
+    origin.set_path(&format!("{clean_path}/remote/socket"));
     Ok(Some(RelayConfig {
         url: origin.to_string(),
         room: config["room"]
@@ -667,7 +668,515 @@ pub(super) async fn run(host: Rc<Host>) {
         run_local_relay(host)
     );
 }
+enum MigrationStep {
+    Done,
+    RetryLater,
+    OutcomeUnknown,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LocalMigrationOutcome<'a> {
+    /// 用户此前已显式关闭远程入口：仅停用旧本机自动拉起，绝不重新打开远程入口。
+    PreserveDisabled,
+    /// 未登录或凭据失效：停用旧本机并标记待登录切换。
+    PausePendingSignIn,
+    /// 已登录并拿到经验证的托管房间：原子切换至托管中继并停用旧本机。
+    SwitchToHosted {
+        relay_base: &'a str,
+        owner_user_id: &'a str,
+        room: &'a str,
+        capability: &'a str,
+    },
+}
+
+pub(super) fn should_migrate_local_relay(config: &Value, hosted_relay_base: Option<&str>) -> bool {
+    if hosted_relay_base.is_none() {
+        return false;
+    }
+    if config["relayLocal"]["enabled"] != true {
+        return false;
+    }
+    if config["relayLocal"]["migrationHandled"] == true {
+        return false;
+    }
+    let Some(local_origin) = config["relayLocal"]["origin"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    // 仅当当前选中的中继明确指向旧本机地址时才触发收口；绝不覆盖外部自建 HTTPS/SSH 中继（无论启停）。
+    config["relay"].as_str() == Some(local_origin)
+}
+
+/// 查找可复用候选的 Bot 房间：仅匹配当前 `owner_user_id`，或历史未写 `ownerUserId` 的旧档（需由服务端复核归属与 active）。
+pub(super) fn find_candidate_bot_profile(
+    config: &Value,
+    relay_base: &str,
+    owner_user_id: &str,
+) -> Option<(String, String)> {
+    let profiles = config["relayProfiles"].as_array()?;
+    let exact = profiles.iter().find(|p| {
+        p["kind"] == "bot"
+            && p["origin"] == relay_base
+            && !owner_user_id.is_empty()
+            && p["ownerUserId"].as_str() == Some(owner_user_id)
+    });
+    // 过渡：到 0.2.0 删；兼容早期未写入 ownerUserId 的 Bot relayProfile。
+    let legacy = profiles.iter().find(|p| {
+        p["kind"] == "bot"
+            && p["origin"] == relay_base
+            && p.get("ownerUserId")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.is_empty())
+    });
+    // 过渡：到 0.2.0 删；移除无 ownerUserId 的旧 Bot relayProfile 兜底。
+    let chosen = exact.or(legacy)?;
+    let room = chosen["room"].as_str()?.trim();
+    let capability = chosen["capability"].as_str()?.trim();
+    if room.is_empty() || capability.is_empty() {
+        return None;
+    }
+    Some((room.to_owned(), capability.to_owned()))
+}
+
+pub(super) fn upsert_bot_profile(
+    config: &mut Value,
+    relay_base: &str,
+    owner_user_id: &str,
+    room: &str,
+    capability: &str,
+) {
+    let mut profiles = config["relayProfiles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    profiles.retain(|profile| {
+        if profile["kind"] != "bot" || profile["origin"] != relay_base {
+            return true;
+        }
+        let existing_owner = profile["ownerUserId"].as_str().unwrap_or_default();
+        !existing_owner.is_empty() && existing_owner != owner_user_id
+    });
+    let mut entry = json!({
+        "origin": relay_base,
+        "kind": "bot",
+        "room": room,
+        "capability": capability,
+    });
+    if !owner_user_id.is_empty() {
+        entry["ownerUserId"] = json!(owner_user_id);
+    }
+    profiles.push(entry);
+    config["relayProfiles"] = json!(profiles);
+}
+
+pub(super) fn apply_local_to_hosted_migration(
+    config: &mut Value,
+    outcome: LocalMigrationOutcome<'_>,
+) {
+    let local_origin = config["relayLocal"]["origin"].clone();
+    config["relayLocal"]["enabled"] = json!(false);
+    config["relayLocal"]["migrationHandled"] = json!(true);
+    match outcome {
+        LocalMigrationOutcome::PreserveDisabled => {
+            config["relayLocal"]["migratedToHosted"] = json!(false);
+            config["enabled"] = json!(false);
+        }
+        LocalMigrationOutcome::PausePendingSignIn => {
+            config["relayLocal"]["migratedToHosted"] = json!(true);
+            if config["relay"] == local_origin {
+                config["enabled"] = json!(false);
+            }
+        }
+        LocalMigrationOutcome::SwitchToHosted {
+            relay_base,
+            owner_user_id,
+            room,
+            capability,
+        } => {
+            config["relayLocal"]["migratedToHosted"] = json!(true);
+            upsert_bot_profile(config, relay_base, owner_user_id, room, capability);
+            config["relay"] = json!(relay_base);
+            config["room"] = json!(room);
+            config["capability"] = json!(capability);
+            config["relayProtocol"] = json!("areal.remote.v2");
+            config["enabled"] = json!(true);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BotEnrollmentIntent {
+    pub(super) request_id: String,
+    pub(super) relay_base: String,
+    pub(super) owner_user_id: String,
+    pub(super) state: String, // "in_flight" | "outcome_unknown" | "completed"
+}
+
+fn bot_enrollment_ledger_path(home: &std::path::Path) -> PathBuf {
+    home.join("host/remote-bot-enrollments.json")
+}
+
+fn bot_enrollment_key(relay_base: &str, owner_user_id: &str) -> String {
+    format!("{relay_base}::{owner_user_id}")
+}
+
+/// Fail-closed 读取按 `(relay_base, owner_user_id)` 隔离的 Bot 房间登记账本：
+/// 仅文件明确不存在时返回空表；任何 I/O 或解码失败都向上报错，禁止启动迁移或手动开启发起新 POST。
+pub(super) fn read_bot_enrollment_ledger(
+    home: &std::path::Path,
+) -> Result<std::collections::BTreeMap<String, BotEnrollmentIntent>> {
+    let path = bot_enrollment_ledger_path(home);
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str(&raw).context("failed to decode bot enrollment ledger"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Ok(std::collections::BTreeMap::new())
+        }
+        Err(err) => Err(err).context("failed to read bot enrollment ledger"),
+    }
+}
+
+fn write_bot_enrollment_ledger(
+    home: &std::path::Path,
+    ledger: &std::collections::BTreeMap<String, BotEnrollmentIntent>,
+) -> Result<()> {
+    let path = bot_enrollment_ledger_path(home);
+    if let Some(parent) = path.parent() {
+        storage::private_dir(parent)?;
+    }
+    storage::write(&path, ledger)
+}
+
+pub(super) enum BotEnrollmentBeginError {
+    InFlight,
+    OutcomeUnknown,
+    LedgerUnavailable,
+}
+
+/// 在发起 `POST /api/v1/rooms` 前登记共享的按 `(relay_base, owner_user_id)` 持久意图。
+/// 启动迁移与手动开启共用此锁：任一侧 `in_flight` 或账本不可读时均阻断重复 POST；
+/// 启动迁移（`block_on_unknown = true`）遇到历史 `outcome_unknown` 亦停止自动重发。
+pub(super) fn begin_bot_enrollment_intent(
+    home: &std::path::Path,
+    request_id: &str,
+    relay_base: &str,
+    owner_user_id: &str,
+    block_on_unknown: bool,
+) -> std::result::Result<BotEnrollmentIntent, BotEnrollmentBeginError> {
+    let mut ledger =
+        read_bot_enrollment_ledger(home).map_err(|_| BotEnrollmentBeginError::LedgerUnavailable)?;
+    let key = bot_enrollment_key(relay_base, owner_user_id);
+    if let Some(existing) = ledger.get(&key) {
+        if existing.state == "in_flight" {
+            return Err(BotEnrollmentBeginError::InFlight);
+        }
+        if block_on_unknown && existing.state == "outcome_unknown" {
+            return Err(BotEnrollmentBeginError::OutcomeUnknown);
+        }
+    }
+    let intent = BotEnrollmentIntent {
+        request_id: request_id.to_owned(),
+        relay_base: relay_base.to_owned(),
+        owner_user_id: owner_user_id.to_owned(),
+        state: "in_flight".to_owned(),
+    };
+    ledger.insert(key, intent.clone());
+    write_bot_enrollment_ledger(home, &ledger)
+        .map_err(|_| BotEnrollmentBeginError::LedgerUnavailable)?;
+    Ok(intent)
+}
+
+pub(super) fn set_bot_enrollment_intent_state(
+    home: &std::path::Path,
+    intent: &BotEnrollmentIntent,
+    state: &str,
+) -> Result<()> {
+    let mut ledger = read_bot_enrollment_ledger(home)?;
+    let key = bot_enrollment_key(&intent.relay_base, &intent.owner_user_id);
+    if ledger
+        .get(&key)
+        .is_some_and(|cur| cur.request_id == intent.request_id)
+    {
+        ledger.insert(
+            key,
+            BotEnrollmentIntent {
+                state: state.to_owned(),
+                ..intent.clone()
+            },
+        );
+        write_bot_enrollment_ledger(home, &ledger)?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear_bot_enrollment_intent(home: &std::path::Path, intent: &BotEnrollmentIntent) {
+    if let Ok(mut ledger) = read_bot_enrollment_ledger(home) {
+        let key = bot_enrollment_key(&intent.relay_base, &intent.owner_user_id);
+        if ledger
+            .get(&key)
+            .is_some_and(|cur| cur.request_id == intent.request_id)
+        {
+            ledger.remove(&key);
+            let _ = write_bot_enrollment_ledger(home, &ledger);
+        }
+    }
+}
+
+async fn commit_migrated_config_async(
+    host: &Host,
+    source_id: &str,
+    expected_revision: u64,
+    config: Value,
+    auth_fence: Option<crate::server::bots::AuthEpochFence>,
+) -> Result<()> {
+    host.admission()?;
+    let current = host
+        .slots
+        .borrow()
+        .values()
+        .map(|slot| slot.registration.clone())
+        .collect::<Vec<_>>();
+    let projects = host.migration.remote_projects(source_id, &current)?;
+    let replacement = json!({
+        "requestId": uuid::Uuid::new_v4().to_string(),
+        "expectedGeneration": host.identity.generation,
+        "expectedRevision": expected_revision,
+        "sourceId": source_id,
+        "config": config,
+    });
+    // 使用 dispatch_async_fenced 将 Vault/Keychain 写入卸载到凭据工作线程，
+    // 并在提交边界持有 Bot state_lock 校验 auth_epoch，防止等待 Keychain 期间切号或登出导致串号提交。
+    host.remote
+        .dispatch_async_fenced(
+            "remote.gateway.replace",
+            replacement,
+            "native-gateway-migration",
+            &host.identity.generation,
+            &host.migration,
+            &projects,
+            auth_fence,
+        )
+        .await?;
+    Ok(())
+}
+
+async fn maybe_migrate_local_relay(
+    host: &Host,
+    snapshot: &Value,
+    hosted_relay_base: &str,
+) -> MigrationStep {
+    let Some(source_id) = snapshot["sourceId"].as_str() else {
+        return MigrationStep::RetryLater;
+    };
+    let Some(expected_revision) = snapshot["revision"].as_u64() else {
+        return MigrationStep::RetryLater;
+    };
+
+    // 1. 用户已显式关闭远程入口：仅停用旧本机自动拉起并保留关闭态，不发起远端建房。
+    if snapshot["config"]["enabled"] != true {
+        let mut config = snapshot["config"].clone();
+        apply_local_to_hosted_migration(&mut config, LocalMigrationOutcome::PreserveDisabled);
+        if commit_migrated_config_async(host, source_id, expected_revision, config, None)
+            .await
+            .is_ok()
+        {
+            let _ = host.gateway.local_relay.stop().await;
+            host.changed();
+            return MigrationStep::Done;
+        }
+        return MigrationStep::RetryLater;
+    }
+
+    // 2. 未登录 Bot 账号（或已登录网关与当前托管地址不匹配）：停用旧本机自动拉起，引导登录切换。
+    let session = match host.bots.active_session_with_owner() {
+        Ok(Some((gw_url, token, owner_user_id, start_epoch)))
+            if enrollment::bot_relay_base(&gw_url, None).ok().as_deref()
+                == Some(hosted_relay_base) =>
+        {
+            Some((token, owner_user_id, start_epoch))
+        }
+        _ => None,
+    };
+    let Some((token, owner_user_id, start_epoch)) = session else {
+        let mut config = snapshot["config"].clone();
+        apply_local_to_hosted_migration(&mut config, LocalMigrationOutcome::PausePendingSignIn);
+        if commit_migrated_config_async(host, source_id, expected_revision, config, None)
+            .await
+            .is_ok()
+        {
+            let _ = host.gateway.local_relay.stop().await;
+            host.changed();
+            return MigrationStep::Done;
+        }
+        return MigrationStep::RetryLater;
+    };
+
+    // 3. 已登录且本机中继处于启用态：在托管登记与提交成功前保持本机中继运行，
+    // 防止办公网外启动时网络失败把原有局域网连接一并中断。
+    let mut verified_room: Option<(String, String)> = None;
+    if let Some((cand_room, cand_cap)) =
+        find_candidate_bot_profile(&snapshot["config"], hosted_relay_base, &owner_user_id)
+    {
+        match enrollment::list_bot_rooms(hosted_relay_base, &token).await {
+            Ok(list) if enrollment::has_active_room(&list, &cand_room) => {
+                verified_room = Some((cand_room, cand_cap));
+            }
+            Ok(_) => {}
+            // Fail-closed：无法核实已有候选房间状态时绝不盲目新建，保留本机中继并稍后重试查询。
+            Err(_) => return MigrationStep::RetryLater,
+        }
+    }
+
+    let mut active_intent: Option<BotEnrollmentIntent> = None;
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (room, capability) = if let Some(reused) = verified_room {
+        reused
+    } else {
+        let intent = match begin_bot_enrollment_intent(
+            &host.home,
+            &request_id,
+            hosted_relay_base,
+            &owner_user_id,
+            true,
+        ) {
+            Ok(intent) => intent,
+            Err(BotEnrollmentBeginError::InFlight) => return MigrationStep::RetryLater,
+            Err(
+                BotEnrollmentBeginError::OutcomeUnknown
+                | BotEnrollmentBeginError::LedgerUnavailable,
+            ) => return MigrationStep::OutcomeUnknown,
+        };
+        active_intent = Some(intent.clone());
+        let label: String = std::env::var("HOSTNAME")
+            .or_else(|_| std::env::var("COMPUTERNAME"))
+            .unwrap_or_else(|_| "AReaL Desktop".to_owned())
+            .chars()
+            .take(64)
+            .collect();
+        match enrollment::register_with_bot_bearer(hosted_relay_base, &token, &label).await {
+            Ok(enrollment::Outcome::Registered(reg)) => {
+                match (reg["room"].as_str(), reg["capability"].as_str()) {
+                    (Some(room), Some(cap)) if !room.is_empty() && !cap.is_empty() => {
+                        (room.to_owned(), cap.to_owned())
+                    }
+                    _ => {
+                        let _ =
+                            set_bot_enrollment_intent_state(&host.home, &intent, "outcome_unknown");
+                        return MigrationStep::OutcomeUnknown;
+                    }
+                }
+            }
+            // 确定未建连（如未开 VPN / DNS 失败 / 证书拒绝）：服务端未收到 POST，清除 intent 并保留本机中继继续工作。
+            Ok(
+                enrollment::Outcome::ConnectFailed | enrollment::Outcome::CertificateRejected(_),
+            ) => {
+                clear_bot_enrollment_intent(&host.home, &intent);
+                return MigrationStep::RetryLater;
+            }
+            // 429 房间配额已满：账号有效但托管未建成，清除 intent 并保留原有本机 LAN 可用，不再反复自动建房。
+            Ok(enrollment::Outcome::QuotaExceeded) => {
+                clear_bot_enrollment_intent(&host.home, &intent);
+                return MigrationStep::OutcomeUnknown;
+            }
+            // 401/403 凭据失效：清除 intent，按未登录态暂停本机自动拉起并引导重新登录。
+            Ok(enrollment::Outcome::Rejected) => {
+                clear_bot_enrollment_intent(&host.home, &intent);
+                let mut config = snapshot["config"].clone();
+                apply_local_to_hosted_migration(
+                    &mut config,
+                    LocalMigrationOutcome::PausePendingSignIn,
+                );
+                if commit_migrated_config_async(
+                    host,
+                    source_id,
+                    expected_revision,
+                    config,
+                    Some(host.bots.auth_epoch_fence(start_epoch)),
+                )
+                .await
+                .is_ok()
+                {
+                    let _ = host.gateway.local_relay.stop().await;
+                    host.changed();
+                    return MigrationStep::Done;
+                }
+                return MigrationStep::RetryLater;
+            }
+            // 请求可能已到达服务端但响应丢失：固化 outcome_unknown，绝不自动重复 POST。
+            Err(_) => {
+                let _ = set_bot_enrollment_intent_state(&host.home, &intent, "outcome_unknown");
+                return MigrationStep::OutcomeUnknown;
+            }
+        }
+    };
+
+    // 已拿到有效 (room, capability)：本地 CAS 冲突时仅刷新 snapshot 重试本地提交，绝不重复 POST；
+    // 每次提交均携带 auth_epoch_fence，确保提交边界持有 Bot state_lock 校验账号代际。
+    let mut current_snapshot = snapshot.clone();
+    for attempt in 0..3 {
+        if host.admission().is_err() || host.bots.current_auth_epoch() != start_epoch {
+            if let Some(intent) = &active_intent {
+                let _ = set_bot_enrollment_intent_state(&host.home, intent, "outcome_unknown");
+            }
+            return MigrationStep::OutcomeUnknown;
+        }
+        if !should_migrate_local_relay(&current_snapshot["config"], Some(hosted_relay_base))
+            || current_snapshot["config"]["enabled"] != true
+        {
+            if let Some(intent) = &active_intent {
+                let _ = set_bot_enrollment_intent_state(&host.home, intent, "completed");
+            }
+            return MigrationStep::Done;
+        }
+        let Some(rev) = current_snapshot["revision"].as_u64() else {
+            break;
+        };
+        let mut config = current_snapshot["config"].clone();
+        apply_local_to_hosted_migration(
+            &mut config,
+            LocalMigrationOutcome::SwitchToHosted {
+                relay_base: hosted_relay_base,
+                owner_user_id: &owner_user_id,
+                room: &room,
+                capability: &capability,
+            },
+        );
+        if commit_migrated_config_async(
+            host,
+            source_id,
+            rev,
+            config,
+            Some(host.bots.auth_epoch_fence(start_epoch)),
+        )
+        .await
+        .is_ok()
+        {
+            if let Some(intent) = &active_intent {
+                let _ = set_bot_enrollment_intent_state(&host.home, intent, "completed");
+            }
+            let _ = host.gateway.local_relay.stop().await;
+            host.gateway.relay_reconnect.set(true);
+            host.changed();
+            return MigrationStep::Done;
+        }
+        if attempt < 2 {
+            match host.remote.snapshot_async(&host.migration).await {
+                Ok(refreshed) => current_snapshot = refreshed,
+                Err(_) => break,
+            }
+        }
+    }
+
+    if let Some(intent) = &active_intent {
+        let _ = set_bot_enrollment_intent_state(&host.home, intent, "outcome_unknown");
+    }
+    MigrationStep::OutcomeUnknown
+}
+
 async fn run_local_relay(host: Rc<Host>) {
+    let mut last_migration_attempt: Option<std::time::Instant> = None;
     loop {
         let previous = host.gateway.local_relay.routing_state();
         let _ = host.gateway.local_relay.poll().await;
@@ -675,24 +1184,53 @@ async fn run_local_relay(host: Rc<Host>) {
             && host.remote.native_owner().ok().flatten().is_some()
             && let Ok(snapshot) = host.remote.snapshot_async(&host.migration).await
         {
-            if snapshot["config"]["relayLocal"]["enabled"] == true {
-                match host.local_relay_source(snapshot["sourceId"].as_str().unwrap_or_default()) {
-                    Ok(legacy_home) => {
-                        let _ = host
-                            .gateway
-                            .local_relay
-                            .start(
-                                &host.home,
-                                &host.bin,
-                                &snapshot["config"],
-                                legacy_home.as_deref(),
-                            )
-                            .await;
+            let hosted_relay_base = host
+                .bots
+                .relay_gateway_info()
+                .ok()
+                .and_then(|(gw, _, _)| gw)
+                .and_then(|gw| enrollment::bot_relay_base(&gw, None).ok());
+            let mut migrated = false;
+            if should_migrate_local_relay(&snapshot["config"], hosted_relay_base.as_deref()) {
+                let ready_to_try =
+                    last_migration_attempt.is_none_or(|t| t.elapsed() >= Duration::from_secs(15));
+                if ready_to_try {
+                    last_migration_attempt = Some(std::time::Instant::now());
+                    if let Some(base) = hosted_relay_base.as_deref() {
+                        match maybe_migrate_local_relay(&host, &snapshot, base).await {
+                            MigrationStep::Done => {
+                                last_migration_attempt = None;
+                                migrated = true;
+                            }
+                            MigrationStep::OutcomeUnknown => {
+                                // 保持长冷却且不重复 POST，原有本机中继维持可用。
+                            }
+                            MigrationStep::RetryLater => {}
+                        }
                     }
-                    Err(_) => host.gateway.local_relay.block_source().await,
                 }
-            } else {
-                let _ = host.gateway.local_relay.stop().await;
+            }
+            if !migrated {
+                if snapshot["config"]["relayLocal"]["enabled"] == true {
+                    match host.local_relay_source(snapshot["sourceId"].as_str().unwrap_or_default())
+                    {
+                        Ok(legacy_home) => {
+                            let _ = host
+                                .gateway
+                                .local_relay
+                                .start(
+                                    &host.home,
+                                    &host.bin,
+                                    &snapshot["config"],
+                                    legacy_home.as_deref(),
+                                )
+                                .await;
+                        }
+                        Err(_) => host.gateway.local_relay.block_source().await,
+                    }
+                } else {
+                    let _ = host.gateway.local_relay.stop().await;
+                }
             }
         }
         let current = host.gateway.local_relay.routing_state();
@@ -799,5 +1337,138 @@ mod local_relay_tests {
             relay(&changed, &json!({})).unwrap().unwrap().local_host,
             None
         );
+
+        let mut prefixed = config.clone();
+        prefixed["relay"] = json!("https://gateway.example.org/app/bot/relay");
+        prefixed["relayLocal"]["enabled"] = json!(false);
+        let parsed = relay(&prefixed, &json!({})).unwrap().unwrap();
+        assert_eq!(
+            parsed.url,
+            "wss://gateway.example.org/app/bot/relay/remote/socket"
+        );
+        assert!(parsed.local_host.is_none());
+    }
+
+    #[test]
+    fn local_relay_migration_targets_only_previous_local_and_never_touches_custom_external() {
+        let hosted_url = "https://gateway.example.org/bot/relay";
+        let hosted = Some(hosted_url);
+        let previous_local = json!({
+            "enabled": true,
+            "relay": "http://192.168.1.10:47820",
+            "relayLocal": { "enabled": true, "origin": "http://192.168.1.10:47820", "port": 47820 }
+        });
+        assert!(should_migrate_local_relay(&previous_local, hosted));
+        assert!(!should_migrate_local_relay(&previous_local, None));
+
+        // Explicit external HTTPS relay must never be migrated whether enabled OR disabled!
+        let custom_external_enabled = json!({
+            "enabled": true,
+            "relay": "https://self-hosted.example.org",
+            "relayLocal": { "enabled": true, "origin": "http://192.168.1.10:47820", "port": 47820 }
+        });
+        assert!(!should_migrate_local_relay(
+            &custom_external_enabled,
+            hosted
+        ));
+
+        let custom_external_disabled = json!({
+            "enabled": false,
+            "relay": "https://self-hosted.example.org",
+            "relayLocal": { "enabled": true, "origin": "http://192.168.1.10:47820", "port": 47820 }
+        });
+        assert!(!should_migrate_local_relay(
+            &custom_external_disabled,
+            hosted
+        ));
+
+        // Disabled previous local relay preserves enabled=false (never re-enables remote entry).
+        let mut disabled_local = previous_local.clone();
+        disabled_local["enabled"] = json!(false);
+        assert!(should_migrate_local_relay(&disabled_local, hosted));
+        apply_local_to_hosted_migration(
+            &mut disabled_local,
+            LocalMigrationOutcome::PreserveDisabled,
+        );
+        assert_eq!(disabled_local["enabled"], false);
+        assert_eq!(disabled_local["relayLocal"]["enabled"], false);
+        assert_eq!(disabled_local["relayLocal"]["migrationHandled"], true);
+        assert_eq!(disabled_local["relayLocal"]["migratedToHosted"], false);
+
+        // Once migrationHandled is true (e.g. user re-enabled local relay manually), never re-migrate.
+        let mut user_re_enabled = previous_local.clone();
+        user_re_enabled["relayLocal"]["migrationHandled"] = json!(true);
+        assert!(!should_migrate_local_relay(&user_re_enabled, hosted));
+
+        // Signed-in migration binds ownerUserId and never matches another user's cached room.
+        let mut signed_in_cfg = previous_local.clone();
+        let room_a = "a".repeat(64);
+        apply_local_to_hosted_migration(
+            &mut signed_in_cfg,
+            LocalMigrationOutcome::SwitchToHosted {
+                relay_base: hosted_url,
+                owner_user_id: "user-a",
+                room: &room_a,
+                capability: "cap-a",
+            },
+        );
+        assert_eq!(signed_in_cfg["enabled"], true);
+        assert_eq!(signed_in_cfg["relay"], hosted_url);
+        assert_eq!(signed_in_cfg["relayLocal"]["enabled"], false);
+        assert_eq!(signed_in_cfg["relayLocal"]["migrationHandled"], true);
+        assert_eq!(signed_in_cfg["relayLocal"]["migratedToHosted"], true);
+        assert_eq!(
+            find_candidate_bot_profile(&signed_in_cfg, hosted_url, "user-a"),
+            Some((room_a.clone(), "cap-a".to_owned()))
+        );
+        assert_eq!(
+            find_candidate_bot_profile(&signed_in_cfg, hosted_url, "user-b"),
+            None,
+            "account B must never reuse account A's cached room on the same gateway"
+        );
+
+        // Signed-out migration pauses local relay auto-start without enabling an invalid relay.
+        let mut signed_out_cfg = previous_local.clone();
+        apply_local_to_hosted_migration(
+            &mut signed_out_cfg,
+            LocalMigrationOutcome::PausePendingSignIn,
+        );
+        assert_eq!(signed_out_cfg["enabled"], false);
+        assert_eq!(signed_out_cfg["relayLocal"]["enabled"], false);
+        assert_eq!(signed_out_cfg["relayLocal"]["migrationHandled"], true);
+        assert_eq!(signed_out_cfg["relayLocal"]["migratedToHosted"], true);
+    }
+
+    #[test]
+    fn shared_bot_enrollment_ledger_isolates_accounts_blocks_concurrent_post_and_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = "https://gateway.example.org/bot/relay";
+
+        // Account A starts enrollment -> concurrent POST for A is blocked, while account B is isolated.
+        let intent_a = begin_bot_enrollment_intent(dir.path(), "req-a1", base, "user-a", true)
+            .ok()
+            .expect("initial intent for user-a should succeed");
+        assert!(matches!(
+            begin_bot_enrollment_intent(dir.path(), "req-a2", base, "user-a", false),
+            Err(BotEnrollmentBeginError::InFlight)
+        ));
+        let intent_b = begin_bot_enrollment_intent(dir.path(), "req-b1", base, "user-b", true)
+            .ok()
+            .expect("account B must not be blocked or overwritten by account A");
+        clear_bot_enrollment_intent(dir.path(), &intent_b);
+
+        // Ambiguous outcome_unknown blocks background auto-migration (block_on_unknown=true).
+        set_bot_enrollment_intent_state(dir.path(), &intent_a, "outcome_unknown").unwrap();
+        assert!(matches!(
+            begin_bot_enrollment_intent(dir.path(), "req-a3", base, "user-a", true),
+            Err(BotEnrollmentBeginError::OutcomeUnknown)
+        ));
+
+        // Corrupt ledger file fails closed (blocks BOTH migration and manual POST).
+        std::fs::write(bot_enrollment_ledger_path(dir.path()), "{corrupt json").unwrap();
+        assert!(matches!(
+            begin_bot_enrollment_intent(dir.path(), "req-a4", base, "user-a", false),
+            Err(BotEnrollmentBeginError::LedgerUnavailable)
+        ));
     }
 }

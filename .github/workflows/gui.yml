@@ -11,7 +11,7 @@ on:
         description: Optional repeated platform qualification; reports require review before promotion
         required: false
         type: choice
-        options: [none, linux-feasibility, macos-baseline]
+        options: [none, linux-feasibility, linux-web-core, macos-baseline]
         default: none
       smoke_parallel:
         description: Isolated scheduling comparison; ordinary PR/main runs remain at four
@@ -52,6 +52,7 @@ jobs:
       smoke_matrix: ${{ steps.scope.outputs.smoke_matrix }}
       smoke_shards: ${{ steps.scope.outputs.smoke_shards }}
       browser_matrix: ${{ steps.scope.outputs.browser_matrix }}
+      web_core_matrix: ${{ steps.scope.outputs.web_core_matrix }}
       core_matrix: ${{ steps.scope.outputs.core_matrix }}
       smoke_parallel: ${{ steps.scheduling.outputs.parallel }}
       gui_health: ${{ steps.scope.outputs.gui_health }}
@@ -332,6 +333,110 @@ jobs:
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-browser-${{ matrix.shard }}
           path: target/ci/checks/gui-browser-${{ matrix.shard }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 非阻断 Linux 影子通道：对无 Electron 依赖的真实 Host/Core Web 旅程收集首次通过样本；
+  # 达到 10/10 资格并经评审授权前，不替代 macOS smoke 必需门禁。
+  gui-web-core-shadow:
+    name: Linux Web+Core shadow (${{ matrix.scenario }})
+    needs: [scope, gui-portable]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.scope.outputs.web_core_matrix) }}
+    steps:
+      - name: Prepare isolated shadow temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-web-core"
+          echo "TMPDIR=$RUNNER_TEMP/gui-web-core" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@11.7.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: host-debug-${{ runner.os }}
+          save-if: false
+      - name: Prepare native Linux sandbox and headless GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap cmake
+          # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 ci.yml 保持一致，不修改全局 sysctl。
+          sudo apparmor_parser --replace <<'APPARMOR'
+          abi <abi/4.0>,
+          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          APPARMOR
+          mkdir -p "$TMPDIR"
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+      - name: Build matching Linux Core and Runtime
+        run: |
+          rustup show
+          make build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_attempt }}
+          path: target/ci/gui
+      - name: Restore and verify matching renderer build
+        run: |
+          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -f clients/gui/renderer/dist/index.html
+      - name: Run headless Web+Core shadow journey (${{ matrix.script }})
+        env:
+          SHADOW_SCRIPT: ${{ matrix.script }}
+          SHADOW_SCENARIO: ${{ matrix.scenario }}
+          QUALIFICATION_MODE: ${{ inputs.qualification }}
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: |
+          out_dir="${GITHUB_WORKSPACE}/target/ci/gui/linux-web-core-${SHADOW_SCENARIO}"
+          mkdir -p "$out_dir"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$QUALIFICATION_MODE" = "linux-web-core" ]; then
+            passed=0
+            failed=0
+            for i in $(seq 1 10); do
+              attempt_dir="${out_dir}/attempt-${i}"
+              mkdir -p "$attempt_dir"
+              if AREAL_JOURNEY_REPORT="${attempt_dir}/report.json" pnpm --dir clients/gui run "$SHADOW_SCRIPT" 2>&1 | tee "${attempt_dir}/run.log"; then
+                passed=$((passed + 1))
+              else
+                failed=$((failed + 1))
+              fi
+            done
+            printf '{"script":"%s","scenario":"%s","attempts":10,"passed":%d,"failed":%d,"qualified":%s}\n' \
+              "$SHADOW_SCRIPT" "$SHADOW_SCENARIO" "$passed" "$failed" "$([ "$failed" -eq 0 ] && echo true || echo false)" \
+              > "${out_dir}/qualification-summary.json"
+            test "$failed" -eq 0
+          else
+            AREAL_JOURNEY_REPORT="${out_dir}/report.json" pnpm --dir clients/gui run "$SHADOW_SCRIPT" 2>&1 | tee "${out_dir}/run.log"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-web-core-${{ matrix.scenario }}-evidence
+          path: target/ci/gui/linux-web-core-${{ matrix.scenario }}/
           if-no-files-found: warn
           retention-days: 7
 

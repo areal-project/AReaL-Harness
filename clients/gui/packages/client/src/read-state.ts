@@ -27,7 +27,10 @@ export type SubscriptionIdentity = Pick<
   "connectionId" | "gatewayGeneration" | "subscriptionId" | "sequence"
 >;
 export type ShellRead = ShellSubscriptionResult;
-export type SessionRead = ConversationOpenResult;
+export type SessionRead = ConversationOpenResult & {
+  /** 仅客户端本地展示缓存使用，标识该投影已剥离队列/审批等实时操作控件，绝不经网络发送。 */
+  cachedDisplay?: true;
+};
 export type ReadFailure = {
   message: string;
   code?: string;
@@ -47,7 +50,8 @@ export type ReadSnapshot = {
   sessionTarget?: { projectId: string; threadId: string; serviceGeneration?: string };
 };
 export const SESSION_READ_CACHE_MS = 3 * 60 * 1000;
-export const SESSION_READ_CACHE_LIMIT = 8;
+export const SESSION_DISPLAY_CACHE_MS = 30 * 60 * 1000;
+export const SESSION_READ_CACHE_LIMIT = 64;
 export function sessionReadKey(
   host: { hostId: string; hostGeneration: string },
   session: Pick<SessionRead, "projectId" | "serviceGeneration" | "threadId"> &
@@ -61,6 +65,41 @@ export function sessionReadKey(
     session.threadId,
     session.access?.kind === "persisted" ? session.access.snapshotId : null,
   ]);
+}
+/** 跨项目休眠/重启与代际更替保持命中的展示缓存键，按 hostId 与执行项目隔离命名空间。 */
+export function sessionDisplayKey(
+  hostId: string,
+  target: { projectId: string; threadId: string },
+): string {
+  return JSON.stringify([hostId, target.projectId, target.threadId]);
+}
+/** 剥离实时队列、审批、交互、收据与预测等运行态控件，确保缓存只承载纯历史展示内容。 */
+export function sanitizeSessionDisplay(session: SessionRead): SessionRead {
+  const snapshot = record(session.snapshot) ? session.snapshot : undefined;
+  const thread = snapshot && record(snapshot.thread) ? snapshot.thread : undefined;
+  if (!snapshot || !thread) return { ...session, cachedDisplay: true };
+  const desktop = record(thread.desktop) ? thread.desktop : undefined;
+  const sanitizedDesktop = desktop
+    ? {
+        ...desktop,
+        queue: undefined,
+        interactions: undefined,
+        interactionRevision: undefined,
+        promptPrediction: undefined,
+        receipts: undefined,
+      }
+    : thread.desktop;
+  return {
+    ...session,
+    cachedDisplay: true,
+    snapshot: {
+      ...snapshot,
+      thread: {
+        ...thread,
+        ...(sanitizedDesktop !== undefined ? { desktop: sanitizedDesktop } : {}),
+      },
+    },
+  };
 }
 export function previous<T>(state: Fresh<T>): T | undefined {
   return "value" in state ? state.value : state.previous;

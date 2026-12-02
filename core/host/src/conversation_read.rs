@@ -12,11 +12,102 @@ use serde_json::{Value, json};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::{path::PathBuf, sync::Arc};
 
+#[cfg(test)]
+thread_local! {
+    static PAUSE_AFTER_BASELINE_READ: std::cell::RefCell<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+struct FullHistoryLease {
+    snapshot: Arc<areal_engine::PersistedConversation>,
+    _capacity: tokio::sync::OwnedSemaphorePermit,
+}
+
+enum PersistedSource {
+    Full(Box<areal_engine::PersistedConversation>),
+    Baseline {
+        baseline: Box<areal_engine::PersistedBaseline>,
+        /// 本份基线是否在项目 `starting`/`stopping` 过渡期采样；离开过渡期后须核对磁盘源未漂移。
+        opened_during_transition: bool,
+        full: std::sync::Mutex<Option<FullHistoryLease>>,
+    },
+}
+
 struct PersistedRead {
-    snapshot: areal_engine::PersistedConversation,
+    source: PersistedSource,
     data_dir: PathBuf,
     workspace: PathBuf,
     _capacity: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl PersistedRead {
+    fn materialize_full_for_baseline(
+        &self,
+        baseline: &areal_engine::PersistedBaseline,
+        full: &std::sync::Mutex<Option<FullHistoryLease>>,
+        persisted_capacity: Arc<tokio::sync::Semaphore>,
+        thread_id: &str,
+    ) -> Result<Arc<areal_engine::PersistedConversation>> {
+        let mut guard = full.lock().unwrap();
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.snapshot.clone());
+        }
+        // 懒物化全文前必须核对源文件仍与首屏基线一致，避免将 V2 内容混拼到 V1 snapshotId。
+        ensure!(
+            baseline.matches_current_source(&self.data_dir)?,
+            "RESYNC_REQUIRED"
+        );
+        // 升级为全文内存快照时必须计入 persisted_capacity（6 并发配额），防止绕过上限。
+        let full_capacity = persisted_capacity
+            .try_acquire_owned()
+            .map_err(|_| super::error("RESOURCE_BUSY", "close another persisted history view"))?;
+        let loaded = Arc::new(areal_engine::PersistedConversation::read(
+            &self.data_dir,
+            &self.workspace,
+            thread_id,
+        )?);
+        ensure!(
+            baseline.matches_current_source(&self.data_dir)?,
+            "RESYNC_REQUIRED"
+        );
+        *guard = Some(FullHistoryLease {
+            snapshot: loaded.clone(),
+            _capacity: full_capacity,
+        });
+        Ok(loaded)
+    }
+
+    fn history(
+        &self,
+        persisted_capacity: Arc<tokio::sync::Semaphore>,
+        thread_id: &str,
+        cursor: Option<String>,
+        max_bytes: usize,
+    ) -> Result<Value> {
+        match &self.source {
+            PersistedSource::Full(snapshot) => Ok(snapshot.history(cursor, max_bytes)?),
+            PersistedSource::Baseline { baseline, full, .. } => {
+                let snapshot = self.materialize_full_for_baseline(
+                    baseline,
+                    full,
+                    persisted_capacity,
+                    thread_id,
+                )?;
+                Ok(snapshot.history_with_identity(baseline.snapshot_id(), cursor, max_bytes)?)
+            }
+        }
+    }
+
+    fn blob(&self, uri: &str) -> Result<Vec<u8>> {
+        match &self.source {
+            PersistedSource::Full(snapshot) => snapshot.blob(&self.data_dir, uri),
+            PersistedSource::Baseline { baseline, .. } => baseline.blob(&self.data_dir, uri),
+        }
+    }
 }
 
 fn existing_lock(path: &std::path::Path) -> Result<std::fs::File> {
@@ -314,9 +405,14 @@ impl ConversationReader {
                     match Self::open_persisted(host, project, None, thread_id).await {
                         Ok(opened) => return Ok(opened),
                         Err(error) => {
-                            let busy = error
-                                .downcast_ref::<crate::wire::Error>()
-                                .is_some_and(|err| err.code == "RESOURCE_BUSY");
+                            // 仅 Core 持有事实文件锁时才等待其 ready 接管；持久只读名额满不得误判为 Core 启动而空等 10s。
+                            let busy =
+                                error
+                                    .downcast_ref::<crate::wire::Error>()
+                                    .is_some_and(|err| {
+                                        err.code == "RESOURCE_BUSY"
+                                            && err.message == "project history is currently owned"
+                                    });
                             if busy {
                                 // Core 正接管 Store 锁：等待当前 ready 代际建立后切入实时观察。
                                 let deadline = tokio::time::Instant::now()
@@ -419,12 +515,180 @@ impl ConversationReader {
         Ok((reader, result))
     }
 
+    /// 绕过项目生命周期写锁 gate，以只读 WAL 模式直接点查 Core 发布的 SQLite 首屏投影。
+    /// 若数据库缺失/损坏、未生成投影或干净停机下源文件已变更，则返回 Ok(None) 回退到原事实路径。
+    async fn try_open_persisted_baseline(
+        host: &Host,
+        project: &str,
+        expected_generation: Option<&str>,
+        thread_id: &str,
+    ) -> Result<Option<(Self, Value)>> {
+        ensure!(
+            !host.migration.unpublished_reserved(project)?,
+            super::error(
+                "PERSISTED_HISTORY_UNAVAILABLE",
+                "project source is not published"
+            )
+        );
+        let (registration, slot_state, slot_has_service) = {
+            let slots = host.slots.borrow();
+            let slot = slots
+                .get(project)
+                .context("PERSISTED_HISTORY_UNAVAILABLE")?;
+            (
+                slot.registration.clone(),
+                slot.state.clone(),
+                slot.service.is_some(),
+            )
+        };
+        let imported_without_service = !slot_has_service
+            && host
+                .migration
+                .published()?
+                .iter()
+                .any(|published| published == &registration);
+        let Ok(capacity) = host.read_models.baseline_capacity().try_acquire_owned() else {
+            return Ok(None);
+        };
+        let home = host.home.clone();
+        let id = thread_id.to_owned();
+        let expected = expected_generation.map(str::to_owned);
+        let copied = registration.clone();
+        let allow_stale = matches!(slot_state.as_str(), "starting" | "stopping");
+        let opened = tokio::task::spawn_blocking(move || -> Result<Option<_>> {
+            let directory = storage::registry(&home, &Host::service_id(&copied))?;
+            let descriptor = directory.join("service.json");
+            let service: Option<Service> = storage::read_optional(&descriptor)?;
+            let binding: Option<PathBuf> =
+                storage::read_optional(&copied.data_dir.join("service-workspace"))?;
+            let imported = service.is_none() && imported_without_service && expected.is_none();
+            if let Some(service) = &service {
+                if service.identity.protocol_version != 1
+                    || service.identity.service_id != Host::service_id(&copied)
+                    || service.identity.data_dir != copied.data_dir
+                    || service.identity.workspace != copied.workspace
+                    || binding.as_ref() != Some(&copied.workspace)
+                    || expected
+                        .as_ref()
+                        .is_some_and(|generation| generation != &service.identity.generation)
+                {
+                    return Ok(None);
+                }
+            } else if !imported || binding.is_some() {
+                return Ok(None);
+            }
+            let Some(baseline_read) = areal_engine::PersistedBaseline::read_readonly(
+                &copied.data_dir,
+                &copied.workspace,
+                &id,
+                allow_stale,
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(baseline_value) = baseline_read.materialize_snapshot(PAGE_BYTES - 256)? else {
+                return Ok(None);
+            };
+            let generation = service
+                .map(|service| service.identity.generation)
+                .unwrap_or_else(|| format!("persisted:{}", baseline_read.snapshot_id()));
+            Ok(Some((generation, baseline_read, baseline_value)))
+        })
+        .await?
+        .map_err(|cause| {
+            if cause.downcast_ref::<super::wire::Error>().is_some() {
+                cause
+            } else {
+                super::error(
+                    "PERSISTED_HISTORY_UNAVAILABLE",
+                    format!("cannot inspect persisted baseline: {cause:#}"),
+                )
+            }
+        })?;
+        let Some((generation, baseline_read, mut baseline_value)) = opened else {
+            return Ok(None);
+        };
+        #[cfg(test)]
+        {
+            let hook = PAUSE_AFTER_BASELINE_READ.with(|cell| cell.borrow_mut().take());
+            if let Some((entered, resume)) = hook {
+                let _ = entered.send(());
+                let _ = resume.await;
+            }
+        }
+        // 异步读盘返回后重新核验发布权限、项目状态与源新鲜度：
+        // 若期间已从 starting/stopping 进入 stopped 等稳态，不得再交付过期基线，回退原事实路径读取最新正文。
+        ensure!(
+            !host.migration.unpublished_reserved(project)?,
+            super::error(
+                "PERSISTED_HISTORY_UNAVAILABLE",
+                "project source is not published"
+            )
+        );
+        let delivery_state = host
+            .slots
+            .borrow()
+            .get(project)
+            .map(|slot| slot.state.clone());
+        let still_allows_stale = delivery_state
+            .as_deref()
+            .is_some_and(|state| matches!(state, "starting" | "stopping"));
+        if !still_allows_stale
+            && (!baseline_read.is_fresh()
+                || !baseline_read.matches_current_source(&registration.data_dir)?)
+        {
+            return Ok(None);
+        }
+        // 只要采样或交付任一时刻不在稳态 stopped（例如 ready/starting/stopping），Core 仍可能在停机收尾写入新版本；
+        // 进入 stopped 后必须在 current() 复核源文件是否漂移。
+        let opened_during_transition =
+            slot_state != "stopped" || delivery_state.as_deref() != Some("stopped");
+        let access =
+            json!({"kind":"persisted","readOnly":true,"snapshotId":baseline_read.snapshot_id()});
+        baseline_value["access"] = access.clone();
+        check_size(&baseline_value)?;
+        let reader = Self {
+            identity: Identity {
+                project_id: project.into(),
+                thread_id: thread_id.into(),
+                service_generation: generation,
+                subscription_id: uuid::Uuid::new_v4().to_string(),
+                sequence: 0,
+            },
+            observation: None,
+            persisted: Some(Arc::new(PersistedRead {
+                source: PersistedSource::Baseline {
+                    baseline: Box::new(baseline_read),
+                    opened_during_transition,
+                    full: std::sync::Mutex::new(None),
+                },
+                data_dir: registration.data_dir,
+                workspace: registration.workspace,
+                _capacity: capacity,
+            })),
+            barrier: 0,
+            snapshot: baseline_value,
+            history_media: Default::default(),
+            media_cache: None,
+        };
+        ensure!(reader.current(host), "RESYNC_REQUIRED");
+        let mut result = reader.keys();
+        result["snapshot"] = reader.snapshot.clone();
+        result["access"] = access;
+        Ok(Some((reader, result)))
+    }
+
     pub(super) async fn open_persisted(
         host: &Host,
         project: &str,
         expected_generation: Option<&str>,
         thread_id: &str,
     ) -> Result<(Self, Value)> {
+        if let Some(opened) =
+            Self::try_open_persisted_baseline(host, project, expected_generation, thread_id).await?
+        {
+            return Ok(opened);
+        }
         let gate = host.gate(project)?;
         let _guard = gate.read().await;
         ensure!(
@@ -581,7 +845,7 @@ impl ConversationReader {
             },
             observation: None,
             persisted: Some(Arc::new(PersistedRead {
-                snapshot,
+                source: PersistedSource::Full(Box::new(snapshot)),
                 data_dir: registration.data_dir,
                 workspace: registration.workspace,
                 _capacity: capacity,
@@ -615,9 +879,25 @@ impl ConversationReader {
             return false;
         };
         host.slots.borrow().get(self.project()).is_some_and(|slot| {
+            let transitional = matches!(slot.state.as_str(), "starting" | "stopping");
+            if let PersistedSource::Baseline {
+                baseline,
+                opened_during_transition,
+                ..
+            } = &persisted.source
+                && !transitional
+                && (!baseline.is_fresh()
+                    || (*opened_during_transition
+                        && !baseline
+                            .matches_current_source(&persisted.data_dir)
+                            .unwrap_or(false)))
+            {
+                // 过渡期交付的基线（无论采样时是否新鲜）在项目进入 stopped/ready 后，若已过期或磁盘源已漂移则立刻失效。
+                return false;
+            }
             slot.registration.data_dir == persisted.data_dir
                 && slot.registration.workspace == persisted.workspace
-                && (slot.state == "starting"
+                && (transitional
                     || slot
                         .service
                         .as_ref()
@@ -710,8 +990,10 @@ impl ConversationReader {
                 )
             );
             let persisted = persisted.clone();
+            let persisted_capacity = host.read_models.persisted_capacity();
+            let thread_id = self.identity.thread_id.clone();
             tokio::task::spawn_blocking(move || {
-                persisted.snapshot.history(params.cursor, max_bytes)
+                persisted.history(persisted_capacity, &thread_id, params.cursor, max_bytes)
             })
             .await??
         } else {
@@ -758,25 +1040,60 @@ impl ConversationReader {
         } else if let Some(persisted) = &self.persisted {
             let persisted = persisted.clone();
             let thread = self.identity.thread_id.clone();
-            tokio::task::spawn_blocking(move || {
-                persisted
-                    .snapshot
-                    .thread()
-                    .turns
-                    .iter()
-                    .flat_map(|turn| {
-                        turn.items.iter().flat_map(|item| {
-                            conversation_media::item_references(
-                                &thread,
-                                &turn.id,
-                                &serde_json::to_value(item).unwrap(),
-                            )
+            let snapshot_refs = conversation_media::snapshot_references(&self.snapshot);
+            let history_refs = self.history_media.borrow().clone();
+            if let Some(found) = snapshot_refs
+                .into_iter()
+                .chain(history_refs.into_iter())
+                .find(|reference| reference.matches(&params))
+            {
+                found
+            } else {
+                let persisted_capacity = host.read_models.persisted_capacity();
+                tokio::task::spawn_blocking(move || match &persisted.source {
+                    PersistedSource::Full(snapshot) => snapshot
+                        .thread()
+                        .turns
+                        .iter()
+                        .flat_map(|turn| {
+                            turn.items.iter().flat_map(|item| {
+                                conversation_media::item_references(
+                                    &thread,
+                                    &turn.id,
+                                    &serde_json::to_value(item).unwrap(),
+                                )
+                            })
                         })
-                    })
-                    .find(|reference| reference.matches(&params))
-                    .context("RESOURCE_UNAVAILABLE")
-            })
-            .await??
+                        .find(|reference| reference.matches(&params))
+                        .context("RESOURCE_UNAVAILABLE"),
+                    PersistedSource::Baseline { baseline, full, .. } => {
+                        // 重开持久化基线 reader 后，若客户端保留的旧页直接请求媒体引用，
+                        // 复用与 history() 相同的源版本复核与 persisted_capacity 配额按需加载全文。
+                        let snapshot = persisted.materialize_full_for_baseline(
+                            baseline,
+                            full,
+                            persisted_capacity,
+                            &thread,
+                        )?;
+                        snapshot
+                            .thread()
+                            .turns
+                            .iter()
+                            .flat_map(|turn| {
+                                turn.items.iter().flat_map(|item| {
+                                    conversation_media::item_references(
+                                        &thread,
+                                        &turn.id,
+                                        &serde_json::to_value(item).unwrap(),
+                                    )
+                                })
+                            })
+                            .find(|reference| reference.matches(&params))
+                            .context("RESOURCE_UNAVAILABLE")
+                    }
+                })
+                .await??
+            }
         } else {
             conversation_media::snapshot_references(&self.snapshot)
                 .into_iter()
@@ -793,11 +1110,9 @@ impl ConversationReader {
             let cache = if let Some(persisted) = &self.persisted {
                 let persisted = persisted.clone();
                 let uri = reference.uri.clone();
-                let bytes = tokio::task::spawn_blocking(move || {
-                    persisted.snapshot.blob(&persisted.data_dir, &uri)
-                })
-                .await?
-                .map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?;
+                let bytes = tokio::task::spawn_blocking(move || persisted.blob(&uri))
+                    .await?
+                    .map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?;
                 conversation_media::from_bytes(reference, bytes)
             } else if let Some(bytes) = self
                 .observation
@@ -1379,6 +1694,945 @@ mod tests {
         assert!(
             !reader.current(&host),
             "persisted reader must invalidate once replacement generation is ready"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_sqlite_baseline_bypasses_project_write_gate_while_starting_or_stopping() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let host = super::super::schedules::tests::fixture(&root);
+        let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        let directory = storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
+        storage::private_dir(&directory).unwrap();
+        for path in [
+            directory.join("start.lock"),
+            registration.data_dir.join("service.lock"),
+            registration.data_dir.join("owner.lock"),
+        ] {
+            storage::open_private(&path, true).unwrap();
+        }
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace,
+        )
+        .unwrap();
+        let service: areal_protocol::service::Service = serde_json::from_value(json!({
+            "protocolVersion": 1,
+            "serviceId": Host::service_id(&registration),
+            "generation": "first",
+            "workspace": registration.workspace,
+            "dataDir": registration.data_dir,
+            "configFingerprint": "old",
+            "endpoint": "http://127.0.0.1:1",
+            "webUrl": "http://127.0.0.1:1",
+            "authFile": directory.join("auth.json"),
+            "logFile": directory.join("host.log"),
+            "hostPid": 1,
+            "corePid": 2,
+            "state": "stopped"
+        }))
+        .unwrap();
+        storage::write(&directory.join("service.json"), &service).unwrap();
+
+        // 通过真实 Core Engine 创建并落盘一条会话，自动生成 baseline.sqlite3。
+        let thread_id = {
+            let engine = areal_engine::Engine::open(
+                &registration.data_dir,
+                std::sync::Arc::new(areal_engine::model::UnconfiguredModel),
+                areal_engine::Limits::default(),
+            )
+            .unwrap();
+            let thread = engine
+                .create(registration.workspace.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+            let id = thread.id.clone();
+            engine.shutdown().await;
+            id
+        };
+        assert!(
+            registration
+                .data_dir
+                .join("baselines/baseline.sqlite3")
+                .exists(),
+            "Core persist must publish SQLite baseline"
+        );
+
+        // 模拟项目正在启动（持有独占写锁 gate.write_owned 与 owner.lock）：
+        // 绕过 gate 的 SQLite 只读基线必须在 200ms 内直接返回，不得死等项目启动完成。
+        let _owner_lock =
+            storage::open_private(&registration.data_dir.join("owner.lock"), true).unwrap();
+        _owner_lock.try_lock_exclusive().unwrap();
+        let _write_gate = host.gate("project").unwrap().write_owned().await;
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut("project").unwrap();
+            slot.service = Some(service.clone());
+            slot.state = "starting".into();
+        }
+        let started = std::time::Instant::now();
+        let (reader, opened) = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id),
+        )
+        .await
+        .expect("baseline read must not block behind project write gate")
+        .expect("baseline read must succeed while starting");
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        assert_eq!(opened["access"]["readOnly"], true);
+        assert_eq!(opened["snapshot"]["thread"]["id"], thread_id);
+        assert!(reader.current(&host));
+
+        // 切换为 stopping 时在独占写锁仍持有下重新打开同样即时成功。
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+        assert!(reader.current(&host));
+        let (stopping_reader, stopping_opened) = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id),
+        )
+        .await
+        .expect("baseline reopen while stopping must not block behind project write gate")
+        .expect("baseline reopen must succeed while stopping");
+        assert_eq!(stopping_opened["snapshot"]["thread"]["id"], thread_id);
+        assert!(stopping_reader.current(&host));
+
+        // 解除阻塞前替换注册工作区/归属，旧 reader 立即失效且再次打开失败。
+        let replacement_workspace = root.join("replaced-workspace");
+        std::fs::create_dir(&replacement_workspace).unwrap();
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut("project").unwrap();
+            slot.registration.workspace = replacement_workspace;
+        }
+        assert!(
+            !reader.current(&host),
+            "old baseline reader must invalidate when registration workspace changes"
+        );
+        assert!(
+            !stopping_reader.current(&host),
+            "stopping baseline reader must invalidate when registration workspace changes"
+        );
+        // 解除项目写锁与 owner.lock 后，替换注册期间的新打开必须被拒绝（不得命中旧基线）。
+        drop(_write_gate);
+        drop(_owner_lock);
+        assert!(
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .is_err(),
+            "new persisted open must be rejected while registration workspace is replaced"
+        );
+        // 恢复原 workspace 以验证删除源文件后绝不从 SQLite 复活。
+        host.slots
+            .borrow_mut()
+            .get_mut("project")
+            .unwrap()
+            .registration
+            .workspace = registration.workspace.clone();
+        std::fs::remove_file(registration.data_dir.join(format!("{thread_id}.json"))).unwrap();
+        assert!(
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .is_err()
+        );
+    }
+
+    async fn setup_multipage_baseline_fixture(
+        root: &std::path::Path,
+        old_turn_text: &str,
+    ) -> (Host, String, std::path::PathBuf, std::path::PathBuf) {
+        let host = super::super::schedules::tests::fixture(root);
+        let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        let directory = storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
+        storage::private_dir(&directory).unwrap();
+        for path in [
+            directory.join("start.lock"),
+            registration.data_dir.join("service.lock"),
+            registration.data_dir.join("owner.lock"),
+        ] {
+            storage::open_private(&path, true).unwrap();
+        }
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace,
+        )
+        .unwrap();
+        let service: areal_protocol::service::Service = serde_json::from_value(json!({
+            "protocolVersion": 1,
+            "serviceId": Host::service_id(&registration),
+            "generation": "first",
+            "workspace": registration.workspace,
+            "dataDir": registration.data_dir,
+            "configFingerprint": "old",
+            "endpoint": "http://127.0.0.1:1",
+            "webUrl": "http://127.0.0.1:1",
+            "authFile": directory.join("auth.json"),
+            "logFile": directory.join("host.log"),
+            "hostPid": 1,
+            "corePid": 2,
+            "state": "stopped"
+        }))
+        .unwrap();
+        storage::write(&directory.join("service.json"), &service).unwrap();
+
+        let thread_id = uuid::Uuid::new_v4().to_string();
+        let write_turns = |body: &str| {
+            // 6 个大回合（每回合 ~32 KiB），使首屏 128 KiB 必然产生 nextCursor，turn-0 落在更早页。
+            let filler = "x".repeat(32 * 1024);
+            let turns: Vec<Value> = (0..6)
+                .map(|idx| {
+                    let text = if idx == 0 {
+                        format!("{body}-{filler}")
+                    } else {
+                        format!("turn-{idx}-{filler}")
+                    };
+                    json!({
+                        "id": format!("turn-{idx}"),
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": format!("u-{idx}"), "content": [{ "type": "text", "text": format!("q-{idx}") }] },
+                            { "type": "agentMessage", "id": format!("a-{idx}"), "text": text }
+                        ]
+                    })
+                })
+                .collect();
+            storage::write(
+                &registration.data_dir.join(format!("{thread_id}.json")),
+                &json!({
+                    "version": 17,
+                    "thread": {
+                        "id": thread_id,
+                        "sessionId": thread_id,
+                        "parentThreadId": null,
+                        "preview": "multipage",
+                        "modelProvider": "fixture",
+                        "createdAt": 1,
+                        "updatedAt": 2,
+                        "status": { "type": "idle" },
+                        "cwd": registration.workspace,
+                        "cliVersion": "fixture",
+                        "source": "cli",
+                        "ephemeral": false,
+                        "turns": turns
+                    }
+                }),
+            )
+            .unwrap();
+        };
+        write_turns(old_turn_text);
+
+        // 通过真实 Engine::open 启动回填以生成合法 SQLite baseline。
+        let engine = areal_engine::Engine::open(
+            &registration.data_dir,
+            std::sync::Arc::new(areal_engine::model::UnconfiguredModel),
+            areal_engine::Limits::default(),
+        )
+        .unwrap();
+        let baseline_db = registration.data_dir.join("baselines/baseline.sqlite3");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
+            if baseline_db.exists()
+                && areal_engine::PersistedBaseline::read_readonly(
+                    &registration.data_dir,
+                    &registration.workspace,
+                    &thread_id,
+                    false,
+                )
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        engine.shutdown().await;
+        (
+            host,
+            thread_id,
+            registration.data_dir,
+            registration.workspace,
+        )
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_baseline_lazy_history_rejects_version_drift_with_resync_required() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace) =
+            setup_multipage_baseline_fixture(&root, "v1-old-body").await;
+
+        let (reader, opened) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .unwrap();
+        let cursor = opened["snapshot"]["history"]["nextCursor"]
+            .as_str()
+            .expect("multipage baseline must have nextCursor")
+            .to_owned();
+
+        // 保留完全相同的 fence/upper/before ID，仅替换 turn-0 正文为 V2，模拟同 Thread 恢复新版本。
+        let filler = "y".repeat(32 * 1024);
+        let turns: Vec<Value> = (0..6)
+            .map(|idx| {
+                let text = if idx == 0 {
+                    format!("v2-mutated-old-body-{filler}")
+                } else {
+                    format!("turn-{idx}-{filler}")
+                };
+                json!({
+                    "id": format!("turn-{idx}"),
+                    "status": "completed",
+                    "items": [
+                        { "type": "userMessage", "id": format!("u-{idx}"), "content": [{ "type": "text", "text": format!("q-{idx}") }] },
+                        { "type": "agentMessage", "id": format!("a-{idx}"), "text": text }
+                    ]
+                })
+            })
+            .collect();
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "multipage",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 3,
+                    "status": { "type": "idle" },
+                    "cwd": workspace,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": turns
+                }
+            }),
+        )
+        .unwrap();
+
+        let err = reader
+            .history(
+                &host,
+                HistoryParams {
+                    thread_id: thread_id.clone(),
+                    subscription_id: reader.subscription().to_owned(),
+                    view: HistoryView::Own,
+                    cursor: Some(cursor),
+                    max_bytes: Some(PAGE_BYTES),
+                },
+            )
+            .await
+            .expect_err(
+                "lazy history upgrade must reject drifted source instead of splicing V1+V2",
+            );
+        assert_eq!(err.to_string(), "RESYNC_REQUIRED");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_baseline_lazy_history_enforces_persisted_capacity() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, _data_dir, _workspace) =
+            setup_multipage_baseline_fixture(&root, "v1-body").await;
+
+        // 7 个并发只读首屏视图都能打开（baseline_capacity = 64）。
+        let mut readers = Vec::new();
+        let mut cursors = Vec::new();
+        for _ in 0..7 {
+            let (reader, opened) =
+                ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                    .await
+                    .unwrap();
+            let cursor = opened["snapshot"]["history"]["nextCursor"]
+                .as_str()
+                .expect("multipage baseline must have nextCursor")
+                .to_owned();
+            readers.push(reader);
+            cursors.push(cursor);
+        }
+
+        // 前 6 个翻页升级为全文快照均应成功（占用 6 个 persisted_capacity 名额）。
+        for idx in 0..6 {
+            readers[idx]
+                .history(
+                    &host,
+                    HistoryParams {
+                        thread_id: thread_id.clone(),
+                        subscription_id: readers[idx].subscription().to_owned(),
+                        view: HistoryView::Own,
+                        cursor: Some(cursors[idx].clone()),
+                        max_bytes: Some(PAGE_BYTES),
+                    },
+                )
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("reader {idx} should fit persisted_capacity: {error}")
+                });
+        }
+
+        // 第 7 个视图触发全文升级必须被 persisted_capacity 拒绝为 RESOURCE_BUSY。
+        let err = readers[6]
+            .history(
+                &host,
+                HistoryParams {
+                    thread_id: thread_id.clone(),
+                    subscription_id: readers[6].subscription().to_owned(),
+                    view: HistoryView::Own,
+                    cursor: Some(cursors[6].clone()),
+                    max_bytes: Some(PAGE_BYTES),
+                },
+            )
+            .await
+            .expect_err("7th full history upgrade must hit persisted_capacity");
+        assert_eq!(
+            err.downcast_ref::<crate::wire::Error>().map(|e| e.code),
+            Some("RESOURCE_BUSY")
+        );
+
+        // 释放第 1 个视图后，第 7 个视图即可升级成功。
+        readers.remove(0);
+        cursors.remove(0);
+        readers
+            .last()
+            .unwrap()
+            .history(
+                &host,
+                HistoryParams {
+                    thread_id: thread_id.clone(),
+                    subscription_id: readers.last().unwrap().subscription().to_owned(),
+                    view: HistoryView::Own,
+                    cursor: Some(cursors.last().unwrap().clone()),
+                    max_bytes: Some(PAGE_BYTES),
+                },
+            )
+            .await
+            .expect("after releasing one reader, 7th upgrade must succeed");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_baseline_falls_back_when_stopping_finishes_before_delivery() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace) =
+            setup_multipage_baseline_fixture(&root, "v1-stale-baseline").await;
+
+        // 源文件更新为 V2，但 SQLite baseline 仍为 V1；此时处于 stopping 态允许读取旧基线。
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "v2-updated",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 99,
+                    "status": { "type": "idle" },
+                    "cwd": workspace,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": [{
+                        "id": "turn-v2",
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": "u-v2", "content": [{ "type": "text", "text": "q-v2" }] },
+                            { "type": "agentMessage", "id": "a-v2", "text": "v2-fresh-after-stop" }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+
+        // 在阻塞读盘返回与交付之间固定交错：读完旧基线后项目进入 stopped。
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        PAUSE_AFTER_BASELINE_READ.with(|cell| {
+            *cell.borrow_mut() = Some((entered_tx, resume_rx));
+        });
+
+        let open_fut =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id);
+        tokio::pin!(open_fut);
+        let transitioned = async {
+            entered_rx.await.unwrap();
+            host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
+            let _ = resume_tx.send(());
+        };
+        let (opened_res, ()) = tokio::join!(open_fut, transitioned);
+        let (_reader, opened) =
+            opened_res.expect("should fall back to current facts after stopped");
+        assert_eq!(
+            opened["snapshot"]["thread"]["turns"][0]["items"][1]["text"], "v2-fresh-after-stop",
+            "stopping -> stopped transition before delivery must not deliver stale V1 baseline"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_stale_baseline_delivered_while_stopping_invalidates_once_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace) =
+            setup_multipage_baseline_fixture(&root, "v1-stale").await;
+
+        // 源文件已更新为 V2，但项目仍在 stopping 态：先交付过期基线 V1。
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "v2",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 100,
+                    "status": { "type": "idle" },
+                    "cwd": workspace,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": [{
+                        "id": "turn-v2",
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": "u-v2", "content": [{ "type": "text", "text": "q-v2" }] },
+                            { "type": "agentMessage", "id": "a-v2", "text": "v2-after-stop" }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+
+        let (reader, _) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .expect("stale baseline should open while stopping");
+        assert!(reader.current(&host));
+
+        // 同代际进入 stopped 后，过期基线订阅必须立刻失效，重新打开则返回最新 V2。
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
+        assert!(
+            !reader.current(&host),
+            "stale baseline delivered during stopping must invalidate once slot reaches stopped"
+        );
+        let (_fresh_reader, fresh_opened) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .expect("reopen after stopped must fall back to current V2 facts");
+        assert_eq!(
+            fresh_opened["snapshot"]["thread"]["turns"][0]["items"][1]["text"],
+            "v2-after-stop"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_open_falls_back_when_thread_json_has_hard_link_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, _workspace) =
+            setup_multipage_baseline_fixture(&root, "hardlinked-v1").await;
+
+        let backup = data_dir.join("hardlink-backup.json.bak");
+        std::fs::hard_link(data_dir.join(format!("{thread_id}.json")), &backup).unwrap();
+
+        let (_reader, opened) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .expect(
+                    "hard-linked session JSON must fall back to authoritative persisted reader",
+                );
+        assert_eq!(opened["snapshot"]["thread"]["id"], thread_id);
+        assert_eq!(opened["access"]["readOnly"], true);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_fresh_baseline_opened_during_stopping_invalidates_if_source_changes_before_stopped()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace) =
+            setup_multipage_baseline_fixture(&root, "v1-fresh-at-sample").await;
+
+        // stopping 期间打开时，V1 基线与磁盘完全一致（is_fresh() == true）。
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+        let (reader, _) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .expect("fresh baseline should open during stopping");
+        assert!(reader.current(&host));
+
+        // 随后停机收尾向磁盘写入 V2，并同代际进入 stopped。
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "v2-flushed",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 101,
+                    "status": { "type": "idle" },
+                    "cwd": workspace,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": [{
+                        "id": "turn-v2",
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": "u-v2", "content": [{ "type": "text", "text": "q-v2" }] },
+                            { "type": "agentMessage", "id": "a-v2", "text": "v2-written-before-stop" }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
+
+        // 尽管采样时 is_fresh()==true，离开过渡期后发现磁盘源已漂移，reader.current 必须失效。
+        assert!(
+            !reader.current(&host),
+            "baseline opened during stopping must invalidate once stopped if source drifted"
+        );
+        let (_reopened, fresh) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .expect("reopen after stopped must return V2");
+        assert_eq!(
+            fresh["snapshot"]["thread"]["turns"][0]["items"][1]["text"],
+            "v2-written-before-stop"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_baseline_started_during_ready_delivered_in_stopping_invalidates_after_stopped()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace) =
+            setup_multipage_baseline_fixture(&root, "v1-from-ready").await;
+
+        // 从 ready 发起持久化读取（allow_stale == false），读盘取得新鲜 V1 后暂停；
+        // 交付前项目切入 stopping，再恢复交付。
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "ready".into();
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        PAUSE_AFTER_BASELINE_READ.with(|cell| {
+            *cell.borrow_mut() = Some((entered_tx, resume_rx));
+        });
+
+        let open_fut =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id);
+        tokio::pin!(open_fut);
+        let transition_to_stopping = async {
+            entered_rx.await.unwrap();
+            host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+            let _ = resume_tx.send(());
+        };
+        let (opened_res, ()) = tokio::join!(open_fut, transition_to_stopping);
+        let (reader, _) =
+            opened_res.expect("baseline sampled in ready and delivered in stopping should succeed");
+        assert!(reader.current(&host));
+
+        // 随后停机写入 V2 并同代际进入 stopped：reader 必须失效，不能继续把 V1 判为有效。
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "v2-after-ready-stopping",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 102,
+                    "status": { "type": "idle" },
+                    "cwd": workspace,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": [{
+                        "id": "turn-v2",
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": "u-v2", "content": [{ "type": "text", "text": "q-v2" }] },
+                            { "type": "agentMessage", "id": "a-v2", "text": "v2-after-ready-stopping" }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
+
+        assert!(
+            !reader.current(&host),
+            "baseline started in ready and delivered in stopping must invalidate once stopped after source drift"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_baseline_media_lazily_materializes_full_snapshot_for_older_page_image() {
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace) =
+            setup_multipage_baseline_fixture(&root, "older-media-turn").await;
+
+        // 写入一个内容寻址图片 blob，并在 turn-0（位于首屏 128 KiB 之外）引用该图片。
+        let png_bytes = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aKsAAAAASUVORK5CYII=",
+        )
+        .unwrap();
+        let digest = format!("{:x}", Sha256::digest(&png_bytes));
+        let blobs_dir = data_dir.join("blobs");
+        std::fs::create_dir_all(&blobs_dir).unwrap();
+        let blob_path = blobs_dir.join(&digest);
+        std::fs::write(&blob_path, &png_bytes).unwrap();
+        std::fs::set_permissions(&blob_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let media_uri = format!("areal://blob/{digest}");
+
+        let filler = "x".repeat(32 * 1024);
+        let turns: Vec<Value> = (0..6)
+            .map(|idx| {
+                let items = if idx == 0 {
+                    vec![
+                        json!({
+                            "type": "agentMedia",
+                            "id": "u-0",
+                            "modality": "image",
+                            "media": {
+                                "uri": media_uri,
+                                "mimeType": "image/png",
+                                "sizeBytes": png_bytes.len()
+                            }
+                        }),
+                        json!({ "type": "agentMessage", "id": "a-0", "text": format!("turn-0-{filler}") }),
+                    ]
+                } else {
+                    vec![
+                        json!({ "type": "userMessage", "id": format!("u-{idx}"), "content": [{ "type": "text", "text": format!("q-{idx}") }] }),
+                        json!({ "type": "agentMessage", "id": format!("a-{idx}"), "text": format!("turn-{idx}-{filler}") }),
+                    ]
+                };
+                json!({ "id": format!("turn-{idx}"), "status": "completed", "items": items })
+            })
+            .collect();
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "multipage-media",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 10,
+                    "status": { "type": "idle" },
+                    "cwd": workspace,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": turns
+                }
+            }),
+        )
+        .unwrap();
+
+        // 刷新 SQLite baseline 使新打开命中基线（full 初始为 None，turn-0 不在首屏）。
+        {
+            let engine = areal_engine::Engine::open(
+                &data_dir,
+                std::sync::Arc::new(areal_engine::model::UnconfiguredModel),
+                areal_engine::Limits::default(),
+            )
+            .unwrap();
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                if areal_engine::PersistedBaseline::read_readonly(
+                    &data_dir, &workspace, &thread_id, false,
+                )
+                .ok()
+                .flatten()
+                .is_some()
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            engine.shutdown().await;
+        }
+
+        let (mut reader, opened) =
+            ConversationReader::open_persisted(&host, "project", Some("first"), &thread_id)
+                .await
+                .unwrap();
+        // 确认 turn-0 不在首屏，且未调用 history() 就直接请求旧页图片媒体。
+        let first_turn_ids: Vec<&str> = opened["snapshot"]["thread"]["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["id"].as_str())
+            .collect();
+        assert!(!first_turn_ids.contains(&"turn-0"));
+
+        let chunk = reader
+            .media(
+                &host,
+                &json!({
+                    "view": "conversation",
+                    "threadId": thread_id,
+                    "subscriptionId": reader.subscription(),
+                    "serviceGeneration": reader.generation(),
+                    "sourceThreadId": thread_id,
+                    "turnId": "turn-0",
+                    "itemId": "u-0",
+                    "uri": media_uri,
+                    "offset": 0,
+                    "length": 1024
+                }),
+            )
+            .await
+            .expect("reopened baseline reader must lazily load full snapshot to serve retained older-page media");
+        let decoded = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            chunk["base64"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(decoded, png_bytes);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_open_falls_back_when_stale_baseline_row_has_old_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, thread_id, data_dir, workspace_b) =
+            setup_multipage_baseline_fixture(&root, "workspace-b-initial").await;
+
+        // 先以旧工作区 A 写入并经真实 Engine 回填生成 SQLite 基线行，
+        // 再将当前磁盘 JSON 恢复为工作区 B（file_stamp 变化，使 SQLite 行过期且记录旧工作区 A）。
+        let workspace_a = root.join("old-workspace-a");
+        std::fs::create_dir(&workspace_a).unwrap();
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "old-on-a",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 150,
+                    "status": { "type": "idle" },
+                    "cwd": workspace_a,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": [{
+                        "id": "turn-a",
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": "u-a", "content": [{ "type": "text", "text": "q-a" }] },
+                            { "type": "agentMessage", "id": "a-a", "text": "stale-workspace-a-body" }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        {
+            let engine = areal_engine::Engine::open(
+                &data_dir,
+                std::sync::Arc::new(areal_engine::model::UnconfiguredModel),
+                areal_engine::Limits::default(),
+            )
+            .unwrap();
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                if areal_engine::PersistedBaseline::read_readonly(
+                    &data_dir,
+                    &workspace_a,
+                    &thread_id,
+                    false,
+                )
+                .ok()
+                .flatten()
+                .is_some()
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            engine.shutdown().await;
+        }
+
+        // 更新磁盘 JSON 为工作区 B 的新内容（file_stamp 变化，使 SQLite 行过期）。
+        storage::write(
+            &data_dir.join(format!("{thread_id}.json")),
+            &json!({
+                "version": 17,
+                "thread": {
+                    "id": thread_id,
+                    "sessionId": thread_id,
+                    "parentThreadId": null,
+                    "preview": "restored-on-b",
+                    "modelProvider": "fixture",
+                    "createdAt": 1,
+                    "updatedAt": 200,
+                    "status": { "type": "idle" },
+                    "cwd": workspace_b,
+                    "cliVersion": "fixture",
+                    "source": "cli",
+                    "ephemeral": false,
+                    "turns": [{
+                        "id": "turn-b",
+                        "status": "completed",
+                        "items": [
+                            { "type": "userMessage", "id": "u-b", "content": [{ "type": "text", "text": "q-b" }] },
+                            { "type": "agentMessage", "id": "a-b", "text": "restored-workspace-b-body" }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+
+        let (_reader, opened) = ConversationReader::open_persisted(
+            &host,
+            "project",
+            Some("first"),
+            &thread_id,
+        )
+        .await
+        .expect("stale SQLite row with old workspace must fall back to authoritative JSON reader");
+        assert_eq!(
+            opened["snapshot"]["thread"]["turns"][0]["items"][1]["text"],
+            "restored-workspace-b-body"
         );
     }
 }

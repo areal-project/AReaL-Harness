@@ -589,7 +589,7 @@ try {
     activeFixture = fixture;
     const { page } = await launch(fixture, `${variant.label}-seed`);
     await createProjectConversation(page, "workspace");
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture-0", exact: true }).click();
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-input").fill("Confirm startup and persist this conversation");

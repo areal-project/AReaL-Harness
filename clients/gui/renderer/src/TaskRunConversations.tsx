@@ -187,6 +187,7 @@ export function TaskRunConversations({
           disabled ||
           !connected ||
           !liveThread ||
+          Boolean(liveThread.staleHistory) ||
           run.threadId !== liveThreadId ||
           read?.status !== "ready" ||
           !!thread?.desktop?.archived;
@@ -243,7 +244,9 @@ export function TaskRunConversations({
                 {!connected && (
                   <p role="status">连接中断，显示上次读取的执行记录；恢复连接后会重新读取。</p>
                 )}
-                <DelayedVisible active={connected && (!read || read.status === "loading")}>
+                <DelayedVisible
+                  active={connected && !thread && (!read || read.status === "loading")}
+                >
                   <p role="status">正在读取执行会话…</p>
                 </DelayedVisible>
                 {(read?.status === "error" || (read?.status === "ready" && !thread)) && (

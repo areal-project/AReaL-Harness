@@ -29,7 +29,7 @@ function usage() {
     [
       "Usage: verify-env.mjs <command> [options]",
       "Commands:",
-      "  launch       [--mode host|desktop] [--name <id>] [--evidence <dir>] [--no-model] [--extra-models m1,m2]",
+      "  launch       [--mode web|desktop|host] [--name <id>] [--evidence <dir>] [--no-model] [--extra-models m1,m2]",
       "  doctor       --session <session.json> [--skip-build-check]",
       "  approve-web  --session <session.json> <requestId> [--scope observe,submit,approve,manage]",
       "  cli          --session <session.json> -- <areal-args...>",
@@ -297,11 +297,91 @@ async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
   process.on("SIGINT", shutdown);
 }
 
+async function runInternalGuiSourceServer(metaFile, errorFile, configJson) {
+  try {
+    const cfg = JSON.parse(configJson);
+    const require = createRequire(join(GUI_ROOT, "app/package.json"));
+    const { GuiSourceSession } = require("@areal/client/gui-source");
+    for (const dir of [
+      cfg.hostHome,
+      cfg.harnessHome,
+      cfg.source.profile,
+      cfg.source.coreHome,
+      cfg.source.legacyServiceHome,
+    ]) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    const session = new GuiSourceSession({
+      binary: cfg.binary,
+      home: cfg.hostHome,
+      source: cfg.source,
+      singletonHeld: true,
+    });
+    await session.publish({ deferCredentials: true });
+    const launch = await session.prepareNative(
+      {
+        binary: cfg.binary,
+        home: session.source.coreHome,
+        guiProfile: session.source.profile,
+        hostHome: cfg.hostHome,
+        harnessHome: session.source.legacyServiceHome,
+        userHome: cfg.userHome,
+        configHome: cfg.userHome,
+        config: cfg.config,
+        desktopConfig: join(GUI_ROOT, "packages/workbench/assets/desktop-profile.json"),
+        defaultProfile: { id: "areal-standard", revision: "v2" },
+      },
+      process.env,
+    );
+    session.client.desktopCoreEvent = () => {};
+    const { attachmentId } = await session.client.request("desktop.core.subscribe", {
+      sourceId: session.sourceId,
+      options: launch.options,
+      environmentCredentials: launch.environmentCredentials,
+    });
+    if (!attachmentId) throw new Error("Failed to subscribe headless Web workbench source");
+    await writeFile(
+      metaFile,
+      JSON.stringify(
+        {
+          pid: process.pid,
+          sourceId: session.sourceId,
+          attachmentId,
+          hostId: session.client.hostId,
+          generation: session.client.generation,
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+    const shutdown = () => {
+      try {
+        session.close();
+      } finally {
+        process.exit(0);
+      }
+    };
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+    setInterval(() => {}, 60_000);
+  } catch (error) {
+    await writeFile(
+      errorFile,
+      JSON.stringify({ message: error?.message ?? String(error), stack: error?.stack ?? null }),
+      { mode: 0o600 },
+    ).catch(() => {});
+    process.exit(1);
+  }
+}
+
 async function cmdLaunch(flags) {
-  const mode = flags.mode ?? "desktop";
-  if (!["host", "desktop"].includes(mode)) throw new Error(`Unsupported --mode: ${mode}`);
+  const mode = flags.mode ?? "web";
+  if (!["web", "host", "desktop"].includes(mode)) throw new Error(`Unsupported --mode: ${mode}`);
   const runId = flags.name ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const scratch = resolve("/tmp", `areal-v-${runId}`);
+  const rawScratch = resolve("/tmp", `areal-v-${runId}`);
+  await mkdir(rawScratch, { recursive: true, mode: 0o700 });
+  const scratch = await realpath(rawScratch);
   const evidenceDir = resolve(flags.evidence ?? join("/tmp", `areal-verify-evidence-${runId}`));
   const coreBin = resolve(process.env.AREAL_CORE_BIN ?? join(REPO_ROOT, "target/debug/areal"));
   const extraModels = typeof flags["extra-models"] === "string"
@@ -353,6 +433,8 @@ async function cmdLaunch(flags) {
 
   const env = buildIsolatedEnv(scratch, coreBin, configPath);
   let electronPid = null;
+  let sourcePid = null;
+  let sourceId = null;
 
   if (mode === "desktop") {
     const require = createRequire(join(GUI_ROOT, "app/package.json"));
@@ -365,8 +447,49 @@ async function cmdLaunch(flags) {
     child.unref();
     electronPid = child.pid;
   } else {
-    // 真实 Host 独立启动并发布共享 Renderer 静态产物。
+    for (const dir of [
+      env.AREAL_HARNESS_SERVICE_HOME,
+      env.AREAL_HARNESS_HOME,
+      env.AREAL_GUI_USER_DATA,
+      env.AREAL_CORE_HOME,
+      join(scratch, "legacy"),
+    ]) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    // 真实 Host 独立启动并发布共享 Renderer 静态产物（不拉起 Electron）。
     await execFileAsync(coreBin, ["web", "--json"], { env, timeout: 30_000 });
+    if (mode === "web") {
+      const sourceMetaFile = join(scratch, "gui-source.json");
+      const sourceErrorFile = join(scratch, "gui-source-error.json");
+      const sourceConfig = {
+        binary: coreBin,
+        hostHome: env.AREAL_HARNESS_SERVICE_HOME,
+        harnessHome: env.AREAL_HARNESS_HOME,
+        userHome: env.AREAL_CORE_USER_HOME,
+        config: env.AREAL_CORE_CONFIG,
+        source: {
+          profile: env.AREAL_GUI_USER_DATA,
+          coreHome: env.AREAL_CORE_HOME,
+          legacyServiceHome: join(scratch, "legacy"),
+        },
+      };
+      const child = spawn(
+        process.execPath,
+        [SCRIPT_PATH, "_serve-gui-source", sourceMetaFile, sourceErrorFile, JSON.stringify(sourceConfig)],
+        { detached: true, stdio: "ignore", env },
+      );
+      child.unref();
+      const sourceMeta = await waitUntil(async () => {
+        const failed = await readJsonOptional(sourceErrorFile);
+        if (failed) return { __error: failed.message };
+        return readJsonOptional(sourceMetaFile);
+      }, 30_000, 100);
+      if (sourceMeta.__error) {
+        throw new Error(`Headless GuiSourceSession failed: ${sourceMeta.__error}`);
+      }
+      sourcePid = sourceMeta.pid;
+      sourceId = sourceMeta.sourceId;
+    }
   }
 
   const hostFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json");
@@ -411,6 +534,8 @@ async function cmdLaunch(flags) {
     modelPid: model?.pid ?? null,
     modelLogFile,
     electronPid,
+    sourcePid,
+    sourceId,
     hostPid: hostInfo.pid,
     hostId: hostInfo.hostId,
     generation: hostInfo.generation,
@@ -516,6 +641,12 @@ async function cmdDoctor(flags) {
     const electronAlive = isPidAlive(session.electronPid);
     checks.push({ name: "electronProcess", passed: electronAlive, pid: session.electronPid });
     if (!electronAlive) errors.push(`Electron PID ${session.electronPid} is not alive`);
+  }
+
+  if (session.sourcePid) {
+    const sourceAlive = isPidAlive(session.sourcePid);
+    checks.push({ name: "guiSourceProcess", passed: sourceAlive, pid: session.sourcePid, sourceId: session.sourceId });
+    if (!sourceAlive) errors.push(`GuiSourceSession PID ${session.sourcePid} is not alive`);
   }
 
   // 3. Host 权威状态与归属校验（防止误驱动外部或真实用户 Host）
@@ -676,16 +807,18 @@ async function cmdCleanup(flags) {
   await mkdir(evidence, { recursive: true });
   const errors = [];
 
-  // 1. 若启动了 Electron，仅停止记录的这一个 PID。
-  if (session.electronPid && isPidAlive(session.electronPid)) {
-    try {
-      process.kill(session.electronPid, "SIGTERM");
-    } catch {}
-    await waitUntil(() => !isPidAlive(session.electronPid), 10_000, 150).catch(() => {
+  // 1. 若启动了 Electron 或无头 GuiSourceSession，仅停止记录的对应 PID。
+  for (const pid of [session.electronPid, session.sourcePid]) {
+    if (pid && isPidAlive(pid)) {
       try {
-        process.kill(session.electronPid, "SIGKILL");
+        process.kill(pid, "SIGTERM");
       } catch {}
-    });
+      await waitUntil(() => !isPidAlive(pid), 10_000, 150).catch(() => {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      });
+    }
   }
 
   // 2. 用原 hostId + generation 与固定 requestId 停止隔离 Host；丢失响应时只查原回执，不重发新停止请求。
@@ -794,6 +927,8 @@ async function cmdCleanup(flags) {
     modelAlive: session.modelPid ? isPidAlive(session.modelPid) : false,
     electronPid: session.electronPid,
     electronAlive: session.electronPid ? isPidAlive(session.electronPid) : false,
+    sourcePid: session.sourcePid ?? null,
+    sourceAlive: session.sourcePid ? isPidAlive(session.sourcePid) : false,
     stopState: stopReceipt?.state ?? stopReceipt?.status ?? "unknown",
     remainingServices,
     scratchRemoved: true,
@@ -814,6 +949,10 @@ async function main() {
   if (!command || command === "-h" || command === "--help") usage();
   if (command === "_serve-model") {
     await runInternalModelServer(rest[0], rest[1], rest[2] ?? "");
+    return;
+  }
+  if (command === "_serve-gui-source") {
+    await runInternalGuiSourceServer(rest[0], rest[1], rest[2]);
     return;
   }
   const { flags, positional } = parseFlags(rest);

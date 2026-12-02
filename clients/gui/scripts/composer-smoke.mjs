@@ -1233,11 +1233,11 @@ try {
     checks.push(
       "image thumbnail; UTF-8 file and long-paste cards expand without losing existing body or other attachments",
     );
-    await button("选择模型").click();
+    await button(/^选择模型/).click();
     await page.getByRole("tab", { name: "fixture-provider", exact: true }).click();
     await page.getByRole("radio", { name: "fixture-alt", exact: true }).click();
-    assert.match(await button("选择思考强度").innerText(), /默认/);
-    await button("选择思考强度").click();
+    assert.match(await button(/^选择思考强度/).innerText(), /默认/);
+    await button(/^选择思考强度/).click();
     await page.getByRole("button", { name: "中", exact: true }).click();
     const slider = page.getByRole("slider", { name: "选择思考强度" });
     await slider.waitFor();
@@ -1846,9 +1846,20 @@ try {
       "Side plugin picker remains inside the viewport",
     );
     await page.getByRole("option", { name: /composer-plugin.*Composer plugin fixture/ }).click();
+    await sideInput.locator('[data-mention-category="plugins"]').waitFor();
     assert.equal(received.length, beforeSidePlugin);
     await shot("plugin-mention-side-draft");
-    await sidePane.getByRole("button", { name: "发送", exact: true }).click();
+    const sideSend = sidePane.getByRole("button", { name: "发送", exact: true });
+    await page.waitForFunction(
+      () => {
+        const btn = document.querySelector(
+          '[data-testid="side-chat-pane"] button[aria-label="发送"]',
+        );
+        return btn instanceof HTMLButtonElement && !btn.disabled;
+      },
+      { timeout: 15_000 },
+    );
+    await sideSend.click();
     let sidePluginThread;
     await until(async () => {
       if (
@@ -2096,7 +2107,7 @@ try {
     assert.equal(await input().textContent(), "已有聊天 ");
     assert.equal(await page.getByRole("dialog", { name: /目标/ }).count(), 0);
     await button("退出目标模式").click();
-    await button("选择思考强度").click();
+    await button(/^选择思考强度/).click();
     await slider.fill("2");
     await slider.press("Escape");
     await until(

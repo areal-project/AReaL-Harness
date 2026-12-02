@@ -710,44 +710,66 @@ async fn connection(
                         | "areal/task/create"
                         | "areal/task/draft"
                 );
+                // 装箱各分发分支，避免 2 MiB Linux 调试栈上单个连接任务帧过大。
                 let dispatch = async {
                     check_side_policy(&engine, &method, &params).await?;
                     if matches!(method.as_str(), "areal/task/create" | "areal/task/draft") {
-                        task_mode::dispatch(&engine, &principal, &method, params).await
+                        Box::pin(task_mode::dispatch(&engine, &principal, &method, params)).await
                     } else if configuration::METHODS.contains(&method.as_str()) {
-                        configuration::dispatch(configuration, &principal, &method, params).await
+                        Box::pin(configuration::dispatch(
+                            configuration,
+                            &principal,
+                            &method,
+                            params,
+                        ))
+                        .await
                     } else if method == "areal/host/status" {
-                        read_host_status(&engine, &principal, params).await
+                        Box::pin(read_host_status(&engine, &principal, params)).await
                     } else if method == "turn/interrupt" {
-                        interrupt(&engine, params).await
+                        Box::pin(interrupt(&engine, params)).await
                     } else if method == "turn/steer" {
-                        steer_request(&engine, &identity, params).await
+                        Box::pin(steer_request(&engine, &identity, params)).await
                     } else if method == "areal/side/create" {
                         let can_inherit_browser = principal.id == "desktop-owner"
                             && principal.allows(auth::Permission::Interact)
                             && principal.allows(auth::Permission::Tools)
                             && principal.thread_ids.is_none();
-                        desktop::create_side(&engine, &identity, params, can_inherit_browser).await
+                        Box::pin(desktop::create_side(
+                            &engine,
+                            &identity,
+                            params,
+                            can_inherit_browser,
+                        ))
+                        .await
                     } else if plugin_runtime::METHODS.contains(&method.as_str()) {
-                        plugin_runtime::dispatch(&engine, &identity, &method, params).await
+                        Box::pin(plugin_runtime::dispatch(
+                            &engine, &identity, &method, params,
+                        ))
+                        .await
                     } else if codex_plugins::METHODS.contains(&method.as_str()) {
-                        codex_plugins::dispatch(&engine, &identity, &method, params).await
+                        Box::pin(codex_plugins::dispatch(&engine, &identity, &method, params)).await
                     } else if delegations::METHODS.contains(&method.as_str()) {
-                        delegations::dispatch(&engine, &method, params).await
+                        Box::pin(delegations::dispatch(&engine, &method, params)).await
                     } else if processes::METHODS.contains(&method.as_str()) {
-                        processes::dispatch(&engine, &identity, process_connection, &method, params)
-                            .await
+                        Box::pin(processes::dispatch(
+                            &engine,
+                            &identity,
+                            process_connection,
+                            &method,
+                            params,
+                        ))
+                        .await
                     } else if desktop::METHODS.contains(&method.as_str()) {
-                        desktop::dispatch_with_budget(
+                        Box::pin(desktop::dispatch_with_budget(
                             &engine,
                             &identity,
                             &method,
                             params,
                             response_overhead(&id),
-                        )
+                        ))
                         .await
                     } else {
-                        workgroups::dispatch(engine, &identity, &method, params).await
+                        Box::pin(workgroups::dispatch(engine, &identity, &method, params)).await
                     }
                 };
                 // 已通过容量检查的持久写入必须进入 Core 的受理门；响应丢失不撤销它。
@@ -771,19 +793,19 @@ async fn connection(
         }
         let delivery = conn.delivery.clone();
         let _delivery = delivery.lock().await;
-        let result = conn
-            .dispatch_response(
-                &engine,
-                method,
-                params,
-                response_overhead(id.as_ref().unwrap()),
-            )
-            .instrument(info_span!(
-                "rpc.request",
-                rpc.system = "jsonrpc",
-                rpc.method = method
-            ))
-            .await;
+        // 装箱分发 future，避免真实连接循环与单元测试在 2 MiB 调试栈上溢出。
+        let result = Box::pin(conn.dispatch_response(
+            &engine,
+            method,
+            params,
+            response_overhead(id.as_ref().unwrap()),
+        ))
+        .instrument(info_span!(
+            "rpc.request",
+            rpc.system = "jsonrpc",
+            rpc.method = method
+        ))
+        .await;
         let observation = if matches!(method, "thread/resume" | "areal/thread/observe") {
             result
                 .as_ref()

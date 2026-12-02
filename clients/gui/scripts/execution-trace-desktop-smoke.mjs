@@ -377,7 +377,7 @@ if (command === "doctor") {
     await record("launch fresh isolated source Electron");
     await launch();
     await openProjectInDesktop(app, page, workspace);
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
     await page.getByTestId("chat-input").fill("TRACE_ROOT");
     await sendReady(page);

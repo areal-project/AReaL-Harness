@@ -23,6 +23,7 @@ mod request_meter;
 mod session_name;
 mod sessions;
 mod store;
+pub use store::baseline::PersistedBaseline;
 pub use store::persisted::PersistedConversation;
 mod task_mode;
 pub use areal_plugins::PluginComponentId;
@@ -740,7 +741,7 @@ impl Engine {
                 false,
             );
         }
-        Ok(Arc::new(Self {
+        let engine = Arc::new(Self {
             permissions: permissions::Permissions {
                 config: Default::default(),
                 project: Mutex::new(project_permissions),
@@ -776,7 +777,31 @@ impl Engine {
             workgroups: std::sync::OnceLock::new(),
             automatic_workgroups: std::sync::OnceLock::new(),
             workspace_gate: Arc::new(RwLock::new(())),
-        }))
+        });
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let bg = Arc::downgrade(&engine);
+            engine.tasks.spawn(async move {
+                // 低优先级可续跑回填：为尚未生成首屏投影的已有本地会话补齐 baseline.sqlite3，
+                // 逐条让出调度，并在停机取消时立刻退出。
+                let Some(owner) = bg.upgrade() else {
+                    return;
+                };
+                let ids = owner.store.baseline_thread_ids();
+                let max_bytes = owner.limits.max_history_bytes;
+                drop(owner);
+                for id in ids {
+                    let Some(owner) = bg.upgrade() else {
+                        return;
+                    };
+                    if owner.shutdown.is_cancelled() {
+                        return;
+                    }
+                    let _ = owner.store.backfill_baseline_one(id, max_bytes).await;
+                    tokio::task::yield_now().await;
+                }
+            });
+        }
+        Ok(engine)
     }
     pub fn model_name(&self) -> String {
         self.default_model().name().into()
@@ -998,39 +1023,55 @@ impl Engine {
         Ok(cell)
     }
     async fn persist(&self, thread: &Thread) -> Result<()> {
-        // 同一份编码同时用于容量检查与原子落盘，避免重复序列化及深拷贝。
-        let started = std::time::Instant::now();
-        let attention = task_mode::directory::thread_attention(thread)?;
-        let bytes = store::encode(thread).map_err(|e| Error::Storage(e.to_string()))?;
-        tracing::debug!(target: "areal::persistence", thread_id = %thread.id, bytes = bytes.len(),
-            serialize_ms = started.elapsed().as_secs_f64() * 1000.0, "thread encoded");
-        if self.limits.max_history_bytes > 0
-            && (bytes.len() as u64)
-                .saturating_add(thread.history_archive.as_ref().map_or(0, |a| a.bytes))
-                .saturating_add(match &thread.conversation {
-                    Some(areal_protocol::Conversation::Fork { history_seed, .. }) => {
-                        history_seed.logical_bytes as u64
-                    }
-                    Some(areal_protocol::Conversation::Side {
-                        reference_snapshot, ..
-                    }) => reference_snapshot.logical_bytes as u64,
-                    _ => 0,
-                })
-                > self.limits.max_history_bytes as u64
-        {
-            return Err(Error::Exhausted(
-                "session history limit reached; start a new thread".into(),
-            ));
-        }
-        self.store
-            .save_encoded(&thread.id, bytes)
-            .instrument(info_span!("persist_thread", areal.thread.id = %thread.id))
-            .await
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        self.task_modes
-            .directory
-            .publish_thread(&thread.id, attention, true);
-        Ok(())
+        // 把持久化与基线发布隔离到堆上 Future，避免每个 self.persist().await 调用点把
+        // BaselineSlice / FileStamp 内联进外层异步状态机并撑爆 Linux debug 2 MiB 线程栈。
+        Box::pin(async move {
+            // 同一份编码同时用于容量检查与原子落盘，避免重复序列化及深拷贝。
+            let started = std::time::Instant::now();
+            let attention = task_mode::directory::thread_attention(thread)?;
+            let bytes = store::encode(thread).map_err(|e| Error::Storage(e.to_string()))?;
+            tracing::debug!(target: "areal::persistence", thread_id = %thread.id, bytes = bytes.len(),
+                serialize_ms = started.elapsed().as_secs_f64() * 1000.0, "thread encoded");
+            if self.limits.max_history_bytes > 0
+                && (bytes.len() as u64)
+                    .saturating_add(thread.history_archive.as_ref().map_or(0, |a| a.bytes))
+                    .saturating_add(match &thread.conversation {
+                        Some(areal_protocol::Conversation::Fork { history_seed, .. }) => {
+                            history_seed.logical_bytes as u64
+                        }
+                        Some(areal_protocol::Conversation::Side {
+                            reference_snapshot, ..
+                        }) => reference_snapshot.logical_bytes as u64,
+                        _ => 0,
+                    })
+                    > self.limits.max_history_bytes as u64
+            {
+                return Err(Error::Exhausted(
+                    "session history limit reached; start a new thread".into(),
+                ));
+            }
+            let file_stamp = self
+                .store
+                .save_encoded(&thread.id, bytes)
+                .instrument(info_span!("persist_thread", areal.thread.id = %thread.id))
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            if let Some(file_stamp) = file_stamp
+                && !thread
+                    .turns
+                    .last()
+                    .is_some_and(|turn| turn.status == TurnStatus::InProgress)
+            {
+                // 进行中的轮次不会命中基线快路径（sessions::snapshot_and_subscribe_bounded 仅在空闲/归档时启用），
+                // 跳过中间持久化可避免长工具轮次反复克隆大回合与同步写 SQLite；轮次终态落盘时立即发布最新基线。
+                self.store.publish_baseline(thread, file_stamp).await;
+            }
+            self.task_modes
+                .directory
+                .publish_thread(&thread.id, attention, true);
+            Ok(())
+        })
+        .await
     }
 
     // 磁盘写入一旦开始就由 Core 持有。丢弃 API future 只丢弃响应等待，

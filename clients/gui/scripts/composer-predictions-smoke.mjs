@@ -1,23 +1,29 @@
 import { makeTempDir } from "./support/temp.mjs";
+import { readDesktopSnapshot } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applicationFixture } from "./application-fixture.mjs";
-import { assertApplicationStopped } from "./application-cleanup.mjs";
+import {
+  assertApplicationStopped,
+  cleanupSyntheticHostKeychain,
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
+} from "./application-cleanup.mjs";
+import { callWorkbenchCommand, launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
-import { captureSmokeFailure, selectConversation } from "./smoke-navigation.mjs";
+import {
+  captureSmokeFailure,
+  selectConversation,
+  selectCreatedConversation,
+} from "./smoke-navigation.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
-const require = createRequire(join(gui, "app/package.json"));
-const { _electron: electron } = require("playwright-core");
-const binary = process.env.AREAL_CORE_BIN;
+const binary = process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 assert.ok(binary, "Set AREAL_CORE_BIN to the built isolated Core");
 const scratch = await makeTempDir("acp-");
 console.log(`Composer predictions evidence: ${scratch}`);
@@ -30,7 +36,7 @@ const checks = [],
   errors = [],
   identities = [];
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-let app,
+let session,
   page,
   projectId,
   mainId,
@@ -131,7 +137,6 @@ Object.assign(env, {
   NO_PROXY: "127.0.0.1,localhost",
   no_proxy: "127.0.0.1,localhost",
 });
-const fixture = await applicationFixture(gui, join(scratch, "application"));
 const hash = async (file) =>
   createHash("sha256")
     .update(await readFile(file))
@@ -158,7 +163,7 @@ const evidence = {
   errors,
   identities,
 };
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readDesktopSnapshot(page);
 const project = (snapshot) =>
   snapshot.projects.find((value) => value.id === projectId || value.root === workspace);
 const thread = (snapshot, id) => project(snapshot)?.state?.threads?.[id];
@@ -172,65 +177,40 @@ async function until(predicate, label, timeout = 45000) {
   throw Error(`Timeout: ${label}`);
 }
 async function call(name, parameters) {
-  const reply = await page.evaluate(
-    ({ name, parameters }) => window.arealDesktop.command(name, parameters),
-    { name, parameters },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callWorkbenchCommand(page, name, parameters);
 }
 async function launch() {
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: [fixture.path],
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    desktopConfig: deployment,
+    viewport: { width: 1440, height: 960 },
+    setupPage: async (target) => {
+      target.setDefaultTimeout(20000);
+      target.on("pageerror", (error) => errors.push(error.stack));
+    },
   });
-  app
-    .process()
-    .stderr?.on("data", (bytes) =>
-      appendFileSync(join(scratch, `electron-${app.process().pid}.stderr.log`), bytes),
-    );
-  page = await app.firstWindow();
-  page.setDefaultTimeout(20000);
-  page.on("pageerror", (error) => errors.push(error.stack));
-  await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
+  page = session.page;
   await until((snapshot) => snapshot.connection?.state === "ready", "desktop ready");
-  const identity = await app.evaluate(({ app, BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0];
-    window.setSize(1440, 960);
-    const prefs = window.webContents.getLastWebPreferences();
-    return {
-      pid: process.pid,
-      userData: app.getPath("userData"),
-      security: {
-        sandbox: prefs.sandbox,
-        contextIsolation: prefs.contextIsolation,
-        nodeIntegration: prefs.nodeIntegration,
-      },
-    };
+  const host = await readFixtureHost(env);
+  identities.push({
+    hostId: host?.hostId ?? session.host.hostId,
+    hostPid: host?.pid ?? null,
+    generation: host?.generation ?? session.host.generation,
+    userData: env.AREAL_GUI_USER_DATA,
   });
-  assert.deepEqual(identity.security, {
-    sandbox: true,
-    contextIsolation: true,
-    nodeIntegration: false,
-  });
-  identities.push(identity);
 }
 async function close() {
-  if (!app) return;
-  const metadata = JSON.parse(await readFile(join(scratch, "core/service.json"), "utf8"));
-  const child = app.process();
-  await app.evaluate(({ app, dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 });
-    app.quit();
-  });
-  const deadline = Date.now() + 30000;
-  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline)
-    await delay(100);
-  assert.ok(child.exitCode !== null || child.signalCode !== null, "owned Electron exits");
-  await assertApplicationStopped(binary, env, metadata);
-  app = null;
+  if (!session) return;
+  const host = await readFixtureHost(env);
+  const current = session;
+  session = null;
+  await current.close();
+  if (host) {
+    const receipt = await settleFixtureHostAfterQuit(binary, env, scratch, { host });
+    assert.equal(receipt?.state, "completed", "isolated Host stop receipt settled");
+  }
+  await assertApplicationStopped(binary, env, host ? { hostPid: host.pid } : undefined);
 }
 const predictionCount = () => requests.filter((value) => value.kind === "prediction").length;
 const solveCount = () => requests.filter((value) => value.kind === "solve").length;
@@ -251,13 +231,20 @@ async function verifyInteraction(scope, inputId, id, expected, screenshot) {
         size: parseFloat(style.fontSize),
         weight: style.fontWeight,
         family: style.fontFamily,
+        color: style.color,
       };
     });
   const ghostType = await typography(ghost),
     inputType = await typography(input);
+  // CONV-COMPOSER-01 将输入正文统一为 --text-conversation（14px），预测使用 --text-ui-base（<= 正文字号）与最弱文字色。
   assert.ok(
-    ghostType.size < inputType.size,
-    "prediction uses smaller type than the editable draft",
+    ghostType.size <= inputType.size,
+    "prediction never uses larger type than the editable draft",
+  );
+  assert.notEqual(
+    ghostType.color,
+    inputType.color,
+    "prediction uses subtler foreground color than the editable draft",
   );
   assert.equal(ghostType.weight, "400", "prediction uses regular weight");
   assert.equal(ghostType.family, inputType.family, "prediction keeps the composer font family");
@@ -322,9 +309,7 @@ async function verifyInteraction(scope, inputId, id, expected, screenshot) {
 }
 try {
   await launch();
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-  }, workspace);
+  page.once("dialog", (dialog) => dialog.accept(workspace));
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await until((snapshot) => project(snapshot)?.state?.connected, "project connected");
@@ -335,7 +320,7 @@ try {
     model: { providerId: "fixture", modelId: "fixture" },
   });
   mainId = created.threadId;
-  await selectConversation(page, mainId);
+  await selectCreatedConversation(page, projectId, mainId);
   const mainInput = page.getByTestId("chat-input");
   await mainInput.fill("PREDICTION_MAIN_INITIAL");
   await page.getByTestId("chat-send-button").click();
@@ -503,7 +488,7 @@ try {
     "reopen restores prediction without another model request",
   );
   checks.push(
-    "main and Side use separate candidates and history; Electron restart restores cached prediction without regeneration",
+    "main and Side use separate candidates and history; Host/Core cold restart restores cached prediction without regeneration",
   );
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page
@@ -562,13 +547,11 @@ try {
     await writeFile(join(scratch, "cleanup-error.txt"), error.stack);
     failure ??= error;
     passed = false;
-    const child = app?.process();
-    if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   }
-  await fixture.close();
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch(() => {});
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  const cleanup = { servicesStopped: !app, removed: [] };
+  const cleanup = { servicesStopped: !session, removed: [] };
   if (passed && !failure)
     for (const name of [
       "workspace",
@@ -576,7 +559,6 @@ try {
       "core",
       "electron",
       "registry",
-      "application",
       "config.toml",
       "desktop.json",
     ]) {
@@ -593,9 +575,9 @@ try {
         failure: failure?.stack,
         limitations: [
           "deterministic local provider, not real provider quality or billing",
-          "source Electron, not a packaged app",
+          "zero-Electron Chromium Web workbench with real Host/Core, not a packaged app",
           "Chromium composition events, not physical IME",
-          "native project chooser is stubbed",
+          "Web prompt dialog accepted for workspace selection",
         ],
       },
       null,

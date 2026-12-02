@@ -2609,6 +2609,82 @@ async fn native_remote_status_and_control_do_not_start_node() {
     }).await;
 }
 
+#[tokio::test]
+async fn bot_relay_workbench_commands_pass_schema_and_do_not_wedge_pending() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (mut host, input, source) = resumable_host(&root);
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+                .unwrap()
+                .vault = crate::vault::Vault::isolated_files(&host.home);
+            frontend_options(&host, &source, input.options, None).unwrap();
+
+            let call = |request: Value| {
+                let host = host.clone();
+                let source = source.clone();
+                async move {
+                    desktop_command(
+                        &host,
+                        "local",
+                        "remote-fixture",
+                        &json!({"params":{"command":"remoteControl","sourceId":source,"request":request}}),
+                    )
+                    .await
+                }
+            };
+
+            // 1. relayRoomsList passes GatewayControl schema and reaches bot session check (not INVALID_PARAMS),
+            // without creating native owner or leaving a pending operation.
+            let list_err = call(json!({"operation":"relayRoomsList"}))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                list_err
+                    .downcast_ref::<crate::wire::Error>()
+                    .map(|e| e.code),
+                Some("not-logged-in"),
+                "expected not-logged-in (not INVALID_PARAMS), got: {list_err:#}"
+            );
+            assert!(host.remote.native_owner().unwrap().is_none());
+
+            // 2. enable(authMode:"bot", label) passes GatewayControl schema and reaches bot session check;
+            // failing pre-admission must clear remote-command-reference.json so subsequent calls work.
+            let enable_err = call(json!({
+                "operation": "enable",
+                "authMode": "bot",
+                "label": "Office Mac",
+                "confirmed": true
+            }))
+            .await
+            .unwrap_err();
+            assert_eq!(
+                enable_err
+                    .downcast_ref::<crate::wire::Error>()
+                    .map(|e| e.code),
+                Some("not-logged-in"),
+                "expected not-logged-in (not INVALID_PARAMS), got: {enable_err:#}"
+            );
+
+            // 3. relayRoomRevoke passes GatewayControl schema and reaches bot session check (not wedged by #2).
+            let revoke_err = call(json!({
+                "operation": "relayRoomRevoke",
+                "room": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            }))
+            .await
+            .unwrap_err();
+            assert_eq!(
+                revoke_err
+                    .downcast_ref::<crate::wire::Error>()
+                    .map(|e| e.code),
+                Some("not-logged-in"),
+                "expected not-logged-in (not INVALID_PARAMS or SUBMISSION_UNKNOWN), got: {revoke_err:#}"
+            );
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn cold_native_gui_activation_applies_current_network_settings() {
     tokio::task::LocalSet::new()

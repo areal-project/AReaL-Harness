@@ -1,18 +1,24 @@
-import { createFixtureThread, fixtureWorkbench } from "./support/desktop-fixture.mjs";
-import { openProjectInDesktop } from "./support/journey-fixture.mjs";
+import {
+  createFixtureThread,
+  fixtureWorkbench,
+  readDesktopSnapshot,
+} from "./support/desktop-fixture.mjs";
+import {
+  callWorkbenchCommand,
+  launchWebWorkbenchBrowser,
+  openProjectInWeb,
+} from "./support/journey-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { applicationFixture } from "./application-fixture.mjs";
 import {
   assertApplicationStopped,
-  closeSmokeApplication,
+  cleanupSyntheticHostKeychain,
   readFixtureHost,
   stopFixtureHost,
 } from "./application-cleanup.mjs";
@@ -22,8 +28,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
     : process.env.AREAL_VERIFY_ROOT
       ? join(resolve(process.env.AREAL_VERIFY_ROOT), "clients/gui")
       : join(root, "clients/gui");
-const require = createRequire(join(root, "clients/gui/app/package.json"));
-const { _electron: electron } = require("playwright-core");
 const binary = resolve(process.env.AREAL_CORE_BIN || join(root, "target/debug/areal"));
 const scratch = await makeTempDir("areal-cold-");
 const evidence = process.env.AREAL_COLD_EVIDENCE
@@ -54,14 +58,13 @@ const env = {
   AREAL_CORE_CONFIG: config,
   AREAL_CORE_BIN: binary,
 };
-const fixture = await applicationFixture(gui, join(scratch, "app"));
 const irrelevantOwners = [],
   scheduledOwners = [];
 const identity = {
   sourceCommit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
   sourceStatus: execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }),
   node: process.version,
-  electron: require("electron/package.json").version,
+  runtime: "headless-chromium-web-workbench",
   binary,
   sha256: createHash("sha256")
     .update(await readFile(binary))
@@ -97,7 +100,7 @@ async function sourceHashes() {
 const sourceBefore = await sourceHashes();
 const errors = [],
   cleanup = [];
-let app, page, taskOwner, task, primaryId, observation, previewDetail, failure;
+let session, page, taskOwner, task, primaryId, observation, previewDetail, failure;
 const startup = process.argv.includes("--startup");
 const objective = startup ? "STARTUP_CATALOG_SAVED_TASK" : "COLD_PERSISTED_TASK";
 let pendingActivation;
@@ -166,74 +169,71 @@ async function until(fn, label) {
   }
   throw Error("Timeout " + label);
 }
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readDesktopSnapshot(page);
 async function call(name, request) {
-  const result = await page.evaluate(
-    ({ name, request }) => window.arealDesktop.command(name, request),
-    { name, request },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callWorkbenchCommand(page, name, request);
 }
-async function launch() {
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: [fixture.path],
+async function launch(persistedProjectId = null) {
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    viewport: { width: 1488, height: 1056 },
+    setupPage: async (target, context) => {
+      target.on("pageerror", (e) => errors.push(e.message));
+      if (persistedProjectId) {
+        await context.addInitScript((id) => {
+          if (!localStorage.getItem("areal-gui:project")) {
+            localStorage.setItem("areal-gui:project", id);
+          }
+        }, persistedProjectId);
+      }
+    },
   });
-  app.process().stderr.on("data", (data) => {
-    void writeFile(join(evidence, "electron-last-stderr.txt"), data);
-  });
-  page = await app.firstWindow();
-  page.on("pageerror", (e) => errors.push(e.message));
+  page = session.page;
   await page
     .locator('[data-testid="areal-workbench"][data-startup-ready="true"]')
     .waitFor({ timeout: 120000 });
-  await app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows()[0];
-    w.setSize(1488, 1056);
-    w.show();
-    w.focus();
-  });
 }
 async function close() {
-  if (!app) return;
+  if (!session) return;
   const host = await readFixtureHost(env);
-  const pid = app.process().pid;
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 0 });
-  });
-  const directory = join(evidence, `quit-${pid}`);
-  await mkdir(directory);
+  const directory = join(evidence, `quit-${host?.pid ?? "web"}-${cleanup.length}`);
+  await mkdir(directory, { recursive: true });
   let receipt;
   try {
+    const closing = session;
+    session = null;
+    await closing.close();
     if (host) {
       receipt = await stopFixtureHost(binary, env.AREAL_HARNESS_SERVICE_HOME, directory);
       assert.equal(receipt?.state, "completed");
     }
   } finally {
-    const closing = app;
-    app = null;
-    await closeSmokeApplication(closing);
-    await assertApplicationStopped(binary, env, { pid, hostPid: host?.pid });
+    await assertApplicationStopped(binary, env, host ? { hostPid: host.pid } : undefined);
   }
-  cleanup.push({ pid, hostPid: host?.pid, stopRequestId: receipt?.requestId, stopped: true });
+  cleanup.push({ hostPid: host?.pid, stopRequestId: receipt?.requestId, stopped: true });
 }
 try {
   await launch();
-  await openProjectInDesktop(app, page, primary);
+  await openProjectInWeb(page, primary);
   await page.getByTestId("chat-input").waitFor();
   primaryId = await page.getByTestId("areal-workbench").getAttribute("data-project-id");
   assert.ok(primaryId);
   await rememberWorkspace(primaryId);
   for (let index = 0; index < 30; index++) {
-    const owner = await call("projectless", { operation: "prepare", requestId: randomUUID() });
+    // 准备 30 个冷启动无关项目，走底层 desktop.command 避免触发前端预热激活。
+    const owner = await fixtureWorkbench(page, "desktop.command", {
+      command: "projectless",
+      request: { operation: "prepare", requestId: randomUUID() },
+    });
     await rememberWorkspace(owner.projectId);
     irrelevantOwners.push(owner.projectId);
   }
   for (let index = 0; index < 3; index++) {
-    const prepared = await call("projectless", { operation: "prepare", requestId: randomUUID() });
+    const prepared = await fixtureWorkbench(page, "desktop.command", {
+      command: "projectless",
+      request: { operation: "prepare", requestId: randomUUID() },
+    });
     taskOwner = prepared.projectId;
     await rememberWorkspace(taskOwner);
     await call("connect", { projectId: taskOwner });
@@ -266,9 +266,8 @@ try {
     scheduledOwners.push(taskOwner);
   }
   await writeFile(join(evidence, "saved-task.json"), JSON.stringify(task, null, 2));
-  await page.evaluate((id) => localStorage.setItem("areal-gui:project", id), primaryId);
   await close();
-  await launch();
+  await launch(primaryId);
   if (startup) {
     await page.routeWebSocket(/\/host\/socket$/, holdOriginalActivation);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -518,7 +517,7 @@ try {
   } catch (e) {
     failure ??= e.stack;
   }
-  await fixture.close();
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch(() => {});
   const sourceAfter = await sourceHashes();
   const drift = [...new Set([...Object.keys(sourceBefore), ...Object.keys(sourceAfter)])].filter(
     (path) => sourceBefore[path] !== sourceAfter[path],
@@ -552,7 +551,7 @@ try {
         drift,
         failure,
         boundary:
-          "Real persisted future Task via production bridge/Core setup, real source Electron/renderer, no startup delay, actual browser click through visible rAF. Read-only owner status is observed through the isolated Rust service inventory. Primary connected; scheduled owner cold. Physical input, real provider, installed package and OS cache eviction are not covered.",
+          "Real persisted future Task via zero-Electron Chromium Web workbench and real Host/Core setup, no startup delay, actual browser click through visible rAF. Read-only owner status is observed through the isolated Rust service inventory. Primary connected; scheduled owner cold. Physical input, real provider, installed package and OS cache eviction are not covered.",
       },
       null,
       2,

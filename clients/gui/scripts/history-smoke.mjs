@@ -1,7 +1,6 @@
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -13,18 +12,19 @@ import {
 } from "./smoke-navigation.mjs";
 import {
   assertApplicationStopped,
-  closeSmokeApplication,
+  cleanupSyntheticHostKeychain,
   readFixtureHost,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
-import { openProjectInDesktop, sendReady } from "./support/journey-fixture.mjs";
+import {
+  launchWebWorkbenchBrowser,
+  openProjectInWeb,
+  sendReady,
+} from "./support/journey-fixture.mjs";
 import { readCoreThread, withCore } from "./support/core-observation.mjs";
-import { withSmokeDeadline } from "./smoke-deadline.mjs";
 
 // 真实 Renderer、Host、Core 和 Runtime，模型由隔离 SSE fixture 提供。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { _electron: electron } = require("playwright-core");
 for (const key of ["NO_PROXY", "no_proxy"]) {
   process.env[key] = [process.env[key], "127.0.0.1", "localhost"].filter(Boolean).join(",");
 }
@@ -43,8 +43,7 @@ const checks = [],
   requests = [],
   cases = [];
 let activeCase,
-  application,
-  electronPid,
+  session,
   originalHost,
   stopReceipt,
   page,
@@ -164,7 +163,9 @@ async function assertBubbles(thread) {
       await until(async () => {
         if (await row.isVisible()) return true;
         for (const toggle of await turnRow
-          .locator(".turn-progress-summary[aria-expanded=false]")
+          .locator(
+            '[data-testid="turn-elapsed"] button[aria-expanded="false"], .turn-progress-summary[aria-expanded="false"]',
+          )
           .all())
           await toggle.click();
         return row.isVisible();
@@ -182,77 +183,72 @@ async function assertBubbles(thread) {
 }
 console.log("History evidence:", scratch);
 try {
-  application = await electron.launch({
-    executablePath: require("electron"),
-    args: [
-      join(gui, "app"),
-      ...(process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : []),
-    ],
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    viewport: { width: 1440, height: 960 },
+    setupPage: async (target, context) => {
+      target.setDefaultTimeout(30000);
+      target.on("pageerror", (error) => errors.push(error.message));
+      await context.addInitScript(() => {
+        const preferences = "areal-gui:application-preferences";
+        localStorage.setItem(
+          preferences,
+          JSON.stringify({
+            ...JSON.parse(localStorage.getItem(preferences) ?? "{}"),
+            locale: "zh-CN",
+            followUp: "steer",
+            nextPromptSuggestions: false,
+          }),
+        );
+        const subscriptions = [];
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (bytes) {
+          if (typeof bytes === "string") {
+            try {
+              const request = JSON.parse(bytes);
+              if (request.method === "session.open")
+                subscriptions.push({ socket: this, threadId: request.params.threadId });
+            } catch {}
+          }
+          return send.call(this, bytes);
+        };
+        window.historyTransport = {
+          disconnect(threadId) {
+            const target = subscriptions.findLast((entry) => entry.threadId === threadId);
+            if (!target || target.socket.readyState !== WebSocket.OPEN)
+              throw new Error("Original Renderer Host socket is unavailable");
+            target.socket.close();
+            return subscriptions.length;
+          },
+          reconnected(threadId, previous) {
+            const original = subscriptions
+              .slice(0, previous)
+              .findLast((entry) => entry.threadId === threadId);
+            return subscriptions
+              .slice(previous)
+              .some(
+                (entry) =>
+                  entry.threadId === threadId &&
+                  entry.socket !== original.socket &&
+                  entry.socket.readyState === WebSocket.OPEN,
+              );
+          },
+        };
+      });
+    },
   });
-  electronPid = application.process().pid;
-  page = await application.firstWindow();
-  page.setDefaultTimeout(30000);
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
+  page = session.page;
   originalHost = await readFixtureHost(env);
   assert.ok(originalHost?.pid > 1);
-  await application.context().addInitScript(() => {
-    const preferences = "areal-gui:application-preferences";
-    localStorage.setItem(
-      preferences,
-      JSON.stringify({
-        ...JSON.parse(localStorage.getItem(preferences) ?? "{}"),
-        locale: "zh-CN",
-        followUp: "steer",
-        nextPromptSuggestions: false,
-      }),
-    );
-    const subscriptions = [];
-    const send = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (bytes) {
-      if (typeof bytes === "string") {
-        try {
-          const request = JSON.parse(bytes);
-          if (request.method === "session.open")
-            subscriptions.push({ socket: this, threadId: request.params.threadId });
-        } catch {}
-      }
-      return send.call(this, bytes);
-    };
-    window.historyTransport = {
-      disconnect(threadId) {
-        const target = subscriptions.findLast((entry) => entry.threadId === threadId);
-        if (!target || target.socket.readyState !== WebSocket.OPEN)
-          throw new Error("Original Renderer Host socket is unavailable");
-        target.socket.close();
-        return subscriptions.length;
-      },
-      reconnected(threadId, previous) {
-        const original = subscriptions
-          .slice(0, previous)
-          .findLast((entry) => entry.threadId === threadId);
-        return subscriptions
-          .slice(previous)
-          .some(
-            (entry) =>
-              entry.threadId === threadId &&
-              entry.socket !== original.socket &&
-              entry.socket.readyState === WebSocket.OPEN,
-          );
-      },
-    };
-  });
-  await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="areal-workbench"][data-startup-ready="true"]').waitFor();
-  await openProjectInDesktop(application, page, workspace);
+  await openProjectInWeb(page, workspace);
   const workbench = page.getByTestId("areal-workbench");
   const input = page.getByTestId("chat-input");
   const send = page.getByTestId("chat-send-button");
   for (const name of ["completed", "interrupted", "failed"]) {
     if (cases.length > 0) await createProjectConversation(page, "demo");
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
     activeCase = { name, rounds: 0, observed: Promise.withResolvers() };
     const previous = await workbench.getAttribute("data-thread-id");
@@ -384,23 +380,11 @@ try {
   process.exitCode = 1;
 } finally {
   activeCase?.observed?.resolve();
-  if (application) {
+  if (session) {
     try {
-      await withSmokeDeadline(
-        "history quit confirmation",
-        () =>
-          application.evaluate(({ dialog }) => {
-            dialog.showMessageBox = async () => ({ response: 1 });
-          }),
-        5000,
-      );
+      await session.close();
     } catch (error) {
-      errors.push(`quit confirmation: ${error.message}`);
-    }
-    try {
-      await closeSmokeApplication(application, 60000);
-    } catch (error) {
-      errors.push(`Electron cleanup: ${error.message}`);
+      errors.push(`Web workbench cleanup: ${error.message}`);
     }
   }
   try {
@@ -408,12 +392,12 @@ try {
     if (originalHost)
       stopReceipt = await settleFixtureHostAfterQuit(binary, env, scratch, {
         host: originalHost,
-        pid: electronPid,
       });
-    else await assertApplicationStopped(binary, env, { pid: electronPid });
+    else await assertApplicationStopped(binary, env);
   } catch (error) {
     errors.push(`cleanup: ${error.message}`);
   }
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch(() => {});
   if (errors.length) {
     passed = false;
     process.exitCode = 1;
@@ -424,10 +408,9 @@ try {
     passed,
     binary,
     binarySha256,
-    electronPid: electronPid ?? null,
     hostPid: originalHost?.pid ?? null,
     scope:
-      "built React renderer in Electron and real Rust Host/Core/Runtime with a deterministic local SSE model",
+      "built React renderer in Chromium (no Electron) and real Rust Host/Core/Runtime with a deterministic local SSE model",
     checks,
     errors,
     requests,

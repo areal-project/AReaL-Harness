@@ -73,7 +73,7 @@ fn read_file(root: &Path, relative: &Path, maximum: usize) -> Result<Vec<u8>> {
 }
 
 /// 历史归属允许工作区已删除，但存在路径仍须规范化，悬空链接不能冒充缺失目录。
-fn canonical_history_workspace(path: &Path) -> Result<PathBuf> {
+pub(crate) fn canonical_history_workspace(path: &Path) -> Result<PathBuf> {
     ensure!(path.is_absolute(), "history workspace must be absolute");
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(path.canonicalize()?),
@@ -151,12 +151,7 @@ impl PersistedConversation {
         &self.thread
     }
     pub fn snapshot(&self, maximum: usize) -> crate::Result<Value> {
-        let mut metadata = self.thread.clone();
-        metadata.turns.clear();
-        metadata.context_checkpoint = None;
-        if let Some(desktop) = metadata.desktop.as_mut() {
-            desktop.receipts.clear();
-        }
+        let metadata = archive::own::thread_metadata_without_turns(&self.thread, false);
         let empty_active = self
             .thread
             .turns
@@ -176,10 +171,18 @@ impl PersistedConversation {
         )
     }
     pub fn history(&self, cursor: Option<String>, maximum: usize) -> crate::Result<Value> {
+        self.history_with_identity(&self.digest, cursor, maximum)
+    }
+    pub fn history_with_identity(
+        &self,
+        identity: &str,
+        cursor: Option<String>,
+        maximum: usize,
+    ) -> crate::Result<Value> {
         archive::own::page(
             Path::new(""),
             &self.thread,
-            &self.digest,
+            identity,
             cursor,
             maximum,
             None,

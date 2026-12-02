@@ -21,6 +21,6 @@
   "devDependencies": {
     "ajv": "8.20.0",
     "prettier": "3.9.8",
-    "ws": "8.21.3"
+    "ws": "8.23.1"
   }
 }

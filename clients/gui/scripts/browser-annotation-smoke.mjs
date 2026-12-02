@@ -182,7 +182,7 @@ try {
     "Workspace selected",
   );
   const seed = async (text, previousThreadId) => {
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("tab", { name: "fixture", exact: true }).click();
     await page.locator('[data-model-value="fixture/fixture"]').getByRole("radio").click();
     await page.keyboard.press("Escape");

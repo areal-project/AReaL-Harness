@@ -234,7 +234,7 @@ async function captureModelThemes(name, menu = false) {
     );
     if (menu) {
       await button("返回应用").click();
-      await button("选择思考强度").click();
+      await button(/^选择思考强度/).click();
       await assertComposerActions();
       await assertCompactEffort();
       await page.waitForFunction(() => {
@@ -274,7 +274,7 @@ async function captureModelThemes(name, menu = false) {
         animations: "disabled",
       });
       await page.keyboard.press("Escape");
-      await button("选择模型").click();
+      await button(/^选择模型/).click();
       await assertComposerActions();
       await page.screenshot({
         path: join(scratch, `${name}-models-${theme}.png`),
@@ -750,10 +750,10 @@ async function verifyModelCapabilities() {
   ]);
   await button("返回应用").click();
   await createProjectConversation(page, "workspace");
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await (await showModel("Capability model")).click();
   await page.keyboard.press("Escape");
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   assert.equal(
     await page.getByRole("slider", { name: "选择思考强度", exact: true }).count(),
     0,
@@ -788,7 +788,7 @@ async function verifyModelCapabilities() {
       .waitFor();
     assert.deepEqual(modelRequests.at(-1), expected);
   };
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   assert.equal(
     await page.getByRole("slider", { name: "选择思考强度", exact: true }).getAttribute("max"),
     "3",
@@ -806,7 +806,7 @@ async function verifyModelCapabilities() {
     effort: "medium",
     hasEffort: true,
   });
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await chooseEffort("高", "ArrowRight");
   await chooseEffort("极高", "ArrowRight");
   await page.mouse.move(0, 0);
@@ -875,14 +875,14 @@ async function verifyModelCapabilities() {
   );
   await button("返回应用").click();
   await createProjectConversation(page, "workspace");
-  assert.match(await button("选择思考强度").innerText(), /低/);
+  assert.match(await button(/^选择思考强度/).innerText(), /低/);
   await send("Unsupported remembered effort falls back to the first supported value", {
     model: "capability-model",
     effort: "low",
     hasEffort: true,
   });
   await selectConversation(page, unsupportedHistory);
-  assert.match(await button("选择思考强度").innerText(), /极高/);
+  assert.match(await button(/^选择思考强度/).innerText(), /极高/);
   const rejectedDraft = "UNSUPPORTED_HISTORY_DRAFT";
   const beforeRejected = modelRequests.length;
   await page.getByTestId("chat-input").fill(rejectedDraft);
@@ -894,7 +894,7 @@ async function verifyModelCapabilities() {
   assert.match(await page.getByTestId("chat-input").innerText(), /UNSUPPORTED_HISTORY_DRAFT/);
   assert.equal(modelRequests.length, beforeRejected);
   await page.getByTestId("chat-input").fill("");
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   const slider = page.getByRole("slider", { name: "选择思考强度", exact: true });
   assert.equal(await slider.count(), 0, "an unsupported historical strength has no slider value");
   assert.deepEqual(
@@ -911,7 +911,7 @@ async function verifyModelCapabilities() {
     effort: "low",
     hasEffort: true,
   });
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   assert.equal(await slider.getAttribute("max"), "1");
   await chooseEffort("高", "ArrowRight");
   await page.keyboard.press("Escape");
@@ -930,7 +930,7 @@ async function verifyModelCapabilities() {
     reasoning: false,
   });
   await button("返回应用").click();
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await button("服务默认").click();
   await page.keyboard.press("Escape");
   await send("Service default omits effort for a model with reasoning disabled", {
@@ -951,7 +951,7 @@ async function verifyModelCapabilities() {
     "empty configured subset does not invent supported effort options",
   );
   await button("返回应用").click();
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   assert.equal(await page.getByRole("slider", { name: "选择思考强度", exact: true }).count(), 0);
   assert.equal(await page.getByRole("group", { name: "选择思考强度", exact: true }).count(), 0);
   await page.screenshot({
@@ -960,7 +960,7 @@ async function verifyModelCapabilities() {
   });
   await button("服务默认").click();
   await page.waitForFunction(() =>
-    document.querySelector('button[aria-label="选择思考强度"]')?.textContent.includes("服务默认"),
+    document.querySelector('button[aria-label^="选择思考强度"]')?.textContent.includes("服务默认"),
   );
   await page.keyboard.press("Escape");
   await send(
@@ -976,7 +976,7 @@ async function verifyModelCapabilities() {
   await editor.getByRole("button", { name: "保存模型", exact: true }).click();
   await saveProvider();
   await button("返回应用").click();
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   assert.equal(await page.getByRole("slider", { name: "选择思考强度", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
   await send("Service default remains omitted after reasoning is disabled", {
@@ -1056,9 +1056,9 @@ async function verifyModelDefaults(projectId) {
   const expectModel = async (name, effort) => {
     await page.waitForFunction(
       ({ name, effort }) => {
-        const label = document.querySelector('button[aria-label="选择模型"]')?.textContent ?? "";
+        const label = document.querySelector('button[aria-label^="选择模型"]')?.textContent ?? "";
         const strength =
-          document.querySelector('button[aria-label="选择思考强度"]')?.textContent ?? "";
+          document.querySelector('button[aria-label^="选择思考强度"]')?.textContent ?? "";
         return label.includes(name) && strength.includes(effort);
       },
       { name, effort },
@@ -1094,12 +1094,12 @@ async function verifyModelDefaults(projectId) {
     assert.equal(configured.pendingApply, false);
   };
   const chooseModel = async (name) => {
-    await button("选择模型").click();
+    await button(/^选择模型/).click();
     await (await showModel(name)).click();
     await page.keyboard.press("Escape");
   };
   const chooseNone = async () => {
-    await button("选择思考强度").click();
+    await button(/^选择思考强度/).click();
     const threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
     await assertComposerActions();
     await chooseEffort("无", "Home");
@@ -1110,7 +1110,7 @@ async function verifyModelDefaults(projectId) {
       "keyboard selects the first explicit none option",
     );
     await page.waitForFunction(
-      () => !document.querySelector('button[aria-label="选择模型"]')?.disabled,
+      () => !document.querySelector('button[aria-label^="选择模型"]')?.disabled,
     );
     await page.keyboard.press("Escape");
   };
@@ -1158,7 +1158,7 @@ async function verifyModelDefaults(projectId) {
   );
   await chooseModel("Beta");
   await expectModel("Beta", "默认");
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await page.getByRole("button", { name: "中", exact: true }).click();
   await page.keyboard.press("Escape");
   await expectModel("Beta", "中");
@@ -1193,7 +1193,7 @@ async function verifyModelDefaults(projectId) {
   await expectModel("Alpha", "高");
   await chooseModel("Beta");
   await expectModel("Beta", "默认");
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await page.getByRole("button", { name: "中", exact: true }).click();
   await page.keyboard.press("Escape");
   await expectModel("Beta", "中");
@@ -1221,7 +1221,7 @@ async function verifyModelDefaults(projectId) {
   await call("configure", { projectId, threadId: beta, parameters: { reasoningEffort: null } });
   await expectModel("Beta", "默认");
   const historicalConfig = snapshotProject(await state()).configurations[beta];
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await assertComposerActions();
   assert.equal(await page.getByRole("slider", { name: "选择思考强度", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
@@ -1230,7 +1230,7 @@ async function verifyModelDefaults(projectId) {
     historicalConfig,
     "opening historical unspecified strength does not write configuration",
   );
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await chooseEffort("无", "Home");
   await expectModel("Beta", "无");
   await page.keyboard.press("Escape");
@@ -1504,7 +1504,7 @@ async function verifyModelDefaults(projectId) {
   await selectConversation(page, alpha);
   await expectModel("alpha-default", "高");
   const missingHistoricalConfig = snapshotProject(await state()).configurations[alpha];
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   assert.equal(
     await page.getByRole("radio", { name: "alpha-default", exact: true }).count(),
     0,
@@ -1547,12 +1547,12 @@ async function verifyModelDefaults(projectId) {
     effort: "none",
     hasEffort: true,
   });
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await assertComposerActions();
   await page.getByRole("slider", { name: "选择思考强度", exact: true }).fill("5");
   await waitForSavedEffort("极高");
   await page.waitForFunction(
-    () => !document.querySelector('button[aria-label="选择模型"]')?.disabled,
+    () => !document.querySelector('button[aria-label^="选择模型"]')?.disabled,
   );
   await chooseEffort("高", "ArrowLeft");
   await page.keyboard.press("Escape");
@@ -1612,7 +1612,7 @@ async function verifyComposerPicker() {
       fixtureProject(s).models.some((m) => m.providerId === "beta" && m.available),
     "picker fixture catalog ready",
   );
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   const menu = page.getByRole("dialog", { name: "选择模型", exact: true });
   await menu.waitFor();
   assert.equal(await menu.getByRole("textbox").count(), 0);
@@ -1631,13 +1631,13 @@ async function verifyComposerPicker() {
   );
   await page.screenshot({ path: join(scratch, "picker-dark.png"), animations: "disabled" });
   await betaModel.click();
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   const effortMenu = page.getByRole("dialog", { name: "选择思考强度", exact: true });
   await effortMenu.waitFor();
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await menu.waitFor();
   await effortMenu.waitFor({ state: "hidden" });
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   await effortMenu.waitFor();
   await menu.waitFor({ state: "hidden" });
   assert.equal(
@@ -1692,7 +1692,7 @@ async function verifyComposerPicker() {
     (await readCoreThread(effortThread)).desktop.configuration.parameters.reasoningEffort,
     "max",
   );
-  assert.match(await button("选择思考强度").innerText(), /最高/);
+  assert.match(await button(/^选择思考强度/).innerText(), /最高/);
   const draft = "UNSUPPORTED_EFFORT_DRAFT";
   await page.getByTestId("chat-input").fill(draft);
   const before = modelRequests.length;
@@ -1710,7 +1710,7 @@ async function verifyComposerPicker() {
     before,
     "Core rejects unsupported effort before provider request",
   );
-  await button("选择思考强度").click();
+  await button(/^选择思考强度/).click();
   const slider = page.getByRole("slider", { name: "选择思考强度", exact: true });
   assert.equal(await slider.count(), 0, "unsupported historical effort has no slider value");
   assert.deepEqual(
@@ -1749,14 +1749,14 @@ async function verifyComposerPicker() {
       .click();
     await button("返回应用").click();
     await resizeConversation(app, page, 640, 800);
-    await button("选择模型").click();
+    await button(/^选择模型/).click();
     await page.getByRole("dialog", { name: "选择模型", exact: true }).waitFor();
     await page.screenshot({
       path: join(scratch, `picker-640-18-${theme}.png`),
       animations: "disabled",
     });
     await page.keyboard.press("Escape");
-    await button("选择思考强度").click();
+    await button(/^选择思考强度/).click();
     await page.getByRole("dialog", { name: "选择思考强度", exact: true }).waitFor();
     await page.screenshot({
       path: join(scratch, `effort-640-18-${theme}.png`),
@@ -1767,10 +1767,10 @@ async function verifyComposerPicker() {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
   await openSideChat(page);
   const side = page.getByTestId("side-chat-pane").filter({ visible: true });
-  await side.getByRole("button", { name: "选择模型", exact: true }).click();
+  await side.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("dialog", { name: "选择模型", exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await side.getByRole("button", { name: "选择思考强度", exact: true }).click();
+  await side.getByRole("button", { name: /^选择思考强度/ }).click();
   await page.getByRole("dialog", { name: "选择思考强度", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   recordCheck(
@@ -1786,13 +1786,13 @@ async function verifyComposerFast() {
     "fast fixture catalog ready",
   );
   const chooseModel = async (provider) => {
-    await button("选择模型").click();
+    await button(/^选择模型/).click();
     const menu = page.getByRole("dialog", { name: "选择模型", exact: true });
     await menu.getByRole("tab", { name: provider, exact: true }).click();
     await menu.getByRole("radio", { name: `${provider}-model`, exact: true }).click();
   };
   const openEffort = async () => {
-    await button("选择思考强度").click();
+    await button(/^选择思考强度/).click();
     const menu = page.getByRole("dialog", { name: "选择思考强度", exact: true });
     await menu.waitFor();
     return menu;
@@ -1816,7 +1816,12 @@ async function verifyComposerFast() {
     assert.deepEqual(wireTiers.at(-1), { value: tier, present });
     return threadId;
   };
-  assert.equal(await button("选择模型").locator(".composer-model-name").innerText(), "alpha-model");
+  assert.equal(
+    await button(/^选择模型/)
+      .locator(".composer-model-name")
+      .innerText(),
+    "alpha-model",
+  );
   await send("Unspecified tier inherits provider fast", "alpha-model", null, "fast");
   await chooseModel("beta");
   await send("Inherited fast survives existing thread model change", "beta-model", null, "fast");
@@ -1831,7 +1836,9 @@ async function verifyComposerFast() {
   await assertFastPressed(fast, true);
   await menu.getByRole("button", { name: "高", exact: true }).click();
   await page.keyboard.press("Escape");
-  await button("选择思考强度").getByText(/Fast/).waitFor();
+  await button(/^选择思考强度/)
+    .getByText(/Fast/)
+    .waitFor();
   const thread = await send("Fast high draft", "beta-model", "high", "fast");
   menu = await openEffort();
   assert.equal(
@@ -1870,7 +1877,9 @@ async function verifyComposerFast() {
     "fast cold reopen",
   );
   await selectConversation(page, thread);
-  await button("选择思考强度").getByText(/Fast/).waitFor();
+  await button(/^选择思考强度/)
+    .getByText(/Fast/)
+    .waitFor();
   assert.equal(modelRequests.length, beforeRestart, "reopening does not replay requests");
   await send("Persisted fast after restart", "alpha-model", "low", "fast");
   const computedFonts = {};
@@ -1939,7 +1948,7 @@ async function verifyComposerFast() {
   await page.keyboard.press("Escape");
   await openSideChat(page);
   const side = page.getByTestId("side-chat-pane").filter({ visible: true });
-  await side.getByRole("button", { name: "选择思考强度", exact: true }).click();
+  await side.getByRole("button", { name: /^选择思考强度/ }).click();
   await page
     .getByRole("dialog", { name: "选择思考强度", exact: true })
     .locator(".composer-fast-toggle")
@@ -1956,7 +1965,7 @@ async function verifyComposerFast() {
   await page.keyboard.press("Escape");
   await page
     .getByTestId("chat-view")
-    .getByRole("button", { name: "选择思考强度", exact: true })
+    .getByRole("button", { name: /^选择思考强度/ })
     .filter({ hasText: /Fast/ })
     .waitFor();
   const beforeFailure = modelRequests.length;
@@ -1999,9 +2008,9 @@ async function runFullModelSelection() {
   );
   assert.equal(await button("发送").isDisabled(), true, "an empty draft cannot enable sending");
   // 界面的模型目录经 Host 另读，比后台快照晚到；等按钮出现再数。
-  await button("选择模型").waitFor();
+  await button(/^选择模型/).waitFor();
   assert.equal(
-    await button("选择模型").count(),
+    await button(/^选择模型/).count(),
     1,
     "the selected model remains visible when credentials are missing",
   );
@@ -2032,10 +2041,7 @@ async function runFullModelSelection() {
     { key: taskDraftKey, text: taskDescription },
   );
   await button("新建定时任务").click();
-  await page
-    .getByRole("alert")
-    .filter({ hasText: /凭据/ })
-    .waitFor();
+  await page.getByRole("alert").filter({ hasText: /凭据/ }).waitFor();
   assert.equal(requests.length, 0, "a rejected task configuration cannot issue a model request");
   const rejectedDraft = await page.evaluate(
     (key) => JSON.parse(localStorage.getItem(key)),
@@ -2288,7 +2294,7 @@ async function runFullModelSelection() {
   );
   await button("首页").click();
   await createProjectConversation(page, "workspace");
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await (await showModel("theta-model")).click().catch(async (error) => {
     // 超时时带上各项目的应用状态和菜单里实际显示的内容，区分“没应用完”和“应用完了但目录没重读”。
     const status = await call("providers", { operation: "list" });
@@ -2308,7 +2314,7 @@ async function runFullModelSelection() {
     );
   });
   await page.keyboard.press("Escape");
-  assert.match(await button("选择模型").innerText(), /theta-model/);
+  assert.match(await button(/^选择模型/).innerText(), /theta-model/);
   assert.equal(requests.length, 0, "model selection does not create or send a task");
   await page.getByTestId("chat-input").fill("Use the configured model");
   await button("发送").click();
@@ -2386,7 +2392,7 @@ async function runFullModelSelection() {
     (s) => fixtureProject(s).models.length === 2,
     "explicit default cleared for catalog enablement checks",
   );
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   assert.equal(
     await page.getByRole("radio", { name: /arena-model/ }).count(),
     0,
@@ -2454,7 +2460,7 @@ async function runFullModelSelection() {
   recordCheck(
     "settings navigation stays disabled while a real save receipt is pending and returns to the conversation after settlement",
   );
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   const arena = await showModel("arena-model");
   assert.equal(await arena.isEnabled(), true);
   await arena.click();
@@ -2524,7 +2530,7 @@ async function runFullModelSelection() {
   await page.screenshot({ path: join(scratch, "no-auth-pending.png"), animations: "disabled" });
 
   await button("返回应用").click();
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await (await showModel("theta-model")).click();
   await page.keyboard.press("Escape");
   await until(
@@ -2533,7 +2539,7 @@ async function runFullModelSelection() {
         ?.providerId === "theta",
     "Core accepts temporary model reselection",
   );
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await (await showModel("arena-model")).click();
   await page.keyboard.press("Escape");
   await until(
@@ -2584,7 +2590,7 @@ async function runFullModelSelection() {
     animations: "disabled",
   });
   await button("返回应用").click();
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await (await showModel("env-model")).click();
   await page.keyboard.press("Escape");
   await until(
@@ -2631,7 +2637,7 @@ async function runFullModelSelection() {
   await page.screenshot({ path: join(scratch, "disabled-provider.png"), animations: "disabled" });
   await button("返回应用").click();
   const disabledHistory = fixtureProject(await state()).configurations;
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   assert.equal(
     await page.getByRole("radio", { name: /arena-model|env-model/ }).count(),
     0,
@@ -2647,7 +2653,7 @@ async function runFullModelSelection() {
     disabledHistory,
     "browsing available models preserves the disabled historical selection",
   );
-  assert.match(await button("选择模型").innerText(), /env-model/);
+  assert.match(await button(/^选择模型/).innerText(), /env-model/);
   await openModelSettings();
   await page.locator(".provider-catalog button").filter({ hasText: "theta" }).click();
   await page.getByRole("switch", { name: "启用模型 theta-model", exact: true }).click();
@@ -2662,10 +2668,16 @@ async function runFullModelSelection() {
     "disabled model absent from executable Core catalog",
   );
   await button("返回应用").click();
-  assert.equal(await button("选择模型").count(), 1, "disabled historical identity remains visible");
-  assert.match(await button("选择模型").innerText(), /env-model/);
   assert.equal(
-    await button("选择模型").locator('[aria-label="模型不可用"]').count(),
+    await button(/^选择模型/).count(),
+    1,
+    "disabled historical identity remains visible",
+  );
+  assert.match(await button(/^选择模型/).innerText(), /env-model/);
+  assert.equal(
+    await button(/^选择模型/)
+      .locator('[aria-label="模型不可用"]')
+      .count(),
     0,
     "model selection does not add an unavailable warning to the trigger",
   );
@@ -2737,7 +2749,7 @@ async function runFullModelSelection() {
     "Empty model guidance stays on one line within the toolbar in dark/light themes at 1440, 980 and 640 pixels; the project bar stays attached to the composer",
   );
   assert.equal(
-    await button("选择模型").count(),
+    await button(/^选择模型/).count(),
     0,
     "empty catalog has no clickable model configuration control",
   );

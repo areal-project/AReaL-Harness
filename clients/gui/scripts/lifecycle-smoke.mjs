@@ -200,7 +200,7 @@ try {
   originalHost = await readFixtureHost(env);
   assert.ok(originalHost?.pid > 1);
   await openProjectInDesktop(application, page, workspace);
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const input = page.getByTestId("chat-input");
   const send = page.getByTestId("chat-send-button");

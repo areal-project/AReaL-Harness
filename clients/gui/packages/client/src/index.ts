@@ -18,8 +18,9 @@ import {
   previous,
   readShell,
   stale,
-  sessionReadKey,
-  SESSION_READ_CACHE_MS,
+  sessionDisplayKey,
+  sanitizeSessionDisplay,
+  SESSION_DISPLAY_CACHE_MS,
   SESSION_READ_CACHE_LIMIT,
   type ReadSnapshot,
   type ReadFailure,
@@ -37,7 +38,10 @@ export {
   applyShellDelta,
   readShell,
   sessionReadKey,
+  sessionDisplayKey,
+  sanitizeSessionDisplay,
   SESSION_READ_CACHE_MS,
+  SESSION_DISPLAY_CACHE_MS,
   SESSION_READ_CACHE_LIMIT,
 } from "./read-state.js";
 export { beginSessionLoad, sessionLoadTiming } from "./session-load-timing.js";
@@ -94,8 +98,29 @@ export interface ReadTransport {
 export interface HostReadCache {
   loadShell?(): Promise<ShellRead | undefined>;
   saveShell?(shell: ShellRead): void | Promise<void>;
-  loadSession?(target: { projectId: string; threadId: string }): Promise<SessionRead | undefined>;
-  saveSession?(session: SessionRead): void | Promise<void>;
+  /** 同步读取已预热到内存镜像的纯历史展示快照，命中时可在点击当帧零加载渲染。 */
+  peekSession?(target: {
+    hostId?: string;
+    projectId: string;
+    threadId: string;
+  }): SessionRead | undefined;
+  /** 收到目录后后台批量将侧栏可见/近期本地会话从持久缓存预热到同步内存镜像。 */
+  prewarmSessions?(
+    hostId: string,
+    targets: { projectId: string; threadId: string }[],
+  ): void | Promise<void>;
+  loadSession?(target: {
+    hostId?: string;
+    projectId: string;
+    threadId: string;
+  }): Promise<SessionRead | undefined>;
+  saveSession?(session: SessionRead, hostId?: string): void | Promise<void>;
+  /** 当 Host 权威确认目标会话已不可用/已删除时，主动清除该会话的本地展示缓存。 */
+  deleteSession?(target: {
+    hostId?: string;
+    projectId: string;
+    threadId: string;
+  }): void | Promise<void>;
 }
 export interface HostClientOptions {
   bootstrap(): Promise<unknown>;
@@ -136,6 +161,15 @@ function readFailure(error: unknown, fallback = "Conversation unavailable"): Rea
   return { message: error instanceof Error && error.message ? error.message : fallback };
 }
 
+function isAuthoritativeSessionUnavailable(code?: string): boolean {
+  return (
+    code === "PERSISTED_HISTORY_UNAVAILABLE" ||
+    code === "PERSISTED_HISTORY_IDENTITY_MISMATCH" ||
+    code === "THREAD_NOT_FOUND" ||
+    code === "NOT_FOUND"
+  );
+}
+
 export class HostClient {
   #state: HostReadState = { connection: "offline", freshness: "unavailable" };
   #reads: ReadSnapshot = { shell: { state: "loading" }, session: { state: "unavailable" } };
@@ -144,6 +178,7 @@ export class HostClient {
   #botListeners = new Set<(event: unknown) => void>();
   #epoch = 0;
   #selection = 0;
+  #userSelection = 0;
   #shellEpoch = 0;
   #closed = false;
   #transport?: ReadTransport;
@@ -166,6 +201,16 @@ export class HostClient {
     changed: () => {
       for (const listener of this.#readListeners) listener();
     },
+    peekCached: (target) => {
+      const project = previous(this.#reads.shell)?.snapshot.projects.find(
+        (value) => value.projectId === target.projectId,
+      );
+      return this.#peekCachedSession(project, target);
+    },
+    cacheSession: (session) => this.#cacheDisplaySession(session, true),
+    evictCached: (target) => this.#evictCachedSession(target),
+    isAuthoritativeUnavailable: (error) =>
+      isAuthoritativeSessionUnavailable(readFailure(error, "").code),
   });
   #cacheTimer?: ReturnType<typeof setTimeout>;
   #sessionPersistTimer?: ReturnType<typeof setTimeout>;
@@ -225,7 +270,7 @@ export class HostClient {
       if (entry.expires <= Date.now()) this.#sessionCache.delete(key);
     const active =
       this.#reads.session.state === "fresh" && this.#state.connection === "ready"
-        ? sessionReadKey(this.#state.identity, this.#reads.session.value)
+        ? sessionDisplayKey(this.#state.identity.hostId, this.#reads.session.value)
         : undefined;
     const limit =
       SESSION_READ_CACHE_LIMIT - Number(active !== undefined && !this.#sessionCache.has(active));
@@ -238,22 +283,68 @@ export class HostClient {
         Math.max(0, expires - Date.now()),
       );
   }
-  #retainSession() {
-    const session = this.#reads.session;
-    if (
-      session.state !== "fresh" ||
-      session.value.access?.kind === "persisted" ||
-      this.#state.connection !== "ready"
-    )
-      return;
-    const key = sessionReadKey(this.#state.identity, session.value);
+  #cacheDisplaySession(session: SessionRead, persist = true) {
+    if (this.#state.connection !== "ready") return;
+    const project = previous(this.#reads.shell)?.snapshot.projects.find(
+      (value) => value.projectId === session.projectId,
+    );
+    // Cloud 会话维持独立租约与绑定校验，不跨代际或跨重启进入本地展示缓存。
+    if (isCloudProject(project, session.projectId)) return;
+    const hostId = this.#state.identity.hostId;
+    const sanitized = sanitizeSessionDisplay(session);
+    const key = sessionDisplayKey(hostId, session);
     this.#sessionCache.delete(key);
     this.#sessionCache.set(key, {
-      value: session.value,
-      expires: Date.now() + SESSION_READ_CACHE_MS,
+      value: sanitized,
+      expires: Date.now() + SESSION_DISPLAY_CACHE_MS,
     });
     this.#pruneSessionCache();
-    void Promise.resolve(this.options.cache?.saveSession?.(session.value)).catch(() => {});
+    if (persist)
+      void Promise.resolve(this.options.cache?.saveSession?.(sanitized, hostId)).catch(() => {});
+  }
+  #retainSession() {
+    const session = this.#reads.session;
+    if (session.state !== "fresh" || this.#state.connection !== "ready") return;
+    this.#cacheDisplaySession(session.value, true);
+  }
+  #peekCachedSession(
+    project: ShellProject | undefined,
+    target: { projectId: string; threadId: string },
+  ): SessionRead | undefined {
+    if (isCloudProject(project, target.projectId)) return undefined;
+    const hostId = this.#state.connection === "ready" ? this.#state.identity.hostId : undefined;
+    if (hostId) {
+      const mem = this.#sessionCache.get(sessionDisplayKey(hostId, target))?.value;
+      if (mem) return mem;
+    }
+    const peeked = this.options.cache?.peekSession?.({
+      ...(hostId ? { hostId } : {}),
+      projectId: target.projectId,
+      threadId: target.threadId,
+    });
+    if (peeked && peeked.projectId === target.projectId && peeked.threadId === target.threadId) {
+      return sanitizeSessionDisplay(peeked);
+    }
+    return undefined;
+  }
+  #evictCachedSession(target: { projectId: string; threadId: string }) {
+    const hostId = this.#state.connection === "ready" ? this.#state.identity.hostId : undefined;
+    if (hostId) {
+      this.#sessionCache.delete(sessionDisplayKey(hostId, target));
+    }
+    void Promise.resolve(
+      this.options.cache?.deleteSession?.({
+        ...(hostId ? { hostId } : {}),
+        projectId: target.projectId,
+        threadId: target.threadId,
+      }),
+    ).catch(() => {});
+  }
+  hasCachedSession(target: { projectId: string; threadId: string }): boolean {
+    const project = previous(this.#reads.shell)?.snapshot.projects.find(
+      (value) => value.projectId === target.projectId,
+    );
+    return this.#peekCachedSession(project, target) !== undefined;
   }
   retry() {
     if (this.#closed) return;
@@ -384,6 +475,27 @@ export class HostClient {
       after = selected(value);
     this.#publishReads({ ...this.#reads, shell: { state: "fresh", value } });
     void Promise.resolve(this.options.cache?.saveShell?.(value)).catch(() => {});
+    if (this.#state.connection === "ready" && this.options.cache?.prewarmSessions) {
+      const targets = value.snapshot.projects
+        .filter((project) => !isCloudProject(project, project.projectId))
+        .flatMap((project) =>
+          project.summaries.items
+            .filter((summary) => !summary.desktop?.archived && !summary.cloud)
+            .map((summary) => ({
+              projectId: project.projectId,
+              threadId: summary.id,
+              updatedAt: summary.updatedAt ?? summary.createdAt ?? 0,
+            })),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, SESSION_READ_CACHE_LIMIT)
+        .map(({ projectId, threadId }) => ({ projectId, threadId }));
+      if (targets.length) {
+        void Promise.resolve(
+          this.options.cache.prewarmSessions(this.#state.identity.hostId, targets),
+        ).catch(() => {});
+      }
+    }
     this.#watched.reopen((id) => {
       const a = find(old, id),
         b = find(value, id);
@@ -421,12 +533,16 @@ export class HostClient {
       }
       return;
     }
-    // 持久化快照在执行启动中仍可读；等 Core 就绪再切换，不能重开已经被执行占用的 Store。
+    const settledFromTransition =
+      after?.state === "stopped" && (before?.state === "stopping" || before?.state === "starting");
+    // 持久化快照在执行启动/停止过渡中仍可读；一旦过渡结束进入 stopped（写盘完成）或 ready，
+    // 需重新读取一次以确保过渡期交付或仍在途的旧基线升级到最新持久事实（不唤醒 Core）。
     if (
       this.#target &&
       after &&
       before &&
       after.state !== "ready" &&
+      !settledFromTransition &&
       before.serviceGeneration === after.serviceGeneration &&
       previous(this.#reads.session)?.access?.kind === "persisted"
     )
@@ -447,6 +563,10 @@ export class HostClient {
       return;
     }
     if (after && after.state !== "ready") this.#target = { ...this.#target, persisted: true };
+    if (settledFromTransition) {
+      // 过渡态发出的读取可能仍在途；推进 #selection 使新刷新拥有独立请求身份并丢弃迟到的过渡期旧首屏。
+      ++this.#selection;
+    }
     this.#publishReads({
       ...this.#reads,
       session:
@@ -665,6 +785,7 @@ export class HostClient {
       persisted?: boolean;
       mode?: "auto" | "live" | "persisted";
       reconnect?: boolean;
+      holdPrevious?: boolean;
     } | null,
   ) {
     // 读取方式服从当前项目所有者；Core 已运行时不能再争用其 Store 锁。
@@ -672,8 +793,9 @@ export class HostClient {
       (value) => value.projectId === target?.projectId,
     );
     const timing = target ? sessionLoadTiming(target.threadId) : undefined;
-    // reconnect 是一次性用户动作，绝不常驻在 #target 上，避免中途目录推送再次触发拆连重连。
+    // reconnect 与 holdPrevious 是一次性用户动作，绝不常驻在 #target 上。
     const reconnect = target?.reconnect === true;
+    const holdPrevious = target?.holdPrevious === true;
     const normalizedTarget = target
       ? {
           projectId: target.projectId,
@@ -711,53 +833,63 @@ export class HostClient {
     this.#retainSession();
     this.#target = normalizedTarget;
     ++this.#selection;
+    const userSelection = ++this.#userSelection;
+    const heldPrevious = holdPrevious ? previous(this.#reads.session) : undefined;
     const old = this.#reads.session.state === "fresh" ? this.#reads.session.value : undefined;
     if (old && this.#transport)
       void this.#transport
         .request("subscription.close", { subscriptionId: old.subscriptionId }, old)
         .catch(() => {});
     this.#pruneSessionCache();
-    const cached =
-      normalizedTarget &&
-      !normalizedTarget.persisted &&
-      project?.serviceGeneration &&
-      this.#state.connection === "ready"
-        ? this.#sessionCache.get(
-            sessionReadKey(this.#state.identity, {
-              ...normalizedTarget,
-              serviceGeneration: project.serviceGeneration,
-            }),
-          )?.value
-        : undefined;
+    const cached = normalizedTarget
+      ? this.#peekCachedSession(project, normalizedTarget)
+      : undefined;
     timing?.mark("cache", !!cached);
     this.#publishReads({
       ...this.#reads,
       sessionTarget: normalizedTarget
         ? { ...normalizedTarget, serviceGeneration: project?.serviceGeneration }
         : undefined,
-      session: cached ? { state: "stale", value: cached } : { state: "loading" },
+      session: cached
+        ? { state: "stale", value: cached }
+        : heldPrevious
+          ? { state: "loading", previous: heldPrevious }
+          : { state: "loading" },
     });
-    if (normalizedTarget && !cached && this.options.cache?.loadSession) {
+    if (
+      normalizedTarget &&
+      !cached &&
+      !isCloudProject(project, normalizedTarget.projectId) &&
+      this.options.cache?.loadSession
+    ) {
       const loadTarget = normalizedTarget;
+      const loadEpoch = this.#epoch;
+      const hostId = this.#state.connection === "ready" ? this.#state.identity.hostId : undefined;
       void Promise.resolve(
         this.options.cache.loadSession({
+          ...(hostId ? { hostId } : {}),
           projectId: normalizedTarget.projectId,
           threadId: normalizedTarget.threadId,
         }),
       )
         .then((persistedSession) => {
+          // 仅在仍处于 loading 态且归属当前 userSelection 与 epoch 时回填，
+          // 既不被 #readSession 自增 #selection 误伤，也绝不覆盖 Host 已返回的 fresh 结果或权威错误。
           if (
             this.#closed ||
+            this.#userSelection !== userSelection ||
+            this.#epoch !== loadEpoch ||
             this.#target !== loadTarget ||
             !persistedSession ||
             persistedSession.projectId !== loadTarget.projectId ||
             persistedSession.threadId !== loadTarget.threadId ||
-            this.#reads.session.state === "fresh"
+            this.#reads.session.state !== "loading"
           )
             return;
+          const sanitized = sanitizeSessionDisplay(persistedSession);
           this.#publishReads({
             ...this.#reads,
-            session: { state: "stale", value: persistedSession },
+            session: { state: "stale", value: sanitized },
           });
         })
         .catch(() => {});
@@ -805,18 +937,41 @@ export class HostClient {
       this.#state.connection === "ready" &&
       this.#state.identity.persistedHistory === true;
     const previousSession = previous(this.#reads.session);
+    const samePreviousTarget =
+      previousSession?.projectId === target.projectId &&
+      previousSession?.threadId === target.threadId;
     this.#publishReads({
       ...this.#reads,
       sessionTarget: { ...target, serviceGeneration: project?.serviceGeneration },
-      session: previousSession ? { state: "stale", value: previousSession } : { state: "loading" },
+      session: previousSession
+        ? samePreviousTarget
+          ? { state: "stale", value: previousSession }
+          : { state: "loading", previous: previousSession }
+        : { state: "loading" },
     });
+    const staleForCurrentTarget = (failure: ReadFailure): Fresh<SessionRead> => {
+      // 当 Host 权威报告历史源已不存在/不可用/归属不匹配时，无论缓存先到还是后到都必须清除旧正文并淘汰缓存；
+      // 瞬时故障（如 CORE_UNAVAILABLE / RESOURCE_BUSY / 断线）仍保留 stale 预览。
+      if (isAuthoritativeSessionUnavailable(failure.code)) {
+        this.#evictCachedSession(target);
+        return stale<SessionRead>({ state: "unavailable" }, failure);
+      }
+      const latestPrevious = previous(this.#reads.session);
+      const matchesTarget =
+        latestPrevious?.projectId === target.projectId &&
+        latestPrevious?.threadId === target.threadId;
+      return stale<SessionRead>(
+        matchesTarget ? this.#reads.session : { state: "unavailable" },
+        failure,
+      );
+    };
     if (
       !autoOpen &&
       (!project || (!persisted && (!project.serviceGeneration || project.state !== "ready")))
     ) {
       this.#publishReads({
         ...this.#reads,
-        session: stale(this.#reads.session, {
+        session: staleForCurrentTarget({
           message: "Project Core unavailable",
           code: "CORE_UNAVAILABLE",
           stage: "client_precheck",
@@ -899,8 +1054,7 @@ export class HostClient {
         sessionTarget: { ...target, serviceGeneration: session.serviceGeneration },
         session: { state: "fresh", value: session },
       });
-      this.#pruneSessionCache();
-      void Promise.resolve(this.options.cache?.saveSession?.(session)).catch(() => {});
+      this.#cacheDisplaySession(session, true);
     } catch (error) {
       // 已被换代或取消的读取不能把旧连接的失败交给当前对话。
       if (selection !== this.#selection || transport !== this.#transport) return;
@@ -922,8 +1076,10 @@ export class HostClient {
           this.#target.persisted = false;
           return this.#readSession();
         }
+        const failure = readFailure(error);
         if (
           latest?.state === "starting" &&
+          !isAuthoritativeSessionUnavailable(failure.code) &&
           previousSession?.projectId === target.projectId &&
           previousSession?.threadId === target.threadId
         ) {
@@ -982,7 +1138,7 @@ export class HostClient {
       }
       this.#publishReads({
         ...this.#reads,
-        session: stale(this.#reads.session, readFailure(error)),
+        session: staleForCurrentTarget(readFailure(error)),
       });
       throw error;
     }
@@ -1268,9 +1424,7 @@ export class HostClient {
         clearTimeout(this.#sessionPersistTimer);
         this.#sessionPersistTimer = setTimeout(() => {
           if (!this.#closed && this.#reads.session.state === "fresh") {
-            void Promise.resolve(
-              this.options.cache?.saveSession?.(this.#reads.session.value),
-            ).catch(() => {});
+            this.#cacheDisplaySession(this.#reads.session.value, true);
           }
         }, 500);
       }

@@ -32,6 +32,27 @@ export interface ComposerModelOption {
   historical?: boolean;
 }
 export { composerModelOption } from "./lib/draftModelSelection.js";
+
+/**
+ * 仅当焦点仍在关闭中的触发器、弹层内或已退回 body 时才归还给输入框；
+ * 若用户已在退场动画结束前点中其他控件（如工作区弹窗触发器），不得抢回焦点。
+ */
+export function shouldRestoreComposerFocus(
+  trigger: Node | null | undefined,
+  content: Node | null | undefined,
+  active: Element | null = typeof document === "undefined" ? null : document.activeElement,
+): boolean {
+  if (
+    !active ||
+    (typeof document !== "undefined" &&
+      (active === document.body || active === document.documentElement))
+  )
+    return true;
+  if (trigger?.contains(active)) return true;
+  if (content?.contains(active)) return true;
+  return false;
+}
+
 export function ComposerModelMenu({
   options,
   value,
@@ -66,6 +87,10 @@ export function ComposerModelMenu({
   const [sliderFocused, setSliderFocused] = useState(false);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
   const pointerActive = useRef(false);
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const effortMenuRef = useRef<HTMLDivElement | null>(null);
   const availableOptions = options.filter(
     (option) => !option.unavailableReason && !option.historical,
   );
@@ -188,6 +213,11 @@ export function ComposerModelMenu({
         </span>
       </TitleTooltip>
     );
+  const chooseModelLabel = t("chat.composer.chooseModel");
+  const modelTriggerAriaLabel =
+    label === chooseModelLabel ? chooseModelLabel : `${chooseModelLabel} · ${label}`;
+  const effortDisplayLabel = fast ? `Fast · ${effortLabel}` : effortLabel;
+  const effortTriggerAriaLabel = `${t("chat.composer.chooseEffort")} · ${effortDisplayLabel}`;
   return (
     <div className="composer-model-controls">
       <Popover
@@ -207,9 +237,10 @@ export function ComposerModelMenu({
         <PopoverTrigger
           render={
             <Button
+              ref={modelTriggerRef}
               type="button"
               variant="ghost"
-              aria-label={t("chat.composer.chooseModel")}
+              aria-label={modelTriggerAriaLabel}
               title={modelLabel}
               disabled={disabled || pending}
               aria-busy={pending || undefined}
@@ -229,11 +260,15 @@ export function ComposerModelMenu({
           align="end"
           sideOffset={8}
           finalFocus={() => {
-            if (!effortOpen) onClose();
+            if (
+              !effortOpen &&
+              shouldRestoreComposerFocus(modelTriggerRef.current, modelMenuRef.current)
+            )
+              onClose();
             return false;
           }}
         >
-          <div className="composer-model-menu">
+          <div ref={modelMenuRef} className="composer-model-menu">
             {providers.size ? (
               <Tabs
                 orientation="vertical"
@@ -326,10 +361,11 @@ export function ComposerModelMenu({
           <PopoverTrigger
             render={
               <Button
+                ref={effortTriggerRef}
                 type="button"
                 variant="ghost-subtle"
-                aria-label={t("chat.composer.chooseEffort")}
-                title={fast ? `Fast · ${effortLabel}` : effortLabel}
+                aria-label={effortTriggerAriaLabel}
+                title={effortDisplayLabel}
                 disabled={disabled || pending}
                 aria-busy={pending || undefined}
                 className="min-w-0 max-w-55 shrink-0 gap-1"
@@ -338,7 +374,7 @@ export function ComposerModelMenu({
           >
             {fast && <Zap size={14} className="composer-fast-indicator" aria-hidden="true" />}
             <span className="truncate font-normal text-foreground-subtle">
-              {fast ? `Fast · ${effortLabel}` : effortLabel}
+              {effortDisplayLabel}
             </span>
           </PopoverTrigger>
           <PopoverContent
@@ -348,11 +384,15 @@ export function ComposerModelMenu({
             align="end"
             sideOffset={8}
             finalFocus={() => {
-              if (!modelOpen) onClose();
+              if (
+                !modelOpen &&
+                shouldRestoreComposerFocus(effortTriggerRef.current, effortMenuRef.current)
+              )
+                onClose();
               return false;
             }}
           >
-            <div className="composer-effort-menu relative flex flex-col">
+            <div ref={effortMenuRef} className="composer-effort-menu relative flex flex-col">
               {onServiceTierChange && (
                 <Tooltip>
                   <TooltipTrigger

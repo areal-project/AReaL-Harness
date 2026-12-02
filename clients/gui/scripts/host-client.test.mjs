@@ -709,7 +709,7 @@ test("selection cancellation drops late native open and closes its subscription"
   );
 });
 
-test("revisiting retains the native snapshot as stale until a new subscription baseline", async (t) => {
+test("revisiting retains the sanitized display snapshot as stale until a new subscription baseline", async (t) => {
   let opens = 0,
     release;
   const { client, frames } = await readServer(t, ({ frame, reply, sessionIdentity }) => {
@@ -729,8 +729,12 @@ test("revisiting retains the native snapshot as stale until a new subscription b
   const before = client.readsSnapshot().session.value;
   await client.selectSession(null);
   const revisit = client.selectSession(target);
-  assert.equal(client.readsSnapshot().session.state, "stale");
-  assert.equal(client.readsSnapshot().session.value, before);
+  const preview = client.readsSnapshot().session;
+  assert.equal(preview.state, "stale");
+  assert.equal(preview.value.cachedDisplay, true);
+  assert.equal(preview.value.threadId, before.threadId);
+  assert.equal(preview.value.subscriptionId, before.subscriptionId);
+  assert.equal(preview.value.snapshot.thread.id, before.snapshot.thread.id);
   await assert.rejects(
     client.history({ view: "own", cursor: before.snapshot.history.nextCursor }),
     /unavailable/,
@@ -740,31 +744,33 @@ test("revisiting retains the native snapshot as stale until a new subscription b
   await revisit;
   assert.equal(client.readsSnapshot().session.state, "fresh");
   assert.equal(client.readsSnapshot().session.value.subscriptionId, "revisited-subscription");
+  assert.equal(client.readsSnapshot().session.value.cachedDisplay, undefined);
   assert.equal(frames.filter((frame) => frame.method === "session.history").length, 0);
 });
 
-test("left-session snapshots expire after three minutes and evict the least recent beyond eight", async (t) => {
+test("left-session display snapshots expire after thirty minutes and evict the least recent beyond sixty-four", async (t) => {
   const { client } = await readServer(t);
   const target = (threadId) => ({ projectId: project.projectId, threadId });
-  for (let index = 0; index < 10; ++index) await client.selectSession(target(`thread-${index}`));
+  for (let index = 0; index < 66; ++index) await client.selectSession(target(`thread-${index}`));
   const transitions = [];
   const stop = client.subscribeReads(() => transitions.push(client.readsSnapshot().session));
   await client.selectSession(target("thread-0"));
   assert.equal(transitions[0].state, "loading");
   transitions.length = 0;
-  await client.selectSession(target("thread-8"));
+  await client.selectSession(target("thread-64"));
   assert.equal(transitions[0].state, "stale");
-  assert.equal(transitions[0].value.threadId, "thread-8");
+  assert.equal(transitions[0].value.cachedDisplay, true);
+  assert.equal(transitions[0].value.threadId, "thread-64");
   await client.selectSession(null);
   transitions.length = 0;
   const now = Date.now();
-  t.mock.method(Date, "now", () => now + 3 * 60 * 1000 + 1);
-  await client.selectSession(target("thread-8"));
+  t.mock.method(Date, "now", () => now + 30 * 60 * 1000 + 1);
+  await client.selectSession(target("thread-64"));
   assert.equal(transitions[0].state, "loading");
   stop();
 });
 
-test("a new Core generation cannot revive a cached old-generation session", async (t) => {
+test("a new Core generation reuses the sanitized display preview as stale until the new generation baseline arrives", async (t) => {
   let core = "core-1";
   const { client, send } = await readServer(t, ({ frame, reply, sessionIdentity }) => {
     if (frame.method !== "session.open") return false;
@@ -796,10 +802,13 @@ test("a new Core generation cannot revive a cached old-generation session", asyn
     (state) => state.shell.state === "fresh" && state.shell.value.sequence === 1,
   );
   const transitions = [];
-  const stop = client.subscribeReads(() => transitions.push(client.readsSnapshot().session.state));
+  const stop = client.subscribeReads(() => transitions.push(client.readsSnapshot().session));
   await client.selectSession(target);
-  assert.equal(transitions[0], "loading");
+  assert.equal(transitions[0].state, "stale");
+  assert.equal(transitions[0].value.cachedDisplay, true);
+  assert.equal(client.readsSnapshot().session.state, "fresh");
   assert.equal(client.readsSnapshot().session.value.serviceGeneration, core);
+  assert.equal(client.readsSnapshot().session.value.cachedDisplay, undefined);
   stop();
 });
 

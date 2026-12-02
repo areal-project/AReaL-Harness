@@ -128,6 +128,26 @@ impl Drop for InFlightCommandGuard {
 }
 
 #[derive(Clone)]
+pub(crate) struct AuthEpochFence {
+    state_lock: Arc<Mutex<()>>,
+    session_epoch: Arc<AtomicU64>,
+    expected_epoch: u64,
+}
+
+impl AuthEpochFence {
+    /// 在持有 `state_lock` 的原子临界区内校验认证代际并执行持久化回调，
+    /// 彻底杜绝凭据工作线程等待 Keychain 期间发生登出/切号后仍提交旧账号房间的竞态。
+    pub(crate) fn run<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _guard = self.state_lock.lock().unwrap();
+        ensure!(
+            self.session_epoch.load(Ordering::SeqCst) == self.expected_epoch,
+            crate::wire::error("stale-auth", "Bot 登录状态已变化，请重新开启中继")
+        );
+        f()
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct BotGatewayService {
     store: GatewayConfigStore,
     http: GatewayHttpClient,
@@ -172,6 +192,55 @@ impl BotGatewayService {
     pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<Value> {
         self.ensure_stream_synced();
         self.events.subscribe()
+    }
+
+    /// Returns `(gateway_url, session_token, user_id, auth_epoch)` when signed into a Bot gateway.
+    /// Kept strictly inside the Rust Host process so Bearer tokens are never sent to the renderer.
+    pub(crate) fn active_session_with_owner(
+        &self,
+    ) -> Result<Option<(String, String, String, u64)>> {
+        let _guard = self.state_lock.lock().unwrap();
+        let resolved = self.store.resolve()?;
+        let epoch = self.current_epoch();
+        let user_id = resolved
+            .user
+            .as_ref()
+            .and_then(|u| u.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned();
+        match (resolved.gateway_url, resolved.session_token) {
+            (Some(url), Some(tok)) if !url.trim().is_empty() && !tok.trim().is_empty() => {
+                Ok(Some((url, tok, user_id, epoch)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn active_session(&self) -> Result<Option<(String, String)>> {
+        Ok(self
+            .active_session_with_owner()?
+            .map(|(url, tok, _, _)| (url, tok)))
+    }
+
+    pub(crate) fn current_auth_epoch(&self) -> u64 {
+        self.current_epoch()
+    }
+
+    pub(crate) fn auth_epoch_fence(&self, expected_epoch: u64) -> AuthEpochFence {
+        AuthEpochFence {
+            state_lock: self.state_lock.clone(),
+            session_epoch: self.session_epoch.clone(),
+            expected_epoch,
+        }
+    }
+
+    /// Returns `(effective_gateway_url, source, signed_in)` for hosted Relay discovery and migration.
+    pub(crate) fn relay_gateway_info(&self) -> Result<(Option<String>, &'static str, bool)> {
+        let resolved = self.store.resolve()?;
+        let signed_in = resolved.gateway_url.is_some() && resolved.session_token.is_some();
+        Ok((resolved.gateway_url, resolved.gateway_url_source, signed_in))
     }
 
     fn emit(&self, payload: Value) {
@@ -241,8 +310,12 @@ impl BotGatewayService {
             if self.current_epoch() != expired_epoch {
                 return;
             }
+            let resolved = self.store.resolve().ok();
             let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut creds = self.store.load_credentials().unwrap_or_default();
+            let (mut creds, _) = self
+                .store
+                .credentials_for_target(resolved.as_ref().and_then(|r| r.gateway_url.as_deref()))
+                .unwrap_or_else(|_| (GatewayCredentials::default(), false));
             let had_session = creds.session_token.take().is_some();
             let mut state = self.store.load_state().unwrap_or_default();
             state.user = None;
@@ -322,7 +395,6 @@ impl BotGatewayService {
             let _guard = self.state_lock.lock().unwrap();
             let prev_resolved = self.store.resolve()?;
             let mut state = self.store.load_state()?;
-            let mut creds = self.store.load_credentials()?;
 
             if let Some(url_opt) = gateway_url {
                 state.gateway_url = match url_opt {
@@ -333,23 +405,14 @@ impl BotGatewayService {
 
             let (next_effective_url, _) = self.store.effective_gateway_url(&state);
             let server_changed = prev_resolved.gateway_url != next_effective_url;
-
-            if server_changed {
-                // 切换目标网关（或清空地址）时必须同步清除旧源的 sessionToken、apiToken 与缓存用户。
-                creds = GatewayCredentials {
-                    version: 1,
-                    gateway_url: next_effective_url.clone(),
-                    api_token: None,
-                    session_token: None,
-                };
+            // 按凭据文件自身绑定的 URL 校验同源，防止升级默认网关后同址保存把旧源凭据重新绑定到新源。
+            let (mut creds, creds_matched) = self
+                .store
+                .credentials_for_target(next_effective_url.as_deref())?;
+            if server_changed || !creds_matched || creds.gateway_url.is_none() {
+                creds.api_token = None;
+                creds.session_token = None;
                 state.user = None;
-            } else {
-                creds.gateway_url = next_effective_url.clone();
-                if creds.gateway_url.is_none() {
-                    creds.api_token = None;
-                    creds.session_token = None;
-                    state.user = None;
-                }
             }
 
             let mut token_changed = false;
@@ -472,8 +535,7 @@ impl BotGatewayService {
                 }));
             }
             let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut creds = self.store.load_credentials()?;
-            creds.gateway_url = Some(base_url.clone());
+            let (mut creds, _) = self.store.credentials_for_target(Some(&base_url))?;
             creds.session_token = Some(token);
             let mut state = self.store.load_state()?;
             state.user = Some(user.clone());
@@ -505,7 +567,9 @@ impl BotGatewayService {
             let _guard = self.state_lock.lock().unwrap();
             let resolved = self.store.resolve()?;
             let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut creds = self.store.load_credentials()?;
+            let (mut creds, _) = self
+                .store
+                .credentials_for_target(resolved.gateway_url.as_deref())?;
             let old = creds.session_token.take();
             let mut state = self.store.load_state()?;
             state.user = None;
@@ -892,6 +956,28 @@ impl Bots {
 
     pub(crate) fn in_flight_commands(&self) -> usize {
         self.service.in_flight_commands()
+    }
+
+    pub(crate) fn active_session(&self) -> Result<Option<(String, String)>> {
+        self.service.active_session()
+    }
+
+    pub(crate) fn active_session_with_owner(
+        &self,
+    ) -> Result<Option<(String, String, String, u64)>> {
+        self.service.active_session_with_owner()
+    }
+
+    pub(crate) fn current_auth_epoch(&self) -> u64 {
+        self.service.current_auth_epoch()
+    }
+
+    pub(crate) fn auth_epoch_fence(&self, expected_epoch: u64) -> AuthEpochFence {
+        self.service.auth_epoch_fence(expected_epoch)
+    }
+
+    pub(crate) fn relay_gateway_info(&self) -> Result<(Option<String>, &'static str, bool)> {
+        self.service.relay_gateway_info()
     }
 }
 

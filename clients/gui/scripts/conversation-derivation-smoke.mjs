@@ -17,16 +17,16 @@ import { fileURLToPath } from "node:url";
 import { captureSmokeFailure, selectConversation } from "./smoke-navigation.mjs";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 import {
-  closeRecordedSmokeApplication,
+  cleanupSyntheticHostKeychain,
   readFixtureHost,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
+import { launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const desktop = join(gui, "app");
 const require = createRequire(join(desktop, "package.json"));
-const { _electron: electron } = require("playwright-core");
 prepareRecording();
 const binary = process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 const evidenceRoot = join(root, ".scratch", "gui-evidence");
@@ -82,7 +82,7 @@ const checks = [];
 const frames = [];
 const pageErrors = [];
 const electronStderr = [];
-let app,
+let session,
   page,
   server,
   passed = false,
@@ -91,11 +91,9 @@ let sourceThreadId,
   targetThreadId,
   anchorTurnId,
   projectId,
-  sandbox,
   sideThreadId,
   windowBounds,
   videoPath,
-  restartVideoPath,
   firstMutations = [];
 let activeTurnId, nestedThreadId;
 
@@ -247,17 +245,6 @@ async function state() {
   return withSmokeDeadline("renderer snapshot", () => readDesktopSnapshot(page));
 }
 
-async function recordMainFailures(application) {
-  // 原生异常弹窗可能阻塞 IPC；先落盘错误栈，保留默认异常处理与失败事实。
-  await application.evaluate(
-    (_, path) => {
-      process.on("uncaughtExceptionMonitor", (error) => {
-        process.getBuiltinModule("fs").appendFileSync(path, `${error.stack ?? error}\n`);
-      });
-    },
-    join(scratch, "main-exceptions.log"),
-  );
-}
 const project = (snapshot) => snapshot.projects.find((p) => p.root === workspace && !p.projectless);
 async function selectMessageExcerpt(body, excerpt, keyboard = false) {
   await body.evaluate(async (element, text) => {
@@ -284,7 +271,6 @@ async function selectMessageExcerpt(body, excerpt, keyboard = false) {
   }, excerpt);
   if (keyboard) {
     await page.bringToFront();
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
     await body.evaluate((element) => {
       element.tabIndex = -1;
       element.focus({ preventScroll: true });
@@ -421,15 +407,8 @@ async function composeText(input, text, label, append = false) {
       selection.collapseToEnd();
     });
   const before = requests.length;
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].webContents.debugger.attach("1.3"),
-  );
-  const command = (method, params) =>
-    app.evaluate(
-      async ({ BrowserWindow }, { method, params }) =>
-        BrowserWindow.getAllWindows()[0].webContents.debugger.sendCommand(method, params),
-      { method, params },
-    );
+  const cdp = await page.context().newCDPSession(page);
+  const command = (method, params) => cdp.send(method, params);
   try {
     // Chromium 生成真实 composition 事件；候选确认键不应触发提交。
     await command("Input.imeSetComposition", {
@@ -462,9 +441,7 @@ async function composeText(input, text, label, append = false) {
       `${label}: focus stays in editor`,
     );
   } finally {
-    await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0].webContents.debugger.detach(),
-    );
+    await cdp.detach();
   }
 }
 async function send(text, threadId) {
@@ -663,55 +640,35 @@ try {
   env.AREAL_CORE_DESKTOP_CONFIG = deployment;
   const videoDir = join(scratch, "video");
   await mkdir(videoDir);
-  const launchOptions = {
-    executablePath: require("electron"),
-    args: [desktop],
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    desktopConfig: deployment,
+    viewport: { width: 1440, height: 960 },
     recordVideo: { dir: videoDir, size: { width: 1440, height: 960 } },
-  };
-  app = await electron.launch(launchOptions);
-  await recordMainFailures(app);
-  app.process().stderr.on("data", (chunk) => {
-    electronStderr.push(String(chunk));
-    if (String(chunk).includes("Error")) process.stderr.write(chunk);
+    setupPage: async (target, context) => {
+      target.setDefaultTimeout(15000);
+      target.on("pageerror", (error) => pageErrors.push(error.message));
+      target.on("console", (message) => {
+        if (message.type() === "error") events.push({ rendererConsoleError: message.text() });
+      });
+      target.on("crash", () => events.push({ rendererCrashed: true }));
+      // 本专项统计执行请求；提示预测由独立专项验收，避免辅助请求混入不重放断言。
+      await context.addInitScript(() => {
+        const key = "areal-gui:application-preferences";
+        const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
+        if (preferences.nextPromptSuggestions !== false) {
+          localStorage.setItem(
+            key,
+            JSON.stringify({ ...preferences, nextPromptSuggestions: false }),
+          );
+        }
+      });
+    },
   });
-  page = await app.firstWindow();
-  page.setDefaultTimeout(15000);
-  page.on("pageerror", (error) => pageErrors.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") events.push({ rendererConsoleError: message.text() });
-  });
-  page.on("crash", () => events.push({ rendererCrashed: true }));
-  await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
-  // 本专项统计执行请求；提示预测由独立专项验收，避免辅助请求混入不重放断言。
-  const preferencesChanged = await page.evaluate(() => {
-    const key = "areal-gui:application-preferences";
-    const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
-    if (preferences.nextPromptSuggestions === false) return false;
-    localStorage.setItem(key, JSON.stringify({ ...preferences, nextPromptSuggestions: false }));
-    return true;
-  });
-  if (preferencesChanged) {
-    await page.reload();
-    await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
-  }
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
-  windowBounds = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].getBounds(),
-  );
-  sandbox = await app.evaluate(({ BrowserWindow }) => {
-    const prefs = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
-    return {
-      sandbox: prefs.sandbox,
-      contextIsolation: prefs.contextIsolation,
-      nodeIntegration: prefs.nodeIntegration,
-    };
-  });
-  assert.deepEqual(sandbox, { sandbox: true, contextIsolation: true, nodeIntegration: false });
-  await app.evaluate(({ dialog }, selected) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
-  }, workspace);
+  page = session.page;
+  windowBounds = { x: 0, y: 0, width: 1440, height: 960 };
+  page.once("dialog", (dialog) => dialog.accept(workspace));
   // 冷启动下 build_identity + ensure_host + host_client_ready 可能超过默认 15s，首次点击等待按钮就绪。
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click({ timeout: 60000 });
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
@@ -722,7 +679,7 @@ try {
     projectId,
   );
   // 新草稿需显式选择目录中的模型，再开始本专项的来源对话。
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("tab", { name: "fixture", exact: true }).click();
   await page.locator('[data-model-value="fixture/fixture"]').getByRole("radio").click();
   await page.keyboard.press("Escape");
@@ -1230,23 +1187,6 @@ try {
     join(scratch, "failure.log"),
     [failure, ...electronStderr, ...pageErrors].join("\n"),
   );
-  if (app)
-    try {
-      events.push({
-        failureWindows: await withSmokeDeadline("native window diagnostics", () =>
-          app.evaluate(({ BrowserWindow }) =>
-            BrowserWindow.getAllWindows().map((window) => ({
-              url: window.webContents.getURL(),
-              visible: window.isVisible(),
-              loading: window.webContents.isLoading(),
-              crashed: window.webContents.isCrashed(),
-            })),
-          ),
-        ),
-      });
-    } catch (diagnosticError) {
-      events.push({ windowDiagnosticError: diagnosticError.message });
-    }
   if (page)
     frames.push(
       ...(await captureSmokeFailure(page, scratch, error)).filter((name) => name.endsWith(".png")),
@@ -1256,9 +1196,8 @@ try {
   await writeFile(toolRelease, "cleanup\n");
   for (const release of heldResponses.values()) release();
   heldResponses.clear();
-  const electronPid = app?.process()?.pid;
   const originalHost = await readFixtureHost(env);
-  if (app) {
+  if (session) {
     if (!passed && page) {
       try {
         events.push({
@@ -1270,7 +1209,7 @@ try {
         events.push({ creationCaptureError: error.message });
       }
     }
-    if (!firstMutations.length)
+    if (!firstMutations.length && page)
       try {
         firstMutations = await withSmokeDeadline("mutation evidence", () =>
           page.evaluate(() => globalThis.__scfMutations ?? []),
@@ -1300,15 +1239,11 @@ try {
       process.exitCode = 1;
     }
     try {
-      await closeRecordedSmokeApplication(app, 20000, async () => {
-        await app.evaluate(({ dialog }) => {
-          dialog.showMessageBox = async () => ({ response: 0 });
-        });
-        if (videoPath) restartVideoPath = await page?.video()?.path();
-        else videoPath = await page?.video()?.path();
-      });
+      const video = page?.video();
+      await session.close();
+      videoPath = await video?.path().catch(() => undefined);
     } catch (error) {
-      events.push({ electronCloseError: error.message });
+      events.push({ browserCloseError: error.message });
       failure ??= error.stack ?? String(error);
       passed = false;
       process.exitCode = 1;
@@ -1318,7 +1253,6 @@ try {
   try {
     await settleFixtureHostAfterQuit(binary, env, scratch, {
       host: originalHost,
-      pid: electronPid,
     });
     checks.push("isolated Host stop receipt and original process exits are confirmed");
   } catch (error) {
@@ -1328,6 +1262,7 @@ try {
     passed = false;
     process.exitCode = 1;
   }
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch(() => {});
   await cp(serviceRegistry, join(scratch, "service-registry"), { recursive: true }).catch((error) =>
     events.push({ registryEvidenceCopyError: error.message }),
   );
@@ -1335,17 +1270,6 @@ try {
   if (server) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-  }
-  const mainFailures = await readFile(join(scratch, "main-exceptions.log"), "utf8").catch(
-    (error) => {
-      if (error.code !== "ENOENT") throw error;
-      return "";
-    },
-  );
-  if (mainFailures) {
-    failure ??= mainFailures;
-    passed = false;
-    process.exitCode = 1;
   }
   const videos = await readdir(join(scratch, "video")).catch(() => []);
   if (!videoPath && videos.length === 1) videoPath = join(scratch, "video", videos[0]);
@@ -1366,12 +1290,12 @@ try {
     sourceCommit,
     command: "pnpm --dir clients/gui run test:conversation-derivation",
     runtime:
-      "source Electron renderer + Rust Core + actual Runtime run_command + deterministic local HTTP/SSE model",
+      "Headless GuiSourceSession (no Electron) + Chromium renderer + real Rust Host/Core + actual Runtime run_command + deterministic local HTTP/SSE model",
     limitations: [
       "retired read-only Side UI is not exercised; Core side_access/side_history_recovery/side_workspace_read preserve legacy contracts; current Side parity covers P1-P6",
       "local fixture model, not a real provider",
       "source build, not a copied installed package",
-      "native project chooser, archive confirmation and download save location are fixtures and have no native-dialog acceptance claim",
+      "Web prompt dialog accepted for workspace selection; no Electron native-dialog acceptance claim",
       "Browser preview is outside this journey",
       "IME uses Chromium CDP composition and a candidate Enter event, not a physical input method",
     ],
@@ -1382,16 +1306,12 @@ try {
     },
     windowBounds,
     videoPath,
-    videoSegments: [
-      { path: videoPath, process: "initial Electron run", continuous: true },
-      { path: restartVideoPath, process: "restarted Electron run", continuous: true },
-    ],
+    videoSegments: [{ path: videoPath, process: "Chromium Web workbench run", continuous: true }],
     framePredicates: Object.fromEntries(
       frames.map((name) => [name, "captured current Fork/selection/Side journey"]),
     ),
     sourceDirtyStatus: sourceStatus,
     sourceDiffSha256: createHash("sha256").update(sourceDiff).digest("hex"),
-    sandbox,
     requestedRuntimeSandboxProfile: env.AREAL_CORE_SANDBOX_PROFILE || "full-access",
     developmentCapabilityFlag: env.AREAL_DEV_CONVERSATION_DERIVATION ?? null,
     binary,

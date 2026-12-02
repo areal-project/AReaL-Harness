@@ -196,7 +196,14 @@ const cases = [
         },
         deployment: null,
         job: null,
-        profiles: [{ origin: "http://192.168.1.39:47820", kind: "local", active: true }],
+        botGateway: {
+          available: true,
+          relayBase: "https://gateway.example.org/app/bot/relay",
+        },
+        profiles: [
+          { origin: "http://192.168.1.39:47820", kind: "local", active: true },
+          { origin: "https://gateway.example.org/app/bot/relay", kind: "bot", active: false },
+        ],
       },
     },
     {
@@ -235,6 +242,40 @@ const cases = [
         job: null,
         profiles: [],
       },
+    },
+  ],
+  [
+    "remoteControl",
+    { operation: "relayRoomsList" },
+    {
+      rooms: [
+        {
+          room: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          ownerUserId: "u-1",
+          label: "Office Mac",
+          status: "active",
+          maxChannels: 16,
+          createdAtMs: 1700000000000,
+          online: true,
+        },
+      ],
+      pushSupported: true,
+    },
+    { rooms: [], pushSupported: "yes" },
+  ],
+  [
+    "remoteControl",
+    {
+      operation: "relayRoomRevoke",
+      room: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    },
+    {
+      revoked: true,
+      room: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    },
+    {
+      revoked: false,
+      room: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     },
   ],
 ];

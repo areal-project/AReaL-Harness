@@ -55,6 +55,16 @@ it("opens an authorized settings page without granting session mutations", () =>
   expect(f.state).toEqual({ open: true, tab: "providers" });
 });
 
+it("defaults full web settings navigation to providers while falling back when restricted", () => {
+  const fullWeb = fixture(["general", "appearance", "providers"]);
+  fullWeb.navigation.showPanel("settings");
+  expect(fullWeb.state).toEqual({ open: true, tab: "providers" });
+
+  const restricted = fixture(["usage", "Worktrees"]);
+  restricted.navigation.showPanel("settings");
+  expect(restricted.state).toEqual({ open: true, tab: "usage" });
+});
+
 it.each([false, true])("settings shortcut follows the same domain grant: %s", (allowed) => {
   const f = fixture(allowed ? ["providers"] : []);
   const unsubscribe = f.navigation.subscribeShortcuts();

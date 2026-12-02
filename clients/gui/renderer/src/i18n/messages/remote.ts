@@ -90,6 +90,38 @@ export const remoteMessages = {
   "settings.relayService.saved": { "zh-CN": "已登记的服务", en: "Registered services" },
   "settings.relayService.selected": { "zh-CN": "使用中", en: "Selected" },
   "settings.relayService.use": { "zh-CN": "切换到此服务", en: "Use this service" },
+  "settings.relayService.optionsDisclosure": {
+    "zh-CN": "中继方式与高级选项",
+    en: "Relay mode and advanced options",
+  },
+  "settings.relayService.botManagedLabel": {
+    "zh-CN": "账号托管中继：{base}",
+    en: "Account-hosted relay: {base}",
+  },
+  "settings.relayService.botEnableAction": {
+    "zh-CN": "使用 Bot 账号一键开启中继",
+    en: "Enable hosted relay with Bot account",
+  },
+  "settings.relayService.botRoomsRefresh": {
+    "zh-CN": "刷新桌面房间",
+    en: "Refresh desktop rooms",
+  },
+  "settings.relayService.botRoomsManage": {
+    "zh-CN": "管理桌面房间",
+    en: "Manage desktop rooms",
+  },
+  "settings.relayService.botRoomsEmpty": {
+    "zh-CN": "当前账号下尚无已登记的桌面房间。",
+    en: "No desktop rooms registered under this account yet.",
+  },
+  "settings.relayService.botRoomRevoked": { "zh-CN": "已撤销", en: "Revoked" },
+  "settings.relayService.botRoomOnline": { "zh-CN": "在线", en: "Online" },
+  "settings.relayService.botRoomOffline": { "zh-CN": "离线", en: "Offline" },
+  "settings.relayService.botRoomRevokeAction": { "zh-CN": "撤销", en: "Revoke" },
+  "settings.relayService.switchToLocalFallback": {
+    "zh-CN": "临时切回本机局域网中继",
+    en: "Switch temporarily to local LAN relay",
+  },
   "settings.mobileSettings.pushRegistered": {
     "zh-CN": "推送已开",
     en: "Push on",
@@ -1958,6 +1990,74 @@ export const remoteMessages = {
   "settings.mobileConnect.notSetUpDescription": {
     "zh-CN": "开启内网连接后，在 AReaL Remote App 中扫码添加手机。",
     en: "Enable a private network connection, then scan in the AReaL Remote app to add your phone.",
+  },
+  "settings.mobileConnect.notSetUpHostedDescription": {
+    "zh-CN": "将通过默认托管中继（{host}）连接，点一下即可完成登记并生成手机配对二维码。",
+    en: "Connects through the default hosted relay ({host}). One click enrolls this computer and shows a pairing QR code.",
+  },
+  "settings.mobileConnect.notSetUpSignInDescription": {
+    "zh-CN": "登录 Bot 账号开启托管中继（{host}），或下方改用本机中继。",
+    en: "Sign in to your Bot account to enable the default hosted relay ({host}) with zero setup, or choose local LAN relay below.",
+  },
+  "settings.mobileConnect.enableHostedAndAdd": {
+    "zh-CN": "开启并添加手机",
+    en: "Enable and add phone",
+  },
+  "settings.mobileConnect.enablingHosted": {
+    "zh-CN": "正在连接托管中继…",
+    en: "Connecting to hosted relay…",
+  },
+  "settings.mobileConnect.signInToEnable": {
+    "zh-CN": "登录 Bot 账号开启手机连接",
+    en: "Sign in to Bot account to connect",
+  },
+  "settings.mobileConnect.signInModeLogin": {
+    "zh-CN": "登录已有账号",
+    en: "Sign in",
+  },
+  "settings.mobileConnect.signInModeRegister": {
+    "zh-CN": "注册新账号",
+    en: "Create account",
+  },
+  "settings.mobileConnect.signInUsername": {
+    "zh-CN": "用户名",
+    en: "Username",
+  },
+  "settings.mobileConnect.signInPassword": {
+    "zh-CN": "密码",
+    en: "Password",
+  },
+  "settings.mobileConnect.signInSubmit": {
+    "zh-CN": "登录并开启手机连接",
+    en: "Sign in and enable",
+  },
+  "settings.mobileConnect.registerSubmit": {
+    "zh-CN": "注册并开启手机连接",
+    en: "Register and enable",
+  },
+  "settings.mobileConnect.signingIn": {
+    "zh-CN": "正在验证账号…",
+    en: "Signing in…",
+  },
+  "settings.mobileConnect.signInCancel": {
+    "zh-CN": "取消",
+    en: "Cancel",
+  },
+  "settings.mobileConnect.signInUnavailable": {
+    "zh-CN": "当前界面暂不支持内联登录，请前往 Bot 工作台登录账号后返回开启。",
+    en: "Inline sign-in is unavailable here. Sign in from the Bot workbench and return to enable.",
+  },
+  "settings.mobileConnect.migratedRescanNotice": {
+    "zh-CN": "已切至默认托管中继，请用手机重新扫码或更新连接。",
+    en: "Automatically switched from local relay to the default hosted relay. Scan the new QR code or update the link on your phone.",
+  },
+  "settings.mobileConnect.migratedSignInNotice": {
+    "zh-CN": "原默认本机中继已暂停，请登录切换托管中继，或下方重开。",
+    en: "The previous default local relay has been paused. Sign in to your Bot account to switch to the hosted relay, or re-enable local relay in the options below.",
+  },
+  "settings.mobileConnect.hostedRelayOfflineDescription": {
+    "zh-CN": "无法连接托管中继（{host}），请检查内网或 VPN，也可切回本机。",
+    en: "Cannot reach the default hosted relay ({host}). Confirm corporate network or VPN access, or switch temporarily to local LAN relay.",
   },
   "settings.mobileConnect.ready": {
     "zh-CN": "手机可以连接",

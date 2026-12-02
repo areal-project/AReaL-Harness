@@ -162,6 +162,8 @@ export type { NotificationTarget, QuitProgress } from "./desktop-services.js";
 export interface PlatformReadServices {
   status(): import("@areal/client").HostReadState;
   canPrewarm?(): boolean;
+  /** 目标本地会话是否已命中同步展示缓存（内存或已预热的持久缓存镜像）。 */
+  hasCachedSession?(target: { projectId: string; threadId: string }): boolean;
   subscribe(listener: () => void): () => void;
   refreshProjects?(): Promise<void>;
   selectSession(
@@ -171,6 +173,7 @@ export interface PlatformReadServices {
       persisted?: boolean;
       mode?: "auto" | "live" | "persisted";
       reconnect?: boolean;
+      holdPrevious?: boolean;
     } | null,
   ): Promise<void>;
   /** 在选中会话之外再观察一个会话（侧边讨论）；返回的函数结束观察。 */

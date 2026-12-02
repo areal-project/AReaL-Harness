@@ -10,7 +10,14 @@ async function fixtureHostRequest(page, request) {
     new URL("../../packages/browser-data/package.json", import.meta.url),
   )("esbuild")
     .build({
-      entryPoints: [fileURLToPath(new URL("../../packages/client/src/index.ts", import.meta.url))],
+      stdin: {
+        contents: `
+          export { HostClient } from ${JSON.stringify(fileURLToPath(new URL("../../packages/client/src/index.ts", import.meta.url)))};
+          export { getBrowserHostBootstrap } from ${JSON.stringify(fileURLToPath(new URL("../../renderer/src/browser-host-bootstrap.ts", import.meta.url)))};
+        `,
+        resolveDir: fileURLToPath(new URL("../..", import.meta.url)),
+        loader: "ts",
+      },
       bundle: true,
       write: false,
       format: "iife",
@@ -22,22 +29,29 @@ async function fixtureHostRequest(page, request) {
   return page.evaluate(async ({ method, params, projectId, write, approvalCommandId }) => {
     let client;
     try {
-      // Playwright 的求值上下文加载生产客户端，保持页面 CSP 和传输实现不变。
-      const { HostClient } = globalThis.SmokeHostClient;
-      const bootstrap = await window.arealDesktop.getHostTicket();
+      // Playwright 的求值上下文加载生产客户端，保持页面 CSP 和传输实现不变；同时兼容 Electron 与无 Electron 网页模式。
+      const { HostClient, getBrowserHostBootstrap } = globalThis.SmokeHostClient;
+      const isElectron = typeof window.arealDesktop?.getHostTicket === "function";
+      const bootstrap = isElectron
+        ? await window.arealDesktop.getHostTicket()
+        : await getBrowserHostBootstrap();
+      const origin = isElectron ? "areal-ui://app" : window.location.origin;
       client = new HostClient({
         bootstrap: async () => bootstrap,
-        origin: "areal-ui://app",
+        origin,
         writes: true,
       });
       await client.retry();
+      const shell = client.readsSnapshot().shell;
+      const sourceId =
+        bootstrap.preferredSourceId ??
+        (shell.state === "fresh" ? shell.value.snapshot.sources?.[0]?.sourceId : undefined);
       if (projectId) {
-        const shell = client.readsSnapshot().shell;
         if (shell.state !== "fresh") throw new Error("Fixture project inventory is unavailable");
         const matches = shell.value.snapshot.projects.filter(
           (entry) =>
-            entry.alias?.sourceId === bootstrap.preferredSourceId &&
-            entry.alias.projectId === projectId,
+            (!sourceId || entry.alias?.sourceId === sourceId) &&
+            (entry.alias?.projectId === projectId || entry.projectId === projectId),
         );
         if (matches.length !== 1) throw new Error("Expected exactly one original source project");
         if (method === "interaction.respond") {
@@ -73,10 +87,7 @@ async function fixtureHostRequest(page, request) {
           throw new Error(`Original thread creation ${commandId}: ${result.admissionState}`);
         return result;
       }
-      const payload =
-        method === "library.command"
-          ? { sourceId: bootstrap.preferredSourceId, ...params }
-          : params;
+      const payload = method === "library.command" && sourceId ? { sourceId, ...params } : params;
       if (!write) return await client.workbench(method, payload);
       const commandId = crypto.randomUUID();
       const reply = await client.workbench(method, payload, commandId);

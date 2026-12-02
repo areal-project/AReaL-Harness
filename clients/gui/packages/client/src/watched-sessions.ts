@@ -26,6 +26,10 @@ type Owner = {
   connection(): ReadConnectionIdentity | undefined;
   project(projectId: string): ShellProject | undefined;
   changed(): void;
+  peekCached?(target: Target): SessionRead | undefined;
+  cacheSession?(session: SessionRead): void;
+  evictCached?(target: Target): void;
+  isAuthoritativeUnavailable?(error: unknown): boolean;
 };
 
 /** 同一会话多次观察只开一个订阅；连接或项目代次变化后重开，序号断档或失效时重读基线。 */
@@ -39,7 +43,13 @@ export class WatchedSessionSet {
     const existing = this.#entries.get(key);
     if (existing) existing.refs++;
     else {
-      this.#entries.set(key, { target, refs: 1, read: { state: "loading" }, generation: 0 });
+      const cached = this.owner.peekCached?.(target);
+      this.#entries.set(key, {
+        target,
+        refs: 1,
+        read: cached ? { state: "stale", value: cached } : { state: "loading" },
+        generation: 0,
+      });
       this.#publish();
       this.#begin(key);
     }
@@ -52,6 +62,7 @@ export class WatchedSessionSet {
       this.#entries.delete(key);
       entry.generation++;
       const value = entry.read.state === "fresh" ? entry.read.value : undefined;
+      if (value) this.owner.cacheSession?.(value);
       const transport = this.owner.transport();
       if (value && transport)
         void transport
@@ -223,23 +234,28 @@ export class WatchedSessionSet {
         value.gatewayGeneration !== live?.gatewayGeneration
       )
         throw new Error("Invalid conversation baseline");
+      const freshValue: SessionRead = {
+        ...value,
+        ...context,
+        threadId: entry.target.threadId,
+        view: "conversation",
+        snapshot: value.snapshot,
+      };
+      this.owner.cacheSession?.(freshValue);
       this.#set(key, entry, {
         state: "fresh",
-        value: {
-          ...value,
-          ...context,
-          threadId: entry.target.threadId,
-          view: "conversation",
-          snapshot: value.snapshot,
-        },
+        value: freshValue,
       });
     } catch (error) {
-      if (current())
-        this.#set(
-          key,
-          entry,
-          stale(entry.read, error instanceof Error ? error.message : "Conversation unavailable"),
-        );
+      if (current()) {
+        const message = error instanceof Error ? error.message : "Conversation unavailable";
+        if (this.owner.isAuthoritativeUnavailable?.(error)) {
+          this.owner.evictCached?.(entry.target);
+          this.#set(key, entry, { state: "unavailable", error: message });
+        } else {
+          this.#set(key, entry, stale(entry.read, message));
+        }
+      }
       throw error;
     }
   }

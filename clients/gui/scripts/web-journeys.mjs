@@ -1,6 +1,6 @@
 // 网页业务旅程（W0–W6）：真实 Host 和 Core，外部模型是本地假模型，界面在 Chromium 里打开 Host 的本机网页。
 // 网页与桌面是同一份界面、同一套 Host 协议，所以这里通过的业务旅程不必再在 Mac 上逐项点一遍。
-// Electron 登记资料库来源，并保持原生附件连接直到旅程结束。
+// 通过无 Electron 的 GuiSourceSession 登记资料库来源并保持原生附件订阅直到旅程结束。
 // 先构建 Core（make build）和界面（pnpm --dir clients/gui build），再运行：
 //   node clients/gui/scripts/web-journeys.mjs [--out <截图目录>]
 // Linux 没有显示服务时用 xvfb-run 包一层；浏览器下载不到时设 AREAL_CHROMIUM 指向已装好的 Chromium。
@@ -22,7 +22,6 @@ import { readCoreThread } from "./support/core-observation.mjs";
 import { expectFeedback, inspectPage, recordToasts } from "./ux-checks.mjs";
 import {
   cleanupSyntheticHostKeychain,
-  closeSmokeApplication,
   makeFixtureDirectoriesWritable,
   readFixtureHost,
   settleFixtureHostAfterQuit,
@@ -63,7 +62,7 @@ const journeyReport = {
   unreached: [...factIds],
   cleanup: { status: "pending", evidence: [] },
   scope:
-    "Source Electron owner, real Host/Core and Chromium Renderer; local model; mobile and packaged app not run",
+    "Headless GuiSourceSession owner (no Electron), real Host/Core and Chromium Renderer; local model; desktop shell, mobile and packaged app not run",
 };
 let stage = "prerequisites";
 await mkdir(shots, { recursive: true });
@@ -96,7 +95,8 @@ const model = await startModel();
 const scene = await createScene("areal-web-");
 let browser;
 let page;
-let desktop;
+let workbenchHost;
+let originalHost;
 let cleanupFailure;
 const shot = (step) => page.screenshot({ path: join(shots, `web-${step}.png`) });
 const unknownSend = { armed: false, dropped: false, requestId: null };
@@ -189,7 +189,7 @@ function dropOneAcceptedSend(socket) {
 // 清理隔离现场前只保存已审查的边界诊断；不复制原始日志、配置、凭据或模型正文。
 async function preserveHostDiagnostics() {
   const registry =
-    desktop?.env.AREAL_HARNESS_SERVICE_HOME ?? join(scene.scratch, "web", "registry");
+    workbenchHost?.env.AREAL_HARNESS_SERVICE_HOME ?? join(scene.scratch, "web", "registry");
   const diagnostics = { host: [], services: [] };
   const log = await readFile(join(registry, "host.log"), "utf8").catch(() => "");
   diagnostics.host = log
@@ -221,13 +221,17 @@ async function preserveHostDiagnostics() {
 }
 
 try {
-  // 桌面第一次启动时登记资料库来源和 Host 启动配置。
-  desktop = await scene.launchDesktop("web", model.port, { extraModels: ["fixture-alt"] });
-  const env = desktop.env;
-  const { port } = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json"), "utf8"),
+  // 无 Electron 窗口直接启动真实 Host 并通过 GuiSourceSession 发布工作台来源。
+  const launchStartedAt = performance.now();
+  workbenchHost = await scene.launchWebWorkbench("web", model.port, {
+    extraModels: ["fixture-alt"],
+  });
+  const env = workbenchHost.env;
+  originalHost = await readFixtureHost(env);
+  const port = workbenchHost.port;
+  console.log(
+    `… Host 网页在 127.0.0.1:${port}（无 Electron 模式，启动耗时 ${Math.round(performance.now() - launchStartedAt)}ms）`,
   );
-  console.log(`… Host 网页在 127.0.0.1:${port}，保留 Electron owner 直到网页旅程结束`);
 
   const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
   browser = await playwright.chromium.launch({
@@ -315,7 +319,7 @@ try {
   // 旅程 W2：发送 → 审批卡出现、输入框仍在 → 审批中继续排队 → 允许 → 本轮完成。
   stage = "coldStartFirstSend";
   const input = page.getByTestId("chat-input").first();
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   await input.fill("给 src/math.ts 加一个 clamp 函数");
   await sendReady(page);
@@ -381,7 +385,7 @@ try {
   await page.getByText(mainComment.body, { exact: true }).waitFor();
   const authoritative = await readCoreThread({
     binary: coreBin,
-    env: desktop.env,
+    env,
     gui,
     threadId,
     workspace: scene.project,
@@ -446,7 +450,7 @@ try {
     .waitFor({ timeout: 60_000 });
   const afterQueue = await readCoreThread({
     binary: coreBin,
-    env: desktop.env,
+    env,
     gui,
     threadId,
     workspace: scene.project,
@@ -471,7 +475,7 @@ try {
 
   // FM-CHAT-04：中途切换模型后发下一条引导消息，核对出站请求命中新模型且前序轮次完整。
   stage = "modelSwitchNextTurn";
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture-alt", exact: true }).click();
   await input.fill("切换模型后的引导消息");
   await sendReady(page);
@@ -490,7 +494,7 @@ try {
   );
   const afterSwitch = await readCoreThread({
     binary: coreBin,
-    env: desktop.env,
+    env,
     gui,
     threadId,
     workspace: scene.project,
@@ -507,7 +511,7 @@ try {
     priorTurnsIntact: true,
   });
   // 切回默认 fixture，保持后续 W2b/W3/W6 基线一致。
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
 
   // FM-CHAT-05：生成中触发停止/取消，核对权威中断态，并验证随后可继续发新消息完成。
@@ -521,7 +525,7 @@ try {
   await page.locator('section[data-turn-status="interrupted"]').waitFor({ timeout: 60_000 });
   const afterCancel = await readCoreThread({
     binary: coreBin,
-    env: desktop.env,
+    env,
     gui,
     threadId,
     workspace: scene.project,
@@ -541,7 +545,7 @@ try {
     .waitFor({ timeout: 60_000 });
   const afterContinue = await readCoreThread({
     binary: coreBin,
-    env: desktop.env,
+    env,
     gui,
     threadId,
     workspace: scene.project,
@@ -759,16 +763,17 @@ try {
     JSON.stringify({ results, unknownSend, sends, commandTrace }, null, 2),
   );
   try {
-    if (desktop) {
-      const pid = desktop.app.process().pid;
-      const originalHost = await readFixtureHost(desktop.env);
-      await closeSmokeApplication(desktop.app);
-      await writeFile(join(shots, "electron-exit.json"), JSON.stringify({ pid, code: 0 }));
-      await settleFixtureHostAfterQuit(coreBin, desktop.env, shots, { host: originalHost, pid });
-      await cleanupSyntheticHostKeychain(desktop.env.AREAL_HARNESS_SERVICE_HOME, scene.scratch);
+    if (workbenchHost) {
+      const hostInfo = originalHost ?? (await readFixtureHost(workbenchHost.env));
+      await workbenchHost.close();
+      await settleFixtureHostAfterQuit(coreBin, workbenchHost.env, shots, { host: hostInfo });
+      await cleanupSyntheticHostKeychain(
+        workbenchHost.env.AREAL_HARNESS_SERVICE_HOME,
+        scene.scratch,
+      );
       await writeFile(
         join(shots, "cleanup.json"),
-        JSON.stringify({ electronPid: pid, stopped: true }),
+        JSON.stringify({ mode: "headless-host", hostPid: hostInfo.pid, stopped: true }),
       );
       await makeFixtureDirectoriesWritable(scene.scratch);
       await rm(scene.scratch, { recursive: true, force: true, maxRetries: 5 });

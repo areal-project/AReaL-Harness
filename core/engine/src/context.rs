@@ -986,6 +986,27 @@ impl Engine {
         force: bool,
         hook_trigger: &str,
     ) -> anyhow::Result<()> {
+        // 将上下文压缩状态机移至堆上，避免在 generate 内联展开时撑爆 Linux debug 栈。
+        Box::pin(self.compact_context_with_trigger_inner(
+            cell,
+            cancel,
+            overhead_tokens,
+            request,
+            force,
+            hook_trigger,
+        ))
+        .await
+    }
+
+    async fn compact_context_with_trigger_inner(
+        self: &Arc<Self>,
+        cell: &Arc<Cell>,
+        cancel: &CancellationToken,
+        overhead_tokens: usize,
+        request: Option<&ContextRequest<'_>>,
+        force: bool,
+        hook_trigger: &str,
+    ) -> anyhow::Result<()> {
         let snapshot = cell.state.lock().await.thread.clone();
         let active = cell.state.lock().await.active.is_some();
         let configured = self.configured_model(&self.context_configuration(&snapshot, active))?;

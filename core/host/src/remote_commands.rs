@@ -164,6 +164,13 @@ impl RemoteCommands {
             }
             return Ok(state);
         }
+        if request["operation"] == "relayRoomsList" {
+            ensure!(
+                request.as_object().is_some_and(|object| object.len() == 1),
+                "INVALID_PARAMS"
+            );
+            return host.list_bot_relay_rooms().await;
+        }
         let _guard = self.gate.lock().await;
         settled(host, source).await?;
         let snapshot = host.remote.snapshot_async(&host.migration).await?;
@@ -258,6 +265,9 @@ impl RemoteCommands {
                         | "remoteBusy"
                         | "invalid-origin"
                         | "invalid-code"
+                        | "not-logged-in"
+                        | "relay-rooms-failed"
+                        | "relay-revoke-failed"
                         | "enrollment-required"
                         | "localRelayAddressUnavailable"
                         | "localRelayUnavailable"
@@ -293,5 +303,77 @@ impl RemoteCommands {
         }
         host.changed();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn gateway_control_schema_accepts_bot_relay_operations() {
+        for payload in [
+            json!({
+                "operation": "enable",
+                "authMode": "bot",
+                "label": "Office Mac",
+                "confirmed": true
+            }),
+            json!({
+                "operation": "enable",
+                "authMode": "bot",
+                "relay": "https://gateway.example.org/app/bot/relay",
+                "confirmed": true
+            }),
+            json!({ "operation": "relayRoomsList" }),
+            json!({
+                "operation": "relayRoomRevoke",
+                "room": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            }),
+        ] {
+            let parsed: areal_protocol::host::GatewayControl =
+                serde_json::from_value(payload.clone())
+                    .unwrap_or_else(|e| panic!("failed to deserialize {payload}: {e}"));
+            let _ = parsed;
+        }
+
+        // Invalid authMode must still be rejected by the generated schema enum.
+        assert!(
+            serde_json::from_value::<areal_protocol::host::GatewayControl>(json!({
+                "operation": "enable",
+                "authMode": "unknown",
+                "confirmed": true
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn gateway_control_result_schema_accepts_rooms_list_and_revoke() {
+        let list_result: areal_protocol::host::LocalRemoteGatewayControlResult =
+            serde_json::from_value(json!({
+                "rooms": [
+                    {
+                        "room": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "ownerUserId": "u-1",
+                        "label": "Office Mac",
+                        "status": "active",
+                        "maxChannels": 16,
+                        "createdAtMs": 1700000000000u64,
+                        "online": true
+                    }
+                ],
+                "pushSupported": true
+            }))
+            .expect("list result should match LocalRemoteGatewayControlResult");
+        let _ = list_result;
+
+        let revoke_result: areal_protocol::host::LocalRemoteGatewayControlResult =
+            serde_json::from_value(json!({
+                "revoked": true,
+                "room": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            }))
+            .expect("revoke result should match LocalRemoteGatewayControlResult");
+        let _ = revoke_result;
     }
 }

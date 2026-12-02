@@ -54,6 +54,14 @@ export function RelayEnrollForm({ state, busy, run }: { state: Data; busy: boole
   const [enrollmentCode, setEnrollmentCode] = useState("");
   const [relayConfirmed, setRelayConfirmed] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
+  const [rooms, setRooms] = useState<
+    Array<{ room: string; label?: string; status: string; online?: boolean; createdAtMs?: number }>
+  >([]);
+  const [roomsLoaded, setRoomsLoaded] = useState(false);
+  const [roomsBusy, setRoomsBusy] = useState(false);
+  const botGatewayRelay = (
+    state.relayService as { botGateway?: { available?: boolean; relayBase?: string } } | undefined
+  )?.botGateway;
   useEffect(() => {
     setRelayOrigin(
       state.relay?.startsWith("https://") && state.relayService?.local?.address !== state.relay
@@ -74,9 +82,98 @@ export function RelayEnrollForm({ state, busy, run }: { state: Data; busy: boole
     setEnrollmentCode("");
     setRelayConfirmed(false);
   };
+  const enableWithBotAccount = async () => {
+    setEnrolling(true);
+    const result = await run({
+      operation: "enable",
+      authMode: "bot",
+      confirmed: true,
+    });
+    setEnrolling(false);
+    if (!result?.enabled) return;
+    setRoomsLoaded(false);
+  };
+  const loadManagedRooms = async () => {
+    setRoomsBusy(true);
+    const res = (await run({ operation: "relayRoomsList" })) as
+      | {
+          rooms?: Array<{
+            room: string;
+            label?: string;
+            status: string;
+            online?: boolean;
+            createdAtMs?: number;
+          }>;
+        }
+      | undefined;
+    setRoomsBusy(false);
+    if (Array.isArray(res?.rooms)) {
+      setRooms(res.rooms);
+      setRoomsLoaded(true);
+    }
+  };
+  const revokeManagedRoom = async (room: string) => {
+    setRoomsBusy(true);
+    const res = await run({ operation: "relayRoomRevoke", room });
+    setRoomsBusy(false);
+    if (res) {
+      await loadManagedRooms();
+    }
+  };
   return (
     <fieldset disabled={busy || enrolling} aria-busy={enrolling} className="remote-relay-form">
       <legend className="sr-only">{t("settings.mobileSettings.enrollOrReconnectRelay")}</legend>
+      {botGatewayRelay?.available && (
+        <div className="remote-managed-relay" data-testid="bot-gateway-relay-panel">
+          <p className="remote-muted">
+            {t("settings.relayService.botManagedLabel", {
+              base: botGatewayRelay.relayBase ?? "",
+            })}
+          </p>
+          <div className="remote-relay-actions">
+            <Button disabled={enrolling} onClick={() => void enableWithBotAccount()}>
+              {enrolling
+                ? t("settings.mobileConnect.enrolling")
+                : t("settings.relayService.botEnableAction")}
+            </Button>
+            <Button variant="outline" disabled={roomsBusy} onClick={() => void loadManagedRooms()}>
+              {roomsLoaded
+                ? t("settings.relayService.botRoomsRefresh")
+                : t("settings.relayService.botRoomsManage")}
+            </Button>
+          </div>
+          {roomsLoaded && (
+            <div className="remote-relay-rooms">
+              {rooms.length === 0 ? (
+                <p className="remote-muted">{t("settings.relayService.botRoomsEmpty")}</p>
+              ) : (
+                rooms.map((item) => (
+                  <div key={item.room} className="remote-relay-room-row">
+                    <span>
+                      {item.label || item.room.slice(0, 12)} ·{" "}
+                      {item.status === "revoked"
+                        ? t("settings.relayService.botRoomRevoked")
+                        : item.online
+                          ? t("settings.relayService.botRoomOnline")
+                          : t("settings.relayService.botRoomOffline")}
+                    </span>
+                    {item.status === "active" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={roomsBusy}
+                        onClick={() => void revokeManagedRoom(item.room)}
+                      >
+                        {t("settings.relayService.botRoomRevokeAction")}
+                      </Button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <label>
         <span>{t("settings.mobileConnect.relayOrigin")}</span>
         <Input

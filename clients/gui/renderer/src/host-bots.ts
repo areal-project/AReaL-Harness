@@ -374,7 +374,7 @@ function parseUser(raw: unknown): BotUser | null {
 }
 
 function parseUrlSource(raw: unknown): BotGatewayUrlSource {
-  if (raw === "saved" || raw === "env" || raw === "unconfigured") return raw;
+  if (raw === "saved" || raw === "env" || raw === "default" || raw === "unconfigured") return raw;
   return "unconfigured";
 }
 

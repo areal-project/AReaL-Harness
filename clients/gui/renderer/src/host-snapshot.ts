@@ -479,21 +479,24 @@ export function createHostSnapshotProjector(
       let thread = selectedSession ? native?.thread : undefined;
       if (thread && selectedSession?.access?.kind === "persisted")
         thread = { ...thread, persistedHistory: true };
+      const isCachedDisplay = selectedSession?.cachedDisplay === true;
       const isStaleHistory = Boolean(
         thread &&
         selectedSession &&
         selectedSession.access?.kind !== "persisted" &&
-        (sessionFreshness === "stale" ||
+        (isCachedDisplay ||
+          sessionFreshness === "stale" ||
           selectedSession.serviceGeneration !== project.serviceGeneration),
       );
-      // 仅在执行代际变更、项目不可用或会话收到失效错误时隐藏队列与交互控件；
+      // 仅在执行代际变更、项目不可用、本地展示缓存或会话收到失效错误时隐藏队列与交互控件；
       // 同代际下的瞬态 Host WebSocket 重连保留队列投影（按钮由 connected=false 禁用），避免误报外部冲突。
       const suppressStaleControls = Boolean(
-        isStaleHistory &&
-        selectedSession &&
-        (selectedSession.serviceGeneration !== project.serviceGeneration ||
-          project.state !== "ready" ||
-          Boolean(selectedSessionError)),
+        isCachedDisplay ||
+        (isStaleHistory &&
+          selectedSession &&
+          (selectedSession.serviceGeneration !== project.serviceGeneration ||
+            project.state !== "ready" ||
+            Boolean(selectedSessionError))),
       );
       if (thread && isStaleHistory) thread = { ...thread, staleHistory: true };
       if (thread && session && readingWindow)

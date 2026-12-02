@@ -21,7 +21,7 @@ endif
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene lazy-mcp-compare \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene lazy-mcp-compare release-acceptance-summary \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -146,6 +146,9 @@ check-rust-size: ## 输出 Rust 文件体积优化信号（不作为失败门禁
 
 check-public-hygiene: ## 检查全仓不含内部域名/词汇、本机路径与高置信密钥
 	python3 scripts/check-public-hygiene.py
+
+release-acceptance-summary: ## 汇总同一候选版本的发布验收矩阵（区分已验证、过期与未验证项）
+	python3 scripts/release-acceptance-summary.py $(ARGS)
 
 check-changed: check-refs check-transitional check-rust-size check-public-hygiene ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
 	python3 scripts/check-changed.py --base "$(CI_BASE)" $(ARGS)
@@ -345,7 +348,11 @@ desktop-schemas: ## 从 Rust 类型导出 AReaL 桌面契约
 desktop-schema-check: ## 临时生成并规范化比较三份桌面 schema，不修改已提交文件
 	python3 scripts/desktop-schemas.py
 
-.PHONY: host-protocol-check
+.PHONY: host-protocol-fast host-protocol-check
+host-protocol-fast: ## 秒级检查 A0 协议生成物一致性与桌面契约类型/运行时校验
+	python3 scripts/generate-host-protocol.py --check
+	cd clients/gui && node scripts/desktop-contract-types.test.cjs
+
 host-protocol-static: ## 检查 A0 协议生成物、TS 类型与桌面 IPC 冻结反例（不重编 Rust，CI 复用 Rust 单测分片）
 	python3 scripts/generate-host-protocol.py --check
 	python3 -m unittest scripts.tests.test_host_protocol_schema

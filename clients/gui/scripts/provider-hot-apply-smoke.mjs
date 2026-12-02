@@ -366,7 +366,7 @@ async function saveProvider(label) {
   return saved;
 }
 async function chooseModel(model = "fixture-model") {
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await page.getByRole("radio", { name: model, exact: true }).click();
   await page.keyboard.press("Escape");
 }

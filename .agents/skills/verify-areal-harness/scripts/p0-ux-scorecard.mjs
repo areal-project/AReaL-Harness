@@ -77,6 +77,8 @@ function renderMarkdownScorecard(card) {
     ``,
     `- **Run ID:** \`${card.runId}\``,
     `- **Overall:** **${statusIcon(card.overallStatus)}**`,
+    `- **Surface / Owner:** \`${card.actualSurface}\` / \`${card.ownerMode}\``,
+    `- **Unverified:** ${card.unverifiedSurfaces.join(", ") || "none"}`,
     `- **Scope:** ${card.scope}`,
     `- **Evidence Dir:** \`${card.evidenceDir}\``,
     ``,
@@ -124,6 +126,8 @@ async function main() {
   const runId = flags.name ?? `p0-${Date.now().toString(36)}`;
   const evidenceDir = resolve(flags.evidence ?? join("/tmp", `areal-p0-scorecard-${runId}`));
   const strictA11y = Boolean(flags["strict-a11y"]);
+  const mode = flags.mode ?? "web";
+  const skipBuildCheck = Boolean(flags["skip-build-check"]);
   await mkdir(evidenceDir, { recursive: true });
 
   const { expectFeedback, inspectPage, recordToasts } = await import(
@@ -134,13 +138,25 @@ async function main() {
   const { chromium } = appRequire("playwright-core");
   const { default: AxeBuilder } = guiRequire("@axe-core/playwright");
 
+  const ownerMode = mode === "desktop" ? "electron-desktop" : "headless-gui-source";
+  const unverifiedSurfaces = [
+    ...(mode === "desktop" ? [] : ["desktop-shell"]),
+    "mobile",
+    "packaged-app",
+    "real-provider",
+  ];
   const scorecard = {
     schemaVersion: 1,
     runId,
     startedAt: new Date().toISOString(),
     evidenceDir,
+    actualSurface: "web",
+    ownerMode,
+    unverifiedSurfaces,
     scope:
-      "Source Desktop+Host+Core+Runtime + Chromium shared Workbench UI; local deterministic SSE model; not packaged .app, real LLM provider, or mobile",
+      mode === "desktop"
+        ? "Source Electron Desktop+Host+Core+Runtime + Chromium shared Workbench UI; local deterministic SSE model; not packaged .app, real LLM provider, or mobile"
+        : "Headless GuiSourceSession (no Electron) + real Host+Core+Runtime + Chromium shared Workbench UI; local deterministic SSE model; not desktop shell, packaged .app, real LLM provider, or mobile",
     overallStatus: "failed",
     doctor: null,
     dimensions: {
@@ -201,8 +217,17 @@ async function main() {
 
   try {
     // 1. 启动隔离环境 + 体检
-    session = JSON.parse(runVerifyEnv(["launch", "--name", runId, "--evidence", evidenceDir]));
-    scorecard.doctor = JSON.parse(runVerifyEnv(["doctor", "--session", session.sessionFile]));
+    session = JSON.parse(
+      runVerifyEnv(["launch", "--mode", mode, "--name", runId, "--evidence", evidenceDir]),
+    );
+    scorecard.doctor = JSON.parse(
+      runVerifyEnv([
+        "doctor",
+        "--session",
+        session.sessionFile,
+        ...(skipBuildCheck ? ["--skip-build-check"] : []),
+      ]),
+    );
     assert.equal(scorecard.doctor.passed, true, "doctor must pass before driving P0 scorecard");
 
     const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
@@ -302,7 +327,7 @@ async function main() {
     // 4. 模型选择响应计时 + 键盘斜杠命令退出不误发
     const input = page.getByTestId("chat-input").first();
     const tModelStart = performance.now();
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).waitFor();
     scorecard.dimensions.responsiveness.metrics.modelMenuMs = Math.round(performance.now() - tModelStart);
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
@@ -365,7 +390,7 @@ async function main() {
     await page.evaluate(() => {
       window.__p0EditorEl = document.querySelector('[data-testid="chat-input"]');
     });
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture-alt", exact: true }).click();
     await input.fill("切换模型后的引导消息");
     await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 30_000 });
@@ -389,7 +414,7 @@ async function main() {
     scorecard.dimensions.functional.facts["chat-switch-model"] = true;
 
     // 切回 fixture 并验证中断 + 续发（chat-cancel-continue）
-    await page.getByRole("button", { name: "选择模型", exact: true }).click();
+    await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
     await input.fill("触发可取消的长任务");
     await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 30_000 });

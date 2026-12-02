@@ -4456,6 +4456,40 @@
             "job": {
               "type": "null"
             },
+            "botGateway": {
+              "type": "object",
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "relayBase": {
+                  "type": "string"
+                },
+                "configured": {
+                  "type": "boolean"
+                },
+                "signedIn": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "saved",
+                    "env",
+                    "default",
+                    "unconfigured"
+                  ]
+                },
+                "migratedFromLocal": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "available",
+                "relayBase"
+              ],
+              "additionalProperties": false
+            },
             "profiles": {
               "type": "array",
               "items": {
@@ -4933,6 +4967,36 @@
           "properties": {
             "operation": {
               "type": "string",
+              "const": "relayRoomsList"
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "relayRoomRevoke"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "room"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
               "const": "pair"
             },
             "transport": {
@@ -4955,6 +5019,16 @@
               "type": "string"
             },
             "code": {
+              "type": "string"
+            },
+            "authMode": {
+              "type": "string",
+              "enum": [
+                "code",
+                "bot"
+              ]
+            },
+            "label": {
               "type": "string"
             },
             "confirmed": {
@@ -5156,6 +5230,83 @@
           "required": [
             "payload",
             "expiresAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rooms": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "room": {
+                    "type": "string"
+                  },
+                  "ownerUserId": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "maxChannels": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615
+                  },
+                  "createdAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615
+                  },
+                  "revokedAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615
+                  },
+                  "lastConnectedAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615
+                  },
+                  "online": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "room",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "pushSupported": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rooms",
+            "pushSupported"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "revoked": {
+              "type": "boolean"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "revoked",
+            "room"
           ],
           "additionalProperties": false
         }

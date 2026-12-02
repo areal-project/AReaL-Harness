@@ -98,7 +98,9 @@ export function usePanelNavigation(
     ) {
       openSettings(
         name === "settings"
-          ? (settings?.[0] ?? "providers")
+          ? !settings || settings.includes("providers")
+            ? "providers"
+            : (settings[0] ?? "providers")
           : name === "service"
             ? "diagnostics"
             : name,

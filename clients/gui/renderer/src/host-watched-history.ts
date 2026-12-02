@@ -35,11 +35,13 @@ export function createWatchedHistory(
         cached.version !== version ||
         cached.freshness !== read.state
       ) {
+        const projectedThread = projectReadingWindow(window.observation.thread, window, read.state);
+        const isStalePreview = session.cachedDisplay === true || read.state === "stale";
         cached = {
           session,
           version,
           freshness: read.state,
-          thread: projectReadingWindow(window.observation.thread, window, read.state),
+          thread: isStalePreview ? { ...projectedThread, staleHistory: true } : projectedThread,
         };
         projected.set(window, cached);
       }

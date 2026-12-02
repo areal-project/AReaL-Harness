@@ -1090,3 +1090,133 @@ async fn connector_mutations_enforce_auth_epoch_and_redact_reflected_pat() {
 
     server_task.abort();
 }
+
+#[test]
+fn gateway_store_resolves_saved_over_env_over_build_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = GatewayConfigStore::with_gateway_urls(
+        dir.path(),
+        None,
+        Some("https://default.example.org/bot/".to_owned()),
+    );
+    let resolved = store.resolve().unwrap();
+    assert_eq!(
+        resolved.gateway_url.as_deref(),
+        Some("https://default.example.org/bot")
+    );
+    assert_eq!(resolved.gateway_url_source, "default");
+
+    let env_store = GatewayConfigStore::with_gateway_urls(
+        dir.path(),
+        Some("https://env.example.org/bot".to_owned()),
+        Some("https://default.example.org/bot".to_owned()),
+    );
+    let env_resolved = env_store.resolve().unwrap();
+    assert_eq!(
+        env_resolved.gateway_url.as_deref(),
+        Some("https://env.example.org/bot")
+    );
+    assert_eq!(env_resolved.gateway_url_source, "env");
+}
+
+#[tokio::test]
+async fn default_gateway_upgrade_never_rebinds_old_origin_credentials_on_login_or_save() {
+    use super::store::{GatewayCredentials, GatewayState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = Router::new().route(
+        "/api/v1/auth/login",
+        post(|| async {
+            Json(json!({
+                "token": "new-b-session-token",
+                "user": { "id": "u-b", "username": "bob", "displayName": "Bob", "avatarColor": "#222", "status": "active" }
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let gateway_b = format!("http://{addr}");
+    let server_task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    // Seed old disk credentials bound to gateway A while state.gateway_url is None (used old default A).
+    let seed_store = GatewayConfigStore::with_gateway_urls(dir.path(), None, None);
+    seed_store
+        .commit(
+            &GatewayState {
+                version: 2,
+                gateway_url: None,
+                user: Some(json!({"id": "u-a", "username": "alice"})),
+            },
+            &GatewayCredentials {
+                version: 1,
+                gateway_url: Some("https://old-gateway-a.example.org/bot".to_owned()),
+                api_token: Some("secret-api-token-for-a".to_owned()),
+                session_token: Some("secret-session-for-a".to_owned()),
+            },
+        )
+        .unwrap();
+
+    // Case 1: Upgrade to build default B and save same URL B via configureGateway -> A's tokens must be purged, never rebound to B.
+    let upgraded_store =
+        GatewayConfigStore::with_gateway_urls(dir.path(), None, Some(gateway_b.clone()));
+    let service = BotGatewayService::load(upgraded_store.clone()).unwrap();
+    let saved = dispatch(
+        &service,
+        "bots.command",
+        &json!({ "operation": "configureGateway", "gatewayUrl": gateway_b }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved["status"]["hasApiToken"], false);
+    assert_eq!(saved["status"]["signedIn"], false);
+    let after_save_creds = upgraded_store.load_credentials().unwrap();
+    assert_eq!(after_save_creds.api_token, None);
+    assert_eq!(after_save_creds.session_token, None);
+
+    // Re-seed A's credentials and test Case 2: direct login against default B without configureGateway.
+    seed_store
+        .commit(
+            &GatewayState {
+                version: 2,
+                gateway_url: None,
+                user: Some(json!({"id": "u-a", "username": "alice"})),
+            },
+            &GatewayCredentials {
+                version: 1,
+                gateway_url: Some("https://old-gateway-a.example.org/bot".to_owned()),
+                api_token: Some("secret-api-token-for-a".to_owned()),
+                session_token: Some("secret-session-for-a".to_owned()),
+            },
+        )
+        .unwrap();
+    let service2 = BotGatewayService::load(upgraded_store.clone()).unwrap();
+    let login = dispatch(
+        &service2,
+        "bots.command",
+        &json!({
+            "operation": "login",
+            "username": "bob",
+            "password": "password123"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(login["ok"], true);
+    let after_login_creds = upgraded_store.load_credentials().unwrap();
+    assert_eq!(
+        after_login_creds.gateway_url.as_deref(),
+        Some(gateway_b.as_str())
+    );
+    assert_eq!(
+        after_login_creds.session_token.as_deref(),
+        Some("new-b-session-token")
+    );
+    assert_eq!(
+        after_login_creds.api_token, None,
+        "gateway A api_token must never be rebound onto gateway B after login"
+    );
+
+    server_task.abort();
+}

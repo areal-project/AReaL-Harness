@@ -1,15 +1,13 @@
-import { until } from "./support/desktop-fixture.mjs";
+import { readDesktopSnapshot, until } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { makeTempDir } from "./support/temp.mjs";
-import { closeSmokeApplication, stopAndAssertFixtureHost } from "./application-cleanup.mjs";
-import { applicationFixture } from "./application-fixture.mjs";
-import { sendReady } from "./support/journey-fixture.mjs";
+import { cleanupSyntheticHostKeychain, stopAndAssertFixtureHost } from "./application-cleanup.mjs";
+import { launchWebWorkbenchBrowser, sendReady } from "./support/journey-fixture.mjs";
 import {
   captureSmokeFailure,
   createProjectConversation,
@@ -17,9 +15,7 @@ import {
 } from "./smoke-navigation.mjs";
 
 const gui = resolve(import.meta.dirname, "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { _electron: electron } = require("playwright-core");
-const binary = process.env.AREAL_CORE_BIN || resolve(gui, "../../.local/dev-bin/areal");
+const binary = process.env.AREAL_CORE_BIN || resolve(gui, "../../target/debug/areal");
 const state = await makeTempDir("acr-");
 const evidence = process.env.AREAL_CONTENT_READING_EVIDENCE || state;
 await mkdir(evidence, { recursive: true });
@@ -87,10 +83,8 @@ Object.assign(env, {
   no_proxy: "127.0.0.1,localhost,::1",
 });
 const workspace = join(state, "workspace");
-let fixture,
-  app,
+let session,
   page,
-  electronPid,
   passed = false;
 console.log(`Evidence: ${evidence}`);
 try {
@@ -102,67 +96,55 @@ try {
     join(state, "config.toml"),
     `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n`,
   );
-  fixture = await applicationFixture(gui, join(state, "app"));
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: [fixture.path],
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    viewport: { width: 1440, height: 960 },
+    permissions: ["clipboard-read", "clipboard-write"],
+    acceptDownloads: true,
+    setupPage: async (target) => {
+      target.setDefaultTimeout(30000);
+      target.on("websocket", (socket) => {
+        const pending = new Map();
+        socket.on("framesent", ({ payload }) => {
+          if (typeof payload !== "string") return;
+          const { id, method, commandId } = JSON.parse(payload);
+          if (method !== "session.create" && method !== "session.send") return;
+          const command = { method, commandId, response: null };
+          pending.set(id, command);
+          hostCommands.push(command);
+        });
+        socket.on("framereceived", ({ payload }) => {
+          if (typeof payload !== "string") return;
+          const { id, result, error } = JSON.parse(payload);
+          const command = pending.get(id);
+          if (!command) return;
+          pending.delete(id);
+          command.response = {
+            admission: result?.admissionState ?? null,
+            code: error?.code ?? result?.error?.code ?? null,
+          };
+        });
+      });
+    },
   });
-  electronPid = app.process().pid;
-  page = await app.firstWindow();
-  page.setDefaultTimeout(30000);
-  page.on("websocket", (socket) => {
-    const pending = new Map();
-    socket.on("framesent", ({ payload }) => {
-      if (typeof payload !== "string") return;
-      const { id, method, commandId } = JSON.parse(payload);
-      if (method !== "session.create" && method !== "session.send") return;
-      const command = { method, commandId, response: null };
-      pending.set(id, command);
-      hostCommands.push(command);
-    });
-    socket.on("framereceived", ({ payload }) => {
-      if (typeof payload !== "string") return;
-      const { id, result, error } = JSON.parse(payload);
-      const command = pending.get(id);
-      if (!command) return;
-      pending.delete(id);
-      command.response = {
-        admission: result?.admissionState ?? null,
-        code: error?.code ?? result?.error?.code ?? null,
-      };
-    });
-  });
-  await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
+  page = session.page;
   await until(
-    () =>
-      page.evaluate(
-        async () => (await window.arealDesktop.snapshot()).connection?.state === "ready",
-      ),
+    async () => (await readDesktopSnapshot(page)).connection?.state === "ready",
     "desktop connection ready",
   );
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-  }, workspace);
+  page.once("dialog", (dialog) => dialog.accept(workspace));
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
-  await until(
-    () =>
-      page.evaluate(async (root) => {
-        const project = (await window.arealDesktop.snapshot()).projects.find(
-          (p) => p.root === root,
-        );
-        return (
-          project &&
-          document.querySelector('[data-testid="areal-workbench"]')?.dataset.projectId ===
-            project.id
-        );
-      }, workspace),
-    "workspace selected",
-  );
+  await until(async () => {
+    const project = (await readDesktopSnapshot(page)).projects.find((p) => p.root === workspace);
+    return (
+      project &&
+      (await page.getByTestId("areal-workbench").getAttribute("data-project-id")) === project.id
+    );
+  }, "workspace selected");
   await createProjectConversation(page, "workspace");
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   await page.getByTestId("chat-input").fill("展示图表和表格");
   await sendReady(page);
@@ -190,7 +172,7 @@ try {
   );
   checks.push("流式期间已闭合图形可查看，未闭合围栏不提供入口，回复完成后查看器保持打开");
   await page.screenshot({ path: join(evidence, "conversation.png"), scale: "css" });
-  checks.push("真实 Electron 通过隔离 Core 和本地 SSE 模型接收图表与表格");
+  checks.push("无 Electron 网页工作台通过隔离 Host/Core 和本地 SSE 模型接收图表与表格");
   const diagramButtons = page.getByRole("button", { name: "放大查看", exact: true });
   assert.ok((await diagramButtons.count()) >= 4, "图表和表格提供可见的放大查看入口");
   for (const index of [0, 1, 2]) {
@@ -240,7 +222,7 @@ try {
   await page.screenshot({ path: join(evidence, "diagram-error.png"), scale: "css" });
   await page.keyboard.press("Escape");
   checks.push("错误图显示失败状态并支持重试");
-  await resizeConversation(app, page, 700, 720);
+  await resizeConversation(null, page, 700, 720);
   const tableTrigger = diagramButtons.last();
   await tableTrigger.click();
   const tableDialog = page.getByRole("dialog");
@@ -248,7 +230,7 @@ try {
   await tableRegion.waitFor();
   await tableDialog.getByRole("button", { name: "复制 Markdown" }).click();
   await page.getByText("已复制 Markdown 表格", { exact: true }).waitFor();
-  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), table);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), table);
   const tableSize = await tableRegion.evaluate((node) => ({
     width: node.clientWidth,
     scrollWidth: node.scrollWidth,
@@ -281,28 +263,11 @@ try {
   });
   const headerAfter = await header.boundingBox();
   assert.ok(Math.abs(headerAfter.y - headerBefore.y) < 3, "纵向滚动时表头保持可见");
-  await app.evaluate(
-    ({ BrowserWindow }, path) => {
-      globalThis.contentReadingDownload = new Promise((resolve) => {
-        BrowserWindow.getAllWindows()[0].webContents.session.once(
-          "will-download",
-          (_event, item) => {
-            item.setSavePath(path);
-            item.once("done", (_done, status) => resolve(status));
-          },
-        );
-      });
-    },
-    join(evidence, "table.csv"),
-  );
-  await tableDialog.getByRole("button", { name: "下载 CSV" }).click();
-  const downloadStatus = await app.evaluate(() =>
-    Promise.race([
-      globalThis.contentReadingDownload,
-      new Promise((resolve) => setTimeout(() => resolve("timeout"), 10000)),
-    ]),
-  );
-  assert.equal(downloadStatus, "completed", "Electron 下载完成");
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 10000 }),
+    tableDialog.getByRole("button", { name: "下载 CSV" }).click(),
+  ]);
+  await download.saveAs(join(evidence, "table.csv"));
   assert.match(await readFile(join(evidence, "table.csv"), "utf8"), /第1项/);
   await page.screenshot({ path: join(evidence, "table-dialog.png"), scale: "css" });
   await page.keyboard.press("Escape");
@@ -323,22 +288,22 @@ try {
   if (page) await captureSmokeFailure(page, evidence, error);
 } finally {
   releaseStream?.();
-  if (app) {
+  if (session) {
     try {
-      await closeSmokeApplication(app);
+      await session.close();
     } catch (error) {
-      errors.push(`Electron cleanup: ${error.message}`);
+      errors.push(`Web workbench cleanup: ${error.message}`);
       passed = false;
     }
     try {
-      await stopAndAssertFixtureHost(binary, env, evidence, { pid: electronPid });
+      await stopAndAssertFixtureHost(binary, env, evidence);
       checks.push("隔离 Host 的停止回执已完成，原进程已退出");
     } catch (error) {
       errors.push(`Host cleanup: ${error.stack || error}`);
       passed = false;
     }
+    await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, state).catch(() => {});
   }
-  if (fixture) await fixture.close();
   model.closeAllConnections();
   await new Promise((resolve) => model.close(resolve));
   const binaryAfter = hash(await readFile(binary));
@@ -360,12 +325,11 @@ try {
         binary,
         binaryHash,
         binaryAfter,
-        electronPid,
         rendererReceipt,
         commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: gui, encoding: "utf8" }).trim(),
         sourceDiffSHA256: hash(execFileSync("git", ["diff", "--binary", "HEAD"], { cwd: gui })),
         boundary:
-          "源码 Electron、隔离 Core 和本地确定性 SSE；原生目录选择和下载保存路径注入；无真实供应商和安装包",
+          "无 Electron Chromium 网页工作台、隔离真实 Host/Core 和本地确定性 SSE；剪贴板与下载由浏览器上下文授权；无真实供应商和安装包",
       },
       null,
       2,

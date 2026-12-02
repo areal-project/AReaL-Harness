@@ -161,14 +161,16 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["tasks"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
+    "requires": ["browser", "core-binary", "gui-build", "git", "python3"],
+    "notes": "Zero-Electron Web workbench with real Host/Core: 30 cold irrelevant owners stay stopped while persisted scheduled tasks render first and explicit refresh activates only the selected owner."
   },
   {
     "script": "test:task-catalog-startup",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["tasks"],
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "notes": "Zero-Electron Web workbench with real Host/Core: intercepts project activation over Host WebSocket to prove persisted task catalog renders before activation completes and upgrades live without duplicating rows."
   },
   {
     "script": "test:schedule-reliability",
@@ -290,7 +292,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
+    "requires": ["browser", "core-binary", "gui-build", "git", "python3"],
+    "notes": "Zero-Electron Web workbench with real Host/Core and Chromium CDP IME: covers Tab acceptance, own/IME hiding, main/Side concurrency preemption, Host/Core cold restart cache restoration, and General settings toggle."
   },
   {
     "script": "test:model-selection",
@@ -332,14 +335,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer"],
-    "requires": ["electron", "core-binary", "git", "gui-build", "python3"]
-  },
-  {
-    "script": "test:subscription-send",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["provider", "worktree"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
+    "requires": ["browser", "core-binary", "git", "gui-build", "python3"]
   },
   {
     "script": "test:provider-hot-apply",
@@ -441,8 +437,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["history"],
-    "requires": ["electron", "browser", "core-binary", "gui-build", "git"],
-    "notes": "Mixed command; classified by highest browser or Electron boundary."
+    "requires": ["browser", "core-binary", "gui-build", "git"],
+    "notes": "Mixed command using real Core/GuiSourceSession and Chrome UI smoke without Electron."
   },
   {
     "script": "test:startup",
@@ -456,8 +452,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["history"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build"],
-    "notes": "Native Electron writes and real Host/Core history with a local synthetic model."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build"],
+    "notes": "Zero-Electron Chromium Web workbench and real Host/Core history with a local synthetic model."
   },
   {
     "script": "test:architecture",
@@ -487,8 +483,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "design"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git"],
-    "notes": "Isolated desktop with deterministic SSE: streaming diagrams, zoom/pan/focus, table scrolling, Markdown copy and CSV download."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git"],
+    "notes": "Zero-Electron Web workbench with real Host/Core and deterministic SSE: streaming diagrams, zoom/pan/focus, table scrolling, Markdown copy and CSV download."
   },
   {
     "script": "test:conversation-flow",
@@ -541,7 +537,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "requires": ["browser", "core-binary", "git", "gui-build"],
     "ciSmoke": "queue"
   },
   {
@@ -812,7 +808,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["conversation"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "requires": ["browser", "core-binary", "git", "gui-build"],
     "ciSmoke": "conversation-derivation"
   },
   {
@@ -975,7 +971,7 @@
     "platforms": ["darwin"],
     "platformReason": "Native foreground-window SnapShots uses the macOS capture and modifier-pair backends.",
     "areas": ["desktop", "composer"],
-    "requires": ["browser", "git", "gui-build", "core-binary", "screen-recording"]
+    "requires": ["electron", "browser", "git", "gui-build", "core-binary", "screen-recording"]
   },
   {
     "script": "test:snapshots-native",
@@ -1043,16 +1039,16 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer", "settings", "conversation"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
-    "notes": "High-frequency journeys (no model → settings, send and queue during approval, task summary) with five deterministic UX checks: feedback within 400ms, no raw errors, no mixed language, no overlapping layers, no running status while awaiting approval."
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "notes": "High-frequency journeys in Chromium against headless GuiSourceSession and real Host/Core (no Electron): no model -> settings, send and queue during approval, task summary, with deterministic UX checks."
   },
   {
     "script": "test:web-journeys",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer", "settings", "conversation", "provider"],
-    "requires": ["electron", "browser", "core-binary", "git", "gui-build"],
-    "notes": "Business journeys in Chromium against the real Host web endpoint: browser approval, open project by path, send, approval with queued input, completion, reload, settings. Electron only bootstraps the library source once and is closed before the web journeys run."
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "notes": "Business journeys in Chromium against the real Host web endpoint using headless GuiSourceSession (no Electron): browser approval, open project by path, send, approval with queued input, completion, reload, side chat, archive, settings."
   },
   {
     "script": "test:desktop-upgrade-unit",
@@ -1112,11 +1108,11 @@
     "script": "test:web-partial-migration",
     "layer": "e2e",
     "platforms": ["darwin"],
-    "platformReason": "Upgrade acceptance from 0.1.18 to 0.1.19 uses /private/tmp, packaged Electron and real legacy data layouts on macOS.",
+    "platformReason": "Upgrade acceptance from 0.1.18 to 0.1.19 uses /private/tmp and real legacy data layouts on macOS.",
     "areas": ["lifecycle", "service"],
-    "requires": ["electron", "core-binary", "gui-build"],
+    "requires": ["browser", "core-binary", "gui-build"],
     "testFiles": ["scripts/support/published-source.mjs"],
-    "notes": "Web client against a partially migrated Host; needs AREAL_PARTIAL_CORE_SHA256 of the old Core."
+    "notes": "Web client in Chromium against a partially migrated Host with GuiSourceAdapter (no Electron); needs AREAL_PARTIAL_CORE_SHA256 of the old Core."
   },
   {
     "script": "test:session-load-performance",
@@ -1148,36 +1144,18 @@
   {
     "script": "test:connection-recovery",
     "layer": "e2e",
-    "platforms": ["darwin"],
+    "platforms": ["darwin", "linux"],
     "areas": ["recovery", "lifecycle", "conversation"],
-    "requires": [
-      "electron",
-      "browser",
-      "core-binary",
-      "native-runtime",
-      "gui-build",
-      "git",
-      "python3"
-    ],
-    "platformReason": "First pilot uses the macOS Electron owner and native runtime.",
-    "notes": "Real Host/Core and production web Renderer; request-bound faults and six business facts. No installed-package or 15-minute timer claim."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Real Host/Core, headless GuiSourceSession (no Electron), and production web Renderer; request-bound faults and six business facts. No installed-package or 15-minute timer claim."
   },
   {
     "script": "test:connection-recovery-counterexamples",
     "layer": "e2e",
-    "platforms": ["darwin"],
+    "platforms": ["darwin", "linux"],
     "areas": ["testing", "recovery"],
-    "requires": [
-      "electron",
-      "browser",
-      "core-binary",
-      "native-runtime",
-      "gui-build",
-      "git",
-      "python3"
-    ],
-    "platformReason": "Builds isolated macOS Renderer variants with a native Electron owner.",
-    "notes": "Opt-in fixed baseline and two known defect mutations; not a required smoke or full CI result."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Opt-in fixed baseline and two known defect mutations using headless GuiSourceSession (no Electron); not a required smoke or full CI result."
   },
   {
     "script": "test:connection-recovery-contracts",
@@ -1191,19 +1169,10 @@
   {
     "script": "test:connection-recovery-explore",
     "layer": "e2e",
-    "platforms": ["darwin"],
+    "platforms": ["darwin", "linux"],
     "areas": ["testing", "lifecycle", "conversation"],
-    "requires": [
-      "electron",
-      "browser",
-      "core-binary",
-      "native-runtime",
-      "gui-build",
-      "git",
-      "python3"
-    ],
-    "platformReason": "Uses the same macOS source Electron owner as the recovery pilot.",
-    "notes": "Bounded source Web recovery sequences with real Host/Core, data-only replay, exact business-failure shrinking and independent evidence; elective, no package or real idle timer claim."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Bounded source Web recovery sequences with real Host/Core and headless GuiSourceSession (no Electron), data-only replay, exact business-failure shrinking and independent evidence; elective, no package or real idle timer claim."
   },
   {
     "script": "test:ui-audit",

@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { AskPermissionIcon, AutoPermissionIcon } from "./permissionIcons.js";
+import { shouldRestoreComposerFocus } from "./ComposerModelMenu.js";
 import { Button } from "./components/ui/button.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import {
@@ -37,6 +39,8 @@ export function ComposerPermissionMenu({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const supported =
     !capabilitiesPending && (permissionsSupported === true || !!configuration?.permissions);
   const fullAccess =
@@ -112,6 +116,21 @@ export function ComposerPermissionMenu({
         )}
       </div>
     );
+  const permissionLabel = selected
+    ? t(selected.labelId)
+    : t(
+        effectiveValue === "readOnly"
+          ? "chat.permissions.readOnly"
+          : effectiveValue === "plan"
+            ? "chat.permissions.plan"
+            : effectiveValue === "auto"
+              ? "chat.permissions.auto"
+              : effectiveValue === "restricted"
+                ? "chat.permissions.restricted"
+                : effectiveValue === "unsupported"
+                  ? "chat.permissions.unsupported"
+                  : "chat.permissions.custom",
+      );
   return (
     <DropdownMenu>
       <span className="group/permission inline-flex" data-composer-collapse-priority="0">
@@ -119,31 +138,18 @@ export function ComposerPermissionMenu({
           <DropdownMenuTrigger
             render={
               <Button
+                ref={triggerRef}
                 type="button"
                 variant="ghost-subtle"
                 size="none"
                 disabled={disabled}
-                aria-label={t("chat.permissions.change")}
+                aria-label={`${t("chat.permissions.change")} · ${permissionLabel}`}
                 className="size-7 @xl/composer:w-auto group-data-[composer-compact=true]/permission:w-7"
               >
                 <span className="inline-flex items-center gap-1 px-0 @xl/composer:px-2 group-data-[composer-compact=true]/permission:px-0">
                   <Icon />
                   <span className="hidden @xl/composer:inline group-data-[composer-compact=true]/permission:hidden">
-                    {selected
-                      ? t(selected.labelId)
-                      : t(
-                          effectiveValue === "readOnly"
-                            ? "chat.permissions.readOnly"
-                            : effectiveValue === "plan"
-                              ? "chat.permissions.plan"
-                              : effectiveValue === "auto"
-                                ? "chat.permissions.auto"
-                                : effectiveValue === "restricted"
-                                  ? "chat.permissions.restricted"
-                                  : effectiveValue === "unsupported"
-                                    ? "chat.permissions.unsupported"
-                                    : "chat.permissions.custom",
-                        )}
+                    {permissionLabel}
                   </span>
                 </span>
               </Button>
@@ -152,12 +158,13 @@ export function ComposerPermissionMenu({
         </ControlHintTooltip>
       </span>
       <DropdownMenuContent
+        ref={contentRef}
         side="top"
         sideOffset={4}
         className="w-75"
         aria-label={t("chat.permissions.choose")}
         finalFocus={() => {
-          onClose();
+          if (shouldRestoreComposerFocus(triggerRef.current, contentRef.current)) onClose();
           return false;
         }}
       >

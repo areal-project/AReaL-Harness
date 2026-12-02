@@ -18,11 +18,9 @@ import {
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { validatePlan } from "./support/recovery-exploration.mjs";
-import { fixtureWorkbench } from "./support/desktop-fixture.mjs";
 import {
   assertApplicationStopped,
   cleanupSyntheticHostKeychain,
-  closeRecordedSmokeApplication,
   makeFixtureDirectoriesWritable,
   readFixtureHost,
   settleFixtureHostAfterQuit,
@@ -61,9 +59,9 @@ const report = {
   },
   cleanup: { status: "pending" },
   scope:
-    "Source Electron owner, real Host/Core and Chromium Renderer; local model; no installed-package or physical-device claim",
+    "Headless GuiSourceSession owner (no Electron), real Host/Core and Chromium Renderer; local model; no desktop shell, installed-package or physical-device claim",
 };
-let scene, model, desktop, env, browser, context, page, host, originalHost;
+let scene, model, workbenchHost, env, browser, context, page, host, originalHost;
 let originalHostCapturedDuringCleanup = false;
 let stage = "prerequisites";
 let explorationPlan;
@@ -132,15 +130,17 @@ async function projectStatus(projectId) {
   assert.ok(project, "Original project remains registered");
   return snapshotProject(project);
 }
-async function scheduleContext(desktopPage, projectId) {
-  const result = await fixtureWorkbench(desktopPage, "manage.read", {
-    operation: "taskScheduleContext",
-    projectId,
-    timeZone: "UTC",
-  }).catch((error) => {
-    if (!String(error.message).includes("scheduleHostUnavailable")) throw error;
-    return null;
-  });
+async function scheduleContext(projectId) {
+  const result = await workbenchHost
+    .gatewayRead("manage.read", {
+      operation: "taskScheduleContext",
+      projectId,
+      timeZone: "UTC",
+    })
+    .catch((error) => {
+      if (!String(error.message).includes("scheduleHostUnavailable")) throw error;
+      return null;
+    });
   return Number.isFinite(result?.coreNow) && { coreNow: result.coreNow };
 }
 function traceSocket(socket) {
@@ -623,8 +623,7 @@ async function exploreRecovery({ projectId, uiProjectId, modelSelection }) {
       );
       targetAssertion(
         "exploration-model-selection",
-        (await page.getByRole("button", { name: "选择模型", exact: true }).innerText()) ===
-          modelSelection,
+        (await page.getByRole("button", { name: /^选择模型/ }).innerText()) === modelSelection,
         "recovery must preserve model selection",
       );
       // 每个后续事件后复核已完成的提交，防止迟到重放发生在原发送断言之后。
@@ -746,21 +745,15 @@ try {
   assert.equal(buildIdentity.passed, true, "Source and actual build artifacts match");
   model = await startModel();
   scene = await createScene("areal-connection-recovery-");
-  env = await scene.environment("web", model.port);
+  workbenchHost = await scene.launchWebWorkbench("web", model.port);
+  env = workbenchHost.env;
   await persist("fixture-ownership.json", {
     scratch: scene.scratch,
     workspace: scene.project,
     serviceHome: env.AREAL_HARNESS_SERVICE_HOME,
     runnerPid: process.pid,
+    ownerMode: "headless-gui-source",
   });
-  desktop = await playwright._electron.launch({
-    executablePath: require("electron"),
-    args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), join(gui, "app")],
-    env,
-    timeout: 120000,
-  });
-  const desktopPage = await desktop.firstWindow();
-  await desktopPage.getByTestId("chat-input").first().waitFor({ timeout: 90000 });
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
   originalHost = await readFixtureHost(env);
@@ -770,11 +763,10 @@ try {
     hostId: host.hostId,
     generation: host.generation,
     pid: originalHost.pid,
-    electronPid: desktop.process().pid,
+    sourceId: workbenchHost.sourceId,
+    electronPid: null,
   });
-  const { port } = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json"), "utf8"),
-  );
+  const port = workbenchHost.port;
   const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
   browser = await playwright.chromium.launch({
     ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
@@ -935,14 +927,12 @@ try {
     "",
     "The regression requires an empty project without a Thread",
   );
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
-  const modelSelection = await page
-    .getByRole("button", { name: "选择模型", exact: true })
-    .innerText();
+  const modelSelection = await page.getByRole("button", { name: /^选择模型/ }).innerText();
   if (explorationMode) {
     const scheduleReady = await until(
-      () => scheduleContext(desktopPage, uiProjectId),
+      () => scheduleContext(uiProjectId),
       "the original owner scheduling connection is ready before exploration",
       30000,
       undefined,
@@ -987,7 +977,7 @@ try {
         assert.equal(operation.requestId, reply.activationId);
         assert.equal(operation.projectId, projectId);
         assert.equal(operation.result?.service?.generation, state.serviceGeneration);
-        if (!(await scheduleContext(desktopPage, uiProjectId))) return false;
+        if (!(await scheduleContext(uiProjectId))) return false;
         const confirmed = await projectStatus(projectId);
         if (confirmed.state !== "ready" || confirmed.serviceGeneration !== state.serviceGeneration)
           return false;
@@ -1154,10 +1144,7 @@ try {
     assert.equal(await readInput(), draft);
     assert.equal(await workbench.getAttribute("data-project-id"), uiProjectId);
     assert.equal(await workbench.getAttribute("data-thread-id"), "");
-    assert.equal(
-      await page.getByRole("button", { name: "选择模型", exact: true }).innerText(),
-      modelSelection,
-    );
+    assert.equal(await page.getByRole("button", { name: /^选择模型/ }).innerText(), modelSelection);
     await pass(
       stage,
       {
@@ -1394,58 +1381,24 @@ try {
       );
       assert.equal(current.pid, originalHost.pid, "Cleanup cannot target a replacement process");
     });
-  const pid = desktop?.process()?.pid;
-  const cleanupDialog = { prompted: false, fixtureAnswersNativeConfirmation: true };
-  const { nativeMessages } = require("@areal/workbench/node/native-i18n");
-  const quitPrompts = ["zh-CN", "en"].map((locale) => ({
-    message: nativeMessages["quit.question"][locale],
-    buttons: ["host.keepAndQuit", "host.stopAndQuit", "common.cancel"].map(
-      (id) => nativeMessages[id][locale],
-    ),
-  }));
-  desktop?.on("console", (message) => {
-    if (message.text() === "connection-journey:cleanup-keep-and-quit")
-      Object.assign(cleanupDialog, {
-        prompted: true,
-        choice: "keepBackgroundAndQuit",
-        response: 0,
-      });
-  });
-  if (desktop)
-    await cleanup("electron", () =>
-      closeRecordedSmokeApplication(desktop, 20000, async () => {
-        // 只回答产品的原生退出确认；仍由 GUI 完成退出和后台交接。
-        await desktop.evaluate(({ dialog }, prompts) => {
-          dialog.showMessageBox = async (...args) => {
-            const options = args.at(-1);
-            if (
-              !prompts.some(
-                (expected) =>
-                  options.message === expected.message &&
-                  options.buttons?.length === expected.buttons.length &&
-                  expected.buttons.every((button, index) => options.buttons[index] === button),
-              )
-            )
-              throw new Error("Unexpected native confirmation during fixture cleanup");
-            console.info("connection-journey:cleanup-keep-and-quit");
-            return { response: 0 };
-          };
-        }, quitPrompts);
-      }),
-    );
+  const cleanupDialog = {
+    prompted: false,
+    fixtureAnswersNativeConfirmation: false,
+    ownerMode: "headless-gui-source",
+  };
+  if (workbenchHost) await cleanup("gui-source", () => workbenchHost.close());
   await persist("cleanup-dialog.json", cleanupDialog);
   if (originalHost)
     await cleanup("host-settlement", async () => {
-      // 活跃 GUI 会按需唤醒 Host；先退出，再结算同一代 Host 的停止回执。
+      // 无头 source 关闭后，结算同一代 Host 的停止回执。
       const receipt = await settleFixtureHostAfterQuit(coreBin, env, out, {
         host: originalHost,
-        pid,
       });
       assert.equal(receipt?.state, "completed", "Original fixture Host stop is confirmed");
     });
   if (env)
     await cleanup("process-exit", () =>
-      assertApplicationStopped(coreBin, env, { pid, hostPid: originalHost?.pid }),
+      assertApplicationStopped(coreBin, env, { hostPid: originalHost?.pid }),
     );
   const cleanupEvidence = ["cleanup.json", "cleanup-dialog.json"];
   if (

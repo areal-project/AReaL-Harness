@@ -390,8 +390,8 @@ try {
   );
   assert.equal(service.dataDir, original.dataDir, "Core owns the GUI-imported data directory");
   if (await button("重试加载对话").isVisible()) await button("重试加载对话").click();
-  await button("选择模型").waitFor();
-  await button("选择模型").click();
+  await button(/^选择模型/).waitFor();
+  await button(/^选择模型/).click();
   await page.getByRole("radio", { name: "fixture-model", exact: true }).click();
   await page.keyboard.press("Escape");
   const id = await send(marker, 1);
@@ -490,7 +490,7 @@ try {
   await page.getByTestId("chat-view").getByText(reply, { exact: false }).waitFor();
   assert.ok(oldModel, "old GUI selected a concrete model");
   assert.deepEqual((await thread(id)).desktop.configuration.model, oldModel);
-  assert.match(await button("选择模型").innerText(), /fixture-model/);
+  assert.match(await button(/^选择模型/).innerText(), /fixture-model/);
   assert.equal(
     result.requests.filter((item) => item.conversation).length,
     2,

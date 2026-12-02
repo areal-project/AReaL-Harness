@@ -321,7 +321,7 @@ try {
     async () => (await workbench.getAttribute("data-project-id")) === projectId,
     "Workspace selected",
   );
-  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("tab", { name: "fixture", exact: true }).click();
   await page.locator('[data-model-value="fixture/fixture"]').getByRole("radio").click();
   await page.keyboard.press("Escape");

@@ -415,6 +415,55 @@ impl Engine {
         conversation: bool,
     ) -> Result<(Value, broadcast::Receiver<Value>)> {
         let started = std::time::Instant::now();
+        if conversation
+            && let Some(hit) = Box::pin(async {
+                let cell = self.lookup_cell(thread_id).await?;
+                let state = cell.state.lock().await;
+                let loaded = cell.state.is_loaded();
+                let archived = state.thread.desktop.as_ref().is_some_and(|d| d.archived);
+                let eligible_fast = !loaded || archived || state.active.is_none();
+                if eligible_fast {
+                    let expected_tail = (loaded && !archived)
+                        .then(|| crate::store::baseline::TailSignature::of(&state.thread));
+                    if let Some(stored) = self
+                        .store
+                        .read_baseline_for_live(thread_id, expected_tail)
+                        .await
+                    {
+                        let (ownership, _tasks) =
+                            self.ownership_and_lock(&state.thread, allowed).await;
+                        let mut live_metadata =
+                            crate::store::archive::own::thread_metadata_without_turns(
+                                &state.thread,
+                                false,
+                            );
+                        project_side_capacity(&mut live_metadata, state.active.as_ref());
+                        self.refresh_goal_usage(&mut live_metadata);
+                        if let Some(result) = crate::store::baseline::materialize_for_live(
+                            &stored,
+                            envelope.clone(),
+                            &live_metadata,
+                            json!(ownership),
+                            identity,
+                            max_bytes,
+                        ) {
+                            tracing::debug!(
+                                target: "areal::session_load",
+                                thread_id,
+                                source = "sqlite_baseline",
+                                total_ms = started.elapsed().as_secs_f64() * 1000.0,
+                                "conversation baseline"
+                            );
+                            return Ok::<_, Error>(Some((result, cell.events.subscribe())));
+                        }
+                    }
+                }
+                Ok(None)
+            })
+            .await?
+        {
+            return Ok(hit);
+        }
         let cell = self.raw_cell(thread_id).await?;
         let materialized = started.elapsed();
         let state = cell.state.lock().await;

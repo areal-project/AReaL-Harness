@@ -67,6 +67,11 @@ test("Phone connection settings keep the main path short and the network consent
     assert.doesNotMatch(html, /选择连接方式/);
     assert.doesNotMatch(html, />添加设备</, "add device needs a ready entry");
     assert.match(html, /还没有设备/);
+    assert.match(html, /中继方式与高级选项/);
+    assert.ok(
+      html.indexOf("还没有设备") < html.indexOf("中继方式与高级选项"),
+      "device list should appear above folded relay options",
+    );
     // 高级网络设置仍保留原有确认流程。
     assert.match(html, /高级网络设置/);
     assert.match(html, /Tailscale Serve/);
@@ -251,6 +256,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${vite.resolvedUrls.local[0]}remote-settings-test`);
+    await page.locator("summary").filter({ hasText: "中继方式与高级选项" }).click();
     await page.locator("summary").filter({ hasText: "使用已有外部服务" }).click();
     const origin = page.getByRole("textbox", { name: "Relay HTTPS 来源" });
     const code = page.getByLabel("管理员一次性登记码", { exact: true });
@@ -346,6 +352,221 @@ test("relay enrollment retains failed input and invitations render QR images in 
     assert.equal(await page.getByLabel("配对链接", { exact: true }).inputValue(), nativePayload);
     if (process.env.AREAL_REMOTE_SETTINGS_SCREENSHOT)
       await page.screenshot({ path: process.env.AREAL_REMOTE_SETTINGS_SCREENSHOT, fullPage: true });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await vite.close();
+  }
+});
+
+test("hosted Bot relay drives the default onboarding path, inline sign-in, migration notice, and offline fallback", async () => {
+  const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
+  const { chromium } = appRequire("playwright-core");
+  const hostedQr = await appRequire("qrcode").toDataURL(
+    "https://gateway.example.org/bot/relay/#host=h1&room=r1&invite=i1",
+  );
+  const vite = await createServer({
+    root: fileURLToPath(new URL("../renderer/", import.meta.url)),
+    configFile: fileURLToPath(new URL("../renderer/vite.config.ts", import.meta.url)),
+    plugins: [
+      {
+        name: "hosted-relay-browser-fixture",
+        configureServer(server) {
+          server.middlewares.use(async (request, response, next) => {
+            if (request.url !== "/hosted-relay-test") return next();
+            response.setHeader("Content-Type", "text/html");
+            response.end(
+              await server.transformIndexHtml(
+                request.url,
+                '<html class="dark"><body><div id="root"></div><script type="module" src="/hosted-relay-fixture.jsx"></script></body></html>',
+              ),
+            );
+          });
+        },
+        resolveId(id) {
+          if (id === "/hosted-relay-fixture.jsx") return "\0hosted-relay-fixture.jsx";
+        },
+        load(id) {
+          if (id !== "\0hosted-relay-fixture.jsx") return;
+          return `
+          import React from 'react';
+          import { createRoot } from 'react-dom/client';
+          import { IntlProvider } from 'react-intl';
+          import { catalogs } from '/src/i18n/messages.ts';
+          import { MobileSettings } from '/src/settings/MobileSettings.tsx';
+          import '/src/styles.css';
+          import '/src/workbench.css';
+          let signedIn = false;
+          let state = {
+            enabled: false,
+            connected: false,
+            relay: '',
+            relayError: '',
+            directEnabled: false,
+            deviceGrants: [],
+            pending: [],
+            relayService: {
+              local: { phase: 'stopped', address: '', error: '', version: '' },
+              deployment: null,
+              job: null,
+              botGateway: {
+                available: false,
+                configured: true,
+                signedIn: false,
+                source: 'default',
+                migratedFromLocal: true,
+                relayBase: 'https://gateway.example.org/bot/relay',
+              },
+              profiles: [],
+            },
+          };
+          window.setHostedOffline = () => {
+            state = {
+              ...state,
+              enabled: true,
+              connected: false,
+              relay: 'https://gateway.example.org/bot/relay',
+              relayError: '无法连接默认托管中继，请确认已接入公司网络或开启 VPN；同局域网下也可临时切回本机中继',
+              relayService: {
+                ...state.relayService,
+                botGateway: {
+                  ...state.relayService.botGateway,
+                  available: true,
+                  signedIn: true,
+                  migratedFromLocal: true,
+                },
+                profiles: [{ origin: 'https://gateway.example.org/bot/relay', kind: 'bot', active: true }],
+              },
+            };
+          };
+          const bots = {
+            available: () => true,
+            login: async ({ username }) => {
+              signedIn = true;
+              state = {
+                ...state,
+                relayService: {
+                  ...state.relayService,
+                  botGateway: {
+                    ...state.relayService.botGateway,
+                    available: true,
+                    signedIn: true,
+                    migratedFromLocal: false,
+                  },
+                },
+              };
+              return { ok: true, status: 200, user: { id: 'u1', username, displayName: username, avatarColor: '#fff', status: 'active' } };
+            },
+            register: async () => ({ ok: true, status: 201 }),
+          };
+          window.hostedEnableMode = 'connected';
+          window.requests = [];
+          const action = async (_, request) => {
+            window.requests.push(request);
+            if (request.operation === 'enable' && request.authMode === 'bot') {
+              if (window.hostedEnableMode === 'fail') {
+                throw new Error('Unable to reach hosted relay');
+              }
+              const isConnected = window.hostedEnableMode === 'connected';
+              state = {
+                ...state,
+                enabled: true,
+                connected: isConnected,
+                relay: 'https://gateway.example.org/bot/relay',
+                relayError: isConnected ? '' : '无法连接默认托管中继，请确认已接入公司网络或开启 VPN；同局域网下也可临时切回本机中继',
+                relayService: {
+                  ...state.relayService,
+                  botGateway: { ...state.relayService.botGateway, available: signedIn, signedIn },
+                  profiles: [{ origin: 'https://gateway.example.org/bot/relay', kind: 'bot', active: true }],
+                },
+              };
+            }
+            if (request.operation === 'relayServiceStartLocal') {
+              state = {
+                ...state,
+                enabled: true,
+                connected: true,
+                relay: 'http://192.168.50.20:47820',
+                relayError: '',
+                relayService: {
+                  ...state.relayService,
+                  local: { phase: 'running', address: 'http://192.168.50.20:47820', error: '', version: '' },
+                  profiles: [{ origin: 'http://192.168.50.20:47820', kind: 'local', active: true }],
+                },
+              };
+            }
+            if (request.operation === 'pair') {
+              return {
+                payload: 'https://gateway.example.org/bot/relay/#host=h1&room=r1&invite=i1',
+                qr: ${JSON.stringify(hostedQr)},
+                expiresAt: Date.now() + 120000,
+              };
+            }
+            return structuredClone(state);
+          };
+          createRoot(document.getElementById('root')).render(
+            React.createElement(IntlProvider, { locale: 'zh-CN', messages: catalogs['zh-CN'] },
+              React.createElement(MobileSettings, { action, projects: [], bots }))
+          );`;
+        },
+      },
+    ],
+    resolve: { alias: { "@": fileURLToPath(new URL("../renderer/src/", import.meta.url)) } },
+    server: { host: "127.0.0.1", port: 0 },
+    oxc: { jsx: { runtime: "automatic" } },
+  });
+  let browser;
+  try {
+    await vite.listen();
+    browser = await chromium.launch({
+      headless: true,
+      ...(process.env.AREAL_GUI_TEST_BROWSER
+        ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
+        : { channel: "chrome" }),
+    });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${vite.resolvedUrls.local[0]}hosted-relay-test`);
+    // 未登录态：主按钮引导登录 Bot，且展示本机中继已暂停的迁移提示。
+    await page.getByRole("button", { name: "登录 Bot 账号开启手机连接", exact: true }).waitFor();
+    await page.getByRole("status").filter({ hasText: "原默认本机中继已暂停" }).waitFor();
+    // 1. 首次登记网络失败（!state.enabled）时，主卡也必须出现快捷切回本机局域网中继按钮。
+    await page.evaluate(() => {
+      window.hostedEnableMode = "fail";
+    });
+    await page.getByRole("button", { name: "登录 Bot 账号开启手机连接", exact: true }).click();
+    await page.getByLabel("用户名", { exact: true }).fill("alice");
+    await page.getByLabel("密码", { exact: true }).fill("secret123");
+    await page.getByRole("button", { name: "登录并开启手机连接", exact: true }).click();
+    const fallbackBtn = page.getByRole("button", { name: "临时切回本机局域网中继", exact: true });
+    await fallbackBtn.waitFor();
+
+    // 2. 等待托管中继建连期间手动切回本机，旧轮询必须取消且不得误弹二维码。
+    await page.evaluate(() => {
+      window.hostedEnableMode = "connecting";
+    });
+    await page.getByRole("button", { name: "开启并添加手机", exact: true }).click();
+    await fallbackBtn.waitFor();
+    await fallbackBtn.click();
+    await page.getByRole("status").filter({ hasText: "已选择本机 Relay" }).waitFor();
+    await page.waitForTimeout(900);
+    assert.equal(
+      await page.getByRole("dialog").count(),
+      0,
+      "stale hosted wait must not open QR after switching to local",
+    );
+
+    // 3. 托管中继成功连接时，一键开启直接弹出二维码。
+    await page.evaluate(() => {
+      window.hostedEnableMode = "connected";
+    });
+    await page.evaluate(() => window.setHostedOffline());
+    await fallbackBtn.waitFor();
+    assert.match(await page.locator(".remote-status-text").innerText(), /公司网络或开启 VPN/);
+    await fallbackBtn.click();
+    await page.getByRole("status").filter({ hasText: "已选择本机 Relay" }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

@@ -39,6 +39,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
         self.assertEqual(manifest["schemaVersion"], 1)
         tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
         journeys.validate_path_patterns(manifest, tracked)
+        journeys.validate_recipes(manifest, ROOT, tracked)
 
     def test_message_render_children_select_history_journeys_without_overmatching_siblings(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -95,6 +96,12 @@ class ArchitectureAndJourneys(unittest.TestCase):
             ["conversation-submit"],
         )
         self.assertEqual(
+            journeys.affected(
+                [".agents/skills/verify-areal-harness/features/conversation-chat.md"]
+            ),
+            ["conversation-submit"],
+        )
+        self.assertEqual(
             journeys.affected(["core/host/src/client.rs"]),
             [
                 "conversation-submit",
@@ -103,6 +110,40 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 "connection-recovery",
             ],
         )
+
+    def test_recipe_validation_and_coverage_gap_view(self):
+        manifest = journeys.load_manifest()
+        tests = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
+        for bad_ref in (
+            ".agents/skills/verify-areal-harness/features/nonexistent.md",
+            ".agents/skills/verify-areal-harness/features/conversation-chat.md#missing-anchor",
+        ):
+            broken = copy.deepcopy(manifest)
+            broken["journeys"][0]["recipes"] = [bad_ref]
+            with self.subTest(bad_ref=bad_ref), self.assertRaises(ValueError):
+                journeys.validate_recipes(broken, ROOT, tracked)
+        view = journeys.coverage_view(manifest, tests)
+        submit = next(row for row in view["journeys"] if row["id"] == "conversation-submit")
+        self.assertIn("mobile", submit["unverifiedSurfaces"])
+        self.assertEqual(submit["artifacts"]["packagedApp"], "unverified")
+        web_check = next(c for c in submit["checks"] if c["id"] == "smoke:test:web-journeys")
+        self.assertTrue(web_check["linuxWebCoreEligible"])
+        ux_check = next(c for c in submit["checks"] if c["id"] == "smoke:test:ux-journeys")
+        self.assertTrue(ux_check["linuxWebCoreEligible"])
+        stop_row = next(row for row in view["journeys"] if row["id"] == "host-stop-reopen")
+        self.assertFalse(stop_row["checks"][0]["linuxWebCoreEligible"])
+
+    def test_linux_web_core_matrix_selects_headless_real_core_web_journeys_only(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan = scope.build_plan(["core/host/src/client.rs"], {"baseRevision": "base"}, manifest)
+        web_core = scope.linux_web_core_matrix(plan, manifest)["include"]
+        scripts = {row["script"] for row in web_core}
+        self.assertIn("test:web-journeys", scripts)
+        self.assertIn("test:ux-journeys", scripts)
+        self.assertIn("test:connection-recovery", scripts)
+        self.assertNotIn("test:stop-reopen", scripts)
+        self.assertNotIn("test:history-compat", scripts)
 
     def test_shared_boundaries_select_existing_journey_checks_and_dependencies(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())

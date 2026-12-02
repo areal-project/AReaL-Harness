@@ -31,6 +31,14 @@
         "smoke:test:conversation-reading"
       ],
       "evidenceCheck": "smoke:test:web-journeys",
+      "recipes": [
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-open-project",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-send-approve",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-queue",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-switch-model",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-cancel-continue",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-reload-archive"
+      ],
       "boundaries": ["request-admission", "history-projection", "provider-configuration"]
     },
     {
@@ -74,7 +82,11 @@
         "cleanupSettled"
       ],
       "checks": ["smoke:test:stop-reopen"],
-      "evidenceCheck": "smoke:test:stop-reopen"
+      "evidenceCheck": "smoke:test:stop-reopen",
+      "recipes": [
+        ".agents/skills/verify-areal-harness/features/cli-and-host.md#host-status-web",
+        ".agents/skills/verify-areal-harness/features/cli-and-host.md#service-inventory"
+      ]
     },
     {
       "id": "connection-recovery",
@@ -102,6 +114,7 @@
       ],
       "checks": ["smoke:test:connection-recovery"],
       "evidenceCheck": "smoke:test:connection-recovery",
+      "recipes": ["docs/design/recovery-verification-map.md#探索与回放"],
       "boundaries": ["request-admission", "host-lifecycle", "history-projection"]
     },
     {

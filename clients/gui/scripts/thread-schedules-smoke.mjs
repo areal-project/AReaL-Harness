@@ -893,7 +893,7 @@ try {
     await createProjectConversation(page, "demo");
     await page.getByTestId("composer-model-trigger").click();
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
-    await page.getByRole("button", { name: "更改权限", exact: true }).click();
+    await page.getByRole("button", { name: /^更改权限/ }).click();
     await page.getByRole("menuitemradio", { name: /^完全访问/ }).click();
     sourceThreadId = await send(
       "THREAD_SCHEDULE_CREATE_A 以后每天九点按刚才的方法检查项目并汇报。",

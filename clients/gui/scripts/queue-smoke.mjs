@@ -2,9 +2,10 @@ import { makeTempDir } from "./support/temp.mjs";
 import { readDesktopSnapshot } from "./support/desktop-fixture.mjs";
 import {
   assertApplicationStopped,
-  closeRecordedSmokeApplication,
+  cleanupSyntheticHostKeychain,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
+import { launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import {
@@ -15,7 +16,6 @@ import {
 } from "./smoke-navigation.mjs";
 import assert from "node:assert/strict";
 
-import { createRequire } from "node:module";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,9 +23,6 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const desktop = join(gui, "app");
-const require = createRequire(join(desktop, "package.json"));
-const { _electron: electron } = require("playwright-core");
 const root = resolve(gui, "../..");
 const binary = process.env.AREAL_GUI_EXECUTABLE
   ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources/areal-core/bin/areal")
@@ -109,7 +106,7 @@ const env = {
 };
 delete env.AREAL_CORE_WORKSPACE;
 if (process.env.AREAL_GUI_EXECUTABLE) delete env.AREAL_CORE_BIN;
-let app,
+let session,
   page,
   passed = false;
 const errors = [],
@@ -238,41 +235,23 @@ async function shot(name) {
   frames.push(name + ".png");
 }
 async function launch() {
-  app = await electron.launch({
-    executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
-    args: process.env.AREAL_GUI_EXECUTABLE ? [] : [desktop],
+  session = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
-  });
-  app.process().stderr.on("data", (d) => {
-    if (String(d).includes("Error")) process.stderr.write(d);
-  });
-  // 原生异常弹窗可能阻塞 IPC；只观测错误栈，不改变默认异常处理。
-  await app.evaluate(
-    (_, path) => {
-      process.on("uncaughtExceptionMonitor", (error) => {
-        process.getBuiltinModule("fs").appendFileSync(path, `${error.stack ?? error}\n`);
-      });
+    desktopConfig: deployment,
+    viewport: { width: 1440, height: 960 },
+    setupPage: async (target) => {
+      await target.routeWebSocket(/\/host\/socket$/, proxyHostSocket);
+      target.setDefaultTimeout(15000);
+      target.on("pageerror", (e) => errors.push(e.message));
     },
-    join(scratch, "main-exceptions.log"),
-  );
-  page = await app.firstWindow();
-  await page.routeWebSocket(/\/host\/socket$/, proxyHostSocket);
-  page.setDefaultTimeout(15000);
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.locator("[data-testid=areal-workbench]").waitFor({ timeout: 120000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+  });
+  page = session.page;
 }
 async function quit() {
-  if (!app) return;
-  await closeRecordedSmokeApplication(app, 20000, async () => {
-    await app.evaluate(({ dialog }) => {
-      dialog.showMessageBox = async (...args) => ({
-        response: args.at(-1).message === "退出 AReaL Harness？" ? 0 : 1,
-      });
-    });
-  });
-  app = null;
+  if (!session) return;
+  await session.close();
+  session = null;
 }
 console.log("GUI evidence:", scratch);
 try {
@@ -280,20 +259,7 @@ try {
   await page.evaluate(() => localStorage.setItem("areal-gui:theme", "data-dense"));
   await page.reload();
   await page.getByTestId("areal-workbench").waitFor();
-  assert.deepEqual(
-    await app.evaluate(({ BrowserWindow }) => {
-      const p = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
-      return {
-        sandbox: p.sandbox,
-        contextIsolation: p.contextIsolation,
-        nodeIntegration: p.nodeIntegration,
-      };
-    }),
-    { sandbox: true, contextIsolation: true, nodeIntegration: false },
-  );
-  await app.evaluate(({ dialog }, workspace) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
-  }, workspace);
+  page.once("dialog", (dialog) => dialog.accept(workspace));
   await button("不在项目中工作").click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await until((s) => project(s)?.state?.connected, "project ready");
@@ -332,7 +298,7 @@ try {
     "provider catalog",
   );
   const input = () => page.getByTestId("chat-input");
-  await button("选择模型").click();
+  await button(/^选择模型/).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   await input().fill("hold queue");
   await button("发送").click();
@@ -347,8 +313,8 @@ try {
   assert.equal(project(await state()).configurations[tid].profile.id, "standard");
   assert.equal(project(await state()).configurations[tid].profile.revision, "v1");
   const key = `areal-gui:draft:${pid}:${tid}`;
-  const queue = (s) => project(s).state.queues[tid];
-  const pending = (s) => queue(s).items.filter((i) => i.status === "pending");
+  const queue = (s) => project(s)?.state?.queues?.[tid];
+  const pending = (s) => queue(s)?.items?.filter((i) => i.status === "pending") ?? [];
   const row = (text) =>
     page
       .locator(".composer-queue-row")
@@ -489,19 +455,20 @@ try {
   await input().fill("另一对话草稿");
   await selectConversation(page, tid);
   assert.equal(await input().textContent(), "切换后保留的编辑");
+  await until((s) => queue(s)?.paused === true, "paused queue projected after navigation");
   assert.equal(queue(await state()).paused, true);
   assert.equal(await page.getByTestId("composer-queued-attachment").count(), 1);
   checks.push(
     "task navigation preserves queued edit body and retained attachment without resuming queue or touching another draft",
   );
-  await resizeConversation(app, page, 520, 760);
+  await resizeConversation(null, page, 520, 760);
   assert.equal(
     await page.locator(".composer-queue").evaluate((e) => e.scrollWidth <= e.clientWidth),
     true,
   );
   assert.ok(await button("保存排队消息").isVisible());
   await shot("04-narrow-editing");
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+  await page.setViewportSize({ width: 1440, height: 960 });
   await button("展开侧栏").click();
   await input().fill("3 已编辑");
   const uploadsBeforeQueuedPaste = (
@@ -730,19 +697,17 @@ try {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-  const quitPid = app?.process()?.pid ?? null;
   try {
     await quit();
   } catch (error) {
     passed = false;
     process.exitCode = 1;
-    errors.push(`Electron cleanup: ${error.message}`);
+    errors.push(`Web workbench cleanup: ${error.message}`);
   }
   if (originalHost) {
     try {
       const receipt = await settleFixtureHostAfterQuit(binary, env, scratch, {
         host: originalHost,
-        pid: quitPid,
       });
       assert.equal(receipt?.state, "completed", "original fixture Host stop remains UNKNOWN");
       checks.push("explicit fixture Host stop completes with matching original project receipts");
@@ -752,17 +717,7 @@ try {
       errors.push(`Host cleanup: ${error.message}`);
     }
   }
-  const mainFailures = await readFile(join(scratch, "main-exceptions.log"), "utf8").catch(
-    (error) => {
-      if (error.code !== "ENOENT") throw error;
-      return "";
-    },
-  );
-  if (mainFailures) {
-    passed = false;
-    process.exitCode = 1;
-    errors.push(mainFailures);
-  }
+  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch(() => {});
   try {
     await assertApplicationStopped(binary, env, stoppingAdapter);
     checks.push("explicit Host stop leaves the isolated adapter and all Core generations stopped");
@@ -808,8 +763,9 @@ try {
         binary,
         platform: process.platform,
         arch: process.arch,
-        runtime: "real Electron + real Rust Core/Runtime + deterministic local HTTP/SSE model",
-        nativeDialogs: "project picker and archive/quit confirmations injected",
+        runtime:
+          "Headless GuiSourceSession (no Electron) + real Rust Host/Core/Runtime + Chromium Renderer + deterministic local HTTP/SSE model",
+        nativeDialogs: "Web prompt dialog accepted for workspace selection",
         scratch,
         frames,
         checks,
