@@ -722,6 +722,7 @@ pub(super) fn find_candidate_bot_profile(
             && !owner_user_id.is_empty()
             && p["ownerUserId"].as_str() == Some(owner_user_id)
     });
+    // 过渡：到 0.2.0 删；兼容早期未写入 ownerUserId 的 Bot relayProfile。
     let legacy = profiles.iter().find(|p| {
         p["kind"] == "bot"
             && p["origin"] == relay_base
@@ -729,6 +730,7 @@ pub(super) fn find_candidate_bot_profile(
                 .and_then(Value::as_str)
                 .is_none_or(|s| s.is_empty())
     });
+    // 过渡：到 0.2.0 删；移除无 ownerUserId 的旧 Bot relayProfile 兜底。
     let chosen = exact.or(legacy)?;
     let room = chosen["room"].as_str()?.trim();
     let capability = chosen["capability"].as_str()?.trim();
@@ -1348,15 +1350,15 @@ mod local_relay_tests {
     }
 
     #[test]
-    fn local_relay_migration_targets_only_legacy_local_and_never_touches_custom_external() {
+    fn local_relay_migration_targets_only_previous_local_and_never_touches_custom_external() {
         let hosted = Some("https://gateway.example.org/bot/relay");
-        let legacy_local = json!({
+        let previous_local = json!({
             "enabled": true,
             "relay": "http://192.168.1.10:47820",
             "relayLocal": { "enabled": true, "origin": "http://192.168.1.10:47820", "port": 47820 }
         });
-        assert!(should_migrate_local_relay(&legacy_local, hosted));
-        assert!(!should_migrate_local_relay(&legacy_local, None));
+        assert!(should_migrate_local_relay(&previous_local, hosted));
+        assert!(!should_migrate_local_relay(&previous_local, None));
 
         // Explicit external HTTPS relay must never be migrated whether enabled OR disabled!
         let custom_external_enabled = json!({
@@ -1379,8 +1381,8 @@ mod local_relay_tests {
             hosted
         ));
 
-        // Disabled legacy local relay preserves enabled=false (never re-enables remote entry).
-        let mut disabled_local = legacy_local.clone();
+        // Disabled previous local relay preserves enabled=false (never re-enables remote entry).
+        let mut disabled_local = previous_local.clone();
         disabled_local["enabled"] = json!(false);
         assert!(should_migrate_local_relay(&disabled_local, hosted));
         apply_local_to_hosted_migration(
@@ -1393,12 +1395,12 @@ mod local_relay_tests {
         assert_eq!(disabled_local["relayLocal"]["migratedToHosted"], false);
 
         // Once migrationHandled is true (e.g. user re-enabled local relay manually), never re-migrate.
-        let mut user_re_enabled = legacy_local.clone();
+        let mut user_re_enabled = previous_local.clone();
         user_re_enabled["relayLocal"]["migrationHandled"] = json!(true);
         assert!(!should_migrate_local_relay(&user_re_enabled, hosted));
 
         // Signed-in migration binds ownerUserId and never matches another user's cached room.
-        let mut signed_in_cfg = legacy_local.clone();
+        let mut signed_in_cfg = previous_local.clone();
         let room_a = "a".repeat(64);
         apply_local_to_hosted_migration(
             &mut signed_in_cfg,
@@ -1425,7 +1427,7 @@ mod local_relay_tests {
         );
 
         // Signed-out migration pauses local relay auto-start without enabling an invalid relay.
-        let mut signed_out_cfg = legacy_local.clone();
+        let mut signed_out_cfg = previous_local.clone();
         apply_local_to_hosted_migration(
             &mut signed_out_cfg,
             LocalMigrationOutcome::PausePendingSignIn,

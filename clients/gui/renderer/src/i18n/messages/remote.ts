@@ -2055,7 +2055,7 @@ export const remoteMessages = {
   "settings.mobileConnect.migratedSignInNotice": {
     "zh-CN":
       "原默认本机中继已暂停，登录 Bot 账号即可切换至更稳定的默认托管中继；如需继续使用本机中继，可在下方“中继方式与高级选项”重新开启。",
-    en: "Legacy local relay has been paused. Sign in to your Bot account to switch to the hosted relay, or re-enable local relay in the options below.",
+    en: "The previous default local relay has been paused. Sign in to your Bot account to switch to the hosted relay, or re-enable local relay in the options below.",
   },
   "settings.mobileConnect.hostedRelayOfflineDescription": {
     "zh-CN":
