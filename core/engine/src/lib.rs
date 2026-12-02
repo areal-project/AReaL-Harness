@@ -23,6 +23,7 @@ mod request_meter;
 mod session_name;
 mod sessions;
 mod store;
+pub use store::baseline::PersistedBaseline;
 pub use store::persisted::PersistedConversation;
 mod task_mode;
 pub use areal_plugins::PluginComponentId;
@@ -740,7 +741,7 @@ impl Engine {
                 false,
             );
         }
-        Ok(Arc::new(Self {
+        let engine = Arc::new(Self {
             permissions: permissions::Permissions {
                 config: Default::default(),
                 project: Mutex::new(project_permissions),
@@ -776,7 +777,31 @@ impl Engine {
             workgroups: std::sync::OnceLock::new(),
             automatic_workgroups: std::sync::OnceLock::new(),
             workspace_gate: Arc::new(RwLock::new(())),
-        }))
+        });
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let bg = Arc::downgrade(&engine);
+            engine.tasks.spawn(async move {
+                // 低优先级可续跑回填：为尚未生成首屏投影的已有本地会话补齐 baseline.sqlite3，
+                // 逐条让出调度，并在停机取消时立刻退出。
+                let Some(owner) = bg.upgrade() else {
+                    return;
+                };
+                let ids = owner.store.baseline_thread_ids();
+                let max_bytes = owner.limits.max_history_bytes;
+                drop(owner);
+                for id in ids {
+                    let Some(owner) = bg.upgrade() else {
+                        return;
+                    };
+                    if owner.shutdown.is_cancelled() {
+                        return;
+                    }
+                    let _ = owner.store.backfill_baseline_one(id, max_bytes).await;
+                    tokio::task::yield_now().await;
+                }
+            });
+        }
+        Ok(engine)
     }
     pub fn model_name(&self) -> String {
         self.default_model().name().into()
@@ -1022,11 +1047,15 @@ impl Engine {
                 "session history limit reached; start a new thread".into(),
             ));
         }
-        self.store
+        let file_stamp = self
+            .store
             .save_encoded(&thread.id, bytes)
             .instrument(info_span!("persist_thread", areal.thread.id = %thread.id))
             .await
             .map_err(|e| Error::Storage(e.to_string()))?;
+        if let Some(file_stamp) = file_stamp {
+            self.store.publish_baseline(thread, file_stamp).await;
+        }
         self.task_modes
             .directory
             .publish_thread(&thread.id, attention, true);

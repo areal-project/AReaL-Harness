@@ -171,7 +171,7 @@ function ConversationContent() {
                       message={loadState.detail || t(loadState.message)}
                       detail={viewFailure ? diagnosticDetail(viewFailure) : undefined}
                     />
-                  ) : loadState.kind === "starting" ? (
+                  ) : loadState.kind === "starting" && startup.isCloudSession ? (
                     <p>{t(loadState.message)}</p>
                   ) : (
                     <DelayedVisible active>

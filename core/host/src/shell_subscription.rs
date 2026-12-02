@@ -23,6 +23,7 @@ pub(super) struct ReadModels {
     cached: RefCell<Option<(Value, ShellView)>>,
     online: RefCell<BTreeMap<String, Online>>,
     persisted_capacity: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
+    baseline_capacity: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
 }
 #[derive(Clone)]
 struct Online {
@@ -60,6 +61,12 @@ impl ReadModels {
     pub(super) fn persisted_capacity(&self) -> std::sync::Arc<tokio::sync::Semaphore> {
         self.persisted_capacity
             .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(6)))
+            .clone()
+    }
+
+    pub(super) fn baseline_capacity(&self) -> std::sync::Arc<tokio::sync::Semaphore> {
+        self.baseline_capacity
+            .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(64)))
             .clone()
     }
 

@@ -14,6 +14,7 @@ import "./workbench.css";
 import { TooltipProvider } from "./components/ui/tooltip.js";
 import { App } from "./App.js";
 import { initializeDesktopServices } from "./desktop-services.js";
+import { createDesktopSessionCache } from "./desktop-session-cache.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices } from "./host-services.js";
 import { call } from "./services.js";
@@ -22,6 +23,8 @@ const desktop = initializeDesktopServices(
   subscribeApplicationPreferences,
 );
 async function start() {
+  const origin = desktop ? "areal-ui://app" : location.origin;
+  const sessionCache = createDesktopSessionCache(origin);
   const services = createHostReadServices(desktop, {
     bootstrap:
       desktop?.getHostTicket ??
@@ -29,7 +32,8 @@ async function start() {
         const { getBrowserHostBootstrap } = await import("./browser-host-bootstrap.js");
         return getBrowserHostBootstrap();
       }),
-    origin: desktop ? "areal-ui://app" : location.origin,
+    origin,
+    cache: sessionCache,
     events: window,
   });
   // 读模型与命令探针：让桌面冒烟脚本观测与界面同源的 Host 读模型并复用同一命令路由，不增加额外 WebSocket。

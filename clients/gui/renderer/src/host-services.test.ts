@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { HostClientOptions, JsonObject, ShellProject, SourceNavigation } from "@areal/client";
+import type {
+  HostClientOptions,
+  JsonObject,
+  SessionRead,
+  ShellProject,
+  SourceNavigation,
+} from "@areal/client";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import {
   configurationIdentity,
@@ -3257,5 +3263,1220 @@ it("keeps queue projection during transient Host WebSocket reconnect on the same
     expect(reconnectingSnap.state.queues?.thread?.paused).toBe(true);
   } finally {
     releaseReconnect?.();
+  }
+});
+
+it("suppresses stale queues and interactions on same-generation cached display preview until fresh baseline arrives", async () => {
+  let openCalls = 0;
+  let releaseSecondOpen: (() => void) | undefined;
+  const secondOpen = new Promise<void>((resolve) => {
+    releaseSecondOpen = resolve;
+  });
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+      persistedHistory: true,
+    },
+    transport: {
+      close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-cache-1",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  summaries: {
+                    state: "fresh",
+                    items: [
+                      { id: "thread-a", desktop: { archived: false } },
+                      { id: "thread-b", desktop: { archived: false } },
+                    ],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.open") {
+          const threadId = String(params.threadId);
+          openCalls += 1;
+          if (threadId === "thread-a" && openCalls > 2) await secondOpen;
+          return {
+            ...identity,
+            subscriptionId: `sub-${openCalls}`,
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: project.serviceGeneration,
+            threadId,
+            view: "conversation",
+            snapshot: {
+              ...observation,
+              thread: {
+                ...observation.thread,
+                id: threadId,
+                sessionId: threadId,
+                desktop: {
+                  archived: false,
+                  ...(threadId === "thread-a" && openCalls === 1
+                    ? {
+                        queue: {
+                          revision: 3,
+                          paused: false,
+                          items: [
+                            { id: "q1", status: "pending", input: [{ type: "text", text: "old" }] },
+                          ],
+                        },
+                        interactions: [
+                          {
+                            threadId: "thread-a",
+                            requestId: "approval-1",
+                            turnId: "latest-turn",
+                            kind: "approval",
+                            status: "pending",
+                            argumentsDigest: "a".repeat(64),
+                          },
+                        ],
+                        interactionRevision: 4,
+                      }
+                    : {}),
+                },
+              },
+            },
+          };
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread-a" });
+    const initial = (await services.snapshot()).projects[0];
+    expect(initial.state.queues?.["thread-a"]?.revision).toBe(3);
+    expect(initial.state.interactions?.["thread-a"]?.data).toHaveLength(1);
+
+    // 切去 thread-b，再切回 thread-a（第二次 open 挂起以观察同步展示缓存态）
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread-b" });
+    expect(services.reads!.hasCachedSession?.({ projectId: "alias", threadId: "thread-a" })).toBe(
+      true,
+    );
+    const revisit = services.reads!.selectSession({ projectId: "alias", threadId: "thread-a" });
+    const cachedSnap = (await services.snapshot()).projects[0];
+    // 同步命中纯历史展示缓存：正文立即存在且绝不复活旧队列或旧审批交互。
+    expect(cachedSnap.state.threads["thread-a"]).toBeDefined();
+    expect(cachedSnap.state.queues?.["thread-a"]).toBeUndefined();
+    expect(cachedSnap.state.interactions?.["thread-a"]).toBeUndefined();
+
+    releaseSecondOpen?.();
+    await revisit;
+  } finally {
+    releaseSecondOpen?.();
+    disposeHostReadServices(services);
+  }
+});
+
+it("synchronously hits cached persisted history on revisit without flashing loading", async () => {
+  let persistedCalls = 0;
+  let releaseRevisit: (() => void) | undefined;
+  const holdRevisit = new Promise<void>((resolve) => {
+    releaseRevisit = resolve;
+  });
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+      persistedHistory: true,
+    },
+    transport: {
+      close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-persisted-1",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  state: "stopped",
+                  serviceGeneration: undefined,
+                  summaries: {
+                    state: "fresh",
+                    items: [
+                      { id: "t1", desktop: { archived: false } },
+                      { id: "t2", desktop: { archived: false } },
+                    ],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.openPersisted") {
+          const threadId = String(params.threadId);
+          persistedCalls += 1;
+          if (threadId === "t1" && persistedCalls > 2) await holdRevisit;
+          return {
+            ...identity,
+            subscriptionId: `sub-${persistedCalls}`,
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: `persisted:${threadId}`,
+            threadId,
+            view: "conversation",
+            access: { kind: "persisted", readOnly: true, snapshotId: `snap-${threadId}` },
+            snapshot: {
+              ...observation,
+              thread: { ...observation.thread, id: threadId, sessionId: threadId },
+            },
+          };
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "t1", persisted: true });
+    await services.reads!.selectSession({ projectId: "alias", threadId: "t2", persisted: true });
+    expect(services.reads!.hasCachedSession?.({ projectId: "alias", threadId: "t1" })).toBe(true);
+    const revisit = services.reads!.selectSession({
+      projectId: "alias",
+      threadId: "t1",
+      persisted: true,
+    });
+    const immediate = (await services.snapshot()).projects[0];
+    expect(immediate.state.threads.t1).toBeDefined();
+    expect(immediate.conversationReads?.t1?.state).toBe("stale");
+    releaseRevisit?.();
+    await revisit;
+  } finally {
+    releaseRevisit?.();
+    disposeHostReadServices(services);
+  }
+});
+
+it("applies async loadSession cache hit while Host open is in flight and rejects late A->B->A cache", async () => {
+  const opens: { threadId: string; resolve: () => void }[] = [];
+  const loadResolvers: { threadId: string; resolve: (value: SessionRead | undefined) => void }[] =
+    [];
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+    },
+    transport: {
+      close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-async-1",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  summaries: {
+                    state: "fresh",
+                    items: [
+                      { id: "thread-a", desktop: { archived: false } },
+                      { id: "thread-b", desktop: { archived: false } },
+                    ],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.open") {
+          const threadId = String(params.threadId);
+          await new Promise<void>((resolve) => {
+            opens.push({ threadId, resolve });
+          });
+          return {
+            ...identity,
+            subscriptionId: `sub-${threadId}-${opens.length}`,
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: project.serviceGeneration!,
+            threadId,
+            view: "conversation",
+            snapshot: {
+              ...observation,
+              thread: {
+                ...observation.thread,
+                id: threadId,
+                sessionId: threadId,
+                turns: [
+                  {
+                    id: `turn-${threadId}`,
+                    status: "completed",
+                    items: [
+                      { id: `live-${threadId}`, type: "agentMessage", text: `live-${threadId}` },
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+  const cache: NonNullable<HostClientOptions["cache"]> = {
+    loadSession(target) {
+      return new Promise((resolve) => {
+        loadResolvers.push({ threadId: target.threadId, resolve });
+      });
+    },
+  };
+  const services = createHostReadServices(undefined, { ...options(factory), cache });
+  try {
+    await until(services);
+    // 1. 正常就绪连接下冷选 thread-a：Host open 挂起，异步 loadSession 命中后必须渲染为 stale 而非被丢弃。
+    const firstOpenA = services.reads!.selectSession({ projectId: "alias", threadId: "thread-a" });
+    expect(loadResolvers).toHaveLength(1);
+    const cachedA: SessionRead = {
+      ...identity,
+      subscriptionId: "cached-a-1",
+      sequence: 0,
+      projectId: project.projectId,
+      serviceGeneration: project.serviceGeneration!,
+      threadId: "thread-a",
+      view: "conversation",
+      snapshot: {
+        ...observation,
+        thread: {
+          ...observation.thread,
+          id: "thread-a",
+          sessionId: "thread-a",
+          turns: [
+            {
+              id: "turn-a",
+              status: "completed",
+              items: [{ id: "cached-item-a1", type: "agentMessage", text: "cached-a-v1" }],
+            },
+          ],
+        },
+      },
+    };
+    loadResolvers[0].resolve(cachedA);
+    await Promise.resolve();
+    await Promise.resolve();
+    const afterAsyncHit = (await services.snapshot()).projects[0];
+    expect(afterAsyncHit.conversationReads?.["thread-a"]?.state).toBe("stale");
+    expect(afterAsyncHit.state.threads["thread-a"]?.turns[0]?.items[0]?.text).toBe("cached-a-v1");
+
+    // 2. A -> B -> A 竞态：先切到 B，再切回 A；让第二次 A 的 loadSession 返回新缓存，再迟到返回第一次 B/A 的 loadSession。
+    const openB = services.reads!.selectSession({ projectId: "alias", threadId: "thread-b" });
+    const secondOpenA = services.reads!.selectSession({ projectId: "alias", threadId: "thread-a" });
+    expect(loadResolvers).toHaveLength(3);
+    loadResolvers[2].resolve({
+      ...cachedA,
+      snapshot: {
+        ...observation,
+        thread: {
+          ...observation.thread,
+          id: "thread-a",
+          sessionId: "thread-a",
+          turns: [
+            {
+              id: "turn-a",
+              status: "completed",
+              items: [{ id: "cached-item-a2", type: "agentMessage", text: "cached-a-v2" }],
+            },
+          ],
+        },
+      },
+    });
+    // 迟到的 B 异步缓存到达，绝不能覆盖当前 A
+    loadResolvers[1].resolve({
+      ...cachedA,
+      threadId: "thread-b",
+      snapshot: {
+        ...observation,
+        thread: {
+          ...observation.thread,
+          id: "thread-b",
+          sessionId: "thread-b",
+          turns: [
+            {
+              id: "turn-b",
+              status: "completed",
+              items: [{ id: "cached-item-b", type: "agentMessage", text: "stale-b" }],
+            },
+          ],
+        },
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    const afterRace = (await services.snapshot()).projects[0];
+    expect(afterRace.state.threads["thread-a"]?.turns[0]?.items[0]?.text).toBe("cached-a-v2");
+    expect(afterRace.state.threads["thread-b"]).toBeUndefined();
+
+    for (const pending of opens) pending.resolve();
+    await Promise.allSettled([firstOpenA, openB, secondOpenA]);
+  } finally {
+    for (const pending of opens) pending.resolve();
+    disposeHostReadServices(services);
+  }
+});
+
+it("keeps previous thread body intact during holdPrevious cold switch without publishing empty threads", async () => {
+  let releaseOpenB: (() => void) | undefined;
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+    },
+    transport: {
+      close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-async-1",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  summaries: {
+                    state: "fresh",
+                    items: [
+                      { id: "thread-a", desktop: { archived: false } },
+                      { id: "thread-b", desktop: { archived: false } },
+                    ],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.open") {
+          const threadId = String(params.threadId);
+          if (threadId === "thread-b") {
+            await new Promise<void>((resolve) => {
+              releaseOpenB = resolve;
+            });
+          }
+          return {
+            ...identity,
+            subscriptionId: `sub-${threadId}`,
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: project.serviceGeneration!,
+            threadId,
+            view: "conversation",
+            snapshot: {
+              ...observation,
+              thread: {
+                ...observation.thread,
+                id: threadId,
+                sessionId: threadId,
+                turns: [
+                  {
+                    id: `turn-${threadId}`,
+                    status: "completed",
+                    items: [
+                      { id: `item-${threadId}`, type: "agentMessage", text: `body-${threadId}` },
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+  const services = createHostReadServices(undefined, options(factory));
+  const seenThreadKeyLists: string[][] = [];
+  const unsub = services.onState((snap) => {
+    const keys = Object.keys(snap.projects[0]?.state?.threads ?? {});
+    seenThreadKeyLists.push(keys);
+  });
+  try {
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread-a" });
+    seenThreadKeyLists.length = 0;
+
+    // 带 holdPrevious 冷切到 thread-b：在 B 未到达前 threads 必须保持 ["thread-a"]，绝不出现 []
+    const openingB = services.reads!.selectSession({
+      projectId: "alias",
+      threadId: "thread-b",
+      holdPrevious: true,
+    });
+    await Promise.resolve();
+    const duringHold = (await services.snapshot()).projects[0];
+    expect(Object.keys(duringHold.state.threads)).toEqual(["thread-a"]);
+    expect(duringHold.state.threads["thread-a"]?.turns[0]?.items[0]?.text).toBe("body-thread-a");
+    expect(seenThreadKeyLists.some((keys) => keys.length === 0)).toBe(false);
+
+    releaseOpenB?.();
+    await openingB;
+    const afterSwitch = (await services.snapshot()).projects[0];
+    expect(Object.keys(afterSwitch.state.threads)).toEqual(["thread-b"]);
+    expect(afterSwitch.state.threads["thread-b"]?.turns[0]?.items[0]?.text).toBe("body-thread-b");
+    expect(seenThreadKeyLists.some((keys) => keys.length === 0)).toBe(false);
+  } finally {
+    unsub();
+    releaseOpenB?.();
+    disposeHostReadServices(services);
+  }
+});
+
+it("preserves mid-thread reading anchor, loaded page, and cursor ownership on A -> B -> A when B resolves last", async () => {
+  let releaseOpenB: (() => void) | undefined;
+  let openCount = 0;
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+    },
+    transport: {
+      close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-async-1",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  summaries: {
+                    state: "fresh",
+                    items: [
+                      { id: "thread-a", desktop: { archived: false } },
+                      { id: "thread-b", desktop: { archived: false } },
+                    ],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.open") {
+          const threadId = String(params.threadId);
+          openCount += 1;
+          if (threadId === "thread-b") {
+            await new Promise<void>((resolve) => {
+              releaseOpenB = resolve;
+            });
+          }
+          return {
+            ...identity,
+            subscriptionId: `sub-${threadId}-${openCount}`,
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: project.serviceGeneration!,
+            threadId,
+            view: "conversation",
+            snapshot: {
+              ...observation,
+              history: {
+                snapshotId: `snap-${threadId}`,
+                nextCursor: `${threadId}-page-1`,
+                complete: false,
+              },
+              thread: {
+                ...observation.thread,
+                id: threadId,
+                sessionId: threadId,
+                turns: [
+                  {
+                    id: `latest-${threadId}`,
+                    status: "completed",
+                    items: [
+                      {
+                        id: `latest-item-${threadId}`,
+                        type: "agentMessage",
+                        text: `latest-${threadId}`,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+        }
+        if (method === "session.history") {
+          const threadId = String(params.threadId);
+          const cursor = String(params.cursor);
+          const pageIndex = Number(cursor.split("-").at(-1));
+          return {
+            ...identity,
+            subscriptionId: String(params.subscriptionId),
+            sequence: 0,
+            projectId: project.projectId,
+            serviceGeneration: project.serviceGeneration!,
+            threadId,
+            view: "conversation",
+            page: {
+              snapshotId: `snap-${threadId}`,
+              complete: pageIndex >= 2,
+              nextCursor: pageIndex >= 2 ? null : `${threadId}-page-${pageIndex + 1}`,
+              data: [
+                {
+                  ...entry,
+                  sourceThreadId: threadId,
+                  sourceTurnId: `${threadId}-older-${pageIndex}`,
+                  sourceItemId: `${threadId}-item-${pageIndex}`,
+                  turn: { id: `${threadId}-older-${pageIndex}`, status: "completed" },
+                  item: {
+                    id: `${threadId}-item-${pageIndex}`,
+                    type: "agentMessage",
+                    text: `older-${threadId}-${pageIndex}`,
+                  },
+                },
+              ],
+            },
+          };
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    const reads = services.reads!;
+    // 1. 打开 A，翻一页旧历史并钉住阅读锚点
+    await reads.selectSession({ projectId: "alias", threadId: "thread-a" });
+    await reads.loadOlder();
+    const initialA = (await services.snapshot()).projects[0].state.threads["thread-a"];
+    const genA = initialA.displayHistory.viewGeneration;
+    await reads.retain(
+      "viewport",
+      1,
+      { turnId: "thread-a-older-1", itemId: "thread-a-item-1" },
+      genA,
+    );
+
+    // 2. A -> B（B 挂起）-> A（A 立即完成），最后才放行迟到的 B
+    const slowB = reads.selectSession({ projectId: "alias", threadId: "thread-b" });
+    await reads.selectSession({ projectId: "alias", threadId: "thread-a" });
+    releaseOpenB?.();
+    await slowB;
+
+    // 3. 验证最终正文、已加载旧页与游标归属均属于 A，且继续翻页仍沿着 A 的游标前进
+    const afterA = (await services.snapshot()).projects[0].state.threads["thread-a"];
+    expect(afterA).toBeDefined();
+    expect((await services.snapshot()).projects[0].state.threads["thread-b"]).toBeUndefined();
+    const itemIds = afterA.turns.flatMap((turn: { items: { id: string }[] }) =>
+      turn.items.map((item) => item.id),
+    );
+    expect(itemIds).toContain("thread-a-item-1");
+    expect(itemIds).toContain("latest-item-thread-a");
+    expect(afterA.displayHistory.viewGeneration).not.toBe(genA);
+    expect(afterA.displayHistory.complete).toBe(false);
+    expect(
+      await reads.ensureAnchor(
+        "viewport",
+        1,
+        { turnId: "thread-a-older-1", itemId: "thread-a-item-1" },
+        afterA.displayHistory.viewGeneration,
+      ),
+    ).toBe("ready");
+
+    await reads.loadOlder();
+    const afterNextPage = (await services.snapshot()).projects[0].state.threads["thread-a"];
+    const finalIds = afterNextPage.turns.flatMap((turn: { items: { id: string }[] }) =>
+      turn.items.map((item) => item.id),
+    );
+    expect(finalIds).toContain("thread-a-item-2");
+    expect(finalIds).toContain("thread-a-item-1");
+    expect(afterNextPage.displayHistory.complete).toBe(true);
+  } finally {
+    releaseOpenB?.();
+    disposeHostReadServices(services);
+  }
+});
+
+it("does not let a late loadSession cache hit clear an authoritative Host open error", async () => {
+  let resolveCache!: (value: SessionRead | undefined) => void;
+  const factory: NonNullable<
+    Parameters<typeof createHostReadServices>[1]["transport"]
+  > = async () => ({
+    identity: {
+      ...identity,
+      hostId: "host",
+      hostGeneration: identity.gatewayGeneration,
+      preferredSourceId: "source",
+      persistedHistory: true,
+    },
+    transport: {
+      close() {},
+      async request(method: string) {
+        if (method === "shell.subscribe") {
+          return {
+            ...identity,
+            subscriptionId: "shell-err-1",
+            sequence: 0,
+            snapshot: {
+              projects: [
+                {
+                  ...project,
+                  state: "stopped",
+                  serviceGeneration: undefined,
+                  summaries: {
+                    state: "fresh",
+                    items: [{ id: "thread-gone", desktop: { archived: false } }],
+                  },
+                },
+              ],
+              navigation: [navigation],
+            },
+          };
+        }
+        if (method === "session.openPersisted") {
+          throw Object.assign(new Error("persisted history unavailable"), {
+            code: "PERSISTED_HISTORY_UNAVAILABLE",
+          });
+        }
+        return { closed: true };
+      },
+      async write() {
+        return {};
+      },
+    },
+  });
+  const cache: NonNullable<HostClientOptions["cache"]> = {
+    loadSession() {
+      return new Promise((resolve) => {
+        resolveCache = resolve;
+      });
+    },
+  };
+  const services = createHostReadServices(undefined, { ...options(factory), cache });
+  try {
+    await until(services);
+    await expect(
+      services.reads!.selectSession({
+        projectId: "alias",
+        threadId: "thread-gone",
+        persisted: true,
+      }),
+    ).rejects.toThrow("persisted history unavailable");
+
+    const afterError = (await services.snapshot()).projects[0];
+    expect(afterError.conversationReads?.["thread-gone"]?.state).toBe("unavailable");
+    expect(afterError.observationErrors?.["thread-gone"]?.code).toBe(
+      "PERSISTED_HISTORY_UNAVAILABLE",
+    );
+    expect(afterError.state.threads["thread-gone"]).toBeUndefined();
+
+    // 迟到的异步 IDB 缓存到达：绝不能清除权威错误，也不得复活已删除/不可用会话的旧正文。
+    resolveCache({
+      ...identity,
+      subscriptionId: "stale-sub",
+      sequence: 0,
+      projectId: project.projectId,
+      serviceGeneration: "persisted:snap-gone",
+      threadId: "thread-gone",
+      view: "conversation",
+      snapshot: {
+        ...observation,
+        thread: {
+          ...observation.thread,
+          id: "thread-gone",
+          sessionId: "thread-gone",
+        },
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const afterLateCache = (await services.snapshot()).projects[0];
+    expect(afterLateCache.conversationReads?.["thread-gone"]?.state).toBe("unavailable");
+    expect(afterLateCache.observationErrors?.["thread-gone"]?.code).toBe(
+      "PERSISTED_HISTORY_UNAVAILABLE",
+    );
+    expect(afterLateCache.state.threads["thread-gone"]).toBeUndefined();
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
+it("refreshes a persisted session opened during stopping once shell transitions to stopped on the same generation", async () => {
+  let shellSubscribes = 0;
+  let openRequests = 0;
+  let sendEvent: ((event: unknown) => void) | undefined;
+  let projectState: "stopping" | "stopped" = "stopping";
+  const factory: NonNullable<Parameters<typeof createHostReadServices>[1]["transport"]> = async (
+    lifecycle,
+  ) => {
+    sendEvent = lifecycle.onEvent;
+    return {
+      identity: {
+        ...identity,
+        hostId: "host",
+        hostGeneration: identity.gatewayGeneration,
+        preferredSourceId: "source",
+        persistedHistory: true,
+      },
+      transport: {
+        close() {},
+        async request(method: string, params: Record<string, unknown>) {
+          if (method === "shell.subscribe") {
+            shellSubscribes += 1;
+            return {
+              ...identity,
+              subscriptionId: "shell-stop-1",
+              sequence: 0,
+              snapshot: {
+                projects: [
+                  {
+                    ...project,
+                    state: projectState,
+                    serviceGeneration: "core-gen",
+                    summaries: {
+                      state: "fresh",
+                      items: [{ id: "thread-a", desktop: { archived: false } }],
+                    },
+                  },
+                ],
+                navigation: [navigation],
+              },
+            };
+          }
+          if (method === "session.openPersisted") {
+            openRequests += 1;
+            const version = projectState === "stopped" ? "V2" : "V1";
+            return {
+              ...identity,
+              subscriptionId: `sub-${openRequests}`,
+              sequence: 0,
+              projectId: project.projectId,
+              serviceGeneration: "core-gen",
+              threadId: String(params.threadId),
+              view: "conversation",
+              access: { kind: "persisted", readOnly: true, snapshotId: `snap-${version}` },
+              snapshot: {
+                ...observation,
+                thread: {
+                  ...observation.thread,
+                  id: String(params.threadId),
+                  sessionId: String(params.threadId),
+                  turns: [
+                    {
+                      id: `turn-${version}`,
+                      status: "completed",
+                      items: [{ id: `item-${version}`, type: "agentMessage", text: version }],
+                    },
+                  ],
+                },
+              },
+            };
+          }
+          if (method === "session.open") {
+            throw new Error("must not wake Core with live session.open when stopped");
+          }
+          return { closed: true };
+        },
+        async write() {
+          return {};
+        },
+      },
+    };
+  };
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    await services.reads!.selectSession({
+      projectId: "alias",
+      threadId: "thread-a",
+      persisted: true,
+    });
+    const duringStopping = (await services.snapshot()).projects[0];
+    expect(shellSubscribes).toBe(1);
+    expect(openRequests).toBe(1);
+    expect(duringStopping.state.threads["thread-a"]?.turns[0]?.items[0]?.text).toBe("V1");
+
+    // 合法同代际 shell.updated 增量（含 navigation）：无需重新订阅目录、切会话或唤醒 Core，必须重读一次并刷新到 V2。
+    projectState = "stopped";
+    sendEvent?.({
+      ...identity,
+      subscriptionId: "shell-stop-1",
+      event: "shell.updated",
+      sequence: 1,
+      delta: {
+        projects: {
+          upsert: [
+            {
+              ...project,
+              state: "stopped",
+              serviceGeneration: "core-gen",
+              summaries: {
+                state: "fresh",
+                items: [{ id: "thread-a", desktop: { archived: false } }],
+              },
+            },
+          ],
+          remove: [],
+        },
+        navigation: { upsert: [], remove: [] },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const afterStopped = (await services.snapshot()).projects[0];
+    expect(shellSubscribes).toBe(1);
+    expect(openRequests).toBe(2);
+    expect(afterStopped.conversationReads?.["thread-a"]?.state).toBe("fresh");
+    expect(afterStopped.state.threads["thread-a"]?.turns[0]?.items[0]?.text).toBe("V2");
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
+it("discards in-flight stopping open when valid stopped delta arrives before V1 resolves", async () => {
+  let shellSubscribes = 0;
+  let openRequests = 0;
+  let releaseFirstOpen!: () => void;
+  let sendEvent: ((event: unknown) => void) | undefined;
+  let projectState: "stopping" | "stopped" = "stopping";
+  const closedSubscriptions: string[] = [];
+  const factory: NonNullable<Parameters<typeof createHostReadServices>[1]["transport"]> = async (
+    lifecycle,
+  ) => {
+    sendEvent = lifecycle.onEvent;
+    return {
+      identity: {
+        ...identity,
+        hostId: "host",
+        hostGeneration: identity.gatewayGeneration,
+        preferredSourceId: "source",
+        persistedHistory: true,
+      },
+      transport: {
+        close() {},
+        async request(method: string, params: Record<string, unknown>) {
+          if (method === "shell.subscribe") {
+            shellSubscribes += 1;
+            return {
+              ...identity,
+              subscriptionId: "shell-inflight-1",
+              sequence: 0,
+              snapshot: {
+                projects: [
+                  {
+                    ...project,
+                    state: projectState,
+                    serviceGeneration: "core-gen",
+                    summaries: {
+                      state: "fresh",
+                      items: [{ id: "thread-a", desktop: { archived: false } }],
+                    },
+                  },
+                ],
+                navigation: [navigation],
+              },
+            };
+          }
+          if (method === "session.openPersisted") {
+            const reqNum = ++openRequests;
+            if (reqNum === 1) {
+              await new Promise<void>((resolve) => {
+                releaseFirstOpen = resolve;
+              });
+            }
+            const version = reqNum === 1 ? "V1" : "V2";
+            return {
+              ...identity,
+              subscriptionId: `sub-${version}`,
+              sequence: 0,
+              projectId: project.projectId,
+              serviceGeneration: "core-gen",
+              threadId: String(params.threadId),
+              view: "conversation",
+              access: { kind: "persisted", readOnly: true, snapshotId: `snap-${version}` },
+              snapshot: {
+                ...observation,
+                thread: {
+                  ...observation.thread,
+                  id: String(params.threadId),
+                  sessionId: String(params.threadId),
+                  turns: [
+                    {
+                      id: `turn-${version}`,
+                      status: "completed",
+                      items: [{ id: `item-${version}`, type: "agentMessage", text: version }],
+                    },
+                  ],
+                },
+              },
+            };
+          }
+          if (method === "subscription.close") {
+            closedSubscriptions.push(String(params.subscriptionId));
+            return { closed: true };
+          }
+          return { closed: true };
+        },
+        async write() {
+          return {};
+        },
+      },
+    };
+  };
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    // 1. stopping 期间发起第一次打开（V1 响应挂起在途）
+    const firstOpen = services.reads!.selectSession({
+      projectId: "alias",
+      threadId: "thread-a",
+      persisted: true,
+    });
+    expect(openRequests).toBe(1);
+
+    // 2. 在 V1 返回之前，合法同代际 stopped 增量先到达 -> 必须发起独立第二次打开获取 V2
+    projectState = "stopped";
+    sendEvent?.({
+      ...identity,
+      subscriptionId: "shell-inflight-1",
+      event: "shell.updated",
+      sequence: 1,
+      delta: {
+        projects: {
+          upsert: [
+            {
+              ...project,
+              state: "stopped",
+              serviceGeneration: "core-gen",
+              summaries: {
+                state: "fresh",
+                items: [{ id: "thread-a", desktop: { archived: false } }],
+              },
+            },
+          ],
+          remove: [],
+        },
+        navigation: { upsert: [], remove: [] },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shellSubscribes).toBe(1);
+    expect(openRequests).toBe(2);
+
+    // 3. 此时放行迟到的 V1 响应：必须被丢弃并关闭订阅，终态保持 fresh + V2
+    releaseFirstOpen();
+    await firstOpen;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const finalProj = (await services.snapshot()).projects[0];
+    expect(closedSubscriptions).toContain("sub-V1");
+    expect(finalProj.conversationReads?.["thread-a"]?.state).toBe("fresh");
+    expect(finalProj.state.threads["thread-a"]?.turns[0]?.items[0]?.text).toBe("V2");
+  } finally {
+    releaseFirstOpen?.();
+    disposeHostReadServices(services);
+  }
+});
+
+it("clears cached body and evicts cache when Host reports PERSISTED_HISTORY_UNAVAILABLE in both stopped and starting states, while preserving stale preview on transient errors", async () => {
+  for (const projectState of ["stopped", "starting"] as const) {
+    let deletedTargets: { hostId?: string; projectId: string; threadId: string }[] = [];
+    let errorCode = "PERSISTED_HISTORY_UNAVAILABLE";
+    let releaseOpen!: () => void;
+    const cachedGone: SessionRead = {
+      ...identity,
+      subscriptionId: "cached-gone",
+      sequence: 0,
+      projectId: project.projectId,
+      serviceGeneration: "persisted:snap-gone",
+      threadId: "thread-gone",
+      view: "conversation",
+      snapshot: {
+        ...observation,
+        thread: {
+          ...observation.thread,
+          id: "thread-gone",
+          sessionId: "thread-gone",
+          turns: [
+            {
+              id: "turn-cached",
+              status: "completed",
+              items: [{ id: "item-cached", type: "agentMessage", text: "stale cached body" }],
+            },
+          ],
+        },
+      },
+    };
+    const factory: NonNullable<
+      Parameters<typeof createHostReadServices>[1]["transport"]
+    > = async () => ({
+      identity: {
+        ...identity,
+        hostId: "host",
+        hostGeneration: identity.gatewayGeneration,
+        preferredSourceId: "source",
+        persistedHistory: true,
+      },
+      transport: {
+        close() {},
+        async request(method: string) {
+          if (method === "shell.subscribe") {
+            return {
+              ...identity,
+              subscriptionId: `shell-unavail-${projectState}`,
+              sequence: 0,
+              snapshot: {
+                projects: [
+                  {
+                    ...project,
+                    state: projectState,
+                    serviceGeneration: projectState === "starting" ? "core-gen" : undefined,
+                    summaries: {
+                      state: "fresh",
+                      items: [
+                        { id: "thread-gone", desktop: { archived: false } },
+                        { id: "thread-busy", desktop: { archived: false } },
+                      ],
+                    },
+                  },
+                ],
+                navigation: [navigation],
+              },
+            };
+          }
+          if (method === "session.openPersisted") {
+            await new Promise<void>((resolve) => {
+              releaseOpen = resolve;
+            });
+            throw Object.assign(new Error(`host error: ${errorCode}`), { code: errorCode });
+          }
+          return { closed: true };
+        },
+        async write() {
+          return {};
+        },
+      },
+    });
+    const cache: NonNullable<HostClientOptions["cache"]> = {
+      peekSession(target) {
+        if (target.threadId === "thread-gone" || target.threadId === "thread-busy") {
+          return {
+            ...cachedGone,
+            threadId: target.threadId,
+            snapshot: {
+              ...cachedGone.snapshot,
+              thread: {
+                ...(cachedGone.snapshot.thread as Record<string, unknown>),
+                id: target.threadId,
+                sessionId: target.threadId,
+              },
+            },
+          };
+        }
+        return undefined;
+      },
+      deleteSession(target) {
+        deletedTargets.push(target);
+      },
+    };
+    const services = createHostReadServices(undefined, { ...options(factory), cache });
+    try {
+      await until(services);
+      // 1. 无论项目处于 stopped 还是 starting，缓存先命中后 Host 报 PERSISTED_HISTORY_UNAVAILABLE -> 拒绝、清空正文并淘汰缓存。
+      errorCode = "PERSISTED_HISTORY_UNAVAILABLE";
+      const openGone = services.reads!.selectSession({
+        projectId: "alias",
+        threadId: "thread-gone",
+        persisted: true,
+      });
+      const beforeError = (await services.snapshot()).projects[0];
+      expect(beforeError.conversationReads?.["thread-gone"]?.state).toBe("stale");
+      expect(beforeError.state.threads["thread-gone"]).toBeDefined();
+
+      releaseOpen();
+      await expect(openGone).rejects.toThrow("PERSISTED_HISTORY_UNAVAILABLE");
+      const afterGone = (await services.snapshot()).projects[0];
+      expect(afterGone.conversationReads?.["thread-gone"]?.state).toBe("unavailable");
+      expect(afterGone.observationErrors?.["thread-gone"]?.code).toBe(
+        "PERSISTED_HISTORY_UNAVAILABLE",
+      );
+      expect(afterGone.state.threads["thread-gone"]).toBeUndefined();
+      expect(deletedTargets).toEqual([
+        { hostId: "host", projectId: project.projectId, threadId: "thread-gone" },
+      ]);
+
+      // 2. 缓存先命中，随后 Host 返回瞬时错误 RESOURCE_BUSY -> 仍保留 stale 历史预览且不淘汰缓存。
+      deletedTargets = [];
+      errorCode = "RESOURCE_BUSY";
+      const openBusy = services.reads!.selectSession({
+        projectId: "alias",
+        threadId: "thread-busy",
+        persisted: true,
+      });
+      releaseOpen();
+      if (projectState === "stopped") {
+        await expect(openBusy).rejects.toThrow("RESOURCE_BUSY");
+      } else {
+        await openBusy;
+      }
+      const afterBusy = (await services.snapshot()).projects[0];
+      expect(afterBusy.conversationReads?.["thread-busy"]?.state).toBe("stale");
+      expect(afterBusy.state.threads["thread-busy"]).toBeDefined();
+      expect(deletedTargets).toEqual([]);
+    } finally {
+      releaseOpen?.();
+      disposeHostReadServices(services);
+    }
   }
 });

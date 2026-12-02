@@ -256,6 +256,8 @@ export function useSessionNavigation(
         connectService?: boolean;
         resumeScheduling?: boolean;
         forceConnect?: boolean;
+        onVisible?: () => void;
+        holdPrevious?: boolean;
       } = {},
     ) => {
       const previous = restorationAttempt.current;
@@ -356,12 +358,15 @@ export function useSessionNavigation(
               connection.connection === "ready" &&
               connection.identity.persistedHistory === true;
             const reads = services.reads;
+            const hold = options.holdPrevious ? { holdPrevious: true as const } : {};
             const tryLiveRead = async () => {
               try {
                 await reads.selectSession(
-                  supportsAutoOpen && targetSession && !options.forceConnect
-                    ? { ...targetSession, mode: "auto" }
-                    : targetSession,
+                  targetSession
+                    ? supportsAutoOpen && !options.forceConnect
+                      ? { ...targetSession, ...hold, mode: "auto" }
+                      : { ...targetSession, ...hold }
+                    : null,
                 );
                 opened = true;
               } catch (error) {
@@ -387,6 +392,7 @@ export function useSessionNavigation(
                     projectId: owner.projectId,
                     threadId: owner.threadId,
                     persisted: true,
+                    ...hold,
                   });
                   persisted = true;
                   persistedRead = true;
@@ -407,6 +413,7 @@ export function useSessionNavigation(
                 if (persisted) {
                   markRendererStartup("restore_persisted_done");
                   setRestoration({ ...owner, pending: false, error: "" });
+                  options.onVisible?.();
                   if (
                     services.capabilities?.native !== true ||
                     services.capabilities?.mutations === false ||
@@ -565,6 +572,7 @@ export function useSessionNavigation(
           }
         } finally {
           attempt.pending = false;
+          options.onVisible?.();
         }
       })();
       return attempt.promise;
@@ -730,6 +738,69 @@ export function useSessionNavigation(
       setProjectId(pid);
       setThreadId(id);
       localStorage.setItem(`areal-gui:thread:${pid}`, id);
+      return;
+    }
+    const isCloud = Boolean(
+      target?.id?.startsWith("cloud-session:") ||
+      target?.hostProjectId?.startsWith("cloud-session:") ||
+      target?.state?.threads?.[id]?.cloud ||
+      target?.summaries?.find((summary: { id: string }) => summary.id === id)?.cloud,
+    );
+    const hasWarmDisplay = Boolean(
+      target?.state?.threads?.[id] ||
+      (id && services.reads?.hasCachedSession?.({ projectId: pid, threadId: id })),
+    );
+    // 本地冷会话未命中客户端预热缓存时，先给本机 Host/SQLite 读模型留一个 60ms 原子等待窗，
+    // 在绝大多数场景下直接一步提交新标题、正文与草稿归属，避免闪现空白加载占位框。
+    if (
+      !options?.waitForReady &&
+      id &&
+      !isCloud &&
+      !hasWarmDisplay &&
+      services.reads?.hasCachedSession &&
+      services.reads.status().connection === "ready"
+    ) {
+      pendingSelection.current = owner;
+      let resolveVisible!: () => void;
+      const visible = new Promise<void>((resolve) => {
+        resolveVisible = resolve;
+      });
+      const restoring = restoreConversation(owner, target?.state?.connected ? "open" : "connect", {
+        onVisible: resolveVisible,
+        holdPrevious: true,
+      });
+      const unsubscribeVisible =
+        services.onState?.((next) => {
+          const nextProject = conversationProject(
+            next.projects.find((item) => item.id === pid),
+            id,
+          );
+          if (nextProject?.state?.threads?.[id]) resolveVisible();
+        }) ?? (() => {});
+      let holdTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          visible,
+          restoring.catch(() => {}),
+          new Promise<void>((resolve) => {
+            holdTimer = setTimeout(resolve, 60);
+          }),
+        ]);
+      } finally {
+        unsubscribeVisible();
+        if (holdTimer !== undefined) clearTimeout(holdTimer);
+      }
+      if (
+        pendingSelection.current !== owner ||
+        !sameRestorationOwner(selectedRestoration.current, owner)
+      )
+        return;
+      pendingSelection.current = undefined;
+      setNoProject(false);
+      setProjectId(pid);
+      setThreadId(id);
+      localStorage.setItem(`areal-gui:thread:${pid}`, id);
+      await restoring;
       return;
     }
     pendingSelection.current = undefined;

@@ -43,6 +43,14 @@ fn storage(error: anyhow::Error) -> crate::Error {
 fn walk(
     root: &Path,
     thread: &Thread,
+    visit: impl FnMut(&Turn, &Item, bool) -> crate::Result<bool>,
+) -> crate::Result<()> {
+    walk_scoped(root, thread, true, visit)
+}
+fn walk_scoped(
+    root: &Path,
+    thread: &Thread,
+    walk_archive: bool,
     mut visit: impl FnMut(&Turn, &Item, bool) -> crate::Result<bool>,
 ) -> crate::Result<()> {
     fn scan(
@@ -63,7 +71,7 @@ fn walk(
         }
         Ok(false)
     }
-    if scan(&thread.turns, &mut visit)? {
+    if scan(&thread.turns, &mut visit)? || !walk_archive {
         return Ok(());
     }
     let mut cursor = thread.history_archive.clone();
@@ -80,7 +88,7 @@ fn walk(
     }
     Ok(())
 }
-fn sealed_item(turn: &Turn, item: &Item) -> bool {
+pub(crate) fn sealed_item(turn: &Turn, item: &Item) -> bool {
     turn.status != TurnStatus::InProgress
         || matches!(
             item,
@@ -148,11 +156,110 @@ fn projected(
         json!({"snapshotId":snapshot,"data":data,"nextCursor":next,"complete":next.is_none()})
     }
 }
-fn bytes(value: &Value) -> usize {
-    serde_json::to_vec(value)
-        .expect("display JSON serializes")
-        .len()
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
+
+struct HashCountWriter {
+    hasher: Sha256,
+    bytes: usize,
+}
+
+impl HashCountWriter {
+    fn new() -> Self {
+        Self {
+            hasher: Sha256::new(),
+            bytes: 0,
+        }
+    }
+    fn finish(self) -> (String, usize) {
+        (format!("{:x}", self.hasher.finalize()), self.bytes)
+    }
+}
+
+impl std::io::Write for HashCountWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.hasher.update(buf);
+        self.bytes += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn bytes(value: &Value) -> usize {
+    let mut counter = CountingWriter(0);
+    serde_json::to_writer(&mut counter, value).expect("display JSON serializes");
+    counter.0
+}
+
+fn hash_and_count(value: &Value) -> (String, usize) {
+    let mut writer = HashCountWriter::new();
+    serde_json::to_writer(&mut writer, value).expect("display JSON serializes");
+    writer.finish()
+}
+
+/// 剥离 turns 与非历史运行态，不深拷贝整个长会话的 turns。
+pub(crate) fn thread_metadata_without_turns(thread: &Thread, sanitize_controls: bool) -> Thread {
+    let mut desktop = thread.desktop.clone();
+    if let Some(data) = desktop.as_mut() {
+        data.receipts.clear();
+        if sanitize_controls {
+            data.queue = Default::default();
+            data.interactions.clear();
+            data.interaction_revision = 0;
+            data.prompt_prediction = None;
+        }
+    }
+    Thread {
+        id: thread.id.clone(),
+        session_id: thread.session_id.clone(),
+        parent_thread_id: thread.parent_thread_id.clone(),
+        preview: thread.preview.clone(),
+        name: thread.name.clone(),
+        name_attempt_turn_id: thread.name_attempt_turn_id.clone(),
+        model_provider: thread.model_provider.clone(),
+        created_at: thread.created_at,
+        updated_at: thread.updated_at,
+        status: thread.status.clone(),
+        cwd: thread.cwd.clone(),
+        cli_version: thread.cli_version.clone(),
+        source: thread.source.clone(),
+        ephemeral: thread.ephemeral,
+        turns: Vec::new(),
+        context_checkpoint: None,
+        dynamic_tools: thread.dynamic_tools.clone(),
+        toolset_revision: thread.toolset_revision,
+        conversation: thread.conversation.clone(),
+        history_archive: thread.history_archive.clone(),
+        goals: thread.goals.clone(),
+        goal_owner: thread.goal_owner.clone(),
+        desktop,
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct BaselineBoundary {
+    pub(crate) fence: Option<String>,
+    pub(crate) upper: Option<String>,
+    pub(crate) next_before: Option<String>,
+    pub(crate) complete: bool,
+    pub(crate) conversation: bool,
+    /// 是否存在因 128 KiB 单条字节上限而被折叠成 `historyDeferred` 的普通条目（非工具详情默认折叠）。
+    #[serde(default)]
+    pub(crate) has_budget_deferred_item: bool,
+}
+
+pub(crate) const BASELINE_MAX_ITEMS: usize = 256;
 
 const MAX_CACHED_ENTRY_BYTES: usize = 128 * 1024 * 1024;
 
@@ -278,17 +385,7 @@ pub(crate) fn page(
         }
         decoded
     } else {
-        let mut fence = None;
-        let mut upper = None;
-        walk(root, thread, |turn, item, _| {
-            if fence.is_none() && matches!(item, Item::UserMessage { .. }) {
-                fence = Some(item.id().to_owned());
-            }
-            if upper.is_none() && sealed_item(turn, item) {
-                upper = Some(item.id().to_owned());
-            }
-            Ok(fence.is_some() && upper.is_some())
-        })?;
+        let (fence, upper) = initial_bounds(root, thread)?;
         Cursor {
             scope,
             fence,
@@ -343,9 +440,13 @@ pub(crate) fn page(
             thread,
             &cursor,
             max_bytes,
+            None,
             head,
             empty_active_turn.as_ref(),
+            true,
+            false,
         )
+        .map(|(value, _, _, _)| value)
     };
     let Some(mut head) = template else {
         return assemble(None);
@@ -378,25 +479,258 @@ pub(crate) fn page(
     assemble(Some(&head))
 }
 
+/// 仅扫描内存热 turns 获取 `(fence, upper)`，供裁剪切片在丢弃更早热回合前先锚定权威边界。
+pub(crate) fn hot_bounds(thread: &Thread) -> (Option<String>, Option<String>) {
+    let mut fence = None;
+    let mut upper = None;
+    for turn in thread.turns.iter().rev() {
+        for item in turn.items.iter().rev() {
+            if fence.is_none() && matches!(item, Item::UserMessage { .. }) {
+                fence = Some(item.id().to_owned());
+            }
+            if upper.is_none() && sealed_item(turn, item) {
+                upper = Some(item.id().to_owned());
+            }
+            if fence.is_some() && upper.is_some() {
+                return (fence, upper);
+            }
+        }
+    }
+    (fence, upper)
+}
+
+/// 仅扫描热 turns 获取初始游标边界；只要热 turns 已有封存条目，就不为了缺 UserMessage 扫完整条归档链。
+fn initial_bounds(root: &Path, thread: &Thread) -> crate::Result<(Option<String>, Option<String>)> {
+    let (mut fence, mut upper) = hot_bounds(thread);
+    if upper.is_some() {
+        return Ok((fence, upper));
+    }
+    let mut cursor = thread.history_archive.clone();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(reference) = cursor {
+        if !seen.insert(reference.head.clone()) {
+            return Err(crate::Error::Storage("cyclic history archive".into()));
+        }
+        let segment = read_segment(root, &reference.head).map_err(storage)?;
+        for turn in segment.turns.iter().rev() {
+            for item in turn.items.iter().rev() {
+                if fence.is_none() && matches!(item, Item::UserMessage { .. }) {
+                    fence = Some(item.id().to_owned());
+                }
+                if upper.is_none() && sealed_item(turn, item) {
+                    upper = Some(item.id().to_owned());
+                }
+                if fence.is_some() && upper.is_some() {
+                    return Ok((fence, upper));
+                }
+            }
+        }
+        if upper.is_some() {
+            return Ok((fence, upper));
+        }
+        cursor = segment.previous;
+    }
+    Ok((fence, upper))
+}
+
+/// 生成与读取身份解耦的纯历史首屏投影（不含可复用 wire cursor、队列、审批或收据）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_baseline(
+    root: &Path,
+    thread: &Thread,
+    max_bytes: usize,
+    max_items: Option<usize>,
+    precomputed_bounds: Option<(Option<String>, Option<String>)>,
+    clipped_hot_turns: bool,
+    has_older_outside_slice: bool,
+) -> crate::Result<(Value, BaselineBoundary)> {
+    let metadata = thread_metadata_without_turns(thread, true);
+    let empty_active = thread
+        .turns
+        .last()
+        .filter(|turn| turn.status == TurnStatus::InProgress && turn.items.is_empty())
+        .cloned();
+    let (fence, upper) = match precomputed_bounds {
+        Some(bounds) => bounds,
+        None => initial_bounds(root, thread)?,
+    };
+    // 用等长 64-hex 占位 scope 精确测量带游标后的字节预算，落盘前清除所有 wire cursor。
+    let cursor = Cursor {
+        scope: "0".repeat(64),
+        fence: fence.clone(),
+        upper: upper.clone(),
+        before: None,
+        item: None,
+        offset: 0,
+        version: None,
+        conversation: true,
+    };
+    let mut head = json!({"cwd": metadata.cwd, "thread": metadata});
+    let run = |template: &Value| {
+        assemble_page(
+            root,
+            thread,
+            &cursor,
+            max_bytes,
+            max_items,
+            Some(template),
+            empty_active.as_ref(),
+            !clipped_hot_turns,
+            has_older_outside_slice,
+        )
+    };
+    let (mut result, has_next_page, next_before, has_budget_deferred_item) =
+        match head["thread"]["dynamicTools"]
+            .as_array()
+            .map(Vec::len)
+            .filter(|&count| count > 0)
+        {
+            None => run(&head)?,
+            Some(count) => {
+                let first = if bytes(&head) <= max_bytes {
+                    Some(run(&head))
+                } else {
+                    None
+                };
+                match first {
+                    Some(Ok(ok)) => ok,
+                    Some(Err(error))
+                        if !matches!(
+                            error,
+                            crate::Error::HistoryRead {
+                                reason: "HISTORY_BUDGET_TOO_SMALL",
+                                ..
+                            }
+                        ) =>
+                    {
+                        return Err(error);
+                    }
+                    _ => {
+                        head["thread"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("dynamicTools");
+                        head["thread"]["deferredDynamicToolCount"] = json!(count);
+                        run(&head)?
+                    }
+                }
+            }
+        };
+    // 落盘前剥离 wire cursor 与临时 history 对象，由各订阅在读取时按本次读取身份现签。
+    if let Some(object) = result.as_object_mut() {
+        object.remove("history");
+    }
+    if let Some(turns) = result["thread"]["turns"].as_array_mut() {
+        for turn in turns {
+            if let Some(items) = turn["items"].as_array_mut() {
+                for item in items {
+                    if item.get("type").and_then(Value::as_str) == Some("historyDeferred")
+                        && let Some(object) = item.as_object_mut()
+                    {
+                        object.insert("cursor".into(), Value::String(String::new()));
+                    }
+                }
+            }
+        }
+    }
+    let boundary = BaselineBoundary {
+        fence,
+        upper,
+        complete: !has_next_page,
+        next_before,
+        conversation: true,
+        has_budget_deferred_item,
+    };
+    Ok((result, boundary))
+}
+
+/// 为当前订阅身份现签首屏与 deferred item 游标，不复用跨订阅 wire cursor。
+pub(crate) fn stamp_baseline_cursors(
+    payload: &mut Value,
+    boundary: &BaselineBoundary,
+    identity: &str,
+    thread_id: &str,
+    session_id: &str,
+) -> String {
+    let scope = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(identity, thread_id, session_id, "own")).unwrap())
+    );
+    let base = Cursor {
+        scope,
+        fence: boundary.fence.clone(),
+        upper: boundary.upper.clone(),
+        before: None,
+        item: None,
+        offset: 0,
+        version: None,
+        conversation: boundary.conversation,
+    };
+    let snapshot_id = base.snapshot();
+    // 进行中回合仅保留未封存条目时，next_before 合法为 None（下一页从 upper 开始），
+    // 因此是否生成 nextCursor 必须由 !boundary.complete 决定，不能把 next_before=None 当成 complete=true。
+    let next_cursor = (!boundary.complete).then(|| {
+        let mut next = base.clone();
+        next.before = boundary.next_before.clone();
+        next.encoded()
+    });
+    if let Some(turns) = payload["thread"]["turns"].as_array_mut() {
+        for turn in turns {
+            if let Some(items) = turn["items"].as_array_mut() {
+                for item in items {
+                    if item.get("type").and_then(Value::as_str) == Some("historyDeferred")
+                        && let (Some(item_id), Some(version)) = (
+                            item.get("id").and_then(Value::as_str).map(str::to_owned),
+                            item.get("version")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                        )
+                    {
+                        let mut fragment = base.clone();
+                        fragment.item = Some(item_id);
+                        fragment.version = Some(version);
+                        fragment.offset = 0;
+                        if let Some(object) = item.as_object_mut() {
+                            object.insert("cursor".into(), Value::String(fragment.encoded()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    payload["history"] = json!({
+        "snapshotId": snapshot_id,
+        "nextCursor": next_cursor,
+        "complete": next_cursor.is_none(),
+    });
+    snapshot_id
+}
+
+#[allow(clippy::too_many_arguments)]
 fn assemble_page(
     root: &Path,
     thread: &Thread,
     cursor: &Cursor,
     max_bytes: usize,
+    max_items: Option<usize>,
     template: Option<&Value>,
     empty_active_turn: Option<&Turn>,
-) -> crate::Result<Value> {
+    walk_archive: bool,
+    has_older_outside_slice: bool,
+) -> crate::Result<(Value, bool, Option<String>, bool)> {
     let snapshot = cursor.snapshot();
     let observing = template.is_some();
     let mut data = Vec::new();
-    let mut checkpoints = Vec::new();
+    let mut checkpoints: Vec<(Option<String>, Option<String>, bool, bool)> = Vec::new();
     let mut fitted = 0;
     let mut check_at = 1;
     let mut singleton_overhead = None;
     let mut found = cursor.before.is_none();
     let mut sealed = false;
     let mut next = None;
-    walk(root, thread, |turn, item, at_segment_end| {
+    let mut next_before = None;
+    let mut truncated = false;
+    walk_scoped(root, thread, walk_archive, |turn, item, at_segment_end| {
         if !sealed {
             sealed = cursor.upper.as_deref() == Some(item.id());
         }
@@ -412,7 +746,8 @@ fn assemble_page(
         }
         let mut value = entry(thread, turn, item);
         let mut after = cursor.clone();
-        after.before = sealed.then(|| item.id().into());
+        let before_id = sealed.then(|| item.id().to_owned());
+        after.before = before_id.clone();
         let candidate_next = Some(after.encoded());
         let single_bytes = if observing {
             let cursor_bytes = serde_json::to_vec(&candidate_next).unwrap().len();
@@ -451,6 +786,7 @@ fn assemble_page(
             && matches!(item,
                     Item::DynamicToolCall { tool, status: ToolStatus::Completed, success: Some(true), execution, .. } if execution.outcome == areal_protocol::ToolOutcome::Succeeded && !matches!(tool.as_str(),
                         "ask_user_question" | "agent_spawn" | "agent_spawn_configured" | "agent_wait" | "agent_wait_any" | "agent_wait_all"));
+        let budget_deferred = single_bytes > max_bytes && !deferred_detail;
         if single_bytes > max_bytes || deferred_detail {
             let preview = if deferred_detail {
                 let mut preview = value["item"].clone();
@@ -509,31 +845,32 @@ fn assemble_page(
             } else {
                 None
             };
-            let serialized = serde_json::to_vec(&value).unwrap();
-            let version = format!("{:x}", Sha256::digest(&serialized));
+            let (version, total_bytes) = hash_and_count(&value);
             let mut fragment = cursor.clone();
             fragment.item = Some(item.id().into());
             fragment.before = None;
             fragment.version = Some(version.clone());
             fragment.offset = 0;
-            value["item"] = json!({"type":"historyDeferred","id":item.id(),"originalType":value["item"]["type"],"cursor":fragment.encoded(),"version":version,"totalBytes":serialized.len()});
+            value["item"] = json!({"type":"historyDeferred","id":item.id(),"originalType":value["item"]["type"],"cursor":fragment.encoded(),"version":version,"totalBytes":total_bytes});
             if let Some(preview) = preview {
                 value["item"]["preview"] = preview;
             }
         }
         data.push(value);
-        checkpoints.push((candidate_next, sealed));
-        if data.len() < check_at && !at_segment_end {
+        checkpoints.push((candidate_next, before_id, sealed, budget_deferred));
+        let hit_item_limit = max_items.is_some_and(|limit| data.len() > limit);
+        if data.len() < check_at && !at_segment_end && !hit_item_limit {
             return Ok(false);
         }
         let fits = |count: usize| {
-            bytes(&projected(
-                template,
-                empty_active_turn,
-                &snapshot,
-                &data[..count],
-                checkpoints[count - 1].0.clone(),
-            )) <= max_bytes
+            max_items.is_none_or(|limit| count <= limit)
+                && bytes(&projected(
+                    template,
+                    empty_active_turn,
+                    &snapshot,
+                    &data[..count],
+                    checkpoints[count - 1].0.clone(),
+                )) <= max_bytes
         };
         if !fits(data.len()) {
             let mut overflow = data.len();
@@ -545,7 +882,7 @@ fn assemble_page(
                     overflow = middle;
                 }
             }
-            if fitted == 0 || !checkpoints[overflow - 1].1 {
+            if fitted == 0 || !checkpoints[overflow - 1].2 {
                 return Err(failure(thread, "HISTORY_BUDGET_TOO_SMALL", None));
             }
             if let Some(boundary) = (1..=fitted).rev().find(|&count| {
@@ -556,36 +893,96 @@ fn assemble_page(
             }
             data.truncate(fitted);
             next = checkpoints[fitted - 1].0.clone();
+            next_before = checkpoints[fitted - 1].1.clone();
+            truncated = true;
             return Ok(true);
         }
         fitted = data.len();
         check_at = fitted.saturating_mul(2);
         next = checkpoints[fitted - 1].0.clone();
+        next_before = checkpoints[fitted - 1].1.clone();
         Ok(false)
     })?;
     if !found {
         return Err(failure(thread, "HISTORY_CURSOR_STALE", None));
     }
-    if let Some(last) = data.last() {
-        let mut past = false;
-        let mut more = false;
-        walk(root, thread, |_, item, _| {
-            if !past {
-                past = last["sourceItemId"] == item.id();
-                return Ok(false);
+    // 某些回合最旧条目为被过滤的 ModelContext 时，循环末尾可能未触发 at_segment_end 的预算检查。
+    if !truncated && !data.is_empty() && data.len() > fitted {
+        let fits = |count: usize| {
+            max_items.is_none_or(|limit| count <= limit)
+                && bytes(&projected(
+                    template,
+                    empty_active_turn,
+                    &snapshot,
+                    &data[..count],
+                    checkpoints[count - 1].0.clone(),
+                )) <= max_bytes
+        };
+        let tail_fits_as_is = if has_older_outside_slice {
+            fits(data.len())
+        } else {
+            max_items.is_none_or(|limit| data.len() <= limit)
+                && bytes(&projected(
+                    template,
+                    empty_active_turn,
+                    &snapshot,
+                    &data,
+                    None,
+                )) <= max_bytes
+        };
+        if !tail_fits_as_is {
+            let mut overflow = data.len();
+            while overflow - fitted > 1 {
+                let middle = fitted + (overflow - fitted) / 2;
+                if fits(middle) {
+                    fitted = middle;
+                } else {
+                    overflow = middle;
+                }
             }
-            more = true;
-            Ok(true)
-        })?;
-        if !more {
-            next = None;
+            if fitted == 0 || !checkpoints[overflow - 1].2 {
+                return Err(failure(thread, "HISTORY_BUDGET_TOO_SMALL", None));
+            }
+            if let Some(boundary) = (1..=fitted).rev().find(|&count| {
+                data.get(count)
+                    .is_some_and(|older| data[count - 1]["sourceTurnId"] != older["sourceTurnId"])
+            }) {
+                fitted = boundary;
+            }
+            data.truncate(fitted);
+            next = checkpoints[fitted - 1].0.clone();
+            next_before = checkpoints[fitted - 1].1.clone();
+            truncated = true;
+        } else {
+            fitted = data.len();
+            next = checkpoints[fitted - 1].0.clone();
+            next_before = checkpoints[fitted - 1].1.clone();
         }
-    } else {
-        next = None;
     }
+    if data.is_empty() {
+        if has_older_outside_slice {
+            return Err(failure(thread, "HISTORY_BUDGET_TOO_SMALL", None));
+        }
+        next = None;
+        next_before = None;
+    } else if !truncated {
+        if has_older_outside_slice {
+            // 裁剪切片已耗尽但更早的热回合或归档仍存在：必须保留续读游标，不能标为 complete=true。
+            if next_before.is_none() {
+                return Err(failure(thread, "HISTORY_BUDGET_TOO_SMALL", None));
+            }
+        } else {
+            next = None;
+            next_before = None;
+        }
+    }
+    let has_next_page = next.is_some();
+    let has_budget_deferred_item = checkpoints[..data.len()]
+        .iter()
+        .any(|checkpoint| checkpoint.3);
     let result = projected(template, empty_active_turn, &snapshot, &data, next);
     if bytes(&result) > max_bytes {
         return Err(failure(thread, "HISTORY_BUDGET_TOO_SMALL", None));
     }
-    Ok(result)
+    Ok((result, has_next_page, next_before, has_budget_deferred_item))
 }

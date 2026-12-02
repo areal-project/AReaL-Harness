@@ -21,7 +21,7 @@ import {
 import {
   HostClient,
   sessionLoadTiming,
-  sessionReadKey,
+  sessionDisplayKey,
   SESSION_READ_CACHE_MS,
   SESSION_READ_CACHE_LIMIT,
   type HostClientOptions,
@@ -218,7 +218,7 @@ export function createHostReadServices(
       const connection = client.snapshot();
       if (connection.connection === "ready") {
         pruneWindows();
-        const key = sessionReadKey(connection.identity, currentSession);
+        const key = sessionDisplayKey(connection.identity.hostId, currentSession);
         const cached = windows.get(key);
         if (readingWindow && readingWindow !== cached)
           readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
@@ -291,6 +291,13 @@ export function createHostReadServices(
         verifiedDesktopHost?.hostId === connection.identity.hostId &&
         verifiedDesktopHost?.generation === connection.identity.hostGeneration
       );
+    },
+    hasCachedSession: (target) => {
+      const canonical =
+        threadTargets.get(`${target.projectId}:${target.threadId}`) ??
+        [...ids].find(([, alias]) => alias === target.projectId)?.[0] ??
+        target.projectId;
+      return client.hasCachedSession({ projectId: canonical, threadId: target.threadId });
     },
     subscribe: client.subscribe,
     refreshProjects: () => client.refreshShell(),

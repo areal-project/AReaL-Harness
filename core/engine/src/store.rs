@@ -8,7 +8,8 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::Semaphore;
-mod archive;
+pub(crate) mod archive;
+pub(crate) mod baseline;
 mod lazy;
 pub(crate) mod persisted;
 pub(crate) use lazy::RestoredSession;
@@ -55,7 +56,7 @@ pub struct Record {
     pub thread: Thread,
 }
 
-struct CachedOwnHistoryEntry {
+pub(crate) struct CachedOwnHistoryEntry {
     scope: String,
     entry: serde_json::Value,
     serialized: Arc<str>,
@@ -78,6 +79,7 @@ pub struct Store {
     blob_write: Arc<tokio::sync::Mutex<()>>,
     fork_reads: Arc<Semaphore>,
     own_history_entry: Arc<std::sync::Mutex<Option<Arc<CachedOwnHistoryEntry>>>>,
+    baseline: Arc<baseline::BaselineStore>,
     lazy: lazy::LazyState,
     #[cfg(test)]
     fork_fault: std::sync::Mutex<Option<ForkFault>>,
@@ -134,6 +136,7 @@ impl Store {
             // 最多同时解析两份 64 MiB 快照；页请求不占满通用 Store 写入容量。
             fork_reads: Arc::new(Semaphore::new(2)),
             own_history_entry: Arc::new(std::sync::Mutex::new(None)),
+            baseline: Arc::new(baseline::BaselineStore::default()),
             lazy: lazy::LazyState::default(),
             #[cfg(test)]
             fork_fault: std::sync::Mutex::new(None),
@@ -651,7 +654,11 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         )
     }
 
-    pub(crate) async fn save_encoded(&self, id: &str, bytes: Vec<u8>) -> Result<()> {
+    pub(crate) async fn save_encoded(
+        &self,
+        id: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Option<baseline::FileStamp>> {
         anyhow::ensure!(
             !self.is_deferred(id),
             "unmaterialized history cannot be persisted"
@@ -664,7 +671,7 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         let permit = self.io.clone().acquire_owned().await?;
         let root = self.root.clone();
         let id = id.to_owned();
-        tokio::task::spawn_blocking(move || {
+        let file_stamp = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             tracing::debug!(target: "areal::persistence", thread_id = %id,
                 queue_ms = queued.elapsed().as_secs_f64() * 1000.0, "thread write admitted");
@@ -674,7 +681,65 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         #[cfg(test)]
         self.check_fork_fault(ForkFault::AfterPersistError)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        Ok(())
+        Ok(file_stamp)
+    }
+
+    /// 事实落盘成功后更新派生 SQLite 首屏投影；失败只记录日志，绝不反向破坏已提交事实。
+    pub(crate) async fn publish_baseline(&self, thread: &Thread, file_stamp: baseline::FileStamp) {
+        let slice = baseline::tail_clone_for_baseline(thread);
+        let root = self.root.clone();
+        let baseline = self.baseline.clone();
+        let thread_id = slice.thread.id.clone();
+        if let Err(error) =
+            tokio::task::spawn_blocking(move || baseline.publish_slice(&root, &slice, file_stamp))
+                .await
+                .map_err(|error| anyhow::anyhow!(error))
+                .and_then(|inner| inner)
+        {
+            tracing::warn!(
+                target: "areal::baseline",
+                thread_id = %thread_id,
+                %error,
+                "failed to publish baseline projection; facts remain authoritative"
+            );
+        }
+    }
+
+    pub(crate) async fn read_baseline_for_live(
+        &self,
+        thread_id: &str,
+        expected_tail: Option<baseline::TailSignature>,
+    ) -> Option<Arc<baseline::StoredBaseline>> {
+        let root = self.root.clone();
+        let baseline = self.baseline.clone();
+        let id = thread_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            baseline.read_for_live(&root, &id, expected_tail.as_ref())
+        })
+        .await
+        .ok()
+        .and_then(|res| res.ok())
+        .flatten()
+    }
+
+    pub(crate) async fn backfill_baseline_one(
+        &self,
+        thread_id: String,
+        max_history_bytes: usize,
+    ) -> bool {
+        let root = self.root.clone();
+        let baseline = self.baseline.clone();
+        tokio::task::spawn_blocking(move || {
+            baseline
+                .backfill_one(&root, &thread_id, max_history_bytes)
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    pub(crate) fn baseline_thread_ids(&self) -> Vec<String> {
+        baseline::BaselineStore::list_thread_ids(&self.root)
     }
 
     pub async fn save_blob(&self, mime_type: String, bytes: Vec<u8>) -> Result<MediaRef> {
@@ -739,10 +804,23 @@ pub(crate) fn encode(thread: &Thread) -> Result<Vec<u8>> {
 }
 
 fn atomic_write(root: &Path, thread: &Thread) -> Result<()> {
-    atomic_write_encoded(root, &thread.id, &encode(thread)?)
+    atomic_write_encoded(root, &thread.id, &encode(thread)?)?;
+    Ok(())
 }
 
-fn atomic_write_encoded(root: &Path, id: &str, bytes: &[u8]) -> Result<()> {
+#[cfg(test)]
+type AtomicPersistHook = Box<dyn FnOnce(&Path) + Send>;
+
+#[cfg(test)]
+static AFTER_ATOMIC_PERSIST_HOOKS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, AtomicPersistHook>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn atomic_write_encoded(
+    root: &Path,
+    id: &str,
+    bytes: &[u8],
+) -> Result<Option<baseline::FileStamp>> {
     use std::io::Write;
     let started = std::time::Instant::now();
     let path = root.join(format!("{id}.json"));
@@ -758,12 +836,21 @@ fn atomic_write_encoded(root: &Path, id: &str, bytes: &[u8]) -> Result<()> {
     let write_ms = started.elapsed().as_secs_f64() * 1000.0;
     let syncing = std::time::Instant::now();
     file.as_file().sync_all()?;
-    file.persist(path)?;
+    let persisted = file.persist(&path)?;
     #[cfg(unix)]
     File::open(root)?.sync_all()?;
+    #[cfg(test)]
+    {
+        if let Some(hook) = AFTER_ATOMIC_PERSIST_HOOKS.lock().unwrap().remove(&path) {
+            hook(&path);
+        }
+    }
+    // 事实已原子落盘并完成目录 sync；派生基线所需 FileStamp 不可用时（例如并发硬链接备份使 nlink > 1）
+    // 绝不把已持久化的写入失败成 Error::Storage，跳过本次基线发布即可。
+    let stamp = baseline::FileStamp::from_file(&persisted).ok();
     tracing::debug!(target: "areal::persistence", thread_id = %id, bytes = bytes.len(),
         write_ms, sync_ms = syncing.elapsed().as_secs_f64() * 1000.0, "thread durably committed");
-    Ok(())
+    Ok(stamp)
 }
 
 fn atomic_write_blob(root: &Path, mime_type: String, bytes: Vec<u8>) -> Result<MediaRef> {
