@@ -82,7 +82,11 @@
         "cleanupSettled"
       ],
       "checks": ["smoke:test:stop-reopen"],
-      "evidenceCheck": "smoke:test:stop-reopen"
+      "evidenceCheck": "smoke:test:stop-reopen",
+      "recipes": [
+        ".agents/skills/verify-areal-harness/features/cli-and-host.md#host-status-web",
+        ".agents/skills/verify-areal-harness/features/cli-and-host.md#service-inventory"
+      ]
     },
     {
       "id": "connection-recovery",
@@ -110,6 +114,7 @@
       ],
       "checks": ["smoke:test:connection-recovery"],
       "evidenceCheck": "smoke:test:connection-recovery",
+      "recipes": ["docs/design/recovery-verification-map.md#探索与回放"],
       "boundaries": ["request-admission", "host-lifecycle", "history-projection"]
     },
     {

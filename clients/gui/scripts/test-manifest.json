@@ -1149,36 +1149,18 @@
   {
     "script": "test:connection-recovery",
     "layer": "e2e",
-    "platforms": ["darwin"],
+    "platforms": ["darwin", "linux"],
     "areas": ["recovery", "lifecycle", "conversation"],
-    "requires": [
-      "electron",
-      "browser",
-      "core-binary",
-      "native-runtime",
-      "gui-build",
-      "git",
-      "python3"
-    ],
-    "platformReason": "First pilot uses the macOS Electron owner and native runtime.",
-    "notes": "Real Host/Core and production web Renderer; request-bound faults and six business facts. No installed-package or 15-minute timer claim."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Real Host/Core, headless GuiSourceSession (no Electron), and production web Renderer; request-bound faults and six business facts. No installed-package or 15-minute timer claim."
   },
   {
     "script": "test:connection-recovery-counterexamples",
     "layer": "e2e",
-    "platforms": ["darwin"],
+    "platforms": ["darwin", "linux"],
     "areas": ["testing", "recovery"],
-    "requires": [
-      "electron",
-      "browser",
-      "core-binary",
-      "native-runtime",
-      "gui-build",
-      "git",
-      "python3"
-    ],
-    "platformReason": "Builds isolated macOS Renderer variants with a native Electron owner.",
-    "notes": "Opt-in fixed baseline and two known defect mutations; not a required smoke or full CI result."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Opt-in fixed baseline and two known defect mutations using headless GuiSourceSession (no Electron); not a required smoke or full CI result."
   },
   {
     "script": "test:connection-recovery-contracts",
@@ -1192,19 +1174,10 @@
   {
     "script": "test:connection-recovery-explore",
     "layer": "e2e",
-    "platforms": ["darwin"],
+    "platforms": ["darwin", "linux"],
     "areas": ["testing", "lifecycle", "conversation"],
-    "requires": [
-      "electron",
-      "browser",
-      "core-binary",
-      "native-runtime",
-      "gui-build",
-      "git",
-      "python3"
-    ],
-    "platformReason": "Uses the same macOS source Electron owner as the recovery pilot.",
-    "notes": "Bounded source Web recovery sequences with real Host/Core, data-only replay, exact business-failure shrinking and independent evidence; elective, no package or real idle timer claim."
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Bounded source Web recovery sequences with real Host/Core and headless GuiSourceSession (no Electron), data-only replay, exact business-failure shrinking and independent evidence; elective, no package or real idle timer claim."
   },
   {
     "script": "test:ui-audit",

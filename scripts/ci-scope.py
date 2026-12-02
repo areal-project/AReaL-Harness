@@ -974,6 +974,35 @@ def smoke_shards(plan, manifest, buckets=4):
     }
 
 
+def linux_web_core_matrix(plan, manifest):
+    """选出无 Electron 依赖、但带真实 Core 的 Linux 浏览器旅程，供影子运行与后续分流消费。"""
+    entries = {entry["script"]: entry for entry in manifest}
+    include = []
+    for item in plan["items"]:
+        if item["group"] != "smoke" or not item["id"].startswith("smoke:"):
+            continue
+        script = item["id"].removeprefix("smoke:")
+        entry = entries.get(script)
+        if not entry:
+            continue
+        reqs = set(entry.get("requires", []))
+        if (
+            "linux" in entry.get("platforms", [])
+            and "core-binary" in reqs
+            and "electron" not in reqs
+            and bool(reqs & {"browser", "chrome"})
+        ):
+            include.append(
+                {
+                    "scenario": entry.get("ciSmoke") or script.removeprefix("test:"),
+                    "script": script,
+                    "item": item["id"],
+                    "requires": sorted(reqs),
+                }
+            )
+    return {"include": include}
+
+
 def browser_matrix(plan):
     planned = {item["id"] for item in plan["items"] if item["group"] == "gui-browser"}
     assigned = set()
@@ -1027,6 +1056,7 @@ if __name__ == "__main__":
     matrix = smoke_matrix(plan, manifest)
     shards = smoke_shards(plan, manifest)
     browsers = browser_matrix(plan)
+    web_core = linux_web_core_matrix(plan, manifest)
     rust_test_matrix = {
         "include": [
             {"shard": shard["shard"], "item": shard["id"]}
@@ -1066,6 +1096,7 @@ if __name__ == "__main__":
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),
         smoke_shards=json.dumps(shards, separators=(",", ":")),
         browser_matrix=json.dumps(browsers, separators=(",", ":")),
+        web_core_matrix=json.dumps(web_core, separators=(",", ":")),
         rust_test_matrix=json.dumps(rust_test_matrix, separators=(",", ":")),
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),
         container_full=str(container_full).lower(),

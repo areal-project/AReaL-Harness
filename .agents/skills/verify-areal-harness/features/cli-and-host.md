@@ -20,7 +20,7 @@ The CLI and shared Host control plane let a user inspect Host health, manage bro
 
 Preconditions:
 
-- Isolated instance launched via `verify-env.mjs launch --mode host --name <runId> --evidence <evidenceDir>` (or default `--mode desktop`).
+- Isolated instance launched via `verify-env.mjs launch --mode host --name <runId> --evidence <evidenceDir>` (or default `--mode web`).
 - `verify-env.mjs doctor --session <sessionFile>` reports `"passed": true`.
 
 - **Check Host status and Web endpoint.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <sessionFile> -- host status --json` and `... -- web --json`. Both exit `0`; `hostId`, `generation`, and `origin` match `session.json`.

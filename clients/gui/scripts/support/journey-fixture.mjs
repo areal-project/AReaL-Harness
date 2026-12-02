@@ -220,6 +220,87 @@ export async function createScene(prefix) {
       const endpoint = JSON.parse(
         await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json"), "utf8"),
       );
+      const WebSocket = require("ws");
+      /** 无 Electron 时经本机 WebSocket 网关发起一次只读工作台 RPC（如 manage.read）。 */
+      const gatewayRead = async (method, params = {}) => {
+        const origin = "areal-ui://app";
+        const ticket = await session.client.request("web.ticket", {
+          origin,
+          expectedGeneration: session.client.generation,
+          profile: session.source.profile,
+        });
+        return await new Promise((resolveRequest, rejectRequest) => {
+          const socket = new WebSocket(ticket.websocketUrl, { origin, followRedirects: false });
+          let settled = false;
+          const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try {
+              socket.close();
+            } catch {}
+            fn(value);
+          };
+          const timer = setTimeout(
+            () => finish(rejectRequest, new Error(`Gateway read timeout: ${method}`)),
+            15_000,
+          );
+          socket.on("error", (error) => finish(rejectRequest, error));
+          socket.on("close", () =>
+            finish(rejectRequest, new Error(`Gateway read closed before reply: ${method}`)),
+          );
+          socket.on("open", () => {
+            socket.send(
+              JSON.stringify({
+                version: 1,
+                id: "1",
+                method: "hello",
+                params: {
+                  protocolVersions: [1],
+                  capabilities: ["gui-read-v1", "gui-write-v1", "persistedHistoryV1"],
+                  ticket: ticket.ticket,
+                  expectedGeneration: ticket.generation,
+                },
+              }),
+            );
+          });
+          socket.on("message", (raw) => {
+            let frame;
+            try {
+              frame = JSON.parse(String(raw));
+            } catch (error) {
+              finish(rejectRequest, error);
+              return;
+            }
+            if (frame.id === "1") {
+              if (frame.error) {
+                finish(
+                  rejectRequest,
+                  new Error(frame.error.message || frame.error.code || "Host hello failed"),
+                );
+                return;
+              }
+              socket.send(
+                JSON.stringify({
+                  version: 1,
+                  id: "2",
+                  method,
+                  params,
+                }),
+              );
+              return;
+            }
+            if (frame.id === "2") {
+              if (frame.error) {
+                const detail = [frame.error.code, frame.error.message].filter(Boolean).join(": ");
+                finish(rejectRequest, new Error(detail || `Gateway ${method} failed`));
+              } else {
+                finish(resolveRequest, frame.result);
+              }
+            }
+          });
+        });
+      };
       const close = async () => {
         session.close();
       };
@@ -231,6 +312,7 @@ export async function createScene(prefix) {
         generation: session.client.generation,
         sourceId: session.sourceId,
         session,
+        gatewayRead,
         close,
       };
     } catch (error) {

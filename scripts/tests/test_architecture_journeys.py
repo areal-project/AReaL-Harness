@@ -127,6 +127,20 @@ class ArchitectureAndJourneys(unittest.TestCase):
         submit = next(row for row in view["journeys"] if row["id"] == "conversation-submit")
         self.assertIn("mobile", submit["unverifiedSurfaces"])
         self.assertEqual(submit["artifacts"]["packagedApp"], "unverified")
+        web_check = next(c for c in submit["checks"] if c["id"] == "smoke:test:web-journeys")
+        self.assertTrue(web_check["linuxWebCoreEligible"])
+        ux_check = next(c for c in submit["checks"] if c["id"] == "smoke:test:ux-journeys")
+        self.assertFalse(ux_check["linuxWebCoreEligible"])
+
+    def test_linux_web_core_matrix_selects_headless_real_core_web_journeys_only(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan = scope.build_plan(["core/host/src/client.rs"], {"baseRevision": "base"}, manifest)
+        web_core = scope.linux_web_core_matrix(plan, manifest)["include"]
+        scripts = {row["script"] for row in web_core}
+        self.assertIn("test:web-journeys", scripts)
+        self.assertIn("test:connection-recovery", scripts)
+        self.assertNotIn("test:ux-journeys", scripts)
+        self.assertNotIn("test:stop-reopen", scripts)
 
     def test_shared_boundaries_select_existing_journey_checks_and_dependencies(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())

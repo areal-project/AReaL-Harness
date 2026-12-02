@@ -118,6 +118,7 @@ def coverage_view(manifest, test_manifest):
             script = check_id.removeprefix("smoke:")
             meta = tests_by_script.get(script, {})
             reqs = meta.get("requires", [])
+            platforms = meta.get("platforms", [])
             if "browser" in reqs or "chrome" in reqs:
                 actual_surfaces.add("web")
             if "electron" in reqs:
@@ -130,7 +131,13 @@ def coverage_view(manifest, test_manifest):
                 {
                     "id": check_id,
                     "requires": reqs,
-                    "platforms": meta.get("platforms", []),
+                    "platforms": platforms,
+                    "linuxWebCoreEligible": (
+                        "linux" in platforms
+                        and "core-binary" in reqs
+                        and "electron" not in reqs
+                        and ("browser" in reqs or "chrome" in reqs)
+                    ),
                 }
             )
         declared_surfaces = list(journey["surfaces"])
