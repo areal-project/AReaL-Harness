@@ -39,6 +39,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
         self.assertEqual(manifest["schemaVersion"], 1)
         tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
         journeys.validate_path_patterns(manifest, tracked)
+        journeys.validate_recipes(manifest, ROOT, tracked)
 
     def test_message_render_children_select_history_journeys_without_overmatching_siblings(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -95,6 +96,12 @@ class ArchitectureAndJourneys(unittest.TestCase):
             ["conversation-submit"],
         )
         self.assertEqual(
+            journeys.affected(
+                [".agents/skills/verify-areal-harness/features/conversation-chat.md"]
+            ),
+            ["conversation-submit"],
+        )
+        self.assertEqual(
             journeys.affected(["core/host/src/client.rs"]),
             [
                 "conversation-submit",
@@ -103,6 +110,23 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 "connection-recovery",
             ],
         )
+
+    def test_recipe_validation_and_coverage_gap_view(self):
+        manifest = journeys.load_manifest()
+        tests = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
+        for bad_ref in (
+            ".agents/skills/verify-areal-harness/features/nonexistent.md",
+            ".agents/skills/verify-areal-harness/features/conversation-chat.md#missing-anchor",
+        ):
+            broken = copy.deepcopy(manifest)
+            broken["journeys"][0]["recipes"] = [bad_ref]
+            with self.subTest(bad_ref=bad_ref), self.assertRaises(ValueError):
+                journeys.validate_recipes(broken, ROOT, tracked)
+        view = journeys.coverage_view(manifest, tests)
+        submit = next(row for row in view["journeys"] if row["id"] == "conversation-submit")
+        self.assertIn("mobile", submit["unverifiedSurfaces"])
+        self.assertEqual(submit["artifacts"]["packagedApp"], "unverified")
 
     def test_shared_boundaries_select_existing_journey_checks_and_dependencies(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())

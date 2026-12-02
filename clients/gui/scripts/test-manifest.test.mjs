@@ -12,7 +12,7 @@ async function fixture(t, entries) {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "scripts"));
   await writeFile(join(root, "scripts/one.mjs"), "export {};\n");
-  await writeFile(join(root, "scripts/two.mjs"), "export {};\n");
+  await writeFile(join(root, "scripts/two.mjs"), 'export const driver = require("electron");\n');
   await writeFile(
     join(root, "package.json"),
     JSON.stringify({
@@ -130,6 +130,23 @@ test("source audit patterns do not exempt actual temporary path literals", async
   const actualPath = run();
   assert.notEqual(actualPath.status, 0);
   assert.match(actualPath.stderr, /helper\.mjs.*platform-specific temporary path/);
+});
+
+test("manifest requirement audit rejects missing or unused electron requirements", async (t) => {
+  const runMissing = await fixture(t, [one, two]);
+  await writeFile(
+    join(runMissing.root, "scripts/one.mjs"),
+    'const { _electron: electron } = require("playwright-core");\nvoid electron.launch;\n',
+  );
+  const missingResult = runMissing();
+  assert.notEqual(missingResult.status, 0);
+  assert.match(missingResult.stderr, /test:one.*omits "electron"/);
+
+  const runUnused = await fixture(t, [one, two]);
+  await writeFile(join(runUnused.root, "scripts/two.mjs"), "export const webOnly = true;\n");
+  const unusedResult = runUnused();
+  assert.notEqual(unusedResult.status, 0);
+  assert.match(unusedResult.stderr, /test:two.*declares "electron"/);
 });
 
 test("runner reports preserve failed attempts and separate Core from portable evidence", async (t) => {

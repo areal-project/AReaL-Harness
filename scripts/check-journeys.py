@@ -4,6 +4,7 @@ import argparse
 import fnmatch
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def load_manifest(path=MANIFEST):
         if journey["id"] in seen:
             raise ValueError(f"duplicate journey: {journey['id']}")
         seen.add(journey["id"])
-        for key in ("checks", "boundaries", "terminalFacts"):
+        for key in ("checks", "boundaries", "terminalFacts", "recipes"):
             entries = journey.get(key, [])
             if (
                 not isinstance(entries, list)
@@ -45,6 +46,24 @@ def load_manifest(path=MANIFEST):
     return value
 
 
+def _recipe_file(recipe_ref):
+    return recipe_ref.split("#", 1)[0]
+
+
+def _heading_anchors(text):
+    anchors = set()
+    for line in text.splitlines():
+        match = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
+        if not match:
+            continue
+        heading = match.group(1).strip().lower()
+        slug = re.sub(r"[^\w\s-]", "", heading)
+        slug = re.sub(r"\s+", "-", slug).strip("-")
+        if slug:
+            anchors.add(slug)
+    return anchors
+
+
 def affected(paths, manifest=None):
     journeys = load_manifest() if manifest is None else manifest
     boundaries = {item["id"]: item["paths"] for item in journeys.get("boundaries", [])}
@@ -55,9 +74,88 @@ def affected(paths, manifest=None):
             fnmatch.fnmatchcase(path, pattern)
             for path in paths
             for pattern in journey["paths"]
+            + [_recipe_file(ref) for ref in journey.get("recipes", [])]
             + [pattern for name in journey.get("boundaries", []) for pattern in boundaries[name]]
         )
     ]
+
+
+def validate_recipes(manifest, root=ROOT, tracked_paths=None):
+    """确保旅程引用的操作配方文件受控存在，且每个子能力或标题锚点真实可定位。"""
+    tracked = set(tracked_paths) if tracked_paths is not None else None
+    missing = []
+    cache = {}
+    for journey in manifest["journeys"]:
+        for ref in journey.get("recipes", []):
+            rel_path, _, anchor = ref.partition("#")
+            full_path = Path(root) / rel_path
+            if tracked is not None and rel_path not in tracked:
+                missing.append(f"{journey['id']}:untracked:{rel_path}")
+                continue
+            if not full_path.is_file():
+                missing.append(f"{journey['id']}:missing:{rel_path}")
+                continue
+            if anchor:
+                if rel_path not in cache:
+                    text = full_path.read_text(encoding="utf-8")
+                    cache[rel_path] = (text, _heading_anchors(text))
+                text, headings = cache[rel_path]
+                if f"`{anchor}`" not in text and anchor.lower() not in headings:
+                    missing.append(f"{journey['id']}:anchor:{ref}")
+    if missing:
+        raise ValueError(f"journey manifest has invalid recipes: {', '.join(missing)}")
+
+
+def coverage_view(manifest, test_manifest):
+    """按 旅程 × 入口 × 产物 维度动态计算当前可执行覆盖与显式缺口，不另建注册表。"""
+    tests_by_script = {entry["script"]: entry for entry in test_manifest}
+    rows = []
+    for journey in manifest["journeys"]:
+        check_details = []
+        actual_surfaces = set()
+        artifact_kinds = set()
+        for check_id in journey["checks"]:
+            script = check_id.removeprefix("smoke:")
+            meta = tests_by_script.get(script, {})
+            reqs = meta.get("requires", [])
+            if "browser" in reqs or "chrome" in reqs:
+                actual_surfaces.add("web")
+            if "electron" in reqs:
+                actual_surfaces.add("desktop")
+            if "signed-gui-package" in reqs:
+                artifact_kinds.add("packaged-app")
+            else:
+                artifact_kinds.add("source-build")
+            check_details.append(
+                {
+                    "id": check_id,
+                    "requires": reqs,
+                    "platforms": meta.get("platforms", []),
+                }
+            )
+        declared_surfaces = list(journey["surfaces"])
+        unverified_surfaces = [s for s in declared_surfaces if s not in actual_surfaces]
+        rows.append(
+            {
+                "id": journey["id"],
+                "title": journey["title"],
+                "declaredSurfaces": declared_surfaces,
+                "executableSurfaces": sorted(actual_surfaces),
+                "unverifiedSurfaces": unverified_surfaces,
+                "artifacts": {
+                    "sourceBuild": "covered-by-checks"
+                    if "source-build" in artifact_kinds
+                    else "unverified",
+                    "packagedApp": "covered-by-checks"
+                    if "packaged-app" in artifact_kinds
+                    else "unverified",
+                },
+                "recipes": journey.get("recipes", []),
+                "terminalFactsCount": len(journey["terminalFacts"]),
+                "checks": check_details,
+            }
+        )
+    return {"schemaVersion": 1, "journeys": rows}
 
 
 def validate_path_patterns(manifest, tracked_paths):
@@ -87,11 +185,15 @@ def validate_checks(manifest, items, journey_ids=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--coverage", action="store_true", help="输出按 旅程 × 入口 × 产物 计算的覆盖与缺口视图"
+    )
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(argv)
     manifest = load_manifest()
     tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
     validate_path_patterns(manifest, tracked)
+    validate_recipes(manifest, ROOT, tracked)
     # 使用真实计划检查 ID，避免登记了测试却没有任何执行入口。
     spec = importlib.util.spec_from_file_location("journey_scope", ROOT / "scripts/ci-scope.py")
     scope = importlib.util.module_from_spec(spec)
@@ -100,6 +202,9 @@ def main(argv=None):
     paths = [path for journey in manifest["journeys"] for path in journey["paths"]]
     plan = scope.build_plan(paths, {"baseRevision": "HEAD"}, tests)
     validate_checks(manifest, plan["items"])
+    if args.coverage:
+        print(json.dumps(coverage_view(manifest, tests), ensure_ascii=False, indent=2))
+        return 0
     result = {
         "status": "passed",
         "journeys": affected(args.paths, manifest)

@@ -441,8 +441,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["history"],
-    "requires": ["electron", "browser", "core-binary", "gui-build", "git"],
-    "notes": "Mixed command; classified by highest browser or Electron boundary."
+    "requires": ["browser", "core-binary", "gui-build", "git"],
+    "notes": "Mixed command using real Core/GuiSourceSession and Chrome UI smoke without Electron."
   },
   {
     "script": "test:startup",
@@ -851,7 +851,8 @@
     "layer": "unit",
     "platforms": ["darwin", "linux"],
     "areas": ["testing"],
-    "requires": []
+    "requires": [],
+    "testFiles": ["scripts/support/manifest-requirements.mjs"]
   },
   {
     "script": "test:unit",
@@ -975,7 +976,7 @@
     "platforms": ["darwin"],
     "platformReason": "Native foreground-window SnapShots uses the macOS capture and modifier-pair backends.",
     "areas": ["desktop", "composer"],
-    "requires": ["browser", "git", "gui-build", "core-binary", "screen-recording"]
+    "requires": ["electron", "browser", "git", "gui-build", "core-binary", "screen-recording"]
   },
   {
     "script": "test:snapshots-native",
@@ -1051,8 +1052,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["composer", "settings", "conversation", "provider"],
-    "requires": ["electron", "browser", "core-binary", "git", "gui-build"],
-    "notes": "Business journeys in Chromium against the real Host web endpoint: browser approval, open project by path, send, approval with queued input, completion, reload, settings. Electron only bootstraps the library source once and is closed before the web journeys run."
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "notes": "Business journeys in Chromium against the real Host web endpoint using headless GuiSourceSession (no Electron): browser approval, open project by path, send, approval with queued input, completion, reload, side chat, archive, settings."
   },
   {
     "script": "test:desktop-upgrade-unit",
@@ -1112,11 +1113,11 @@
     "script": "test:web-partial-migration",
     "layer": "e2e",
     "platforms": ["darwin"],
-    "platformReason": "Upgrade acceptance from 0.1.18 to 0.1.19 uses /private/tmp, packaged Electron and real legacy data layouts on macOS.",
+    "platformReason": "Upgrade acceptance from 0.1.18 to 0.1.19 uses /private/tmp and real legacy data layouts on macOS.",
     "areas": ["lifecycle", "service"],
-    "requires": ["electron", "core-binary", "gui-build"],
+    "requires": ["browser", "core-binary", "gui-build"],
     "testFiles": ["scripts/support/published-source.mjs"],
-    "notes": "Web client against a partially migrated Host; needs AREAL_PARTIAL_CORE_SHA256 of the old Core."
+    "notes": "Web client in Chromium against a partially migrated Host with GuiSourceAdapter (no Electron); needs AREAL_PARTIAL_CORE_SHA256 of the old Core."
   },
   {
     "script": "test:session-load-performance",

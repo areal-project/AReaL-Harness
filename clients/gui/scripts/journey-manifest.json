@@ -31,6 +31,14 @@
         "smoke:test:conversation-reading"
       ],
       "evidenceCheck": "smoke:test:web-journeys",
+      "recipes": [
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-open-project",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-send-approve",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-queue",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-switch-model",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-cancel-continue",
+        ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-reload-archive"
+      ],
       "boundaries": ["request-admission", "history-projection", "provider-configuration"]
     },
     {

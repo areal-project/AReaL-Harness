@@ -38,7 +38,7 @@ Preconditions:
 ## Gotchas
 
 - Pressing `Enter` before `button[aria-label="发送"]:not([disabled])` inserts a newline instead of submitting; wait for the send button to enable after project connection and model catalog load.
-- Full Workbench UI (`打开项目`, shared model catalog `fixture`/`fixture-alt`, `定时任务`, `插件`) requires the default `--mode desktop` launch so the Electron Workbench source is registered on Host; `--mode host` alone shows `暂无可用模型` and omits desktop-owned workbench actions.
+- Full Workbench UI (`打开项目`, shared model catalog `fixture`/`fixture-alt`, `定时任务`, `插件`) works in the default `--mode web` launch via headless `GuiSourceSession` without Electron; `--mode host` alone shows `暂无可用模型` and omits desktop-owned workbench actions, while `--mode desktop` is only needed for Electron native shell verification.
 - On the browser surface, clicking `打开项目` triggers a native browser `window.prompt` dialog for the directory path; register a dialog handler (or accept it via `preview_dialog`) before clicking.
 - A visible reply alone does not prove authoritative settlement; always pair UI checks with `verify-env.mjs core-thread` and `verify-env.mjs model-log`.
 - Using the local deterministic model proves Host/Core/Runtime/UI behavior, not real remote LLM provider credentials or streaming latency.

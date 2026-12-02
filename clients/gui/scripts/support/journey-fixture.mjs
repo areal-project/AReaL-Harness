@@ -1,13 +1,16 @@
 // 旅程脚本共用的现场：本地假模型、示例 Git 项目、隔离目录里的 Electron 与 Host、按临时目录认领的清理。
 // 只有外部模型是假的；Host、后台、Core 都是真实构建产物，状态全在临时目录里，不碰本机真实数据。
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { makeTempDir } from "./temp.mjs";
 import { recordToasts } from "../ux-checks.mjs";
+
+const execFileAsync = promisify(execFile);
 
 export const gui = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const require = createRequire(join(gui, "app/package.json"));
@@ -159,6 +162,83 @@ export async function createScene(prefix) {
     return env;
   }
 
+  /** 无 Electron 窗口启动真实 Host、发布 GUI source 并挂接 Core 订阅，供共享 Web 旅程使用。 */
+  async function launchWebWorkbench(name, modelPort, options) {
+    const env = await environment(name, modelPort, options);
+    const root = join(scratch, name);
+    const legacyServiceHome = join(root, "legacy");
+    const source = {
+      profile: env.AREAL_GUI_USER_DATA,
+      coreHome: env.AREAL_CORE_HOME,
+      legacyServiceHome,
+    };
+    for (const dir of [
+      env.AREAL_HARNESS_SERVICE_HOME,
+      env.AREAL_HARNESS_HOME,
+      source.profile,
+      source.coreHome,
+      source.legacyServiceHome,
+    ]) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    // 用隔离环境变量直接启动真实 Host 并开启本机 loopback Web 入口，不拉起 Electron。
+    await execFileAsync(coreBin, ["web", "--json"], { env, timeout: 30_000 });
+    const { GuiSourceSession } = require("@areal/client/gui-source");
+    const session = new GuiSourceSession({
+      binary: coreBin,
+      home: env.AREAL_HARNESS_SERVICE_HOME,
+      source,
+      singletonHeld: true,
+    });
+    try {
+      await session.publish({ deferCredentials: true });
+      const launch = await session.prepareNative(
+        {
+          binary: coreBin,
+          home: session.source.coreHome,
+          guiProfile: session.source.profile,
+          hostHome: env.AREAL_HARNESS_SERVICE_HOME,
+          harnessHome: session.source.legacyServiceHome,
+          userHome: env.AREAL_CORE_USER_HOME,
+          configHome: env.AREAL_CORE_USER_HOME,
+          config: env.AREAL_CORE_CONFIG,
+          desktopConfig: join(gui, "packages/workbench/assets/desktop-profile.json"),
+          defaultProfile: { id: "areal-standard", revision: "v2" },
+        },
+        env,
+      );
+      session.client.desktopCoreEvent = () => {};
+      const { attachmentId } = await session.client.request("desktop.core.subscribe", {
+        sourceId: session.sourceId,
+        options: launch.options,
+        environmentCredentials: launch.environmentCredentials,
+      });
+      if (!attachmentId) throw new Error("Failed to subscribe headless Web workbench source");
+      const { port } = JSON.parse(
+        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json"), "utf8"),
+      );
+      const endpoint = JSON.parse(
+        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json"), "utf8"),
+      );
+      const close = async () => {
+        session.close();
+      };
+      return {
+        env,
+        port,
+        origin: endpoint.origin,
+        hostId: session.client.hostId,
+        generation: session.client.generation,
+        sourceId: session.sourceId,
+        session,
+        close,
+      };
+    } catch (error) {
+      session.close();
+      throw error;
+    }
+  }
+
   /** 启动桌面窗口，等输入框出现；返回 Electron 应用、窗口与关闭方法。 */
   async function launchDesktop(name, modelPort, options) {
     const env = await environment(name, modelPort, options);
@@ -243,7 +323,7 @@ export async function createScene(prefix) {
     await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
   }
 
-  return { scratch, project, environment, launchDesktop, dispose };
+  return { scratch, project, environment, launchDesktop, launchWebWorkbench, dispose };
 }
 
 /** 在桌面窗口里把示例项目加进侧边栏（替换系统文件选择框），再新建一个对话。 */
