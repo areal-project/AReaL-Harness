@@ -655,6 +655,17 @@ impl Engine {
                 "\nThis is an inspection/report task. It inherits the parent's execution permissions, not a separate read-only OS sandbox. Do not modify source: those capabilities are not authorization to expand your assigned task. Use file reads and search where sufficient; commands and ambient tools may acquire an exclusive workspace lease. Return findings and evidence."
             );
         }
+        let max_model_rounds = agents::allocate_child_model_rounds(
+            self.limits.default_child_model_rounds,
+            max_model_rounds,
+            configuration
+                .as_ref()
+                .and_then(|c| c.options.max_model_rounds),
+            state
+                .thread
+                .is_read_only_side()
+                .then_some(self.limits.max_side_model_rounds),
+        )?;
         if let Some(max) = max_model_rounds {
             let config = configuration.get_or_insert_with(Default::default);
             if max == 0

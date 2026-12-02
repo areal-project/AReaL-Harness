@@ -1,7 +1,7 @@
 //! 无宿主 I/O 的一次性 JavaScript 解释器。原生调用由 Core 接管，不开放 QuickJS libc。
 use rquickjs::{Context, Ctx, Exception, Function, Promise, Runtime, Value};
 use serde_json::Value as Json;
-use std::{sync::mpsc, time::Instant};
+use std::{cell::RefCell, rc::Rc, sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct Request {
@@ -68,9 +68,12 @@ pub(super) fn run_with_input(
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
         context.with(|ctx| -> Result<(), String> {
             let stopped = cancel.clone();
+            let pending = Rc::new(RefCell::new(Vec::new()));
+            let waiting = pending.clone();
+            let next_request = std::cell::Cell::new(0u32);
             let call = Function::new(
                 ctx.clone(),
-                move |ctx: Ctx<'_>, name: String, arguments: String| -> rquickjs::Result<String> {
+                move |ctx: Ctx<'_>, name: String, arguments: String| -> rquickjs::Result<u32> {
                     if stopped.is_cancelled() || Instant::now() >= deadline {
                         return Err(Exception::throw_message(
                             &ctx,
@@ -85,6 +88,12 @@ pub(super) fn run_with_input(
                     }
                     let arguments = serde_json::from_str(&arguments)
                         .map_err(|_| Exception::throw_message(&ctx, "invalid native arguments"))?;
+                    if waiting.borrow().len() >= super::MAX_CALLS {
+                        return Err(Exception::throw_message(
+                            &ctx,
+                            "too many pending native calls",
+                        ));
+                    }
                     let (reply, received) = mpsc::sync_channel(1);
                     requests
                         .send(Request {
@@ -93,27 +102,10 @@ pub(super) fn run_with_input(
                             reply,
                         })
                         .map_err(|_| Exception::throw_message(&ctx, "program dispatcher closed"))?;
-                    loop {
-                        // 同步边界只阻塞此专属解释器线程。Core 异步执行并结算原生工具；
-                        // 不产生脱离 Turn 的 Promise 或操作，Promise.all 仍保持串行上限。
-                        match received.recv_timeout(std::time::Duration::from_millis(20)) {
-                            Ok(Ok(result)) => return Ok(result.to_string()),
-                            Ok(Err(error)) => return Err(Exception::throw_message(&ctx, &error)),
-                            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "program dispatcher closed",
-                                ));
-                            }
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        }
-                        if stopped.is_cancelled() || Instant::now() >= deadline {
-                            return Err(Exception::throw_message(
-                                &ctx,
-                                "program cancelled or timed out",
-                            ));
-                        }
-                    }
+                    let id = next_request.get() + 1;
+                    next_request.set(id);
+                    waiting.borrow_mut().push((id, received));
+                    Ok(id)
                 },
             )
             .map_err(|e| exception(&ctx, e))?;
@@ -135,6 +127,7 @@ pub(super) fn run_with_input(
                 ))
                 .map_err(|e| exception(&ctx, e))?;
             let execute: Function = runner.get("execute").map_err(|e| exception(&ctx, e))?;
+            let settle: Function = runner.get("settle").map_err(|e| exception(&ctx, e))?;
             // 数据通过函数实参解析，不拼接进源码；引号、反斜杠和 ${...} 均保持数据语义。
             let promise: Promise = execute.call((code, input.to_string())).map_err(|e| {
                 // AsyncFunction 构造期的 SyntaxError 先于正文；运行期异常不能声称未执行。
@@ -143,15 +136,42 @@ pub(super) fn run_with_input(
                 message
             })?;
             let finished = loop {
-                if let Some(result) = promise.result::<Value>() {
-                    break result.map(|_| ()).map_err(|e| exception(&ctx, e));
-                }
                 if cancel.is_cancelled() || Instant::now() >= deadline {
                     break Err("program cancelled or timed out".into());
                 }
-                if !ctx.execute_pending_job() {
+                // 同一解释器线程驱动 Promise，不在宿主回调内等待叶子完成。
+                // 未 await 的已提交调用也必须结算，不能逃出父 Turn 生命周期。
+                let mut completed = Vec::new();
+                pending.borrow_mut().retain(|(id, received)| {
+                    let result = match received.try_recv() {
+                        Ok(result) => result,
+                        Err(mpsc::TryRecvError::Empty) => return true,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            Err("program dispatcher closed".into())
+                        }
+                    };
+                    completed.push((*id, result));
+                    false
+                });
+                for (id, result) in completed {
+                    let (ok, payload) = match result {
+                        Ok(value) => (true, value.to_string()),
+                        Err(error) => (false, error),
+                    };
+                    settle
+                        .call::<_, ()>((id, ok, payload))
+                        .map_err(|e| exception(&ctx, e))?;
+                }
+                if ctx.execute_pending_job() {
+                    continue;
+                }
+                if pending.borrow().is_empty() {
+                    if let Some(result) = promise.result::<Value>() {
+                        break result.map(|_| ()).map_err(|e| exception(&ctx, e));
+                    }
                     break Err("program awaited a Promise with no producer".into());
                 }
+                std::thread::sleep(std::time::Duration::from_millis(1));
             };
             let get: Function = runner.get("output").map_err(|e| exception(&ctx, e))?;
             if let Ok(parts) = get.call::<_, String>(()) {

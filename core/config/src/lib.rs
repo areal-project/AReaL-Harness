@@ -397,6 +397,7 @@ pub struct ResolvedCoreConfig {
     pub max_side_turn_seconds: u64,
     pub max_children_per_turn: usize,
     pub max_agent_depth: usize,
+    pub default_child_model_rounds: usize,
     pub model_request_timeout_seconds: u64,
     pub stream_idle_timeout_seconds: u64,
     pub max_history_bytes: usize,
@@ -498,6 +499,10 @@ impl ResolvedCoreConfig {
         result["limits"]["max_goal_report_rounds"] = serde_json::json!(self.max_goal_report_rounds);
         result["limits"]["goal_recover_unknown_model_usage"] =
             serde_json::json!(self.goal_recover_unknown_model_usage);
+        result["resources"]["default_child_model_rounds"] =
+            serde_json::json!(self.default_child_model_rounds);
+        result["limits"]["default_child_model_rounds"] =
+            serde_json::json!(self.default_child_model_rounds);
         if self.tool_presentation != tool_presentation::ToolPresentation::default() {
             result["tools"]["presentation"] = serde_json::json!(self.tool_presentation);
         }

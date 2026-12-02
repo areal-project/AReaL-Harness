@@ -1,8 +1,39 @@
-//! 网络重试策略；环境变量由 Config 解析，Engine 只接收显式配置。
+//! 模型恢复策略；环境变量由 Config 解析，Engine 只接收显式配置。
 
 use crate::model;
 use std::time::Duration;
 use tokio::time::Instant;
+
+#[derive(Default)]
+pub(crate) struct RetryCounters {
+    pub(crate) network: usize,
+    pub(crate) unclassified: usize,
+}
+
+impl RetryCounters {
+    pub(crate) fn count(&self, error: &anyhow::Error) -> usize {
+        if model::is_unclassified_stream_error(error) {
+            self.unclassified
+        } else {
+            self.network
+        }
+    }
+
+    pub(crate) fn record(&mut self, error: &anyhow::Error) -> usize {
+        let counter = if model::is_unclassified_stream_error(error) {
+            &mut self.unclassified
+        } else {
+            &mut self.network
+        };
+        *counter = counter.saturating_add(1);
+        *counter
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.network = 0;
+        self.unclassified = 0;
+    }
+}
 
 pub(crate) struct ResponseDeadline {
     first_event: Option<Instant>,
@@ -41,9 +72,30 @@ pub(crate) fn exhausted(
     error: &anyhow::Error,
     retries: usize,
 ) -> bool {
-    mode == areal_config::NetworkRetryMode::Bounded
-        && retries >= 5
-        && model::is_network_error(error)
+    if model::is_unclassified_stream_error(error) {
+        // 无法分类不代表瞬态；即使持续网络恢复开启，也只有限试探。
+        retries >= 3
+    } else {
+        mode == areal_config::NetworkRetryMode::Bounded
+            && retries >= 5
+            && model::is_network_error(error)
+    }
+}
+
+pub(crate) fn retry_kind(error: &anyhow::Error) -> &'static str {
+    if model::is_unclassified_stream_error(error) {
+        "providerStream"
+    } else {
+        "network"
+    }
+}
+
+pub(crate) fn exhausted_message(error: &anyhow::Error) -> &'static str {
+    if model::is_unclassified_stream_error(error) {
+        "bounded Core unclassified provider stream recovery exhausted after 3 retries"
+    } else {
+        "bounded Core network recovery exhausted after 5 retries"
+    }
 }
 
 pub(crate) fn retry_delay(
@@ -52,8 +104,16 @@ pub(crate) fn retry_delay(
     error: &anyhow::Error,
     retries: usize,
 ) -> Option<Duration> {
-    if disabled || !model::is_network_error(error) || exhausted(mode, error, retries) {
+    let unclassified = model::is_unclassified_stream_error(error);
+    if disabled
+        || (!model::is_network_error(error) && !unclassified)
+        || exhausted(mode, error, retries)
+    {
         return None;
+    }
+    if unclassified {
+        // 调用方为未分类错误单独计数；既有网络恢复不能提前耗尽这三次额度。
+        return Some(Duration::from_secs(1u64 << retries.min(2)));
     }
     // 有限模式计入当前请求的恢复次数；持续模式只限制退避，保留既有行为。
     Some(Duration::from_millis(

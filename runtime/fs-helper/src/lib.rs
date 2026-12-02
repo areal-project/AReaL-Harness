@@ -287,10 +287,16 @@ fn apply_patches(
             } else {
                 "matched more than once; include surrounding context"
             };
-            return Err(Error::new(
+            let mut error = Error::new(
                 ErrorCode::Conflict,
                 format!("patch {}: oldText {reason}; no changes written", index + 1),
-            ));
+            );
+            if first.is_none() {
+                let (diagnostic, hint) = patch_newline_diagnostic(&text, &patch.old_text, index);
+                error.message.push_str(&hint);
+                error.details = Some(diagnostic);
+            }
+            return Err(error);
         }
         text = text.replacen(&patch.old_text, &patch.new_text, 1);
     }
@@ -305,6 +311,122 @@ fn apply_patches(
             value: expected_sha256,
         },
     )
+}
+
+fn line_endings(text: &str) -> &'static str {
+    let bytes = text.as_bytes();
+    let (mut lf, mut crlf, mut bare_cr) = (false, false, false);
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'\n' {
+            if index > 0 && bytes[index - 1] == b'\r' {
+                crlf = true;
+            } else {
+                lf = true;
+            }
+        } else if *byte == b'\r' && bytes.get(index + 1) != Some(&b'\n') {
+            bare_cr = true;
+        }
+    }
+    match (lf, crlf, bare_cr) {
+        (false, false, false) => "none",
+        (true, false, false) => "lf",
+        (false, true, false) => "crlf",
+        (false, false, true) => "bareCr",
+        _ => "mixed",
+    }
+}
+
+fn patch_newline_diagnostic(source: &str, old_text: &str, prior_patches: usize) -> (Value, String) {
+    // 归一化仅用于解释失败，不提供替换文本或改变精确匹配与条件写入。
+    let source_line_endings = line_endings(source);
+    let old_text_line_endings = line_endings(old_text);
+    let normalized_source = source.replace("\r\n", "\n");
+    let normalized_old = old_text.replace("\r\n", "\n");
+    let first = normalized_source.find(&normalized_old);
+    let normalized_match = match first {
+        None => "none",
+        Some(_) if first == normalized_source.rfind(&normalized_old) => "unique",
+        Some(_) => "multiple",
+    };
+    let (basis, position_label) = if prior_patches == 0 {
+        ("checkedFileSnapshot", "the SHA-checked file snapshot")
+    } else {
+        (
+            "inMemoryAfterPriorPatches",
+            "the in-memory state after earlier patches, not the unchanged disk file",
+        )
+    };
+    let mut diagnostic = json!({
+        "kind":"patchTextNotFound",
+        "patchIndex":prior_patches + 1,
+        "sourceLineEndings":source_line_endings,
+        "oldTextLineEndings":old_text_line_endings,
+        "normalization":"crlfToLf",
+        "normalizedMatch":normalized_match,
+        "positionBasis":basis,
+        "priorPatchesAppliedInMemory":prior_patches,
+        "changesWritten":false,
+    });
+    let comparison = if normalized_match == "unique" {
+        // CRLF→LF 保留 LF 数量；行号属于比较缓冲区，不能冒充已落盘位置。
+        let line = normalized_source[..first.unwrap()]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
+        diagnostic["candidateStartLine1"] = json!(line);
+        format!("has one candidate at line {line} in {position_label}")
+    } else if normalized_match == "multiple" {
+        "still has multiple candidates; include more exact surrounding context".into()
+    } else {
+        "has no candidate; line-ending normalization does not explain this mismatch".into()
+    };
+    let mut hint = format!(
+        "; line endings: compared source={}, oldText={}; CRLF-to-LF comparison {comparison}. Re-read the unchanged file and rebuild exact ordered patches; no normalized replacement was applied",
+        source_line_endings, old_text_line_endings,
+    );
+    if normalized_match == "none" {
+        let trim_lines = |text: &str| {
+            let mut value = String::with_capacity(text.len());
+            for line in text.split_inclusive('\n') {
+                let body = line.strip_suffix('\n').unwrap_or(line);
+                value.push_str(body.trim_end_matches(|c| c == ' ' || c == '\t'));
+                if line.ends_with('\n') {
+                    value.push('\n');
+                }
+            }
+            value
+        };
+        let trimmed_source = trim_lines(&normalized_source);
+        let trimmed_old = trim_lines(&normalized_old);
+        if trimmed_source != normalized_source || trimmed_old != normalized_old {
+            // 仅比较行尾 ASCII 空格/制表符；不忽略缩进、行内空白或 Unicode 字符。
+            let first = (!trimmed_old.is_empty())
+                .then(|| trimmed_source.find(&trimmed_old))
+                .flatten();
+            let comparison = match first {
+                None if trimmed_old.is_empty() => "emptyAfterTrim",
+                None => "none",
+                Some(_) if first == trimmed_source.rfind(&trimmed_old) => "unique",
+                Some(_) => "multiple",
+            };
+            let mut whitespace = json!({"normalization":"crlfToLfThenTrimLineEndSpaceTab",
+                "normalizedMatch":comparison,"positionBasis":basis,"changesWritten":false});
+            if comparison == "unique" {
+                let line = trimmed_source[..first.unwrap()]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1;
+                whitespace["candidateStartLine1"] = json!(line);
+                hint.push_str(&format!("; after also ignoring line-end ASCII spaces/tabs, one diagnostic candidate begins at line {line} in {position_label}; exact text must still be re-read"));
+            } else {
+                hint.push_str(&format!("; line-end ASCII space/tab diagnostic comparison={comparison}; no replacement was applied"));
+            }
+            diagnostic["trailingWhitespaceComparison"] = whitespace;
+        }
+    }
+    (diagnostic, hint)
 }
 
 fn kind(kind: fs::FileType) -> &'static str {

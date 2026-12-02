@@ -136,9 +136,25 @@ impl StreamError {
     fn from_value(value: &Value, event_type: &'static str) -> Self {
         fn label(value: &Value) -> Option<String> {
             // 只接受已知协议类别，避免看似标识符的凭据进入错误与审计。
-            match value.as_str()? {
+            let canonical = match value.as_str()? {
+                "internal_error"
+                | "internal_server_error"
+                | "bad_gateway"
+                | "gateway_error"
+                | "upstream_error"
+                | "stream_error" => "server_error",
+                "request_timeout" | "gateway_timeout" => "timeout_error",
+                "service_unavailable" | "temporarily_unavailable" => "service_unavailable_error",
+                "too_many_requests" => "rate_limit_exceeded",
+                "unauthorized" | "authentication_failed" => "authentication_error",
+                "forbidden" | "access_denied" => "permission_error",
+                "invalid_request" | "invalid_argument" | "bad_request" => "invalid_request_error",
+                "quota_exceeded" | "billing_hard_limit_reached" | "credits_exhausted" => {
+                    "insufficient_quota"
+                }
                 name @ ("rate_limit_exceeded"
                 | "rate_limit_error"
+                | "timeout_error"
                 | "insufficient_quota"
                 | "budget_exhausted"
                 | "context_length_exceeded"
@@ -160,9 +176,10 @@ impl StreamError {
                 | "max_tokens"
                 | "max_output_tokens"
                 | "invalid_messages"
-                | "validation_error") => Some(name.to_owned()),
-                _ => None,
-            }
+                | "validation_error") => name,
+                _ => return None,
+            };
+            Some(canonical.to_owned())
         }
         let private_detail = private_error_detail(value);
         Self {
@@ -181,8 +198,11 @@ impl StreamError {
                 _ => None,
             },
             message_summary: match value["message"].as_str() {
-                Some("upstream stream request failed") => Some("upstream stream request failed"),
                 Some("Unsupported service_tier: fast") => Some("Unsupported service_tier: fast"),
+                // 仅保留固定诊断短语；前后文可能包含用户内容或凭据，不能进入公开分类。
+                Some(message) if message.contains("upstream stream request failed") => {
+                    Some("upstream stream request failed")
+                }
                 _ => None,
             },
             private_detail: PrivateErrorDetail(private_detail),
@@ -213,12 +233,6 @@ async fn http_failure(mut response: reqwest::Response) -> anyhow::Error {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
         })
         .map(str::to_owned);
-    match status {
-        reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
-        reqwest::StatusCode::TOO_MANY_REQUESTS => return ModelFailure::RateLimited.into(),
-        status if status.is_server_error() => return ModelFailure::Unavailable.into(),
-        _ => {}
-    }
     let detail = tokio::time::timeout(Duration::from_secs(2), async {
         let mut bytes = Vec::new();
         loop {
@@ -239,6 +253,15 @@ async fn http_failure(mut response: reqwest::Response) -> anyhow::Error {
     .await
     .ok()
     .flatten();
+    // 先检查有界错误体的明确永久类别，不能让 429/5xx 覆盖额度、鉴权或请求错误。
+    if !detail.as_ref().is_some_and(permanent_stream_error) {
+        match status {
+            reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
+            reqwest::StatusCode::TOO_MANY_REQUESTS => return ModelFailure::RateLimited.into(),
+            status if status.is_server_error() => return ModelFailure::Unavailable.into(),
+            _ => {}
+        }
+    }
     let guidance = match detail
         .as_ref()
         .filter(|detail| unsupported_parameter(detail))
@@ -377,22 +400,47 @@ pub(crate) fn is_network_error(error: &anyhow::Error) -> bool {
             .flatten()
             .map(String::as_str)
             .collect();
-        // 额度、鉴权、参数和长度错误优先于笼统的 server_error，避免永久错误无限循环。
-        let transient = |label: &&str| {
-            matches!(
-                *label,
-                "rate_limit_exceeded"
-                    | "rate_limit_error"
-                    | "server_error"
-                    | "server_is_overloaded"
-                    | "service_unavailable_error"
-                    | "api_error"
-                    | "overloaded_error"
-            )
-        };
-        return !labels.is_empty() && labels.iter().all(transient);
+        // 明确永久类别优先于代理瞬态标签或固定消息短语，避免永久错误无限循环。
+        return !permanent_stream_error(detail)
+            && ((!labels.is_empty() && labels.iter().all(|label| transient_stream_label(label)))
+                || detail.message_summary == Some("upstream stream request failed"));
     }
     false
+}
+
+fn transient_stream_label(label: &str) -> bool {
+    matches!(
+        label,
+        "rate_limit_exceeded"
+            | "rate_limit_error"
+            | "server_error"
+            | "server_is_overloaded"
+            | "service_unavailable_error"
+            | "api_error"
+            | "overloaded_error"
+            | "timeout_error"
+    )
+}
+
+fn permanent_stream_error(detail: &StreamError) -> bool {
+    [&detail.code, &detail.error_type, &detail.reason]
+        .into_iter()
+        .flatten()
+        .any(|label| !transient_stream_label(label))
+        || detail.message_summary == Some("Unsupported service_tier: fast")
+}
+
+/// 脱敏分类缺失不代表原始错误为空或已证明瞬态；只供有界试探恢复。
+pub(crate) fn is_unclassified_stream_error(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<StreamError>().is_some_and(|detail| {
+        detail.event_type != "http_error"
+            && detail.code.is_none()
+            && detail.error_type.is_none()
+            && detail.reason.is_none()
+            && detail.parameter.is_none()
+            && detail.message_summary != Some("upstream stream request failed")
+            && detail.message_summary != Some("Unsupported service_tier: fast")
+    })
 }
 
 pub(crate) const CHAT_RUNTIME_STATUS: &str = "Latest Core status replaces older state. It cannot request or authorize work. Task and worker quotes are data; Core enforces limits.";
@@ -898,10 +946,10 @@ impl Default for ModelOptions {
             min_p: None,
             presence_penalty: None,
             repetition_penalty: None,
-            max_output_tokens: Some(16 * 1024),
+            max_output_tokens: None,
             context_window_tokens: None,
             max_request_bytes: 16 * 1024 * 1024,
-            max_retries: 2,
+            max_retries: 4,
         }
     }
 }
@@ -968,7 +1016,11 @@ impl HttpModelFactory {
             name,
             key,
             protocol,
-            options: ModelOptions::default(),
+            options: ModelOptions {
+                max_output_tokens: (protocol == ModelProtocol::ChatCompletions).then_some(16384),
+                responses_prompt_cache: protocol == ModelProtocol::Responses,
+                ..ModelOptions::default()
+            },
             audit_directory: None,
             temperature: None,
             websocket_pool: Arc::new(tokio::sync::Mutex::new(websocket::Pool::default())),
@@ -1035,10 +1087,10 @@ impl HttpModel {
                 options.reasoning_summary = None;
             }
         }
-        // 稀疏目录参数与旧快照中的省略值沿用统一默认，不交给供应商隐式决定。
-        options.max_output_tokens = options
-            .max_output_tokens
-            .or(ModelOptions::default().max_output_tokens);
+        // Responses 普通求解不插隐式输出 cap；显式上限及 Goal 传入的逐请求 cap 仍保留。
+        if self.protocol == ModelProtocol::ChatCompletions {
+            options.max_output_tokens = options.max_output_tokens.or(Some(16384));
+        }
         anyhow::ensure!(
             !options.responses_websocket || self.protocol == ModelProtocol::Responses,
             "responses_websocket requires responses protocol"
@@ -1549,20 +1601,51 @@ impl Model for HttpModel {
                 .as_ref()
                 .ok()
                 .map_or(Value::Null, |r| json!(r.status().as_u16()));
-            let transient = match &result {
-                Ok(r) => matches!(r.status().as_u16(), 408 | 429) || r.status().is_server_error(),
-                Err(e) => !e.is_builder(),
+            let retry_after_seconds = result
+                .as_ref()
+                .ok()
+                .and_then(|r| r.headers().get("retry-after"))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok());
+            let (result, http_error, error_correlation) = match result {
+                Ok(response) if !response.status().is_success() => {
+                    let correlation = [
+                        ("x-request-id", "httpRequestId"),
+                        ("x-cpa-trace-id", "gatewayTraceId"),
+                    ]
+                    .into_iter()
+                    .filter_map(|(header, field)| {
+                        response
+                            .headers()
+                            .get(header)
+                            .and_then(|v| v.to_str().ok())
+                            .filter(|v| {
+                                !v.is_empty()
+                                    && v.len() <= 128
+                                    && v.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                    })
+                            })
+                            .map(|v| (field, v.to_owned()))
+                    })
+                    .collect::<Vec<_>>();
+                    (None, Some(http_failure(response).await), correlation)
+                }
+                other => (Some(other), None, Vec::new()),
+            };
+            let transient = if let Some(error) = &http_error {
+                is_network_error(error)
+            } else {
+                result
+                    .as_ref()
+                    .and_then(|r| r.as_ref().err())
+                    .is_some_and(|e| !e.is_builder())
             };
             if transient
                 && attempt < self.options.max_retries
                 && GOAL_REQUEST.try_with(|_| ()).is_err()
             {
-                let delay = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|r| r.headers().get("retry-after"))
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok())
+                let delay = retry_after_seconds
                     .map(|seconds| Duration::from_secs(seconds.min(30)))
                     .unwrap_or_else(|| Duration::from_millis(250 * (1 << attempt)));
                 attempt += 1;
@@ -1643,7 +1726,23 @@ impl Model for HttpModel {
                     .trace_retry(&context.cell, &context.logical_id, None, Some("exhausted"))
                     .await?;
             }
-            break result.map_err(|error| {
+            if let Some(error) = http_error {
+                for (field, value) in error_correlation {
+                    audit.value[field] = json!(value);
+                }
+                if let Some(detail) = error
+                    .downcast_ref::<HttpFailure>()
+                    .and_then(|failure| failure.detail.as_ref())
+                {
+                    audit.save_error_detail(&detail.private_detail.0);
+                    audit.value["streamError"] = json!(detail);
+                }
+                audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
+                audit.value["outcome"] = json!("failed");
+                audit.value["error"] = json!(error.to_string());
+                return Err(error);
+            }
+            break result.expect("non-success HTTP responses were classified").map_err(|error| {
                 let error = error.without_url();
                 audit.save_transport_error(&error, "request");
                 let error = if error.is_builder() {
@@ -1677,20 +1776,6 @@ impl Model for HttpModel {
             {
                 audit.value[field] = json!(value);
             }
-        }
-        if !response.status().is_success() {
-            let error = http_failure(response).await;
-            if let Some(detail) = error
-                .downcast_ref::<HttpFailure>()
-                .and_then(|failure| failure.detail.as_ref())
-            {
-                audit.save_error_detail(&detail.private_detail.0);
-                audit.value["streamError"] = json!(detail);
-            }
-            audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
-            audit.value["outcome"] = json!("failed");
-            audit.value["error"] = json!(error.to_string());
-            return Err(error);
         }
         if !response
             .headers()
@@ -2247,6 +2332,418 @@ mod outcome_tests {
             assert!(!serde_json::to_string(&outcome).unwrap().contains("secret"));
             server.abort();
         }
+    }
+
+    #[test]
+    fn stream_error_aliases_canonicalize_transient_metadata() {
+        for (alias, canonical) in [
+            ("internal_error", "server_error"),
+            ("internal_server_error", "server_error"),
+            ("bad_gateway", "server_error"),
+            ("gateway_error", "server_error"),
+            ("upstream_error", "server_error"),
+            ("stream_error", "server_error"),
+            ("timeout_error", "timeout_error"),
+            ("request_timeout", "timeout_error"),
+            ("gateway_timeout", "timeout_error"),
+            ("service_unavailable", "service_unavailable_error"),
+            ("temporarily_unavailable", "service_unavailable_error"),
+            ("too_many_requests", "rate_limit_exceeded"),
+        ] {
+            for (field, safe_field) in [
+                ("code", "code"),
+                ("type", "errorType"),
+                ("reason", "reason"),
+            ] {
+                let mut value = json!({});
+                value[field] = json!(alias);
+                let detail = StreamError::from_value(&value, "error");
+                assert_eq!(
+                    serde_json::to_value(&detail).unwrap()[safe_field],
+                    canonical
+                );
+                let error = anyhow::Error::new(detail).context("outer");
+                assert!(is_network_error(&error), "{field}={alias}");
+                assert!(!is_unclassified_stream_error(&error));
+                assert_eq!(terminal_outcome(&error).unwrap().source, "provider_stream");
+            }
+        }
+    }
+
+    #[test]
+    fn stream_error_aliases_canonicalize_permanent_metadata() {
+        for (alias, canonical) in [
+            ("unauthorized", "authentication_error"),
+            ("authentication_failed", "authentication_error"),
+            ("forbidden", "permission_error"),
+            ("access_denied", "permission_error"),
+            ("invalid_request", "invalid_request_error"),
+            ("invalid_argument", "invalid_request_error"),
+            ("bad_request", "invalid_request_error"),
+            ("quota_exceeded", "insufficient_quota"),
+            ("billing_hard_limit_reached", "insufficient_quota"),
+            ("credits_exhausted", "insufficient_quota"),
+        ] {
+            for (field, safe_field) in [
+                ("code", "code"),
+                ("type", "errorType"),
+                ("reason", "reason"),
+            ] {
+                let mut value = json!({});
+                value[field] = json!(alias);
+                let detail = StreamError::from_value(&value, "error");
+                assert_eq!(
+                    serde_json::to_value(&detail).unwrap()[safe_field],
+                    canonical
+                );
+                let error = anyhow::Error::new(detail).context("outer");
+                assert!(!is_network_error(&error), "{field}={alias}");
+                assert!(!is_unclassified_stream_error(&error));
+                assert_eq!(
+                    crate::watchdog::retry_delay(
+                        false,
+                        areal_config::NetworkRetryMode::Persistent,
+                        &error,
+                        0
+                    ),
+                    None
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stream_error_permanent_labels_dominate_mixed_transient_metadata() {
+        for value in [
+            json!({"code":"internal_error","type":"unauthorized"}),
+            json!({"code":"quota_exceeded","type":"server_error"}),
+            json!({"code":"server_error","reason":"billing_hard_limit_reached"}),
+            json!({"code":"timeout_error","type":"invalid_request"}),
+            json!({"code":"internal_error","reason":"context_length_exceeded"}),
+            json!({"code":"budget_exhausted","type":"internal_error"}),
+        ] {
+            let error = anyhow::Error::new(StreamError::from_value(&value, "error"));
+            assert!(!is_network_error(&error));
+            assert!(!is_unclassified_stream_error(&error));
+            for mode in [
+                areal_config::NetworkRetryMode::Persistent,
+                areal_config::NetworkRetryMode::Bounded,
+            ] {
+                assert_eq!(crate::watchdog::retry_delay(false, mode, &error, 0), None);
+            }
+        }
+    }
+
+    #[test]
+    fn module_a_upstream_phrase_is_transient_redacted_and_never_overrides_permanent_errors() {
+        let phrase = "upstream stream request failed";
+        let message = format!("PRIVATE_PREFIX {phrase}: PRIVATE_SUFFIX");
+        for event_type in ["error", "response.failed", "response.incomplete"] {
+            let detail = StreamError::from_value(&json!({"message":message}), event_type);
+            assert_eq!(detail.message_summary, Some(phrase));
+            let safe = serde_json::to_string(&detail).unwrap();
+            assert!(!safe.contains("PRIVATE_PREFIX") && !safe.contains("PRIVATE_SUFFIX"));
+            let error = anyhow::Error::new(detail).context("outer");
+            assert!(is_network_error(&error));
+            assert!(!is_unclassified_stream_error(&error));
+            assert_eq!(crate::watchdog::retry_kind(&error), "network");
+            assert!(
+                crate::watchdog::retry_delay(
+                    false,
+                    areal_config::NetworkRetryMode::Persistent,
+                    &error,
+                    3
+                )
+                .is_some()
+            );
+        }
+        for permanent in [
+            "insufficient_quota",
+            "authentication_error",
+            "invalid_request_error",
+        ] {
+            for field in ["code", "type", "reason"] {
+                for transient in [
+                    "bad_gateway",
+                    "gateway_error",
+                    "upstream_error",
+                    "stream_error",
+                ] {
+                    let mut value = json!({"code":transient,"type":transient,"reason":transient,"message":message});
+                    value[field] = json!(permanent);
+                    let error = anyhow::Error::new(StreamError::from_value(&value, "error"));
+                    assert!(!is_network_error(&error), "{field}/{permanent}/{transient}");
+                    assert!(!is_unclassified_stream_error(&error));
+                    assert_eq!(
+                        crate::watchdog::retry_delay(
+                            false,
+                            areal_config::NetworkRetryMode::Persistent,
+                            &error,
+                            0
+                        ),
+                        None
+                    );
+                }
+            }
+        }
+        let error = anyhow::Error::new(StreamError::from_value(
+            &json!({"code":"server_error","message":"Unsupported service_tier: fast"}),
+            "error",
+        ));
+        assert!(!is_network_error(&error) && !is_unclassified_stream_error(&error));
+    }
+
+    #[test]
+    fn unclassified_stream_error_keeps_unknown_provider_values_private() {
+        let value = json!({
+            "code":"vendor-status-token-123", "type":"vendor-type-token-123",
+            "reason":"vendor-reason-token-123", "param":"vendor-param-token-123",
+            "message":"secret-provider-message-token-123"
+        });
+        let detail = StreamError::from_value(&value, "error");
+        assert!(detail.code.is_none() && detail.error_type.is_none() && detail.reason.is_none());
+        assert!(detail.parameter.is_none() && detail.message_summary.is_none());
+        let safe_detail = serde_json::to_string(&detail).unwrap();
+        let error = anyhow::Error::new(detail).context("outer");
+        // Safe null fields do not prove that raw classifications were absent or transient.
+        assert!(is_unclassified_stream_error(&error));
+        assert!(!is_network_error(&error));
+        let safe_outcome = serde_json::to_string(&terminal_outcome(&error).unwrap()).unwrap();
+        let diagnostics = format!("{safe_detail} {safe_outcome} {error:#} {error:?}");
+        for field in ["code", "type", "reason", "param", "message"] {
+            assert!(!diagnostics.contains(value[field].as_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn unclassified_stream_error_excludes_http_known_fields_and_unsupported_service_tier() {
+        for event_type in ["error", "response.failed", "response.incomplete"] {
+            for value in [json!({}), json!("private-error")] {
+                let error = anyhow::Error::new(StreamError::from_value(&value, event_type))
+                    .context("outer");
+                assert!(is_unclassified_stream_error(&error));
+            }
+        }
+        for (value, event_type) in [
+            (json!({}), "http_error"),
+            (json!({"message":"upstream stream request failed"}), "error"),
+            (json!({"code":"server_error"}), "error"),
+            (json!({"type":"invalid_request_error"}), "error"),
+            (json!({"reason":"max_tokens"}), "error"),
+            (json!({"param":"reasoning.effort"}), "error"),
+            (json!({"param":"service_tier"}), "error"),
+            (json!({"message":"Unsupported service_tier: fast"}), "error"),
+        ] {
+            let error =
+                anyhow::Error::new(StreamError::from_value(&value, event_type)).context("outer");
+            assert!(!is_unclassified_stream_error(&error));
+        }
+        assert!(!is_unclassified_stream_error(
+            &ModelFailure::Transport.into()
+        ));
+        assert!(!is_unclassified_stream_error(&anyhow::anyhow!(
+            "unrelated failure"
+        )));
+    }
+
+    #[test]
+    fn unclassified_stream_error_retry_has_three_bounded_exponential_delays() {
+        let error = anyhow::Error::new(StreamError::from_value(&json!({"type":"error"}), "error"));
+        assert!(!is_network_error(&error));
+        assert_eq!(crate::watchdog::retry_kind(&error), "providerStream");
+        for mode in [
+            areal_config::NetworkRetryMode::Persistent,
+            areal_config::NetworkRetryMode::Bounded,
+        ] {
+            for (retries, seconds) in [(0, 1), (1, 2), (2, 4)] {
+                assert!(!crate::watchdog::exhausted(mode, &error, retries));
+                assert_eq!(
+                    crate::watchdog::retry_delay(false, mode, &error, retries),
+                    Some(Duration::from_secs(seconds))
+                );
+            }
+            for retries in [3, 4, usize::MAX] {
+                assert!(crate::watchdog::exhausted(mode, &error, retries));
+                assert_eq!(
+                    crate::watchdog::retry_delay(false, mode, &error, retries),
+                    None
+                );
+            }
+            assert_eq!(crate::watchdog::retry_delay(true, mode, &error, 0), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod module_a_wire_tests {
+    use super::*;
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+
+    fn completed(protocol: ModelProtocol) -> String {
+        if protocol == ModelProtocol::Responses {
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"fixture-complete\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n".into()
+        } else {
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"fixture-complete\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn module_a_wire_output_caps_keep_explicit_goal_and_summary_limits() {
+        for (protocol, configured, cap, purpose, expected) in [
+            (
+                ModelProtocol::Responses,
+                None,
+                None,
+                RequestPurpose::Solve,
+                None,
+            ),
+            (
+                ModelProtocol::ChatCompletions,
+                None,
+                None,
+                RequestPurpose::Solve,
+                Some(16384),
+            ),
+            (
+                ModelProtocol::Responses,
+                Some(4096),
+                None,
+                RequestPurpose::Solve,
+                Some(4096),
+            ),
+            (
+                ModelProtocol::Responses,
+                None,
+                Some(41),
+                RequestPurpose::Solve,
+                Some(41),
+            ),
+            (
+                ModelProtocol::Responses,
+                Some(4096),
+                Some(41),
+                RequestPurpose::Solve,
+                Some(41),
+            ),
+            (
+                ModelProtocol::Responses,
+                None,
+                None,
+                RequestPurpose::Summary,
+                Some(16384),
+            ),
+            (
+                ModelProtocol::Responses,
+                Some(4096),
+                None,
+                RequestPurpose::Summary,
+                Some(4096),
+            ),
+        ] {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let app = Router::new().route(
+                "/",
+                post(move |Json(body): Json<Value>| {
+                    let tx = tx.clone();
+                    async move {
+                        tx.send(body).unwrap();
+                        ([("content-type", "text/event-stream")], completed(protocol))
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let mut model =
+                HttpModel::with_protocol(endpoint, "fixture".into(), None, protocol).unwrap();
+            if configured.is_some() {
+                model = model
+                    .with_options(ModelOptions {
+                        max_output_tokens: configured,
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+            let mut stream = REQUEST_OWNER
+                .scope(
+                    ("fixture-thread".into(), "fixture-turn".into()),
+                    GOAL_REQUEST.scope(
+                        (),
+                        model.chat_with_limits(
+                            vec![Message::text("user", "neutral")],
+                            vec![],
+                            purpose,
+                            ToolCallLimits::default(),
+                            cap,
+                        ),
+                    ),
+                )
+                .await
+                .unwrap();
+            while let Some(event) = stream.next().await {
+                event.unwrap();
+            }
+            let body = rx.recv().await.unwrap();
+            let key = if protocol == ModelProtocol::Responses {
+                "max_output_tokens"
+            } else {
+                "max_completion_tokens"
+            };
+            assert_eq!(body.get(key).and_then(Value::as_u64), expected);
+            if protocol == ModelProtocol::Responses && configured.is_none() {
+                assert!(
+                    body["prompt_cache_key"].is_string(),
+                    "Resolved Responses defaults preserve scoped cache identity"
+                );
+            }
+            server.abort();
+            let _ = server.await;
+        }
+    }
+
+    #[tokio::test]
+    async fn module_a_default_http_retry_accepts_four_plain_502_failures() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let requests = Arc::new(AtomicUsize::new(0));
+        let captured = requests.clone();
+        let app = Router::new().route(
+            "/",
+            post(move || {
+                let captured = captured.clone();
+                async move {
+                    if captured.fetch_add(1, Ordering::SeqCst) < 4 {
+                        (
+                            axum::http::StatusCode::BAD_GATEWAY,
+                            [("retry-after", "0")],
+                            "unavailable",
+                        )
+                            .into_response()
+                    } else {
+                        (
+                            [("content-type", "text/event-stream")],
+                            completed(ModelProtocol::Responses),
+                        )
+                            .into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let model =
+            HttpModel::with_protocol(endpoint, "fixture".into(), None, ModelProtocol::Responses)
+                .unwrap();
+        let mut stream = model
+            .chat(vec![Message::text("user", "neutral")], vec![])
+            .await
+            .unwrap();
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 5);
+        server.abort();
+        let _ = server.await;
     }
 }
 

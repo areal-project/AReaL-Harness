@@ -73,7 +73,7 @@ mod tests {
                 if policy["parallelReadCalls"] == 2 {
                     2
                 } else {
-                    1
+                    4
                 }
             );
         }

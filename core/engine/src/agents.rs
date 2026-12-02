@@ -22,6 +22,45 @@ pub(crate) const CHILD_INSTRUCTIONS: &str = "Complete the assigned task within i
 // 仅由显式部署策略启用；不给未验证结果发完成证明，也不按题目识别交付物。
 pub(crate) const COMPLETION_FOCUS: &str = "Completion focus (explicit experimental policy): Keep the user's required deliverables, preservation constraints and deadline visible in the plan. Define finite acceptance evidence for those deliverables early, including integration checks, required documentation and visual evidence. Schedule independent implementation, documentation and check preparation while useful work is available. An isolated child sees a creation-time source snapshot: preparing checks there does not verify changes applied later. Assign final integration verification after its required inputs are applied, using requiresCurrentEnvironment=true when it must observe current shared files or services; include permission requirements without widening scope. A child should verify its assigned boundary and hand off promptly; its report must distinguish prepared checks, checks actually run, the source examined and remaining integration work. The parent remains responsible for required acceptance. After relevant checks pass on the current source, add or repeat checks only to resolve a specific remaining concern or a later change. When required deliverables and acceptance evidence are complete and owned work is settled, return the final answer; optional checks, extra screenshots and repeated plan updates are not further completion conditions. While independent work remains, do it instead of polling. When only child results are needed, use agent_wait_any with timeoutMs=30000 and after=the previous nextAfter, or agent_wait with timeoutMs=30000; shorter timeouts are useful only when a concrete deadline or other action requires them. Use artifact.available before agent_artifact. If delivery.status=applied, the source is already in this workspace: inspect the changed paths or handoff needed for integration, without rebuilding the child's investigation. Never skip required validation, infer completion from exit zero alone, replay UNKNOWN effects, or manufacture missing deliverables.";
 
+/// 为单个子任务分配默认上限，不把父任务剩余轮次当作全家共享预算。
+/// 零值保留调用方既有的继承与校验路径。
+pub(crate) fn allocate_child_model_rounds(
+    default_rounds: usize,
+    requested: Option<usize>,
+    parent_cap: Option<usize>,
+    side_cap: Option<usize>,
+) -> Result<Option<usize>> {
+    if default_rounds == 0 {
+        return Ok(requested);
+    }
+    if default_rounds > 1024 {
+        return Err(Error::Invalid(
+            "default child model rounds must be 0..1024".into(),
+        ));
+    }
+    let cap = parent_cap.into_iter().chain(side_cap).min();
+    if let Some(rounds) = requested {
+        if rounds == 0 || rounds > 1024 || cap.is_some_and(|cap| rounds > cap) {
+            return Err(Error::Invalid(
+                "child maxModelRounds must be 1..1024 and cannot exceed the parent or Side limit"
+                    .into(),
+            ));
+        }
+        return Ok(Some(rounds));
+    }
+    let rounds = cap.map_or(default_rounds, |cap| default_rounds.min(cap));
+    if rounds == 0 {
+        return Err(Error::Invalid(
+            "child model rounds exceed the parent boundary".into(),
+        ));
+    }
+    Ok(Some(rounds))
+}
+
+#[cfg(test)]
+#[path = "agents/child_budget_tests.rs"]
+mod child_budget_tests;
+
 pub(crate) fn model_execution_view(mut value: Value) -> Value {
     model_execution_view_inner(&mut value, true);
     value

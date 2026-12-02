@@ -1293,7 +1293,7 @@ async fn default_http_retries_release_nested_capacity_and_preserve_budget_and_ca
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        // 保留 HttpModel 默认两次 HTTP 重试，不能仅验证关闭内部重试的理想路径。
+        // 保留 HttpModel 默认四次 HTTP 重试，不能仅验证关闭内部重试的理想路径。
         let inner = Arc::new(
             HttpModel::with_protocol(
                 endpoint,
@@ -1370,7 +1370,7 @@ async fn default_http_retries_release_nested_capacity_and_preserve_budget_and_ca
         );
         assert_eq!(good_done.turns[0].status, TurnStatus::Completed);
         if action == "complete" {
-            assert_eq!(http.bad_requests.load(Ordering::SeqCst), 3);
+            assert_eq!(http.bad_requests.load(Ordering::SeqCst), 5);
         } else {
             assert_eq!(http.bad_requests.load(Ordering::SeqCst), 1);
         }
@@ -1401,5 +1401,977 @@ async fn default_http_retries_release_nested_capacity_and_preserve_budget_and_ca
         assert_eq!(load.in_flight, 0);
         assert_eq!(load.waiting, 0);
         assert_eq!(load.started_requests as usize, usage.requests);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ProviderStreamFixture {
+    ChatError,
+    ResponsesError,
+    ResponsesFailed,
+}
+
+impl ProviderStreamFixture {
+    fn protocol(self) -> areal_engine::model::ModelProtocol {
+        use areal_engine::model::ModelProtocol;
+        match self {
+            Self::ChatError => ModelProtocol::ChatCompletions,
+            Self::ResponsesError | Self::ResponsesFailed => ModelProtocol::Responses,
+        }
+    }
+
+    fn frame(event: Value) -> String {
+        format!("data: {event}\n\n")
+    }
+
+    fn failed(self, error: Value) -> String {
+        let partial = match self {
+            Self::ChatError => Self::frame(json!({"choices":[{"index":0,
+                "delta":{"content":"discard-provider-partial"}}]})),
+            _ => Self::frame(json!({"type":"response.output_text.delta",
+                "delta":"discard-provider-partial"})),
+        };
+        match self {
+            Self::ChatError => format!(
+                "{partial}{}{}",
+                Self::frame(json!({"choices":[],
+                    "usage":{"prompt_tokens":10,"completion_tokens":2}})),
+                Self::frame(json!({"error":error})),
+            ),
+            Self::ResponsesError => format!(
+                "{partial}{}",
+                Self::frame(json!({"type":"error","error":error,
+                    "response":{"usage":{"input_tokens":10,"output_tokens":2}}})),
+            ),
+            Self::ResponsesFailed => format!(
+                "{partial}{}",
+                Self::frame(json!({"type":"response.failed","response":{
+                    "status":"failed","error":error,
+                    "usage":{"input_tokens":10,"output_tokens":2}}})),
+            ),
+        }
+    }
+
+    fn completed(self) -> String {
+        match self {
+            Self::ChatError => format!(
+                "{}data: [DONE]\n\n",
+                Self::frame(json!({"choices":[{"index":0,
+                    "delta":{"content":"provider-recovered"},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":6,"completion_tokens":1}})),
+            ),
+            _ => format!(
+                "{}{}",
+                Self::frame(json!({"type":"response.output_text.delta",
+                    "delta":"provider-recovered"})),
+                Self::frame(json!({"type":"response.completed","response":{
+                    "status":"completed","usage":{"input_tokens":6,"output_tokens":1}}})),
+            ),
+        }
+    }
+}
+
+// A real HttpModel and SSE decoder are necessary here: a mock ModelFailure would
+// not exercise unlabeled provider errors or the two terminal wire formats.
+async fn provider_stream_http_fixture(
+    fixture: ProviderStreamFixture,
+    failures: usize,
+    error: Value,
+) -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
+    use axum::{Json, Router, routing::post};
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = requests.clone();
+    let app = Router::new().route(
+        "/",
+        post(move |Json(request): Json<Value>| {
+            let requests = captured.clone();
+            let error = error.clone();
+            async move {
+                let n = {
+                    let mut requests = requests.lock().unwrap();
+                    requests.push(request);
+                    requests.len()
+                };
+                let wire = if n <= failures {
+                    fixture.failed(error)
+                } else {
+                    fixture.completed()
+                };
+                ([("content-type", "text/event-stream")], wire)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (endpoint, requests, server)
+}
+
+fn provider_stream_http_model(
+    endpoint: String,
+    fixture: ProviderStreamFixture,
+) -> areal_engine::model::HttpModel {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    HttpModel::with_protocol(endpoint, "fixture".into(), None, fixture.protocol())
+        .unwrap()
+        .with_options(ModelOptions {
+            max_retries: 0,
+            temperature: Some(1.0),
+            reasoning_effort: Some("xhigh".into()),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+fn module_a_call_wire(fixture: ProviderStreamFixture, call_id: &str) -> String {
+    if matches!(fixture, ProviderStreamFixture::ChatError) {
+        format!(
+            "{}data: [DONE]\n\n",
+            ProviderStreamFixture::frame(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":"write_once","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":1}})
+            )
+        )
+    } else {
+        ProviderStreamFixture::frame(
+            json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","id":format!("item-{call_id}"),"call_id":call_id,"name":"write_once","arguments":"{}","status":"completed"}],"usage":{"input_tokens":5,"output_tokens":1}}}),
+        )
+    }
+}
+
+#[tokio::test]
+async fn module_a_mixed_http_transport_json_and_unknown_recovery_never_replays_tools() {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    use axum::{
+        Json, Router,
+        body::{Body, Bytes},
+        response::IntoResponse,
+        routing::post,
+    };
+    for fixture in [
+        ProviderStreamFixture::ChatError,
+        ProviderStreamFixture::ResponsesFailed,
+    ] {
+        for transport in [false, true] {
+            let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let captured = requests.clone();
+            let app = Router::new().route("/", post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    let n = { let mut rows = captured.lock().unwrap(); let n = rows.len(); rows.push(body); n };
+                    if (1..=4).contains(&n) {
+                        if !transport {
+                            return (axum::http::StatusCode::BAD_GATEWAY, [("retry-after", "0")], "synthetic unavailable").into_response();
+                        }
+                        let partial = if matches!(fixture, ProviderStreamFixture::ChatError) {
+                            ProviderStreamFixture::frame(json!({"choices":[{"index":0,"delta":{"content":"discard-transport"}}]}))
+                        } else {
+                            ProviderStreamFixture::frame(json!({"type":"response.output_text.delta","delta":"discard-transport"}))
+                        };
+                        let stream = stream::unfold(0, move |step| {
+                            let partial = partial.clone();
+                            async move {
+                                match step {
+                                    0 => Some((Ok::<_, std::io::Error>(Bytes::from(partial)), 1)),
+                                    1 => { tokio::time::sleep(Duration::from_millis(5)).await; Some((Err(std::io::Error::other("synthetic transport interruption")), 2)) },
+                                    _ => None,
+                                }
+                            }
+                        });
+                        return axum::http::Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(stream)).unwrap().into_response();
+                    }
+                    let wire = match n {
+                        0 => module_a_call_wire(fixture, "confirmed-first"),
+                        5 | 7 | 8 | 10 | 11 | 12 => fixture.failed(json!({})),
+                        6 => {
+                            let partial = if matches!(fixture, ProviderStreamFixture::ChatError) {
+                                ProviderStreamFixture::frame(json!({"choices":[{"index":0,"delta":{"content":"discard-json","tool_calls":[{"index":0,"id":"must-not-execute","type":"function","function":{"name":"write_once","arguments":"{}"}}]}}]}))
+                            } else {
+                                ProviderStreamFixture::frame(json!({"type":"response.output_item.done","item":{"type":"function_call","id":"uncommitted-item","call_id":"must-not-execute","name":"write_once","arguments":"{}","status":"completed"}}))
+                            };
+                            format!("{partial}data: {{bad-json\n\n")
+                        }
+                        9 => module_a_call_wire(fixture, "confirmed-second"),
+                        13 => fixture.completed(),
+                        _ => panic!("unexpected outer recovery or tool replay: {n}"),
+                    };
+                    ([("content-type", "text/event-stream")], wire).into_response()
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let model =
+                HttpModel::with_protocol(endpoint, "fixture".into(), None, fixture.protocol())
+                    .unwrap()
+                    .with_options(ModelOptions {
+                        max_retries: if transport { 0 } else { 4 },
+                        ..Default::default()
+                    })
+                    .unwrap();
+            let data = tempfile::tempdir().unwrap();
+            let engine = Engine::open(data.path(), Arc::new(model), Limits::default()).unwrap();
+            let writes = Arc::new(Writes::default());
+            let thread = engine
+                .create_with_tools(
+                    "/workspace".into(),
+                    vec![areal_protocol::ToolDefinition {
+                        name: "write_once".into(),
+                        description: "neutral mutation receipt".into(),
+                        input_schema: json!({"type":"object"}),
+                        output_schema: None,
+                    }],
+                    writes.clone(),
+                )
+                .await
+                .unwrap();
+            let mut events = engine.subscribe(&thread.id).await.unwrap();
+            engine
+                .start(
+                    &thread.id,
+                    vec![Input::text(
+                        "Perform the two authorized neutral actions once",
+                    )],
+                )
+                .await
+                .unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(50), engine.wait(&thread.id))
+                .await
+                .unwrap()
+                .unwrap();
+            let turn = &result.turns[0];
+            assert_eq!(
+                turn.status,
+                TurnStatus::Completed,
+                "{fixture:?}/transport={transport}: {:?}",
+                turn.error
+            );
+            assert_eq!(
+                writes.0.load(Ordering::SeqCst),
+                2,
+                "Prior confirmed effects and staged bad-JSON calls must not replay"
+            );
+            assert!(!turn.items.iter().any(|item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == "must-not-execute")));
+            let bodies = requests.lock().unwrap().clone();
+            assert_eq!(bodies.len(), 14);
+            assert!(bodies[1..10].iter().all(|body| body == &bodies[1]));
+            assert!(bodies[10..].iter().all(|body| body == &bodies[10]));
+            let mut unknown = Vec::new();
+            let mut network = 0;
+            while let Ok(event) = events.try_recv() {
+                if event["method"] == "areal/model/watchdogRetry" {
+                    if event["params"]["retryKind"] == "providerStream" {
+                        unknown.push((
+                            event["params"]["retry"].as_u64().unwrap(),
+                            event["params"]["delayMs"].as_u64().unwrap(),
+                        ));
+                    } else {
+                        network += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                unknown,
+                vec![
+                    (1, 1000),
+                    (2, 2000),
+                    (3, 4000),
+                    (1, 1000),
+                    (2, 2000),
+                    (3, 4000)
+                ],
+                "Successful logical reply resets the independent unknown budget"
+            );
+            assert_eq!(network, if transport { 5 } else { 1 });
+            engine.shutdown().await;
+            server.abort();
+            let _ = server.await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn module_a_http_permanent_body_prevents_inner_and_outer_retries() {
+    use areal_engine::model::{HttpModel, ModelProtocol};
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
+        for (status, code, label) in [
+            (429, "insufficient_quota", "server_error"),
+            (502, "authentication_failed", "server_error"),
+            (502, "invalid_argument", "timeout_error"),
+            (401, "server_error", "server_error"),
+            (403, "server_error", "server_error"),
+        ] {
+            let requests = Arc::new(AtomicUsize::new(0));
+            let captured = requests.clone();
+            let app = Router::new().route("/", post(move || {
+                let captured = captured.clone();
+                async move {
+                    if captured.fetch_add(1, Ordering::SeqCst) == 0 {
+                        (axum::http::StatusCode::from_u16(status).unwrap(), Json(json!({"error":{"code":code,"type":label,"message":"PRIVATE_FIXTURE_ERROR upstream stream request failed: retry later"}}))).into_response()
+                    } else {
+                        let fixture = if protocol == ModelProtocol::Responses { ProviderStreamFixture::ResponsesFailed } else { ProviderStreamFixture::ChatError };
+                        ([("content-type", "text/event-stream")], fixture.completed()).into_response()
+                    }
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let model =
+                HttpModel::with_protocol(endpoint, "fixture".into(), None, protocol).unwrap();
+            let data = tempfile::tempdir().unwrap();
+            let engine = Engine::open(data.path(), Arc::new(model), Limits::default()).unwrap();
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            let mut events = engine.subscribe(&thread.id).await.unwrap();
+            engine
+                .start(
+                    &thread.id,
+                    vec![Input::text("Neutral permanent HTTP error boundary")],
+                )
+                .await
+                .unwrap();
+            let result = settled(&engine, &thread.id).await;
+            assert_eq!(
+                result.turns[0].status,
+                TurnStatus::Failed,
+                "{protocol:?}/{status}/{code}"
+            );
+            let error = result.turns[0].error.as_ref().unwrap();
+            let outcome = error.outcome.as_ref().unwrap();
+            assert_eq!(outcome.source, "provider_http");
+            assert_eq!(outcome.details.as_ref().unwrap()["httpStatus"], status);
+            assert!(!error.message.contains("PRIVATE_FIXTURE_ERROR"));
+            assert_eq!(
+                requests.load(Ordering::SeqCst),
+                1,
+                "Both default4 HTTP retries and Core persistent recovery must stop for permanent errors"
+            );
+            while let Ok(event) = events.try_recv() {
+                assert_ne!(event["method"], "areal/model/watchdogRetry");
+            }
+            engine.shutdown().await;
+            server.abort();
+            let _ = server.await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn module_a_proxy_stream_errors_use_network_recovery_past_three_unknown_retries() {
+    for (fixture, error) in [
+        (
+            ProviderStreamFixture::ChatError,
+            json!({"code":"bad_gateway"}),
+        ),
+        (
+            ProviderStreamFixture::ResponsesError,
+            json!({"reason":"stream_error"}),
+        ),
+        (
+            ProviderStreamFixture::ResponsesFailed,
+            json!({"message":"PRIVATE_PREFIX upstream stream request failed: PRIVATE_SUFFIX"}),
+        ),
+    ] {
+        let (endpoint, requests, server) = provider_stream_http_fixture(fixture, 4, error).await;
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(provider_stream_http_model(endpoint, fixture)),
+            Limits::default(),
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let mut events = engine.subscribe(&thread.id).await.unwrap();
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text("Recover a recognized proxy stream failure")],
+            )
+            .await
+            .unwrap();
+        let result = settled(&engine, &thread.id).await;
+        let turn = &result.turns[0];
+        assert_eq!(
+            turn.status,
+            TurnStatus::Completed,
+            "{fixture:?}: {:?}",
+            turn.error
+        );
+        let captured = requests.lock().unwrap().clone();
+        assert_eq!(
+            captured.len(),
+            5,
+            "four known failures must not exhaust the unrelated unknown allowance"
+        );
+        assert!(captured[1..].iter().all(|body| body == &captured[0]));
+        assert_eq!(turn.usage.as_ref().unwrap().input_tokens, 46);
+        assert!(!turn.items.iter().any(|item| matches!(item, Item::AgentMessage { text, .. } if text.contains("discard-provider-partial"))));
+        assert!(turn.items.iter().any(|item| matches!(item, Item::AgentMessage { text, .. } if text.contains("provider-recovered"))));
+        let mut delays = Vec::new();
+        let mut discards = 0;
+        while let Ok(event) = events.try_recv() {
+            if event["method"] == "areal/model/watchdogRetry" {
+                assert_eq!(event["params"]["retryKind"], "network");
+                delays.push(event["params"]["delayMs"].as_u64().unwrap());
+            } else if event["method"] == "areal/model/completionDiscarded" {
+                assert_eq!(event["params"]["retryKind"], "network");
+                discards += 1;
+            }
+            let public = event.to_string();
+            assert!(!public.contains("PRIVATE_PREFIX") && !public.contains("PRIVATE_SUFFIX"));
+        }
+        assert_eq!(delays, vec![250, 500, 1000, 2000]);
+        assert_eq!(discards, 4);
+        engine.shutdown().await;
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+#[tokio::test]
+async fn provider_stream_unknown_errors_recover_for_both_protocols_with_identical_requests() {
+    for fixture in [
+        ProviderStreamFixture::ChatError,
+        ProviderStreamFixture::ResponsesError,
+        ProviderStreamFixture::ResponsesFailed,
+    ] {
+        // The safe classifier intentionally omits non-whitelisted vendor labels.
+        let (endpoint, requests, server) = provider_stream_http_fixture(
+            fixture,
+            1,
+            json!({"code":"vendor_opaque_code","type":"vendor_opaque_type",
+                "reason":"vendor_opaque_reason","message":"fixture stream failed"}),
+        )
+        .await;
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(provider_stream_http_model(endpoint, fixture)),
+            Limits::default(),
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let mut events = engine.subscribe(&thread.id).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("Recover provider stream")])
+            .await
+            .unwrap();
+        let result = settled(&engine, &thread.id).await;
+        let turn = &result.turns[0];
+        assert_eq!(
+            turn.status,
+            TurnStatus::Completed,
+            "{fixture:?}: {:?}",
+            turn.error
+        );
+        let captured = requests.lock().unwrap().clone();
+        assert_eq!(captured.len(), 2, "{fixture:?}");
+        assert_eq!(
+            captured[0], captured[1],
+            "provider fallback must not alter request parameters"
+        );
+        assert!(!turn.items.iter().any(
+            |item| matches!(item, Item::AgentMessage { text, .. } if text.contains("discard-provider-partial"))
+        ));
+        assert!(turn.items.iter().any(
+            |item| matches!(item, Item::AgentMessage { text, .. } if text.contains("provider-recovered"))
+        ));
+        assert_eq!(
+            turn.usage.as_ref().unwrap().input_tokens,
+            16,
+            "failed usage must remain counted"
+        );
+        let mut retries = vec![];
+        let mut discards = vec![];
+        while let Ok(event) = events.try_recv() {
+            match event["method"].as_str() {
+                Some("areal/model/watchdogRetry") => retries.push(event["params"].clone()),
+                Some("areal/model/completionDiscarded") => discards.push(event["params"].clone()),
+                _ => {}
+            }
+        }
+        assert_eq!(retries.len(), 1, "{fixture:?}");
+        assert_eq!(retries[0]["retryKind"], "providerStream");
+        assert_eq!(retries[0]["retry"], 1);
+        assert_eq!(retries[0]["delayMs"], 1000);
+        assert_eq!(discards.len(), 1);
+        assert_eq!(discards[0]["retryKind"], "providerStream");
+        engine.shutdown().await;
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+#[tokio::test]
+async fn provider_stream_unknown_errors_are_bounded_even_in_persistent_mode() {
+    let fixture = ProviderStreamFixture::ResponsesFailed;
+    let (endpoint, requests, server) =
+        provider_stream_http_fixture(fixture, usize::MAX, json!({})).await;
+    let data = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        data.path(),
+        Arc::new(provider_stream_http_model(endpoint, fixture)),
+        Limits {
+            network_retry_mode: areal_config::NetworkRetryMode::Persistent,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    engine
+        .start(
+            &thread.id,
+            vec![Input::text("Fail within the provider retry limit")],
+        )
+        .await
+        .unwrap();
+    let result = settled(&engine, &thread.id).await;
+    let turn = &result.turns[0];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    let failure = turn.error.as_ref().unwrap();
+    let outcome = failure.outcome.as_ref().unwrap();
+    assert_eq!(outcome.code, "LLM_RESPONSE_FAILED");
+    assert_eq!(outcome.source, "provider_stream");
+    assert!(
+        failure
+            .message
+            .contains("unclassified provider stream recovery exhausted after 3 retries")
+    );
+    let captured = requests.lock().unwrap().clone();
+    assert_eq!(
+        captured.len(),
+        4,
+        "one original attempt plus three fallback retries"
+    );
+    assert!(captured[1..].iter().all(|body| body == &captured[0]));
+    assert_eq!(turn.usage.as_ref().unwrap().input_tokens, 40);
+    let mut retry_delays = vec![];
+    let mut discarded_ids = vec![];
+    let mut discards = 0;
+    while let Ok(event) = events.try_recv() {
+        if event["method"] == "areal/model/watchdogRetry" {
+            assert_eq!(event["params"]["retryKind"], "providerStream");
+            retry_delays.push(event["params"]["delayMs"].as_u64().unwrap());
+        } else if event["method"] == "areal/model/completionDiscarded" {
+            assert_eq!(event["params"]["retryKind"], "providerStream");
+            discards += 1;
+            discarded_ids.extend(
+                event["params"]["itemIds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| id.as_str().unwrap().to_owned()),
+            );
+        }
+    }
+    assert_eq!(retry_delays, vec![1000, 2000, 4000]);
+    assert_eq!(discards, 3);
+    assert!(
+        !discarded_ids.is_empty(),
+        "the three retried partial completions must be owned and discarded"
+    );
+    assert!(
+        discarded_ids
+            .iter()
+            .all(|id| turn.items.iter().all(|item| item.id() != id.as_str()))
+    );
+    assert!(
+        !turn
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::DynamicToolCall { .. }))
+    );
+    engine.shutdown().await;
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn provider_stream_permanent_errors_and_disabled_watchdog_do_not_retry() {
+    for fixture in [
+        ProviderStreamFixture::ChatError,
+        ProviderStreamFixture::ResponsesFailed,
+    ] {
+        for (error, disabled) in [
+            (json!({"code":"invalid_api_key"}), false),
+            (json!({"type":"authentication_error"}), false),
+            (json!({"code":"insufficient_quota"}), false),
+            (json!({"reason":"budget_exhausted"}), false),
+            (json!({"code":"context_length_exceeded"}), false),
+            (json!({"type":"invalid_request_error"}), false),
+            (
+                json!({"code":"unsupported_parameter","param":"temperature"}),
+                false,
+            ),
+            (json!({"code":"unsupported_value"}), false),
+            (json!({"type":"permission_error"}), false),
+            (json!({"code":"model_not_found"}), false),
+            (
+                json!({"code":"authentication_failed","type":"internal_error","message":"upstream temporarily failed"}),
+                false,
+            ),
+            (
+                json!({"code":"quota_exceeded","type":"server_error","message":"upstream retry"}),
+                false,
+            ),
+            (
+                json!({"code":"invalid_argument","type":"timeout_error","message":"upstream failed"}),
+                false,
+            ),
+            (
+                json!({"code":"authentication_error","type":"bad_gateway","message":"prefix upstream stream request failed: detail"}),
+                false,
+            ),
+            (
+                json!({"code":"insufficient_quota","type":"gateway_error","message":"prefix upstream stream request failed: detail"}),
+                false,
+            ),
+            (
+                json!({"code":"invalid_request_error","reason":"upstream_error","message":"prefix upstream stream request failed: detail"}),
+                false,
+            ),
+            (json!({"code":"content_policy_violation"}), false),
+            (json!({}), true),
+        ] {
+            let (endpoint, requests, server) =
+                provider_stream_http_fixture(fixture, usize::MAX, error.clone()).await;
+            let data = tempfile::tempdir().unwrap();
+            let engine = Engine::open(
+                data.path(),
+                Arc::new(provider_stream_http_model(endpoint, fixture)),
+                Limits {
+                    watchdog_disable: disabled,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            let mut events = engine.subscribe(&thread.id).await.unwrap();
+            engine
+                .start(
+                    &thread.id,
+                    vec![Input::text("Do not replay a permanent error")],
+                )
+                .await
+                .unwrap();
+            let result = settled(&engine, &thread.id).await;
+            assert_eq!(
+                result.turns[0].status,
+                TurnStatus::Failed,
+                "{fixture:?} {error} disabled={disabled}"
+            );
+            assert_eq!(
+                requests.lock().unwrap().len(),
+                1,
+                "{fixture:?} {error} disabled={disabled}"
+            );
+            while let Ok(event) = events.try_recv() {
+                assert_ne!(event["method"], "areal/model/watchdogRetry");
+            }
+            engine.shutdown().await;
+            server.abort();
+            let _ = server.await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn provider_stream_backoff_can_be_cancelled_before_the_next_request() {
+    let fixture = ProviderStreamFixture::ResponsesFailed;
+    let (endpoint, requests, server) =
+        provider_stream_http_fixture(fixture, usize::MAX, json!({})).await;
+    let data = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        data.path(),
+        Arc::new(provider_stream_http_model(endpoint, fixture)),
+        Limits::default(),
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    let started = engine
+        .start(&thread.id, vec![Input::text("Cancel provider retry")])
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "areal/model/watchdogRetry" {
+                assert_eq!(event["params"]["retryKind"], "providerStream");
+                assert_eq!(event["params"]["delayMs"], 1000);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    engine.interrupt(&thread.id, &started.id).await.unwrap();
+    let result = settled(&engine, &thread.id).await;
+    assert_eq!(result.turns[0].status, TurnStatus::Interrupted);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(result.turns[0].usage.as_ref().unwrap().input_tokens, 10);
+    engine.shutdown().await;
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn provider_stream_recovery_does_not_replay_confirmed_tools_or_execute_partial_calls() {
+    use axum::{Json, Router, routing::post};
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = requests.clone();
+    let fixture = ProviderStreamFixture::ResponsesFailed;
+    let app = Router::new().route(
+        "/",
+        post(move |Json(request): Json<Value>| {
+            let requests = captured.clone();
+            async move {
+                let n = {
+                    let mut requests = requests.lock().unwrap();
+                    requests.push(request);
+                    requests.len()
+                };
+                let tool_item = |id: &str| {
+                    json!({"type":"function_call","call_id":id,
+                    "name":"write_once","arguments":"{}"})
+                };
+                let wire = match n {
+                    1 => format!(
+                        "{}{}",
+                        ProviderStreamFixture::frame(json!({"type":"response.output_item.done",
+                            "item":tool_item("confirmed")})),
+                        ProviderStreamFixture::frame(
+                            json!({"type":"response.completed","response":{
+                            "status":"completed","usage":{"input_tokens":3,"output_tokens":1}}})
+                        ),
+                    ),
+                    2 => format!(
+                        "{}{}",
+                        ProviderStreamFixture::frame(json!({"type":"response.output_item.done",
+                            "item":tool_item("must-not-execute")})),
+                        fixture.failed(json!({})),
+                    ),
+                    _ => fixture.completed(),
+                };
+                ([("content-type", "text/event-stream")], wire)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let data = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        data.path(),
+        Arc::new(provider_stream_http_model(endpoint, fixture)),
+        Limits::default(),
+    )
+    .unwrap();
+    let writes = Arc::new(Writes::default());
+    let thread = engine
+        .create_with_tools(
+            "/workspace".into(),
+            vec![areal_protocol::ToolDefinition {
+                name: "write_once".into(),
+                description: "fixture mutation".into(),
+                input_schema: json!({"type":"object"}),
+                output_schema: None,
+            }],
+            writes.clone(),
+        )
+        .await
+        .unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("Keep the confirmed mutation")])
+        .await
+        .unwrap();
+    let result = settled(&engine, &thread.id).await;
+    let turn = &result.turns[0];
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    assert_eq!(
+        writes.0.load(Ordering::SeqCst),
+        1,
+        "confirmed write must execute once; failed completion must not dispatch its call"
+    );
+    let captured = requests.lock().unwrap().clone();
+    assert_eq!(captured.len(), 3);
+    assert_eq!(
+        captured[1], captured[2],
+        "retry must reuse the already committed history"
+    );
+    assert!(captured[1].to_string().contains("confirmed"));
+    assert!(!captured[2].to_string().contains("must-not-execute"));
+    assert_eq!(turn.usage.as_ref().unwrap().input_tokens, 19);
+    assert!(!turn.items.iter().any(
+        |item| matches!(item, Item::AgentMessage { text, .. } if text.contains("discard-provider-partial"))
+    ));
+    engine.shutdown().await;
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn provider_stream_summary_unknown_errors_recover_or_stop_before_validation_retry() {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    use axum::{Json, Router, routing::post};
+    for failures in [1, usize::MAX] {
+        let summaries = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = summaries.clone();
+        let fixture = ProviderStreamFixture::ChatError;
+        let app = Router::new().route(
+            "/",
+            post(move |Json(request): Json<Value>| {
+                let summaries = captured.clone();
+                async move {
+                    let is_summary =
+                        request["messages"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|message| {
+                                message["role"] == "system"
+                                    && message["content"]
+                                        .to_string()
+                                        .contains("dedicated checkpoint writer")
+                            });
+                    let wire = if is_summary {
+                        let n = {
+                            let mut requests = summaries.lock().unwrap();
+                            requests.push(request);
+                            requests.len()
+                        };
+                        if n <= failures {
+                            fixture.failed(json!({}))
+                        } else {
+                            fixture.completed()
+                        }
+                    } else {
+                        fixture
+                            .completed()
+                            .replace("provider-recovered", &"observed result ".repeat(200))
+                    };
+                    ([("content-type", "text/event-stream")], wire)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let model = HttpModel::with_protocol(endpoint, "fixture".into(), None, fixture.protocol())
+            .unwrap()
+            .with_options(ModelOptions {
+                max_retries: 0,
+                summary_quoted_retry: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(model),
+            Limits {
+                context_window_bytes: 0,
+                context_recent_bytes: 256,
+                context_auto_compaction: false,
+                network_retry_mode: areal_config::NetworkRetryMode::Persistent,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        for prompt in ["Original task", "Continue task"] {
+            engine
+                .start(&thread.id, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            assert_eq!(
+                settled(&engine, &thread.id)
+                    .await
+                    .turns
+                    .last()
+                    .unwrap()
+                    .status,
+                TurnStatus::Completed
+            );
+        }
+        let mut events = engine.subscribe(&thread.id).await.unwrap();
+        let compaction = tokio::time::timeout(
+            Duration::from_secs(20),
+            engine.context_compact(thread.id.clone()),
+        )
+        .await
+        .unwrap();
+        if failures == 1 {
+            compaction.unwrap();
+        } else {
+            let failure = compaction
+                .expect_err("provider error exhaustion must not install a new checkpoint");
+            assert!(
+                format!("{failure:#}")
+                    .contains("unclassified provider stream recovery exhausted after 3 retries"),
+                "{failure:#}"
+            );
+            assert!(
+                format!("{failure:#}").contains("previous checkpoint retained"),
+                "{failure:#}"
+            );
+        }
+        let captured = summaries.lock().unwrap().clone();
+        assert_eq!(
+            captured.len(),
+            if failures == 1 { 2 } else { 4 },
+            "continuous unknown errors must stop after three provider retries"
+        );
+        assert!(captured[1..].iter().all(|request| request == &captured[0]));
+        let mut retries = vec![];
+        let mut delays = vec![];
+        while let Ok(event) = events.try_recv() {
+            if event["method"] == "areal/model/watchdogRetry" {
+                assert_eq!(event["params"]["purpose"], "summary");
+                assert_eq!(event["params"]["retryKind"], "providerStream");
+                retries.push(event["params"]["retry"].as_u64().unwrap());
+                delays.push(event["params"]["delayMs"].as_u64().unwrap());
+            }
+        }
+        assert_eq!(
+            retries,
+            if failures == 1 {
+                vec![1]
+            } else {
+                vec![1, 2, 3]
+            }
+        );
+        assert_eq!(
+            delays,
+            if failures == 1 {
+                vec![1000]
+            } else {
+                vec![1000, 2000, 4000]
+            }
+        );
+        let after = engine.read(&thread.id, true).await.unwrap();
+        assert_eq!(after.context_checkpoint.is_some(), failures == 1);
+        assert_eq!(
+            after
+                .turns
+                .iter()
+                .map(|turn| turn.usage.as_ref().map_or(0, |usage| usage.input_tokens))
+                .sum::<u64>(),
+            if failures == 1 { 28 } else { 52 },
+            "count two normal requests and every failed or successful summary request"
+        );
+        assert!(
+            after.turns.iter().any(|turn| {
+                turn.items.iter().any(
+                    |item| matches!(item, Item::AgentMessage { text, .. } if text.contains("observed result")),
+                )
+            }),
+            "original messages must remain available in the archive after compaction or failure"
+        );
+        engine.shutdown().await;
+        server.abort();
+        let _ = server.await;
     }
 }

@@ -844,7 +844,7 @@ impl Engine {
         call: ToolCall,
         remaining: usize,
         started: Option<tokio::sync::oneshot::Sender<()>>,
-        parent_call_id: Option<String>,
+        nested: Option<(String, Arc<std::sync::Mutex<Option<Item>>>)>,
     ) -> anyhow::Result<tokio::sync::oneshot::Receiver<anyhow::Result<usize>>> {
         anyhow::ensure!(
             remaining >= self.tool_output_budget(cell, &call).await,
@@ -866,7 +866,7 @@ impl Engine {
                         call,
                         started,
                         remaining,
-                        parent_call_id,
+                        nested,
                     ))
                     .catch_unwind()
                     .await
@@ -889,7 +889,7 @@ impl Engine {
         call: ToolCall,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
-        parent_call_id: Option<String>,
+        nested: Option<(String, Arc<std::sync::Mutex<Option<Item>>>)>,
     ) -> anyhow::Result<usize> {
         let (session_id, turn_id, turn_number) = {
             let state = cell.state.lock().await;
@@ -941,7 +941,7 @@ impl Engine {
         let span = operation.span.clone();
         let result = async {
             tracing::event!(target: trajectory::TARGET, tracing::Level::INFO, { "event.name" = "areal.tool.call" });
-            self.tool_inner(cell, cancel, call, ready, remaining_output, parent_call_id).await
+            self.tool_inner(cell, cancel, call, ready, remaining_output, nested).await
         }
         .instrument(span)
         .await;
@@ -962,8 +962,12 @@ impl Engine {
         call: ToolCall,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
-        parent_call_id: Option<String>,
+        nested: Option<(String, Arc<std::sync::Mutex<Option<Item>>>)>,
     ) -> anyhow::Result<usize> {
+        let (parent_call_id, journaled) = match nested {
+            Some((parent, journaled)) => (Some(parent), Some(journaled)),
+            None => (None, None),
+        };
         let blocked_by_workspace_conflict = cell
             .state
             .lock()
@@ -1625,6 +1629,9 @@ impl Engine {
             tool = %call.name, item_id = %item_id, intent_ms, invocation_ms, projection_ms,
             commit_ms = commit_started.elapsed().as_secs_f64() * 1000.0,
             total_ms = started.elapsed().as_secs_f64() * 1000.0, "tool stages settled");
+        if let Some(slot) = &journaled {
+            *slot.lock().unwrap() = Some(item.clone());
+        }
         state.thread = candidate;
         if let Some(pending) = pending_skill {
             state

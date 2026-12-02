@@ -488,7 +488,7 @@ async fn responses_adapter_preserves_multimodal_input_and_persists_output() {
                 let call = calls.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(request["stream"], true);
                 assert_eq!(request["store"], false);
-                assert_eq!(request["max_output_tokens"], 16384);
+                assert!(request.get("max_output_tokens").is_none());
                 let input = request["input"].as_array().unwrap();
                 let first_user = input.iter().position(|message| message["role"] == "user").unwrap();
                 let content = input[first_user]["content"].as_array().unwrap();
@@ -1269,7 +1269,10 @@ fn known_context_capacities_preserve_explicit_overrides_and_unknown_models() {
                 })
                 .unwrap();
             assert_eq!(configured.capabilities().context_window_tokens, Some(64000));
-            assert_eq!(configured.capabilities().max_output_tokens, Some(16384));
+            assert_eq!(
+                configured.capabilities().max_output_tokens,
+                (protocol == ModelProtocol::ChatCompletions).then_some(16384)
+            );
         }
     }
 }

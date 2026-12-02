@@ -283,6 +283,7 @@ fn walk(
             | "max_side_turn_seconds"
             | "max_children_per_turn"
             | "max_agent_depth"
+            | "default_child_model_rounds"
             | "max_response_tool_calls"
             | "max_response_bytes"
             | "max_tool_buffer_bytes",
@@ -430,6 +431,7 @@ fn walk(
                     | "max_side_turn_seconds"
                     | "max_children_per_turn"
                     | "max_agent_depth"
+                    | "default_child_model_rounds"
                     | "model_request_timeout_seconds"
                     | "stream_idle_timeout_seconds"
                     | "max_history_bytes"

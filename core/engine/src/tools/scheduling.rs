@@ -10,7 +10,7 @@ pub(crate) struct ParallelReadResult {
 
 impl Engine {
     pub(crate) async fn parallel_read_width(&self, cell: &Cell) -> usize {
-        // 插件 hooks 与重复失败门禁仍依赖逐调用结算；有限输出使用逐调用预留。
+        // hooks 仍要求串行；重复失败门禁只串行同参数调用，有限输出逐调用预留。
         if cell
             .state
             .lock()
@@ -18,7 +18,6 @@ impl Engine {
             .active
             .as_ref()
             .is_some_and(|active| !active.hooks.is_empty())
-            || self.limits.max_repeated_tool_failures != 0
         {
             1
         } else {
@@ -54,6 +53,7 @@ impl Engine {
         let mut stopped = false;
         let mut bytes = 0;
         let mut unexecuted = None;
+        let mut in_flight = std::collections::HashSet::new();
         loop {
             while !stopped && pending.len() < width {
                 if cancel.is_cancelled() {
@@ -66,6 +66,16 @@ impl Engine {
                     break;
                 }
                 let Some(call) = calls.peek() else { break };
+                let signature = format!(
+                    "{}:{}",
+                    call.name,
+                    serde_json::from_str::<Value>(&call.arguments)
+                        .unwrap_or(Value::String(call.arguments.clone()))
+                );
+                if self.limits.max_repeated_tool_failures != 0 && in_flight.contains(&signature) {
+                    // 同一个失败探测必须先结算，不能靠多个未完成意图重置失败计数。
+                    break;
+                }
                 let reservation = if finite {
                     let minimum = self.tool_output_budget(cell, call).await;
                     if available < minimum {
@@ -114,15 +124,17 @@ impl Engine {
                 if finite {
                     available -= reservation;
                 }
-                pending.push(async move { (reservation, result.await) });
+                in_flight.insert(signature.clone());
+                pending.push(async move { (signature, reservation, result.await) });
                 // 历史意图按模型声明顺序落盘；只等意图，不等执行完成。
                 if ready.await.is_err() {
                     stopped = true;
                 }
             }
-            let Some((reservation, result)) = pending.next().await else {
+            let Some((signature, reservation, result)) = pending.next().await else {
                 break;
             };
+            in_flight.remove(&signature);
             match result
                 .map_err(anyhow::Error::from)
                 .and_then(|result| result)

@@ -233,7 +233,12 @@ impl Engine {
             if !value.is_object() {
                 value = json!({"result":value});
             }
-            value["rawResult"] = reference.clone();
+            value["rawResult"] = if file_compacted {
+                // 全部正文与版本仍在视图内；短读取只需保留可执行的回取身份。
+                json!({"resultId":item_id})
+            } else {
+                reference.clone()
+            };
             if value.get("outputView").is_some() {
                 value["outputView"]["rawReadback"] = json!(format!(
                     "read_tool_result with resultId={item_id}; follow nextCursor"
@@ -253,7 +258,7 @@ impl Engine {
         };
         if file_compacted && snapshot.is_some() {
             // 文件行压缩的门槛也包含回取引用；短片段可能被固定元数据抵消收益。
-            if value.to_string().len() + 128 < bytes.len() {
+            if value.to_string().len() < bytes.len() {
                 reason = "lossless";
             } else {
                 value = raw.clone();
@@ -360,16 +365,18 @@ impl Engine {
         if value.to_string().len() > MAX_RESULT && !program {
             // 先装入可信回取引用，再分配头尾预算；不能让通用截断删掉回取入口。
             let full = value.to_string();
-            value = bounded_snapshot(&full, reference.clone());
+            value = if matches!(name, "read_file" | "fs_read") {
+                bounded_file_snapshot(&full, reference.clone(), file_observation(raw, None))
+            } else {
+                bounded_snapshot(&full, reference.clone())
+            };
         }
         if program {
             // 解释器选择输出与强制回执各有独立上限，父子文本都计入同一总预算。
             // 不能用普通头尾截断删除中间子调用的 UNKNOWN 或未完成进程事实。
-            if let Some(reference) = &reference
-                && let Some(preview) = program_preview(&value, reference)
-            {
+            if let Some(preview) = program_preview(&value, reference.as_ref()) {
                 value = preview;
-                kind = "native-program-preview-v2";
+                kind = "native-program-preview-v3";
                 reason = "archivedSelectedOutput";
             } else {
                 kind = "native-program-selected-v1";
@@ -389,6 +396,14 @@ impl Engine {
                             active.observation_results.insert(key, item_id.into());
                         }
                     }
+                }
+            }
+        }
+        if program && let Some(parts) = value["contentItems"].as_array_mut() {
+            for part in parts {
+                if let Some(object) = part.as_object_mut() {
+                    object.remove("nativeReadItemId");
+                    object.remove("nativeReadPreview");
                 }
             }
         }
@@ -484,43 +499,294 @@ fn verification_view(value: &mut Value) {
     }
 }
 
-fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
+pub(super) fn file_observation(data: &Value, path: Option<&Value>) -> Value {
+    if let Some(observation) = data.get("fileObservation").filter(|v| v.is_object()) {
+        return observation.clone();
+    }
+    let mut observation = json!({"path":data.get("path").or(path),"sourceCoverage":{},
+        "displayCoverage":"unattributed","rawAvailable":false});
+    for key in ["fileVersion", "sha256"] {
+        if let Some(value) = data.get(key) {
+            observation[key] = value.clone();
+        }
+    }
+    for key in [
+        "offset",
+        "nextOffset",
+        "nextLine",
+        "eof",
+        "truncated",
+        "nextRead",
+        "encoding",
+        "size",
+        "totalLines",
+        "firstLine",
+        "lineCount",
+    ] {
+        if let Some(value) = data.get(key) {
+            observation["sourceCoverage"][key] = value.clone();
+        }
+    }
+    if let Some(lines) = data["lines"].as_array() {
+        observation["sourceCoverage"]["returnedLines"] = json!(lines.len());
+        if let Some(first) = lines.first() {
+            observation["sourceCoverage"]["firstLine"] = first["number"].clone();
+        }
+        if let Some(last) = lines.last() {
+            observation["sourceCoverage"]["lastLine"] = last["number"].clone();
+            for (key, label) in [
+                ("column", "lastLineColumn"),
+                ("complete", "lastLineComplete"),
+            ] {
+                if let Some(value) = last.get(key) {
+                    observation["sourceCoverage"][label] = value.clone();
+                }
+            }
+        }
+    }
+    observation
+}
+
+pub(super) fn search_observation(data: &Value, path: Option<&Value>) -> Value {
+    let grouped = if data["matches"].is_array() {
+        None
+    } else {
+        grouped_search_rows(data)
+    };
+    let rows = data["matches"].as_array().or(grouped.as_ref());
+    let mut locators = Vec::new();
+    let mut complete = rows.is_some();
+    for row in rows.into_iter().flatten() {
+        match row["kind"].as_str() {
+            Some("context") => continue,
+            Some("match") => {}
+            _ => {
+                complete = false;
+                continue;
+            }
+        }
+        if row["path"].is_string() && row["line"].as_u64().is_some_and(|line| line > 0) {
+            locators.push(json!({"path":row["path"],"line":row["line"]}));
+        } else {
+            complete = false;
+        }
+    }
+    let locator_count = locators.len();
+    let mut observation = json!({"path":data.get("path").or(path),"matchLocators":locators,
+        "sourceCoverage":{},"displayCoverage":"unattributed","rawAvailable":false,
+        "locatorCoverage":{"availableLocators":locator_count,"returnedLocators":locator_count,"indexComplete":complete}});
+    for key in [
+        "observedMatches",
+        "returnedMatches",
+        "omittedObservedMatches",
+        "omittedContextRows",
+        "limited",
+        "searchComplete",
+    ] {
+        if let Some(value) = data.get(key) {
+            observation["sourceCoverage"][key] = value.clone();
+        }
+    }
+    observation
+}
+
+fn bounded_file_snapshot(text: &str, reference: Option<Value>, mut observation: Value) -> Value {
+    observation["displayCoverage"] = json!("preview");
+    observation["rawAvailable"] = json!(reference.is_some());
+    let mut half = MAX_RESULT / 3;
+    loop {
+        let head = prefix(text, half);
+        let tail = suffix(text, half);
+        let value = json!({"truncated":true,"prefix":head,"suffix":tail,
+            "truncatedBytes":text.len()-head.len()-tail.len(),"rawResult":reference,
+            "rawAvailable":reference.is_some(),"fileObservation":observation});
+        if value.to_string().len() <= MAX_RESULT {
+            return value;
+        }
+        if half == 0 {
+            return json!({"truncated":true,"fileObservationIndexComplete":false,"reason":"file metadata exceeds display budget",
+                "rawResult":reference,"rawAvailable":reference.is_some()});
+        }
+        half /= 2;
+    }
+}
+
+fn program_preview(raw: &Value, reference: Option<&Value>) -> Option<Value> {
     let parts = raw["contentItems"].as_array()?;
+    let first = parts.first()?;
+    let mut receipt: Value = serde_json::from_str(first["text"].as_str()?).ok()?;
+    let mut base = receipt.clone();
+    let mut observation_count = 0;
+    if let Some(children) = base["children"].as_array_mut() {
+        for child in children {
+            for key in ["fileObservation", "searchObservation"] {
+                if child.as_object_mut()?.remove(key).is_some() {
+                    observation_count += 1;
+                }
+            }
+        }
+    }
+    let base_part = json!({"type":"inputText","text":base.to_string()});
+    let index_bytes = first
+        .to_string()
+        .len()
+        .saturating_sub(base_part.to_string().len());
     let selected_bytes: usize = parts
         .iter()
         .skip(1)
-        .filter_map(|part| part["text"].as_str())
+        .filter_map(|p| p["text"].as_str())
         .map(str::len)
         .sum();
-    if selected_bytes <= MAX_RESULT {
+    let selected_encoded: usize = parts
+        .iter()
+        .skip(1)
+        .filter(|p| p["text"].is_string())
+        .map(|p| p.to_string().len())
+        .sum();
+    if selected_encoded.saturating_add(index_bytes) <= MAX_RESULT && index_bytes <= MAX_RESULT / 2 {
         return None;
     }
-    let mut remaining = MAX_RESULT;
-    let mut preview = Vec::new();
-    for (index, part) in parts.iter().enumerate() {
-        // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
-        let Some(text) = part["text"].as_str().filter(|_| index > 0) else {
+
+    // 索引来自权威子调用；索引自身超额时只显示有界页，完整页仍在父快照前部。
+    let mut returned = observation_count;
+    loop {
+        if observation_count > 0 {
+            let locators_complete = receipt["children"]
+                .as_array()?
+                .iter()
+                .filter_map(|child| child.get("searchObservation"))
+                .all(|observation| observation["locatorCoverage"]["indexComplete"] == true);
+            receipt["observationIndex"] = json!({"observedCalls":observation_count,"returnedCalls":returned,
+                "indexComplete":returned==observation_count && locators_complete,"rawResult":reference,
+                "readbackUnavailable":reference.is_none(),
+                "readbackLocation":"contentItems[0].text.children[*].fileObservation or searchObservation; follow read_tool_result nextCursor"});
+        }
+        let part = json!({"type":"inputText","text":receipt.to_string()});
+        if part
+            .to_string()
+            .len()
+            .saturating_sub(base_part.to_string().len())
+            <= MAX_RESULT / 2
+            || returned == 0
+        {
+            break;
+        }
+        if let Some(children) = receipt["children"].as_array_mut() {
+            for child in children.iter_mut().rev() {
+                if let Some(observation) = child.get_mut("searchObservation") {
+                    let locators = observation["matchLocators"].as_array_mut()?;
+                    if locators.len() > 1 {
+                        let keep = locators.len() / 2;
+                        locators.truncate(keep);
+                        observation["locatorCoverage"]["returnedLocators"] = json!(keep);
+                        observation["locatorCoverage"]["indexComplete"] = json!(false);
+                        break;
+                    }
+                    child.as_object_mut()?.remove("searchObservation");
+                    returned -= 1;
+                    break;
+                }
+                if child.as_object_mut()?.remove("fileObservation").is_some() {
+                    returned -= 1;
+                    break;
+                }
+            }
+        }
+    }
+    let mut first = first.clone();
+    first["text"] = json!(receipt.to_string());
+    let metadata_bytes = first
+        .to_string()
+        .len()
+        .saturating_sub(base_part.to_string().len());
+    let footer = json!({"type":"inputText","text":json!({
+        "selectedOutputTruncated":true,"selectedOutputBytes":selected_bytes,"rawResult":reference,
+        "readbackUnavailable":reference.is_none(),
+        "note":"File/search source coverage, locator index coverage and displayed body coverage are separate. Inspect saved results when available; do not replay completed effects to recover text."
+    }).to_string()});
+    let total_budget = MAX_RESULT.saturating_sub(metadata_bytes + footer.to_string().len() + 512);
+    let sizes: Vec<_> = parts
+        .iter()
+        .skip(1)
+        .map(|part| {
+            if part["text"].is_string() {
+                part.to_string().len()
+            } else {
+                0
+            }
+        })
+        .collect();
+    let budgets = output::fair_budgets(&sizes, total_budget, 256);
+    let mut preview = vec![first];
+    let mut truncated = false;
+    for (part, budget) in parts.iter().skip(1).zip(budgets) {
+        let Some(text) = part["text"].as_str() else {
             preview.push(part.clone());
             continue;
         };
-        if remaining == 0 {
+        let size = part.to_string().len();
+        if size <= budget {
+            preview.push(part.clone());
             continue;
         }
-        let mut selected = part.clone();
-        if text.len() > remaining {
-            let head = super::prefix(text, remaining * 3 / 4);
-            let tail = super::suffix(text, remaining / 4);
-            selected["text"] = json!(format!("{head}\n[preview shortened]\n{tail}"));
-            remaining = 0;
-        } else {
-            remaining -= text.len();
+        truncated = true;
+        let selected = |limit: usize| {
+            let mut selected = part.clone();
+            selected["text"] = json!(format!(
+                "{}\n[preview shortened]\n{}",
+                prefix(text, limit * 3 / 4),
+                suffix(text, limit / 4)
+            ));
+            selected["nativeReadPreview"] = json!(true);
+            selected
+        };
+        if selected(0).to_string().len() > budget {
+            continue;
         }
-        preview.push(selected);
+        let (mut low, mut high) = (0, text.len());
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            if selected(middle).to_string().len() <= budget {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        preview.push(selected(low));
     }
-    preview.push(json!({"type":"inputText","text":json!({
-        "selectedOutputTruncated":true,"selectedOutputBytes":selected_bytes,"rawResult":reference,
-        "note":"Execution completed as recorded above. Full selected output is saved; use read_tool_result with this resultId if needed. Do not repeat completed effects to recover output."
-    }).to_string()}));
+    // 只有经过原生来源核验的选定正文可以声明已显示；任意 JS 文本不作归因。
+    let mut displayed = std::collections::BTreeMap::<String, u8>::new();
+    for part in preview.iter().skip(1) {
+        if let Some(id) = part["nativeReadItemId"].as_str() {
+            let rank = if part["nativeReadPreview"] == true {
+                1
+            } else {
+                2
+            };
+            let entry = displayed.entry(id.to_owned()).or_default();
+            *entry = (*entry).max(rank);
+        }
+    }
+    if let Some(children) = receipt["children"].as_array_mut() {
+        for child in children {
+            let coverage = match child["itemId"].as_str().and_then(|id| displayed.get(id)) {
+                Some(2) => "selected",
+                Some(1) => "preview",
+                _ => "omitted",
+            };
+            for key in ["fileObservation", "searchObservation"] {
+                if child[key]["displayCoverage"] == "selected" {
+                    child[key]["displayCoverage"] = json!(coverage);
+                }
+            }
+        }
+    }
+    preview[0]["text"] = json!(receipt.to_string());
+    let mut footer = footer;
+    let mut summary: Value = serde_json::from_str(footer["text"].as_str()?).ok()?;
+    summary["selectedOutputTruncated"] = json!(truncated);
+    footer["text"] = json!(summary.to_string());
+    preview.push(footer);
     let mut value = raw.clone();
     value["contentItems"] = json!(preview);
     Some(value)
@@ -597,35 +863,92 @@ fn worthwhile(raw: &str, candidate: &str) -> bool {
         && context::text_tokens(candidate) <= context::text_tokens(raw)
 }
 
+fn grouped_search_rows(raw: &Value) -> Option<Vec<Value>> {
+    if raw["resultView"]["format"] != "search-groups-v2"
+        || raw["resultView"]["rowFields"] != json!(["line", "kind", "text", "metadata"])
+    {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for group in raw["matchGroups"].as_array()? {
+        if !group["path"].is_string() {
+            return None;
+        }
+        for encoded in group["rows"].as_array()? {
+            if encoded.as_array()?.len() != 4 {
+                return None;
+            }
+            let metadata = encoded[3].as_object()?;
+            if metadata
+                .keys()
+                .any(|key| matches!(key.as_str(), "path" | "line" | "kind" | "text"))
+            {
+                return None;
+            }
+            let mut row =
+                json!({"path":group["path"],"line":encoded[0],"kind":encoded[1],"text":encoded[2]});
+            row.as_object_mut()?.extend(metadata.clone());
+            rows.push(row);
+        }
+    }
+    Some(rows)
+}
+
 fn search_groups(raw: &Value) -> Option<(&'static str, Value)> {
+    if raw.get("resultView").is_some() || raw.get("matchGroups").is_some() {
+        return None;
+    }
     let rows = raw["matches"].as_array()?;
     let mut groups: Vec<Value> = Vec::new();
     for row in rows {
-        if row.as_object()?.len() != 4
-            || !row["path"].is_string()
-            || !row["text"].is_string()
-            || !row["line"].is_u64()
+        let fields = row.as_object()?;
+        if fields.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "path"
+                    | "line"
+                    | "kind"
+                    | "text"
+                    | "sourceLineBytes"
+                    | "textTruncated"
+                    | "textOmittedBytes"
+            )
+        }) || !row["path"].is_string()
+            || !(row["text"].is_string() || row.get("text").is_some_and(Value::is_null))
+            || !row["line"].as_u64().is_some_and(|line| line > 0)
             || !matches!(row["kind"].as_str(), Some("match" | "context"))
+            || ["sourceLineBytes", "textOmittedBytes"]
+                .iter()
+                .any(|key| fields.get(*key).is_some_and(|v| !v.is_u64()))
+            || fields.get("textTruncated").is_some_and(|v| !v.is_boolean())
         {
             return None;
         }
+        let metadata: serde_json::Map<_, _> = fields
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "path" | "line" | "kind" | "text"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if groups.last().is_none_or(|g| g["path"] != row["path"]) {
             groups.push(json!({"path":row["path"],"rows":[]}));
         }
         groups.last_mut()?["rows"].as_array_mut()?.push(json!([
             row["line"],
             row["kind"],
-            row["text"]
+            row["text"],
+            metadata
         ]));
     }
     let decoded: Vec<Value> = groups
         .iter()
         .flat_map(|g| {
-            g["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| json!({"path":g["path"],"line":r[0],"kind":r[1],"text":r[2]}))
+            g["rows"].as_array().unwrap().iter().map(|r| {
+                let mut row = json!({"path":g["path"],"line":r[0],"kind":r[1],"text":r[2]});
+                row.as_object_mut()
+                    .unwrap()
+                    .extend(r[3].as_object().unwrap().clone());
+                row
+            })
         })
         .collect();
     if decoded != *rows {
@@ -634,12 +957,17 @@ fn search_groups(raw: &Value) -> Option<(&'static str, Value)> {
     let mut value = raw.clone();
     value.as_object_mut()?.remove("matches");
     value["matchGroups"] = json!(groups);
-    value["resultView"] = json!({"format":"search-groups-v1","rowFields":["line","kind","text"],"allReturnedMatchesPreserved":true});
-    worthwhile(&raw.to_string(), &value.to_string()).then_some(("search-groups-v1", value))
+    value["resultView"] = json!({"format":"search-groups-v2","rowFields":["line","kind","text","metadata"],"allReturnedMatchesPreserved":true});
+    worthwhile(&raw.to_string(), &value.to_string()).then_some(("search-groups-v2", value))
 }
 
 fn repeat_lines(raw: &Value) -> Option<(&'static str, Value)> {
-    if raw["gap"] != false || raw["truncated"] != false {
+    if raw["gap"] != false
+        || raw["truncated"] != false
+        || ["resultView", "stdoutRuns", "stderrRuns"]
+            .iter()
+            .any(|key| raw.get(*key).is_some())
+    {
         return None;
     }
     let mut value = raw.clone();
@@ -877,7 +1205,7 @@ mod tests {
                 .to_string()
                 .contains("selectedOutputTruncated")
         );
-        assert_eq!(prepared.metrics["transform"], "native-program-preview-v2");
+        assert_eq!(prepared.metrics["transform"], "native-program-preview-v3");
         let turn: Turn = serde_json::from_value(json!({"id":"turn","status":"completed","items":[{
             "type":"dynamicToolCall","id":"program-item","tool":"tool_program","callId":"parent","arguments":{},"status":"completed","success":false,
             "contentItems":prepared.value["contentItems"],
@@ -906,13 +1234,295 @@ mod tests {
             .configuration
             .get_or_insert_with(Default::default)
             .tool_allowlist = Some(vec!["tool_program".into(), "fs_stat".into()]);
-        let unshortened = engine
+        let unavailable = engine
             .prepare_program_result(&cell, "unretrievable", &raw)
             .await
             .unwrap();
-        assert_eq!(unshortened.value, raw);
-        assert!(unshortened.snapshot.is_none());
+        assert!(unavailable.value.to_string().len() < 20000);
+        assert_eq!(unavailable.value["contentItems"][0], raw["contentItems"][0]);
+        assert_eq!(
+            unavailable.value["contentItems"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["type"],
+            "inputText"
+        );
+        let footer: Value = serde_json::from_str(
+            unavailable.value["contentItems"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(footer["readbackUnavailable"], true);
+        assert!(footer["rawResult"].is_null());
+        assert!(unavailable.snapshot.is_none());
         engine.shutdown().await;
+    }
+
+    #[test]
+    fn batch_file_index_pages_metadata_even_without_large_selected_body() {
+        let children: Vec<_> = (0..5)
+            .map(|index| {
+                let path = format!("workspace://repo/{index}/{}", "segment/".repeat(125));
+                json!({"itemId":format!("child-{index}"),"success":index!=4,
+                "outcome":if index==4 {"unknown"} else {"succeeded"},
+                "fileObservation":{"path":path,"fileVersion":format!("observed-{index}"),
+                    "sourceCoverage":{"offset":4,"eof":false,"nextRead":{"path":path,"offset":5}},
+                    "displayCoverage":"unattributed","rawAvailable":false}})
+            })
+            .collect();
+        let receipt =
+            json!({"children":children,"programCompleted":false,"allChildrenSucceeded":false});
+        let raw = json!({"contentItems":[{"type":"inputText","text":receipt.to_string()}]});
+        let original_index_bytes = {
+            let mut base = receipt.clone();
+            for child in base["children"].as_array_mut().unwrap() {
+                child.as_object_mut().unwrap().remove("fileObservation");
+            }
+            raw["contentItems"][0].to_string().len()
+                - json!({"type":"inputText","text":base.to_string()})
+                    .to_string()
+                    .len()
+        };
+        assert!(original_index_bytes > MAX_RESULT / 2 && original_index_bytes < MAX_RESULT);
+        for reference in [
+            None,
+            Some(json!({"resultId":"real-parent","bytes":raw.to_string().len()})),
+        ] {
+            let preview = program_preview(&raw, reference.as_ref()).unwrap();
+            let first = &preview["contentItems"][0];
+            let summary: Value = serde_json::from_str(first["text"].as_str().unwrap()).unwrap();
+            let index = &summary["observationIndex"];
+            assert_eq!(index["observedCalls"], 5);
+            assert_eq!(index["indexComplete"], false);
+            assert!(index["returnedCalls"].as_u64().unwrap() < 5);
+            assert_eq!(index["readbackUnavailable"], reference.is_none());
+            assert_eq!(index["rawResult"], reference.clone().unwrap_or(Value::Null));
+            assert_eq!(summary["children"].as_array().unwrap().len(), 5);
+            assert_eq!(summary["children"][4]["outcome"], "unknown");
+            let mut base = summary.clone();
+            base.as_object_mut().unwrap().remove("observationIndex");
+            for child in base["children"].as_array_mut().unwrap() {
+                child.as_object_mut().unwrap().remove("fileObservation");
+            }
+            let mandatory = json!({"type":"inputText","text":base.to_string()})
+                .to_string()
+                .len();
+            assert!(first.to_string().len() - mandatory <= MAX_RESULT / 2);
+            let text_bytes: usize = preview["contentItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.to_string().len())
+                .sum();
+            assert!(text_bytes - mandatory <= MAX_RESULT);
+        }
+    }
+
+    #[test]
+    fn batch_search_locator_pages_keep_known_counts_and_explicit_no_ref() {
+        let rows: Vec<_> = (1..=90).map(|line| json!({"path":format!("workspace://repo/{}-{line}", "p".repeat(48)),"line":line,"kind":"match","text":"x"})).collect();
+        let data = json!({"matches":rows,"observedMatches":91,"returnedMatches":90,"omittedObservedMatches":1,
+            "omittedContextRows":3,"limited":true,"searchComplete":false});
+        let observation = search_observation(&data, Some(&json!("workspace://repo")));
+        let receipt = json!({"children":[{"itemId":"search","success":true,"outcome":"succeeded","searchObservation":observation}],
+            "programCompleted":true,"allChildrenSucceeded":true});
+        let raw = json!({"contentItems":[{"type":"inputText","text":receipt.to_string()}]});
+        for reference in [
+            None,
+            Some(json!({"resultId":"parent","bytes":raw.to_string().len()})),
+        ] {
+            let preview = program_preview(&raw, reference.as_ref()).unwrap();
+            let summary: Value =
+                serde_json::from_str(preview["contentItems"][0]["text"].as_str().unwrap()).unwrap();
+            let index = &summary["observationIndex"];
+            assert_eq!(index["observedCalls"], 1);
+            assert_eq!(index["returnedCalls"], 1);
+            assert_eq!(index["indexComplete"], false);
+            assert_eq!(index["readbackUnavailable"], reference.is_none());
+            assert_eq!(index["rawResult"], reference.clone().unwrap_or(Value::Null));
+            let search = &summary["children"][0]["searchObservation"];
+            let locators = search["matchLocators"].as_array().unwrap();
+            assert!(!locators.is_empty() && locators.len() < 90);
+            assert_eq!(locators[0], observation["matchLocators"][0]);
+            assert_eq!(search["locatorCoverage"]["availableLocators"], 90);
+            assert_eq!(
+                search["locatorCoverage"]["returnedLocators"],
+                locators.len()
+            );
+            assert_eq!(search["locatorCoverage"]["indexComplete"], false);
+            assert_eq!(search["sourceCoverage"], observation["sourceCoverage"]);
+            assert_eq!(summary["children"][0]["outcome"], "succeeded");
+            let base = json!({"children":[{"itemId":"search","success":true,"outcome":"succeeded"}],"programCompleted":true,"allChildrenSucceeded":true});
+            let mandatory = json!({"type":"inputText","text":base.to_string()})
+                .to_string()
+                .len();
+            assert!(preview["contentItems"][0].to_string().len() - mandatory <= MAX_RESULT / 2);
+            let displayed: usize = preview["contentItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.to_string().len())
+                .sum();
+            assert!(displayed - mandatory <= MAX_RESULT);
+        }
+        let missing = search_observation(&json!({"error":"failed"}), None);
+        assert_eq!(missing["locatorCoverage"]["indexComplete"], false);
+        assert!(missing["sourceCoverage"].as_object().unwrap().is_empty());
+        let malformed = search_observation(&json!({"matches":[{"kind":"match","line":4}]}), None);
+        assert_eq!(malformed["locatorCoverage"]["indexComplete"], false);
+    }
+
+    #[tokio::test]
+    async fn batch_file_leaf_overflow_preserves_ranges_versions_and_unavailable_readback() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut extensions = ToolExtensions::default();
+        extensions.policy.result_views.file_lines = false;
+        let engine = Engine::open_with_extensions(
+            directory.path(),
+            Arc::new(NoModel),
+            Limits::default(),
+            None,
+            extensions,
+        )
+        .unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let turn: Turn =
+            serde_json::from_value(json!({"id":"turn","status":"completed","items":[]})).unwrap();
+        cell.state.lock().await.thread.turns.push(turn);
+        for (name, raw) in [
+            (
+                "read_file",
+                json!({"path":"workspace://repo/partial","sha256":"previous-observed-sha","fileVersion":"previous-handle",
+                "offset":9,"totalLines":30,"lines":[{"number":9,"column":7,"complete":false,"text":"中😀".repeat(4000)}],
+                "nextLine":9,"eof":false,"truncated":true,"nextRead":{"path":"workspace://repo/partial","offset":9,"column":8007,"expectedSha256":"previous-observed-sha"}}),
+            ),
+            (
+                "fs_read",
+                json!({"sha256":"previous-observed-sha","offset":32768,"nextOffset":49152,"size":90000,"eof":false,"dataBase64":"YWJj".repeat(6000)}),
+            ),
+        ] {
+            for retrievable in [true, false] {
+                cell.state
+                    .lock()
+                    .await
+                    .thread
+                    .turns
+                    .last_mut()
+                    .unwrap()
+                    .configuration = Some(areal_protocol::desktop::EffectiveConfig {
+                    tool_allowlist: if retrievable {
+                        None
+                    } else {
+                        Some(vec![name.into()])
+                    },
+                    ..Default::default()
+                });
+                let prepared = engine
+                    .prepare_tool_result(&cell, "leaf-result", name, &raw, None)
+                    .await
+                    .unwrap();
+                assert!(prepared.value.to_string().len() <= MAX_RESULT);
+                assert_eq!(prepared.value["truncated"], true);
+                assert_eq!(prepared.snapshot.is_some(), retrievable);
+                let observation = &prepared.value["fileObservation"];
+                assert_eq!(observation["sha256"], "previous-observed-sha");
+                assert_eq!(observation["displayCoverage"], "preview");
+                assert_eq!(observation["sourceCoverage"]["eof"], false);
+                assert_eq!(observation["rawAvailable"], retrievable);
+                if name == "read_file" {
+                    assert_eq!(observation["fileVersion"], "previous-handle");
+                    assert_eq!(observation["sourceCoverage"]["firstLine"], 9);
+                    assert_eq!(observation["sourceCoverage"]["lastLineColumn"], 7);
+                    assert_eq!(observation["sourceCoverage"]["lastLineComplete"], false);
+                    assert_eq!(observation["sourceCoverage"]["totalLines"], 30);
+                    assert_eq!(observation["sourceCoverage"]["nextRead"], raw["nextRead"]);
+                } else {
+                    assert_eq!(observation["sourceCoverage"]["offset"], 32768);
+                    assert_eq!(observation["sourceCoverage"]["nextOffset"], 49152);
+                    assert_eq!(observation["sourceCoverage"]["size"], 90000);
+                }
+                if retrievable {
+                    assert_eq!(prepared.value["rawResult"]["resultId"], "leaf-result");
+                } else {
+                    assert!(prepared.value["rawResult"].is_null());
+                }
+            }
+        }
+        // 无损行投影的范围字段也必须保留；它们不代表源文件当前仍未修改。
+        let native = json!({"offset":20,"totalLines":80,"lines":(20..36).map(|number|json!({"number":number,"text":"old\n"})).collect::<Vec<_>>(),"eof":false});
+        let compact: Value =
+            serde_json::from_str(&crate::history::compact_file_text(&native.to_string()).unwrap())
+                .unwrap();
+        let compact = file_observation(&compact, None);
+        assert_eq!(compact["sourceCoverage"]["firstLine"], 20);
+        assert_eq!(compact["sourceCoverage"]["lineCount"], 16);
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn batch_file_search_metadata_falls_back_losslessly_in_on_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut extensions = ToolExtensions::default();
+        extensions.policy.result_views.mode = ResultViewMode::On;
+        let engine = Engine::open_with_extensions(
+            directory.path(),
+            Arc::new(NoModel),
+            Limits::default(),
+            None,
+            extensions,
+        )
+        .unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let raw = json!({"matches":[{"path":"src/a.rs","line":12,"kind":"match","text":"bounded",
+            "sourceLineBytes":80000,"textTruncated":true,"textOmittedBytes":79993}],"limited":true,"searchComplete":false,
+            "observedMatches":1,"returnedMatches":1,"omittedObservedMatches":0});
+        let prepared = engine
+            .prepare_tool_result(&cell, "search-result", "search_files", &raw, None)
+            .await
+            .unwrap();
+        assert_eq!(prepared.value, raw);
+        assert_eq!(prepared.metrics["transform"], "none");
+        engine.shutdown().await;
+    }
+
+    #[test]
+    fn program_preview_fair_budgets_keep_every_selected_text_block() {
+        let mut parts = vec![
+            json!({"type":"inputText","text":json!({"children":[],"programCompleted":true}).to_string()}),
+        ];
+        for index in 0..8 {
+            let text = if index < 6 {
+                format!("begin-{index}\n{}\nend-{index}", "中文\"\\".repeat(8000))
+            } else {
+                format!("short-{index}: fully retained")
+            };
+            parts.push(json!({"type":"inputText","text":text}));
+        }
+        let raw = json!({"contentItems":parts});
+        let preview = program_preview(&raw, Some(&json!({"resultId":"parent"}))).unwrap();
+        let shown = preview["contentItems"].as_array().unwrap();
+        assert_eq!(shown.len(), 10); // 回执、每个选定正文块、回取页脚。
+        for index in 0..6 {
+            let text = shown[index + 1]["text"].as_str().unwrap();
+            assert!(text.starts_with(&format!("begin-{index}")));
+            assert!(text.ends_with(&format!("end-{index}")));
+        }
+        for index in 6..8 {
+            assert_eq!(
+                shown[index + 1]["text"],
+                raw["contentItems"][index + 1]["text"]
+            );
+        }
+        assert!(preview.to_string().len() <= MAX_RESULT);
+        assert_eq!(shown[0], raw["contentItems"][0]);
     }
 
     #[test]
@@ -922,7 +1532,7 @@ mod tests {
         let (_, view) = search_groups(&raw).unwrap();
         assert_eq!(
             view["matchGroups"][0]["rows"][40],
-            json!([41, "match", "the selected value is violet"])
+            json!([41, "match", "the selected value is violet", {}])
         );
         assert_eq!(view["limited"], true);
         assert_eq!(view["matchGroups"][0]["rows"].as_array().unwrap().len(), 80);
@@ -930,6 +1540,75 @@ mod tests {
         extended["matches"][0]["unexpected"] = json!("must not disappear");
         assert!(search_groups(&extended).is_none());
         assert!(search_groups(&json!({"stdout":"12:30:20 log"})).is_none());
+    }
+
+    #[test]
+    fn grouping_roundtrip_preserves_truncated_locator_metadata_and_outer_facts() {
+        let rows: Vec<_> = (1..=90).map(|line| json!({"path":"workspace://repo/very/long/path/source.rs","line":line,"kind":if line%3==0 {"context"}else{"match"},
+            "text":if line==41 {Value::Null}else{json!("正文\r\n")},"sourceLineBytes":80000,"textTruncated":true,"textOmittedBytes":79990})).collect();
+        let raw = json!({"matches":rows,"limited":true,"searchComplete":false,"observedMatches":91,"returnedMatches":60,"omittedObservedMatches":31,
+            "omittedContextRows":7,"extension":{"mustRemain":"exact"}});
+        let (_, view) = search_groups(&raw).unwrap();
+        let decoded: Vec<Value> = view["matchGroups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| {
+                group["rows"].as_array().unwrap().iter().map(|row| {
+                    let mut value = row[3].clone();
+                    for (key, index) in [("line", 0), ("kind", 1), ("text", 2)] {
+                        value[key] = row[index].clone();
+                    }
+                    value["path"] = group["path"].clone();
+                    value
+                })
+            })
+            .collect();
+        assert_eq!(json!(decoded), raw["matches"]);
+        assert_eq!(
+            search_observation(&view, None),
+            search_observation(&raw, None)
+        );
+        for (key, value) in raw.as_object().unwrap() {
+            if key != "matches" {
+                assert_eq!(&view[key], value);
+            }
+        }
+        let mut extended = raw.clone();
+        extended["matches"][0]["futureField"] = json!(42);
+        assert!(search_groups(&extended).is_none());
+        extended = raw;
+        extended["resultView"] = json!({"future":"must not be replaced"});
+        assert!(search_groups(&extended).is_none());
+    }
+
+    #[test]
+    fn repeat_lines_does_not_overwrite_existing_encoded_stream_fields() {
+        let raw = json!({"stdout":"repeated\r\n".repeat(200),"stderr":"failure\n".repeat(200),"gap":false,"truncated":false,"exitCode":7,
+            "nextCursor":"original","verification":{"outputTail":"original failure"}});
+        for key in ["stdoutRuns", "stderrRuns", "resultView"] {
+            let mut extended = raw.clone();
+            extended[key] = json!({"future":"preserve"});
+            assert!(repeat_lines(&extended).is_none());
+        }
+        let (_, view) = repeat_lines(&raw).unwrap();
+        assert_eq!(view["exitCode"], 7);
+        assert_eq!(view["nextCursor"], raw["nextCursor"]);
+        assert_eq!(view["verification"], raw["verification"]);
+        for stream in ["stdout", "stderr"] {
+            let restored: String = view[format!("{stream}Runs")]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|run| {
+                    run[1]
+                        .as_str()
+                        .unwrap()
+                        .repeat(run[0].as_u64().unwrap() as usize)
+                })
+                .collect();
+            assert_eq!(restored, raw[stream].as_str().unwrap());
+        }
     }
 
     #[test]
@@ -982,7 +1661,7 @@ mod tests {
 
     #[tokio::test]
     async fn modes_measure_without_rewriting_and_failure_keeps_bounded_original() {
-        let rows:Vec<Value>=(0..60).map(|line|json!({"path":"src/a/long/configuration/path/repeated.rs","line":line,"kind":"match","text":"keep every value"})).collect();
+        let rows:Vec<Value>=(1..=60).map(|line|json!({"path":"src/a/long/configuration/path/repeated.rs","line":line,"kind":"match","text":"keep every value"})).collect();
         let raw = json!({"matches":rows,"limited":false});
         for mode in [
             ResultViewMode::Off,
@@ -1090,7 +1769,8 @@ mod tests {
         let engine = Engine::open(directory.path(), Arc::new(NoModel), Limits::default()).unwrap();
         let thread = engine.create("/fixture".into()).await.unwrap();
         let cell = engine.cell(&thread.id).await.unwrap();
-        for count in [9, 12, 16, 32, 80] {
+        let mut short_applied = false;
+        for count in [2, 4, 6, 9, 12, 16, 32, 80] {
             let raw = json!({"path":"src/配置.rs","fileVersion":"observed-handle",
                 "lines":(1..=count).map(|n|json!({"number":n,"text":"value = '中文';\n"})).collect::<Vec<_>>()});
             let prepared = engine
@@ -1108,13 +1788,19 @@ mod tests {
             println!("file lines={count} raw={raw_bytes} displayed={displayed_bytes}");
             if prepared.value != raw {
                 assert!(
-                    displayed_bytes + 128 < raw_bytes,
+                    displayed_bytes < raw_bytes,
                     "回取元数据也必须计入文件行视图的净节省: {displayed_bytes} vs {raw_bytes}"
                 );
                 assert_eq!(prepared.value["fileVersion"], raw["fileVersion"]);
+                assert_eq!(
+                    prepared.value["rawResult"],
+                    json!({"resultId":"file-call-with-a-realistic-identifier"})
+                );
                 assert!(prepared.snapshot.is_some());
+                short_applied |= count <= 12;
             }
         }
+        assert!(short_applied);
         engine.shutdown().await;
     }
 
@@ -1464,7 +2150,7 @@ mod repeated_projection_tests {
             first.value["contentItems"][1]["text"],
             raw["contentItems"][1]["text"]
         );
-        // 完整保存但未展示的选定观察不能让下轮正文被错误折叠。
+        // 其他正文被预览不妨碍完整显示的晚项登记；不能只看批次截断标记。
         cell.state
             .lock()
             .await
@@ -1473,9 +2159,58 @@ mod repeated_projection_tests {
             .unwrap()
             .observation_results
             .clear();
-        let large = json!({"contentItems":[raw["contentItems"][0],{"type":"inputText","text":"x".repeat(MAX_RESULT + 1)},raw["contentItems"][1]]});
+        let large = json!({"contentItems":[raw["contentItems"][0],
+            {"type":"inputText","text":"x".repeat(MAX_RESULT + 1)},
+            {"type":"inputText","text":"y".repeat(MAX_RESULT + 1)},
+            {"type":"inputText","text":"z".repeat(MAX_RESULT + 1)},raw["contentItems"][1]]});
+        let partial_batch = engine
+            .prepare_program_result(&cell, "late-complete", &large)
+            .await
+            .unwrap();
+        assert!(
+            partial_batch
+                .value
+                .to_string()
+                .contains("selectedOutputTruncated")
+        );
+        assert!(
+            partial_batch.value["contentItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|part| part["text"] == raw["contentItems"][1]["text"])
+        );
+        let after_complete = engine
+            .prepare_program_result(&cell, "after-late-complete", &raw)
+            .await
+            .unwrap();
+        let view: Value = serde_json::from_str(
+            after_complete.value["contentItems"][1]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            view["data"]["unchangedObservation"]["previousResultId"],
+            "late-complete"
+        );
+        // 完整保存但目标正文自身未完整展示时，不能让下轮被错误折叠。
+        cell.state
+            .lock()
+            .await
+            .active
+            .as_mut()
+            .unwrap()
+            .observation_results
+            .clear();
+        let mut parts = vec![raw["contentItems"][0].clone()];
+        parts.extend((0..8).map(|index| {
+            json!({"type":"inputText","text":format!("filler-{index}:{}", "x".repeat(MAX_RESULT + 1))})
+        }));
+        parts.push(raw["contentItems"][1].clone());
+        let truncated = json!({"contentItems":parts});
         let preview = engine
-            .prepare_program_result(&cell, "truncated", &large)
+            .prepare_program_result(&cell, "truncated", &truncated)
             .await
             .unwrap();
         assert!(
@@ -1483,6 +2218,14 @@ mod repeated_projection_tests {
                 .value
                 .to_string()
                 .contains("selectedOutputTruncated")
+        );
+        assert!(
+            preview.value["contentItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|part| part["text"] != raw["contentItems"][1]["text"]),
+            "the selected observation itself must be shortened in this fixture"
         );
         assert!(
             cell.state

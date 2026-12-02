@@ -36,7 +36,7 @@
 {"input":{"argv":["python","-c","print('check')\nassert 1 + 1 == 2"]},"code":"await collect(await tools.verify_command(input));"}
 ```
 
-`tools.NAME(args)` 返回 `{success,outcome,callId,itemId,data,text,availableImages}`，`data` 是可解析的原生 JSON，`text` 保留文本。调用按顺序完成，`await` 可用，`Promise.all` 也不会增加原生并发。`text(value)` 返回选定观察；`text(nativeResult)` 在 JSON 可解析时只展示 `{itemId,data}`；身份、成功状态和错误仍在强制子回执中，程序内部原始对象及 `data/text` 不变。同一原生结果对象的相同展示在一个程序内只发送一次（包括 `collect` 后再次 `text`）；对象改变仍会发送新的展示。`image(nativeResult)` 只转发本次父调用的真实子结果图片。模型需要新的视觉或业务判断时应返回观察，不能让脚本代替该判断。原生进程的 `commandStatus/outputReadComplete/processId` 和每个子调用终态属于强制回执，无法通过筛选隐藏。
+`tools.NAME(args)` 返回 `{success,outcome,callId,itemId,data,text,availableImages}`，`data` 是可解析的原生 JSON，`text` 保留文本。`Promise.all` 可在 `parallelReadCalls`（默认 4）上限内并发执行连续的可信内置只读文件工具（`read_file`、`fs_read`、`fs_list`、`fs_stat`、`search_files`）；写操作、进程工具及其他操作仍作为 FIFO 顺序屏障（前置调用先结算，后续调用等待屏障完成）。`text(value)` 返回选定观察；`text(nativeResult)` 在 JSON 可解析时只展示 `{itemId,data}`；身份、成功状态和错误仍在强制子回执中，程序内部原始对象及 `data/text` 不变。同一原生结果对象的相同展示在一个程序内只发送一次（包括 `collect` 后再次 `text`）；对象改变仍会发送新的展示。`image(nativeResult)` 只转发本次父调用的真实子结果图片。模型需要新的视觉或业务判断时应返回观察，不能让脚本代替该判断。原生进程的 `commandStatus/outputReadComplete/processId` 和每个子调用终态属于强制回执，无法通过筛选隐藏。
 
 `await collect(processResult, {timeoutMs?, maxReads?})` 是现有程序内的回收助手，只对传入结果的同一进程调用 `read_process`，不启动或重试命令。它自动展示每页观察，返回最后一个原生结果，无需再次 `text()`。默认总等待 540000 毫秒、最多 16 次读取，可显式设为 0–1800000 毫秒和 0–64 次；实际还受程序剩余时间、原生调用次数、取消及共享预算限制。按退出和输出读完状态结束，失败立即返回；到达上限或已退出且游标无进展时保留真实状态、游标和停止原因，不推断证据充分或测试通过。它不适用于需要先观察交互提示或已有独立工作的等待。
 
@@ -50,7 +50,7 @@
 
 已知失败可由脚本读取并作显式判断；UNKNOWN、取消和共享预算耗尽停止后续派发，不能被 catch 绕过。已产生的效果不回滚，不自动重试。取消先结算已准入叶子并退出解释器。Core 重启只重建父子回执，将不确定结果保留为 UNKNOWN；不恢复 JavaScript 状态、不重新执行代码。
 
-该实现支持数据依赖编排与选择观察，不包含 Codex 的跨模型轮 yield/wait 单元或并行叶子调度。这些能力不代表完整产品兼容。减少模型请求未必减少净 token 或总耗时；脚本、目录、强制回执、额外读取和失败恢复都可能抵消收益。可用既有轨迹回放验证确定性恢复错误与投影开销，用同一操作集回归排除提前失败导致的假提速。真实模型采用率、缓存命中和任务质量仍须与机制证据区分；跨任务能力声明遵循[评测方法](../benchmarks/methodology.md)。
+该实现支持数据依赖编排、选择观察与有界只读并发（受写屏障与共享预算约束），不包含 Codex 的跨模型轮 yield/wait 单元。这些能力不代表完整产品兼容。减少模型请求未必减少净 token 或总耗时；脚本、目录、强制回执、额外读取和失败恢复都可能抵消收益。可用既有轨迹回放验证确定性恢复错误与投影开销，用同一操作集回归排除提前失败导致的假提速。真实模型采用率、缓存命中和任务质量仍须与机制证据区分；跨任务能力声明遵循[评测方法](../benchmarks/methodology.md)。
 
 已知范围的多文件读取可直接在一个程序中 `for (const path of paths) text(await tools.read_file({path,offset:1,limit:80}));`。正文和 `fileVersion/nextLine` 一并返回；未知代码的理解仍由模型完成。进程到达循环或时间上限时保留真实状态、句柄和游标，不自动认定完成。`edit_files` 可直接调用，不依赖启用 PTC；原文件工具继续兼容，详见[工具合同](tools.md)。批量容器及其每个叶子均计入程序的 64 次上限和 Turn 工具预算；准入按请求的最大叶子数保守预留。
 

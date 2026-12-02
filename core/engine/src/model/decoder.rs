@@ -2,6 +2,22 @@
 
 use super::*;
 
+fn sse_json(data: &str, terminal: bool, final_usage: bool, failure: ModelFailure) -> Result<Value> {
+    serde_json::from_str(data).map_err(|_| {
+        // 终态前的坏帧是未完成响应；不把供应商正文或 serde 的原始片段带入错误。
+        let error = if terminal {
+            anyhow::anyhow!("invalid SSE JSON after terminal event")
+        } else {
+            anyhow::Error::new(failure).context("invalid SSE JSON before terminal event")
+        };
+        if final_usage {
+            error.context(FinalUsageError)
+        } else {
+            error
+        }
+    })
+}
+
 #[derive(Default)]
 struct SseFrames {
     bytes: Vec<u8>,
@@ -194,7 +210,16 @@ impl ChatDecoder {
             output.extend(self.complete()?);
             return Ok(());
         }
-        let event: Value = serde_json::from_str(data).context("invalid SSE JSON")?;
+        let event = sse_json(
+            data,
+            self.done,
+            self.final_usage_observed,
+            if self.truncated {
+                ModelFailure::Truncated
+            } else {
+                ModelFailure::Incomplete
+            },
+        )?;
         telemetry::response(&event, ModelProtocol::ChatCompletions);
         if let Some(error) = event.get("error").filter(|v| !v.is_null()) {
             return Err(StreamError::from_value(error, "error").into());
@@ -693,7 +718,7 @@ impl ResponsesDecoder {
             }
             return Ok(());
         }
-        let event: Value = serde_json::from_str(data).context("invalid Responses SSE JSON")?;
+        let event = sse_json(data, self.done, false, ModelFailure::Incomplete)?;
         telemetry::response(&event, ModelProtocol::Responses);
         // 网关可用 HTTP 200 返回不带事件 type 的错误封套，仍须保留其错误分类。
         if event.get("type").is_none()
@@ -1166,6 +1191,44 @@ mod truncated_usage_tests {
             error.downcast_ref::<ModelFailure>(),
             Some(&ModelFailure::Truncated)
         );
+    }
+
+    #[test]
+    fn module_a_invalid_json_is_incomplete_only_before_terminal_and_keeps_known_usage() {
+        fn frame(event: Value) -> String {
+            format!("data: {event}\n\n")
+        }
+        for responses in [false, true] {
+            let mut decoder = if responses {
+                Decoder::Responses(ResponsesDecoder::default())
+            } else {
+                Decoder::Chat(ChatDecoder::default())
+            };
+            let error = decoder.feed(b"data: {bad-json\n\n").unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<ModelFailure>(),
+                Some(&ModelFailure::Incomplete)
+            );
+            assert!(!error.is::<FinalUsageError>());
+            assert!(is_network_error(&error));
+        }
+        let mut chat = ChatDecoder::default();
+        let wire = format!(
+            "{}data: {{bad-json\n\n",
+            frame(
+                json!({"choices":[{"index":0,"delta":{"content":"unfinished"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}})
+            )
+        );
+        let events = chat.feed(wire.as_bytes()).unwrap();
+        let error = chat.pending_error.take().unwrap();
+        assert!(error.is::<FinalUsageError>());
+        assert_eq!(
+            error.downcast_ref::<ModelFailure>(),
+            Some(&ModelFailure::Incomplete)
+        );
+        assert!(events.iter().any(|v| matches!(v, ModelEvent::Usage(_))));
+        let error = sse_json("{bad-json", true, true, ModelFailure::Incomplete).unwrap_err();
+        assert!(error.is::<FinalUsageError>() && !is_network_error(&error));
     }
 
     #[test]

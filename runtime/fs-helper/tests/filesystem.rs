@@ -33,6 +33,60 @@ impl Fixture {
         })
     }
 }
+
+#[test]
+fn one_byte_reference_validation_hashes_the_whole_file_and_observes_external_changes() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.path().join("reference.txt"),
+        b"A complete reference contract",
+    )
+    .unwrap();
+    let first = fixture.read("reference.txt").unwrap();
+    let probe = || {
+        fixture.run(FileCommand::Read {
+            path: "reference.txt".into(),
+            offset: 0,
+            max_bytes: 1,
+        })
+    };
+    let checked = probe().unwrap();
+    assert_eq!(checked["sha256"], first["sha256"]);
+    assert_eq!(checked["dataBase64"], STANDARD.encode(b"A"));
+    assert_eq!(checked["nextOffset"], 1);
+    assert_eq!(checked["eof"], false);
+    fs::write(
+        fixture.0.path().join("reference.txt"),
+        b"A different reference output!",
+    )
+    .unwrap();
+    let changed = probe().unwrap();
+    assert_eq!(changed["size"], first["size"]);
+    assert_ne!(changed["sha256"], first["sha256"]);
+    fs::remove_file(fixture.0.path().join("reference.txt")).unwrap();
+    assert_eq!(probe().unwrap_err().code, ErrorCode::NotFound);
+    symlink(
+        fixture.0.path().join("other.txt"),
+        fixture.0.path().join("reference.txt"),
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.path().join("other.txt"),
+        b"not the original reference",
+    )
+    .unwrap();
+    assert!(
+        probe().is_err(),
+        "reference validation must keep no-follow semantics"
+    );
+    fs::remove_file(fixture.0.path().join("reference.txt")).unwrap();
+    fs::File::create(fixture.0.path().join("reference.txt"))
+        .unwrap()
+        .set_len(MAX_EDIT_FILE as u64 + 1)
+        .unwrap();
+    assert_eq!(probe().unwrap_err().code, ErrorCode::ResourceExhausted);
+}
+
 #[test]
 fn list_and_read_preserve_literal_native_filenames() {
     let fixture = Fixture::new();
@@ -288,6 +342,258 @@ fn batch_patch_conflict_never_commits_earlier_replacements() {
         }
         assert_eq!(fs::read(f.0.path().join("code")).unwrap(), original);
     }
+}
+
+#[test]
+fn patch_newline_diagnostics_mixed_unique_candidate_never_writes() {
+    let f = Fixture::new();
+    let original = "说明\r\nalpha\nbeta\r\ntail\n";
+    let written = f
+        .write("code", original.as_bytes(), ExpectedFile::Absent)
+        .unwrap();
+    let error = f
+        .run(FileCommand::ApplyPatch {
+            path: "code".into(),
+            old_text: "alpha\r\nbeta\n".into(),
+            new_text: "replacement\n".into(),
+            expected_sha256: written["sha256"].as_str().unwrap().into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert!(error.message.contains("no changes written"));
+    assert!(error.message.contains("one candidate at line 2"));
+    let diagnostic = error.details.unwrap();
+    assert_eq!(diagnostic["sourceLineEndings"], "mixed");
+    assert_eq!(diagnostic["oldTextLineEndings"], "mixed");
+    assert_eq!(diagnostic["normalizedMatch"], "unique");
+    assert_eq!(diagnostic["candidateStartLine1"], 2);
+    assert_eq!(diagnostic["positionBasis"], "checkedFileSnapshot");
+    assert_eq!(diagnostic["changesWritten"], false);
+    assert_eq!(
+        fs::read(f.0.path().join("code")).unwrap(),
+        original.as_bytes()
+    );
+    assert_eq!(fs::read_dir(f.0.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn patch_newline_diagnostics_stale_hash_does_not_offer_candidates() {
+    let f = Fixture::new();
+    let original = b"alpha\r\nbeta\n";
+    f.write("code", original, ExpectedFile::Absent).unwrap();
+    let error = f
+        .run(FileCommand::ApplyPatch {
+            path: "code".into(),
+            old_text: "alpha\nbeta\n".into(),
+            new_text: "replacement\n".into(),
+            expected_sha256: "0".repeat(64),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert!(error.details.is_none());
+    assert!(!error.message.contains("candidate"));
+    assert_eq!(fs::read(f.0.path().join("code")).unwrap(), original);
+}
+
+#[test]
+fn patch_trailing_whitespace_diagnostic_is_precise_and_never_writes() {
+    for (source, old_text, expected) in [
+        (
+            "header\r\nalpha  \r\nbeta\t\r\ntail\r\n",
+            "alpha\nbeta\n",
+            "unique",
+        ),
+        ("alpha \nalpha\t\n", "alpha\n", "multiple"),
+        ("alpha x \nbeta\n", "alphax\nbeta\n", "none"),
+        ("alpha \n  beta\n", "alpha\nbeta\n", "none"),
+        ("alpha\u{a0} \nbeta\n", "alpha\nbeta\n", "none"),
+    ] {
+        let f = Fixture::new();
+        let written = f
+            .write("code", source.as_bytes(), ExpectedFile::Absent)
+            .unwrap();
+        let error = f
+            .run(FileCommand::ApplyPatch {
+                path: "code".into(),
+                old_text: old_text.into(),
+                new_text: "replacement\n".into(),
+                expected_sha256: written["sha256"].as_str().unwrap().into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Conflict);
+        let details = error.details.unwrap();
+        let diagnostic = &details["trailingWhitespaceComparison"];
+        assert_eq!(diagnostic["normalizedMatch"], expected);
+        assert_eq!(diagnostic["changesWritten"], false);
+        assert_eq!(diagnostic["positionBasis"], "checkedFileSnapshot");
+        if expected == "unique" {
+            assert_eq!(diagnostic["candidateStartLine1"], 2);
+        } else {
+            assert!(diagnostic.get("candidateStartLine1").is_none());
+        }
+        assert_eq!(
+            fs::read(f.0.path().join("code")).unwrap(),
+            source.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn patch_newline_diagnostics_counts_overlapping_normalized_candidates() {
+    let f = Fixture::new();
+    let original = b"a\r\na\r\na\r\n";
+    let written = f.write("code", original, ExpectedFile::Absent).unwrap();
+    let error = f
+        .run(FileCommand::ApplyPatch {
+            path: "code".into(),
+            old_text: "a\na\n".into(),
+            new_text: "replacement\n".into(),
+            expected_sha256: written["sha256"].as_str().unwrap().into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    let diagnostic = error.details.unwrap();
+    assert_eq!(diagnostic["sourceLineEndings"], "crlf");
+    assert_eq!(diagnostic["oldTextLineEndings"], "lf");
+    assert_eq!(diagnostic["normalizedMatch"], "multiple");
+    assert!(diagnostic.get("candidateStartLine1").is_none());
+    assert_eq!(fs::read(f.0.path().join("code")).unwrap(), original);
+}
+
+#[test]
+fn patch_newline_diagnostics_does_not_guess_other_text_differences() {
+    for (source, old_text, source_style) in [
+        ("alpha\r\nbeta\r\n", "alpha\nchanged\n", "crlf"),
+        ("alpha\rbeta", "alpha\nbeta", "bareCr"),
+        ("alpha\\nbeta", "alpha\nbeta", "none"),
+    ] {
+        let f = Fixture::new();
+        let written = f
+            .write("code", source.as_bytes(), ExpectedFile::Absent)
+            .unwrap();
+        let error = f
+            .run(FileCommand::ApplyPatch {
+                path: "code".into(),
+                old_text: old_text.into(),
+                new_text: "replacement\n".into(),
+                expected_sha256: written["sha256"].as_str().unwrap().into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Conflict);
+        assert!(error.message.contains("does not explain this mismatch"));
+        let diagnostic = error.details.unwrap();
+        assert_eq!(diagnostic["sourceLineEndings"], source_style);
+        assert_eq!(diagnostic["normalizedMatch"], "none");
+        assert!(diagnostic.get("candidateStartLine1").is_none());
+        assert_eq!(
+            fs::read(f.0.path().join("code")).unwrap(),
+            source.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn patch_newline_diagnostics_batch_position_is_uncommitted_and_atomic() {
+    let f = Fixture::new();
+    let original = "head\r\n目标\nend\r\n";
+    let written = f
+        .write("code", original.as_bytes(), ExpectedFile::Absent)
+        .unwrap();
+    let error = f
+        .run(FileCommand::ApplyPatches {
+            path: "code".into(),
+            patches: vec![
+                TextPatch {
+                    old_text: "head\r\n".into(),
+                    new_text: "head\r\ninsert\r\n".into(),
+                },
+                TextPatch {
+                    old_text: "目标\r\nend\r\n".into(),
+                    new_text: "replacement\n".into(),
+                },
+            ],
+            expected_sha256: written["sha256"].as_str().unwrap().into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert!(error.message.starts_with("patch 2:"));
+    assert!(error.message.contains("not the unchanged disk file"));
+    let diagnostic = error.details.unwrap();
+    assert_eq!(diagnostic["patchIndex"], 2);
+    assert_eq!(diagnostic["normalizedMatch"], "unique");
+    assert_eq!(diagnostic["candidateStartLine1"], 3);
+    assert_eq!(diagnostic["positionBasis"], "inMemoryAfterPriorPatches");
+    assert_eq!(diagnostic["priorPatchesAppliedInMemory"], 1);
+    assert_eq!(diagnostic["changesWritten"], false);
+    assert_eq!(
+        fs::read(f.0.path().join("code")).unwrap(),
+        original.as_bytes()
+    );
+    assert_eq!(fs::read_dir(f.0.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn patch_trailing_whitespace_batch_position_is_tentative_and_atomic() {
+    let f = Fixture::new();
+    let original = "head\nkey  \nend\n";
+    let written = f
+        .write("code", original.as_bytes(), ExpectedFile::Absent)
+        .unwrap();
+    let error = f
+        .run(FileCommand::ApplyPatches {
+            path: "code".into(),
+            patches: vec![
+                TextPatch {
+                    old_text: "head\n".into(),
+                    new_text: "one\ntwo\n".into(),
+                },
+                TextPatch {
+                    old_text: "key\nend\n".into(),
+                    new_text: "replacement\n".into(),
+                },
+            ],
+            expected_sha256: written["sha256"].as_str().unwrap().into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    let details = error.details.unwrap();
+    assert_eq!(details["patchIndex"], 2);
+    assert_eq!(
+        details["trailingWhitespaceComparison"]["normalizedMatch"],
+        "unique"
+    );
+    assert_eq!(
+        details["trailingWhitespaceComparison"]["candidateStartLine1"],
+        3
+    );
+    assert_eq!(
+        details["trailingWhitespaceComparison"]["positionBasis"],
+        "inMemoryAfterPriorPatches"
+    );
+    assert_eq!(details["changesWritten"], false);
+    assert_eq!(
+        fs::read(f.0.path().join("code")).unwrap(),
+        original.as_bytes()
+    );
+}
+
+#[test]
+fn patch_newline_diagnostics_never_overrides_an_exact_unique_match() {
+    let f = Fixture::new();
+    let written = f
+        .write("code", b"a\r\nb\nsep\na\nb\n", ExpectedFile::Absent)
+        .unwrap();
+    f.run(FileCommand::ApplyPatch {
+        path: "code".into(),
+        old_text: "a\r\nb\n".into(),
+        new_text: "ok\r\n".into(),
+        expected_sha256: written["sha256"].as_str().unwrap().into(),
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read(f.0.path().join("code")).unwrap(),
+        b"ok\r\nsep\na\nb\n"
+    );
 }
 
 #[test]

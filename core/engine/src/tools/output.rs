@@ -119,6 +119,34 @@ fn successful_progress(kind: &str, line: &str) -> bool {
     }
 }
 
+/// 先给每块保底，再均分余量；短块未用完的份额继续借给仍有正文的块。
+pub(super) fn fair_budgets(sizes: &[usize], total: usize, minimum: usize) -> Vec<usize> {
+    let count = sizes.iter().filter(|size| **size > 0).count();
+    if count == 0 {
+        return vec![0; sizes.len()];
+    }
+    let floor = minimum.min(total / count);
+    let mut budgets: Vec<_> = sizes.iter().map(|size| (*size).min(floor)).collect();
+    let mut remaining = total.saturating_sub(budgets.iter().sum());
+    while remaining > 0 {
+        let count = sizes
+            .iter()
+            .zip(&budgets)
+            .filter(|(size, used)| size > used)
+            .count();
+        if count == 0 {
+            break;
+        }
+        let share = (remaining / count).max(1);
+        for (size, used) in sizes.iter().zip(&mut budgets) {
+            let extra = size.saturating_sub(*used).min(share).min(remaining);
+            *used += extra;
+            remaining -= extra;
+        }
+    }
+    budgets
+}
+
 /// 只缩短正文；退出事实、失败、游标及原文引用始终保留为结构化字段。
 pub(super) fn bounded_preview(
     raw: &serde_json::Value,
@@ -130,12 +158,18 @@ pub(super) fn bounded_preview(
     let raw_bytes = raw["stdout"].as_str().unwrap_or("").len()
         + raw["stderr"].as_str().unwrap_or("").len()
         + verification_tail.map_or(0, str::len);
-    let mut value = raw.clone();
+    let lengths = [
+        raw["stdout"].as_str().unwrap_or("").len(),
+        raw["stderr"].as_str().unwrap_or("").len(),
+        verification_tail.map_or(0, str::len),
+    ];
     for limit in [max_bytes, max_bytes / 2, 2048, 1024, 512, 128, 0] {
+        let mut value = raw.clone();
+        let budgets = fair_budgets(&lengths, limit, 128);
         let mut displayed = 0;
-        for key in ["stdout", "stderr"] {
+        for (index, key) in ["stdout", "stderr"].into_iter().enumerate() {
             let text = raw[key].as_str().unwrap_or("");
-            let budget = limit / 2;
+            let budget = budgets[index];
             let view = if text.len() <= budget {
                 text.to_owned()
             } else {
@@ -152,7 +186,7 @@ pub(super) fn bounded_preview(
         }
         if let Some(text) = verification_tail {
             // 转义密集的验证日志也必须保持结构化终态；缩短尾部时保留原文引用及遗漏量。
-            let view = super::suffix(text, limit / 2);
+            let view = super::suffix(text, budgets[2]);
             displayed += view.len();
             value["verification"]["outputTail"] = json!(view);
             value["verification"]["outputTailDisplayOmittedBytes"] = json!(text.len() - view.len());
@@ -179,6 +213,38 @@ mod tests {
 
     fn argv(values: &[&str]) -> Vec<String> {
         values.iter().map(|s| (*s).into()).collect()
+    }
+
+    #[test]
+    fn fair_budgets_reuse_short_stream_shares_without_starving_later_blocks() {
+        assert_eq!(
+            fair_budgets(&[10000, 100, 10000], 1000, 128),
+            vec![450, 100, 450]
+        );
+        assert_eq!(fair_budgets(&[0, 10000, 0], 8192, 128), vec![0, 8192, 0]);
+        assert_eq!(fair_budgets(&[20, 30, 40], 1000, 256), vec![20, 30, 40]);
+        assert_eq!(fair_budgets(&[10, 10], 0, 256), vec![0, 0]);
+    }
+
+    #[test]
+    fn bounded_preview_borrows_empty_streams_and_verification_tail_share() {
+        for stream in ["stdout", "stderr"] {
+            let mut raw = json!({"processId":"p","state":"exited","exitCode":7,"stdout":"","stderr":"","rawResult":{"resultId":"saved"}});
+            raw[stream] = json!("x".repeat(12000));
+            let view = bounded_preview(&raw, 8192).unwrap();
+            assert_eq!(view[format!("{stream}OmittedBytes")], 3808);
+            assert_eq!(view["exitCode"], 7);
+            assert_eq!(view["rawResult"], raw["rawResult"]);
+        }
+        let raw = json!({"processId":"p","state":"exited","stdout":"","stderr":"small",
+            "verification":{"outputTail":"x".repeat(12000),"exitCode":1},"rawResult":{"resultId":"saved"}});
+        let view = bounded_preview(&raw, 8192).unwrap();
+        assert_eq!(view["stderr"], "small");
+        assert_eq!(
+            view["verification"]["outputTail"].as_str().unwrap().len(),
+            8187
+        );
+        assert_eq!(view["verification"]["exitCode"], 1);
     }
 
     #[test]

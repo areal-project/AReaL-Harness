@@ -662,10 +662,54 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
 }
 
 #[tokio::test(start_paused = true)]
-async fn silent_command_waits_past_old_poll_limit_in_one_tool_call() {
+async fn default_command_returns_after_thirty_seconds_and_read_resumes_without_replay() {
+    let client = process_fixture(65_000, Some(100), None, false).await;
+    let started = Instant::now();
+    let (success, first) = command(&client, None, false).await;
+    assert!(success);
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
+    assert_eq!(first["commandStatus"], "running");
+    assert_eq!(first["outputReadComplete"], false);
+    assert_eq!(first["stdout"], "ready");
+    let cursor = first["nextCursor"].as_str().unwrap().to_owned();
+    let process = first["processId"].as_str().unwrap().to_owned();
+    let (success, last) = process_output(
+        &client,
+        "scope",
+        ReadProcess {
+            process_id: process.clone(),
+            after: Some(cursor.clone()),
+            wait_ms: ToolPolicy::default().read_wait_ms,
+            view: OutputView::Auto,
+        },
+        0,
+        None,
+        8192,
+    )
+    .await
+    .unwrap();
+    assert!(success);
+    assert_eq!(last["processId"], process);
+    assert_eq!(last["nextCursor"], cursor);
+    assert_eq!(last["stdout"], "", "已交付页不能在同进程回读时重放");
+    assert_eq!(last["commandStatus"], "succeeded");
+    assert_eq!(last["outputReadComplete"], true);
+    assert_eq!(started.elapsed(), Duration::from_secs(65));
+    client.shutdown().await.unwrap();
+
+    // 显式长等待仍能在单次工具调用内收齐，默认 30 秒不改变此覆盖能力。
     let client = process_fixture(65_000, None, None, false).await;
     let started = Instant::now();
-    let (success, result) = command(&client, None, false).await;
+    let (success, result) = command_with_policy(
+        &client,
+        None,
+        false,
+        &ToolPolicy {
+            command_wait_ms: 120_000,
+            ..Default::default()
+        },
+    )
+    .await;
     assert!(success);
     assert_eq!(result["state"], "exited");
     assert_eq!(result["exitCode"], 0);
@@ -710,7 +754,7 @@ async fn waiting_is_bounded_and_explicit_async_and_pty_defaults_are_preserved() 
         (Some(0), false, 0),
         (None, true, 1000),
         (Some(500), false, 500),
-        (None, false, 120_000),
+        (None, false, 30_000),
     ] {
         let client = process_fixture(180_000, None, None, false).await;
         let started = Instant::now();
@@ -1181,7 +1225,7 @@ async fn output_does_not_short_circuit_budgets_pty_deadlines_or_loss() {
         (Some(0), false, 0),
         (None, true, 1000),
         (Some(500), false, 500),
-        (None, false, 120_000),
+        (None, false, 30_000),
     ] {
         let client = process_fixture(180_000, Some(100), None, false).await;
         let started = Instant::now();
