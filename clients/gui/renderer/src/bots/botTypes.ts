@@ -19,7 +19,7 @@ export interface BotStreamState {
   error: string;
 }
 
-export type BotGatewayUrlSource = "saved" | "env" | "unconfigured";
+export type BotGatewayUrlSource = "saved" | "env" | "default" | "unconfigured";
 
 export interface BotUser {
   id: string;

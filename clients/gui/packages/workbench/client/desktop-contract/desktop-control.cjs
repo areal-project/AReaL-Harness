@@ -25,7 +25,7 @@ const { resourceInspection } = require("./desktop-control-resources.cjs");
 /** @typedef {{canStop:boolean,connected:boolean,busy:boolean,starting:number,providerUpdating:boolean,projects:Array<Omit<import('./desktop-control-resources.cjs').ResourceInspection,'serviceId'|'generation'|'lifecycle'> & {root:string,started:boolean}>}} ServiceStatus */
 /** @typedef {{success:boolean,cookies:{imported:number,skipped:number,failed:number},localStorage:{originsImported:number,entriesImported:number,originsSkipped:number,originsFailed:number,error?:string},issues?:string[],error?:string}} BrowserImportResult */
 /** @typedef {{available?:boolean,diagnostic?:string,version?:string,persistentServe?:boolean,funnelPorts?:number[]|null,login?:string,https?:string,policy?:string}} NetworkInspection */
-/** @typedef {{local:{phase:'stopped'|'starting'|'running'|'failed',address:string,error:string,version:string,suggestedOrigin?:string},deployment:{target:string,port:number,address:string,phase:'pending'|'ready'|'failed'|'removed',version:string,active:boolean,canReconfigure?:boolean}|null,job:{operation:string,phase:'running'|'done'|'failed'|'unknown',error:string}|null,botGateway?:{available:boolean,relayBase:string},profiles:Array<{origin:string,kind:'local'|'ssh'|'external'|'bot',active:boolean}>}} RelayServiceStatus */
+/** @typedef {{local:{phase:'stopped'|'starting'|'running'|'failed',address:string,error:string,version:string,suggestedOrigin?:string},deployment:{target:string,port:number,address:string,phase:'pending'|'ready'|'failed'|'removed',version:string,active:boolean,canReconfigure?:boolean}|null,job:{operation:string,phase:'running'|'done'|'failed'|'unknown',error:string}|null,botGateway?:{available:boolean,relayBase:string,configured?:boolean,signedIn?:boolean,source?:'saved'|'env'|'default'|'unconfigured',migratedFromLocal?:boolean},profiles:Array<{origin:string,kind:'local'|'ssh'|'external'|'bot',active:boolean}>}} RelayServiceStatus */
 /** @typedef {{room:string,ownerUserId?:string,label?:string,status:string,maxChannels?:number,createdAtMs?:number,revokedAtMs?:number,lastConnectedAtMs?:number,online?:boolean}} RelayManagedRoom */
 /** @typedef {{rooms:RelayManagedRoom[],pushSupported:boolean}} RelayRoomsListResult */
 /** @typedef {{revoked:true,room:string}} RelayRoomRevokeResult */
@@ -249,9 +249,24 @@ function relayServiceStatus(value) {
     only(value, ["local", "deployment", "job", "profiles", "botGateway"]) &&
     (value.botGateway === undefined ||
       (modelRecord(value.botGateway) &&
-        only(value.botGateway, ["available", "relayBase"]) &&
+        only(value.botGateway, [
+          "available",
+          "relayBase",
+          "configured",
+          "signedIn",
+          "source",
+          "migratedFromLocal",
+        ]) &&
         typeof value.botGateway.available === "boolean" &&
-        typeof value.botGateway.relayBase === "string")) &&
+        typeof value.botGateway.relayBase === "string" &&
+        (value.botGateway.configured === undefined ||
+          typeof value.botGateway.configured === "boolean") &&
+        (value.botGateway.signedIn === undefined ||
+          typeof value.botGateway.signedIn === "boolean") &&
+        (value.botGateway.source === undefined ||
+          ["saved", "env", "default", "unconfigured"].includes(String(value.botGateway.source))) &&
+        (value.botGateway.migratedFromLocal === undefined ||
+          typeof value.botGateway.migratedFromLocal === "boolean"))) &&
     modelRecord(value.local) &&
     only(value.local, ["phase", "address", "error", "version", "suggestedOrigin"]) &&
     ["stopped", "starting", "running", "failed"].includes(String(value.local.phase)) &&

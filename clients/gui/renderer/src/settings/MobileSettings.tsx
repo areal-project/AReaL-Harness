@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { errorCode, presentError } from "../errors/errorCopy.js";
 import { Smartphone } from "lucide-react";
-import { Button } from "@areal/ui";
+import { Button, Input } from "@areal/ui";
 import { SettingsGroupCard } from "@areal/ui/compositions";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { MobileAdvancedNetwork, networkDiagnostics } from "./MobileAdvancedNetwork.js";
@@ -12,7 +12,7 @@ import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { MobileDevices } from "./MobileDevices.js";
 import "./MobileSettings.css";
 
-import type { Action, CommandParams, Data } from "../services.js";
+import type { Action, CommandParams, Data, PlatformServices } from "../services.js";
 
 type Tone = "good" | "warning" | "idle";
 const credentialErrors = new Set([
@@ -27,9 +27,17 @@ const connectionStatusErrors = new Set(["DISCONNECTED", "CORE_UNAVAILABLE", "TIM
 
 /**
  * 手机连接页：一张状态卡回答“手机现在能不能连”，下面是设备列表；
- * 网络细节收进高级网络设置。默认通过中继配对，未开启中继时才使用本机入口。
+ * 替代中继与网络细节收进折叠区。默认优先通过账号托管中继一键连接。
  */
-export function MobileSettings({ action, projects }: { action: Action; projects: Data[] }) {
+export function MobileSettings({
+  action,
+  projects,
+  bots,
+}: {
+  action: Action;
+  projects: Data[];
+  bots?: PlatformServices["bots"];
+}) {
   const { t } = useI18n();
   const [state, setState] = useState<Data>({ deviceGrants: [], pending: [] });
   const [error, setError] = useState<string | UiMessage>(""),
@@ -42,9 +50,30 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
   const [inviteExpired, setInviteExpired] = useState(false);
   const [adding, setAdding] = useState(false);
   const [pairedName, setPairedName] = useState("");
+  const [hostedConnecting, setHostedConnecting] = useState(false);
+  const [hostedEnableFailed, setHostedEnableFailed] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authUsername, setAuthUsername] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
   const doneTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const mountedRef = useRef(true);
+  const hostedWaitSeqRef = useRef(0);
   const directUrl = useRef("");
   const run = async (request: CommandParams<"remoteControl">): Promise<Data | undefined> => {
+    if (
+      request.operation === "relayServiceStartLocal" ||
+      request.operation === "relayServiceStopLocal" ||
+      request.operation === "relayUse" ||
+      request.operation === "disable" ||
+      (request.operation === "enable" && request.authMode !== "bot")
+    ) {
+      hostedWaitSeqRef.current += 1;
+      setHostedConnecting(false);
+      setHostedEnableFailed(false);
+    }
     setBusy(true);
     setError("");
     setErrorDetail("");
@@ -153,8 +182,10 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
         return old;
       });
     }, 2000);
+    mountedRef.current = true;
     return () => {
       live = false;
+      mountedRef.current = false;
       clearInterval(timer);
       clearTimeout(doneTimer.current);
     };
@@ -174,6 +205,32 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
     state.pendingOperation && typeof state.pendingOperation === "object"
       ? state.pendingOperation
       : null;
+  const botGateway = state.relayService?.botGateway as
+    | {
+        available?: boolean;
+        relayBase?: string;
+        configured?: boolean;
+        signedIn?: boolean;
+        source?: string;
+        migratedFromLocal?: boolean;
+      }
+    | undefined;
+  const hostedRelayBase = typeof botGateway?.relayBase === "string" ? botGateway.relayBase : "";
+  const hostedRelayHost = (() => {
+    try {
+      return hostedRelayBase ? new URL(hostedRelayBase).host : "";
+    } catch {
+      return hostedRelayBase;
+    }
+  })();
+  const hostedRelayAvailable = Boolean(botGateway?.available && hostedRelayBase);
+  const hostedRelayConfigured = Boolean(
+    (botGateway?.configured || botGateway?.available) && hostedRelayBase,
+  );
+  const migratedFromLocal = Boolean(botGateway?.migratedFromLocal);
+  const hasActiveGrants =
+    Array.isArray(state.deviceGrants) &&
+    state.deviceGrants.some((device: Data) => device.status === "active");
   const localRelay =
     state.relay?.startsWith("http:") ||
     state.relayService?.local?.address === state.relay ||
@@ -182,6 +239,15 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
         (profile: Data) =>
           profile.kind === "local" && (profile.active || profile.origin === state.relay),
       ));
+  const hostedRelayActive =
+    Boolean(state.enabled) &&
+    !localRelay &&
+    (Boolean(hostedRelayBase && state.relay === hostedRelayBase) ||
+      (Array.isArray(state.relayService?.profiles) &&
+        state.relayService.profiles.some(
+          (profile: Data) =>
+            profile.kind === "bot" && (profile.active || profile.origin === state.relay),
+        )));
   const localRelayFailed = localRelay && state.relayService?.local?.phase === "failed";
   const pending: Data | undefined = state.pending?.[0];
   const step: AddDeviceStep = pairedName ? "done" : pending ? "review" : "scan";
@@ -213,11 +279,19 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
               state.relayService?.local?.error ||
               t("settings.mobileConnect.relayOfflineDescription", { host: relayHost }),
           }
-        : {
-            tone: "warning",
-            title: t("settings.mobileConnect.relayOffline"),
-            description: t("settings.mobileConnect.relayOfflineDescription", { host: relayHost }),
-          }
+        : hostedRelayActive
+          ? {
+              tone: "warning",
+              title: t("settings.mobileConnect.relayOffline"),
+              description:
+                state.relayError ||
+                t("settings.mobileConnect.hostedRelayOfflineDescription", { host: relayHost }),
+            }
+          : {
+              tone: "warning",
+              title: t("settings.mobileConnect.relayOffline"),
+              description: t("settings.mobileConnect.relayOfflineDescription", { host: relayHost }),
+            }
     : state.directEnabled
       ? reconnectUrl.startsWith("https://")
         ? {
@@ -235,17 +309,106 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
       : {
           tone: "idle",
           title: t("settings.mobileConnect.notSetUp"),
-          description: t("settings.mobileConnect.notSetUpDescription"),
+          description: hostedRelayAvailable
+            ? t("settings.mobileConnect.notSetUpHostedDescription", { host: hostedRelayHost })
+            : hostedRelayConfigured
+              ? t("settings.mobileConnect.notSetUpSignInDescription", { host: hostedRelayHost })
+              : t("settings.mobileConnect.notSetUpDescription"),
         };
 
-  const pair = () => {
+  const pair = (targetTransport: "relay" | "direct" = transport) => {
     setInviteExpired(false);
-    void run({ operation: "pair", transport });
+    void run({ operation: "pair", transport: targetTransport });
   };
-  const startAdding = () => {
+  const startAdding = (targetTransport: "relay" | "direct" = transport) => {
     setPairedName("");
     setAdding(true);
-    pair();
+    pair(targetTransport);
+  };
+  const enableHostedAndAdd = async (overrideBase?: string) => {
+    const base = overrideBase || hostedRelayBase;
+    if (!base) return;
+    const seq = ++hostedWaitSeqRef.current;
+    setHostedConnecting(true);
+    setHostedEnableFailed(false);
+    try {
+      // 始终交由 Host 侧按当前账号代际与服务端 rooms 权威核验复用或新建房间，不在前端按地址猜测。
+      const enabledState = await run({ operation: "enable", authMode: "bot", confirmed: true });
+      if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return;
+      if (!enabledState?.enabled) {
+        setHostedEnableFailed(true);
+        return;
+      }
+      let connected = Boolean(enabledState["connected"]) && enabledState.relay === base;
+      for (
+        let attempt = 0;
+        !connected && attempt < 20 && mountedRef.current && hostedWaitSeqRef.current === seq;
+        attempt++
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return;
+        try {
+          const latest = await action("remoteControl", { operation: "status" });
+          if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return;
+          setState(latest);
+          directUrl.current = latest.directUrl ?? "";
+          if (latest.enabled && latest["connected"] && latest.relay === base) {
+            connected = true;
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+      if (connected && mountedRef.current && hostedWaitSeqRef.current === seq) {
+        startAdding("relay");
+      }
+    } finally {
+      if (mountedRef.current && hostedWaitSeqRef.current === seq) {
+        setHostedConnecting(false);
+      }
+    }
+  };
+  const submitBotAuth = async (event: FormEvent) => {
+    event.preventDefault();
+    if (authBusy) return;
+    if (!bots?.available()) {
+      setAuthError(t("settings.mobileConnect.signInUnavailable"));
+      return;
+    }
+    const username = authUsername.trim();
+    if (!username || !authPassword) return;
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const res =
+        authMode === "register"
+          ? await bots.register({ username, password: authPassword })
+          : await bots.login({ username, password: authPassword });
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        setAuthError(res.error || t("settings.mobileConnect.signInUnavailable"));
+        return;
+      }
+      setAuthPassword("");
+      setSignInOpen(false);
+      const latest = await action("remoteControl", { operation: "status" });
+      if (!mountedRef.current) return;
+      setState(latest);
+      directUrl.current = latest.directUrl ?? "";
+      const nextBase = latest.relayService?.botGateway?.relayBase;
+      if (typeof nextBase === "string" && nextBase) {
+        await enableHostedAndAdd(nextBase);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setAuthError(
+          err instanceof Error ? err.message : t("settings.mobileConnect.signInUnavailable"),
+        );
+      }
+    } finally {
+      if (mountedRef.current) setAuthBusy(false);
+    }
   };
   const closeAdding = () => {
     // 核对中的请求保留，用户可从横幅回来；只有还在等扫码时才作废邀请。
@@ -295,8 +458,24 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
             <small>{status.description}</small>
           </div>
           {state.enabled || state.directEnabled ? (
-            <Button disabled={busy || !entryReady} onClick={startAdding}>
+            <Button disabled={busy || !entryReady} onClick={() => startAdding()}>
               {t("settings.mobileConnect.addDevice")}
+            </Button>
+          ) : hostedRelayAvailable ? (
+            <Button disabled={busy || hostedConnecting} onClick={() => void enableHostedAndAdd()}>
+              {hostedConnecting
+                ? t("settings.mobileConnect.enablingHosted")
+                : t("settings.mobileConnect.enableHostedAndAdd")}
+            </Button>
+          ) : hostedRelayConfigured ? (
+            <Button
+              disabled={busy || authBusy}
+              onClick={() => {
+                setAuthError("");
+                setSignInOpen((open) => !open);
+              }}
+            >
+              {t("settings.mobileConnect.signInToEnable")}
             </Button>
           ) : (
             <Button
@@ -307,6 +486,103 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
             </Button>
           )}
         </div>
+        {!state.enabled && !state.directEnabled && signInOpen && hostedRelayConfigured && (
+          <form className="remote-relay-form" onSubmit={(event) => void submitBotAuth(event)}>
+            <div className="remote-relay-actions">
+              <Button
+                type="button"
+                size="sm"
+                variant={authMode === "login" ? "default" : "outline"}
+                disabled={authBusy}
+                onClick={() => {
+                  setAuthMode("login");
+                  setAuthError("");
+                }}
+              >
+                {t("settings.mobileConnect.signInModeLogin")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={authMode === "register" ? "default" : "outline"}
+                disabled={authBusy}
+                onClick={() => {
+                  setAuthMode("register");
+                  setAuthError("");
+                }}
+              >
+                {t("settings.mobileConnect.signInModeRegister")}
+              </Button>
+            </div>
+            <label>
+              <span>{t("settings.mobileConnect.signInUsername")}</span>
+              <Input
+                aria-label={t("settings.mobileConnect.signInUsername")}
+                autoComplete="username"
+                value={authUsername}
+                disabled={authBusy}
+                onChange={(event) => setAuthUsername(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>{t("settings.mobileConnect.signInPassword")}</span>
+              <Input
+                aria-label={t("settings.mobileConnect.signInPassword")}
+                type="password"
+                autoComplete={authMode === "register" ? "new-password" : "current-password"}
+                value={authPassword}
+                disabled={authBusy}
+                onChange={(event) => setAuthPassword(event.target.value)}
+              />
+            </label>
+            {authError && (
+              <p className="remote-error" role="alert">
+                {authError}
+              </p>
+            )}
+            <div className="remote-relay-actions">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={authBusy}
+                onClick={() => {
+                  setSignInOpen(false);
+                  setAuthError("");
+                }}
+              >
+                {t("settings.mobileConnect.signInCancel")}
+              </Button>
+              <Button type="submit" disabled={authBusy || !authUsername.trim() || !authPassword}>
+                {authBusy
+                  ? t("settings.mobileConnect.signingIn")
+                  : authMode === "register"
+                    ? t("settings.mobileConnect.registerSubmit")
+                    : t("settings.mobileConnect.signInSubmit")}
+              </Button>
+            </div>
+          </form>
+        )}
+        {migratedFromLocal && state.enabled && hasActiveGrants && (
+          <p className="remote-muted" role="status">
+            {t("settings.mobileConnect.migratedRescanNotice")}
+          </p>
+        )}
+        {migratedFromLocal && !state.enabled && !hostedRelayAvailable && (
+          <p className="remote-muted" role="status">
+            {t("settings.mobileConnect.migratedSignInNotice")}
+          </p>
+        )}
+        {((hostedRelayActive && !relayConnected) || (hostedEnableFailed && !state.enabled)) && (
+          <div className="remote-relay-actions">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run({ operation: "relayServiceStartLocal" })}
+            >
+              {t("settings.relayService.switchToLocalFallback")}
+            </Button>
+          </div>
+        )}
         {state.enabled ? (
           <p className="remote-muted" role="status">
             {t(
@@ -362,7 +638,6 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
           )}
         </div>
       )}
-      <RelayServicePanel state={state} busy={busy} run={run} />
       <MobileDevices
         devices={state.deviceGrants ?? []}
         projects={projects}
@@ -371,6 +646,7 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
         reconnectUrl={reconnectUrl ?? ""}
         error={credentialHint || formatUiMessage(t, error)}
       />
+      <RelayServicePanel state={state} busy={busy} run={run} />
       <MobileAdvancedNetwork
         state={state}
         busy={busy}
@@ -387,7 +663,7 @@ export function MobileSettings({ action, projects }: { action: Action; projects:
           projects={projects}
           busy={busy}
           run={review}
-          onRegenerate={pair}
+          onRegenerate={() => pair()}
           onClose={closeAdding}
           error={formatUiMessage(t, error)}
         />

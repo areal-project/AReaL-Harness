@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub(crate) const ENV_GATEWAY_URL: &str = "AREAL_BOT_GATEWAY_URL";
+/// 构建期可选注入的默认 Bot Gateway 地址（用于发行版预置默认托管网关与中继，开源源码不硬编码内部域名）。
+pub(crate) const BUILD_DEFAULT_GATEWAY_URL: Option<&str> =
+    option_env!("AREAL_DEFAULT_BOT_GATEWAY_URL");
 const MAX_URL_LEN: usize = 2048;
 const MAX_TOKEN_LEN: usize = 16384;
 const MAX_PATH_LEN: usize = 4096;
@@ -78,6 +81,7 @@ pub(crate) struct ResolvedGateway {
 pub(crate) struct GatewayConfigStore {
     root: PathBuf,
     env_gateway_url: Option<String>,
+    default_gateway_url: Option<String>,
 }
 
 impl GatewayConfigStore {
@@ -85,17 +89,31 @@ impl GatewayConfigStore {
         let env_gateway_url = std::env::var(ENV_GATEWAY_URL)
             .ok()
             .and_then(|raw| validate_gateway_url(&raw).ok());
+        let default_gateway_url =
+            BUILD_DEFAULT_GATEWAY_URL.and_then(|raw| validate_gateway_url(raw).ok());
         Self {
             root: host_home.join("bots"),
             env_gateway_url,
+            default_gateway_url,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_env_gateway_url(host_home: &Path, env_gateway_url: Option<String>) -> Self {
+        Self::with_gateway_urls(host_home, env_gateway_url, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_gateway_urls(
+        host_home: &Path,
+        env_gateway_url: Option<String>,
+        default_gateway_url: Option<String>,
+    ) -> Self {
         Self {
             root: host_home.join("bots"),
             env_gateway_url: env_gateway_url.and_then(|raw| validate_gateway_url(&raw).ok()),
+            default_gateway_url: default_gateway_url
+                .and_then(|raw| validate_gateway_url(&raw).ok()),
         }
     }
 
@@ -128,6 +146,43 @@ impl GatewayConfigStore {
         storage::write(&self.credentials_path(), creds)
     }
 
+    /// 返回与 `target_url` 规范化地址匹配的凭据；若磁盘凭据绑定了不同源（或目标为空），
+    /// 返回绑定到 `target_url` 的空白凭据与 `matched = false`，避免升级默认网关或同址保存时复用旧源凭据。
+    pub(crate) fn credentials_for_target(
+        &self,
+        target_url: Option<&str>,
+    ) -> Result<(GatewayCredentials, bool)> {
+        let Some(target) = target_url.and_then(|raw| validate_gateway_url(raw).ok()) else {
+            return Ok((GatewayCredentials::default(), false));
+        };
+        let raw = self.load_credentials()?;
+        let bound = raw
+            .gateway_url
+            .as_deref()
+            .and_then(|u| validate_gateway_url(u).ok());
+        if bound.as_deref() == Some(target.as_str()) {
+            Ok((
+                GatewayCredentials {
+                    version: 1,
+                    gateway_url: Some(target),
+                    api_token: raw.api_token,
+                    session_token: raw.session_token,
+                },
+                true,
+            ))
+        } else {
+            Ok((
+                GatewayCredentials {
+                    version: 1,
+                    gateway_url: Some(target),
+                    api_token: None,
+                    session_token: None,
+                },
+                false,
+            ))
+        }
+    }
+
     /// 原子顺序提交凭据与公开状态：始终先落盘绑定目标 Origin 的凭据，再写公开状态，
     /// 即使进程在两次落盘之间崩溃，重启后的 `resolve` 也会因 Origin 不匹配拒绝发送旧凭据。
     pub(crate) fn commit(&self, state: &GatewayState, creds: &GatewayCredentials) -> Result<()> {
@@ -148,7 +203,10 @@ impl GatewayConfigStore {
             Some(url) => (Some(url), "saved"),
             None => match &self.env_gateway_url {
                 Some(url) => (Some(url.clone()), "env"),
-                None => (None, "unconfigured"),
+                None => match &self.default_gateway_url {
+                    Some(url) => (Some(url.clone()), "default"),
+                    None => (None, "unconfigured"),
+                },
             },
         }
     }

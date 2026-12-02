@@ -173,7 +173,7 @@ export function WorkbenchSettings({
           action={resourceAction}
         />
       ) : settingsTab === "mobile" ? (
-        <MobileSettings action={resourceAction} projects={snapshot.projects} />
+        <MobileSettings action={resourceAction} projects={snapshot.projects} bots={services.bots} />
       ) : settingsTab === "trajectory" ? (
         <TrajectorySettings
           action={resourceAction}

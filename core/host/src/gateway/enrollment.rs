@@ -124,7 +124,9 @@ pub(super) fn code(value: &Value) -> Result<&str> {
 pub(super) enum Outcome {
     Registered(Value),
     Rejected,
+    QuotaExceeded,
     CertificateRejected(&'static str),
+    ConnectFailed,
 }
 fn certificate_code(error: &rustls::Error) -> Option<&'static str> {
     use rustls::CertificateError;
@@ -192,6 +194,9 @@ pub(super) async fn register(origin: &str, code: &str) -> Result<Outcome> {
             if let Some(code) = rejected_certificate(&error) {
                 return Ok(Outcome::CertificateRejected(code));
             }
+            if error.is_connect() {
+                return Ok(Outcome::ConnectFailed);
+            }
             return Err(error.into());
         }
     };
@@ -241,10 +246,16 @@ pub(super) async fn register_with_bot_bearer(
             if let Some(code) = rejected_certificate(&error) {
                 return Ok(Outcome::CertificateRejected(code));
             }
+            if error.is_connect() {
+                return Ok(Outcome::ConnectFailed);
+            }
             return Err(error.into());
         }
     };
-    if matches!(response.status().as_u16(), 401 | 403 | 429) {
+    if response.status().as_u16() == 429 {
+        return Ok(Outcome::QuotaExceeded);
+    }
+    if matches!(response.status().as_u16(), 401 | 403) {
         return Ok(Outcome::Rejected);
     }
     ensure!(
@@ -268,6 +279,14 @@ pub(super) async fn register_with_bot_bearer(
     Ok(Outcome::Registered(
         json!({"room":value["room"],"capability":capability}),
     ))
+}
+
+pub(super) fn has_active_room(list: &Value, room: &str) -> bool {
+    list["rooms"].as_array().is_some_and(|rooms| {
+        rooms.iter().any(|item| {
+            item["room"].as_str() == Some(room) && item["status"].as_str() == Some("active")
+        })
+    })
 }
 
 pub(super) async fn list_bot_rooms(relay_base: &str, bearer_token: &str) -> Result<Value> {

@@ -400,19 +400,35 @@ impl RemoteState {
         migration: &Migration,
         projects: &[String],
     ) -> Result<Value> {
+        self.dispatch_async_fenced(
+            method, params, connection, generation, migration, projects, None,
+        )
+        .await
+    }
+    pub(crate) async fn dispatch_async_fenced(
+        &self,
+        method: &str,
+        params: Value,
+        connection: &str,
+        generation: &str,
+        migration: &Migration,
+        projects: &[String],
+        auth_fence: Option<crate::server::bots::AuthEpochFence>,
+    ) -> Result<Value> {
         let request = params["requestId"].as_str().map(str::to_owned);
         let method = method.to_owned();
         let connection = connection.to_owned();
         let generation = generation.to_owned();
         let projects = projects.to_vec();
         self.run(migration, request, move |remote, credentials| {
-            remote.dispatch(
+            remote.dispatch_inner(
                 &method,
                 params,
-                &connection,
-                &generation,
+                (&connection, &generation),
                 &credentials,
                 &projects,
+                false,
+                auth_fence.as_ref(),
             )
         })
         .await
@@ -637,9 +653,22 @@ impl RemoteState {
         Ok(value)
     }
     fn commit_state(&self, state: &State, config: Value, secrets: RemoteSecrets) -> Result<()> {
+        self.commit_state_fenced(state, config, secrets, None)
+    }
+    fn commit_state_fenced(
+        &self,
+        state: &State,
+        config: Value,
+        secrets: RemoteSecrets,
+        auth_fence: Option<&crate::server::bots::AuthEpochFence>,
+    ) -> Result<()> {
         // Keychain I/O 已完成（或纯非敏感更新无需 Keychain）；短临界区让持久化与同步授权投影同时对读者生效。
         let mut projection = self.projection.lock().unwrap();
-        storage::write(&self.path(), state)?;
+        if let Some(fence) = auth_fence {
+            fence.run(|| storage::write(&self.path(), state))?;
+        } else {
+            storage::write(&self.path(), state)?;
+        }
         *projection = Some(Projection {
             state: state.clone(),
             config,
@@ -756,6 +785,7 @@ impl RemoteState {
             migration,
             projects,
             false,
+            None,
         )
     }
     pub(crate) fn begin_enrollment(
@@ -800,8 +830,10 @@ impl RemoteState {
             migration,
             projects,
             true,
+            None,
         )
     }
+    #[allow(clippy::too_many_arguments)]
     fn dispatch_inner(
         &self,
         method: &str,
@@ -810,6 +842,7 @@ impl RemoteState {
         migration: &impl Credentials,
         projects: &[String],
         enrollment: bool,
+        auth_fence: Option<&crate::server::bots::AuthEpochFence>,
     ) -> Result<Value> {
         let native = self.native_owner()?.is_some();
         if method == "remote.gateway.replace" && !native {
@@ -1007,7 +1040,7 @@ impl RemoteState {
                         receipt["controlDigest"] = json!(control_digest);
                     }
                     state.receipt = Some(receipt.clone());
-                    self.commit_state(&state, input.config, next_secrets)?;
+                    self.commit_state_fenced(&state, input.config, next_secrets, auth_fence)?;
                     self.save_receipt(&receipt)?;
                     return Ok(receipt);
                 }
@@ -1031,7 +1064,7 @@ impl RemoteState {
                     receipt["controlDigest"] = json!(control_digest);
                 }
                 state.receipt = Some(receipt.clone());
-                self.commit_state(&state, input.config, next_secrets)?;
+                self.commit_state_fenced(&state, input.config, next_secrets, auth_fence)?;
                 self.save_receipt(&receipt)?;
                 self.remove_pending_settings(&entry_id);
                 Ok(receipt)

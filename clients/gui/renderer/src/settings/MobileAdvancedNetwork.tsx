@@ -125,25 +125,37 @@ export function RelayEnrollForm({ state, busy, run }: { state: Data; busy: boole
       <legend className="sr-only">{t("settings.mobileSettings.enrollOrReconnectRelay")}</legend>
       {botGatewayRelay?.available && (
         <div className="remote-managed-relay" data-testid="bot-gateway-relay-panel">
-          <p className="remote-muted">账号托管中继：{botGatewayRelay.relayBase}</p>
+          <p className="remote-muted">
+            {t("settings.relayService.botManagedLabel", {
+              base: botGatewayRelay.relayBase ?? "",
+            })}
+          </p>
           <div className="remote-relay-actions">
             <Button disabled={enrolling} onClick={() => void enableWithBotAccount()}>
-              {enrolling ? t("settings.mobileConnect.enrolling") : "使用 Bot 账号一键开启中继"}
+              {enrolling
+                ? t("settings.mobileConnect.enrolling")
+                : t("settings.relayService.botEnableAction")}
             </Button>
             <Button variant="outline" disabled={roomsBusy} onClick={() => void loadManagedRooms()}>
-              {roomsLoaded ? "刷新桌面房间" : "管理桌面房间"}
+              {roomsLoaded
+                ? t("settings.relayService.botRoomsRefresh")
+                : t("settings.relayService.botRoomsManage")}
             </Button>
           </div>
           {roomsLoaded && (
             <div className="remote-relay-rooms">
               {rooms.length === 0 ? (
-                <p className="remote-muted">当前账号下尚无已登记的桌面房间。</p>
+                <p className="remote-muted">{t("settings.relayService.botRoomsEmpty")}</p>
               ) : (
                 rooms.map((item) => (
                   <div key={item.room} className="remote-relay-room-row">
                     <span>
                       {item.label || item.room.slice(0, 12)} ·{" "}
-                      {item.status === "revoked" ? "已撤销" : item.online ? "在线" : "离线"}
+                      {item.status === "revoked"
+                        ? t("settings.relayService.botRoomRevoked")
+                        : item.online
+                          ? t("settings.relayService.botRoomOnline")
+                          : t("settings.relayService.botRoomOffline")}
                     </span>
                     {item.status === "active" && (
                       <Button
@@ -152,7 +164,7 @@ export function RelayEnrollForm({ state, busy, run }: { state: Data; busy: boole
                         disabled={roomsBusy}
                         onClick={() => void revokeManagedRoom(item.room)}
                       >
-                        撤销
+                        {t("settings.relayService.botRoomRevokeAction")}
                       </Button>
                     )}
                   </div>

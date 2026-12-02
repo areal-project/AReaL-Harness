@@ -155,6 +155,9 @@ export function BotAccountView({
             {model.gatewayStatus?.gatewayUrlSource === "env" && (
               <Badge tone="info">{t("bots.gateway.sourceEnv")}</Badge>
             )}
+            {model.gatewayStatus?.gatewayUrlSource === "default" && (
+              <Badge tone="info">{t("bots.gateway.sourceDefault")}</Badge>
+            )}
           </div>
 
           <form className="bot-form-stack" onSubmit={(e) => void handleSaveGateway(e)}>

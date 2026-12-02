@@ -303,6 +303,10 @@ export const botMessages = {
     "zh-CN": "当前由环境变量提供",
     en: "Provided by environment variable",
   },
+  "bots.gateway.sourceDefault": {
+    "zh-CN": "当前使用默认内置地址",
+    en: "Using built-in default",
+  },
   "bots.account.title": {
     "zh-CN": "账号与服务设置",
     en: "Account & Service",

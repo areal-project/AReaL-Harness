@@ -179,18 +179,73 @@ impl Host {
             } else {
                 String::new()
             };
-        let mut state = json!({"enabled":config["enabled"]==true,"connected":config["enabled"]==true && status["connected"]==true,"relay":relay,"relayError":if config["enabled"]==true && status["state"]=="unavailable"{match status["relayDiagnostic"].as_str(){Some("replaced")=>"Relay Host 已被替换；请确认后重新启用",Some("unsupported")=>"Relay 协议或传输限额不可用，请升级服务或调整配置后重新启用",_=>"远程入口暂不可用"}}else{""},"relayUrl":relay_url,"directEnabled":config["directEnabled"]==true,"directUrl":self.gateway.direct.borrow().as_ref().map(|handle|handle.origin().to_owned()).unwrap_or_default(),"directHostId":if config["directEnabled"]==true{host_peer.as_str()}else{""},"directError":self.gateway.direct_error.borrow().as_str(),"migrationError":"","pushSupported":status["pushSupported"]==true,"deviceGrants":grants,"devices":[],"pending":self.gateway.pairs.borrow().iter().filter(|(_,pair)|pair.expires_at>now() && pair.rejected.get().is_none()).map(|(peer,pair)|{let mut value=json!({"id":peer,"name":pair.name,"fingerprint":peer,"expiresAt":pair.expires_at});if let Some(kind)=&pair.client_kind{value["clientKind"]=json!(kind);}value}).collect::<Vec<_>>(),"network":{"kind":config["network"].get("kind").cloned().unwrap_or(Value::Null),"scope":config["network"].get("visibility").cloned().unwrap_or(Value::Null),"reconciliation":null,"publicOrigin":"","diagnostic":"","policy":"unknown","phoneAccess":"unknown","inspection":null}});
+        let migrated_from_local = config["relayLocal"]["migratedToHosted"] == true;
+        let bot_relay = match self.bots.relay_gateway_info() {
+            Ok((Some(gw_url), source, signed_in)) => {
+                match enrollment::bot_relay_base(&gw_url, None) {
+                    Ok(base) => json!({
+                        "available": signed_in,
+                        "relayBase": base,
+                        "configured": true,
+                        "signedIn": signed_in,
+                        "source": source,
+                        "migratedFromLocal": migrated_from_local,
+                    }),
+                    Err(_) => json!({
+                        "available": false,
+                        "relayBase": "",
+                        "configured": false,
+                        "signedIn": signed_in,
+                        "source": source,
+                        "migratedFromLocal": migrated_from_local,
+                    }),
+                }
+            }
+            Ok((None, source, signed_in)) => json!({
+                "available": false,
+                "relayBase": "",
+                "configured": false,
+                "signedIn": signed_in,
+                "source": source,
+                "migratedFromLocal": migrated_from_local,
+            }),
+            Err(_) => json!({
+                "available": false,
+                "relayBase": "",
+                "configured": false,
+                "signedIn": false,
+                "source": "unconfigured",
+                "migratedFromLocal": migrated_from_local,
+            }),
+        };
+        let is_hosted_bot_relay = !relay.is_empty()
+            && (bot_relay["relayBase"].as_str() == Some(relay)
+                || config["relayProfiles"].as_array().is_some_and(|profiles| {
+                    profiles
+                        .iter()
+                        .any(|profile| profile["kind"] == "bot" && profile["origin"] == relay)
+                }));
+        let relay_error = if config["enabled"] != true {
+            ""
+        } else if status["state"] == "unavailable" {
+            match status["relayDiagnostic"].as_str() {
+                Some("replaced") => "Relay Host 已被替换；请确认后重新启用",
+                Some("unsupported") => "Relay 协议或传输限额不可用，请升级服务或调整配置后重新启用",
+                _ if is_hosted_bot_relay => {
+                    "无法连接默认托管中继，请确认已接入公司网络或开启 VPN；同局域网下也可临时切回本机中继"
+                }
+                _ => "远程入口暂不可用",
+            }
+        } else if is_hosted_bot_relay && status["state"] == "reconnecting" {
+            "无法连接默认托管中继，请确认已接入公司网络或开启 VPN；同局域网下也可临时切回本机中继"
+        } else {
+            ""
+        };
+        let mut state = json!({"enabled":config["enabled"]==true,"connected":config["enabled"]==true && status["connected"]==true,"relay":relay,"relayError":relay_error,"relayUrl":relay_url,"directEnabled":config["directEnabled"]==true,"directUrl":self.gateway.direct.borrow().as_ref().map(|handle|handle.origin().to_owned()).unwrap_or_default(),"directHostId":if config["directEnabled"]==true{host_peer.as_str()}else{""},"directError":self.gateway.direct_error.borrow().as_str(),"migrationError":"","pushSupported":status["pushSupported"]==true,"deviceGrants":grants,"devices":[],"pending":self.gateway.pairs.borrow().iter().filter(|(_,pair)|pair.expires_at>now() && pair.rejected.get().is_none()).map(|(peer,pair)|{let mut value=json!({"id":peer,"name":pair.name,"fingerprint":peer,"expiresAt":pair.expires_at});if let Some(kind)=&pair.client_kind{value["clientKind"]=json!(kind);}value}).collect::<Vec<_>>(),"network":{"kind":config["network"].get("kind").cloned().unwrap_or(Value::Null),"scope":config["network"].get("visibility").cloned().unwrap_or(Value::Null),"reconciliation":null,"publicOrigin":"","diagnostic":"","policy":"unknown","phoneAccess":"unknown","inspection":null}});
         let mut local_state = self.gateway.local_relay.state();
         if let Some(suggested) = crate::local_relay::suggested_origin(config) {
             local_state["suggestedOrigin"] = json!(suggested);
         }
-        let bot_relay = match self.bots.active_session() {
-            Ok(Some((gw_url, _))) => match enrollment::bot_relay_base(&gw_url, None) {
-                Ok(base) => json!({"available": true, "relayBase": base}),
-                Err(_) => json!({"available": false, "relayBase": ""}),
-            },
-            _ => json!({"available": false, "relayBase": ""}),
-        };
         state["relayService"] = json!({"local":local_state,"deployment":null,"job":null,"botGateway":bot_relay,"profiles":config["relayProfiles"].as_array().into_iter().flatten().map(|profile|json!({"origin":profile["origin"],"kind":profile["kind"],"active":config["enabled"]==true && config["relay"]==profile["origin"]})).collect::<Vec<_>>()});
         Ok(state)
     }
@@ -332,6 +387,8 @@ impl Host {
             "relayServiceStartLocal" => {
                 self.local_relay_source(&input.source_id)?;
                 crate::local_relay::configure(&mut config)?;
+                // 用户显式启用本机 Relay 后，不再由升级收口任务自动切回托管中继。
+                config["relayLocal"]["migrationHandled"] = json!(true);
                 // 写入凭据与配置前先校验本机 Relay 组件完整性和签名，避免失败后留下 enabled: true 半状态。
                 self.gateway.local_relay.ensure_bundle(&self.bin).await?;
                 // 目标配置未变化且本机 Relay 已在同地址运行：幂等直接返回，避免重复触发 credential-io 与写密文文件。
@@ -367,8 +424,68 @@ impl Host {
                         "start the local Relay before selecting it"
                     );
                 } else if profile["kind"] == "bot" {
-                    enrollment::https_base_url(&profile["origin"])
+                    let origin = enrollment::https_base_url(&profile["origin"])
                         .map_err(|_| anyhow::anyhow!("invalid bot Relay profile"))?;
+                    let (gw_url, token, current_uid, start_epoch) =
+                        self.bots.active_session_with_owner()?.ok_or_else(|| {
+                            error("not-logged-in", "请先登录 Bot 账号后再切换托管中继")
+                        })?;
+                    let expected_base =
+                        enrollment::bot_relay_base(&gw_url, Some(&profile["origin"]))?;
+                    ensure!(
+                        origin == expected_base,
+                        error(
+                            "invalid-origin",
+                            "托管中继地址必须与当前已登录的 Bot 网关一致"
+                        )
+                    );
+                    if let Some(owner_id) =
+                        profile["ownerUserId"].as_str().filter(|s| !s.is_empty())
+                        && !current_uid.is_empty()
+                        && owner_id != current_uid
+                    {
+                        return Err(error(
+                            "invalidRequest",
+                            "该中继房间归属其他 Bot 账号，请重新开启托管中继",
+                        ));
+                    }
+                    let room_id = profile["room"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .context("Relay profile room missing")?;
+                    let list = enrollment::list_bot_rooms(&expected_base, &token)
+                        .await
+                        .map_err(|_| {
+                            error(
+                                "relay-rooms-failed",
+                                "无法核实托管房间状态，请检查网络或 VPN 后重试",
+                            )
+                        })?;
+                    ensure!(
+                        enrollment::has_active_room(&list, room_id),
+                        error(
+                            "invalidRequest",
+                            "该托管房间已撤销或不属于当前 Bot 账号，请重新开启托管中继"
+                        )
+                    );
+                    ensure!(
+                        self.bots.current_auth_epoch() == start_epoch,
+                        error("stale-auth", "Bot 登录状态已变化，请重试")
+                    );
+                    if !current_uid.is_empty()
+                        && profile
+                            .get("ownerUserId")
+                            .and_then(Value::as_str)
+                            .is_none_or(|s| s.is_empty())
+                    {
+                        upsert_bot_profile(
+                            &mut config,
+                            &expected_base,
+                            &current_uid,
+                            room_id,
+                            profile["capability"].as_str().unwrap_or_default(),
+                        );
+                    }
                 } else {
                     let origin = url::Url::parse(
                         profile["origin"]
@@ -527,6 +644,13 @@ impl Host {
                     .collect::<Vec<_>>();
                 next.push(grant);
                 config["deviceGrants"] = json!(next);
+                if config
+                    .get("relayLocal")
+                    .and_then(|v| v.get("migratedToHosted"))
+                    == Some(&json!(true))
+                {
+                    config["relayLocal"]["migratedToHosted"] = json!(false);
+                }
             }
             "status" => return self.gateway_state(&input.source_id),
             "disable" => config["enabled"] = json!(false),
@@ -610,71 +734,170 @@ impl Host {
                         input.request.get("code").is_none(),
                         error("invalidRequest", "账号中继登记不需要一次性登记码")
                     );
-                    let (gw_url, token) = self
+                    let (gw_url, token, owner_user_id, start_epoch) = self
                         .bots
-                        .active_session()?
+                        .active_session_with_owner()?
                         .ok_or_else(|| error("not-logged-in", "请先登录 Bot 账号"))?;
                     let relay = enrollment::bot_relay_base(&gw_url, input.request.get("relay"))?;
-                    let label = input
-                        .request
-                        .get("label")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            std::env::var("HOSTNAME")
-                                .or_else(|_| std::env::var("COMPUTERNAME"))
-                                .unwrap_or_else(|_| "AReaL Desktop".to_owned())
-                        });
-                    let label: String = label.chars().take(64).collect();
-                    self.remote.begin_enrollment(
-                        &input.request_id,
-                        &input.source_id,
-                        &self.identity,
-                        &digest,
-                        snapshot["revision"]
-                            .as_u64()
-                            .context("missing Remote revision")?,
-                    )?;
-                    match enrollment::register_with_bot_bearer(&relay, &token, &label).await {
-                        Ok(enrollment::Outcome::Registered(registration)) => {
-                            config["room"] = registration["room"].clone();
-                            config["capability"] = registration["capability"].clone();
-                        }
-                        Ok(enrollment::Outcome::Rejected) => {
-                            self.remote.reject_enrollment(&input.request_id)?;
-                            return Err(error(
-                                "enrollment-failed",
-                                "账号中继登记失败，请检查 Bot 登录状态或桌面房间配额",
-                            ));
-                        }
-                        Ok(enrollment::Outcome::CertificateRejected(code)) => {
-                            self.remote.reject_enrollment(&input.request_id)?;
-                            return Err(error(
-                                "enrollment-failed",
-                                format!(
-                                    "Relay HTTPS 证书验证失败（{code}）。请检查证书域名、有效期和桌面进程信任的 CA。"
-                                ),
-                            ));
-                        }
-                        Err(_) => {
-                            return Err(error(
-                                "enrollment-failed",
-                                "账号中继登记结果未知，请稍后核查房间列表",
-                            ));
+                    let mut reused_room: Option<(String, String)> = None;
+                    // 若当前尚未启用此托管中继且本地存在同账号（或旧版缺 ownerUserId）缓存房间，
+                    // 先向服务端核实归属与 active 状态：列表查询失败时 fail-closed 报错，绝不盲目新建重复房间。
+                    if !(config["enabled"] == true && config["relay"] == relay)
+                        && let Some((cand_room, cand_cap)) =
+                            find_candidate_bot_profile(&config, &relay, &owner_user_id)
+                    {
+                        let list =
+                            enrollment::list_bot_rooms(&relay, &token)
+                                .await
+                                .map_err(|_| {
+                                    error(
+                                        "enrollment-failed",
+                                        "无法核实已有托管房间状态，请检查网络或 VPN 后重试",
+                                    )
+                                })?;
+                        if enrollment::has_active_room(&list, &cand_room) {
+                            reused_room = Some((cand_room, cand_cap));
                         }
                     }
-                    let mut profiles = config["relayProfiles"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default();
-                    profiles.retain(|profile| profile["origin"] != relay);
-                    profiles.push(json!({"origin":relay,"kind":"bot","room":config["room"],"capability":config["capability"]}));
-                    config["relayProfiles"] = json!(profiles);
+                    if let Some((room, capability)) = reused_room {
+                        ensure!(
+                            self.bots.current_auth_epoch() == start_epoch,
+                            error("stale-auth", "Bot 登录状态已变化，请重新开启中继")
+                        );
+                        config["room"] = json!(room);
+                        config["capability"] = json!(capability);
+                    } else {
+                        let shared_intent = match begin_bot_enrollment_intent(
+                            &self.home,
+                            &input.request_id,
+                            &relay,
+                            &owner_user_id,
+                            false,
+                        ) {
+                            Ok(intent) => intent,
+                            Err(BotEnrollmentBeginError::InFlight) => {
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "托管中继正在登记中，请稍候完成后重试",
+                                ));
+                            }
+                            Err(
+                                BotEnrollmentBeginError::OutcomeUnknown
+                                | BotEnrollmentBeginError::LedgerUnavailable,
+                            ) => {
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "无法读取本机托管中继登记记录，请稍后重试",
+                                ));
+                            }
+                        };
+                        let label = input
+                            .request
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                std::env::var("HOSTNAME")
+                                    .or_else(|_| std::env::var("COMPUTERNAME"))
+                                    .unwrap_or_else(|_| "AReaL Desktop".to_owned())
+                            });
+                        let label: String = label.chars().take(64).collect();
+                        if let Err(err) = self.remote.begin_enrollment(
+                            &input.request_id,
+                            &input.source_id,
+                            &self.identity,
+                            &digest,
+                            snapshot["revision"]
+                                .as_u64()
+                                .context("missing Remote revision")?,
+                        ) {
+                            clear_bot_enrollment_intent(&self.home, &shared_intent);
+                            return Err(err);
+                        }
+                        match enrollment::register_with_bot_bearer(&relay, &token, &label).await {
+                            Ok(enrollment::Outcome::Registered(registration)) => {
+                                if self.bots.current_auth_epoch() != start_epoch {
+                                    let _ = set_bot_enrollment_intent_state(
+                                        &self.home,
+                                        &shared_intent,
+                                        "outcome_unknown",
+                                    );
+                                    self.remote.reject_enrollment(&input.request_id)?;
+                                    return Err(error(
+                                        "stale-auth",
+                                        "Bot 登录状态已变化，请重新开启中继",
+                                    ));
+                                }
+                                let _ = set_bot_enrollment_intent_state(
+                                    &self.home,
+                                    &shared_intent,
+                                    "completed",
+                                );
+                                config["room"] = registration["room"].clone();
+                                config["capability"] = registration["capability"].clone();
+                            }
+                            Ok(enrollment::Outcome::QuotaExceeded) => {
+                                clear_bot_enrollment_intent(&self.home, &shared_intent);
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "桌面房间数量已达上限，请先在「管理桌面房间」中撤销不用的房间后重试",
+                                ));
+                            }
+                            Ok(enrollment::Outcome::Rejected) => {
+                                clear_bot_enrollment_intent(&self.home, &shared_intent);
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "账号中继登记失败，请检查 Bot 登录状态后重试",
+                                ));
+                            }
+                            Ok(enrollment::Outcome::CertificateRejected(code)) => {
+                                clear_bot_enrollment_intent(&self.home, &shared_intent);
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    format!(
+                                        "Relay HTTPS 证书验证失败（{code}）。请检查证书域名、有效期和桌面进程信任的 CA。"
+                                    ),
+                                ));
+                            }
+                            Ok(enrollment::Outcome::ConnectFailed) => {
+                                clear_bot_enrollment_intent(&self.home, &shared_intent);
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "无法连接默认托管中继，请确认已接入公司网络或开启 VPN；同局域网下也可临时切回本机中继",
+                                ));
+                            }
+                            Err(_) => {
+                                let _ = set_bot_enrollment_intent_state(
+                                    &self.home,
+                                    &shared_intent,
+                                    "outcome_unknown",
+                                );
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "账号中继登记结果未知，请稍后核查房间列表",
+                                ));
+                            }
+                        }
+                        enrolled = true;
+                    }
+                    let room_val = config["room"].as_str().unwrap_or_default().to_owned();
+                    let cap_val = config["capability"].as_str().unwrap_or_default().to_owned();
+                    upsert_bot_profile(&mut config, &relay, &owner_user_id, &room_val, &cap_val);
                     config["relay"] = json!(relay);
                     config["relayProtocol"] = json!("areal.remote.v2");
-                    enrolled = true;
+                    if config["relayLocal"].is_object() {
+                        config["relayLocal"]["enabled"] = json!(false);
+                        config["relayLocal"]["migrationHandled"] = json!(true);
+                        if config["relayLocal"]["migratedToHosted"] == true {
+                            config["relayLocal"]["migratedToHosted"] = json!(false);
+                        }
+                    }
                 } else {
                     let relay = enrollment::origin(&input.request["relay"])?;
                     if let Some(value) = input.request.get("code") {
@@ -693,7 +916,9 @@ impl Host {
                                 config["room"] = registration["room"].clone();
                                 config["capability"] = registration["capability"].clone();
                             }
-                            Ok(enrollment::Outcome::Rejected) => {
+                            Ok(
+                                enrollment::Outcome::Rejected | enrollment::Outcome::QuotaExceeded,
+                            ) => {
                                 self.remote.reject_enrollment(&input.request_id)?;
                                 return Err(error(
                                     "enrollment-failed",
@@ -707,6 +932,13 @@ impl Host {
                                     format!(
                                         "Relay HTTPS 证书验证失败（{code}）。请检查证书域名、有效期和桌面进程信任的 CA。"
                                     ),
+                                ));
+                            }
+                            Ok(enrollment::Outcome::ConnectFailed) => {
+                                self.remote.reject_enrollment(&input.request_id)?;
+                                return Err(error(
+                                    "enrollment-failed",
+                                    "Relay 连接失败，请检查网络和 HTTPS 地址",
                                 ));
                             }
                             Err(_) => {
@@ -873,7 +1105,9 @@ impl Host {
             self.changed();
             result?;
         }
-        if operation == "relayServiceStopLocal" {
+        if operation == "relayServiceStopLocal"
+            || (operation == "enable" && config["relayLocal"]["enabled"] != true)
+        {
             let result = self.gateway.local_relay.stop().await;
             self.changed();
             result?;
