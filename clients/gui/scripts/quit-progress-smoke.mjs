@@ -302,7 +302,7 @@ try {
     return paused?.id === streaming.id && paused.status === "interrupted";
   }, "Original Core turn interrupted");
   await until(() => held.size === 0, "Provider stream closes after pause");
-  await page.getByText("Core 收到了本轮的停止请求。", { exact: true }).waitFor();
+  await page.getByText("已收到本轮的停止请求。", { exact: true }).waitFor();
   await writeFile(
     join(scratch, "after-pause.json"),
     JSON.stringify({ projectId, threadId, turnId: streaming.id, status: "interrupted" }, null, 2),

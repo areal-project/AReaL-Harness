@@ -488,7 +488,7 @@ try {
   assert.equal(await page.getByText("执行已暂停", { exact: true }).count(), 0);
   await page
     .locator(".turn-stop-heading[role='status']")
-    .getByText("Core 收到了本轮的停止请求。", { exact: true })
+    .getByText("已收到本轮的停止请求。", { exact: true })
     .waitFor();
   assert.equal(await page.locator(".turn-execution [role='status']").count(), 0);
   assert.equal(await page.getByText(/^命令资源/).count(), 0);

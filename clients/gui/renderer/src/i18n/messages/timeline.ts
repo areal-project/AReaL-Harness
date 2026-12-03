@@ -45,8 +45,8 @@ export const timelineMessages = {
     en: "This turn was interrupted. No specific cause was recorded.",
   },
   "chat.timeline.interruption.stop": {
-    "zh-CN": "Core 收到了本轮的停止请求。",
-    en: "Core received a request to stop this turn.",
+    "zh-CN": "已收到本轮的停止请求。",
+    en: "A request to stop this turn was received.",
   },
   "chat.timeline.interruption.managed": {
     "zh-CN": "执行控制器请求停止本轮。",
@@ -73,16 +73,16 @@ export const timelineMessages = {
     en: "The scheduled task’s approval expired and the turn stopped.",
   },
   "chat.timeline.interruption.parent": {
-    "zh-CN": "本轮停止时，Core 观察到父轮次已取消。",
-    en: "Core observed that the parent turn was cancelled when this turn stopped.",
+    "zh-CN": "本轮停止时，上一级任务的取消请求已生效。",
+    en: "A cancellation request for the parent task was active when this turn stopped.",
   },
   "chat.timeline.interruption.persist": {
-    "zh-CN": "停止操作未能写入存储，Core 已停止本轮执行。",
-    en: "Core could not save the stop operation and stopped this turn.",
+    "zh-CN": "停止请求未能保存，本轮执行已停止。",
+    en: "The stop request could not be saved. Execution stopped.",
   },
   "chat.timeline.interruption.shutdown": {
-    "zh-CN": "本轮停止时，Core 正在关闭。",
-    en: "Core was shutting down when this turn stopped.",
+    "zh-CN": "本轮停止时，执行服务正在关闭。",
+    en: "The service was shutting down when this turn stopped.",
   },
   "chat.timeline.interruption.toolUnknown": {
     "zh-CN": "无法确认工具操作的结果。请先检查工作区，再决定是否继续。",
@@ -97,7 +97,7 @@ export const timelineMessages = {
     en: "The hook outcome is unknown. Check the changes it may have made before continuing.",
   },
   "chat.timeline.interruption.cleanup": {
-    "zh-CN": "部分执行结果或资源清理也未能确认。重试前请先核对进程和工作区。",
+    "zh-CN": "还有执行结果或清理状态未确认。重试前请检查进程和工作区。",
     en: "Some execution results or resource cleanup could not be confirmed either. Check the processes and workspace before retrying.",
   },
 } as const;
