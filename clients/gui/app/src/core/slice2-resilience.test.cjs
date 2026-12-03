@@ -500,6 +500,73 @@ test("window-controller settles initial load failure into recovery page and hand
   assert.ok(loadedUrls.includes("areal-ui://app/?safeMode=1"));
 });
 
+test("window-controller keeps startup fallback timer alive across initial trusted did-navigate when present-ready never fires", async () => {
+  const { EventEmitter } = require("node:events");
+  /** @type {string[]} */
+  const loadedUrls = [];
+  let shownCount = 0;
+
+  class HangingWindow extends EventEmitter {
+    constructor() {
+      super();
+      this._destroyed = false;
+      this._url = "";
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: { url: "" },
+        isDestroyed: () => this._destroyed,
+        getURL: () => this._url,
+        setWindowOpenHandler() {},
+      });
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isMinimized() {
+      return false;
+    }
+    show() {
+      shownCount++;
+      this.emit("show");
+    }
+    hide() {}
+    focus() {}
+    /** @param {string} url */
+    async loadURL(url) {
+      loadedUrls.push(url);
+      this._url = url;
+      this.webContents.mainFrame = { url };
+      this.webContents.emit("did-navigate", {}, url);
+      this.webContents.emit("did-finish-load");
+    }
+  }
+  HangingWindow.getAllWindows = () => [];
+
+  const controller = createWindowController({
+    BrowserWindow: /** @type {any} */ (HangingWindow),
+    diagnostics: /** @type {any} */ ({ record() {} }),
+    sendDesktopEvent() {},
+    rendererUrl: "areal-ui://app/",
+    startupFallbackMs: 40,
+    isQuitting: () => false,
+    isExitReady: () => false,
+    hasActiveQuitPhase: () => false,
+    shouldPreventUnload: () => false,
+  });
+
+  const win = await controller.createWindow();
+  // 主文档 did-navigate + did-finish-load 后卡死未发 present-ready：超时后必须切入离线恢复页并 show()。
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(shownCount, 1);
+  assert.equal(controller.isStartupPresented(), true);
+  assert.ok(loadedUrls.some((u) => u.startsWith("data:text/html")));
+
+  // 可信主文档也可通过 areal-recovery://safe-mode 触发安全模式重载（不依赖 localStorage 写入）。
+  await win.loadURL("areal-ui://app/");
+  win.webContents.emit("will-navigate", { preventDefault() {} }, "areal-recovery://safe-mode");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(loadedUrls.includes("areal-ui://app/?safeMode=1"));
+});
+
 test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle progress", async () => {
   const { EventEmitter } = require("node:events");
   /** @type {Array<{channel:string,payload:any}>} */

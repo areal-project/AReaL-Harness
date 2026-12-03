@@ -365,10 +365,9 @@ function startDesktop() {
       void Promise.resolve()
         .then(() => snapShots?.configure(state.library.settings?.snapShot))
         .catch((error) => console.error("SnapShots settings failed", error));
-      const networkPolicyDegradedUnreadable =
-        appliedNetworkPolicyKey === "__unreadable__" ||
-        networkPolicyCoordinator.snapshot().code === "config_unreadable";
-      if (!networkPolicyDegradedUnreadable || state.networkSettingsVerified === true) {
+      // 仅当后端明确收到经 Host 校验的权威网络配置时，才允许快照刷新替换桌面网络策略，
+      // 防止未验证的空快照覆盖磁盘重试结果或误解除 ca_cert_invalid / config_unreadable 拦截。
+      if (state.networkSettingsVerified === true) {
         const nextNetKey = JSON.stringify({
           httpProxy: state.library.settings?.httpProxy ?? "",
           httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
@@ -376,7 +375,7 @@ function startDesktop() {
         });
         if (appliedNetworkPolicyKey !== nextNetKey) {
           appliedNetworkPolicyKey = nextNetKey;
-          if (state.networkSettingsVerified === true) settingsError = undefined;
+          settingsError = undefined;
           void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
             console.error("Desktop network policy refresh failed", error),
           );

@@ -261,6 +261,12 @@ export function droppedFilePath(file: File): string | null {
   return typeof path === "string" && path.length ? path : null;
 }
 
+/** 判断当前是否处于桌面 Electron 壳环境；仅经 desktop-services 访问 preload。 */
+export function isDesktopEnvironment(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean((window as unknown as { arealDesktop?: DesktopBridge }).arealDesktop);
+}
+
 /** 挂载前恢复页写入 DOM 后通知桌面主进程解除首屏隐藏门禁；仅经 desktop-services 访问 preload。 */
 export function notifyDesktopPresentReady(): void {
   const bridge = (window as unknown as { arealDesktop?: DesktopBridge }).arealDesktop;

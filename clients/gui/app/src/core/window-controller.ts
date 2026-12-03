@@ -21,6 +21,8 @@ export interface WindowControllerOptions {
   preloadPath?: string;
   /** 仅非打包开发态允许接入本机回环 HMR 服务，默认固定为 areal-ui://app/。 */
   rendererUrl?: string;
+  /** 启动兜底超时毫秒数，默认 5000ms（测试可注入更短值验证提交后未 present-ready 的兜底行为）。 */
+  startupFallbackMs?: number;
   isQuitting: () => boolean;
   isExitReady: () => boolean;
   hasActiveQuitPhase: () => boolean;
@@ -40,6 +42,7 @@ export interface WindowControllerOptions {
 export function createWindowController(options: WindowControllerOptions) {
   const preloadPath = options.preloadPath ?? join(__dirname, "..", "preload.cjs");
   const rendererUrl = options.rendererUrl ?? "areal-ui://app/";
+  const startupFallbackMs = options.startupFallbackMs ?? 5_000;
   const trustedRendererUrl = (url: string | undefined) =>
     Boolean(url && url.startsWith(rendererUrl));
   let window: BrowserWindow | undefined;
@@ -135,7 +138,7 @@ export function createWindowController(options: WindowControllerOptions) {
     clearStartupFallbackTimer();
     startupFallbackTimer = setTimeout(() => {
       void presentRecoveryIfCurrent(owner, generation, "STARTUP_PRESENT_TIMEOUT");
-    }, 5_000);
+    }, startupFallbackMs);
     startupFallbackTimer.unref?.();
   }
 
@@ -438,7 +441,12 @@ export function createWindowController(options: WindowControllerOptions) {
       owner.on("did-navigate", (_event, url) => {
         resetRendererState(owner);
         if (url !== pendingRecoveryUrl && url !== committedRecoveryUrl) {
-          invalidateNavigationGeneration();
+          committedRecoveryUrl = null;
+          // 首次可信主文档提交（尚未 present-ready）期间必须保留 5s 启动兜底定时器，
+          // 防止主文档绘制后脚本卡死导致窗口永远隐藏。
+          if (!trustedRendererUrl(url) || startupPresentation === "presented") {
+            invalidatePendingNavigation();
+          }
         }
       });
       owner.on("did-finish-load", () => {
@@ -526,10 +534,12 @@ export function createWindowController(options: WindowControllerOptions) {
       owner.on("will-navigate", (event, url) => {
         event.preventDefault();
         const activeUrl = !owner.isDestroyed() ? owner.getURL() : "";
+        const isRecoveryDoc = Boolean(committedRecoveryUrl && activeUrl === committedRecoveryUrl);
+        const isTrustedDoc = trustedRendererUrl(activeUrl);
         if (
-          committedRecoveryUrl &&
-          activeUrl === committedRecoveryUrl &&
-          (url === "areal-recovery://reload" || url === "areal-recovery://safe-mode")
+          (isRecoveryDoc &&
+            (url === "areal-recovery://reload" || url === "areal-recovery://safe-mode")) ||
+          (isTrustedDoc && url === "areal-recovery://safe-mode")
         ) {
           navigateFromRecovery(createdWindow, url === "areal-recovery://safe-mode");
         }

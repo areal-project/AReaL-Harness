@@ -1,5 +1,5 @@
 import React from "react";
-import { armSafeModeRecovery, recordRootRenderCrash } from "./crashBreaker.js";
+import { navigateToSafeMode, recordRootRenderCrash } from "./crashBreaker.js";
 import {
   formatRedactedDiagnosticSummary,
   recordRendererError,
@@ -68,11 +68,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   };
 
   private readonly enterSafeMode = () => {
-    armSafeModeRecovery();
-    if (typeof window !== "undefined") {
-      // 安全模式标记已持久化在本地存储，直接重载当前文档可避免 Electron will-navigate 拦截跨 URL 跳转。
-      window.location.reload();
-    }
+    navigateToSafeMode();
   };
 
   private readonly copyDiagnostic = () => {

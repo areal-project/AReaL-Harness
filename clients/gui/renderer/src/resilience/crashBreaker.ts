@@ -4,6 +4,7 @@
  * 保留全部草稿与项目历史，防止“记住坏会话导致重启继续白屏”的死循环。
  */
 
+import { isDesktopEnvironment } from "../desktop-services.js";
 import { safeReadPreferenceJson, safeRemoveItem, safeWritePreference } from "./safeStorage.js";
 
 const CRASH_BREAKER_KEY = "areal-gui:crash-breaker";
@@ -47,6 +48,22 @@ export function armSafeModeRecovery(): void {
     CRASH_BREAKER_KEY,
     JSON.stringify({ timestamps: current.timestamps, safeMode: true }),
   );
+}
+
+/**
+ * 触发安全模式重载：先尽力持久化本地标志，并始终通过不依赖 localStorage 的导航信号携带 safeMode=1，
+ * 保证存储配额已满或不可用时“安全模式打开”依然跳过坏会话而非退化成普通重载。
+ */
+export function navigateToSafeMode(): void {
+  armSafeModeRecovery();
+  if (typeof window === "undefined") return;
+  if (window.location.protocol === "areal-ui:" || isDesktopEnvironment()) {
+    window.location.href = "areal-recovery://safe-mode";
+    return;
+  }
+  const next = new URL(window.location.href);
+  next.searchParams.set("safeMode", "1");
+  window.location.replace(next.toString());
 }
 
 export function isSafeModeRequested(

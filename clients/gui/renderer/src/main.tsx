@@ -19,7 +19,7 @@ import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices } from "./host-services.js";
 import { call } from "./services.js";
 import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
-import { armSafeModeRecovery, recordRootRenderCrash } from "./resilience/crashBreaker.js";
+import { navigateToSafeMode, recordRootRenderCrash } from "./resilience/crashBreaker.js";
 import {
   formatRedactedDiagnosticSummary,
   installGlobalRendererErrorCapture,
@@ -69,8 +69,7 @@ function renderPreMountRecovery(rootElement: HTMLElement | null, cause: unknown)
   safeBtn.style.cssText =
     "padding:6px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#f4f4f5;font-size:12px;cursor:pointer;";
   safeBtn.onclick = () => {
-    armSafeModeRecovery();
-    window.location.reload();
+    navigateToSafeMode();
   };
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
