@@ -2278,6 +2278,31 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
             host.reserved_update_stop().unwrap(),
             updates::UpdateStopReservation::ExistingStop(partial_stop_id.clone())
         );
+
+        // 对照：若 prepare-only 指针指向的 prepare 回执状态被损坏为 partial / settlementIncomplete，
+        // 必须视为结构损坏并冻结（BlockedUnknown），绝不可放行新建停止或新 prepare。
+        let bad_prepare_id = uuid::Uuid::new_v4().to_string();
+        storage::write(
+            &wire::operation_path(&host.home, &bad_prepare_id),
+            &Operation {
+                digest: "d-bad-prepare".into(),
+                receipt: json!({
+                    "version": VERSION,
+                    "requestId": bad_prepare_id,
+                    "method": "host.update",
+                    "action": "prepare",
+                    "targetVersion": "9.9.9",
+                    "state": partial_state
+                }),
+                evidence: json!({}),
+            },
+        )
+        .unwrap();
+        storage::write(&pointer, &json!({"prepareRequestId": bad_prepare_id})).unwrap();
+        assert_eq!(
+            host.reserved_update_stop().unwrap(),
+            updates::UpdateStopReservation::BlockedUnknown
+        );
     }
 
     // 场景 B7：host/operations 中存在名为 .tmp-bad 的残留目录时，json_records(..., true) 绝不可因 remove_file(EISDIR) 阻断启动。

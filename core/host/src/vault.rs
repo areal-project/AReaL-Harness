@@ -106,6 +106,10 @@ impl Slot {
         wire::request_id(source)?;
         Ok(source)
     }
+
+    pub fn is_valid_identity(&self) -> bool {
+        matches!(self, Self::RemoteIdentity) || self.source_id().is_ok()
+    }
 }
 
 #[derive(Clone)]
@@ -769,7 +773,10 @@ impl Vault {
             if receipt["state"] != "acceptedPending" {
                 continue;
             }
-            let Ok(op_slot) = serde_json::from_value::<Slot>(receipt["slot"].clone()) else {
+            let Some(op_slot) = serde_json::from_value::<Slot>(receipt["slot"].clone())
+                .ok()
+                .filter(Slot::is_valid_identity)
+            else {
                 unreadable_found = true;
                 let name = path
                     .file_name()
@@ -2185,6 +2192,51 @@ mod tests {
                 .code,
             "operationPending"
         );
+        std::fs::remove_file(&bad_slot).unwrap();
+
+        // 场景 3b：能反序列化为 Slot 但身份非法（如 subscriptionAccount 的 providerId 为空字符串）时，
+        // 绝不可被当成其他 slot 跳过；已有凭据仍可读，新写入必须返回 operationPending。
+        let invalid_slot_identity = f
+            .migration
+            .vault
+            .home
+            .join("host/vault-operations/invalid-slot-identity.json");
+        storage::write(
+            &invalid_slot_identity,
+            &json!({
+                "requestId": uuid::Uuid::new_v4().to_string(),
+                "state": "acceptedPending",
+                "slot": {
+                    "kind": "subscriptionAccount",
+                    "sourceId": uuid::Uuid::new_v4().to_string(),
+                    "providerId": ""
+                },
+                "previousRevision": 1,
+                "entryId": uuid::Uuid::new_v4().to_string()
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            f.migration
+                .vault
+                .dispatch(
+                    "vault.read",
+                    json!({"slot": f.slot}),
+                    "generation",
+                    &f.migration
+                )
+                .unwrap()["revision"],
+            1
+        );
+        assert_eq!(
+            f.replace(&id2, 1, json!({"refreshToken": "v2"}))
+                .unwrap_err()
+                .downcast_ref::<crate::wire::Error>()
+                .unwrap()
+                .code,
+            "operationPending"
+        );
+        std::fs::remove_file(&invalid_slot_identity).unwrap();
 
         // 场景 4：slot 已保存上次成功回执时，若 host/vault-operations 变成普通文件，
         // vault.read 仍必须能安全读取已有凭据，而 vault.replace 必须冻结返回 operationPending。

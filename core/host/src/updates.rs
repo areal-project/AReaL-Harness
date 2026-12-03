@@ -106,22 +106,29 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
 /// 校验更新回执满足必需字段（对象、requestId、method、action 与已定义状态），
 /// 防止 `{"digest":"x","receipt":{}}` 等合法 JSON 但结构损坏的记录绕过 UNKNOWN 保护。
 fn is_valid_update_receipt(record: &Operation, expected_id: &str, expected_action: &str) -> bool {
-    record.receipt.is_object()
-        && record.receipt["requestId"].as_str() == Some(expected_id)
-        && record.receipt["method"].as_str() == Some("host.update")
-        && record.receipt["action"].as_str() == Some(expected_action)
-        && matches!(
+    let valid_state = match expected_action {
+        "prepare" => matches!(
+            record.receipt["state"].as_str(),
+            Some("acceptedPending" | "prepared" | "completed" | "blocked" | "admissionUnknown")
+        ),
+        "apply" => matches!(
             record.receipt["state"].as_str(),
             Some(
                 "acceptedPending"
-                    | "prepared"
                     | "completed"
                     | "blocked"
                     | "partial"
                     | "settlementIncomplete"
                     | "admissionUnknown"
             )
-        )
+        ),
+        _ => false,
+    };
+    record.receipt.is_object()
+        && record.receipt["requestId"].as_str() == Some(expected_id)
+        && record.receipt["method"].as_str() == Some("host.update")
+        && record.receipt["action"].as_str() == Some(expected_action)
+        && valid_state
 }
 
 /// 校验关联停止回执满足必需字段（对象、requestId、method 与已定义状态）。
