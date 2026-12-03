@@ -64,6 +64,27 @@ pub(crate) struct CachedOwnHistoryEntry {
     version: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorruptedSession {
+    pub id: String,
+    pub reason: String,
+}
+
+#[derive(Debug)]
+struct HistoryLimitExceeded(String);
+
+impl std::fmt::Display for HistoryLimitExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HistoryLimitExceeded {}
+
+pub(crate) fn is_history_limit_error(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<HistoryLimitExceeded>().is_some()
+}
+
 pub struct Store {
     root: PathBuf,
     _lock: File,
@@ -83,6 +104,7 @@ pub struct Store {
     baseline: Arc<baseline::BaselineStore>,
     model_pages: std::sync::Mutex<archive::model::ModelPageCache>,
     lazy: lazy::LazyState,
+    corrupted: std::sync::Mutex<std::collections::BTreeMap<String, CorruptedSession>>,
     #[cfg(test)]
     fork_fault: std::sync::Mutex<Option<ForkFault>>,
 }
@@ -141,6 +163,7 @@ impl Store {
             baseline: Arc::new(baseline::BaselineStore::default()),
             model_pages: Default::default(),
             lazy: lazy::LazyState::default(),
+            corrupted: Default::default(),
             #[cfg(test)]
             fork_fault: std::sync::Mutex::new(None),
         })
@@ -174,6 +197,26 @@ impl Store {
         self.paused_write.notified().await;
     }
 
+    pub(crate) fn record_corrupted_session(&self, id: String, reason: String) {
+        self.corrupted
+            .lock()
+            .unwrap()
+            .insert(id.clone(), CorruptedSession { id, reason });
+    }
+
+    pub(crate) fn corrupted_session(&self, id: &str) -> Option<CorruptedSession> {
+        self.corrupted.lock().unwrap().get(id).cloned()
+    }
+
+    pub(crate) fn corrupted_sessions(&self) -> Vec<CorruptedSession> {
+        self.corrupted.lock().unwrap().values().cloned().collect()
+    }
+
+    pub(crate) fn corrupted_session_count(&self) -> usize {
+        self.corrupted.lock().unwrap().len()
+    }
+
+    #[cfg(test)]
     pub fn load(&self, max_threads: usize, max_bytes: usize) -> Result<Vec<Thread>> {
         let mut threads = Vec::new();
         for entry in std::fs::read_dir(&self.root)? {
@@ -185,9 +228,55 @@ impl Store {
                 threads.len() < max_threads,
                 "stored thread count exceeds configured limit"
             );
-            threads.push(self.load_record(&path, max_bytes, None, false)?);
+            threads.push(self.load_record(&path, max_bytes, None, false, true)?.0);
         }
         Ok(threads)
+    }
+
+    /// 启动容错加载：单个损坏会话原样保留在磁盘并记录诊断，不阻塞其余健康会话启动。
+    /// 恢复修复（如 InProgress -> Interrupted）先暂存在内存，待归属链验证通过后再落盘。
+    pub(crate) fn load_resilient(
+        &self,
+        max_threads: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<RestoredSession>> {
+        let mut sessions = Vec::new();
+        let mut quarantined = 0usize;
+        for entry in std::fs::read_dir(&self.root)? {
+            let path = entry?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            anyhow::ensure!(
+                sessions.len().saturating_add(quarantined) < max_threads,
+                "stored thread count exceeds configured limit"
+            );
+            match self.load_record(&path, max_bytes, None, false, false) {
+                Ok((thread, pending_repair)) => {
+                    sessions.push(RestoredSession::with_repair(thread, pending_repair));
+                }
+                Err(error) if is_history_limit_error(&error) => return Err(error),
+                Err(error) => {
+                    let id = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("unknown")
+                        .to_owned();
+                    quarantined += 1;
+                    tracing::warn!(
+                        target: "areal::persistence",
+                        thread_id = %id,
+                        "quarantined corrupted session during startup; original bytes preserved"
+                    );
+                    self.record_corrupted_session(id, format!("{error:#}"));
+                }
+            }
+        }
+        Ok(sessions)
+    }
+
+    pub(crate) fn persist_repaired_thread(&self, thread: &Thread) -> Result<()> {
+        atomic_write(&self.root, thread)
     }
 
     fn load_record(
@@ -196,12 +285,13 @@ impl Store {
         max_bytes: usize,
         mut checksum: Option<&mut String>,
         retain_archived: bool,
-    ) -> Result<Thread> {
+        persist_repair: bool,
+    ) -> Result<(Thread, Option<Thread>)> {
         if max_bytes > 0 && std::fs::metadata(path)?.len() > max_bytes as u64 {
-            bail!(
+            return Err(anyhow::Error::new(HistoryLimitExceeded(format!(
                 "stored thread exceeds configured history limit: {}",
                 path.display()
-            );
+            ))));
         }
         let bytes = std::fs::read(path)?;
         self.count_parse(bytes.len());
@@ -218,25 +308,28 @@ impl Store {
             }
         }
 
-        anyhow::ensure!(
-            max_bytes == 0
-                || record
-                    .thread
-                    .history_archive
-                    .as_ref()
-                    .map_or(0, |a| a.bytes)
-                    .saturating_add(match &record.thread.conversation {
-                        Some(areal_protocol::Conversation::Fork { history_seed, .. }) =>
-                            history_seed.logical_bytes as u64,
-                        Some(areal_protocol::Conversation::Side {
-                            reference_snapshot, ..
-                        }) => reference_snapshot.logical_bytes as u64,
-                        _ => 0,
-                    })
-                    .saturating_add(std::fs::metadata(path)?.len())
-                    <= max_bytes as u64,
-            "stored thread exceeds configured history limit"
-        );
+        if max_bytes > 0
+            && record
+                .thread
+                .history_archive
+                .as_ref()
+                .map_or(0, |a| a.bytes)
+                .saturating_add(match &record.thread.conversation {
+                    Some(areal_protocol::Conversation::Fork { history_seed, .. }) => {
+                        history_seed.logical_bytes as u64
+                    }
+                    Some(areal_protocol::Conversation::Side {
+                        reference_snapshot, ..
+                    }) => reference_snapshot.logical_bytes as u64,
+                    _ => 0,
+                })
+                .saturating_add(std::fs::metadata(path)?.len())
+                > max_bytes as u64
+        {
+            return Err(anyhow::Error::new(HistoryLimitExceeded(
+                "stored thread exceeds configured history limit".into(),
+            )));
+        }
         if !matches!(record.version, 1..=STATE_VERSION)
             || path.file_stem().and_then(|s| s.to_str()) != Some(&record.thread.id)
             || uuid::Uuid::parse_str(&record.thread.id).is_err()
@@ -527,17 +620,24 @@ impl Store {
             }
         }
         record.thread.status = ThreadStatus::Idle;
-        if repaired {
-            atomic_write(&self.root, &record.thread)?;
-            if let Some(digest) = checksum.as_mut() {
-                **digest = format!("{:x}", Sha256::digest(encode(&record.thread)?));
+        let pending_repair = if repaired {
+            if persist_repair {
+                atomic_write(&self.root, &record.thread)?;
+                if let Some(digest) = checksum.as_mut() {
+                    **digest = format!("{:x}", Sha256::digest(encode(&record.thread)?));
+                }
+                None
+            } else {
+                Some(record.thread.clone())
             }
-        }
+        } else {
+            None
+        };
         if !retain_archived && record.thread.desktop.as_ref().is_some_and(|d| d.archived) {
             record.thread.turns.clear();
             record.thread.context_checkpoint = None;
         }
-        Ok(record.thread)
+        Ok((record.thread, pending_repair))
     }
 
     pub(crate) fn read_thread_snapshot_sync(
@@ -662,6 +762,10 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         id: &str,
         bytes: Vec<u8>,
     ) -> Result<Option<baseline::FileStamp>> {
+        anyhow::ensure!(
+            !self.corrupted.lock().unwrap().contains_key(id),
+            "CORRUPTED_SESSION ({id}): refusing to overwrite preserved corrupted session"
+        );
         anyhow::ensure!(
             !self.is_deferred(id),
             "unmaterialized history cannot be persisted"

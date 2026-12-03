@@ -38,6 +38,7 @@ pub(crate) struct ProjectGrants {
 pub(crate) struct Permissions {
     pub config: std::sync::OnceLock<(PermissionConfig, Option<ConfigSource>)>,
     pub project: Mutex<ProjectGrants>,
+    pub corrupted: std::sync::OnceLock<String>,
 }
 
 impl Engine {

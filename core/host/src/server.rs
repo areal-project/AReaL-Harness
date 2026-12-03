@@ -2635,8 +2635,14 @@ impl Host {
         {
             gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
         }
-        let (mut spec, _) =
-            launch::prepare(&self.home, &self.bin, &registration, &inputs, &credentials)?;
+        let mut prepared = launch::prepare_activation(
+            &self.home,
+            &self.bin,
+            &registration,
+            &inputs,
+            &credentials,
+        )?;
+        let spec = &mut prepared.spec;
         let mut journal = self
             .receipt(&input.request_id)?
             .context("missing activation receipt")?;
@@ -2762,49 +2768,51 @@ impl Host {
             }
         };
         let activation_checked = std::cell::Cell::new(false);
+        let inputs_committed = std::cell::Cell::new(false);
         let before_launch = || -> Result<()> {
             self.slots
                 .borrow_mut()
                 .get_mut(&input.project_id)
                 .unwrap()
                 .uncertain_start = true;
-            if !prior_boot_activation {
-                activation_checked.set(true);
-                return Ok(());
-            }
-            let previous = previous
-                .as_ref()
-                .context("missing original service descriptor")?;
-            crate::migration::prior_boot::host_activation(
-                &self.home,
-                &registration,
-                previous,
-                &self.owner(),
-                |proof| {
-                    let mut record = self
-                        .receipt(&input.request_id)?
-                        .context("missing activation receipt")?;
-                    record.evidence["priorBootAdoption"] = proof;
-                    record.evidence["scheduleActivationSuppressed"] = json!(true);
-                    record.evidence["schedulingIntentPending"] = json!(true);
-                    storage::write(
-                        &wire::operation_path(&self.home, &input.request_id),
-                        &record,
-                    )?;
-                    self.apply_scheduling_intent(&input.request_id)
-                },
-            )
-            .map_err(|cause| {
-                error(
-                    "migrationBlocked",
-                    format!("prior-boot activation is unconfirmed: {cause:#}"),
+            if prior_boot_activation {
+                let previous = previous
+                    .as_ref()
+                    .context("missing original service descriptor")?;
+                crate::migration::prior_boot::host_activation(
+                    &self.home,
+                    &registration,
+                    previous,
+                    &self.owner(),
+                    |proof| {
+                        let mut record = self
+                            .receipt(&input.request_id)?
+                            .context("missing activation receipt")?;
+                        record.evidence["priorBootAdoption"] = proof;
+                        record.evidence["scheduleActivationSuppressed"] = json!(true);
+                        record.evidence["schedulingIntentPending"] = json!(true);
+                        storage::write(
+                            &wire::operation_path(&self.home, &input.request_id),
+                            &record,
+                        )?;
+                        self.apply_scheduling_intent(&input.request_id)
+                    },
                 )
-            })?;
+                .map_err(|cause| {
+                    error(
+                        "migrationBlocked",
+                        format!("prior-boot activation is unconfirmed: {cause:#}"),
+                    )
+                })?;
+            }
+            // 旧 Core 已停止、即将启动新代际时再落盘 inputs.json，防止换代被拒时覆写仍在运行的旧代际配置。
+            prepared.commit_inputs()?;
+            inputs_committed.set(true);
             activation_checked.set(true);
             Ok(())
         };
         let result = areal_local_service::ensure_with_lifetime_checked(
-            &spec,
+            &prepared.spec,
             &lifetime,
             input.no_auto_restart,
             &before_launch,
@@ -2823,7 +2831,8 @@ impl Host {
                 .uncertain_start = false;
         }
         if result.is_err()
-            && let Ok(service) = areal_local_service::status(&self.home, &spec.service_id).await
+            && let Ok(service) =
+                areal_local_service::status(&self.home, &prepared.spec.service_id).await
         {
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(&input.project_id).unwrap();
@@ -2841,6 +2850,11 @@ impl Host {
             service.owner.as_ref() == Some(&self.owner()),
             "invalid Host owner after launch"
         );
+        if !inputs_committed.get()
+            && service.identity.config_fingerprint == prepared.spec.fingerprint
+        {
+            prepared.commit_inputs()?;
+        }
         let project = ProjectStatus {
             uses_shared_model_config: uses_shared_host_config,
             schedule_activation_suppressed: self.schedules.suppressed(&input.project_id),

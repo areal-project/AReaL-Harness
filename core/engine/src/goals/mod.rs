@@ -418,7 +418,7 @@ impl Engine {
                 return Err(Error::Conflict);
             }
             engine
-                .check_goal_task_control(&request.goal_id, &action)
+                .check_goal_task_control(&candidate, &request.goal_id, &action)
                 .await?;
             if action == "resume" && !engine.task_goal_can_resume(&request.goal_id).await? {
                 return Err(Error::Conflict);
@@ -539,8 +539,9 @@ impl Engine {
                         .flush()
                         .await
                         .map_err(|e| Error::Storage(e.to_string()))?;
+                    let goal_snapshot = goal.clone();
                     engine
-                        .ensure_goal_task(&identity, goal)
+                        .ensure_goal_task(&identity, &candidate, &goal_snapshot)
                         .await
                         .map_err(|e| match e {
                             Error::Storage(_)
@@ -548,6 +549,12 @@ impl Engine {
                             | Error::OperationOutcome(_) => e,
                             other => Error::Storage(other.to_string()),
                         })?;
+                    let goal = candidate
+                        .goals
+                        .goal
+                        .as_mut()
+                        .filter(|g| g.id == request.goal_id)
+                        .ok_or(Error::Conflict)?;
                     goal.status = GoalStatus::Active;
                     goal.reason = None;
                     goal.unreported_turns = 0;

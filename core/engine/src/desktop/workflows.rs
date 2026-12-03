@@ -10,15 +10,33 @@ pub struct Workflow {
 }
 impl Engine {
     pub fn workflows(&self) -> Value {
-        json!({"data":self.desktop.catalog.read().unwrap().workflows.values().collect::<Vec<_>>()})
+        let quarantined = self.desktop.quarantined_workflows.read().unwrap();
+        let catalog = self.desktop.catalog.read().unwrap();
+        let data: Vec<_> = catalog
+            .workflows
+            .iter()
+            .filter(|(identity, _)| !quarantined.contains(*identity))
+            .map(|(_, workflow)| workflow)
+            .collect();
+        json!({"data": data})
     }
     pub fn workflow(&self, r: &VersionRef) -> Result<Workflow> {
+        let identity = format!("{}/{}", r.id, r.revision);
+        if self
+            .desktop
+            .quarantined_workflows
+            .read()
+            .unwrap()
+            .contains(&identity)
+        {
+            return Err(Error::NotFound);
+        }
         self.desktop
             .catalog
             .read()
             .unwrap()
             .workflows
-            .get(&format!("{}/{}", r.id, r.revision))
+            .get(&identity)
             .cloned()
             .ok_or(Error::NotFound)
     }

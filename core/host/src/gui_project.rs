@@ -105,43 +105,9 @@ pub(super) fn managed(host: &Host, options: &Value) -> Result<bool> {
     Ok(source.as_deref() == Some(requested) || packaged.as_deref() == Some(requested))
 }
 
-/// 工作树复制资源到自身路径；技能按版本身份、钩子与证书按内容比较。
+/// 工作树复制资源到自身路径；技能按内容寻址版本身份、钩子与证书按内容比较。
 pub(super) fn same_inputs(left: &LaunchInputs, right: &LaunchInputs) -> Result<bool> {
-    fn identity(inputs: &LaunchInputs) -> Result<Value> {
-        let mut value = serde_json::to_value(inputs)?;
-        if let Some(path) = &inputs.deployment_path {
-            let mut deployment: Value = storage::read(path)?;
-            if let Some(skills) = deployment.get_mut("skills").and_then(Value::as_array_mut) {
-                for skill in skills {
-                    // 同一 id/revision 在启动器中复制成不可变版本；实体路径不是逻辑版本身份。
-                    skill
-                        .as_object_mut()
-                        .context("invalid deployment skill")?
-                        .remove("root");
-                }
-            }
-            value["deploymentPath"] = deployment.clone();
-            if inputs.options.desktop_config.as_ref() == Some(path) {
-                value["options"]["desktop_config"] = deployment;
-            }
-        }
-        for name in [
-            "AREAL_HARNESS_TOOL_EXTENSIONS",
-            "SSL_CERT_FILE",
-            "NODE_EXTRA_CA_CERTS",
-            "REQUESTS_CA_BUNDLE",
-            "CURL_CA_BUNDLE",
-        ] {
-            if let Some(path) = inputs.environment.get(name) {
-                value["environment"][name] = json!(storage::digest(&fs::read(path)?));
-            }
-        }
-        let names: std::collections::BTreeSet<&str> =
-            inputs.credential_names.iter().map(String::as_str).collect();
-        value["credentialNames"] = json!(names);
-        Ok(value)
-    }
-    Ok(identity(left)? == identity(right)?)
+    Ok(launch::inputs_identity(left)? == launch::inputs_identity(right)?)
 }
 
 /// 候选输入只写入不可变资源文件；运行中代际的 inputs.json 由既有重启回执提交。

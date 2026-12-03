@@ -1607,10 +1607,167 @@ async fn stopped_project_models_are_native_redacted_and_do_not_activate_executio
         let gui_result = gui_session.request(&request).await.unwrap();
         assert_eq!(gui_result["lastAcceptedModel"]["model"]["modelId"], "saved-model");
         assert!(serde_json::from_value::<areal_protocol::host::RemoteProjectModelsResult>(gui_result).is_ok());
+
+        // 损坏 model-selection.json 与跨来源损坏 vault-slots 均不能让健康模型目录消失。
+        let selection_path = f.host.migration.power_sources().unwrap()[&f.source].join("model-selection.json");
+        std::fs::write(&selection_path, b"{bad-selection-json").unwrap();
+        let corrupt_slot = f.host.home.join("host/vault-slots/corrupt-foreign.json");
+        std::fs::create_dir_all(corrupt_slot.parent().unwrap()).unwrap();
+        std::fs::write(&corrupt_slot, b"{bad-slot-json").unwrap();
+        let resilient = gui_session.request(&request).await.unwrap();
+        assert_eq!(resilient["models"][0]["modelId"], "saved-model");
+        assert_eq!(std::fs::read(&selection_path).unwrap(), b"{bad-selection-json");
+        assert_eq!(std::fs::read(&corrupt_slot).unwrap(), b"{bad-slot-json");
+
         let mut denied = request;
         denied["context"]["projectId"] = json!("not-granted");
         assert_eq!(session.request(&denied).await.unwrap_err().to_string(), "FORBIDDEN");
     }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn online_model_catalog_preserves_corrupted_model_selection_file() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let selection_path =
+                f.host.migration.power_sources().unwrap()[&f.source].join("model-selection.json");
+            let corrupt_bytes = b"{corrupt-online-model-selection".to_vec();
+            std::fs::write(&selection_path, &corrupt_bytes).unwrap();
+
+            let mut session = f.session("a");
+            session.gui_read = true;
+            let request = f.request("project.models", json!({}), None);
+            let before_rev = f
+                .host
+                .schedules
+                .connections
+                .model_catalog_revision(&f.host, "project")
+                .unwrap();
+            let _ = session.request(&request).await.unwrap();
+            let accepted = json!({
+                "model": {"providerId": "dynamic", "modelId": "live"},
+                "modelId": "live",
+                "reasoningEffort": null,
+                "acceptedAt": 999
+            });
+            f.call("areal/model/list").await.reply(json!({
+                "data": [{"providerId": "dynamic", "modelId": "live", "available": true}],
+                "lastAcceptedModel": accepted
+            }));
+            f.call("areal/capabilities")
+                .await
+                .reply(json!({"methods": [], "features": {}}));
+            f.call("areal/profile/list")
+                .await
+                .reply(json!({"data": []}));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while f
+                    .host
+                    .schedules
+                    .connections
+                    .model_catalog_revision(&f.host, "project")
+                    .ok()
+                    .as_deref()
+                    == Some(before_rev.as_str())
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // 在线 Core 返回有效 lastAcceptedModel 时，仍应返回观察值且不得覆写已损坏的原偏好文件。
+            let result = session.request(&request).await.unwrap();
+            assert_eq!(result["lastAcceptedModel"]["model"]["modelId"], "live");
+            assert_eq!(std::fs::read(&selection_path).unwrap(), corrupt_bytes);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn model_catalog_without_core_metadata_propagates_resync_required_from_fallback() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let _ = f
+                .host
+                .migration
+                .vault
+                .replace_subscription_account(
+                    &f.source,
+                    &uuid::Uuid::new_v4().to_string(),
+                    0,
+                    json!({"kind": "registration", "payload": {"hostId": "urn:uuid:fixture"}}),
+                    &f.host.migration,
+                )
+                .unwrap();
+            let source_sub = crate::subscription::SourceSubscription::load_async(
+                f.host.migration.clone(),
+                f.source.clone(),
+                crate::subscription::network::Network::new(Default::default()).unwrap(),
+            )
+            .await
+            .unwrap();
+            f.host
+                .subscriptions
+                .sources
+                .borrow_mut()
+                .insert(f.source.clone(), source_sub);
+            let generation = f.host.slots.borrow()["project"]
+                .service
+                .as_ref()
+                .unwrap()
+                .identity
+                .generation
+                .clone();
+            // 仅让第二次订阅读取（位于无 Core 元数据的 persisted_model_catalog 回退路径内）单次失败：
+            // 首次与第三次读取均成功，若回退误吞错误则外层会成功返回，从而精确验证回退透传 RESYNC_REQUIRED。
+            for local in [true, false] {
+                let reads_before = f.host.migration.vault.backend_read_count();
+                f.host
+                    .migration
+                    .vault
+                    .read_failure_after
+                    .store(1, std::sync::atomic::Ordering::SeqCst);
+                f.host
+                    .migration
+                    .vault
+                    .read_failure_once
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                f.host
+                    .migration
+                    .vault
+                    .read_failure
+                    .set(Some("revisionConflict"));
+                let mut session = f.session("a");
+                session.local = local;
+                let project = if local { "project" } else { f.alias.as_str() };
+                let err = session
+                    .model_catalog(project, &generation, || Ok(None))
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.to_string(), "RESYNC_REQUIRED", "local={local}");
+                assert_eq!(
+                    f.host.migration.vault.backend_read_count() - reads_before,
+                    2,
+                    "must stop immediately at the 2nd read inside persisted_model_catalog for local={local}"
+                );
+            }
+            f.host.migration.vault.read_failure.set(None);
+            f.host
+                .migration
+                .vault
+                .read_failure_after
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+            f.host
+                .migration
+                .vault
+                .read_failure_once
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            f.host.close_subscriptions().await;
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]

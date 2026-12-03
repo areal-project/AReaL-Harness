@@ -76,6 +76,12 @@ impl Engine {
                 )
                 .map_err(invalid)?;
                 if request.decision.as_deref() == Some("allowProject") {
+                    if engine.permissions.corrupted.get().is_some() {
+                        return Err(Error::Storage(
+                            "PERMISSIONS_CORRUPTED: repair desktop/permissions.json before saving project grants"
+                                .into(),
+                        ));
+                    }
                     let mut project = engine.permissions.project.lock().await;
                     let mut grants = if project.workspace == engine.default_cwd() {
                         project.grants.clone()

@@ -39,6 +39,14 @@ const MAX_RUNS: usize = 128;
 const MAX_MESSAGES: usize = 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorruptedTask {
+    pub task_key: String,
+    pub task_id: Option<String>,
+    pub body: String,
+    pub reason: String,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Snapshot {
     version: u32,
@@ -50,6 +58,14 @@ struct Snapshot {
     catalog: ledger::Catalog,
     #[serde(skip)]
     schedule_rows: BTreeMap<String, Arc<TaskDirectoryRow>>,
+    #[serde(skip)]
+    corrupted_tasks: BTreeMap<String, CorruptedTask>,
+    #[serde(skip)]
+    corrupted_verified_bytes: BTreeMap<String, usize>,
+    #[serde(skip)]
+    corrupted_goal_ids: HashSet<String>,
+    #[serde(skip)]
+    corrupted_run_ids: HashSet<String>,
     #[serde(skip)]
     root: std::path::PathBuf,
     #[cfg(feature = "test-support")]
@@ -108,6 +124,54 @@ impl Tasks {
 }
 
 impl Snapshot {
+    pub(super) fn total_task_count(&self) -> usize {
+        self.tasks.len().saturating_add(self.corrupted_tasks.len())
+    }
+
+    pub(super) fn corrupted_error(&self, task_id: &str) -> Option<Error> {
+        self.corrupted_tasks
+            .get(&ledger::task_key(task_id))
+            .map(|entry| Error::Storage(format!("CORRUPTED_TASK ({task_id}): {}", entry.reason)))
+    }
+
+    pub(super) fn ensure_goal_not_corrupted(
+        &self,
+        goal_id: &str,
+        run_id: Option<&str>,
+        bound_task_id: Option<&str>,
+    ) -> Result<()> {
+        if let Some(error) = self.corrupted_error(goal_id) {
+            return Err(error);
+        }
+        if let Some(task_id) = bound_task_id
+            && let Some(error) = self.corrupted_error(task_id)
+        {
+            return Err(error);
+        }
+        if self.corrupted_goal_ids.contains(goal_id)
+            || run_id.is_some_and(|id| self.corrupted_run_ids.contains(id))
+        {
+            return Err(Error::Storage(format!(
+                "CORRUPTED_TASK (goal:{goal_id}): task backing this goal is quarantined"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn task(&self, task_id: &str) -> Result<&Task> {
+        if let Some(error) = self.corrupted_error(task_id) {
+            return Err(error);
+        }
+        self.tasks.get(task_id).ok_or(Error::NotFound)
+    }
+
+    pub(super) fn task_mut(&mut self, task_id: &str) -> Result<&mut Task> {
+        if let Some(error) = self.corrupted_error(task_id) {
+            return Err(error);
+        }
+        self.tasks.get_mut(task_id).ok_or(Error::NotFound)
+    }
+
     fn restore_runs(&mut self) {
         let previous_version = self.version;
         self.version = 6;
@@ -140,6 +204,33 @@ impl Snapshot {
             }
         }
     }
+}
+
+fn thread_goal_binding<'a>(
+    thread: &'a Thread,
+    goal_id: &str,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let Some(desktop) = thread.desktop.as_ref() else {
+        return (None, None);
+    };
+    desktop
+        .receipts
+        .iter()
+        .rev()
+        .find_map(|receipt| {
+            if receipt.method == "areal/goal/create"
+                && receipt.result["goal"]["id"].as_str() == Some(goal_id)
+            {
+                let task_id = receipt.result["taskId"].as_str();
+                let run_id = receipt.result["runId"]
+                    .as_str()
+                    .or_else(|| receipt.request_id.strip_prefix("task-run-"));
+                Some((task_id, run_id))
+            } else {
+                None
+            }
+        })
+        .unwrap_or((None, None))
 }
 
 fn invalid(e: impl ToString) -> Error {
@@ -486,15 +577,19 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn task_read(&self, task_id: &str) -> Result<Task> {
+    pub async fn corrupted_tasks(&self) -> Vec<CorruptedTask> {
         self.task_modes
             .state
             .lock()
             .await
-            .tasks
-            .get(task_id)
+            .corrupted_tasks
+            .values()
             .cloned()
-            .ok_or(Error::NotFound)
+            .collect()
+    }
+
+    pub async fn task_read(&self, task_id: &str) -> Result<Task> {
+        self.task_modes.state.lock().await.task(task_id).cloned()
     }
 
     pub async fn task_list(&self) -> Vec<Task> {
@@ -527,7 +622,7 @@ impl Engine {
         if !state.visible(task_id, allowed)? {
             return Err(invalid("TASK_PERMISSION_DENIED"));
         }
-        let task = state.tasks.get(task_id).ok_or(Error::NotFound)?;
+        let task = state.task(task_id)?;
         Ok((summary(task), events))
     }
 
@@ -588,7 +683,7 @@ impl Engine {
             {
                 let state = engine.task_modes.state.lock().await;
                 if let Some(result) = receipt(&state, &owner, "create", &request.request_id, &hash)? { return Ok(result); }
-                if state.tasks.len() >= MAX_TASKS { return Err(Error::Exhausted("task capacity reached".into())); }
+                if state.total_task_count() >= MAX_TASKS { return Err(Error::Exhausted("task capacity reached".into())); }
             }
             if request.mode == TaskMode::Scheduled
                 && let Some(host) = engine.schedule_create_host(&owner).await {
@@ -678,7 +773,7 @@ impl Engine {
                 return Err(invalid("schedule requires a future UTC timestamp and optional intervalSeconds in 1..31536000"));
             }
             let mut candidate = state.clone();
-            let task = candidate.tasks.get_mut(&request.task_id).ok_or(Error::NotFound)?;
+            let task = candidate.task_mut(&request.task_id)?;
             if task.revision != request.expected_revision || task.cancelled || task.mode != TaskMode::Scheduled {
                 return Err(Error::Conflict);
             }
@@ -736,10 +831,7 @@ impl Engine {
                 return Err(Error::Closed);
             }
             let mut candidate = state.clone();
-            let task = candidate
-                .tasks
-                .get_mut(&request.task_id)
-                .ok_or(Error::NotFound)?;
+            let task = candidate.task_mut(&request.task_id)?;
             if task.cancelled || task.mode != TaskMode::Scheduled {
                 return Err(Error::Conflict);
             }
@@ -867,10 +959,7 @@ impl Engine {
                 ));
             }
             let mut candidate = state.clone();
-            let task = candidate
-                .tasks
-                .get_mut(&request.task_id)
-                .ok_or(Error::NotFound)?;
+            let task = candidate.task_mut(&request.task_id)?;
             if task.revision != request.expected_revision
                 || (task.cancelled && action != "delete")
                 || task.deleted_at.is_some()
@@ -1056,10 +1145,9 @@ impl Engine {
     /// 在创建预算日志前预检 Goal→Task 绑定条件，避免落盘后再返回可拒绝的 Conflict。
     pub(super) async fn check_bind_goal_task(&self, request_id: &str, goal: &Goal) -> Result<()> {
         let state = self.task_modes.state.lock().await;
-        if state
-            .cold_run(Some(&goal.id), request_id.strip_prefix("task-run-"))?
-            .is_some()
-        {
+        let run_id = request_id.strip_prefix("task-run-");
+        state.ensure_goal_not_corrupted(&goal.id, run_id, None)?;
+        if state.cold_run(Some(&goal.id), run_id)?.is_some() {
             return Err(Error::Conflict);
         }
         if state.tasks.values().any(|t| {
@@ -1085,7 +1173,7 @@ impl Engine {
                 format!("task-run-{}", r.id) == request_id || r.goal_id.as_deref() == Some(&goal.id)
             })
         });
-        if !matched && state.tasks.len() >= MAX_TASKS {
+        if !matched && state.total_task_count() >= MAX_TASKS {
             return Err(Error::Exhausted("task capacity reached".into()));
         }
         drop(state);
@@ -1105,9 +1193,18 @@ impl Engine {
         Ok(())
     }
 
-    /// 在持久化 Goal 控制前预检冷历史与取消状态，确保前置拒绝不会发生在写盘之后。
-    pub(crate) async fn check_goal_task_control(&self, goal_id: &str, action: &str) -> Result<()> {
+    /// 在持久化 Goal 控制前预检冷历史、损坏隔离状态与取消状态，确保前置拒绝不会发生在写盘之后。
+    pub(crate) async fn check_goal_task_control(
+        &self,
+        thread: &Thread,
+        goal_id: &str,
+        action: &str,
+    ) -> Result<()> {
         let state = self.task_modes.state.lock().await;
+        if action == "resume" {
+            let (bound_task_id, bound_run_id) = thread_goal_binding(thread, goal_id);
+            state.ensure_goal_not_corrupted(goal_id, bound_run_id, bound_task_id)?;
+        }
         if state.cold_run(Some(goal_id), None)?.is_some() {
             return Err(Error::Conflict);
         }
@@ -1128,10 +1225,9 @@ impl Engine {
         goal: &Goal,
     ) -> Result<(String, String)> {
         let mut state = self.task_modes.state.lock().await;
-        if state
-            .cold_run(Some(&goal.id), request_id.strip_prefix("task-run-"))?
-            .is_some()
-        {
+        let run_id = request_id.strip_prefix("task-run-");
+        state.ensure_goal_not_corrupted(&goal.id, run_id, None)?;
+        if state.cold_run(Some(&goal.id), run_id)?.is_some() {
             return Err(Error::Conflict);
         }
         let mut candidate = state.clone();
@@ -1182,7 +1278,7 @@ impl Engine {
             run.started_at.get_or_insert(now());
             (task_id, run.id.clone())
         } else {
-            if candidate.tasks.len() >= MAX_TASKS {
+            if candidate.total_task_count() >= MAX_TASKS {
                 return Err(Error::Exhausted("task capacity reached".into()));
             }
             let task_id = goal.id.clone();
@@ -1246,6 +1342,13 @@ impl Engine {
                 .iter()
                 .any(|r| r.goal_id.as_deref() == Some(&goal.id))
         }) else {
+            let (bound_task_id, bound_run_id) = thread_goal_binding(thread, &goal.id);
+            if state
+                .ensure_goal_not_corrupted(&goal.id, bound_run_id, bound_task_id)
+                .is_err()
+            {
+                return Ok(false);
+            }
             return Ok(state.cold_run(Some(&goal.id), None)?.is_none());
         };
         let run = task
@@ -1335,7 +1438,12 @@ impl Engine {
         }
     }
 
-    pub(crate) async fn ensure_goal_task(&self, owner: &str, goal: &Goal) -> Result<()> {
+    pub(crate) async fn ensure_goal_task(
+        &self,
+        owner: &str,
+        thread: &Thread,
+        goal: &Goal,
+    ) -> Result<()> {
         let state = self.task_modes.state.lock().await;
         if state.tasks.values().any(|t| {
             t.runs
@@ -1344,6 +1452,8 @@ impl Engine {
         }) {
             return Ok(());
         }
+        let (bound_task_id, bound_run_id) = thread_goal_binding(thread, &goal.id);
+        state.ensure_goal_not_corrupted(&goal.id, bound_run_id, bound_task_id)?;
         if state.cold_run(Some(&goal.id), None)?.is_some() {
             return Err(Error::Conflict);
         }

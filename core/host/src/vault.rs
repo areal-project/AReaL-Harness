@@ -128,6 +128,10 @@ pub(crate) struct Vault {
     #[cfg(test)]
     pub(crate) read_failure: std::cell::Cell<Option<&'static str>>,
     #[cfg(test)]
+    pub(crate) read_failure_after: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    pub(crate) read_failure_once: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(test)]
     pub(crate) before_write: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     backend_reads: Arc<std::sync::atomic::AtomicUsize>,
@@ -466,7 +470,26 @@ impl Vault {
     ) -> Result<std::collections::BTreeSet<String>> {
         let mut references = std::collections::BTreeSet::new();
         for path in storage::json_records(&self.home.join("host/vault-slots"), false)? {
-            let state: SlotState = storage::read(&path)?;
+            let state: SlotState = match storage::read(&path) {
+                Ok(state) => state,
+                Err(error) => {
+                    // 单个损坏的槽位元数据只影响引用它的供应商，不能跨来源阻断其他健康供应商目录。
+                    let io = error.chain().find_map(|cause| {
+                        cause
+                            .downcast_ref::<std::io::Error>()
+                            .map(std::io::Error::kind)
+                    });
+                    let json = error.chain().find_map(|cause| {
+                        cause
+                            .downcast_ref::<serde_json::Error>()
+                            .map(serde_json::Error::classify)
+                    });
+                    eprintln!(
+                        "Host vault slot metadata unreadable; skipping corrupted slot: io={io:?} json={json:?}"
+                    );
+                    continue;
+                }
+            };
             if let Slot::ProviderCredential {
                 source_id,
                 reference,
@@ -490,7 +513,9 @@ impl Vault {
             return Ok(receipt);
         }
         for path in storage::json_records(&home.join("host/vault-slots"), false)? {
-            let state: SlotState = storage::read(&path)?;
+            let Ok(state) = storage::read::<SlotState>(&path) else {
+                continue;
+            };
             if let Some(committed) = state.receipt.filter(|value| value["requestId"] == id) {
                 return Ok(Some(committed));
             }
@@ -525,8 +550,13 @@ impl Vault {
                 source_id: source.to_owned(),
                 reference: reference.clone(),
             };
-            let state: SlotState = storage::read(&self.state_path(&slot)?)?;
-            ensure!(state.slot == slot, "vault slot metadata mismatch");
+            let state: SlotState = match storage::read::<SlotState>(&self.state_path(&slot)?) {
+                Ok(state) if state.slot == slot => state,
+                Ok(_) | Err(_) => {
+                    stamps.insert(reference, json!("corrupted"));
+                    continue;
+                }
+            };
             stamps.insert(reference, json!([state.revision, state.entry_id]));
         }
         Ok(json!(stamps))
@@ -935,10 +965,18 @@ impl Vault {
             #[cfg(test)]
             read_failure: std::cell::Cell::new(None),
             #[cfg(test)]
+            read_failure_after: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            read_failure_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            #[cfg(test)]
             before_write: None,
             #[cfg(test)]
             backend_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn backend_read_count(&self) -> usize {
+        self.backend_reads.load(Ordering::Relaxed)
     }
     #[cfg(test)]
     pub fn isolated_files(home: &Path) -> Self {
@@ -958,6 +996,10 @@ impl Vault {
             locked: std::cell::Cell::new(false),
             #[cfg(test)]
             read_failure: std::cell::Cell::new(None),
+            #[cfg(test)]
+            read_failure_after: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            read_failure_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
             before_write: None,
             backend_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1022,7 +1064,18 @@ impl Vault {
         self.backend_reads.fetch_add(1, Ordering::Relaxed);
         #[cfg(test)]
         if let Some(code) = self.read_failure.get() {
-            return Err(error(code, "isolated credential failure"));
+            let remaining = self.read_failure_after.load(Ordering::SeqCst);
+            if remaining == 0 {
+                if self.read_failure_once.swap(false, Ordering::SeqCst) {
+                    // 单次故障注入后转为永不再次触发，确保测试能精确检出中间层是否误吞错误。
+                    self.read_failure_after.store(usize::MAX, Ordering::SeqCst);
+                }
+                return Err(error(code, "isolated credential failure"));
+            }
+            if remaining != usize::MAX {
+                self.read_failure_after
+                    .store(remaining - 1, Ordering::SeqCst);
+            }
         }
         #[cfg(test)]
         if self.locked.get() {
@@ -1814,6 +1867,47 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("requestConflict")
+        );
+    }
+
+    #[test]
+    fn corrupted_vault_slot_in_another_source_does_not_block_healthy_source_references() {
+        let f = Fixture::new();
+        let source_a = f.slot.source_id().unwrap().to_owned();
+        let provider_a = Slot::ProviderCredential {
+            source_id: source_a.clone(),
+            reference: "AREAL_CREDENTIAL_HEALTHY".into(),
+        };
+        f.migration
+            .vault
+            .dispatch(
+                "vault.replace",
+                json!({
+                    "requestId": uuid::Uuid::new_v4().to_string(),
+                    "expectedGeneration": "generation",
+                    "slot": provider_a,
+                    "expectedRevision": 0,
+                    "value": "synthetic-secret"
+                }),
+                "generation",
+                &f.migration,
+            )
+            .unwrap();
+        // 在 vault-slots 目录注入属于另一来源的损坏槽位元数据。
+        let corrupt_path = f
+            .migration
+            .vault
+            .home
+            .join("host/vault-slots/corrupt-source-b.json");
+        std::fs::write(&corrupt_path, b"{not-valid-slot-json").unwrap();
+
+        let refs = f.migration.vault.provider_references(&source_a).unwrap();
+        assert!(refs.contains("AREAL_CREDENTIAL_HEALTHY"));
+        let stamp = f.migration.vault.provider_stamp(&source_a).unwrap();
+        assert!(stamp.get("AREAL_CREDENTIAL_HEALTHY").is_some());
+        assert_eq!(
+            std::fs::read(&corrupt_path).unwrap(),
+            b"{not-valid-slot-json"
         );
     }
 }

@@ -269,6 +269,39 @@ fn compile(schema: &Value) -> anyhow::Result<jsonschema::Validator> {
         .map_err(|e| anyhow::anyhow!("invalid tool schema: {e}"))
 }
 
+/// 启动期逐插件原子校验候选工具表，确保握手成功但工具注册冲突/超限的插件只隔离自身，不拖垮整个 Core。
+pub struct PluginRegistrationProbe {
+    registry: Registry,
+}
+
+impl PluginRegistrationProbe {
+    pub fn new(
+        has_runtime: bool,
+        has_command_scratch: bool,
+        extensions: &ToolExtensions,
+        mcp_tools: Vec<areal_mcp::McpTool>,
+        limits: &crate::Limits,
+    ) -> anyhow::Result<Self> {
+        let registry = Registry::new(has_runtime, extensions)?
+            .with_command_scratch(has_command_scratch)
+            .with_mcp(mcp_tools)?
+            .with_agents(
+                extensions.agents.is_none()
+                    && limits.max_children_per_turn > 0
+                    && limits.max_agent_depth > 0,
+                false,
+            )?
+            .with_workgroups(limits.max_children_per_turn > 0)?;
+        Ok(Self { registry })
+    }
+
+    pub fn try_register(&mut self, tools: Vec<super::plugins::PluginTool>) -> anyhow::Result<()> {
+        let candidate = self.registry.clone().with_plugins(tools)?;
+        self.registry = candidate;
+        Ok(())
+    }
+}
+
 impl Registry {
     pub fn side_only(mut self, workspace_read: bool) -> Self {
         self.tools.retain(|name, tool| {

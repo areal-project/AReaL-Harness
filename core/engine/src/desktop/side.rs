@@ -549,7 +549,9 @@ impl Engine {
                 None,
             );
             let _creation = engine.reserve_side_creation(&source.id).await?;
-            if engine.threads.read().await.len() >= engine.limits.max_threads {
+            if engine.thread_capacity_used(engine.threads.read().await.len())
+                >= engine.limits.max_threads
+            {
                 return Err(Error::Exhausted("thread capacity reached".into()));
             }
             if let Err(error) = engine.persist(&thread).await {
@@ -805,7 +807,9 @@ impl Engine {
                     None,
                 );
                 let _creation = engine.thread_creation.lock().await;
-                if engine.threads.read().await.len() >= engine.limits.max_threads {
+                if engine.thread_capacity_used(engine.threads.read().await.len())
+                    >= engine.limits.max_threads
+                {
                     return Err(Error::Exhausted("thread capacity reached".into()));
                 }
                 Ok((thread_id, thread, turn, cell, admission, _creation))

@@ -3228,3 +3228,607 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_gui() {
+    tokio::task::LocalSet::new().run_until(async {
+        use areal_protocol::service::{Response, Service};
+        use fs2::FileExt;
+        use futures_util::{SinkExt, StreamExt};
+        use std::collections::BTreeMap;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (host, mut input, source) = resumable_host(&root);
+        storage::private_dir(&host.home.join("host/projects")).unwrap();
+        let config_home = root.join("configuration");
+        storage::private_dir(&config_home).unwrap();
+        storage::write_bytes(&config_home.join("config.toml"), b"schema_version=1\n").unwrap();
+        input.options["configHome"] = json!(config_home);
+        input.options["desktopProcesses"] = json!(true);
+        let options = frontend_options(&host, &source, input.options, Some(BTreeMap::new())).unwrap();
+        host.schedules
+            .connections
+            .frontend_subscribe(&host, "ensure-reject-refresh", &source, options, None)
+            .unwrap();
+        let workspace = root.join("managed-workspace");
+        storage::private_dir(&workspace).unwrap();
+        let skill = workspace.join(".agents/skills/local-fixture");
+        storage::private_dir(&skill).unwrap();
+        storage::write_bytes(
+            &skill.join("SKILL.md"),
+            b"---\nname: Local fixture\ndescription: Stable project skill\n---\nRead the task.\n",
+        )
+        .unwrap();
+        let added = super::super::worktree_catalog::add_project(&host, &source, json!({"root": workspace}))
+            .await
+            .unwrap();
+        let registration = super::super::worktree_catalog::project(
+            &host,
+            &source,
+            added["projectId"].as_str().unwrap(),
+        )
+        .unwrap();
+        let project_id = registration.project_id.clone();
+        let launch_dir = host
+            .home
+            .join("host/launch")
+            .join(storage::digest(project_id.as_bytes()));
+        let saved_inputs_path = launch_dir.join("inputs.json");
+        let initial = super::super::gui_project::refresh_inputs(&host, &registration)
+            .await
+            .unwrap()
+            .unwrap();
+        for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
+            std::fs::write(host.bin.join(name), b"fixture").unwrap();
+        }
+        // 首次健康启动，提交健康的 inputs.json。
+        let (healthy_spec, healthy_saved) = crate::launch::prepare(
+            &host.home,
+            &host.bin,
+            &registration,
+            &initial,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(!healthy_spec.args.history_only);
+        let healthy_inputs_bytes = std::fs::read(&saved_inputs_path).unwrap();
+
+        // 模拟上一次重启因部署不可读降级为 history-only：保留旧 inputs.json。
+        let mut broken = healthy_saved.clone();
+        broken.deployment_path = Some(root.join("missing-deployment.json"));
+        let (degraded_spec, _) = crate::launch::prepare(
+            &host.home,
+            &host.bin,
+            &registration,
+            &broken,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(degraded_spec.args.history_only);
+        assert_eq!(std::fs::read(&saved_inputs_path).unwrap(), healthy_inputs_bytes);
+
+        // 外部部署现已恢复健康，与旧 inputs.json 逻辑相等。
+        let fixed_candidate = super::super::gui_project::refresh_inputs(&host, &registration)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!fixed_candidate.options.history_only);
+        assert!(
+            super::super::gui_project::same_inputs(&healthy_saved, &fixed_candidate).unwrap(),
+            "fixed candidate must match preserved inputs.json to exercise the early-return hazard"
+        );
+
+        // 模拟旧的 history-only Core 仍处于 Ready 并持有 service.lock 与控制 socket。
+        storage::private_dir(&registration.data_dir).unwrap();
+        let service_lock =
+            storage::open_private(&registration.data_dir.join("service.lock"), true).unwrap();
+        service_lock.lock_exclusive().unwrap();
+        let service_id = Host::service_id(&registration);
+        let service_dir = storage::registry(&host.home, &service_id).unwrap();
+        storage::private_dir(&service_dir).unwrap();
+        let ws_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_addr = ws_listener.local_addr().unwrap();
+        let running_service: Service = serde_json::from_value(json!({
+            "protocolVersion": 1,
+            "serviceId": service_id,
+            "generation": "degraded-core-gen",
+            "workspace": registration.workspace,
+            "dataDir": registration.data_dir,
+            "configFingerprint": degraded_spec.fingerprint,
+            "owner": host.owner(),
+            "endpoint": format!("ws://{ws_addr}/"),
+            "webUrl": "",
+            "authFile": service_dir.join("auth.json"),
+            "logFile": service_dir.join("host.log"),
+            "hostPid": 500000000,
+            "corePid": 500000001,
+            "state": "ready"
+        }))
+        .unwrap();
+        storage::write(
+            &running_service.auth_file,
+            &json!({"principals": [{"id": "desktop-owner", "token": "fixture-owner-token"}]}),
+        )
+        .unwrap();
+        storage::write(&service_dir.join("service.json"), &running_service).unwrap();
+        storage::write(&service_dir.join("components.json"), &degraded_spec.components).unwrap();
+        let status_checked = Arc::new(AtomicBool::new(false));
+        let status_checked_server = status_checked.clone();
+        let execution_ready = Arc::new(AtomicBool::new(false));
+        let execution_ready_server = execution_ready.clone();
+        let identity_for_probe = running_service.identity.clone();
+        let ws_server = tokio::task::spawn_local(async move {
+            loop {
+                let Ok((mut stream, _)) = ws_listener.accept().await else {
+                    break;
+                };
+                let status_checked_client = status_checked_server.clone();
+                let execution_ready_client = execution_ready_server.clone();
+                let identity = identity_for_probe.clone();
+                tokio::task::spawn_local(async move {
+                    let mut bytes = [0u8; 8192];
+                    let count = loop {
+                        let Ok(count) = stream.peek(&mut bytes).await else {
+                            return;
+                        };
+                        if count == 0 {
+                            return;
+                        }
+                        if bytes[..count].windows(4).any(|part| part == b"\r\n\r\n") {
+                            break count;
+                        }
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    };
+                    let headers = String::from_utf8_lossy(&bytes[..count]).to_ascii_lowercase();
+                    if headers.starts_with("get /areal/service ") {
+                        let mut consumed = vec![0; count];
+                        let _ = stream.read_exact(&mut consumed).await;
+                        let body = serde_json::to_string(&identity).unwrap();
+                        let _ = stream
+                            .write_all(
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                    body.len()
+                                )
+                                .as_bytes(),
+                            )
+                            .await;
+                        return;
+                    }
+                    let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok(Message::Text(text))) = socket.next().await {
+                        let request: Value = serde_json::from_str(&text).unwrap();
+                        if request.get("id").is_none() {
+                            continue;
+                        }
+                        let result = match request["method"].as_str().unwrap() {
+                            "areal/server/status" => {
+                                status_checked_client.store(true, Ordering::SeqCst);
+                                json!({
+                                    "executionReady": execution_ready_client.load(Ordering::SeqCst),
+                                    "restartSafe": false
+                                })
+                            }
+                            _ => json!({}),
+                        };
+                        if socket
+                            .send(Message::Text(
+                                json!({"id": request["id"], "result": result})
+                                    .to_string()
+                                    .into(),
+                            ))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let control_listener =
+            tokio::net::UnixListener::bind(storage::control_socket(&service_dir).unwrap()).unwrap();
+        let control_service = running_service.clone();
+        let control_server = tokio::task::spawn_local(async move {
+            loop {
+                let Ok((stream, _)) = control_listener.accept().await else {
+                    break;
+                };
+                let (read, mut write) = stream.into_split();
+                let mut reader = BufReader::new(read);
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut bytes = serde_json::to_vec(&Response::Ok {
+                    service: Box::new(control_service.clone()),
+                })
+                .unwrap();
+                bytes.push(b'\n');
+                let _ = write.write_all(&bytes).await;
+            }
+        });
+        let (writer, lifetime) = areal_local_service::OwnerLifetime::pair().unwrap();
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut(&project_id).unwrap();
+            slot.state = "ready".into();
+            slot.service = Some(running_service.clone());
+            slot.writer = Some(writer);
+            slot.lifetime = Some(Rc::new(lifetime));
+        }
+
+        // 普通 project.ensure 准备成功（deployment_ready=true），但因配置冲突拒绝替换运行中的旧 Core。
+        let ensure_err = host
+            .ensure(crate::server::Ensure {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                expected_generation: host.identity.generation.clone(),
+                project_id: project_id.clone(),
+                no_auto_restart: false,
+                resume_scheduling: false,
+                launch_inputs: None,
+                credentials: BTreeMap::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            ensure_err
+                .to_string()
+                .contains(areal_local_service::CONFIGURATION_CONFLICT),
+            "expected configuration conflict when old history-only Core stays Ready, got: {ensure_err:#}"
+        );
+
+        // 旧 Core 仍为 Ready 且实时回报 executionReady=false：即使普通 ensure 刚写过健康 inputs.json、
+        // same_inputs == true，refresh_gui 仍必须按实时 executionReady 拒绝早退并进入重启门槛。
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut(&project_id).unwrap();
+            slot.state = "ready".into();
+            slot.service = Some(running_service.clone());
+            slot.uncertain_start = false;
+        }
+        let close_session = host
+            .schedules
+            .connections
+            .connect_test_core(host.clone(), &project_id, running_service)
+            .await
+            .unwrap();
+        let refresh_err = host
+            .schedules
+            .connections
+            .refresh_gui(&host, &project_id)
+            .await
+            .unwrap_err();
+        assert!(
+            status_checked.load(Ordering::SeqCst),
+            "refresh_gui must probe areal/server/status instead of early-returning Ok(())"
+        );
+        assert!(
+            refresh_err.to_string().contains("配置已保存"),
+            "expected restart-safe gate error after refusing early Ok(()), got: {refresh_err:#}"
+        );
+
+        // 当在线 Core 实时回报 executionReady=true 且 same_inputs == true 时，无需重启直接返回 Ok(())。
+        execution_ready.store(true, Ordering::SeqCst);
+        host.schedules
+            .connections
+            .refresh_gui(&host, &project_id)
+            .await
+            .unwrap();
+
+        // 场景 2（可执行旧 Core A + 配置冲突 B）：即使旧 Core 回报 executionReady=true，
+        // 普通 ensure 准备了不同配置 B 并被 CONFIGURATION_CONFLICT 拒绝后，也不得覆盖旧 inputs.json；
+        // 随后 refresh_gui(B) 仍须发现 same_inputs(A, B) == false 而拒绝早退。
+        storage::write_bytes(
+            &skill.join("SKILL.md"),
+            b"---\nname: Local fixture\ndescription: Updated project skill v2\n---\nRead the updated task.\n",
+        )
+        .unwrap();
+        let candidate_b = super::super::gui_project::refresh_inputs(&host, &registration)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !super::super::gui_project::same_inputs(&healthy_saved, &candidate_b).unwrap(),
+            "candidate B must differ from running Core A's inputs"
+        );
+        let ensure_b_err = host
+            .ensure(crate::server::Ensure {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                expected_generation: host.identity.generation.clone(),
+                project_id: project_id.clone(),
+                no_auto_restart: false,
+                resume_scheduling: false,
+                launch_inputs: Some(candidate_b),
+                credentials: BTreeMap::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            ensure_b_err
+                .to_string()
+                .contains(areal_local_service::CONFIGURATION_CONFLICT),
+            "expected configuration conflict when rejecting config B on running Core A, got: {ensure_b_err:#}"
+        );
+        assert_eq!(
+            std::fs::read(&saved_inputs_path).unwrap(),
+            healthy_inputs_bytes,
+            "rejected ensure for config B must NOT overwrite running Core A's inputs.json"
+        );
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut(&project_id).unwrap();
+            slot.state = "ready".into();
+            slot.uncertain_start = false;
+        }
+        let refresh_b_err = host
+            .schedules
+            .connections
+            .refresh_gui(&host, &project_id)
+            .await
+            .unwrap_err();
+        assert!(
+            refresh_b_err.to_string().contains("配置已保存"),
+            "refresh_gui for config B on executable Core A must refuse early Ok(()) and hit restart gate, got: {refresh_b_err:#}"
+        );
+
+        close_session();
+        control_server.abort();
+        ws_server.abort();
+        drop(service_lock);
+        host.schedules.connections.frontend_disconnect("ensure-reject-refresh");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_first_degraded_launch()
+ {
+    tokio::task::LocalSet::new().run_until(async {
+        use areal_protocol::service::Service;
+        use futures_util::{SinkExt, StreamExt};
+        use std::collections::BTreeMap;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (host, mut input, source) = resumable_host(&root);
+        storage::private_dir(&host.home.join("host/projects")).unwrap();
+        let config_home = root.join("configuration");
+        storage::private_dir(&config_home).unwrap();
+        storage::write_bytes(&config_home.join("config.toml"), b"schema_version=1\n").unwrap();
+        input.options["configHome"] = json!(config_home);
+        input.options["desktopProcesses"] = json!(true);
+        let options = frontend_options(&host, &source, input.options, Some(BTreeMap::new())).unwrap();
+        host.schedules
+            .connections
+            .frontend_subscribe(&host, "refresh-takeover-degraded", &source, options, None)
+            .unwrap();
+        let workspace = root.join("managed-workspace");
+        storage::private_dir(&workspace).unwrap();
+        let added = super::super::worktree_catalog::add_project(&host, &source, json!({"root": workspace}))
+            .await
+            .unwrap();
+        let registration = super::super::worktree_catalog::project(
+            &host,
+            &source,
+            added["projectId"].as_str().unwrap(),
+        )
+        .unwrap();
+        let project_id = registration.project_id.clone();
+        for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
+            std::fs::write(host.bin.join(name), b"fixture").unwrap();
+        }
+        // 场景 1：首次托管资源准备失败（resources.json 损坏）生成 history_only=true、deployment_path=None 的托管输入；
+        // 修复 resources.json 后，GUI 从内置 seed 生成健康候选，下一次 launch::prepare 必须成功恢复而非报 saved managed launch deployment missing。
+        let launch_dir = host
+            .home
+            .join("host/launch")
+            .join(storage::digest(project_id.as_bytes()));
+        let resources_path = root.join("data/resources.json");
+        let original_resources = std::fs::read(&resources_path).ok();
+        storage::write_bytes(&resources_path, b"{corrupt resources").unwrap();
+        let _ = std::fs::remove_dir_all(&launch_dir);
+        let first_degraded = super::super::gui_project::missing_inputs(&host, &registration)
+            .await
+            .unwrap();
+        assert!(first_degraded.options.history_only);
+        assert!(first_degraded.deployment_path.is_none());
+        let (first_spec, _) = crate::launch::prepare(
+            &host.home,
+            &host.bin,
+            &registration,
+            &first_degraded,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(first_spec.args.history_only);
+        assert!(
+            launch_dir.join("inputs.json").is_file(),
+            "first degraded launch must persist inputs.json so history connect and refresh_gui stay reachable"
+        );
+        // 修复 resources.json 后，refresh_inputs 能生成健康候选（!history_only）。
+        match original_resources {
+            Some(bytes) => storage::write_bytes(&resources_path, &bytes).unwrap(),
+            None => std::fs::remove_file(&resources_path).unwrap(),
+        }
+        let baseline = super::super::gui_project::refresh_inputs(&host, &registration)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!baseline.options.history_only);
+        assert!(baseline.deployment_path.is_some());
+
+        // 启动三代 mock WS 服务：
+        // gen-1: executionReady=false, restartSafe=true（初始降级代际）
+        // gen-2: executionReady=false, restartSafe=true（Host LaunchSpec 健康，但 Core 加载期降级）
+        // gen-3: executionReady=true,  restartSafe=true（真正恢复可执行的健康代际）
+        let mut servers = Vec::new();
+        let mut endpoints = Vec::new();
+        for execution_ready in [false, false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            endpoints.push(format!("ws://{}/", listener.local_addr().unwrap()));
+            servers.push(tokio::task::spawn_local(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let request: Value = serde_json::from_str(&text).unwrap();
+                    if request.get("id").is_none() {
+                        continue;
+                    }
+                    let result = match request["method"].as_str().unwrap() {
+                        "areal/server/status" => json!({
+                            "executionReady": execution_ready,
+                            "restartSafe": true
+                        }),
+                        _ => json!({}),
+                    };
+                    if socket
+                        .send(Message::Text(
+                            json!({"id": request["id"], "result": result})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
+        let service_id = Host::service_id(&registration);
+        let service_dir = storage::registry(&host.home, &service_id).unwrap();
+        storage::private_dir(&service_dir).unwrap();
+        let auth_file = service_dir.join("auth.json");
+        storage::write(
+            &auth_file,
+            &json!({"principals": [{"id": "desktop-owner", "token": "fixture-owner-token"}]}),
+        )
+        .unwrap();
+        let make_service = |generation: &str, endpoint: &str| -> Service {
+            serde_json::from_value(json!({
+                "protocolVersion": 1,
+                "serviceId": service_id,
+                "generation": generation,
+                "workspace": registration.workspace,
+                "dataDir": registration.data_dir,
+                "configFingerprint": generation,
+                "owner": host.owner(),
+                "endpoint": endpoint,
+                "webUrl": "",
+                "authFile": auth_file,
+                "logFile": service_dir.join("host.log"),
+                "hostPid": 500000000,
+                "corePid": 500000001,
+                "state": "ready"
+            }))
+            .unwrap()
+        };
+        let gen1 = make_service("gen-1", &endpoints[0]);
+        let gen2 = make_service("gen-2", &endpoints[1]);
+        let gen3 = make_service("gen-3", &endpoints[2]);
+        let (writer, lifetime) = areal_local_service::OwnerLifetime::pair().unwrap();
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut(&project_id).unwrap();
+            slot.state = "ready".into();
+            slot.service = Some(gen1.clone());
+            slot.writer = Some(writer);
+            slot.lifetime = Some(Rc::new(lifetime));
+        }
+        let close_gen1 = host
+            .schedules
+            .connections
+            .connect_test_core(host.clone(), &project_id, gen1)
+            .await
+            .unwrap();
+
+        // 场景 2：Host 侧 launch::prepare 成功（spec.args.history_only=false）且 inputs.json 与候选相等，
+        // 但新 Core（gen-2）自身在加载阶段降级并回报 executionReady=false -> refresh_gui 必须报 EXECUTION_CONFIGURATION_UNAVAILABLE。
+        let refresh_host = host.clone();
+        let refresh_id = project_id.clone();
+        let refresh_task = tokio::task::spawn_local(async move {
+            refresh_host
+                .schedules
+                .connections
+                .refresh_gui(&refresh_host, &refresh_id)
+                .await
+        });
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let (healthy_spec, healthy_saved) = crate::launch::prepare(
+            &host.home,
+            &host.bin,
+            &registration,
+            &baseline,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(!healthy_spec.args.history_only);
+        assert!(super::super::gui_project::same_inputs(&healthy_saved, &baseline).unwrap());
+        host.slots.borrow_mut().get_mut(&project_id).unwrap().service = Some(gen2.clone());
+        let close_gen2 = host
+            .schedules
+            .connections
+            .connect_test_core(host.clone(), &project_id, gen2)
+            .await
+            .unwrap();
+        host.schedules.connections.changed.notify_waiters();
+
+        let refresh_err = refresh_task
+            .await
+            .unwrap()
+            .expect_err("refresh_gui must report EXECUTION_CONFIGURATION_UNAVAILABLE when new Core reports executionReady=false");
+        assert!(
+            refresh_err
+                .to_string()
+                .contains("EXECUTION_CONFIGURATION_UNAVAILABLE"),
+            "unexpected refresh error: {refresh_err:#}"
+        );
+
+        // 场景 3：再次 refresh_gui 后，gen-3 恢复 executionReady=true 且 same_inputs==true -> 返回 Ok(())。
+        let refresh_host2 = host.clone();
+        let refresh_id2 = project_id.clone();
+        let refresh_task2 = tokio::task::spawn_local(async move {
+            refresh_host2
+                .schedules
+                .connections
+                .refresh_gui(&refresh_host2, &refresh_id2)
+                .await
+        });
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        host.slots.borrow_mut().get_mut(&project_id).unwrap().service = Some(gen3.clone());
+        let close_gen3 = host
+            .schedules
+            .connections
+            .connect_test_core(host.clone(), &project_id, gen3)
+            .await
+            .unwrap();
+        host.schedules.connections.changed.notify_waiters();
+        refresh_task2.await.unwrap().unwrap();
+
+        close_gen3();
+        close_gen2();
+        close_gen1();
+        for server in servers {
+            server.abort();
+        }
+        host.schedules
+            .connections
+            .frontend_disconnect("refresh-takeover-degraded");
+    })
+    .await;
+}

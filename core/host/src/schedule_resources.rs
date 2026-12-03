@@ -147,11 +147,25 @@ pub fn materialize(
         .clone();
     let builtin_root = source.parent().unwrap().join(&builtin.root);
     bounded(&builtin_root.join("SKILL.md"), 1).context("saved builtin skill is unreadable")?;
-    let mut skills = selected
-        .into_values()
-        .map(skill_from_row)
-        .collect::<Result<Vec<_>>>()?;
-    skills.push(builtin);
+    crate::launch::inspect_skill_tree(&builtin_root).context("saved builtin skill is invalid")?;
+    let mut skills = Vec::new();
+    for row in selected.into_values() {
+        let mut skill = skill_from_row(row)?;
+        if skill.root.is_relative() {
+            skill.root = source.parent().unwrap().join(&skill.root);
+        }
+        // 在构建 profile.skills 与 revision 前先验证当前选中 Skill 仍可读有效，避免留下悬空引用。
+        if bounded(&skill.root.join("SKILL.md"), 1).is_ok()
+            && crate::launch::inspect_skill_tree(&skill.root).is_ok()
+        {
+            skills.push(skill);
+        }
+    }
+    let mut builtin_resolved = builtin;
+    if builtin_resolved.root.is_relative() {
+        builtin_resolved.root = builtin_root;
+    }
+    skills.push(builtin_resolved);
     let mut profile = base_profile.clone();
     profile["allowPluginSkills"] = json!(true);
     profile["skills"] = json!(
@@ -174,13 +188,18 @@ pub fn materialize(
         ));
     }
     let mut retained = BTreeMap::new();
-    for mut skill in previous.into_iter().chain(skills) {
+    for mut skill in previous {
         if skill.root.is_relative() {
             skill.root = source.parent().unwrap().join(&skill.root);
         }
-        if bounded(&skill.root.join("SKILL.md"), 1).is_ok() {
+        if bounded(&skill.root.join("SKILL.md"), 1).is_ok()
+            && crate::launch::inspect_skill_tree(&skill.root).is_ok()
+        {
             retained.insert((skill.id.clone(), skill.revision.clone()), skill);
         }
+    }
+    for skill in skills {
+        retained.insert((skill.id.clone(), skill.revision.clone()), skill);
     }
     ensure!(
         retained.len() <= MAX_SKILLS,
@@ -309,8 +328,11 @@ pub(crate) fn scan_rows(
                     "skill directory escapes trusted roots"
                 );
                 let metadata = metadata(&bounded(&directory.join("SKILL.md"), 32768)?, &id)?;
+                // 与启动快照共用同一目录树校验和内容摘要（覆盖正文、脚本与可执行位），
+                // 确保越界软链在发现期被单项隔离，且修改脚本或权限后刷新必然识别版本变化。
+                let tree = crate::launch::inspect_skill_tree(&directory)?;
                 let digest = storage::digest(&serde_json::to_vec(&json!([
-                    directory,
+                    tree.content_digest,
                     metadata.name,
                     metadata.description
                 ]))?);
@@ -623,13 +645,9 @@ mod tests {
             .unwrap();
         assert_eq!(same["root"], json!(winner.canonicalize().unwrap()));
         assert_eq!(same["metadata"]["description"], "project agents");
+        let tree = crate::launch::inspect_skill_tree(&winner).unwrap();
         let expected = storage::digest(
-            &serde_json::to_vec(&json!([
-                winner.canonicalize().unwrap(),
-                "same",
-                "project agents"
-            ]))
-            .unwrap(),
+            &serde_json::to_vec(&json!([tree.content_digest, "same", "project agents"])).unwrap(),
         );
         assert_eq!(same["revision"], format!("harness-{}", &expected[..32]));
     }
@@ -925,5 +943,145 @@ mod tests {
             .len(),
             2048
         );
+    }
+
+    #[test]
+    fn escaping_symlink_inside_skill_is_quarantined_at_scan_time_without_poisoning_healthy_skills()
+    {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new();
+        let user_root = fixture
+            .inputs
+            .homedir
+            .as_ref()
+            .unwrap()
+            .join(".agents/skills");
+        write_skill(&user_root.join("healthy"), "healthy skill");
+        let bad = user_root.join("board-cli");
+        write_skill(&bad, "bad skill with escaping symlink");
+        let outside = fixture.home.join("secret.json");
+        fs::write(&outside, "{}").unwrap();
+        symlink(&outside, bad.join("config.json")).unwrap();
+
+        let rows = scan_rows(
+            fixture.inputs.homedir.as_ref().unwrap(),
+            &fixture.managed(false),
+            "user",
+            false,
+            &ResourceState::default(),
+        )
+        .unwrap();
+        assert!(rows["board-cli"]["error"].is_string());
+        assert_eq!(rows["board-cli"]["enabled"], false);
+        assert!(rows["healthy"].get("error").is_none());
+
+        let prepared = fixture.prepare();
+        assert_eq!(
+            current_skills(&deployment(&prepared)),
+            ["healthy", BUILTIN_SKILL_ID]
+        );
+    }
+
+    #[test]
+    fn skill_script_content_and_executable_mode_changes_update_revision() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = Fixture::new();
+        let skill_dir = fixture
+            .registration
+            .workspace
+            .join(".agents/skills/scripted");
+        write_skill(&skill_dir, "scripted skill");
+        let script = skill_dir.join("run.sh");
+        fs::write(&script, "#!/bin/sh\necho v1\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let first = fixture.prepare();
+        let rev1 = deployment(&first)["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "scripted")
+            .unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // 仅修改脚本正文，revision 与 profile 指纹必须变化。
+        fs::write(&script, "#!/bin/sh\necho v2\n").unwrap();
+        let second = fixture.prepare();
+        let rev2 = deployment(&second)["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "scripted")
+            .unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(rev1, rev2);
+        assert_ne!(first.fingerprint, second.fingerprint);
+
+        // 仅修改可执行位 (+x)，revision 与 profile 指纹同样必须变化。
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let third = fixture.prepare();
+        let rev3 = deployment(&third)["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "scripted")
+            .unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(rev2, rev3);
+        assert_ne!(second.fingerprint, third.fingerprint);
+    }
+
+    #[test]
+    fn profile_skills_never_contains_dangling_references_when_skill_is_invalid() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new();
+        let user_root = fixture
+            .inputs
+            .homedir
+            .as_ref()
+            .unwrap()
+            .join(".agents/skills");
+        write_skill(&user_root.join("healthy"), "healthy skill");
+        let bad = user_root.join("bad-dir-symlink");
+        write_skill(&bad, "dir symlink skill");
+        let sub = bad.join("real-sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("a.txt"), "x").unwrap();
+        symlink(&sub, bad.join("linked-sub")).unwrap();
+
+        let prepared = fixture.prepare();
+        let dep = deployment(&prepared);
+        let deployed_keys: std::collections::BTreeSet<(String, String)> = dep["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["id"].as_str().unwrap().to_owned(),
+                    s["revision"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        for profile in dep["profiles"].as_array().unwrap() {
+            if let Some(refs) = profile["skills"].as_array() {
+                for entry in refs {
+                    let key = (
+                        entry["id"].as_str().unwrap().to_owned(),
+                        entry["revision"].as_str().unwrap().to_owned(),
+                    );
+                    assert!(
+                        deployed_keys.contains(&key),
+                        "dangling profile skill reference: {key:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(current_skills(&dep), ["healthy", BUILTIN_SKILL_ID]);
     }
 }

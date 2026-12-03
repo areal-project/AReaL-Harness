@@ -560,15 +560,15 @@ async fn missing_committed_task_payload_fails_closed_on_restart() {
     let dir = tempfile::tempdir().unwrap();
     legacy(dir.path(), 0, 1, 0);
     let engine = open(dir.path());
+    let healthy_thread = engine.create("/healthy".into()).await.unwrap();
     engine
         .task_control("owner".into(), "pause".into(), control("make-v4", 1, None))
         .await
         .unwrap();
     engine.shutdown().await;
     drop(engine);
-    let catalog: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap())
-            .unwrap();
+    let catalog_bytes = std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap();
+    let catalog: Value = serde_json::from_slice(&catalog_bytes).unwrap();
     assert_eq!(catalog["version"], 6);
     let body = catalog["tasks"]
         .as_object()
@@ -580,7 +580,36 @@ async fn missing_committed_task_payload_fails_closed_on_restart() {
         .unwrap();
     std::fs::remove_file(dir.path().join("desktop/task-ledger").join(body)).unwrap();
     let model = ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None).unwrap();
-    assert!(Engine::open(dir.path(), Arc::new(model), Limits::default()).is_err());
+    let reopened = Engine::open(dir.path(), Arc::new(model), Limits::default()).unwrap();
+    // 健康会话在坏任务存在时仍可正常读取。
+    assert_eq!(
+        reopened.read(&healthy_thread.id, false).await.unwrap().id,
+        healthy_thread.id
+    );
+    // 坏任务被隔离且不丢失原始目录记录，读取与控制必须报明确存储故障而非静默消失或自动重跑。
+    let corrupted = reopened.corrupted_tasks().await;
+    assert_eq!(corrupted.len(), 1);
+    assert_eq!(corrupted[0].body, body);
+    let err = reopened.task_read("fixture").await.unwrap_err();
+    assert!(
+        err.to_string().contains("CORRUPTED_TASK (fixture)"),
+        "unexpected error: {err}"
+    );
+    assert!(
+        reopened
+            .task_control(
+                "owner".into(),
+                "resume".into(),
+                control("resume-corrupt", 2, None)
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap(),
+        catalog_bytes
+    );
+    reopened.shutdown().await;
 }
 
 #[cfg(feature = "test-support")]

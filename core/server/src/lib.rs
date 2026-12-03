@@ -565,20 +565,28 @@ async fn serve(
             }
             Err(cause) => return Err(cause),
         });
+        let mut quarantined_plugins = false;
         if execution_error.is_none() {
-            anyhow::ensure!(runtime.is_some() || extensions.plugins.is_empty(), "plugins require a Runtime");
-            for (id, plugin) in &extensions.plugins {
-                match areal_engine::tools::plugins::PluginHost::launch(id, plugin, &base, &mcp_env).await {
-                    Ok(host) => plugins.push(host),
-                    Err(_) if args.service_info.is_some() => {
-                        execution_error = Some("Plugin configuration is unavailable; history remains readable".into());
-                        break;
-                    }
-                    Err(cause) => return Err(cause),
-                }
-            }
+            let mcp_tools = mcp.as_ref().unwrap().tools();
+            quarantined_plugins = launch_deployment_plugins(
+                &mut extensions,
+                runtime.is_some(),
+                args.allow_write,
+                args.command_scratch.is_some(),
+                &limits,
+                mcp_tools,
+                args.service_info.is_some(),
+                &base,
+                &mcp_env,
+                &mut plugins,
+            )
+            .await?;
         }
         if execution_error.is_some() {
+            // 任何降级路径都先关闭并清空已启动插件，保证 extensions 与 plugin_tools 一致。
+            for started in plugins.drain(..) {
+                let _ = started.shutdown().await;
+            }
             limits.execution_enabled = false;
             extensions = Default::default();
         }
@@ -618,7 +626,9 @@ async fn serve(
         preparation_phase = "reload";
         if args.service_info.is_some() { reload = Some(reload::Reload::open(inputs.clone(), &config, &engine)?); }
         preparation_phase = "deployment";
-        if let Some(path) = &args.desktop_config { engine.install_deployment(path)?; }
+        if let Some(path) = &args.desktop_config {
+            engine.install_deployment_with_quarantined_plugins(path, quarantined_plugins)?;
+        }
         preparation_phase = "skill_sources";
         engine.install_discovered_skill_sources(workspace.clone(), homedir.clone())?;
         // Trusted launcher paths determine plugin discovery and shared installation state.
@@ -848,6 +858,93 @@ async fn serve(
         return Err(anyhow::anyhow!("{cleanup}; Core result: {result:?}"));
     }
     result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn launch_deployment_plugins(
+    extensions: &mut areal_engine::tools::ToolExtensions,
+    has_runtime: bool,
+    allow_write: bool,
+    has_command_scratch: bool,
+    limits: &Limits,
+    mcp_tools: Vec<areal_mcp::McpTool>,
+    managed_service: bool,
+    base: &std::path::Path,
+    env: &std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    plugins: &mut Vec<std::sync::Arc<areal_engine::tools::plugins::PluginHost>>,
+) -> Result<bool> {
+    if extensions.plugins.is_empty() {
+        return Ok(false);
+    }
+    if !has_runtime {
+        if managed_service {
+            eprintln!("Core deployment plugins unavailable without Runtime; skipping plugins");
+            extensions.plugins.clear();
+            return Ok(true);
+        }
+        anyhow::bail!("plugins require a Runtime");
+    }
+    let mut probe = areal_engine::tools::PluginRegistrationProbe::new(
+        has_runtime,
+        has_command_scratch,
+        extensions,
+        mcp_tools,
+        limits,
+    )?;
+    let mut failed = Vec::new();
+    for (id, plugin) in extensions.plugins.iter() {
+        if !allow_write && !plugin.write_roots.is_empty() {
+            if managed_service {
+                eprintln!(
+                    "Core deployment plugin requires writable Runtime; skipping plugin: id={id}"
+                );
+                failed.push(id.clone());
+                continue;
+            }
+            for started in plugins.drain(..) {
+                let _ = started.shutdown().await;
+            }
+            anyhow::bail!("plugin write roots require a writable Runtime deployment");
+        }
+        match areal_engine::tools::plugins::PluginHost::launch(id, plugin, base, env).await {
+            Ok(host) => match probe.try_register(host.tools()) {
+                Ok(()) => plugins.push(host),
+                Err(_) if managed_service => {
+                    // 握手成功但工具注册冲突/超限时，立即关闭该插件并从配置集裁剪，
+                    // 防止整组工具注册失败拖垮健康插件和普通对话。
+                    let _ = host.shutdown().await;
+                    eprintln!(
+                        "Core deployment plugin tool registration rejected; skipping plugin: id={id}"
+                    );
+                    failed.push(id.clone());
+                }
+                Err(cause) => {
+                    let _ = host.shutdown().await;
+                    for started in plugins.drain(..) {
+                        let _ = started.shutdown().await;
+                    }
+                    return Err(cause);
+                }
+            },
+            Err(_) if managed_service => {
+                // 托管模式下单个部署插件启动失败只隔离该插件，不拖垮健康插件和普通对话，
+                // 且同步裁剪 extensions.plugins 以维持配置集与工具宿主集严格一致。
+                eprintln!("Core deployment plugin unavailable; skipping plugin: id={id}");
+                failed.push(id.clone());
+            }
+            Err(cause) => {
+                for started in plugins.drain(..) {
+                    let _ = started.shutdown().await;
+                }
+                return Err(cause);
+            }
+        }
+    }
+    let quarantined_any = !failed.is_empty();
+    for id in failed {
+        extensions.plugins.remove(&id);
+    }
+    Ok(quarantined_any)
 }
 
 fn configured_models(
@@ -1093,5 +1190,202 @@ mod experiment_tests {
         let limits = engine_limits(&areal_config::load_config(&inputs).unwrap());
         assert_eq!(limits.max_completion_retries, 0);
         assert_eq!(limits.max_empty_completion_retries, 0);
+    }
+
+    #[tokio::test]
+    async fn managed_plugin_launch_isolates_failed_plugin_regardless_of_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let healthy = |tool: &str| areal_engine::tools::plugins::PluginConfig {
+            trusted: true,
+            allow_process: false,
+            argv: vec![
+                "/usr/bin/python3".into(),
+                "-I".into(),
+                "-S".into(),
+                "-c".into(),
+                format!(
+                    "import json,sys; print(json.dumps({{'protocolVersion':1,'tools':[{{'name':'{tool}','description':'ok','inputSchema':{{'type':'object'}}}}]}}),flush=True); sys.stdin.read()"
+                ),
+            ],
+            read_roots: vec!["workspace://repo".into()],
+            write_roots: vec![],
+            timeout_ms: 5000,
+        };
+        let failing = || areal_engine::tools::plugins::PluginConfig {
+            trusted: true,
+            allow_process: false,
+            argv: vec![
+                "/usr/bin/python3".into(),
+                "-I".into(),
+                "-S".into(),
+                "-c".into(),
+                "import sys; sys.exit(1)".into(),
+            ],
+            read_roots: vec!["workspace://repo".into()],
+            write_roots: vec![],
+            timeout_ms: 5000,
+        };
+
+        let duplicate_tools = || {
+            areal_engine::tools::plugins::PluginConfig {
+            trusted: true,
+            allow_process: false,
+            argv: vec![
+                "/usr/bin/python3".into(),
+                "-I".into(),
+                "-S".into(),
+                "-c".into(),
+                "import json,sys; print(json.dumps({'protocolVersion':1,'tools':[{'name':'dup_tool','description':'first','inputSchema':{'type':'object'}},{'name':'dup_tool','description':'second','inputSchema':{'type':'object'}}]}),flush=True); sys.stdin.read()".into(),
+            ],
+            read_roots: vec!["workspace://repo".into()],
+            write_roots: vec![],
+            timeout_ms: 5000,
+        }
+        };
+
+        // 两种顺序：插件 A 成功插件 B 失败，以及插件 A 失败插件 B 成功，均只隔离坏插件并保住健康插件与配置一致性。
+        for (a_ok, b_ok) in [(true, false), (false, true)] {
+            let mut extensions = areal_engine::tools::ToolExtensions {
+                plugins: std::collections::BTreeMap::from([
+                    (
+                        "plugin-a".into(),
+                        if a_ok { healthy("tool_a") } else { failing() },
+                    ),
+                    (
+                        "plugin-b".into(),
+                        if b_ok { healthy("tool_b") } else { failing() },
+                    ),
+                ]),
+                ..Default::default()
+            };
+            let mut started = Vec::new();
+            launch_deployment_plugins(
+                &mut extensions,
+                true,
+                false,
+                false,
+                &Limits::default(),
+                vec![],
+                true,
+                dir.path(),
+                &std::collections::BTreeMap::new(),
+                &mut started,
+            )
+            .await
+            .unwrap();
+            let expected_id = if a_ok { "plugin-a" } else { "plugin-b" };
+            let configured_ids: std::collections::BTreeSet<_> =
+                extensions.plugins.keys().cloned().collect();
+            let connected_ids: std::collections::BTreeSet<_> = started
+                .iter()
+                .flat_map(|host| host.tools())
+                .map(|tool| tool.host.id.clone())
+                .collect();
+            assert_eq!(configured_ids, connected_ids);
+            assert!(configured_ids.contains(expected_id));
+            assert_eq!(configured_ids.len(), 1);
+
+            let plugin_tools: Vec<_> = started.iter().flat_map(|host| host.tools()).collect();
+            let expected_tool = if a_ok { "tool_a" } else { "tool_b" };
+            assert!(
+                plugin_tools
+                    .iter()
+                    .any(|tool| tool.definition.name == expected_tool)
+            );
+            for host in started {
+                host.shutdown().await.unwrap();
+            }
+        }
+
+        // 握手成功但工具注册失败（插件内重名或与健康插件重名）只隔离坏插件，健康插件与最终工具注册表保持一致。
+        let mut reg_extensions = areal_engine::tools::ToolExtensions {
+            plugins: std::collections::BTreeMap::from([
+                ("plugin-a".into(), healthy("tool_a")),
+                ("plugin-dup".into(), duplicate_tools()),
+                ("plugin-collide".into(), healthy("tool_a")),
+                (
+                    "plugin-write".into(),
+                    areal_engine::tools::plugins::PluginConfig {
+                        write_roots: vec!["workspace://repo".into()],
+                        ..healthy("tool_write")
+                    },
+                ),
+            ]),
+            ..Default::default()
+        };
+        let mut reg_started = Vec::new();
+        launch_deployment_plugins(
+            &mut reg_extensions,
+            true,
+            false,
+            false,
+            &Limits::default(),
+            vec![],
+            true,
+            dir.path(),
+            &std::collections::BTreeMap::new(),
+            &mut reg_started,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            reg_extensions.plugins.keys().cloned().collect::<Vec<_>>(),
+            vec!["plugin-a".to_owned()]
+        );
+        let reg_tools: Vec<_> = reg_started.iter().flat_map(|host| host.tools()).collect();
+        assert_eq!(reg_tools.len(), 1);
+        assert_eq!(reg_tools[0].definition.name, "tool_a");
+        // 最终合并注册到真实候选 Registry（与 Engine::open_with_plugins 同口径）必须成功。
+        let mut final_probe = areal_engine::tools::PluginRegistrationProbe::new(
+            true,
+            false,
+            &reg_extensions,
+            vec![],
+            &Limits::default(),
+        )
+        .unwrap();
+        final_probe.try_register(reg_tools).unwrap();
+        for host in reg_started {
+            host.shutdown().await.unwrap();
+        }
+
+        // 无 Runtime 的托管服务也能安全跳过插件而不阻塞 Engine 启动与执行。
+        let mut no_runtime_extensions = areal_engine::tools::ToolExtensions {
+            plugins: std::collections::BTreeMap::from([
+                ("plugin-a".into(), healthy("tool_a")),
+                ("plugin-b".into(), failing()),
+            ]),
+            ..Default::default()
+        };
+        let mut no_runtime_started = Vec::new();
+        launch_deployment_plugins(
+            &mut no_runtime_extensions,
+            false,
+            false,
+            false,
+            &Limits::default(),
+            vec![],
+            true,
+            dir.path(),
+            &std::collections::BTreeMap::new(),
+            &mut no_runtime_started,
+        )
+        .await
+        .unwrap();
+        assert!(no_runtime_extensions.plugins.is_empty());
+        assert!(no_runtime_started.is_empty());
+        let engine_dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open_with_plugins(
+            engine_dir.path(),
+            std::sync::Arc::new(areal_engine::model::UnconfiguredModel),
+            Limits::default(),
+            None,
+            no_runtime_extensions,
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        assert!(engine.execution_enabled());
+        engine.shutdown().await;
     }
 }

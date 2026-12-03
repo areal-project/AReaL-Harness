@@ -681,7 +681,7 @@ async fn changed_archive_head_invalidates_warm_metadata_and_retains_integrity_fa
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        let error = Engine::open(
+        let reopened = Engine::open(
             root.path(),
             model(),
             Limits {
@@ -689,10 +689,13 @@ async fn changed_archive_head_invalidates_warm_metadata_and_retains_integrity_fa
                 ..Default::default()
             },
         )
-        .err()
         .unwrap();
+        assert_eq!(reopened.corrupted_sessions().len(), 1);
+        assert_eq!(reopened.corrupted_sessions()[0].id, original[0].id);
+        let error = reopened.read(&original[0].id, true).await.unwrap_err();
         assert!(error.to_string().contains("integrity check"));
         assert_eq!(std::fs::read(&path).unwrap(), corrupted);
+        reopened.shutdown().await;
     }
 }
 

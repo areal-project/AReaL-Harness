@@ -23,6 +23,7 @@ mod request_meter;
 mod session_name;
 mod sessions;
 mod store;
+pub use store::CorruptedSession;
 pub use store::baseline::PersistedBaseline;
 pub use store::persisted::PersistedConversation;
 mod task_mode;
@@ -31,7 +32,7 @@ pub use areal_plugins::PluginComponentId;
 pub use task_mode::TaskCommitFault;
 pub use task_mode::TaskRunNowAdmission;
 pub use task_mode::{
-    PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
+    CorruptedTask, PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
 };
 mod execution_trace;
 pub mod tools;
@@ -424,67 +425,86 @@ fn id() -> String {
 
 // Derive immutable depth from durable ownership, not a client-supplied value.
 // Cache visited paths to perform a linear number of parent traversals.
-fn restore_cells(
-    threads: Vec<Thread>,
-    registry: &tools::Registry,
-) -> anyhow::Result<BTreeMap<String, Arc<Cell>>> {
-    restore_sessions(
-        threads.into_iter().map(store::RestoredSession::from),
-        registry,
-    )
-}
-
 fn restore_sessions(
     sessions: impl IntoIterator<Item = store::RestoredSession>,
     registry: &tools::Registry,
+    store: &store::Store,
 ) -> anyhow::Result<BTreeMap<String, Arc<Cell>>> {
     let deferred_registry = Arc::new(registry.clone());
-    let threads: BTreeMap<_, _> = sessions.into_iter().map(|t| (t.id.clone(), t)).collect();
+    let mut threads: BTreeMap<_, _> = sessions.into_iter().map(|t| (t.id.clone(), t)).collect();
     let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     let mut scratch_paths: BTreeMap<String, std::path::PathBuf> = BTreeMap::new();
-    for id in threads.keys() {
+    let mut quarantined: BTreeMap<String, String> = BTreeMap::new();
+    let ids: Vec<String> = threads.keys().cloned().collect();
+    for id in &ids {
         let mut current = id.as_str();
         let mut path = Vec::new();
         let mut visited = HashSet::new();
-        let mut depth = loop {
-            if let Some(depth) = depths.get(current) {
-                break *depth;
+        let resolved = loop {
+            if let Some(reason) = quarantined.get(current) {
+                break Err(anyhow::anyhow!("{reason}"));
             }
-            anyhow::ensure!(
-                visited.insert(current),
-                "cyclic agent ownership in stored sessions"
-            );
+            if let Some(depth) = depths.get(current) {
+                break Ok(*depth);
+            }
+            if !visited.insert(current) {
+                break Err(anyhow::anyhow!("cyclic agent ownership in stored sessions"));
+            }
             let thread = &threads[current];
             let Some(parent_id) = &thread.parent_thread_id else {
-                anyhow::ensure!(
-                    thread.session_id == thread.id,
-                    "inconsistent root session ownership"
-                );
+                if thread.session_id != thread.id {
+                    break Err(anyhow::anyhow!("inconsistent root session ownership"));
+                }
                 depths.insert(current.to_owned(), 0);
                 scratch_paths.insert(current.to_owned(), format!("agent-{current}").into());
-                break 0;
+                break Ok(0);
             };
-            let parent = threads
-                .get(parent_id)
-                .context("stored agent parent is missing")?;
-            anyhow::ensure!(
-                parent.session_id == thread.session_id,
-                "inconsistent child session ownership"
-            );
+            let Some(parent) = threads.get(parent_id) else {
+                break Err(anyhow::anyhow!("stored agent parent is missing"));
+            };
+            if parent.session_id != thread.session_id {
+                break Err(anyhow::anyhow!("inconsistent child session ownership"));
+            }
             path.push(current.to_owned());
             current = parent_id;
         };
-        for child in path.into_iter().rev() {
-            depth += 1;
-            let parent = threads[&child].parent_thread_id.as_ref().unwrap();
-            let scratch = scratch_paths[parent].join(format!("agent-{child}"));
-            scratch_paths.insert(child.clone(), scratch);
-            depths.insert(child, depth);
+        match resolved {
+            Ok(mut depth) => {
+                for child in path.into_iter().rev() {
+                    depth += 1;
+                    let parent = threads[&child].parent_thread_id.as_ref().unwrap();
+                    let scratch = scratch_paths[parent].join(format!("agent-{child}"));
+                    scratch_paths.insert(child.clone(), scratch);
+                    depths.insert(child, depth);
+                }
+            }
+            Err(error) => {
+                // 父会话损坏或归属链无法证明时只隔离受影响子树并保留原文件，不阻塞独立健康根会话启动。
+                let reason = format!("{error:#}");
+                for broken in std::iter::once(id.clone()).chain(path.into_iter()) {
+                    if !quarantined.contains_key(&broken) {
+                        quarantined.insert(broken.clone(), reason.clone());
+                        tracing::warn!(
+                            target: "areal::persistence",
+                            thread_id = %broken,
+                            "quarantined session with unprovable parent ownership; original bytes preserved"
+                        );
+                        store.record_corrupted_session(broken, reason.clone());
+                    }
+                }
+            }
         }
+    }
+    for broken in quarantined.keys() {
+        threads.remove(broken);
     }
     threads
         .into_iter()
-        .map(|(id, session)| {
+        .map(|(id, mut session)| {
+            // 仅在归属链校验通过后落盘恢复修正，确保被隔离的孤立子会话原始文件一字节不改。
+            if let Some(repaired) = session.pending_repair.take() {
+                store.persist_repaired_thread(&repaired)?;
+            }
             let deferred = session.is_deferred();
             let activity_at = session.deferred_activity_at();
             let mut thread = session.into_thread()?;
@@ -707,31 +727,54 @@ impl Engine {
                     limits.session_catalog.is_sqlite(),
                 )?,
                 &registry,
+                &store,
             )?
         } else {
-            restore_cells(
-                store.load(limits.max_threads, limits.max_history_bytes)?,
+            restore_sessions(
+                store.load_resilient(limits.max_threads, limits.max_history_bytes)?,
                 &registry,
+                &store,
             )?
         };
         let desktop = desktop::Desktop::open(root)?;
-        desktop
-            .lifecycle
-            .execution_enabled
-            .store(limits.execution_enabled, Ordering::Release);
         let goals = goals::Goals::open(root, &threads)?;
         let permission_file = root.join("desktop/permissions.json");
-        let project_permissions = if permission_file.exists() {
-            let metadata = std::fs::symlink_metadata(&permission_file)?;
-            anyhow::ensure!(
-                metadata.is_file() && metadata.len() <= 256 * 1024,
-                "permission memory must be a regular file of at most 256 KiB"
-            );
-            let bytes = std::fs::read(&permission_file)?;
-            serde_json::from_slice(&bytes)?
-        } else {
-            permissions::ProjectGrants::default()
+        // 直接检查目录项本身，避免悬空符号链接被 Path::exists 误判为首次启动并允许覆盖原链接。
+        let (project_permissions, permissions_corrupted) = match std::fs::symlink_metadata(
+            &permission_file,
+        ) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (permissions::ProjectGrants::default(), None)
+            }
+            metadata_result => match (|| -> anyhow::Result<permissions::ProjectGrants> {
+                let metadata = metadata_result?;
+                anyhow::ensure!(
+                    metadata.is_file()
+                        && !metadata.file_type().is_symlink()
+                        && metadata.len() <= 256 * 1024,
+                    "permission memory must be a regular file of at most 256 KiB"
+                );
+                let bytes = std::fs::read(&permission_file)?;
+                Ok(serde_json::from_slice(&bytes)?)
+            })() {
+                Ok(grants) => (grants, None),
+                Err(error) => {
+                    // 项目共享权限记忆损坏时禁止依赖授权的执行，但保留原始文件并允许读取健康历史。
+                    tracing::warn!(
+                        target: "areal::persistence",
+                        "corrupted project permission memory; disabling execution while keeping history readable"
+                    );
+                    (
+                        permissions::ProjectGrants::default(),
+                        Some(format!("{error:#}")),
+                    )
+                }
+            },
         };
+        desktop.lifecycle.execution_enabled.store(
+            limits.execution_enabled && permissions_corrupted.is_none(),
+            Ordering::Release,
+        );
         let task_modes = task_mode::Tasks::open(root, &store)?;
         for cell in threads.values() {
             let state = cell.state.try_lock().expect("unpublished Thread state");
@@ -741,11 +784,16 @@ impl Engine {
                 false,
             );
         }
+        let permissions = permissions::Permissions {
+            config: Default::default(),
+            project: Mutex::new(project_permissions),
+            corrupted: std::sync::OnceLock::new(),
+        };
+        if let Some(reason) = permissions_corrupted {
+            let _ = permissions.corrupted.set(reason);
+        }
         let engine = Arc::new(Self {
-            permissions: permissions::Permissions {
-                config: Default::default(),
-                project: Mutex::new(project_permissions),
-            },
+            permissions,
             default_models: Default::default(),
             configuration_status: Default::default(),
             goals,
@@ -901,7 +949,25 @@ impl Engine {
         entered.notify_one();
         release.notified().await;
     }
+    pub fn corrupted_sessions(&self) -> Vec<store::CorruptedSession> {
+        self.store.corrupted_sessions()
+    }
+
+    pub(crate) fn thread_capacity_used(&self, live_threads: usize) -> usize {
+        live_threads.saturating_add(self.store.corrupted_session_count())
+    }
+
+    pub fn permissions_corrupted(&self) -> Option<&str> {
+        self.permissions.corrupted.get().map(String::as_str)
+    }
+
     async fn lookup_cell(&self, thread_id: &str) -> Result<Arc<Cell>> {
+        if let Some(corrupted) = self.store.corrupted_session(thread_id) {
+            return Err(Error::Storage(format!(
+                "CORRUPTED_SESSION ({}): {}",
+                corrupted.id, corrupted.reason
+            )));
+        }
         self.threads
             .read()
             .await

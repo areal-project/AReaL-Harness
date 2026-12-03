@@ -1,15 +1,42 @@
 use super::*;
 use crate::subscription::{
     SourceSubscription,
-    network::{Network, NetworkInput},
+    network::{Failure, Network, NetworkInput},
 };
 use areal_protocol::desktop::Provider;
 use serde::{Deserialize, Serialize};
 
+fn is_storage_degradable_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<crate::wire::Error>()
+        .is_some_and(|wire| {
+            matches!(
+                wire.code,
+                "storageLocked" | "storageMissing" | "storageAuthorizationRequired" | "storageBusy"
+            )
+        })
+        || error
+            .downcast_ref::<Failure>()
+            .is_some_and(Failure::is_storage_degradable)
+}
+
+#[derive(Clone, Debug)]
+struct UnavailableSubscription {
+    reason: String,
+    storage_degradable: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum SubscriptionCatalog {
+    Ready(Value),
+    None,
+    StorageUnavailable(anyhow::Error),
+}
+
 #[derive(Default)]
 pub(super) struct Subscriptions {
-    sources: RefCell<BTreeMap<String, Rc<SourceSubscription>>>,
-    unavailable: RefCell<BTreeMap<String, String>>,
+    pub(super) sources: RefCell<BTreeMap<String, Rc<SourceSubscription>>>,
+    unavailable: RefCell<BTreeMap<String, UnavailableSubscription>>,
     applied: RefCell<BTreeMap<String, Value>>,
     handoff_gate: Mutex<()>,
     pub(super) restoring: std::cell::Cell<bool>,
@@ -122,20 +149,36 @@ impl Host {
                 )
             })
     }
-    pub(super) fn subscription_model_catalog(&self, id: &str) -> Result<Option<Value>> {
+    pub(super) async fn subscription_model_catalog(&self, id: &str) -> Result<SubscriptionCatalog> {
         let source = self.subscriptions.sources.borrow().get(id).cloned();
         let Some(source) = source else {
-            ensure!(
-                !self.subscriptions.unavailable.borrow().contains_key(id),
-                error(
+            if let Some(entry) = self.subscriptions.unavailable.borrow().get(id).cloned() {
+                if entry.storage_degradable {
+                    return Ok(SubscriptionCatalog::StorageUnavailable(error(
+                        "subscriptionUnavailable",
+                        entry.reason,
+                    )));
+                }
+                return Err(error(
                     "subscriptionUnavailable",
-                    "native subscription source is unavailable"
-                )
-            );
-            return Ok(None);
+                    "native subscription source is unavailable",
+                ));
+            }
+            return Ok(SubscriptionCatalog::None);
         };
-        let snapshot = source.snapshot()?;
-        Ok(Some(
+        // 走异步 Vault 队列，避免并发凭据操作在途时因同步 idle() 误报 storage_locked；
+        // 仅允许明确的存储错误白名单降级，账号换代必须返回 RESYNC_REQUIRED 重新同步。
+        let snapshot = match source.snapshot_async().await {
+            Ok(snapshot) => snapshot,
+            Err(failure) if failure.is_storage_degradable() => {
+                return Ok(SubscriptionCatalog::StorageUnavailable(failure.into()));
+            }
+            Err(failure) if failure.code() == "account_changed" => {
+                return Err(anyhow::anyhow!("RESYNC_REQUIRED"));
+            }
+            Err(failure) => return Err(failure.into()),
+        };
+        Ok(SubscriptionCatalog::Ready(
             json!({"accountEpoch":snapshot["accountEpoch"],"authenticated":snapshot["authenticated"],"availability":snapshot["availability"],"models":snapshot["models"]}),
         ))
     }
@@ -782,10 +825,14 @@ impl Host {
                         });
                     }
                     Err(error) => {
-                        self.subscriptions
-                            .unavailable
-                            .borrow_mut()
-                            .insert(id.into(), error.to_string());
+                        let storage_degradable = is_storage_degradable_error(&error);
+                        self.subscriptions.unavailable.borrow_mut().insert(
+                            id.into(),
+                            UnavailableSubscription {
+                                reason: error.to_string(),
+                                storage_degradable,
+                            },
+                        );
                     }
                 }
             }
@@ -1626,6 +1673,114 @@ mod chatgpt_tests {
                 assert!(after_cancel["login"].is_null());
                 assert_eq!(after_cancel["authenticated"], false);
                 host.close_subscriptions().await;
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn storage_degradable_classification_covers_wrapped_account_storage_errors_and_excludes_account_change()
+     {
+        for code in [
+            "storageLocked",
+            "storageMissing",
+            "storageAuthorizationRequired",
+            "storageBusy",
+        ] {
+            let wire_err: anyhow::Error = crate::wire::error(code, "storage unavailable");
+            assert!(is_storage_degradable_error(&wire_err), "wire {code}");
+            let failure_err: anyhow::Error =
+                Failure::storage(crate::wire::error(code, "storage unavailable")).into();
+            assert!(
+                is_storage_degradable_error(&failure_err),
+                "wrapped Failure {code}"
+            );
+        }
+        for code in ["credentialInvalid", "permissionMissing", "revisionConflict"] {
+            let failure_err: anyhow::Error =
+                Failure::storage(crate::wire::error(code, "non-degradable")).into();
+            assert!(
+                !is_storage_degradable_error(&failure_err),
+                "must not degrade {code}"
+            );
+        }
+        // 未知/损坏 JSON 解析错误不能落入 storage_locked 可降级白名单。
+        let corrupt_parse = Failure::storage(anyhow::anyhow!("invalid account slot json"));
+        assert_eq!(corrupt_parse.code(), "storage_invalid");
+        assert!(!corrupt_parse.is_storage_degradable());
+        assert!(!is_storage_degradable_error(&corrupt_parse.into()));
+        let account_changed = Failure::storage(crate::wire::error("revisionConflict", "changed"));
+        assert_eq!(account_changed.code(), "account_changed");
+        assert!(!account_changed.is_storage_degradable());
+
+        // 启动恢复路径：transport 槽正常、account 槽对应密钥缺失（storageMissing）时，
+        // load_async 转换后的 Failure 仍应归类为可降级存储不可用，不拖垮其他健康供应商。
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let base = root.path().canonicalize().unwrap();
+                let (host, source_id) = host_with_imported_source(&base);
+                let _ = host
+                    .chatgpt_desktop_command(
+                        &source_id,
+                        &json!({"operation": "login", "provider": "openai"}),
+                    )
+                    .await
+                    .unwrap();
+                host.close_subscriptions().await;
+                let (current_revision, _) = host
+                    .migration
+                    .vault
+                    .subscription_account(&source_id, &host.migration)
+                    .unwrap();
+                let receipt = host
+                    .migration
+                    .vault
+                    .replace_subscription_account(
+                        &source_id,
+                        &uuid::Uuid::new_v4().to_string(),
+                        current_revision,
+                        json!({"kind": "registration", "payload": {"hostId": "urn:uuid:fixture"}}),
+                        &host.migration,
+                    )
+                    .unwrap();
+                let entry_id = receipt["entryId"].as_str().unwrap().to_owned();
+                // 删除 account 槽对应的孤立密钥文件，使 transport 槽成功而 account 槽在 load_async 中报 storageMissing。
+                let mut removed = false;
+                for dir_name in ["host/vault-files", "host/vault-entries", "host/vault"] {
+                    let candidate = host.home.join(dir_name).join(format!("{entry_id}.json"));
+                    if candidate.exists() {
+                        std::fs::remove_file(&candidate).unwrap();
+                        removed = true;
+                    }
+                }
+                if !removed {
+                    for entry in std::fs::read_dir(host.home.join("host/vault-slots")).unwrap() {
+                        let path = entry.unwrap().path();
+                        let mut slot_state: Value = storage::read(&path).unwrap();
+                        if slot_state["entryId"].as_str() == Some(entry_id.as_str()) {
+                            slot_state["entryId"] = json!("missing-entry-id");
+                            storage::write(&path, &slot_state).unwrap();
+                            removed = true;
+                        }
+                    }
+                }
+                assert!(removed, "expected account slot entry to be invalidated");
+
+                let mut restarted = crate::server::schedules::tests::fixture(&base);
+                let mut migration = crate::migration::Migration::new(&restarted.home).unwrap();
+                migration.vault = crate::vault::Vault::isolated_files(&restarted.home);
+                restarted.migration = Rc::new(migration);
+                let restarted = Rc::new(restarted);
+                restarted.restore_subscriptions().await.unwrap();
+                let catalog = restarted
+                    .subscription_model_catalog(&source_id)
+                    .await
+                    .unwrap();
+                assert!(
+                    matches!(catalog, SubscriptionCatalog::StorageUnavailable(_)),
+                    "expected StorageUnavailable, got {catalog:?}"
+                );
+                restarted.close_subscriptions().await;
             })
             .await;
     }

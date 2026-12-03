@@ -169,6 +169,9 @@ fn storage(error: impl ToString) -> Error {
 fn key(id: &str) -> String {
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
+pub(super) fn task_key(id: &str) -> String {
+    key(id)
+}
 fn receipt_key(owner: &str, method: &str, request: &str) -> String {
     format!(
         "{:x}",
@@ -362,33 +365,74 @@ impl Snapshot {
                 "invalid Task ledger directory"
             );
         }
+        // 先按元数据边界累计预算，超限时立刻返回，避免 v5 只读目录先承担整库正文 I/O 与反序列化。
         let mut total = 0usize;
         for head in state.catalog.tasks.values() {
-            let metadata = std::fs::symlink_metadata(state.leaf_path(&head.body)?)?;
-            anyhow::ensure!(
-                metadata.is_file()
-                    && metadata.len() <= FILE_BYTES as u64
-                    && metadata.len() == head.hot_bytes as u64
-                    && head.settlement_limit >= head.hot_bytes
-                    && head.settlement_limit <= FILE_BYTES,
-                "invalid Task hot-state bounds"
-            );
-            total = total.saturating_add(head.hot_bytes);
-        }
-        if total > hot_budget {
-            return Ok(None);
+            total = total.saturating_add(head.hot_bytes.min(FILE_BYTES));
+            if total > hot_budget {
+                return Ok(None);
+            }
         }
         for (task_key, head) in &state.catalog.tasks {
-            let task: Task = state.read_leaf(&head.body)?;
-            anyhow::ensure!(key(&task.id) == *task_key, "task ledger identity mismatch");
-            state.tasks.insert(task.id.clone(), task);
+            let loaded = (|| -> anyhow::Result<Task> {
+                let metadata = std::fs::symlink_metadata(state.leaf_path(&head.body)?)?;
+                anyhow::ensure!(
+                    metadata.is_file()
+                        && metadata.len() <= FILE_BYTES as u64
+                        && metadata.len() == head.hot_bytes as u64
+                        && head.settlement_limit >= head.hot_bytes
+                        && head.settlement_limit <= FILE_BYTES,
+                    "invalid Task hot-state bounds"
+                );
+                let task: Task = state.read_leaf(&head.body)?;
+                anyhow::ensure!(key(&task.id) == *task_key, "task ledger identity mismatch");
+                Ok(task)
+            })();
+            match loaded {
+                Ok(task) => {
+                    state.tasks.insert(task.id.clone(), task);
+                }
+                Err(error) => {
+                    // 单个任务正文损坏或缺失只隔离该任务并保留原目录项，不阻止项目启动和健康会话读取。
+                    // 只记录已验证的常规文件字节数用于写预算，避免损坏的 head.hot_bytes 拖垮所有健康任务写入。
+                    let verified_bytes = state
+                        .leaf_path(&head.body)
+                        .ok()
+                        .and_then(|path| std::fs::symlink_metadata(path).ok())
+                        .filter(|meta| meta.is_file() && meta.len() <= FILE_BYTES as u64)
+                        .map_or(0, |meta| meta.len() as usize);
+                    tracing::warn!(
+                        target: "areal::persistence",
+                        task_key = %task_key,
+                        "quarantined corrupted task during startup; original catalog entry preserved"
+                    );
+                    state
+                        .corrupted_verified_bytes
+                        .insert(task_key.clone(), verified_bytes);
+                    state.corrupted_tasks.insert(
+                        task_key.clone(),
+                        CorruptedTask {
+                            task_key: task_key.clone(),
+                            task_id: None,
+                            body: head.body.clone(),
+                            reason: format!("{error:#}"),
+                        },
+                    );
+                }
+            }
         }
         if state.catalog.version == 6 {
-            state.schedule_rows = state
-                .read_schedules()?
-                .into_iter()
-                .map(|row| (row.id.clone(), Arc::new(row)))
-                .collect();
+            let rows = state.read_schedules()?;
+            for row in rows {
+                if let Some(corrupted) = state.corrupted_tasks.get_mut(&key(&row.id)) {
+                    corrupted.task_id = Some(row.id.clone());
+                    for run in row.latest_run.iter().chain(row.active_run.iter()) {
+                        state.corrupted_run_ids.insert(run.id.clone());
+                    }
+                    continue;
+                }
+                state.schedule_rows.insert(row.id.clone(), Arc::new(row));
+            }
         }
         Ok(Some(state))
     }
@@ -492,17 +536,52 @@ impl Snapshot {
         Ok(())
     }
 
-    fn validate_and_sync(&self) -> Result<()> {
+    fn validate_and_sync(&mut self) -> Result<()> {
         let directory = self.root.join("desktop/task-ledger");
         let sync = |digest: &str| -> Result<()> {
             std::fs::File::open(directory.join(digest))
                 .and_then(|f| f.sync_all())
                 .map_err(storage)
         };
-        for task in self.tasks.values() {
-            let head = &self.catalog.tasks[&key(&task.id)];
-            sync(&head.body)?;
-            self.visit_history_refs(&task.id, |_, digest| sync(digest))?;
+        let task_ids: Vec<String> = self.tasks.keys().cloned().collect();
+        for task_id in task_ids {
+            let task_key = key(&task_id);
+            let head = &self.catalog.tasks[&task_key];
+            let checked = sync(&head.body)
+                .and_then(|()| self.visit_history_refs(&task_id, |_, digest| sync(digest)));
+            if let Err(error) = checked {
+                tracing::warn!(
+                    target: "areal::persistence",
+                    task_id = %task_id,
+                    "quarantined task with unreadable history during startup; original catalog entry preserved"
+                );
+                if let Some(removed) = self.tasks.remove(&task_id) {
+                    for run in removed.runs {
+                        self.corrupted_run_ids.insert(run.id);
+                        if let Some(goal_id) = run.goal_id {
+                            self.corrupted_goal_ids.insert(goal_id);
+                        }
+                    }
+                }
+                let verified_bytes = self
+                    .leaf_path(&head.body)
+                    .ok()
+                    .and_then(|path| std::fs::symlink_metadata(path).ok())
+                    .filter(|meta| meta.is_file() && meta.len() <= FILE_BYTES as u64)
+                    .map_or(0, |meta| meta.len() as usize);
+                self.corrupted_verified_bytes
+                    .insert(task_key.clone(), verified_bytes);
+                self.schedule_rows.remove(&task_id);
+                self.corrupted_tasks.insert(
+                    task_key.clone(),
+                    CorruptedTask {
+                        task_key,
+                        task_id: Some(task_id),
+                        body: head.body.clone(),
+                        reason: error.to_string(),
+                    },
+                );
+            }
         }
         for (&bucket, head) in &self.catalog.receipts {
             self.visit_index::<RequestReceipt>(head, None, sync, |row, key| {
@@ -516,6 +595,9 @@ impl Snapshot {
         }
         for (&bucket, head) in &self.catalog.bindings {
             self.visit_index::<Binding>(head, None, sync, |row, key| {
+                if self.corrupted_tasks.contains_key(&self::key(&row.task_id)) {
+                    return Ok(());
+                }
                 let run = self.binding_run(row)?;
                 if self::bucket(key) != bucket
                     || !(binding_key("run", &run.id) == key
@@ -820,6 +902,9 @@ impl Snapshot {
         Ok(Some(row.result))
     }
     fn binding_run(&self, binding: &Binding) -> Result<TaskRun> {
+        if let Some(error) = self.corrupted_error(&binding.task_id) {
+            return Err(error);
+        }
         if !self.tasks.contains_key(&binding.task_id) {
             return Err(storage("Task binding owner missing"));
         }
@@ -871,7 +956,7 @@ impl Snapshot {
         task_id: &str,
         allowed: Option<&BTreeSet<String>>,
     ) -> Result<bool> {
-        let task = self.tasks.get(task_id).ok_or(Error::NotFound)?;
+        let task = self.task(task_id)?;
         let Some(allowed) = allowed else {
             return Ok(true);
         };
@@ -920,7 +1005,7 @@ impl Snapshot {
     }
 
     pub(super) fn message_exists(&self, task_id: &str, id: &str) -> Result<bool> {
-        let task = self.tasks.get(task_id).ok_or(Error::NotFound)?;
+        let task = self.task(task_id)?;
         if task.messages.iter().any(|message| message.id == id) {
             return Ok(true);
         }
@@ -940,7 +1025,7 @@ impl Snapshot {
         run_id: Option<&str>,
         recent: bool,
     ) -> Result<(Vec<ChannelMessage>, bool)> {
-        let task = self.tasks.get(task_id).ok_or(Error::NotFound)?;
+        let task = self.task(task_id)?;
         let mut rows: BTreeMap<(u64, String), ChannelMessage> = BTreeMap::new();
         let mut add = |message: &ChannelMessage| {
             if message.sequence <= after || run_id.is_some_and(|id| message.run_id != id) {
@@ -1201,11 +1286,26 @@ impl Snapshot {
                     .map(|id| self.catalog.tasks.get(&key(id)).map_or(0, |h| h.hot_bytes))
                     .sum::<usize>(),
             )
+            .saturating_add(
+                self.corrupted_verified_bytes
+                    .values()
+                    .copied()
+                    .sum::<usize>(),
+            )
             .saturating_add(preparation_bytes.len());
         let growth_blocked = total > MAX_BYTES;
+        if self.total_task_count() > MAX_TASKS {
+            return Err(Error::Exhausted("task capacity reached".into()));
+        }
         for (id, bytes) in &task_bytes {
+            let task_key = key(id);
+            if self.corrupted_tasks.contains_key(&task_key) {
+                return Err(Error::Storage(format!(
+                    "CORRUPTED_TASK ({id}): cannot overwrite quarantined task catalog entry"
+                )));
+            }
             let task = &self.tasks[id];
-            let previous_head = previous.and_then(|s| s.catalog.tasks.get(&key(id)));
+            let previous_head = previous.and_then(|s| s.catalog.tasks.get(&task_key));
             let settlement = previous
                 .and_then(|s| s.tasks.get(id))
                 .is_some_and(|old| settlement_only(old, task));
@@ -1509,7 +1609,7 @@ impl Engine {
         if !state.visible(task_id, allowed)? {
             return Err(invalid("TASK_PERMISSION_DENIED"));
         }
-        state.tasks.get(task_id).cloned().ok_or(Error::NotFound)
+        state.task(task_id).cloned()
     }
     pub async fn task_list_for_threads(
         &self,
@@ -1551,7 +1651,7 @@ impl Engine {
         if !state.visible(task_id, allowed)? {
             return Err(invalid("TASK_PERMISSION_DENIED"));
         }
-        let task = state.tasks.get(task_id).ok_or(Error::NotFound)?;
+        let task = state.task(task_id)?;
         Ok(summary(task))
     }
     pub async fn task_runs_list(&self, request: TaskRunsList) -> Result<TaskRunsPage> {

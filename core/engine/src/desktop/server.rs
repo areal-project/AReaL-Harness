@@ -84,6 +84,12 @@ impl Engine {
             .execution_enabled
             .store(false, Ordering::Release);
     }
+    pub fn execution_enabled(&self) -> bool {
+        self.desktop
+            .lifecycle
+            .execution_enabled
+            .load(Ordering::Acquire)
+    }
     pub(crate) fn accepting_work(&self) -> bool {
         self.desktop
             .lifecycle

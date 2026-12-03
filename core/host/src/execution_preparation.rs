@@ -24,6 +24,8 @@ pub(super) fn trace_failure(phase: &str, error: &anyhow::Error) {
             "配置已保存，请在当前任务和终端结束后创建新任务" => {
                 Some("restart_not_safe")
             }
+            "EXECUTION_CONFIGURATION_UNAVAILABLE" => Some("execution_configuration_unavailable"),
+            "CORE_CONNECTION_TIMEOUT" => Some("core_connection_timeout"),
             "RESYNC_REQUIRED" => Some("resync_required"),
             "RESOURCE_UNAVAILABLE" => Some("resource_unavailable"),
             "GUI_SOURCE_PENDING" => Some("gui_source_pending"),

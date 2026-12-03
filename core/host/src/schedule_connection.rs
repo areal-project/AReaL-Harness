@@ -201,27 +201,32 @@ impl Connections {
         let Some(candidate) = super::gui_project::refresh_inputs(host, &registration).await? else {
             return Ok(());
         };
-        let current_inputs = inputs(host, id)?;
-        if super::gui_project::same_inputs(&current_inputs, &candidate)? {
-            return Ok(());
-        }
-        ensure!(
-            !host.schedules.suppressed(id) && !host.schedules.import_blocked(id),
-            unavailable()
-        );
         let session = self
             .sessions
             .borrow()
             .get(id)
             .cloned()
             .context("RESOURCE_UNAVAILABLE")?;
-        session.require_current(host)?;
+        ensure!(session.shared_current(host), unavailable());
+        // 以在线 Core 实时回报的 executionReady 为权威状态：即使 inputs.json 与候选相等，
+        // 只要当前代际处于降级（executionReady != true），就不得提前返回成功，必须触发换代恢复。
         let status = session.request("areal/server/status", json!({})).await?;
+        ensure!(session.shared_current(host), unavailable());
+        if status["executionReady"] == true {
+            let current_inputs = inputs(host, id)?;
+            if super::gui_project::same_inputs(&current_inputs, &candidate)? {
+                return Ok(());
+            }
+        }
+        ensure!(
+            !host.schedules.suppressed(id) && !host.schedules.import_blocked(id),
+            unavailable()
+        );
+        session.require_current(host)?;
         ensure!(
             status["restartSafe"] == true,
             "配置已保存，请在当前任务和终端结束后创建新任务"
         );
-        session.require_current(host)?;
         session.request_refresh_inputs(candidate.clone())?;
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
@@ -231,15 +236,23 @@ impl Connections {
                     !host.schedules.suppressed(id) && !host.schedules.import_blocked(id),
                     unavailable()
                 );
-                if let Ok(identity) = self.shared_identity(host, id) {
-                    if identity.1 != session.service.identity.generation {
-                        let restarted_inputs = inputs(host, id)?;
-                        ensure!(
-                            super::gui_project::same_inputs(&restarted_inputs, &candidate)?,
-                            "RESYNC_REQUIRED"
-                        );
-                        return Ok(());
-                    }
+                let next = self.sessions.borrow().get(id).cloned();
+                if let Some(next) = next
+                    && next.shared_current(host)
+                    && next.service.identity.generation != session.service.identity.generation
+                {
+                    let next_status = next.request("areal/server/status", json!({})).await?;
+                    next.require_current(host)?;
+                    ensure!(
+                        next_status["executionReady"] == true,
+                        "EXECUTION_CONFIGURATION_UNAVAILABLE"
+                    );
+                    let restarted_inputs = inputs(host, id)?;
+                    ensure!(
+                        super::gui_project::same_inputs(&restarted_inputs, &candidate)?,
+                        "RESYNC_REQUIRED"
+                    );
+                    return Ok(());
                 } else if let Some(error) = host.schedules.error(id) {
                     anyhow::bail!("{error}");
                 }
@@ -247,7 +260,7 @@ impl Connections {
             }
         })
         .await
-        .context("RESOURCE_UNAVAILABLE")?
+        .context("CORE_CONNECTION_TIMEOUT")?
     }
 
     pub(super) fn observation_state(&self, host: &Host, id: &str) -> ConnectionObservation {

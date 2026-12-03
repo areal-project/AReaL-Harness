@@ -378,8 +378,8 @@ mod skill;
 mod verification;
 pub(crate) use registry::Registry;
 pub use registry::{
-    AgentToolsConfig, CommandTool, DynamicToolHost, HookDefinition, HookEvent, ResultViewMode,
-    ResultViewPolicy, ToolExtensions, ToolPolicy,
+    AgentToolsConfig, CommandTool, DynamicToolHost, HookDefinition, HookEvent,
+    PluginRegistrationProbe, ResultViewMode, ResultViewPolicy, ToolExtensions, ToolPolicy,
 };
 
 #[derive(Clone)]

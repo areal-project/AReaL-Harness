@@ -199,6 +199,7 @@ pub(crate) fn error_code(message: &str) -> &str {
         "INVALID_PARAMS"
         | "ATTACHMENT_UNSUPPORTED"
         | "PROVIDER_CREDENTIAL_REQUIRED"
+        | "EXECUTION_CONFIGURATION_UNAVAILABLE"
         | "FORBIDDEN"
         | "GRANT_CHANGED"
         | "RESYNC_REQUIRED"
@@ -1616,7 +1617,7 @@ impl Session {
             return self.open_session_auto(&project, params).await;
         }
         if method == "project.models" && self.project(&project).is_err() {
-            return self.persisted_model_catalog(&project, request);
+            return self.persisted_model_catalog(&project, request).await;
         }
         let (_, generation) = self.project(&project).map_err(|error| {
             if matches!(method, "session.create" | "session.send")

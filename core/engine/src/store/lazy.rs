@@ -145,26 +145,33 @@ pub(crate) struct RestoredSession {
     pub id: String,
     pub session_id: String,
     pub parent_thread_id: Option<String>,
+    pub(crate) pending_repair: Option<Box<Thread>>,
     content: Content,
 }
 
 impl From<Thread> for RestoredSession {
     fn from(thread: Thread) -> Self {
-        Self {
-            id: thread.id.clone(),
-            session_id: thread.session_id.clone(),
-            parent_thread_id: thread.parent_thread_id.clone(),
-            content: Content::Eager(Box::new(thread)),
-        }
+        Self::with_repair(thread, None)
     }
 }
 
 impl RestoredSession {
+    pub(crate) fn with_repair(thread: Thread, pending_repair: Option<Thread>) -> Self {
+        Self {
+            id: thread.id.clone(),
+            session_id: thread.session_id.clone(),
+            parent_thread_id: thread.parent_thread_id.clone(),
+            pending_repair: pending_repair.map(Box::new),
+            content: Content::Eager(Box::new(thread)),
+        }
+    }
+
     fn deferred(row: Cached) -> Self {
         Self {
             id: row.id.clone(),
             session_id: row.id.clone(),
             parent_thread_id: None,
+            pending_repair: None,
             content: Content::Deferred(Box::new(row)),
         }
     }
@@ -279,7 +286,8 @@ impl Store {
             "factBytesParsed":self.lazy.parsed_bytes.load(Ordering::Relaxed),
             "cacheHits":self.lazy.cache_hits.load(Ordering::Relaxed),
             "cacheErrors":self.lazy.cache_errors.load(Ordering::Relaxed),
-            "historyMaterializations":self.lazy.materialized.load(Ordering::Relaxed)})
+            "historyMaterializations":self.lazy.materialized.load(Ordering::Relaxed),
+            "corruptedSessions":self.corrupted.lock().unwrap().len()})
     }
     pub(crate) fn count_parse(&self, bytes: usize) {
         self.lazy.parsed.fetch_add(1, Ordering::Relaxed);
@@ -332,13 +340,14 @@ impl Store {
         let original: BTreeSet<_> = rows.keys().cloned().collect();
         let mut updates = BTreeSet::new();
         let mut restored = Vec::new();
+        let mut quarantined = 0usize;
         for entry in std::fs::read_dir(&self.root)? {
             let path = entry?.path();
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
                 continue;
             }
             anyhow::ensure!(
-                restored.len() < max_threads,
+                restored.len().saturating_add(quarantined) < max_threads,
                 "stored thread count exceeds configured limit"
             );
             let id = path
@@ -361,9 +370,34 @@ impl Store {
             changed = true;
             updates.insert(id.to_owned());
             let mut digest = String::new();
-            let mut thread = self.load_record(&path, max_bytes, Some(&mut digest), true)?;
+            let (mut thread, pending_repair) = match self.load_record(
+                &path,
+                max_bytes,
+                Some(&mut digest),
+                true,
+                false,
+            ) {
+                Ok(loaded) => loaded,
+                Err(error) if super::is_history_limit_error(&error) => return Err(error),
+                Err(error) => {
+                    let session_id = if id.is_empty() {
+                        "unknown".to_owned()
+                    } else {
+                        id.to_owned()
+                    };
+                    quarantined += 1;
+                    tracing::warn!(
+                        target: "areal::catalog",
+                        thread_id = %session_id,
+                        "quarantined corrupted session during lazy catalog open; original bytes preserved"
+                    );
+                    self.record_corrupted_session(session_id, format!("{error:#}"));
+                    continue;
+                }
+            };
             let stamp = Stamp::read(&path).ok();
-            if eligible(&thread)
+            if pending_repair.is_none()
+                && eligible(&thread)
                 && let Some(stamp) = stamp
             {
                 let dependency = thread
@@ -428,7 +462,7 @@ impl Store {
                 thread.turns.clear();
                 thread.context_checkpoint = None;
             }
-            restored.push(thread.into());
+            restored.push(RestoredSession::with_repair(thread, pending_repair));
         }
         let desired: BTreeSet<_> = restored
             .iter()

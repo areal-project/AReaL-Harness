@@ -92,7 +92,7 @@ impl Projectless {
             "INVALID_PARAMS"
         );
         if operation == "catalog" {
-            return super::gateway_owner::projectless_models(host, source, &options);
+            return super::gateway_owner::projectless_models(host, source, &options).await;
         }
         let _pending = self.pending.lock().await;
         host.admission()?;

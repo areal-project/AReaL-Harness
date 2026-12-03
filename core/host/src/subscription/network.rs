@@ -21,7 +21,20 @@ impl Failure {
             request_id: None,
         }
     }
-    pub(super) fn state(&self) -> &'static str {
+    pub(crate) fn code(&self) -> &str {
+        &self.code
+    }
+    pub(crate) fn is_storage_degradable(&self) -> bool {
+        self.phase == "storage"
+            && matches!(
+                self.code.as_str(),
+                "storage_locked"
+                    | "storage_missing"
+                    | "storage_authorization_required"
+                    | "storage_busy"
+            )
+    }
+    pub(crate) fn state(&self) -> &'static str {
         if (self.phase == "refresh" && terminal(&self.code))
             || matches!(
                 self.code.as_str(),
@@ -31,7 +44,10 @@ impl Failure {
             "reauth_required"
         } else if matches!(
             self.code.as_str(),
-            "storage_locked" | "storage_write_failed"
+            "storage_locked"
+                | "storage_missing"
+                | "storage_authorization_required"
+                | "storage_write_failed"
         ) {
             "storage_locked"
         } else if self.status == Some(429) {
@@ -56,14 +72,18 @@ impl Failure {
             _ => "ChatGPT 暂时不可用，请检查网络后重试；登录凭据已保留。",
         }
     }
-    pub(super) fn storage(error: anyhow::Error) -> Self {
+    pub(crate) fn storage(error: anyhow::Error) -> Self {
         let code = error.downcast_ref::<crate::wire::Error>().map(|e| e.code);
         Self::new(
             match code {
                 Some("credentialInvalid") => "credential_invalid",
                 Some("permissionMissing") => "permission_missing",
                 Some("revisionConflict") => "account_changed",
-                _ => "storage_locked",
+                Some("storageBusy") => "storage_busy",
+                Some("storageMissing") => "storage_missing",
+                Some("storageAuthorizationRequired") => "storage_authorization_required",
+                Some("storageLocked") => "storage_locked",
+                _ => "storage_invalid",
             },
             "storage",
         )

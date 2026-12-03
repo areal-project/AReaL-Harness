@@ -116,6 +116,16 @@ impl Engine {
 
     /// 仅可信装配入口可注册资源路径；RPC 和模型只接收版本引用。
     pub fn install_deployment(&self, path: &Path) -> anyhow::Result<()> {
+        self.install_deployment_with_quarantined_plugins(path, false)
+    }
+
+    /// 托管模式若隔离了不可用插件，允许跳过引用缺失插件工具的 profile 与依赖它的 workflow，
+    /// 保持原 profile 权限收窄语义不被放宽，同时不影响其他独立 profile 和普通对话执行。
+    pub fn install_deployment_with_quarantined_plugins(
+        &self,
+        path: &Path,
+        has_quarantined_plugins: bool,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             std::fs::metadata(path)?.len() <= 1024 * 1024,
             "deployment exceeds 1 MiB"
@@ -125,6 +135,7 @@ impl Engine {
             deployment,
             path.parent().context("deployment directory missing")?,
             SkillSource::Deployment,
+            has_quarantined_plugins,
         )
     }
 
@@ -158,6 +169,7 @@ impl Engine {
             },
             Path::new("/"),
             SkillSource::Discovery,
+            false,
         )?;
         *self.desktop.default_profile.write().unwrap() = Some(reference);
         Ok(())
@@ -168,6 +180,7 @@ impl Engine {
         deployment: Deployment,
         base: &Path,
         skill_source: SkillSource,
+        allow_missing_plugin_tools: bool,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             deployment.profiles.len() <= 64 && deployment.skills.len() <= MAX_REGISTERED_SKILLS,
@@ -199,6 +212,22 @@ impl Engine {
             }
             catalog.skills.insert(identity, skill);
         }
+        let mut skipped_profiles = if matches!(skill_source, SkillSource::Discovery) {
+            // 后续发现 Skill 装配沿用当前代际的隔离集合，不因隔离掉的 profile/workflow 阻断启动。
+            self.desktop.quarantined_profiles.read().unwrap().clone()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        if allow_missing_plugin_tools {
+            // 先检查已从 catalog.json 载入的历史 profile，确保当前代际隔离集合优先于旧持久目录。
+            for (identity, profile) in &catalog.profiles {
+                if let Some(names) = &profile.tool_allowlist
+                    && names.iter().any(|name| self.registry.get(name).is_err())
+                {
+                    skipped_profiles.insert(identity.clone());
+                }
+            }
+        }
         for profile in deployment.profiles {
             anyhow::ensure!(
                 !profile.id.starts_with("plugin-agent-"),
@@ -219,8 +248,25 @@ impl Engine {
                 );
             }
             if let Some(names) = &profile.tool_allowlist {
+                let mut missing_tool = None;
                 for name in names {
-                    self.registry.get(name)?;
+                    if let Err(error) = self.registry.get(name) {
+                        if allow_missing_plugin_tools {
+                            missing_tool = Some(name.clone());
+                            break;
+                        }
+                        return Err(error);
+                    }
+                }
+                if missing_tool.is_some() {
+                    let identity = key(&profile.id, &profile.revision);
+                    tracing::warn!(
+                        target: "areal::catalog",
+                        profile_id = %profile.id,
+                        "skipped profile referencing tool from quarantined plugin; independent profiles remain available"
+                    );
+                    skipped_profiles.insert(identity);
+                    continue;
                 }
             }
             let identity = key(&profile.id, &profile.revision);
@@ -236,25 +282,37 @@ impl Engine {
             deployment.workflows.len() <= 64,
             "workflow directory exceeds budget"
         );
+        let mut skipped_workflows = if matches!(skill_source, SkillSource::Discovery) {
+            self.desktop.quarantined_workflows.read().unwrap().clone()
+        } else {
+            std::collections::BTreeSet::new()
+        };
         for workflow in deployment.workflows {
             anyhow::ensure!(
                 valid_id(&workflow.id) && valid_id(&workflow.revision),
                 "invalid workflow identity"
             );
             crate::workgroup::validate(&workflow.plan)?;
+            let mut references_skipped_profile = false;
             for task in &workflow.plan.tasks {
                 if let Some(config) = &task.configuration
                     && let Some(profile) = &config.agent_profile
                 {
-                    anyhow::ensure!(
-                        catalog
-                            .profiles
-                            .contains_key(&key(&profile.id, &profile.revision)),
-                        "workflow profile unavailable"
-                    );
+                    let profile_key = key(&profile.id, &profile.revision);
+                    if skipped_profiles.contains(&profile_key) {
+                        references_skipped_profile = true;
+                        break;
+                    }
+                    if !catalog.profiles.contains_key(&profile_key) {
+                        anyhow::bail!("workflow profile unavailable");
+                    }
                 }
             }
             let identity = key(&workflow.id, &workflow.revision);
+            if references_skipped_profile {
+                skipped_workflows.insert(identity);
+                continue;
+            }
             anyhow::ensure!(
                 catalog
                     .workflows
@@ -264,12 +322,59 @@ impl Engine {
             );
             catalog.workflows.insert(identity, workflow);
         }
-        for profile in catalog.profiles.values() {
+        if allow_missing_plugin_tools {
+            // 对历史与本次目录做不动点传播：引用已隔离 profile 的 workflow 与引用已隔离 workflow 的 profile 一并隔离。
+            loop {
+                let mut changed = false;
+                for (identity, workflow) in &catalog.workflows {
+                    if skipped_workflows.contains(identity) {
+                        continue;
+                    }
+                    let depends_on_skipped = workflow.plan.tasks.iter().any(|task| {
+                        task.configuration
+                            .as_ref()
+                            .and_then(|cfg| cfg.agent_profile.as_ref())
+                            .is_some_and(|profile| {
+                                skipped_profiles.contains(&key(&profile.id, &profile.revision))
+                            })
+                    });
+                    if depends_on_skipped {
+                        skipped_workflows.insert(identity.clone());
+                        changed = true;
+                    }
+                }
+                for (identity, profile) in &catalog.profiles {
+                    if skipped_profiles.contains(identity) {
+                        continue;
+                    }
+                    if profile.workflow.as_ref().is_some_and(|workflow| {
+                        skipped_workflows.contains(&key(&workflow.id, &workflow.revision))
+                    }) {
+                        skipped_profiles.insert(identity.clone());
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            // 本次部署新增但因依赖缺失插件工具或缺失引用而被隔离的 profile 与 workflow 均不写入持久化 catalog.json，
+            // 仅保留之前已落盘的历史 revision，避免后续启动遇到悬空引用。
+            catalog.profiles.retain(|identity, _| {
+                !skipped_profiles.contains(identity) || guard.profiles.contains_key(identity)
+            });
+            catalog.workflows.retain(|identity, _| {
+                !skipped_workflows.contains(identity) || guard.workflows.contains_key(identity)
+            });
+        }
+        for (identity, profile) in &catalog.profiles {
+            if skipped_profiles.contains(identity) {
+                continue;
+            }
             if let Some(workflow) = &profile.workflow {
+                let wf_key = key(&workflow.id, &workflow.revision);
                 anyhow::ensure!(
-                    catalog
-                        .workflows
-                        .contains_key(&key(&workflow.id, &workflow.revision)),
+                    !skipped_workflows.contains(&wf_key) && catalog.workflows.contains_key(&wf_key),
                     "profile references an unavailable workflow revision"
                 );
             }
@@ -280,6 +385,10 @@ impl Engine {
         );
         self.store.save_metadata_sync("catalog", &catalog)?;
         *guard = catalog;
+        if matches!(skill_source, SkillSource::Deployment) {
+            *self.desktop.quarantined_profiles.write().unwrap() = skipped_profiles;
+            *self.desktop.quarantined_workflows.write().unwrap() = skipped_workflows;
+        }
         Ok(())
     }
     /// 凭据值仅由可信宿主注入，不序列化到配置和历史。
@@ -298,16 +407,34 @@ impl Engine {
         Ok(())
     }
     pub fn profiles(&self) -> Value {
-        json!({"data":self.desktop.catalog.read().unwrap().profiles.values().collect::<Vec<_>>()})
+        let quarantined = self.desktop.quarantined_profiles.read().unwrap();
+        let catalog = self.desktop.catalog.read().unwrap();
+        let data: Vec<_> = catalog
+            .profiles
+            .iter()
+            .filter(|(identity, _)| !quarantined.contains(*identity))
+            .map(|(_, profile)| profile)
+            .collect();
+        json!({"data": data})
     }
     pub fn profile(&self, reference: &VersionRef) -> Result<AgentProfile> {
         self.check_plugin_profile(reference)?;
+        let identity = key(&reference.id, &reference.revision);
+        if self
+            .desktop
+            .quarantined_profiles
+            .read()
+            .unwrap()
+            .contains(&identity)
+        {
+            return Err(Error::NotFound);
+        }
         self.desktop
             .catalog
             .read()
             .unwrap()
             .profiles
-            .get(&key(&reference.id, &reference.revision))
+            .get(&identity)
             .cloned()
             .ok_or(Error::NotFound)
     }

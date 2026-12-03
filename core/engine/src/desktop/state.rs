@@ -282,7 +282,9 @@ impl Engine {
             );
             // 创建准入保护未发布目标的容量；目录锁不跨磁盘等待，现有控制仍可查找会话。
             let _creation = engine.thread_creation.lock().await;
-            if engine.threads.read().await.len() >= engine.limits.max_threads {
+            if engine.thread_capacity_used(engine.threads.read().await.len())
+                >= engine.limits.max_threads
+            {
                 return Err(Error::Exhausted("thread capacity reached".into()));
             }
             #[cfg(feature = "test-support")]
