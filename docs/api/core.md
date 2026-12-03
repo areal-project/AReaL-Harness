@@ -77,7 +77,9 @@ input 为有序 text/image/audio/file 等内容，UTF-8 文本合计最多 1 MiB
 
 事件包括 thread/started、turn/started/completed、item/started/completed、item/agentMessage/delta；AReaL 媒体通知为 areal/item/agentMedia/available。终态 completed/interrupted/failed 在保存后发布。steer 保留已输出文本，取消当前模型请求后在同一 Turn 继续。
 
-可选 `admissionGuard: {ordinarySession: true}` 要求指定 `turnId` 在 Core 获得 Thread → Tasks 锁时仍是活动 Turn，且当前所有权属于普通会话；锁持续到队列持久化和取消完成。目标已结束/更换或属于 Task、Goal、协调者/子会话时，在任何队列、Goal 或取消操作前返回冲突（-32009）；`ordinarySession: false` 无效（-32602）。能力标志为 `features.turnInterruptAdmissionGuard`，依赖此保证的客户端在缺失时必须拒绝停止。省略 guard 保留旧行为，包括历史终态 Turn 可暂停队列。返回成功仅表示取消已受理，客户端仍需等待原 Turn 的 terminal 事件；该方法没有提交收据。
+可选 `admissionGuard: {ordinarySession: true}` 要求指定 `turnId` 在 Core 获得 Thread → Tasks 锁时仍是活动 Turn，且当前所有权属于普通会话；锁持续到队列持久化和取消完成。目标已结束/更换或属于 Task、Goal、协调者/子会话时，在任何队列、Goal 或取消操作前返回冲突（-32009）；`ordinarySession: false` 无效（-32602）。能力标志为 `features.turnInterruptAdmissionGuard`，依赖此保证的客户端在缺失时必须拒绝停止。
+
+省略 guard 时，若已有活动 Turn，只有匹配的 `turnId` 才能停止它；未知 ID 或误指其他活动 Turn 均返回冲突。普通会话空闲时，请求可引用本会话已知的任一终态 Turn 来暂停队列，包括较早的 Turn。已暂停的队列保留原原因和 revision。这个操作不改写任何 Turn，不影响新 Goal、仍可恢复的 Goal 或 Task 预留；仅保留已完成 Goal 的历史不妨碍暂停普通队列。成功响应不是原 Turn 因这次请求而中断的证据；请查原 Turn 的终态事件或历史。本方法没有独立的受理回执。
 
 上下文压缩可能将活动 Turn 的前缀移入冷历史，因此 `turn/started` / `turn/completed` 的 `turn.items` 不能视为完整历史替换。客户端按稳定 Item ID 合并已观察条目，更新同 ID 内容与阶段，追加新条目，并保留事件中省略的旧条目及其顺序；已有 Turn 的重复开始回执不能覆盖已显示消息或把终态回退为运行中。`areal/model/completionDiscarded` 才显式移除指定的未提交模型响应。`thread/read(includeTurns:true)`、旧模式 `thread/resume` 和 `areal/thread/observe` 还原冷历史，作为可替换本地投影的权威完整基线。压缩、正常完成、停止和失败均不应隐藏已保留的用户输入、steer 或 Agent 回复。
 
@@ -275,6 +277,8 @@ JSONL 的 30 天期限按文件最后修改时间计算，不逐条检查行的�
 未设置 tokenBudget 表示不限 token，仍维护 Goal 计量和未知消费检查。合法 usage 对象中输入/输出计数均为 0，且终态确认时，按已知零结算；裸数值 `usage: 0`、缺失计数或非法值不能视为已知零。普通 error 事件中的 usage 即使为 0，也不替代最终用量确认。提供方伪造零计数会导致低估，Harness 不据此推断实际计费。
 
 开始消费响应流前的传输失败、HTTP 错误状态和非 SSE 响应也记为 `outcome=failed`，`error` 保存脱敏诊断；非 SSE 响应提示检查完整 API endpoint，不记录错误页正文或原始响应 header。取消或未完成的请求仍记为 `interrupted_or_unfinished`。
+
+逐请求 JSON 和 `requests.jsonl` 的收尾记录中，`dispatch.inferenceSendAttempts` 统计本地尝试发送推理 HTTP 请求或 WebSocket `response.create` 的次数，`dispatch.websocketHandshakeAttempts` 单独统计 WebSocket 握手。若停止阻止了下一步，`dispatch.stoppedBefore` 为 `httpRequest`、`websocketHandshake` 或 `websocketResponseCreate`。例如握手完成后、推理发送前停止时，两项计数分别为 0 和 1；`httpAttempts=1` 不能证明发过推理。发送尝试不证明供应商收到或计费。旧记录、初始 `pending` 快照及未观察到派发边界的记录缺少 `dispatch`，不能当作零次发送。
 
 Chat Completions 和 Responses 的单个工具调用 ID 上限为 64 KiB（含边界），字节数同时计入响应的工具总缓冲。Chat 的同一调用按分片累计。合法 ID 按原值与工具结果关联；超出预算时拒绝该响应的工具调用，不截断 ID。
 
@@ -513,7 +517,7 @@ Harness 使用 `service.name=areal-core` 标明自身，并通过 `service.insta
 | `areal.model.request.protocol` / `.transport` / `.purpose`           | `chat-completions` 或 `responses`；`http` 或 `websocket`；`solve` 或 `summary`                                                                                 |
 | `areal.model.request.history_thinking` | 本次请求采用的 `preserve` 或 `omit`；缺少字段的历史记录保持未知 |
 | `areal.model.request.body` / `.sha256`                               | 协议适配、媒体解析、工具 schema 和采样配置应用后的完整请求 JSON **字符串**及其原始 UTF-8 SHA-256；不含认证头。字符串不转成 OTLP 嵌套对象，避免重序列化改变摘要 |
-| `areal.model.request.wire`                                           | Responses WebSocket 实际发送的 JSON 字符串，可能使用 `previous_response_id` 和增量 input；`.body` 仍保存完整有效输入                                           |
+| `areal.model.request.wire`                                           | 本地 WebSocket 发送尝试返回后记录的 JSON，可含 `previous_response_id` 和增量 input；派发前停止不记录，发送报错不证明对端收到。`.body` 保留完整输入                                           |
 | `gen_ai.response.id` / `.model` / `.finish_reasons`                  | 供应商实际返回的响应 ID、模型名称与结束原因；未返回则缺省，不根据请求别名推断 checkpoint                                                                       |
 | `areal.model.response.accepted`                                      | 响应是否被 Engine 接纳。对求解请求，最终回答被接受或至少一个工具调用获准派发才为 true；此前被丢弃的响应仍计用量。该字段不评价答案质量或工具执行成败                                                   |
 | `areal.model.response.status` / `.incomplete_details` | Responses 返回的状态与不完整原因；`finish_reasons` 优先保存实际 `reason`，否则保留终态 status |

@@ -272,6 +272,21 @@ async fn two_turn_goal_completes_once_and_retries_return_original_receipt() {
         e.goal_create("test".into(), request(&t.id)).await.unwrap()
     );
     assert_eq!(m.calls.load(Ordering::SeqCst), 4);
+    // 已完成的 Goal 只保留历史，不再拥有普通队列。
+    assert!(!e.queue(&t.id).await.unwrap().paused);
+    e.interrupt(&t.id, &history.turns[0].id).await.unwrap();
+    assert_eq!(
+        e.queue(&t.id).await.unwrap().pause_reason.as_deref(),
+        Some("stopped")
+    );
+    assert_eq!(
+        e.goal_get(&t.id).await.unwrap()["revision"],
+        done["revision"]
+    );
+    assert_eq!(
+        serde_json::to_value(e.read(&t.id, true).await.unwrap().turns).unwrap(),
+        serde_json::to_value(history.turns).unwrap()
+    );
     e.shutdown().await;
 }
 #[tokio::test]
@@ -816,6 +831,12 @@ async fn capacity_wait_can_be_paused_without_starting_an_extra_turn() {
     };
     let (_dir, e, mut rx) = controlled(l);
     let t = e.create("/workspace".into()).await.unwrap();
+    let old = e
+        .start(&t.id, vec![Input::text("ordinary before goal")])
+        .await
+        .unwrap();
+    next(&mut rx).await.answer("ordinary done");
+    e.wait(&t.id).await.unwrap();
     let created = e.goal_create("test".into(), request(&t.id)).await.unwrap();
     let _pending = next(&mut rx).await;
     e.goal_control(
@@ -827,6 +848,21 @@ async fn capacity_wait_can_be_paused_without_starting_an_extra_turn() {
     .await
     .unwrap();
     let paused = stopped(&e, &t.id).await;
+    // 队列被单独恢复也不移交 Goal 所有权；旧停止不能在此时重新暂停队列。
+    let resumed_queue = e
+        .edit_queue(t.id.clone(), 0, "resume".into(), json!({}))
+        .await
+        .unwrap();
+    assert!(!resumed_queue.paused);
+    e.interrupt(&t.id, &old.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(e.queue(&t.id).await.unwrap()).unwrap(),
+        serde_json::to_value(resumed_queue).unwrap()
+    );
+    assert_eq!(
+        e.goal_get(&t.id).await.unwrap()["revision"],
+        paused["revision"]
+    );
     let other = e.create("/other".into()).await.unwrap();
     e.start(&other.id, vec![Input::text("occupy capacity")])
         .await
@@ -851,6 +887,16 @@ async fn capacity_wait_can_be_paused_without_starting_an_extra_turn() {
     })
     .await
     .unwrap();
+    assert!(waiting["goal"]["activeTurnId"].is_null());
+    let queue = serde_json::to_value(e.queue(&t.id).await.unwrap()).unwrap();
+    e.interrupt(&t.id, &old.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(e.queue(&t.id).await.unwrap()).unwrap(),
+        queue
+    );
+    let after = e.goal_get(&t.id).await.unwrap();
+    assert_eq!(after["revision"], waiting["revision"]);
+    assert_eq!(after["goal"]["status"], "active");
     e.goal_control(
         "test".into(),
         "pause".into(),

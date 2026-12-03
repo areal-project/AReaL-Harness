@@ -542,31 +542,52 @@ impl Engine {
                 return Err(Error::Conflict);
             }
             Some(self.ordinary_admission(&state.thread).await?)
+        } else if state.active.is_none() {
+            if !state
+                .thread
+                .turns
+                .iter()
+                .any(|t| t.id == turn_id && t.status != TurnStatus::InProgress)
+            {
+                return Err(Error::Conflict);
+            }
+            // 未带 guard 的公开停止可暂停空闲普通会话的队列，但不是历史 Turn 或新所有者的取消。
+            if request != outcome::StopRequest::Requested
+                || state.thread.goals.goal.as_ref().is_some_and(|g| {
+                    g.status != areal_protocol::goals::GoalStatus::Completed
+                        || g.settling
+                        || g.active_turn_id.is_some()
+                })
+                || state.thread.is_side()
+                || state.thread.desktop.as_ref().is_none_or(|d| d.queue.paused)
+            {
+                return Ok(());
+            }
+            let (owner, guard) = self.ownership_and_lock(&state.thread, None).await;
+            if owner != areal_protocol::desktop::ThreadOwnership::Ordinary {
+                return Ok(());
+            }
+            Some(guard)
         } else {
             None
         };
-        // 无 guard 旧入口对已知终态仍幂等，但不能借历史 Turn 暂停当前 Goal 或下一队列。
-        let Some(active) = &state.active else {
-            return if state.thread.turns.iter().any(|t| t.id == turn_id) {
-                Ok(())
-            } else {
-                Err(Error::Conflict)
-            };
-        };
-        if active.id != turn_id {
-            return Err(Error::Conflict);
+        if let Some(active) = &state.active {
+            if active.id != turn_id {
+                return Err(Error::Conflict);
+            }
+            // Agent 受管停止会先封闭整棵子树的准入；sealed 本身不等于取消或自然完成。
+            if active.final_answer_accepted || active.cancel.is_cancelled() {
+                return Ok(());
+            }
         }
-        // Agent 受管停止会先封闭整棵子树的准入；sealed 本身不等于取消或自然完成。
-        if active.final_answer_accepted || active.cancel.is_cancelled() {
-            return Ok(());
-        }
-        if state
-            .thread
-            .turns
-            .last()
-            .and_then(|turn| turn.goal.as_ref())
-            .zip(state.thread.goals.goal.as_ref())
-            .is_some_and(|(owner, goal)| owner.goal_id == goal.id)
+        if state.active.is_some()
+            && state
+                .thread
+                .turns
+                .last()
+                .and_then(|turn| turn.goal.as_ref())
+                .zip(state.thread.goals.goal.as_ref())
+                .is_some_and(|(owner, goal)| owner.goal_id == goal.id)
         {
             let mut candidate = state.thread.clone();
             let goal = candidate.goals.goal.as_mut().unwrap();
@@ -626,11 +647,9 @@ impl Engine {
             queue.pause_reason = Some("stopped".into());
             queue.revision += 1;
             if let Err(error) = self.persist(&candidate).await {
-                state
-                    .active
-                    .as_mut()
-                    .unwrap()
-                    .request_stop(outcome::StopRequest::PersistenceFailed);
+                if let Some(active) = &mut state.active {
+                    active.request_stop(outcome::StopRequest::PersistenceFailed);
+                }
                 return Err(error);
             }
             state.thread = candidate;
@@ -639,7 +658,9 @@ impl Engine {
                 json!({"threadId":thread_id,"queue":state.thread.desktop.as_ref().unwrap().queue}),
             );
         }
-        state.active.as_mut().unwrap().request_stop(request);
+        if let Some(active) = &mut state.active {
+            active.request_stop(request);
+        }
         Ok(())
     }
 

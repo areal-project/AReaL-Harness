@@ -1501,7 +1501,6 @@ impl Model for HttpModel {
             .flatten();
         let mut attempt = 0;
         let response = loop {
-            audit.value["httpAttempts"] = json!(attempt + 1);
             let routing_headers = routing.as_ref().map(affinity::Lease::headers);
             let turn_state_sent = routing_headers
                 .as_ref()
@@ -1535,6 +1534,8 @@ impl Model for HttpModel {
             if let Some(key) = &self.key {
                 request = request.bearer_auth(key);
             }
+            RequestCapacity::check_dispatch(&mut audit, audit::DispatchStage::HttpRequest)?;
+            audit.value["httpAttempts"] = json!(attempt + 1);
             let result = request.send().await;
             if let Ok(response) = &result {
                 audit.value["sessionIdentitySent"] = json!(routing.is_some());

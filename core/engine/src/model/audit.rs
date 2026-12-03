@@ -5,13 +5,45 @@ use std::{
     time::Instant,
 };
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum DispatchStage {
+    HttpRequest,
+    WebsocketHandshake,
+    WebsocketResponseCreate,
+}
+
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Dispatch {
+    inference_send_attempts: usize,
+    websocket_handshake_attempts: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stopped_before: Option<DispatchStage>,
+}
+
 pub(super) struct Audit {
     path: Option<PathBuf>,
     lease: Option<std::fs::File>,
     pub value: Value,
     started: Instant,
+    dispatch: Option<Dispatch>,
 }
 impl Audit {
+    pub(super) fn record_dispatch(&mut self, stage: DispatchStage, cancelled: bool) {
+        let dispatch = self.dispatch.get_or_insert_with(Default::default);
+        if cancelled {
+            dispatch.stopped_before = Some(stage);
+        } else {
+            match stage {
+                DispatchStage::HttpRequest | DispatchStage::WebsocketResponseCreate => {
+                    dispatch.inference_send_attempts += 1
+                }
+                DispatchStage::WebsocketHandshake => dispatch.websocket_handshake_attempts += 1,
+            }
+        }
+    }
+
     pub fn new(directory: Option<&Path>, body: &Value, purpose: RequestPurpose) -> Self {
         let fields = [
             "model",
@@ -102,6 +134,7 @@ impl Audit {
             lease,
             value,
             started: Instant::now(),
+            dispatch: None,
         };
         audit.save();
         audit
@@ -175,6 +208,10 @@ impl Audit {
 
 impl Drop for Audit {
     fn drop(&mut self) {
+        // 初始 pending 快照不预测派发结果；只在收尾时公布本进程观察到的边界。
+        if let Some(dispatch) = &self.dispatch {
+            self.value["dispatch"] = json!(dispatch);
+        }
         if self.value["outcome"] == "pending" {
             self.value["outcome"] = json!("interrupted_or_unfinished");
         }
