@@ -285,6 +285,10 @@ def current_inventory(root):
     bots_match = re.search(r"const METHODS: &\[&str\] = &\[(.*?)\];", bots, re.S)
     if not bots_match:
         raise ValueError("Bots METHODS declaration moved; update inventory extractor")
+    diagnostics = (root / "core/host/src/diagnostics.rs").read_text()
+    diagnostics_match = re.search(r"const METHODS: &\[&str\] = &\[(.*?)\];", diagnostics, re.S)
+    if not diagnostics_match:
+        raise ValueError("Diagnostics METHODS declaration moved; update inventory extractor")
     return {
         "loopback": {"hello"}
         | set(re.findall(r'"([A-Za-z][A-Za-z0-9_.:/-]*)"', loopback_match[1])),
@@ -297,7 +301,8 @@ def current_inventory(root):
                 + upload_match[1]
                 + workbench_match[1]
                 + plugins_match[1]
-                + bots_match[1],
+                + bots_match[1]
+                + diagnostics_match[1],
             )
         ),
         "remoteLegacy": set(re.findall(r'"([A-Za-z][A-Za-z0-9_.:/-]*)"', match[1])),

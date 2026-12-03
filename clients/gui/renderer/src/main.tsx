@@ -13,48 +13,134 @@ import "./styles.css";
 import "./workbench.css";
 import { TooltipProvider } from "./components/ui/tooltip.js";
 import { App } from "./App.js";
-import { initializeDesktopServices } from "./desktop-services.js";
+import { initializeDesktopServices, notifyDesktopPresentReady } from "./desktop-services.js";
 import { createDesktopSessionCache } from "./desktop-session-cache.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices } from "./host-services.js";
 import { call } from "./services.js";
-const desktop = initializeDesktopServices(
-  () => getApplicationPreferences().locale,
-  subscribeApplicationPreferences,
-);
+import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
+import { navigateToSafeMode, recordRootRenderCrash } from "./resilience/crashBreaker.js";
+import {
+  formatRedactedDiagnosticSummary,
+  installGlobalRendererErrorCapture,
+  recordRendererError,
+} from "./resilience/rendererErrorBuffer.js";
+
+installGlobalRendererErrorCapture();
+
+function renderPreMountRecovery(rootElement: HTMLElement | null, cause: unknown) {
+  const record = recordRendererError({
+    source: "bootstrap",
+    level: "root",
+    scope: "main.bootstrap",
+    cause,
+  });
+  recordRootRenderCrash();
+  if (!rootElement) return;
+  rootElement.replaceChildren();
+  const shell = document.createElement("div");
+  shell.setAttribute("role", "alert");
+  shell.setAttribute("data-premount-recovery", "true");
+  shell.style.cssText =
+    "min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;background:#1b1b1c;color:#f4f4f5;";
+  const card = document.createElement("div");
+  card.style.cssText =
+    "max-width:440px;width:100%;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:16px;background:#242426;";
+  const title = document.createElement("div");
+  title.style.cssText = "font-size:15px;font-weight:600;";
+  title.textContent = "界面初始化失败，已进入恢复页";
+  const desc = document.createElement("p");
+  desc.style.cssText = "margin:8px 0 0;font-size:12px;opacity:0.8;line-height:1.5;";
+  desc.textContent = "请重试加载或以安全模式打开（跳过上次会话，保留全部历史与草稿）。";
+  const meta = document.createElement("p");
+  meta.style.cssText = "margin:8px 0 0;font-size:11px;font-family:monospace;opacity:0.7;";
+  meta.textContent = `诊断 ID: ${record.id.slice(0, 8)} · ${record.errorName}`;
+  const actions = document.createElement("div");
+  actions.style.cssText = "margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;";
+  const reloadBtn = document.createElement("button");
+  reloadBtn.type = "button";
+  reloadBtn.textContent = "重新加载";
+  reloadBtn.style.cssText =
+    "padding:6px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:#3b82f6;color:#fff;font-size:12px;cursor:pointer;";
+  reloadBtn.onclick = () => window.location.reload();
+  const safeBtn = document.createElement("button");
+  safeBtn.type = "button";
+  safeBtn.textContent = "安全模式打开";
+  safeBtn.style.cssText =
+    "padding:6px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#f4f4f5;font-size:12px;cursor:pointer;";
+  safeBtn.onclick = () => {
+    navigateToSafeMode();
+  };
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.textContent = "复制脱敏诊断";
+  copyBtn.style.cssText =
+    "padding:6px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#f4f4f5;font-size:12px;cursor:pointer;";
+  copyBtn.onclick = () => {
+    const text = formatRedactedDiagnosticSummary({
+      stage: "pre-mount",
+      incidentId: record.id,
+    });
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        copyBtn.textContent = "已复制诊断";
+      },
+      () => {},
+    );
+  };
+  actions.append(reloadBtn, safeBtn, copyBtn);
+  card.append(title, desc, meta, actions);
+  shell.append(card);
+  rootElement.append(shell);
+  // 挂载前恢复卡片已真正写入 DOM 后，显式通知主进程解除首屏隐藏门禁，避免停留在隐藏窗口。
+  notifyDesktopPresentReady();
+}
+
 async function start() {
-  const origin = desktop ? "areal-ui://app" : location.origin;
-  const sessionCache = createDesktopSessionCache(origin);
-  const services = createHostReadServices(desktop, {
-    bootstrap:
-      desktop?.getHostTicket ??
-      (async () => {
-        const { getBrowserHostBootstrap } = await import("./browser-host-bootstrap.js");
-        return getBrowserHostBootstrap();
+  const rootElement = document.getElementById("root");
+  try {
+    const desktop = initializeDesktopServices(
+      () => getApplicationPreferences().locale,
+      subscribeApplicationPreferences,
+    );
+    const origin = desktop ? "areal-ui://app" : location.origin;
+    const sessionCache = createDesktopSessionCache(origin);
+    const services = createHostReadServices(desktop, {
+      bootstrap:
+        desktop?.getHostTicket ??
+        (async () => {
+          const { getBrowserHostBootstrap } = await import("./browser-host-bootstrap.js");
+          return getBrowserHostBootstrap();
+        }),
+      origin,
+      cache: sessionCache,
+      events: window,
+    });
+    // 读模型与命令探针：让桌面冒烟脚本观测与界面同源的 Host 读模型并复用同一命令路由，不增加额外 WebSocket。
+    Object.defineProperty(globalThis, Symbol.for("areal.host.read"), {
+      value: Object.freeze({
+        snapshot: () => services.snapshot(),
+        reads: services.reads,
+        call: (name: Parameters<typeof call>[1], params: Parameters<typeof call>[2]) =>
+          call(services, name, params),
       }),
-    origin,
-    cache: sessionCache,
-    events: window,
-  });
-  // 读模型与命令探针：让桌面冒烟脚本观测与界面同源的 Host 读模型并复用同一命令路由，不增加额外 WebSocket。
-  Object.defineProperty(globalThis, Symbol.for("areal.host.read"), {
-    value: Object.freeze({
-      snapshot: () => services.snapshot(),
-      reads: services.reads,
-      call: (name: Parameters<typeof call>[1], params: Parameters<typeof call>[2]) =>
-        call(services, name, params),
-    }),
-    configurable: true,
-  });
-  createRoot(document.getElementById("root")!).render(
-    <ApplicationIntlProvider>
-      <TooltipProvider>
-        {!desktop && <BrowserHostAuthStatus />}
-        {services.reads && <HostReadStatus reads={services.reads} />}
-        <App services={services} />
-      </TooltipProvider>
-    </ApplicationIntlProvider>,
-  );
-  markRendererStartup("render_root");
+      configurable: true,
+    });
+    if (!rootElement) throw new Error("Missing #root mount element");
+    createRoot(rootElement).render(
+      <ErrorBoundary level="root" scope="workbench.root">
+        <ApplicationIntlProvider>
+          <TooltipProvider>
+            {!desktop && <BrowserHostAuthStatus />}
+            {services.reads && <HostReadStatus reads={services.reads} />}
+            <App services={services} />
+          </TooltipProvider>
+        </ApplicationIntlProvider>
+      </ErrorBoundary>,
+    );
+    markRendererStartup("render_root");
+  } catch (cause) {
+    renderPreMountRecovery(rootElement, cause);
+  }
 }
 void start();

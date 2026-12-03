@@ -40,6 +40,8 @@ import {
 import { useEffectiveShortcutBindings } from "@/shortcuts/useShortcutBindings.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
+import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
+import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
@@ -1419,6 +1421,12 @@ export function LexicalChatInput({
       // LexicalComposer initialConfig 每次 render 新建会让输入区子树被记录为 props 变化；
       // 配置内容本身是静态的，固定引用能避免无关状态更新触发 composer 子树冒泡。
       onError: (error: Error) => {
+        recordRendererError({
+          source: "error-boundary",
+          level: "editor",
+          scope: "composer.lexical.internal",
+          cause: error,
+        });
         logger.error("[LexicalChatInput] editor error:", error);
       },
     }),
@@ -1469,7 +1477,16 @@ export function LexicalChatInput({
   );
 }
 
-/** 简单的错误边界 */
-function LexicalErrorBoundary({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
+/** 真正的 React Class 错误边界：输入框异常时局部降级并保留原草稿，绝不白屏。 */
+function LexicalErrorBoundary({
+  children,
+}: {
+  children: React.ReactElement;
+  onError?: (error: Error) => void;
+}) {
+  return (
+    <ErrorBoundary level="editor" scope="composer.lexical">
+      {children}
+    </ErrorBoundary>
+  );
 }

@@ -216,6 +216,8 @@ export type ReadProject = Record<string, unknown> & {
 export const SHELL_SNAPSHOT_KEYS = [
   "power",
   "menuBar",
+  "networkPolicy",
+  "diagnosticsRecall",
   "serviceSummary",
   "backendUpdate",
   "lifecycle",

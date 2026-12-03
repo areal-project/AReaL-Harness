@@ -15,6 +15,9 @@ use std::{
 
 const ACTIVE_WINDOW: i64 = 15_000;
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
+/// 严格低于 storage::read 的 256 KiB 上限，防止统计文件无限增长后永久无法读取。
+const MAX_ANALYTICS_BYTES: usize = 192 * 1024;
+const MAX_ANALYTICS_DAYS: usize = 365;
 fn now() -> i64 {
     Local::now().timestamp_millis()
 }
@@ -82,6 +85,70 @@ impl State {
                         .all(|n| n <= MAX_COUNT)
                 })
     }
+    fn serialized_len(&self) -> usize {
+        // storage::write 会在 JSON 末尾追加一个 `\n`，裁剪预算需计入该字节，保证落盘体积严格小于 192 KiB。
+        serde_json::to_vec(self)
+            .map(|v| v.len().saturating_add(1))
+            .unwrap_or(usize::MAX)
+    }
+    /// 按时间滚动裁剪最旧的 turns / skills / days，保证序列化后始终严格小于 192 KiB。
+    fn prune_to_budget(&mut self) {
+        while self.days.len() > MAX_ANALYTICS_DAYS {
+            let _ = self.days.pop_first();
+        }
+        if self.serialized_len() < MAX_ANALYTICS_BYTES {
+            return;
+        }
+        let mut turn_order: Vec<(String, String)> = self
+            .turns
+            .iter()
+            .map(|(key, turn)| (turn.date.clone().unwrap_or_default(), key.clone()))
+            .collect();
+        turn_order.sort();
+        let mut turn_cursor = 0usize;
+
+        let mut skill_order: Vec<(String, String)> = self
+            .skills
+            .iter()
+            .map(|(key, skill)| (skill.date.clone().unwrap_or_default(), key.clone()))
+            .collect();
+        skill_order.sort();
+        let mut skill_cursor = 0usize;
+
+        while self.serialized_len() >= MAX_ANALYTICS_BYTES {
+            let mut removed = false;
+            // 每轮批量裁剪一批最旧条目，避免反复整对象序列化带来 O(N^2) 开销。
+            let turn_batch = ((turn_order.len().saturating_sub(turn_cursor)) / 8).max(16);
+            for _ in 0..turn_batch {
+                if let Some((_, key)) = turn_order.get(turn_cursor) {
+                    self.turns.remove(key);
+                    turn_cursor += 1;
+                    removed = true;
+                } else {
+                    break;
+                }
+            }
+            if self.serialized_len() < MAX_ANALYTICS_BYTES {
+                break;
+            }
+            let skill_batch = ((skill_order.len().saturating_sub(skill_cursor)) / 8).max(16);
+            for _ in 0..skill_batch {
+                if let Some((_, key)) = skill_order.get(skill_cursor) {
+                    self.skills.remove(key);
+                    skill_cursor += 1;
+                    removed = true;
+                } else {
+                    break;
+                }
+            }
+            if self.serialized_len() < MAX_ANALYTICS_BYTES {
+                break;
+            }
+            if !removed && self.days.pop_first().is_none() {
+                break;
+            }
+        }
+    }
 }
 struct Activity {
     time: i64,
@@ -102,17 +169,48 @@ struct Projection {
 impl Projection {
     fn load(home: &Path) -> Self {
         let path = home.join("workbench/analytics.json");
-        let (state, read_only) = match storage::read_optional::<State>(&path) {
-            Ok(Some(state)) if state.valid() => (state, false),
-            Ok(None) => (State::empty(now()), false),
-            _ => (State::empty(now()), true),
+        let (state, read_only, dirty, error) = match storage::read_optional::<State>(&path) {
+            Ok(Some(mut state)) if state.valid() => {
+                let over_budget = state.serialized_len() >= MAX_ANALYTICS_BYTES;
+                if over_budget {
+                    state.prune_to_budget();
+                }
+                (state, false, over_budget, None)
+            }
+            Ok(None) => (State::empty(now()), false, false, None),
+            _ => {
+                // 使用统计属于可重建投影：文件损坏或超过 256 KiB 上限时，先归档保留原文件再重建干净投影。
+                match storage::quarantine_corrupt_config(&path) {
+                    Ok(Some(backup)) => {
+                        let name = backup
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("analytics.json");
+                        crate::fault_events::record(
+                            "analyticsRebuilt",
+                            "host.analytics",
+                            "analytics",
+                            name,
+                            true,
+                        );
+                        (State::empty(now()), false, true, None)
+                    }
+                    Ok(None) => (State::empty(now()), false, false, None),
+                    Err(_) => (
+                        State::empty(now()),
+                        true,
+                        false,
+                        Some("使用统计无法读取，已停止写入以保留原文件。".into()),
+                    ),
+                }
+            }
         };
         Self {
             path,
             state,
-            dirty: false,
+            dirty,
             read_only,
-            error: read_only.then(|| "使用统计无法读取，已停止写入以保留原文件。".into()),
+            error,
             clients: BTreeMap::new(),
             previous: None,
             syncing: false,
@@ -123,6 +221,7 @@ impl Projection {
         if self.read_only || !self.dirty {
             return;
         }
+        self.state.prune_to_budget();
         let saved = self
             .path
             .parent()

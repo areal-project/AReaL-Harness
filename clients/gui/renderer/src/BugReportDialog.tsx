@@ -1,5 +1,9 @@
 import { useRef, useState } from "react";
 import { rawText } from "./errors/errorCopy.js";
+import {
+  buildMinimalRedactedSummary,
+  buildPrefilledGithubIssueUrl,
+} from "./resilience/feedbackLinks.js";
 import { Input, Switch, Textarea } from "@areal/ui";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { Button } from "./components/ui/button.js";
@@ -114,6 +118,30 @@ export function BugReportDialog({
     const result = await command({ operation: "submit", id: reportId });
     setSaved(result.report);
     setNotice("");
+  };
+  const copyMinimalSummary = () => {
+    const summary = buildMinimalRedactedSummary({
+      surface: services.capabilities?.native === false ? "web" : "desktop",
+      reportId: saved?.id ?? id,
+    });
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(summary).then(
+        () => setNotice(t("bugReport.copiedSummary")),
+        () => {},
+      );
+    }
+  };
+  const openGithubIssue = () => {
+    // URL 仅携带最小脱敏摘要，绝不塞入完整诊断包或用户描述原文。
+    const url = buildPrefilledGithubIssueUrl({
+      surface: services.capabilities?.native === false ? "web" : "desktop",
+      reportId: saved?.id ?? id,
+    });
+    if (services.openExternal) {
+      void services.openExternal(url).catch(() => {});
+    } else if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
   };
   return (
     <Dialog
@@ -396,6 +424,16 @@ export function BugReportDialog({
                       {t("bugReport.cancel")}
                     </Button>
                   )}
+                  <Button
+                    variant="outline"
+                    disabled={busy || deleting}
+                    onClick={copyMinimalSummary}
+                  >
+                    {t("bugReport.copySummary")}
+                  </Button>
+                  <Button variant="outline" disabled={busy || deleting} onClick={openGithubIssue}>
+                    {t("bugReport.openGithubIssue")}
+                  </Button>
                   <Button
                     variant="outline"
                     disabled={busy || deleting}

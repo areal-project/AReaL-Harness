@@ -15,8 +15,15 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
+
+const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_STEP: Duration = Duration::from_millis(100);
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", deny_unknown_fields)]
@@ -31,6 +38,10 @@ pub(crate) enum Request {
     },
     #[cfg(test)]
     Hold,
+    #[cfg(test)]
+    Hang,
+    #[cfg(test)]
+    ReplyThenHang,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +74,119 @@ struct Reply {
     diagnostic: Option<String>,
 }
 
+fn write_all_with_deadline(
+    channel: &mut UnixStream,
+    mut data: &[u8],
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+) -> Result<bool> {
+    while !data.is_empty() {
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) || Instant::now() >= deadline {
+            return Ok(false);
+        }
+        match channel.write(data) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "credential helper closed channel during write",
+                )
+                .into());
+            }
+            Ok(n) => data = &data[n..],
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(true)
+}
+
+fn read_exact_with_deadline(
+    channel: &mut UnixStream,
+    mut buf: &mut [u8],
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+) -> Result<bool> {
+    while !buf.is_empty() {
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) || Instant::now() >= deadline {
+            return Ok(false);
+        }
+        match channel.read(buf) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "credential helper closed channel before replying",
+                )
+                .into());
+            }
+            Ok(n) => {
+                let (_, rest) = buf.split_at_mut(n);
+                buf = rest;
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(true)
+}
+
+fn send_with_deadline(
+    channel: &mut UnixStream,
+    value: &impl Serialize,
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+) -> Result<bool> {
+    let bytes = serde_json::to_vec(value)?;
+    ensure!(
+        bytes.len() <= crate::wire::MAX_FRAME,
+        "credential frame exceeds limit"
+    );
+    let header = (bytes.len() as u32).to_be_bytes();
+    if !write_all_with_deadline(channel, &header, deadline, cancel)? {
+        return Ok(false);
+    }
+    write_all_with_deadline(channel, &bytes, deadline, cancel)
+}
+
+fn receive_with_deadline<T: serde::de::DeserializeOwned>(
+    channel: &mut UnixStream,
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<T>> {
+    let mut length = [0; 4];
+    if !read_exact_with_deadline(channel, &mut length, deadline, cancel)? {
+        return Ok(None);
+    }
+    let length = u32::from_be_bytes(length) as usize;
+    ensure!(
+        length <= crate::wire::MAX_FRAME,
+        "credential frame exceeds limit"
+    );
+    let mut bytes = vec![0; length];
+    if !read_exact_with_deadline(channel, &mut bytes, deadline, cancel)? {
+        return Ok(None);
+    }
+    // 解码错误不附带输入，避免秘密进入诊断。
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| error("storageLocked", "invalid credential helper response"))
+}
+
 fn send(channel: &mut UnixStream, value: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
     ensure!(
@@ -73,6 +197,7 @@ fn send(channel: &mut UnixStream, value: &impl Serialize) -> Result<()> {
     channel.write_all(&bytes)?;
     Ok(())
 }
+
 fn receive<T: serde::de::DeserializeOwned>(channel: &mut UnixStream) -> Result<T> {
     let mut length = [0; 4];
     channel.read_exact(&mut length)?;
@@ -141,11 +266,77 @@ fn spawn(owner: Option<&File>) -> Result<(Child, UnixStream)> {
     Ok((process, parent))
 }
 
+#[cfg(test)]
 pub(crate) fn execute(
     owner: Option<&File>,
     authority: Option<&Authority>,
     request: Request,
 ) -> Result<Option<Value>> {
+    execute_with_cancel(owner, authority, request, None)
+}
+
+pub(crate) fn execute_with_cancel(
+    owner: Option<&File>,
+    authority: Option<&Authority>,
+    request: Request,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<Value>> {
+    let timeout = match &request {
+        Request::Read {
+            interaction_allowed: true,
+            ..
+        } => DEFAULT_INTERACTIVE_TIMEOUT,
+        Request::Read {
+            interaction_allowed: false,
+            ..
+        } => DEFAULT_READ_TIMEOUT,
+        Request::Write { .. } => DEFAULT_WRITE_TIMEOUT,
+        #[cfg(test)]
+        Request::Hold | Request::Hang | Request::ReplyThenHang => DEFAULT_READ_TIMEOUT,
+    };
+    execute_with_options(owner, authority, request, timeout, cancel)
+}
+
+/// 将子进程退出回收纳入同一截止时间与取消信号，只有真正拿到内核 `ExitStatus`（退出证明）才允许返回。
+fn reap_helper_with_deadline(
+    child: &mut Child,
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+    force_kill_immediately: bool,
+) -> Result<(std::process::ExitStatus, bool)> {
+    if !force_kill_immediately {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok((status, false));
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    match child.kill() {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {}
+        Err(err) => return Err(err.into()),
+    }
+    let status = child.wait()?;
+    Ok((status, true))
+}
+
+pub(crate) fn execute_with_options(
+    owner: Option<&File>,
+    authority: Option<&Authority>,
+    request: Request,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<Value>> {
+    if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+        return Err(error(
+            "storageBusy",
+            "Host credential operation cancelled during shutdown",
+        ));
+    }
     let owner =
         owner.ok_or_else(|| error("storageLocked", "credential access requires the Host owner"))?;
     let authority = authority.ok_or_else(|| {
@@ -154,25 +345,122 @@ pub(crate) fn execute(
             "credential access requires Host authentication",
         )
     })?;
+    let is_write = matches!(request, Request::Write { .. });
     let (mut child, mut channel) = spawn(Some(owner))?;
-    let response = send(
+    let _ = channel.set_read_timeout(Some(POLL_STEP));
+    let _ = channel.set_write_timeout(Some(POLL_STEP));
+    let deadline = Instant::now() + timeout;
+
+    let response = match send_with_deadline(
         &mut channel,
         &Invocation {
             authority: authority.clone(),
             request,
         },
-    )
-    .and_then(|()| receive::<Reply>(&mut channel));
-    // 连接丢失也要等原子进程结束，不能超时杀死、放锁或重放写入。
+        deadline,
+        cancel,
+    ) {
+        Ok(true) => receive_with_deadline::<Reply>(&mut channel, deadline, cancel),
+        Ok(false) => Ok(None),
+        Err(cause) => Err(cause),
+    };
+
     drop(channel);
-    let exited = child.wait()?;
-    ensure!(
-        exited.success(),
-        error("storageLocked", "credential helper exited without a result")
-    );
-    let response =
-        response.map_err(|_| error("storageLocked", "credential helper result is unavailable"))?;
-    reply_value(response)
+    match response {
+        Ok(Some(reply)) => {
+            // 回复到达后仍按同一 deadline/cancel 等待退出证明；若子进程在回包后挂死则强杀并 wait() 回收。
+            let (exited, killed) = reap_helper_with_deadline(&mut child, deadline, cancel, false)
+                .map_err(|_| {
+                error(
+                    "storageLocked",
+                    "credential helper exit could not be verified",
+                )
+            })?;
+            if killed {
+                crate::fault_events::record_and_log(
+                    if is_write {
+                        "credentialWriteExitTimeout"
+                    } else {
+                        "credentialReadExitTimeout"
+                    },
+                    "host.credential_io",
+                    "helper",
+                    "credential-io",
+                    false,
+                );
+                return if is_write {
+                    Err(error(
+                        "outcomeUnknown",
+                        "credential write helper hung after replying and was terminated; inspect original operation receipt",
+                    ))
+                } else {
+                    Err(error(
+                        "storageTimeout",
+                        "credential helper hung after replying and was terminated",
+                    ))
+                };
+            }
+            ensure!(
+                exited.success(),
+                error("storageLocked", "credential helper exited without a result")
+            );
+            reply_value(reply)
+        }
+        Ok(None) => {
+            // 超时或关机取消：先强杀自己拉起的 helper 并校验 wait() 退出证明，再返回并释放准入/锁。
+            let (_status, _) = reap_helper_with_deadline(&mut child, deadline, cancel, true)
+                .map_err(|_| {
+                    error(
+                        "storageLocked",
+                        "credential helper exit could not be verified after timeout",
+                    )
+                })?;
+            crate::fault_events::record_and_log(
+                if is_write {
+                    "credentialWriteTimeout"
+                } else {
+                    "credentialReadTimeout"
+                },
+                "host.credential_io",
+                "helper",
+                "credential-io",
+                false,
+            );
+            if is_write {
+                // 写入可能已在钥匙串生效：保留 UNKNOWN，绝不伪装为未写入。
+                Err(error(
+                    "outcomeUnknown",
+                    "credential write helper timed out or was cancelled; inspect original operation receipt",
+                ))
+            } else {
+                Err(error(
+                    "storageTimeout",
+                    "credential helper timed out or was cancelled",
+                ))
+            }
+        }
+        Err(_) => {
+            // 连接异常中断也要强制回收子进程并取得退出证明后再返回，确保继承的 host.lock 已释放。
+            let (_status, _) = reap_helper_with_deadline(&mut child, deadline, cancel, true)
+                .map_err(|_| {
+                    error(
+                        "storageLocked",
+                        "credential helper exit could not be verified after channel error",
+                    )
+                })?;
+            if is_write {
+                Err(error(
+                    "outcomeUnknown",
+                    "credential write helper channel failed; inspect original operation receipt",
+                ))
+            } else {
+                Err(error(
+                    "storageLocked",
+                    "credential helper result is unavailable",
+                ))
+            }
+        }
+    }
 }
 
 /// 主密钥只用来封装凭据，不直接当口令；明文永远不落盘。
@@ -451,7 +739,10 @@ fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
                 }
                 candidate.path()
             };
-            let Some(record) = storage::read_json::<Value>(&path)? else {
+            let Some(record) = (match storage::read_json::<Value>(&path) {
+                Ok(record) => record,
+                Err(_) => continue,
+            }) else {
                 continue;
             };
             let owned = if directory == "imports" {
@@ -467,7 +758,9 @@ fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
         }
     }
     Ok(
-        storage::read_json::<Value>(&home.join("host/remote-state.json"))?
+        storage::read_json::<Value>(&home.join("host/remote-state.json"))
+            .ok()
+            .flatten()
             .is_some_and(|state| state["entryId"] == entry),
     )
 }
@@ -524,7 +817,7 @@ where
             "credential entry has no Host admission evidence"
         ),
         #[cfg(test)]
-        Request::Hold => {}
+        Request::Hold | Request::Hang | Request::ReplyThenHang => {}
     }
     let request = invocation.request;
     let response = match request {
@@ -561,6 +854,24 @@ where
                 status: 0,
                 value: None,
                 diagnostic: None,
+            }
+        }
+        #[cfg(test)]
+        Request::Hang => loop {
+            std::thread::sleep(Duration::from_secs(60));
+        },
+        #[cfg(test)]
+        Request::ReplyThenHang => {
+            send(
+                channel,
+                &Reply {
+                    status: 0,
+                    value: None,
+                    diagnostic: None,
+                },
+            )?;
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
             }
         }
     };
@@ -934,6 +1245,137 @@ mod tests {
                 Err(cause) => panic!("owner lock probe failed: {cause}"),
             }
         }
+    }
+
+    #[test]
+    fn execute_with_options_timeout_kills_and_reaps_helper_releasing_lock() {
+        let Fixture {
+            root,
+            owner,
+            authority,
+        } = Fixture::new();
+        let path = root.path().join("host.lock");
+        let err = execute_with_options(
+            Some(&owner),
+            Some(&authority),
+            Request::Hang,
+            Duration::from_millis(250),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "storageTimeout"
+        );
+        drop(owner);
+        // helper 已在返回前完成 kill + wait 回收，继任者必须能拿到 host.lock。
+        let contender = areal_local_service::storage::open_private(&path, false).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match contender.try_lock_exclusive() {
+                Ok(()) => break,
+                Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "timed-out helper retained host.lock"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(cause) => panic!("lock probe failed: {cause}"),
+            }
+        }
+    }
+
+    #[test]
+    fn execute_with_options_cancel_signal_kills_and_reaps_helper_promptly() {
+        let Fixture {
+            root,
+            owner,
+            authority,
+        } = Fixture::new();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            trigger.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let err = execute_with_options(
+            Some(&owner),
+            Some(&authority),
+            Request::Hang,
+            Duration::from_secs(10),
+            Some(&cancel),
+        )
+        .unwrap_err();
+        handle.join().unwrap();
+        assert_eq!(
+            err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "storageTimeout"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "cancel should reap helper promptly instead of waiting full timeout"
+        );
+        let _ = root;
+    }
+
+    #[test]
+    fn execute_with_options_reaps_helper_that_hangs_after_replying() {
+        let Fixture {
+            root,
+            owner,
+            authority,
+        } = Fixture::new();
+        let path = root.path().join("host.lock");
+        let started = Instant::now();
+        let err = execute_with_options(
+            Some(&owner),
+            Some(&authority),
+            Request::ReplyThenHang,
+            Duration::from_millis(250),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "storageTimeout"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "post-reply hang must be terminated under the same deadline"
+        );
+        drop(owner);
+        let contender = areal_local_service::storage::open_private(&path, false).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match contender.try_lock_exclusive() {
+                Ok(()) => break,
+                Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "post-reply hung helper retained host.lock"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(cause) => panic!("lock probe failed: {cause}"),
+            }
+        }
+    }
+
+    #[test]
+    fn entry_is_owned_ignores_unrelated_corrupt_vault_operation() {
+        let fixture = Fixture::new();
+        let home = fixture.root.path();
+        storage::private_dir(&home.join("host/vault-operations")).unwrap();
+        std::fs::write(home.join("host/vault-operations/000-corrupt.json"), b"{bad").unwrap();
+        let entry = uuid::Uuid::new_v4().to_string();
+        storage::write(
+            &home.join("host/vault-operations/zzz-valid.json"),
+            &serde_json::json!({"entryId": entry, "state": "acceptedPending"}),
+        )
+        .unwrap();
+        assert!(entry_is_owned(home, &entry).unwrap());
     }
 }
 

@@ -95,7 +95,8 @@ class BugReports {
       const entries = (await fs.readdir(this.root)).filter((name) =>
         /^[a-f0-9-]{36}\.json$/.test(name),
       );
-      const reports = await Promise.all(
+      // 单个损坏报告文件只跳过，不阻塞用户查看或删除其余健康报告。
+      const settled = await Promise.allSettled(
         entries.slice(0, 20).map(async (name) => {
           const report = await this.read(name.slice(0, -5));
           return {
@@ -107,6 +108,9 @@ class BugReports {
           };
         }),
       );
+      const reports = settled
+        .filter((entry) => entry.status === "fulfilled")
+        .map((entry) => entry.value);
       return { reports: reports.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
     }
     if (request.operation === "read") return { report: await this.read(request.id) };
@@ -236,8 +240,8 @@ function normalizeNativeImage(data, nativeImage) {
   return `data:image/png;base64,${png.toString("base64")}`;
 }
 
-/** @param {import('electron').App} app @param {{mainRoot:string,desktopRoot:string}} diagnosticsRoots @param {(options:import('electron').SaveDialogOptions)=>Promise<import('electron').SaveDialogReturnValue>} showSaveDialog */
-async function exportDiagnostics(app, diagnosticsRoots, showSaveDialog) {
+/** @param {import('electron').App} app @param {{mainRoot:string,hostRoot?:string}} diagnosticsRoots @param {(options:import('electron').SaveDialogOptions)=>Promise<import('electron').SaveDialogReturnValue>} showSaveDialog @param {()=>Promise<unknown>} [collectHostDiagnostics] */
+async function exportDiagnostics(app, diagnosticsRoots, showSaveDialog, collectHostDiagnostics) {
   try {
     const options = {
       title: nativeText("diagnostics.exportTitle"),
@@ -247,8 +251,13 @@ async function exportDiagnostics(app, diagnosticsRoots, showSaveDialog) {
     const result = await showSaveDialog(options);
     if (result.canceled || !result.filePath) return { canceled: true };
     const selectedService = serviceOptions(app);
+    const hostDiagnostics = collectHostDiagnostics
+      ? await collectHostDiagnostics().catch(() => undefined)
+      : undefined;
     await diagnostics.exportTo(result.filePath, {
       ...diagnosticsRoots,
+      hostRoot: diagnosticsRoots.hostRoot ?? selectedService.hostHome,
+      hostDiagnostics,
       coreRoot: selectedService.home,
       instance: {
         packaged: app.isPackaged,

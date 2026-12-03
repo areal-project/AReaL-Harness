@@ -63,6 +63,7 @@ export interface DesktopIpcHandlerDeps {
   requestStopService: () => Promise<unknown>;
   updater: ReturnType<typeof import("../update/electron.cjs").setupUpdater>;
   recoverInstall: () => Promise<void>;
+  retryNetworkPolicy?: () => Promise<unknown>;
 }
 
 /**
@@ -98,6 +99,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     requestStopService,
     updater,
     recoverInstall,
+    retryNetworkPolicy,
   } = deps;
 
   const { trusted, trustedSender } = windowController;
@@ -474,6 +476,12 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     return updater.state();
   });
 
+  handleDesktopIpc("areal-core:retry-network-policy", async (event) => {
+    trusted(event);
+    if (!retryNetworkPolicy) return { ok: true };
+    return retryNetworkPolicy();
+  });
+
   onDesktopIpc("areal-core:interface-locale", (event, locale) => {
     try {
       trustedSender(event);
@@ -481,6 +489,24 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       return;
     }
     setNativeLocale(locale);
+  });
+
+  onDesktopIpc("areal-core:renderer-diagnostic", (event, payload) => {
+    try {
+      trustedSender(event);
+    } catch {
+      return;
+    }
+    if (!modelRecord(payload)) return;
+    diagnostics.record({
+      type: "renderer-error",
+      source: payload.source,
+      level: payload.level,
+      scope: payload.scope,
+      errorName: payload.errorName,
+      code: payload.errorCode,
+      frames: payload.frames,
+    });
   });
 
   onDesktopIpc("areal-core:window-close-decision", (event, decision) => {

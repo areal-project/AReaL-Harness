@@ -47,16 +47,16 @@ pub fn prepare_host_home(path: &Path) -> Result<PathBuf> {
         "Host home must be owned by the current user"
     );
     let mode = meta.permissions().mode() & 0o7777;
-    if mode == 0o755 {
+    // 同 UID 且不含全局可写位（o+w）或特殊权限位（setuid/setgid/sticky）的目录，
+    // 例如常见 umask 002 产生的 0775 或 0755/0750，安全收窄至 0700；仍拒绝他用户或 o+w 目录。
+    if mode & 0o7002 == 0 && mode & 0o077 != 0 {
         directory.set_permissions(std::fs::Permissions::from_mode(0o700))?;
-        eprintln!(
-            "Restricted legacy Host home permissions to 700: {}",
-            path.display()
-        );
+        // 仅输出权限位变化，绝不将用户自定义 Host home 路径写入 stderr。
+        eprintln!("Restricted Host home permissions ({mode:04o}) to 0700");
     } else {
         ensure!(
             mode & 0o7077 == 0,
-            "Host home must be private or legacy mode 755"
+            "Host home must be private (mode 0700) without world-writable or special bits"
         );
     }
     let after = directory.metadata()?;
@@ -101,6 +101,120 @@ pub fn open_private(path: &Path, create: bool) -> Result<File> {
         .open(path)?;
     validate(&file)?;
     Ok(file)
+}
+
+/// 校验私有日志文件为当前用户普通文件、无 `o+w`/特殊权限位，并将历史 `0644`/`0640` 收窄为 `0600`。
+fn validate_and_tighten_private_log(file: &File) -> Result<()> {
+    let meta = file.metadata()?;
+    let mode = meta.permissions().mode() & 0o7777;
+    ensure!(
+        meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && (mode & 0o7002) == 0,
+        "rotating log must be a regular user-owned file without world-write or special bits"
+    );
+    if (mode & 0o077) != 0 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    validate(file)
+}
+
+/// 检查并以追加模式打开 0600 私有日志文件；超过 `max_bytes` 时按 `.1`..`.backups` 轮转，
+/// 避免重启截断覆盖现场日志，同时限制磁盘占用并拒绝符号链接。
+pub fn open_rotating_log(path: &Path, max_bytes: u64, backups: usize) -> Result<File> {
+    rotate_log_if_needed(path, max_bytes, backups)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    validate_and_tighten_private_log(&file)?;
+    Ok(file)
+}
+
+/// 校验私有日志文件不是符号链接且满足权限约束；若当前体积 >= `max_bytes` 则在收窄权限后按 `.1`..`.backups` 轮转。
+/// 返回 `Ok(true)` 表示执行了轮转，`Ok(false)` 表示未达到轮转阈值或文件尚不存在。
+pub fn rotate_log_if_needed(path: &Path, max_bytes: u64, backups: usize) -> Result<bool> {
+    if let Some(parent) = path.parent() {
+        private_dir(parent)?;
+    }
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(
+        meta.file_type().is_file(),
+        "rotating log target is not a regular file"
+    );
+    // 必须在比较阈值与改名到 `.1` 之前校验并收窄权限，避免 `0666`/`0644` 大文件绕过权限门禁。
+    let existing = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    validate_and_tighten_private_log(&existing)?;
+    let existing_len = existing.metadata()?.len();
+    drop(existing);
+    if existing_len < max_bytes || backups == 0 {
+        return Ok(false);
+    }
+    let rotated_path = |idx: usize| -> PathBuf {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(format!(".{idx}"));
+        PathBuf::from(name)
+    };
+    let oldest = rotated_path(backups);
+    if std::fs::symlink_metadata(&oldest).is_ok_and(|m| m.file_type().is_file()) {
+        let _ = std::fs::remove_file(&oldest);
+    }
+    for idx in (1..backups).rev() {
+        let src = rotated_path(idx);
+        let dst = rotated_path(idx + 1);
+        if std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_file()) {
+            let _ = std::fs::rename(&src, &dst);
+        }
+    }
+    std::fs::rename(path, rotated_path(1))?;
+    Ok(true)
+}
+
+/// 当当前进程的 stderr（以及可选 stdout）正指向该日志文件且达到 `max_bytes` 时，
+/// 原子轮转并用 `dup2` 将已打开的文件描述符切到新的 0600 文件，确保长期常驻进程日志有界。
+pub fn rotate_attached_stdio_log(path: &Path, max_bytes: u64, backups: usize) -> Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let target_meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => meta,
+        Ok(_) => anyhow::bail!("rotating log target is not a regular file"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    if target_meta.len() < max_bytes {
+        return Ok(false);
+    }
+    let fd_matches = |fd: libc::c_int| -> bool {
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        let st = unsafe { stat.assume_init() };
+        #[allow(clippy::unnecessary_cast)]
+        {
+            st.st_dev as u64 == target_meta.dev() && st.st_ino as u64 == target_meta.ino()
+        }
+    };
+    let stderr_attached = fd_matches(libc::STDERR_FILENO);
+    let stdout_attached = fd_matches(libc::STDOUT_FILENO);
+    if !stderr_attached && !stdout_attached {
+        return Ok(false);
+    }
+    let fresh = open_rotating_log(path, max_bytes, backups)?;
+    let raw = fresh.as_raw_fd();
+    if stderr_attached {
+        let _ = unsafe { libc::dup2(raw, libc::STDERR_FILENO) };
+    }
+    if stdout_attached {
+        let _ = unsafe { libc::dup2(raw, libc::STDOUT_FILENO) };
+    }
+    Ok(true)
 }
 
 fn validate(file: &File) -> Result<()> {
@@ -208,11 +322,9 @@ pub fn json_records(directory: &Path, clean: bool) -> Result<Vec<PathBuf>> {
             .unwrap_or("");
         if name.starts_with(".tmp") {
             if clean {
-                match std::fs::remove_file(&path) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        return Err(error.into());
-                    }
-                    _ => {}
+                // 仅清理本模块写出的普通临时文件；目录或不可删杂项不阻断目录扫描与 Host 启动。
+                if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
+                    let _ = std::fs::remove_file(&path);
                 }
             }
         } else if path
@@ -346,31 +458,107 @@ pub fn read_optional<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmittedStopCheck {
+    Found,
+    NotFound,
+    Unknown(String),
+}
+
+/// 核对服务目录是否存在原代际的已受理停止回执：
+/// 任一停止回执文件损坏或不可读时绝不返回 `NotFound`，必须返回 `Unknown` 阻断自动换代重启。
+pub fn check_admitted_stop_receipt(
+    directory: &Path,
+    identity: &areal_protocol::service::Identity,
+) -> AdmittedStopCheck {
+    let operations = directory.join("operations");
+    if !operations.exists() {
+        return AdmittedStopCheck::NotFound;
+    }
+    if let Err(error) = private_dir(&operations) {
+        return AdmittedStopCheck::Unknown(format!("operations directory invalid: {error}"));
+    }
+    let records = match json_records(&operations, false) {
+        Ok(records) => records,
+        Err(error) => {
+            return AdmittedStopCheck::Unknown(format!("operations directory unreadable: {error}"));
+        }
+    };
+    let mut first_unknown: Option<String> = None;
+    for path in records {
+        let receipt: StopReceipt = match read(&path) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                first_unknown.get_or_insert_with(|| {
+                    format!("unreadable stop receipt {}: {error}", path.display())
+                });
+                continue;
+            }
+        };
+        if receipt.operation.generation != identity.generation {
+            continue;
+        }
+        if receipt.service.identity != *identity
+            || receipt.operation.service_id != identity.service_id
+            || receipt.operation.version != areal_protocol::service::VERSION
+        {
+            first_unknown.get_or_insert_with(|| {
+                format!(
+                    "invalid original-generation stop receipt {}",
+                    path.display()
+                )
+            });
+            continue;
+        }
+        if receipt.operation.state != areal_protocol::service::StopOperationState::Blocked {
+            return AdmittedStopCheck::Found;
+        }
+    }
+    match first_unknown {
+        Some(reason) => AdmittedStopCheck::Unknown(reason),
+        None => AdmittedStopCheck::NotFound,
+    }
+}
+
 pub fn has_admitted_stop_receipt(
     directory: &Path,
     identity: &areal_protocol::service::Identity,
 ) -> Result<bool> {
-    let operations = directory.join("operations");
-    if !operations.exists() {
-        return Ok(false);
+    match check_admitted_stop_receipt(directory, identity) {
+        AdmittedStopCheck::Found => Ok(true),
+        AdmittedStopCheck::NotFound => Ok(false),
+        AdmittedStopCheck::Unknown(reason) => anyhow::bail!("stopReceiptUnreadable: {reason}"),
     }
-    private_dir(&operations)?;
-    for path in json_records(&operations, false)? {
-        let receipt: StopReceipt = read(&path)?;
-        if receipt.operation.generation != identity.generation {
-            continue;
-        }
-        ensure!(
-            receipt.service.identity == *identity
-                && receipt.operation.service_id == identity.service_id
-                && receipt.operation.version == areal_protocol::service::VERSION,
-            "invalid original-generation stop receipt"
-        );
-        if receipt.operation.state != areal_protocol::service::StopOperationState::Blocked {
-            return Ok(true);
+}
+
+/// 将损坏的非回执配置文件原子归档为同目录 `*.corrupt.<ms>.bak`（0600），供显式修复路径保留原始字节。
+/// 严禁对 journal、stop 回执或操作回执调用此函数。
+pub fn quarantine_corrupt_config(path: &Path) -> Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && meta.uid() == unsafe { libc::geteuid() },
+                "refusing to quarantine non-owned or non-regular config file"
+            );
         }
     }
-    Ok(false)
+    let parent = path.parent().context("config path has no parent")?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("config path has no valid file name")?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let backup = parent.join(format!("{name}.corrupt.{stamp}.bak"));
+    std::fs::rename(path, &backup)?;
+    let _ = std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(Some(backup))
 }
 
 pub fn available(path: &Path) -> Result<bool> {
@@ -531,9 +719,16 @@ mod tests {
         let alias = root.path().join("alias");
         symlink(&home, &alias).unwrap();
         assert!(prepare_host_home(&alias).is_err());
-        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o775)).unwrap();
+        // 同 UID 且无 o+w 的 0775 / 0750 自动收窄至 0700；o+w (0777) 与特殊权限位继续拒绝。
+        for relaxed in [0o775, 0o750] {
+            std::fs::set_permissions(&home, std::fs::Permissions::from_mode(relaxed)).unwrap();
+            prepare_host_home(&home).unwrap();
+            assert_eq!(std::fs::metadata(&home).unwrap().mode() & 0o7777, 0o700);
+        }
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(prepare_host_home(&home).is_err());
-        assert_eq!(std::fs::metadata(&home).unwrap().mode() & 0o7777, 0o775);
+        assert_eq!(std::fs::metadata(&home).unwrap().mode() & 0o7777, 0o777);
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]
@@ -582,5 +777,115 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn corrupt_stop_receipt_returns_unknown_instead_of_false() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("svc");
+        private_dir(&dir.join("operations")).unwrap();
+        std::fs::write(dir.join("operations/stop-corrupt.json"), b"{not valid json").unwrap();
+        let identity = areal_protocol::service::Identity {
+            protocol_version: 1,
+            service_id: "svc-1".into(),
+            generation: "gen-1".into(),
+            workspace: root.path().to_path_buf(),
+            data_dir: dir.clone(),
+            config_fingerprint: "fp".into(),
+        };
+        assert!(matches!(
+            check_admitted_stop_receipt(&dir, &identity),
+            AdmittedStopCheck::Unknown(_)
+        ));
+        let err = has_admitted_stop_receipt(&dir, &identity).unwrap_err();
+        assert!(err.to_string().contains("stopReceiptUnreadable"));
+    }
+
+    #[test]
+    fn quarantine_corrupt_config_preserves_bytes_as_private_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("library.json");
+        std::fs::write(&config, b"{broken-json").unwrap();
+        let backup = quarantine_corrupt_config(&config).unwrap().unwrap();
+        assert!(!config.exists());
+        assert_eq!(std::fs::read(&backup).unwrap(), b"{broken-json");
+        assert_eq!(std::fs::metadata(&backup).unwrap().mode() & 0o777, 0o600);
+        let link = root.path().join("link.json");
+        symlink(&backup, &link).unwrap();
+        assert!(quarantine_corrupt_config(&link).is_err());
+    }
+
+    #[test]
+    fn rotating_log_appends_rotates_bounded_backups_and_rejects_symlinks() {
+        use std::io::Write;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        private_dir(&home).unwrap();
+        let log = home.join("host.log");
+
+        // 首次打开追加写入，二次打开不得截断覆盖已有现场。
+        {
+            let mut f = open_rotating_log(&log, 64, 3).unwrap();
+            writeln!(f, "first-line").unwrap();
+        }
+        {
+            let mut f = open_rotating_log(&log, 64, 3).unwrap();
+            writeln!(f, "second-line").unwrap();
+        }
+        let body = std::fs::read_to_string(&log).unwrap();
+        assert!(body.contains("first-line"));
+        assert!(body.contains("second-line"));
+
+        // 超过阈值后按 .1/.2/.3 轮转且不超过 backups 个备份。
+        for i in 0..5 {
+            let mut f = open_rotating_log(&log, 16, 3).unwrap();
+            writeln!(f, "payload-chunk-{i:02}-0123456789abcdef").unwrap();
+        }
+        assert!(home.join("host.log.1").exists());
+        assert!(home.join("host.log.2").exists());
+        assert!(home.join("host.log.3").exists());
+        assert!(!home.join("host.log.4").exists());
+
+        // 拒绝符号链接目标（包含直接轮转与打开两条路径）。
+        let sym = home.join("sym.log");
+        symlink(&log, &sym).unwrap();
+        assert!(rotate_log_if_needed(&sym, 64, 3).is_err());
+        assert!(open_rotating_log(&sym, 64, 3).is_err());
+
+        // 历史 0644 普通日志在打开与超过阈值轮转时均收窄为 0600，而 0666（o+w）无论大小均拒绝且不得轮转为 .1。
+        let legacy = home.join("legacy.log");
+        std::fs::write(&legacy, b"old-log\n").unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        open_rotating_log(&legacy, 1024, 3).unwrap();
+        assert_eq!(std::fs::metadata(&legacy).unwrap().mode() & 0o7777, 0o600);
+
+        let large_legacy = home.join("large-legacy.log");
+        std::fs::write(&large_legacy, vec![b'x'; 128]).unwrap();
+        std::fs::set_permissions(&large_legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        open_rotating_log(&large_legacy, 64, 3).unwrap();
+        assert_eq!(
+            std::fs::metadata(home.join("large-legacy.log.1"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&large_legacy).unwrap().mode() & 0o7777,
+            0o600
+        );
+
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(open_rotating_log(&legacy, 1024, 3).is_err());
+
+        let large_world_writable = home.join("large-ww.log");
+        std::fs::write(&large_world_writable, vec![b'y'; 128]).unwrap();
+        std::fs::set_permissions(
+            &large_world_writable,
+            std::fs::Permissions::from_mode(0o666),
+        )
+        .unwrap();
+        assert!(open_rotating_log(&large_world_writable, 64, 3).is_err());
+        assert!(!home.join("large-ww.log.1").exists());
     }
 }

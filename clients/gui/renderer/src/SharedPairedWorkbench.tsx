@@ -8,8 +8,15 @@ import { App } from "./App.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
+import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
+import {
+  installGlobalRendererErrorCapture,
+  type RendererErrorRecord,
+} from "./resilience/rendererErrorBuffer.js";
 import type { PlatformServices } from "./services.js";
 import { pairedTransport, type PairedConnection } from "./paired-transport.js";
+
+installGlobalRendererErrorCapture();
 
 const pairedServices = new WeakMap<
   PairedConnection,
@@ -45,6 +52,16 @@ function resolvePairedServices(
   return services;
 }
 
+/** 放在内部错误边界子树内，只有 App 真正成功提交渲染后才触发 onCommitted，首帧抛错时不会误触发。 */
+function WorkbenchCommitSignal({ onCommitted }: { onCommitted?: () => void }) {
+  const ref = useRef(onCommitted);
+  ref.current = onCommitted;
+  useEffect(() => {
+    ref.current?.();
+  }, []);
+  return null;
+}
+
 /**
  * 手机与远程网页上的共享界面：与桌面、浏览器同一个 App，经已配对连接读写 Host。
  * 跨项目领域由 Host 按连接授权开放，未授权的入口按不可用降级。
@@ -54,11 +71,15 @@ export function SharedPairedWorkbench({
   hostId,
   cache,
   viewKey,
+  onCommitted,
+  onRenderError,
 }: {
   client: PairedConnection;
   hostId?: string;
   cache?: HostReadCache;
   viewKey?: number;
+  onCommitted?: () => void;
+  onRenderError?: (record: RendererErrorRecord) => void;
 }) {
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
@@ -78,18 +99,41 @@ export function SharedPairedWorkbench({
     };
   }, [client, hostId, services]);
   return (
-    <TooltipProvider>
-      {services.reads && <HostReadStatus reads={services.reads} />}
-      <App key={viewKey ?? 0} services={services} />
-    </TooltipProvider>
+    <ErrorBoundary
+      level="root"
+      scope="paired.workbench"
+      resetKey={viewKey ?? 0}
+      onError={onRenderError}
+    >
+      <TooltipProvider>
+        <WorkbenchCommitSignal onCommitted={onCommitted} />
+        {services.reads && <HostReadStatus reads={services.reads} />}
+        <App key={viewKey ?? 0} services={services} />
+      </TooltipProvider>
+    </ErrorBoundary>
   );
 }
 
-/** 给非 React 的旧页面（远程网页）挂载共享界面。 */
-export function mountSharedPairedWorkbench(element: HTMLElement, client: PairedConnection) {
-  createRoot(element).render(
-    <ApplicationIntlProvider>
-      <SharedPairedWorkbench client={client} />
-    </ApplicationIntlProvider>,
+/** 给非 React 的旧页面（远程网页）挂载共享界面；只有 React 成功提交后再通知隐藏配对页。 */
+export function mountSharedPairedWorkbench(
+  element: HTMLElement,
+  client: PairedConnection,
+  callbacks?: {
+    onCommitted?: () => void;
+    onRenderError?: (record: RendererErrorRecord) => void;
+  },
+) {
+  const root = createRoot(element);
+  root.render(
+    <ErrorBoundary level="root" scope="paired.remoteWebRoot" onError={callbacks?.onRenderError}>
+      <ApplicationIntlProvider>
+        <SharedPairedWorkbench
+          client={client}
+          onCommitted={callbacks?.onCommitted}
+          onRenderError={callbacks?.onRenderError}
+        />
+      </ApplicationIntlProvider>
+    </ErrorBoundary>,
   );
+  return () => root.unmount();
 }

@@ -7855,11 +7855,12 @@
               "task.read",
               "turn.stop",
               "work.list",
-              "project.activate"
+              "project.activate",
+              "diagnostics.healthSummary"
             ]
           },
-          "minItems": 25,
-          "maxItems": 25,
+          "minItems": 26,
+          "maxItems": 26,
           "uniqueItems": true
         },
         "limits": {
@@ -7919,7 +7920,8 @@
             "task.read",
             "turn.stop",
             "work.list",
-            "project.activate"
+            "project.activate",
+            "diagnostics.healthSummary"
           ],
           "limits": {
             "applicationMessageBytes": 8388608,
@@ -8193,7 +8195,7 @@
         },
         "features": {
           "type": "object",
-          "description": "Core 在当前连接上公开声明、界面据此显示入口的功能；只做投影，不授予权限。",
+          "description": "Core \u5728\u5f53\u524d\u8fde\u63a5\u4e0a\u516c\u5f00\u58f0\u660e\u3001\u754c\u9762\u636e\u6b64\u663e\u793a\u5165\u53e3\u7684\u529f\u80fd\uff1b\u53ea\u505a\u6295\u5f71\uff0c\u4e0d\u6388\u4e88\u6743\u9650\u3002",
           "properties": {
             "conversation": {
               "type": "boolean"
@@ -12040,11 +12042,12 @@
               "task.read",
               "turn.stop",
               "work.list",
-              "project.activate"
+              "project.activate",
+              "diagnostics.healthSummary"
             ]
           },
-          "minItems": 25,
-          "maxItems": 25,
+          "minItems": 26,
+          "maxItems": 26,
           "uniqueItems": true
         },
         "limits": {
@@ -12476,6 +12479,12 @@
         },
         {
           "$ref": "#/$defs/LocalHostReleaseRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalDiagnosticsCollectRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalDiagnosticsHealthSummaryRequest"
         }
       ]
     },
@@ -12609,6 +12618,12 @@
         },
         {
           "$ref": "#/$defs/LocalWebRevokeResult"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsCollectResult"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsHealthSummaryResult"
         }
       ]
     },
@@ -12740,6 +12755,9 @@
         },
         {
           "$ref": "#/$defs/RemoteProjectActivateRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteDiagnosticsHealthSummaryRequest"
         }
       ]
     },
@@ -12825,6 +12843,9 @@
         },
         {
           "$ref": "#/$defs/RemoteProjectActivateResult"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsHealthSummaryResult"
         }
       ]
     },
@@ -13596,7 +13617,9 @@
               "attachment.read",
               "worktree.project.add",
               "bots.read",
-              "bots.command"
+              "bots.command",
+              "diagnostics.collect",
+              "diagnostics.healthSummary"
             ]
           }
         },
@@ -13727,6 +13750,9 @@
         },
         {
           "$ref": "#/$defs/ConversationMediaResult"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsHealthSummaryResult"
         }
       ]
     },
@@ -14123,12 +14149,12 @@
         },
         "settings": {
           "type": "object",
-          "description": "资料库里除导航排序、代理和工作树外的应用偏好；只在本机连接上出现。"
+          "description": "\u8d44\u6599\u5e93\u91cc\u9664\u5bfc\u822a\u6392\u5e8f\u3001\u4ee3\u7406\u548c\u5de5\u4f5c\u6811\u5916\u7684\u5e94\u7528\u504f\u597d\uff1b\u53ea\u5728\u672c\u673a\u8fde\u63a5\u4e0a\u51fa\u73b0\u3002"
         },
         "providerRevision": {
           "type": "string",
           "minLength": 1,
-          "description": "Host 供应商配置、凭据诊断和在线应用证明的修订标识；变化时重读 providers.read。"
+          "description": "Host \u4f9b\u5e94\u5546\u914d\u7f6e\u3001\u51ed\u636e\u8bca\u65ad\u548c\u5728\u7ebf\u5e94\u7528\u8bc1\u660e\u7684\u4fee\u8ba2\u6807\u8bc6\uff1b\u53d8\u5316\u65f6\u91cd\u8bfb providers.read\u3002"
         }
       },
       "required": [
@@ -15052,7 +15078,7 @@
           }
         }
       ],
-      "description": "在当前选中会话之外再观察一个会话（侧边讨论等），每个连接最多 4 个；用 subscription.close 结束。"
+      "description": "\u5728\u5f53\u524d\u9009\u4e2d\u4f1a\u8bdd\u4e4b\u5916\u518d\u89c2\u5bdf\u4e00\u4e2a\u4f1a\u8bdd\uff08\u4fa7\u8fb9\u8ba8\u8bba\u7b49\uff09\uff0c\u6bcf\u4e2a\u8fde\u63a5\u6700\u591a 4 \u4e2a\uff1b\u7528 subscription.close \u7ed3\u675f\u3002"
     },
     "LoopbackSessionHistoryRequest": {
       "type": "object",
@@ -15175,6 +15201,9 @@
         },
         {
           "$ref": "#/$defs/LoopbackArtifactReadRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalDiagnosticsHealthSummaryRequest"
         }
       ]
     },
@@ -19015,7 +19044,7 @@
       "additionalProperties": false,
       "properties": {
         "at": {
-          "description": "UTC Unix 秒；间隔以该时间为锚点，避免执行耗时导致漂移。",
+          "description": "UTC Unix \u79d2\uff1b\u95f4\u9694\u4ee5\u8be5\u65f6\u95f4\u4e3a\u951a\u70b9\uff0c\u907f\u514d\u6267\u884c\u8017\u65f6\u5bfc\u81f4\u6f02\u79fb\u3002",
           "format": "int64",
           "type": "integer"
         },
@@ -19174,7 +19203,7 @@
       ]
     },
     "WorkbenchDirectoryTaskDelivery": {
-      "description": "定时运行的投递位置：接在绑定的对话里，或每次新建对话（旧任务的语义）。",
+      "description": "\u5b9a\u65f6\u8fd0\u884c\u7684\u6295\u9012\u4f4d\u7f6e\uff1a\u63a5\u5728\u7ed1\u5b9a\u7684\u5bf9\u8bdd\u91cc\uff0c\u6216\u6bcf\u6b21\u65b0\u5efa\u5bf9\u8bdd\uff08\u65e7\u4efb\u52a1\u7684\u8bed\u4e49\uff09\u3002",
       "enum": [
         "thread",
         "newThread"
@@ -19783,7 +19812,7 @@
               "type": "string"
             },
             "sequence": {
-              "description": "每次新增或状态变化递增；客户端按 id 替换，不重复追加。",
+              "description": "\u6bcf\u6b21\u65b0\u589e\u6216\u72b6\u6001\u53d8\u5316\u9012\u589e\uff1b\u5ba2\u6237\u7aef\u6309 id \u66ff\u6362\uff0c\u4e0d\u91cd\u590d\u8ffd\u52a0\u3002",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -21105,7 +21134,7 @@
           "type": "string"
         },
         "sequence": {
-          "description": "每次新增或状态变化递增；客户端按 id 替换，不重复追加。",
+          "description": "\u6bcf\u6b21\u65b0\u589e\u6216\u72b6\u6001\u53d8\u5316\u9012\u589e\uff1b\u5ba2\u6237\u7aef\u6309 id \u66ff\u6362\uff0c\u4e0d\u91cd\u590d\u8ffd\u52a0\u3002",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -21454,7 +21483,7 @@
       "additionalProperties": false,
       "properties": {
         "at": {
-          "description": "UTC Unix 秒；间隔以该时间为锚点，避免执行耗时导致漂移。",
+          "description": "UTC Unix \u79d2\uff1b\u95f4\u9694\u4ee5\u8be5\u65f6\u95f4\u4e3a\u951a\u70b9\uff0c\u907f\u514d\u6267\u884c\u8017\u65f6\u5bfc\u81f4\u6f02\u79fb\u3002",
           "format": "int64",
           "type": "integer"
         },
@@ -21613,7 +21642,7 @@
       ]
     },
     "WorkbenchManagedTaskDelivery": {
-      "description": "定时运行的投递位置：接在绑定的对话里，或每次新建对话（旧任务的语义）。",
+      "description": "\u5b9a\u65f6\u8fd0\u884c\u7684\u6295\u9012\u4f4d\u7f6e\uff1a\u63a5\u5728\u7ed1\u5b9a\u7684\u5bf9\u8bdd\u91cc\uff0c\u6216\u6bcf\u6b21\u65b0\u5efa\u5bf9\u8bdd\uff08\u65e7\u4efb\u52a1\u7684\u8bed\u4e49\uff09\u3002",
       "enum": [
         "thread",
         "newThread"
@@ -21668,11 +21697,11 @@
         "objective": {
           "anyOf": [
             {
-              "description": "受理时的任务内容；修改安排只影响之后的 Run。",
+              "description": "\u53d7\u7406\u65f6\u7684\u4efb\u52a1\u5185\u5bb9\uff1b\u4fee\u6539\u5b89\u6392\u53ea\u5f71\u54cd\u4e4b\u540e\u7684 Run\u3002",
               "type": "string"
             },
             {
-              "description": "受理时的任务内容；修改安排只影响之后的 Run。",
+              "description": "\u53d7\u7406\u65f6\u7684\u4efb\u52a1\u5185\u5bb9\uff1b\u4fee\u6539\u5b89\u6392\u53ea\u5f71\u54cd\u4e4b\u540e\u7684 Run\u3002",
               "type": "null"
             }
           ]
@@ -23202,7 +23231,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "修改后续计划；不重新绑定执行会话、不重写已受理 Run 的 Goal。",
+          "description": "\u4fee\u6539\u540e\u7eed\u8ba1\u5212\uff1b\u4e0d\u91cd\u65b0\u7ed1\u5b9a\u6267\u884c\u4f1a\u8bdd\u3001\u4e0d\u91cd\u5199\u5df2\u53d7\u7406 Run \u7684 Goal\u3002",
           "properties": {
             "delivery": {
               "anyOf": [
@@ -26511,7 +26540,7 @@
       ]
     },
     "WorkbenchManageInputTaskDelivery": {
-      "description": "定时运行的投递位置：接在绑定的对话里，或每次新建对话（旧任务的语义）。",
+      "description": "\u5b9a\u65f6\u8fd0\u884c\u7684\u6295\u9012\u4f4d\u7f6e\uff1a\u63a5\u5728\u7ed1\u5b9a\u7684\u5bf9\u8bdd\u91cc\uff0c\u6216\u6bcf\u6b21\u65b0\u5efa\u5bf9\u8bdd\uff08\u65e7\u4efb\u52a1\u7684\u8bed\u4e49\uff09\u3002",
       "enum": [
         "thread",
         "newThread"
@@ -26614,7 +26643,7 @@
       "additionalProperties": false,
       "properties": {
         "at": {
-          "description": "UTC Unix 秒；间隔以该时间为锚点，避免执行耗时导致漂移。",
+          "description": "UTC Unix \u79d2\uff1b\u95f4\u9694\u4ee5\u8be5\u65f6\u95f4\u4e3a\u951a\u70b9\uff0c\u907f\u514d\u6267\u884c\u8017\u65f6\u5bfc\u81f4\u6f02\u79fb\u3002",
           "format": "int64",
           "type": "integer"
         },
@@ -27161,7 +27190,7 @@
           "type": "boolean"
         },
         "allowPluginSkills": {
-          "description": "显式 Profile 默认不继承插件；此项仍受父任务范围与逐定义信任约束。",
+          "description": "\u663e\u5f0f Profile \u9ed8\u8ba4\u4e0d\u7ee7\u627f\u63d2\u4ef6\uff1b\u6b64\u9879\u4ecd\u53d7\u7236\u4efb\u52a1\u8303\u56f4\u4e0e\u9010\u5b9a\u4e49\u4fe1\u4efb\u7ea6\u675f\u3002",
           "type": "boolean"
         },
         "allowThreadProcesses": {
@@ -27436,7 +27465,7 @@
         },
         "catalogSource": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "componentChoices": {
@@ -27567,7 +27596,7 @@
         },
         "interface": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "name": {
@@ -27595,7 +27624,7 @@
         },
         "policy": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "requiredTools": {
@@ -27937,7 +27966,7 @@
         },
         "interface": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "name": {
@@ -28483,7 +28512,7 @@
           "properties": {
             "input": {
               "x-opaque": true,
-              "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+              "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
               "x-source": "schemas/areal-core-v1.json"
             },
             "server": {
@@ -29147,7 +29176,7 @@
             {
               "properties": {
                 "cleanupConfirmed": {
-                  "description": "执行结果 UNKNOWN 与资源清理确认分开；旧 Runtime 缺失此字段时保守视为未确认。",
+                  "description": "\u6267\u884c\u7ed3\u679c UNKNOWN \u4e0e\u8d44\u6e90\u6e05\u7406\u786e\u8ba4\u5206\u5f00\uff1b\u65e7 Runtime \u7f3a\u5931\u6b64\u5b57\u6bb5\u65f6\u4fdd\u5b88\u89c6\u4e3a\u672a\u786e\u8ba4\u3002",
                   "type": "boolean"
                 },
                 "cleanupError": {
@@ -29194,11 +29223,11 @@
                 "signal": {
                   "anyOf": [
                     {
-                      "description": "POSIX 信号编号的十进制字符串；正常退出时为 null。",
+                      "description": "POSIX \u4fe1\u53f7\u7f16\u53f7\u7684\u5341\u8fdb\u5236\u5b57\u7b26\u4e32\uff1b\u6b63\u5e38\u9000\u51fa\u65f6\u4e3a null\u3002",
                       "type": "string"
                     },
                     {
-                      "description": "POSIX 信号编号的十进制字符串；正常退出时为 null。",
+                      "description": "POSIX \u4fe1\u53f7\u7f16\u53f7\u7684\u5341\u8fdb\u5236\u5b57\u7b26\u4e32\uff1b\u6b63\u5e38\u9000\u51fa\u65f6\u4e3a null\u3002",
                       "type": "null"
                     }
                   ]
@@ -29267,7 +29296,7 @@
             "runtime": {
               "properties": {
                 "cleanupConfirmed": {
-                  "description": "执行结果 UNKNOWN 与资源清理确认分开；旧 Runtime 缺失此字段时保守视为未确认。",
+                  "description": "\u6267\u884c\u7ed3\u679c UNKNOWN \u4e0e\u8d44\u6e90\u6e05\u7406\u786e\u8ba4\u5206\u5f00\uff1b\u65e7 Runtime \u7f3a\u5931\u6b64\u5b57\u6bb5\u65f6\u4fdd\u5b88\u89c6\u4e3a\u672a\u786e\u8ba4\u3002",
                   "type": "boolean"
                 },
                 "cleanupError": {
@@ -29314,11 +29343,11 @@
                 "signal": {
                   "anyOf": [
                     {
-                      "description": "POSIX 信号编号的十进制字符串；正常退出时为 null。",
+                      "description": "POSIX \u4fe1\u53f7\u7f16\u53f7\u7684\u5341\u8fdb\u5236\u5b57\u7b26\u4e32\uff1b\u6b63\u5e38\u9000\u51fa\u65f6\u4e3a null\u3002",
                       "type": "string"
                     },
                     {
-                      "description": "POSIX 信号编号的十进制字符串；正常退出时为 null。",
+                      "description": "POSIX \u4fe1\u53f7\u7f16\u53f7\u7684\u5341\u8fdb\u5236\u5b57\u7b26\u4e32\uff1b\u6b63\u5e38\u9000\u51fa\u65f6\u4e3a null\u3002",
                       "type": "null"
                     }
                   ]
@@ -29367,7 +29396,7 @@
           "type": "array"
         },
         "closed": {
-          "description": "不再产生输出且本页已经读到已保留输出的末尾。",
+          "description": "\u4e0d\u518d\u4ea7\u751f\u8f93\u51fa\u4e14\u672c\u9875\u5df2\u7ecf\u8bfb\u5230\u5df2\u4fdd\u7559\u8f93\u51fa\u7684\u672b\u5c3e\u3002",
           "type": "boolean"
         },
         "gap": {
@@ -29377,7 +29406,7 @@
           "type": "string"
         },
         "truncated": {
-          "description": "输出预算或传输故障导致流不完整，与保留窗口 gap 分开。",
+          "description": "\u8f93\u51fa\u9884\u7b97\u6216\u4f20\u8f93\u6545\u969c\u5bfc\u81f4\u6d41\u4e0d\u5b8c\u6574\uff0c\u4e0e\u4fdd\u7559\u7a97\u53e3 gap \u5206\u5f00\u3002",
           "type": "boolean"
         }
       },
@@ -30205,12 +30234,12 @@
                 "completedAt": {
                   "anyOf": [
                     {
-                      "description": "终态结算时的 Unix 秒；重启修复的未知结束时刻保持缺省。",
+                      "description": "\u7ec8\u6001\u7ed3\u7b97\u65f6\u7684 Unix \u79d2\uff1b\u91cd\u542f\u4fee\u590d\u7684\u672a\u77e5\u7ed3\u675f\u65f6\u523b\u4fdd\u6301\u7f3a\u7701\u3002",
                       "format": "int64",
                       "type": "integer"
                     },
                     {
-                      "description": "终态结算时的 Unix 秒；重启修复的未知结束时刻保持缺省。",
+                      "description": "\u7ec8\u6001\u7ed3\u7b97\u65f6\u7684 Unix \u79d2\uff1b\u91cd\u542f\u4fee\u590d\u7684\u672a\u77e5\u7ed3\u675f\u65f6\u523b\u4fdd\u6301\u7f3a\u7701\u3002",
                       "format": "int64",
                       "type": "null"
                     }
@@ -30239,13 +30268,13 @@
                 "durationMs": {
                   "anyOf": [
                     {
-                      "description": "单调时钟测得的执行经过毫秒，包含模型、工具、审批与清理等待。",
+                      "description": "\u5355\u8c03\u65f6\u949f\u6d4b\u5f97\u7684\u6267\u884c\u7ecf\u8fc7\u6beb\u79d2\uff0c\u5305\u542b\u6a21\u578b\u3001\u5de5\u5177\u3001\u5ba1\u6279\u4e0e\u6e05\u7406\u7b49\u5f85\u3002",
                       "format": "uint64",
                       "minimum": 0,
                       "type": "integer"
                     },
                     {
-                      "description": "单调时钟测得的执行经过毫秒，包含模型、工具、审批与清理等待。",
+                      "description": "\u5355\u8c03\u65f6\u949f\u6d4b\u5f97\u7684\u6267\u884c\u7ecf\u8fc7\u6beb\u79d2\uff0c\u5305\u542b\u6a21\u578b\u3001\u5de5\u5177\u3001\u5ba1\u6279\u4e0e\u6e05\u7406\u7b49\u5f85\u3002",
                       "format": "uint64",
                       "minimum": 0,
                       "type": "null"
@@ -30324,12 +30353,12 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "Core 准入时的 Unix 秒；旧历史缺省，不从打开界面的时刻补造。",
+                      "description": "Core \u51c6\u5165\u65f6\u7684 Unix \u79d2\uff1b\u65e7\u5386\u53f2\u7f3a\u7701\uff0c\u4e0d\u4ece\u6253\u5f00\u754c\u9762\u7684\u65f6\u523b\u8865\u9020\u3002",
                       "format": "int64",
                       "type": "integer"
                     },
                     {
-                      "description": "Core 准入时的 Unix 秒；旧历史缺省，不从打开界面的时刻补造。",
+                      "description": "Core \u51c6\u5165\u65f6\u7684 Unix \u79d2\uff1b\u65e7\u5386\u53f2\u7f3a\u7701\uff0c\u4e0d\u4ece\u6253\u5f00\u754c\u9762\u7684\u65f6\u523b\u8865\u9020\u3002",
                       "format": "int64",
                       "type": "null"
                     }
@@ -30818,11 +30847,11 @@
         "defaultModelRevision": {
           "anyOf": [
             {
-              "description": "服务默认模型在提交时固定；不包含端点或凭据。",
+              "description": "\u670d\u52a1\u9ed8\u8ba4\u6a21\u578b\u5728\u63d0\u4ea4\u65f6\u56fa\u5b9a\uff1b\u4e0d\u5305\u542b\u7aef\u70b9\u6216\u51ed\u636e\u3002",
               "type": "string"
             },
             {
-              "description": "服务默认模型在提交时固定；不包含端点或凭据。",
+              "description": "\u670d\u52a1\u9ed8\u8ba4\u6a21\u578b\u5728\u63d0\u4ea4\u65f6\u56fa\u5b9a\uff1b\u4e0d\u5305\u542b\u7aef\u70b9\u6216\u51ed\u636e\u3002",
               "type": "null"
             }
           ]
@@ -31021,11 +31050,11 @@
         "automaticSessionName": {
           "anyOf": [
             {
-              "description": "显式关闭展示用命名推理；缺失时保留既有自动命名行为。",
+              "description": "\u663e\u5f0f\u5173\u95ed\u5c55\u793a\u7528\u547d\u540d\u63a8\u7406\uff1b\u7f3a\u5931\u65f6\u4fdd\u7559\u65e2\u6709\u81ea\u52a8\u547d\u540d\u884c\u4e3a\u3002",
               "type": "boolean"
             },
             {
-              "description": "显式关闭展示用命名推理；缺失时保留既有自动命名行为。",
+              "description": "\u663e\u5f0f\u5173\u95ed\u5c55\u793a\u7528\u547d\u540d\u63a8\u7406\uff1b\u7f3a\u5931\u65f6\u4fdd\u7559\u65e2\u6709\u81ea\u52a8\u547d\u540d\u884c\u4e3a\u3002",
               "type": "null"
             }
           ]
@@ -31264,7 +31293,7 @@
       "type": "object"
     },
     "WorkbenchManagedTurnOutcome": {
-      "description": "终止原因由错误产生方提供；客户端不得从 message 反推分类。",
+      "description": "\u7ec8\u6b62\u539f\u56e0\u7531\u9519\u8bef\u4ea7\u751f\u65b9\u63d0\u4f9b\uff1b\u5ba2\u6237\u7aef\u4e0d\u5f97\u4ece message \u53cd\u63a8\u5206\u7c7b\u3002",
       "properties": {
         "class": {
           "type": "string"
@@ -31274,7 +31303,7 @@
         },
         "details": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "source": {
@@ -31492,7 +31521,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Core 按执行轮次确认正文阶段；旧快照缺失时客户端保留正文。"
+              "description": "Core \u6309\u6267\u884c\u8f6e\u6b21\u786e\u8ba4\u6b63\u6587\u9636\u6bb5\uff1b\u65e7\u5feb\u7167\u7f3a\u5931\u65f6\u5ba2\u6237\u7aef\u4fdd\u7559\u6b63\u6587\u3002"
             },
             "text": {
               "type": "string"
@@ -31510,7 +31539,7 @@
           "type": "object"
         },
         {
-          "description": "模型显式返回的思考文本，独立于正文且不回放为模型输入。",
+          "description": "\u6a21\u578b\u663e\u5f0f\u8fd4\u56de\u7684\u601d\u8003\u6587\u672c\uff0c\u72ec\u7acb\u4e8e\u6b63\u6587\u4e14\u4e0d\u56de\u653e\u4e3a\u6a21\u578b\u8f93\u5165\u3002",
           "properties": {
             "content": {
               "items": {
@@ -31542,7 +31571,7 @@
           "properties": {
             "arguments": {
               "x-opaque": true,
-              "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+              "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
               "x-source": "schemas/areal-core-v1.json"
             },
             "callId": {
@@ -31553,7 +31582,7 @@
                 {
                   "items": {
                     "x-opaque": true,
-                    "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+                    "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
                     "x-source": "schemas/areal-core-v1.json"
                   },
                   "type": "array"
@@ -31561,7 +31590,7 @@
                 {
                   "items": {
                     "x-opaque": true,
-                    "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+                    "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
                     "x-source": "schemas/areal-core-v1.json"
                   },
                   "type": "null"
@@ -31642,7 +31671,7 @@
             },
             "value": {
               "x-opaque": true,
-              "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+              "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
               "x-source": "schemas/areal-core-v1.json"
             }
           },
@@ -31671,7 +31700,7 @@
             "text_elements": {
               "items": {
                 "x-opaque": true,
-                "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+                "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
                 "x-source": "schemas/areal-core-v1.json"
               },
               "type": "array"
@@ -31861,7 +31890,7 @@
         },
         "effectiveArguments": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "fileBefore": {
@@ -31912,11 +31941,11 @@
         "originalArguments": {
           "anyOf": [
             {
-              "description": "模型返回的原始工具参数，仅在语义未被 hook 改写时用于历史回放。",
+              "description": "\u6a21\u578b\u8fd4\u56de\u7684\u539f\u59cb\u5de5\u5177\u53c2\u6570\uff0c\u4ec5\u5728\u8bed\u4e49\u672a\u88ab hook \u6539\u5199\u65f6\u7528\u4e8e\u5386\u53f2\u56de\u653e\u3002",
               "type": "string"
             },
             {
-              "description": "模型返回的原始工具参数，仅在语义未被 hook 改写时用于历史回放。",
+              "description": "\u6a21\u578b\u8fd4\u56de\u7684\u539f\u59cb\u5de5\u5177\u53c2\u6570\uff0c\u4ec5\u5728\u8bed\u4e49\u672a\u88ab hook \u6539\u5199\u65f6\u7528\u4e8e\u5386\u53f2\u56de\u653e\u3002",
               "type": "null"
             }
           ]
@@ -31926,7 +31955,7 @@
         },
         "outputProjection": {
           "x-opaque": true,
-          "description": "只记录转换度量，不持有另一份权威历史。",
+          "description": "\u53ea\u8bb0\u5f55\u8f6c\u6362\u5ea6\u91cf\uff0c\u4e0d\u6301\u6709\u53e6\u4e00\u4efd\u6743\u5a01\u5386\u53f2\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "page": {
@@ -31941,13 +31970,13 @@
         },
         "permissionReview": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         },
         "permissionScopes": {
           "items": {
             "x-opaque": true,
-            "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+            "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
             "x-source": "schemas/areal-core-v1.json"
           },
           "type": "array"
@@ -31971,7 +32000,7 @@
               "type": "null"
             }
           ],
-          "description": "当前调用准许暴露的原始结果，引用保留在权威历史中以支持恢复与 GC。"
+          "description": "\u5f53\u524d\u8c03\u7528\u51c6\u8bb8\u66b4\u9732\u7684\u539f\u59cb\u7ed3\u679c\uff0c\u5f15\u7528\u4fdd\u7559\u5728\u6743\u5a01\u5386\u53f2\u4e2d\u4ee5\u652f\u6301\u6062\u590d\u4e0e GC\u3002"
         },
         "runtimeEpoch": {
           "type": "string"
@@ -32038,7 +32067,7 @@
         },
         "result": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         }
       },
@@ -32275,7 +32304,7 @@
         },
         "result": {
           "x-opaque": true,
-          "description": "Core 未在 areal-core-v1.json 声明该字段结构，按原样透传。",
+          "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
         }
       },
@@ -32306,7 +32335,7 @@
       "type": "string"
     },
     "WorkbenchManagedTurnTrace": {
-      "description": "本地排查记录与上传副本独立；旧历史的缺失字段不补造时间。",
+      "description": "\u672c\u5730\u6392\u67e5\u8bb0\u5f55\u4e0e\u4e0a\u4f20\u526f\u672c\u72ec\u7acb\uff1b\u65e7\u5386\u53f2\u7684\u7f3a\u5931\u5b57\u6bb5\u4e0d\u8865\u9020\u65f6\u95f4\u3002",
       "properties": {
         "activities": {
           "items": {
@@ -33676,11 +33705,11 @@
         "objective": {
           "anyOf": [
             {
-              "description": "受理时的任务内容；修改安排只影响之后的 Run。",
+              "description": "\u53d7\u7406\u65f6\u7684\u4efb\u52a1\u5185\u5bb9\uff1b\u4fee\u6539\u5b89\u6392\u53ea\u5f71\u54cd\u4e4b\u540e\u7684 Run\u3002",
               "type": "string"
             },
             {
-              "description": "受理时的任务内容；修改安排只影响之后的 Run。",
+              "description": "\u53d7\u7406\u65f6\u7684\u4efb\u52a1\u5185\u5bb9\uff1b\u4fee\u6539\u5b89\u6392\u53ea\u5f71\u54cd\u4e4b\u540e\u7684 Run\u3002",
               "type": "null"
             }
           ]
@@ -33865,7 +33894,7 @@
                     "type": "string"
                   },
                   "sequence": {
-                    "description": "每次新增或状态变化递增；客户端按 id 替换，不重复追加。",
+                    "description": "\u6bcf\u6b21\u65b0\u589e\u6216\u72b6\u6001\u53d8\u5316\u9012\u589e\uff1b\u5ba2\u6237\u7aef\u6309 id \u66ff\u6362\uff0c\u4e0d\u91cd\u590d\u8ffd\u52a0\u3002",
                     "format": "uint64",
                     "minimum": 0,
                     "type": "integer"
@@ -34295,11 +34324,11 @@
                 "appReferenceSeen": {
                   "anyOf": [
                     {
-                      "description": "压缩前缀是否包含 App 引用；缺省时从原始历史恢复并保存。",
+                      "description": "\u538b\u7f29\u524d\u7f00\u662f\u5426\u5305\u542b App \u5f15\u7528\uff1b\u7f3a\u7701\u65f6\u4ece\u539f\u59cb\u5386\u53f2\u6062\u590d\u5e76\u4fdd\u5b58\u3002",
                       "type": "boolean"
                     },
                     {
-                      "description": "压缩前缀是否包含 App 引用；缺省时从原始历史恢复并保存。",
+                      "description": "\u538b\u7f29\u524d\u7f00\u662f\u5426\u5305\u542b App \u5f15\u7528\uff1b\u7f3a\u7701\u65f6\u4ece\u539f\u59cb\u5386\u53f2\u6062\u590d\u5e76\u4fdd\u5b58\u3002",
                       "type": "null"
                     }
                   ]
@@ -34310,7 +34339,7 @@
                   "type": "integer"
                 },
                 "evidence": {
-                  "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
+                  "description": "\u6709\u754c\u7684\u539f\u59cb\u5de5\u5177\u56de\u6267\u63d0\u793a\uff0c\u4e0d\u6388\u4e88\u6743\u9650\u6216\u6062\u590d\u8fc7\u671f\u53e5\u67c4\u3002",
                   "items": {
                     "type": "string"
                   },
@@ -34319,14 +34348,14 @@
                 "retainedInputs": {
                   "anyOf": [
                     {
-                      "description": "保留的真实用户输入；缺省表示旧 checkpoint 的全量重放契约。",
+                      "description": "\u4fdd\u7559\u7684\u771f\u5b9e\u7528\u6237\u8f93\u5165\uff1b\u7f3a\u7701\u8868\u793a\u65e7 checkpoint \u7684\u5168\u91cf\u91cd\u653e\u5951\u7ea6\u3002",
                       "items": {
                         "$ref": "#/$defs/WorkbenchManagedContextInput"
                       },
                       "type": "array"
                     },
                     {
-                      "description": "保留的真实用户输入；缺省表示旧 checkpoint 的全量重放契约。",
+                      "description": "\u4fdd\u7559\u7684\u771f\u5b9e\u7528\u6237\u8f93\u5165\uff1b\u7f3a\u7701\u8868\u793a\u65e7 checkpoint \u7684\u5168\u91cf\u91cd\u653e\u5951\u7ea6\u3002",
                       "items": {
                         "$ref": "#/$defs/WorkbenchManagedContextInput"
                       },
@@ -34587,11 +34616,11 @@
         "automaticSessionName": {
           "anyOf": [
             {
-              "description": "显式关闭展示用命名推理；缺失时保留既有自动命名行为。",
+              "description": "\u663e\u5f0f\u5173\u95ed\u5c55\u793a\u7528\u547d\u540d\u63a8\u7406\uff1b\u7f3a\u5931\u65f6\u4fdd\u7559\u65e2\u6709\u81ea\u52a8\u547d\u540d\u884c\u4e3a\u3002",
               "type": "boolean"
             },
             {
-              "description": "显式关闭展示用命名推理；缺失时保留既有自动命名行为。",
+              "description": "\u663e\u5f0f\u5173\u95ed\u5c55\u793a\u7528\u547d\u540d\u63a8\u7406\uff1b\u7f3a\u5931\u65f6\u4fdd\u7559\u65e2\u6709\u81ea\u52a8\u547d\u540d\u884c\u4e3a\u3002",
               "type": "null"
             }
           ]
@@ -34666,7 +34695,7 @@
     },
     "WorkbenchExecutionCoreCreationAdmission": {
       "additionalProperties": false,
-      "description": "新建会话绑定原 Core 代际；覆盖标识只证明本日志连续保留的受理范围。",
+      "description": "\u65b0\u5efa\u4f1a\u8bdd\u7ed1\u5b9a\u539f Core \u4ee3\u9645\uff1b\u8986\u76d6\u6807\u8bc6\u53ea\u8bc1\u660e\u672c\u65e5\u5fd7\u8fde\u7eed\u4fdd\u7559\u7684\u53d7\u7406\u8303\u56f4\u3002",
       "properties": {
         "coreInstanceId": {
           "type": "string"
@@ -35572,7 +35601,7 @@
           "type": "boolean"
         },
         "allowPluginSkills": {
-          "description": "显式 Profile 默认不继承插件；此项仍受父任务范围与逐定义信任约束。",
+          "description": "\u663e\u5f0f Profile \u9ed8\u8ba4\u4e0d\u7ee7\u627f\u63d2\u4ef6\uff1b\u6b64\u9879\u4ecd\u53d7\u7236\u4efb\u52a1\u8303\u56f4\u4e0e\u9010\u5b9a\u4e49\u4fe1\u4efb\u7ea6\u675f\u3002",
           "type": "boolean"
         },
         "allowThreadProcesses": {
@@ -35725,7 +35754,7 @@
         "sourceId": {
           "type": "string",
           "minLength": 1,
-          "description": "调用方认定的 GUI 来源，只作核对；省略时使用 Host 当前登记的来源。"
+          "description": "\u8c03\u7528\u65b9\u8ba4\u5b9a\u7684 GUI \u6765\u6e90\uff0c\u53ea\u4f5c\u6838\u5bf9\uff1b\u7701\u7565\u65f6\u4f7f\u7528 Host \u5f53\u524d\u767b\u8bb0\u7684\u6765\u6e90\u3002"
         },
         "command": {
           "type": "string",
@@ -35753,12 +35782,12 @@
             "workspace",
             "recovery"
           ],
-          "description": "由 Host 执行的桌面业务命令。会话创建、发送、引导、停止与回答走 Host 自己的写方法；窗口、系统与应用生命周期命令只在桌面窗口里有。"
+          "description": "\u7531 Host \u6267\u884c\u7684\u684c\u9762\u4e1a\u52a1\u547d\u4ee4\u3002\u4f1a\u8bdd\u521b\u5efa\u3001\u53d1\u9001\u3001\u5f15\u5bfc\u3001\u505c\u6b62\u4e0e\u56de\u7b54\u8d70 Host \u81ea\u5df1\u7684\u5199\u65b9\u6cd5\uff1b\u7a97\u53e3\u3001\u7cfb\u7edf\u4e0e\u5e94\u7528\u751f\u547d\u5468\u671f\u547d\u4ee4\u53ea\u5728\u684c\u9762\u7a97\u53e3\u91cc\u6709\u3002"
         },
         "request": {
           "x-opaque": true,
           "x-source": "clients/gui/packages/workbench/client/desktop-contract/transport.cjs",
-          "description": "桌面命令原参数；Host 按命令领域校验来源、目标及操作参数。"
+          "description": "\u684c\u9762\u547d\u4ee4\u539f\u53c2\u6570\uff1bHost \u6309\u547d\u4ee4\u9886\u57df\u6821\u9a8c\u6765\u6e90\u3001\u76ee\u6807\u53ca\u64cd\u4f5c\u53c2\u6570\u3002"
         }
       },
       "required": [
@@ -35805,7 +35834,7 @@
     "DesktopCommandResult": {
       "x-opaque": true,
       "x-source": "clients/gui/packages/workbench/client/desktop-contract/transport.cjs",
-      "description": "桌面命令原结果；后台按桌面命令合同校验后返回。",
+      "description": "\u684c\u9762\u547d\u4ee4\u539f\u7ed3\u679c\uff1b\u540e\u53f0\u6309\u684c\u9762\u547d\u4ee4\u5408\u540c\u6821\u9a8c\u540e\u8fd4\u56de\u3002",
       "examples": [
         null
       ]
@@ -36555,7 +36584,7 @@
                   "type": "null"
                 }
               ],
-              "description": "仅 scheduled；省略为 newThread。thread 时每次运行接在绑定对话里。"
+              "description": "\u4ec5 scheduled\uff1b\u7701\u7565\u4e3a newThread\u3002thread \u65f6\u6bcf\u6b21\u8fd0\u884c\u63a5\u5728\u7ed1\u5b9a\u5bf9\u8bdd\u91cc\u3002"
             },
             "interactionMode": {
               "anyOf": [
@@ -36607,7 +36636,7 @@
                   "type": "null"
                 }
               ],
-              "description": "仅 scheduled；创建时固定的模型，省略时运行使用当前默认模型。"
+              "description": "\u4ec5 scheduled\uff1b\u521b\u5efa\u65f6\u56fa\u5b9a\u7684\u6a21\u578b\uff0c\u7701\u7565\u65f6\u8fd0\u884c\u4f7f\u7528\u5f53\u524d\u9ed8\u8ba4\u6a21\u578b\u3002"
             },
             "objective": {
               "type": "string"
@@ -36715,7 +36744,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "修改后续计划；不重新绑定执行会话、不重写已受理 Run 的 Goal。",
+          "description": "\u4fee\u6539\u540e\u7eed\u8ba1\u5212\uff1b\u4e0d\u91cd\u65b0\u7ed1\u5b9a\u6267\u884c\u4f1a\u8bdd\u3001\u4e0d\u91cd\u5199\u5df2\u53d7\u7406 Run \u7684 Goal\u3002",
           "properties": {
             "delivery": {
               "anyOf": [
@@ -37153,7 +37182,7 @@
               "type": "string"
             },
             "requestId": {
-              "description": "回复操作的幂等键，与原问题的 questionId 分开。",
+              "description": "\u56de\u590d\u64cd\u4f5c\u7684\u5e42\u7b49\u952e\uff0c\u4e0e\u539f\u95ee\u9898\u7684 questionId \u5206\u5f00\u3002",
               "type": "string"
             },
             "runId": {
@@ -43474,7 +43503,7 @@
               "type": "null"
             }
           ],
-          "description": "仅 scheduled；省略为 newThread。thread 时每次运行接在绑定对话里。"
+          "description": "\u4ec5 scheduled\uff1b\u7701\u7565\u4e3a newThread\u3002thread \u65f6\u6bcf\u6b21\u8fd0\u884c\u63a5\u5728\u7ed1\u5b9a\u5bf9\u8bdd\u91cc\u3002"
         },
         "interactionMode": {
           "anyOf": [
@@ -43526,7 +43555,7 @@
               "type": "null"
             }
           ],
-          "description": "仅 scheduled；创建时固定的模型，省略时运行使用当前默认模型。"
+          "description": "\u4ec5 scheduled\uff1b\u521b\u5efa\u65f6\u56fa\u5b9a\u7684\u6a21\u578b\uff0c\u7701\u7565\u65f6\u8fd0\u884c\u4f7f\u7528\u5f53\u524d\u9ed8\u8ba4\u6a21\u578b\u3002"
         },
         "objective": {
           "type": "string"
@@ -43619,7 +43648,7 @@
           "type": "string"
         },
         "requestId": {
-          "description": "回复操作的幂等键，与原问题的 questionId 分开。",
+          "description": "\u56de\u590d\u64cd\u4f5c\u7684\u5e42\u7b49\u952e\uff0c\u4e0e\u539f\u95ee\u9898\u7684 questionId \u5206\u5f00\u3002",
           "type": "string"
         },
         "runId": {
@@ -47187,7 +47216,7 @@
       "additionalProperties": false
     },
     "WorkbenchConvergenceCoreTaskDelivery122b6dc62f1e": {
-      "description": "定时运行的投递位置：接在绑定的对话里，或每次新建对话（旧任务的语义）。",
+      "description": "\u5b9a\u65f6\u8fd0\u884c\u7684\u6295\u9012\u4f4d\u7f6e\uff1a\u63a5\u5728\u7ed1\u5b9a\u7684\u5bf9\u8bdd\u91cc\uff0c\u6216\u6bcf\u6b21\u65b0\u5efa\u5bf9\u8bdd\uff08\u65e7\u4efb\u52a1\u7684\u8bed\u4e49\uff09\u3002",
       "enum": [
         "thread",
         "newThread"
@@ -47306,7 +47335,7 @@
       "additionalProperties": false,
       "properties": {
         "at": {
-          "description": "UTC Unix 秒；间隔以该时间为锚点，避免执行耗时导致漂移。",
+          "description": "UTC Unix \u79d2\uff1b\u95f4\u9694\u4ee5\u8be5\u65f6\u95f4\u4e3a\u951a\u70b9\uff0c\u907f\u514d\u6267\u884c\u8017\u65f6\u5bfc\u81f4\u6f02\u79fb\u3002",
           "format": "int64",
           "type": "integer"
         },
@@ -51058,6 +51087,618 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "DiagnosticsPanicFrame": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "fn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsPanicSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "timestampMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "host",
+            "cli",
+            "service-host"
+          ]
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticsPanicFrame"
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "id",
+        "timestampMs",
+        "role",
+        "frames"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsFaultEvent": {
+      "type": "object",
+      "properties": {
+        "diagnosticId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "timestampMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "resourceKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "quarantined": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "diagnosticId",
+        "timestampMs",
+        "code",
+        "scope",
+        "resourceKind",
+        "resourceId",
+        "quarantined"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsServiceRun": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "crashCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "crashLoopStopped": {
+          "type": "boolean"
+        },
+        "lastExitKind": {
+          "type": "string",
+          "enum": [
+            "clean",
+            "unmanagedReset",
+            "crashLoopStopped",
+            "unexpectedRestart"
+          ]
+        },
+        "lastExitAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      },
+      "required": [
+        "active",
+        "managed",
+        "crashCount",
+        "crashLoopStopped"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsQuarantineSummary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "projectRegistrations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "journals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "operations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "vaultOperations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "subscriptionOperations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "total",
+        "projectRegistrations",
+        "journals",
+        "operations",
+        "vaultOperations",
+        "subscriptionOperations",
+        "other"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsCheckItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warn",
+            "error",
+            "notConfigured"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsCollectResult": {
+      "type": "object",
+      "description": "Allowlist-only redacted local Host diagnostics bundle; requires local && manage/gui_write authorization.",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "collectedAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "online",
+            "offline"
+          ]
+        },
+        "hostVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "os": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "arch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "serviceRun": {
+          "$ref": "#/$defs/DiagnosticsServiceRun"
+        },
+        "updateState": {
+          "type": "string",
+          "enum": [
+            "none",
+            "prepared",
+            "pending",
+            "unknown"
+          ]
+        },
+        "stopState": {
+          "type": "string",
+          "enum": [
+            "none",
+            "completed",
+            "pending",
+            "unknown"
+          ]
+        },
+        "quarantines": {
+          "$ref": "#/$defs/DiagnosticsQuarantineSummary"
+        },
+        "faultEvents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticsFaultEvent"
+          },
+          "maxItems": 256
+        },
+        "panics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticsPanicSummary"
+          },
+          "maxItems": 20
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticsCheckItem"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "collectedAtMs",
+        "mode",
+        "hostVersion",
+        "os",
+        "arch",
+        "serviceRun",
+        "updateState",
+        "stopState",
+        "quarantines",
+        "faultEvents",
+        "panics",
+        "checks"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "schemaVersion": 1,
+          "collectedAtMs": 0,
+          "mode": "online",
+          "hostVersion": "0.1.25",
+          "os": "macos",
+          "arch": "aarch64",
+          "serviceRun": {
+            "active": true,
+            "managed": false,
+            "crashCount": 0,
+            "crashLoopStopped": false
+          },
+          "updateState": "none",
+          "stopState": "none",
+          "quarantines": {
+            "total": 0,
+            "projectRegistrations": 0,
+            "journals": 0,
+            "operations": 0,
+            "vaultOperations": 0,
+            "subscriptionOperations": 0,
+            "other": 0
+          },
+          "faultEvents": [],
+          "panics": [],
+          "checks": []
+        }
+      ]
+    },
+    "DiagnosticsHealthSummaryResult": {
+      "type": "object",
+      "description": "Authorization-scoped Host health summary for the one-time recall banner. Remote or observe-only callers receive only authorized project-scoped signals.",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "local",
+            "project-scoped"
+          ]
+        },
+        "degraded": {
+          "type": "boolean"
+        },
+        "shouldPromptRecall": {
+          "type": "boolean"
+        },
+        "signalDigest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "recentPanicCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "recentCrashCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "crashLoopStopped": {
+          "type": "boolean"
+        },
+        "quarantinedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "updateUnknown": {
+          "type": "boolean"
+        },
+        "stopUnknown": {
+          "type": "boolean"
+        },
+        "affectedProjectCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "authorizedDegradedProjects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 256
+        },
+        "degradedReasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "scope",
+        "degraded",
+        "shouldPromptRecall",
+        "recentPanicCount",
+        "recentCrashCount",
+        "crashLoopStopped",
+        "quarantinedCount",
+        "updateUnknown",
+        "stopUnknown",
+        "affectedProjectCount",
+        "authorizedDegradedProjects",
+        "degradedReasons"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "schemaVersion": 1,
+          "scope": "local",
+          "degraded": false,
+          "shouldPromptRecall": false,
+          "recentPanicCount": 0,
+          "recentCrashCount": 0,
+          "crashLoopStopped": false,
+          "quarantinedCount": 0,
+          "updateUnknown": false,
+          "stopUnknown": false,
+          "affectedProjectCount": 0,
+          "authorizedDegradedProjects": [],
+          "degradedReasons": []
+        }
+      ]
+    },
+    "LocalDiagnosticsCollectRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "diagnostics.collect"
+        },
+        "params": {
+          "$ref": "#/$defs/EmptyParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "diag-collect",
+          "method": "diagnostics.collect",
+          "params": {}
+        }
+      ]
+    },
+    "LocalDiagnosticsHealthSummaryRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "diagnostics.healthSummary"
+        },
+        "params": {
+          "$ref": "#/$defs/EmptyParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "diag-health",
+          "method": "diagnostics.healthSummary",
+          "params": {}
+        }
+      ]
+    },
+    "RemoteDiagnosticsCollectRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "diagnostics.collect"
+        },
+        "params": {
+          "$ref": "#/$defs/EmptyParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "diag-collect",
+          "method": "diagnostics.collect",
+          "params": {}
+        }
+      ]
+    },
+    "RemoteDiagnosticsHealthSummaryRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "diagnostics.healthSummary"
+        },
+        "params": {
+          "$ref": "#/$defs/EmptyParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "diag-health",
+          "method": "diagnostics.healthSummary",
+          "params": {}
+        }
+      ]
     }
   },
   "x-current": {
@@ -51371,6 +52012,18 @@
           "request": "#/$defs/LocalProviderRevealKeyRequest",
           "result": "#/$defs/LocalProviderRevealKeyResult",
           "source": "core/host/src/provider_config.rs"
+        },
+        "diagnostics.collect": {
+          "request": "#/$defs/LocalDiagnosticsCollectRequest",
+          "result": "#/$defs/DiagnosticsCollectResult",
+          "source": "core/host/src/diagnostics.rs",
+          "x-owner": "host"
+        },
+        "diagnostics.healthSummary": {
+          "request": "#/$defs/LocalDiagnosticsHealthSummaryRequest",
+          "result": "#/$defs/DiagnosticsHealthSummaryResult",
+          "source": "core/host/src/diagnostics.rs",
+          "x-owner": "host"
         }
       },
       "framing": {
@@ -51751,6 +52404,21 @@
           "source": "core/host/src/bots.rs",
           "capability": "gui-write-v1",
           "x-owner": "host"
+        },
+        "diagnostics.collect": {
+          "x-lane": "query",
+          "request": "#/$defs/RemoteDiagnosticsCollectRequest",
+          "result": "#/$defs/DiagnosticsCollectResult",
+          "source": "core/host/src/diagnostics.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "host"
+        },
+        "diagnostics.healthSummary": {
+          "x-lane": "query",
+          "request": "#/$defs/RemoteDiagnosticsHealthSummaryRequest",
+          "result": "#/$defs/DiagnosticsHealthSummaryResult",
+          "source": "core/host/src/diagnostics.rs",
+          "x-owner": "host"
         }
       },
       "hello": "#/$defs/RemoteHello",
@@ -51862,6 +52530,11 @@
           "request": "#/$defs/LoopbackArtifactReadRequest",
           "result": "#/$defs/ConversationMediaResult",
           "source": "core/host/src/loopback.rs"
+        },
+        "diagnostics.healthSummary": {
+          "request": "#/$defs/LocalDiagnosticsHealthSummaryRequest",
+          "result": "#/$defs/DiagnosticsHealthSummaryResult",
+          "source": "core/host/src/diagnostics.rs"
         }
       },
       "framing": {

@@ -43,6 +43,7 @@ import { DeferredHistoryItem, useConversationHistory } from "./ConversationHisto
 import { UnknownToolInspection } from "./UnknownToolInspection.js";
 import { showTurnStatus } from "./toolInspection.js";
 import { dataItems, recordItems } from "./data-shapes.js";
+import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
 import { TurnNavigation } from "./TurnNavigation.js";
 import {
   executionOutcome,
@@ -1386,43 +1387,53 @@ export function Messages({
                                   const processRecords = recordItems(entry.processRecords ?? [entry]);
                                   return (
                                     <div data-side-item-id={entry.id} key={entry.id}>
-                                      <ToolEvent
-                                        item={approval.mark(entry)}
-                                        mediaGeneration={localThread.displayHistory?.viewGeneration}
-                                        onLoadDetails={
-                                          processRecords.some(
-                                            (record: Data) => record.deferredHistory,
-                                          )
-                                            ? async () => {
-                                                for (const record of processRecords) {
-                                                  if (
-                                                    record.deferredHistory &&
-                                                    !(await live.loadHistory?.(record.id))
-                                                  )
-                                                    throw Error("Tool detail read failed");
+                                      <ErrorBoundary
+                                        level="item"
+                                        scope="messages.toolEvent"
+                                        resetKey={entry.id}
+                                      >
+                                        <ToolEvent
+                                          item={approval.mark(entry)}
+                                          mediaGeneration={
+                                            localThread.displayHistory?.viewGeneration
+                                          }
+                                          onLoadDetails={
+                                            processRecords.some(
+                                              (record: Data) => record.deferredHistory,
+                                            )
+                                              ? async () => {
+                                                  for (const record of processRecords) {
+                                                    if (
+                                                      record.deferredHistory &&
+                                                      !(await live.loadHistory?.(record.id))
+                                                    )
+                                                      throw Error("Tool detail read failed");
+                                                  }
                                                 }
-                                              }
-                                            : undefined
-                                        }
-                                        // prettier-ignore
-                                        detailsLoading={processRecords.some((record: Data) => localThread.displayHistory?.loadingItems?.[record.id])}
-                                        // prettier-ignore
-                                        detailsError={processRecords.some((record: Data) => record.id === history.failure?.itemId) ? /* raw-error-ok: 历史读取错误已在 ConversationHistory 中转为词条 */ history.failure?.message : undefined}
-                                        {...disclosure}
-                                        onFile={readOnly ? undefined : live.onFile}
-                                        onAgent={readOnly || isInherited ? undefined : live.onAgent}
-                                        agents={isInherited ? undefined : project.state?.threads}
-                                        agentTaskOf={(id) => agentAssignment(thread, id)}
-                                        turnId={turn.id}
-                                        action={action}
-                                        projectId={project.id}
-                                        threadId={thread.id}
-                                        readTurnReview={
-                                          !readOnly && turn.status === "completed"
-                                            ? live.readTurnReview
-                                            : undefined
-                                        }
-                                      />
+                                              : undefined
+                                          }
+                                          // prettier-ignore
+                                          detailsLoading={processRecords.some((record: Data) => localThread.displayHistory?.loadingItems?.[record.id])}
+                                          // prettier-ignore
+                                          detailsError={processRecords.some((record: Data) => record.id === history.failure?.itemId) ? /* raw-error-ok: 历史读取错误已在 ConversationHistory 中转为词条 */ history.failure?.message : undefined}
+                                          {...disclosure}
+                                          onFile={readOnly ? undefined : live.onFile}
+                                          onAgent={
+                                            readOnly || isInherited ? undefined : live.onAgent
+                                          }
+                                          agents={isInherited ? undefined : project.state?.threads}
+                                          agentTaskOf={(id) => agentAssignment(thread, id)}
+                                          turnId={turn.id}
+                                          action={action}
+                                          projectId={project.id}
+                                          threadId={thread.id}
+                                          readTurnReview={
+                                            !readOnly && turn.status === "completed"
+                                              ? live.readTurnReview
+                                              : undefined
+                                          }
+                                        />
+                                      </ErrorBoundary>
                                     </div>
                                   );
                                 }

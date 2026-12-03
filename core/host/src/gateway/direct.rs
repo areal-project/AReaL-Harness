@@ -515,20 +515,41 @@ impl DirectOwner {
         ))
     }
     pub(crate) async fn run(self) {
+        const MAX_DIRECT_CONNECTIONS: usize = 128;
         let mut requests = JoinSet::new();
+        let mut last_accept_error: Option<std::time::Instant> = None;
         loop {
             tokio::select! {
                 biased;
                 _ = self.handle.0.stop.cancelled() => break,
-                connection = self.listener.accept() => {
-                    let Ok((socket, _)) = connection else { break; };
-                    let assets = self.assets.clone(); let external = self.external.clone(); let handle = self.handle.clone(); let counters = self.counters.clone(); let events = self.events.clone(); let admit = self.admit.clone();
-                    requests.spawn_local(async move {
-                        let stop = handle.0.stop.clone();
-                        let service = service_fn(move |request| respond(request, assets.clone(), external.clone(), handle.clone(), counters.clone(), events.clone(), admit.clone()));
-                        let connection = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(16384).serve_connection(TokioIo::new(socket), service).with_upgrades();
-                        tokio::select! { _ = stop.cancelled() => {}, _ = connection => {} }
-                    });
+                connection = self.listener.accept() => match connection {
+                    Ok((socket, _)) => {
+                        while requests.try_join_next().is_some() {}
+                        if requests.len() >= MAX_DIRECT_CONNECTIONS {
+                            drop(socket);
+                            continue;
+                        }
+                        let assets = self.assets.clone(); let external = self.external.clone(); let handle = self.handle.clone(); let counters = self.counters.clone(); let events = self.events.clone(); let admit = self.admit.clone();
+                        requests.spawn_local(async move {
+                            let stop = handle.0.stop.clone();
+                            let service = service_fn(move |request| respond(request, assets.clone(), external.clone(), handle.clone(), counters.clone(), events.clone(), admit.clone()));
+                            let connection = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(16384).serve_connection(TokioIo::new(socket), service).with_upgrades();
+                            tokio::select! { _ = stop.cancelled() => {}, _ = connection => {} }
+                        });
+                    }
+                    Err(_) => {
+                        if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                            last_accept_error = Some(std::time::Instant::now());
+                            crate::fault_events::record_and_log(
+                                "listenerAcceptError",
+                                "host.gateway.direct",
+                                "listener",
+                                "direct",
+                                false,
+                            );
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
                 },
                 _ = requests.join_next(), if !requests.is_empty() => {},
             }

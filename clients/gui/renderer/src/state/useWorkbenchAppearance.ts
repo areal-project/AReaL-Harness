@@ -4,6 +4,11 @@ import { applyThemeWithoutTransitions } from "@areal/ui/theme";
 import type { PlatformServices } from "../services.js";
 import { useAppearance } from "../settings/applicationPreferences.js";
 import { markRendererStartup } from "./startupTiming.js";
+import {
+  safeReadPreferenceJson,
+  safeReadString,
+  safeWritePreference,
+} from "../resilience/safeStorage.js";
 
 export function useWorkbenchAppearance(
   services: PlatformServices,
@@ -11,15 +16,15 @@ export function useWorkbenchAppearance(
 ) {
   const [themeReady, setThemeReady] = useState(false);
   const [uiFontSize, setUiFontSize] = useState(
-    () => Number(localStorage.getItem("areal-gui:font-size")) || 14,
+    () => Number(safeReadString("areal-gui:font-size")) || 14,
   );
   useEffect(() => {
     document.documentElement.style.setProperty("--ui-font-size", `${uiFontSize}px`);
-    localStorage.setItem("areal-gui:font-size", String(uiFontSize));
+    safeWritePreference("areal-gui:font-size", String(uiFontSize));
   }, [uiFontSize]);
   const [dark, setDark] = useState(false);
   useAppearance(dark);
-  const [theme, setTheme] = useState(() => localStorage.getItem("areal-gui:theme") ?? "data-dense");
+  const [theme, setTheme] = useState(() => safeReadString("areal-gui:theme") ?? "data-dense");
   const [sidebar, setSidebarState] = useState(() => !matchMedia("(max-width: 640px)").matches);
   const autoCollapsed = useRef(false);
   const setSidebar: typeof setSidebarState = (next) => {
@@ -43,11 +48,11 @@ export function useWorkbenchAppearance(
     return () => query.removeEventListener("change", onChange);
   }, []);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("areal-gui:sidebar-width"));
+    const saved = Number(safeReadString("areal-gui:sidebar-width"));
     return Number.isFinite(saved) && saved >= 240 && saved <= 520 ? saved : 320;
   });
   useEffect(() => {
-    localStorage.setItem("areal-gui:sidebar-width", String(sidebarWidth));
+    safeWritePreference("areal-gui:sidebar-width", String(sidebarWidth));
   }, [sidebarWidth]);
   const previousSidebar = useRef(sidebar);
   useEffect(() => {
@@ -58,19 +63,15 @@ export function useWorkbenchAppearance(
       ?.focus();
   }, [sidebar]);
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("areal-gui:collapsed-sidebar") ?? "{}");
-      return saved && typeof saved === "object" && !Array.isArray(saved)
-        ? (Object.fromEntries(
-            Object.entries(saved).filter(([, value]) => typeof value === "boolean"),
-          ) as Record<string, boolean>)
-        : {};
-    } catch {
-      return {};
-    }
+    const saved = safeReadPreferenceJson<unknown>("areal-gui:collapsed-sidebar", {});
+    return saved && typeof saved === "object" && !Array.isArray(saved)
+      ? (Object.fromEntries(
+          Object.entries(saved).filter(([, value]) => typeof value === "boolean"),
+        ) as Record<string, boolean>)
+      : {};
   });
   useEffect(() => {
-    localStorage.setItem("areal-gui:collapsed-sidebar", JSON.stringify(collapsedProjects));
+    safeWritePreference("areal-gui:collapsed-sidebar", JSON.stringify(collapsedProjects));
   }, [collapsedProjects]);
   const toggleSidebarGroup = (id: string) =>
     setCollapsedProjects((current) => ({ ...current, [id]: !current[id] }));
@@ -84,7 +85,7 @@ export function useWorkbenchAppearance(
     [services],
   );
   useEffect(() => {
-    localStorage.setItem("areal-gui:theme", theme);
+    safeWritePreference("areal-gui:theme", theme);
     void services
       .theme(theme)
       .then((next) => {

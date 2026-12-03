@@ -4,6 +4,11 @@ import { composerDraftStorage, flushComposerDrafts } from "./composerDraftStorag
 import { sending, attachmentDrafts } from "./Composer.js";
 import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
 import type { ComposerDraftAttachment } from "./ComposerAttachments.js";
+import {
+  safeReadPreferenceJson,
+  safeReadString,
+  safeWritePreference,
+} from "./resilience/safeStorage.js";
 
 export function useDraftComposerState(
   key: string,
@@ -11,7 +16,7 @@ export function useDraftComposerState(
   defaultPermission: PermissionPreset,
 ) {
   const [profileSelection, setProfileSelection] = useState(
-    () => localStorage.getItem(`${key}:profile`) ?? "",
+    () => safeReadString(`${key}:profile`) ?? "",
   );
   useEffect(() => flushComposerDrafts, [key]);
   const [text, setText] = useState(() => composerDraftStorage.getItem(key) ?? "");
@@ -20,7 +25,7 @@ export function useDraftComposerState(
     const refreshDraft = (event: Event) => {
       if ((event as CustomEvent<string>).detail !== key || sending.has(key)) return;
       const draft = composerDraftStorage.getItem(key) ?? "";
-      setProfileSelection(localStorage.getItem(`${key}:profile`) ?? "");
+      setProfileSelection(safeReadString(`${key}:profile`) ?? "");
       api.current?.setText(draft);
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
@@ -40,27 +45,35 @@ export function useDraftComposerState(
     };
   }, []);
   const [efforts, setEfforts] = useState<Record<string, string>>(() =>
-    localStorage.getItem(`${key}:model`) !== null
-      ? JSON.parse(localStorage.getItem(`${key}:efforts`) ?? "{}")
+    safeReadString(`${key}:model`) !== null
+      ? safeReadPreferenceJson<Record<string, string>>(
+          `${key}:efforts`,
+          {},
+          (value): value is Record<string, string> =>
+            !!value &&
+            typeof value === "object" &&
+            !Array.isArray(value) &&
+            Object.values(value).every((item) => typeof item === "string"),
+        )
       : {},
   );
   const [requestedServiceTier, setRequestedServiceTier] = useState<"fast" | "default" | undefined>(
     () => {
-      const saved = localStorage.getItem(`${key}:service-tier`);
+      const saved = safeReadString(`${key}:service-tier`);
       return saved === "fast" || saved === "default" ? saved : undefined;
     },
   );
   const [permission, setPermission] = useState<PermissionPreset>(() => {
-    const saved = localStorage.getItem(`${key}:permission`);
+    const saved = safeReadString(`${key}:permission`);
     return saved === "ask" || saved === "autoReview" || saved === "fullAccess"
       ? saved
       : defaultPermission;
   });
-  const [plan, setPlan] = useState(() => localStorage.getItem(`${key}:plan`) === "true");
-  const [goalMode, setGoalMode] = useState(() => localStorage.getItem(`${key}:goal`) === "true");
+  const [plan, setPlan] = useState(() => safeReadString(`${key}:plan`) === "true");
+  const [goalMode, setGoalMode] = useState(() => safeReadString(`${key}:goal`) === "true");
   const changeGoalMode = (enabled: boolean) => {
     setGoalMode(enabled);
-    localStorage.setItem(`${key}:goal`, String(enabled));
+    safeWritePreference(`${key}:goal`, String(enabled));
     api.current?.focus();
   };
   return {

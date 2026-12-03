@@ -40,6 +40,10 @@ pub(super) struct Subscriptions {
     applied: RefCell<BTreeMap<String, Value>>,
     handoff_gate: Mutex<()>,
     pub(super) restoring: std::cell::Cell<bool>,
+    /// 恢复期检测到可确定归属的损坏订阅回执时，仅冻结对应来源的写入；
+    /// 若损坏回执无法辨认来源，则仅冻结全局订阅写入（不阻断健康来源的只读查询）。
+    frozen_sources: RefCell<std::collections::BTreeSet<String>>,
+    writes_frozen: std::cell::Cell<bool>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -254,6 +258,18 @@ impl Host {
                 let input: Handoff = serde_json::from_value(params.clone())?;
                 wire::request_id(&input.request_id)?;
                 self.generation(&input.expected_generation)?;
+                if self.subscriptions.writes_frozen.get()
+                    || self
+                        .subscriptions
+                        .frozen_sources
+                        .borrow()
+                        .contains(&input.source_id)
+                {
+                    return Err(error(
+                        "operationPending",
+                        "an earlier subscription operation receipt is unreadable; inspect before mutating",
+                    ));
+                }
                 let digest =
                     self.intent_digest(method, &input.source_id, &input.request_id, &params)?;
                 if let Some(receipt) = self.subscription_original(&input.request_id, &digest)? {
@@ -370,6 +386,18 @@ impl Host {
                 let input: Command = serde_json::from_value(params.clone())?;
                 wire::request_id(&input.request_id)?;
                 self.generation(&input.expected_generation)?;
+                if self.subscriptions.writes_frozen.get()
+                    || self
+                        .subscriptions
+                        .frozen_sources
+                        .borrow()
+                        .contains(&input.source_id)
+                {
+                    return Err(error(
+                        "operationPending",
+                        "an earlier subscription operation receipt is unreadable; inspect before mutating",
+                    ));
+                }
                 let digest =
                     self.intent_digest(method, &input.source_id, &input.request_id, &params)?;
                 if let Some(receipt) = self.subscription_original(&input.request_id, &digest)? {
@@ -786,12 +814,52 @@ impl Host {
         let directory = self.home.join("host/subscription-owners");
         let mut owners = BTreeMap::new();
         if directory.exists() {
-            for entry in std::fs::read_dir(directory)? {
-                let marker: Value = storage::read(&entry?.path())?;
-                let id = marker["sourceId"]
-                    .as_str()
-                    .context("invalid subscription owner source")?;
-                wire::request_id(id)?;
+            for path in storage::json_records(&directory, false)? {
+                let marker: Value = match storage::read(&path) {
+                    Ok(marker) => marker,
+                    Err(_) => {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("unknown");
+                        crate::fault_events::record_and_log(
+                            "subscriptionOwnerCorrupt",
+                            "host.subscriptions",
+                            "subscriptionOwner",
+                            name,
+                            true,
+                        );
+                        continue;
+                    }
+                };
+                let Some(id) = marker["sourceId"].as_str() else {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record(
+                        "subscriptionOwnerCorrupt",
+                        "host.subscriptions",
+                        "subscriptionOwner",
+                        name,
+                        true,
+                    );
+                    continue;
+                };
+                if wire::request_id(id).is_err() {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record(
+                        "subscriptionOwnerCorrupt",
+                        "host.subscriptions",
+                        "subscriptionOwner",
+                        name,
+                        true,
+                    );
+                    continue;
+                }
                 if let Some(request) = marker["requestId"].as_str() {
                     owners.insert(request.to_owned(), id.to_owned());
                 }
@@ -848,102 +916,167 @@ impl Host {
         if !directory.exists() {
             return Ok(());
         }
-        for entry in std::fs::read_dir(directory)? {
-            let path = entry?.path();
-            let mut record: Value = storage::read(&path)?;
-            if record["receipt"]["state"] != "acceptedPending"
-                && !(record["receipt"]["method"] == "subscription.handoff"
-                    && record["receipt"]["error"]["code"] == "outcomeUnknown")
+        for path in storage::json_records(&directory, false)? {
+            if let Err(corrupt_source) =
+                self.recover_one_subscription_operation(&path, owners).await
             {
-                continue;
-            }
-            let original = record
-                .get("acceptedReceipt")
-                .unwrap_or(&record["receipt"])
-                .clone();
-            let id = original["requestId"]
-                .as_str()
-                .context("missing subscription request")?;
-            let expected_path = self.subscription_path(id)?;
-            ensure!(path == expected_path, "invalid subscription operation path");
-            let method = original["method"]
-                .as_str()
-                .context("missing subscription method")?;
-            let source = record["context"]["sourceId"]
-                .as_str()
-                .or_else(|| owners.get(id).map(String::as_str));
-            let mut evidence = json!({"generation":self.identity.generation});
-            let result = if method == "subscription.handoff" {
-                if let Some(source) = source.filter(|source| {
-                    owners.get(id).map(String::as_str) == Some(*source)
-                        && self.subscriptions.sources.borrow().contains_key(*source)
-                }) {
-                    evidence["ownerRequestId"] = json!(id);
-                    Some(self.subscription_snapshot(source).await?)
-                } else {
-                    if let Ok(context) =
-                        serde_json::from_value::<HandoffContext>(record["context"].clone())
-                    {
-                        match self.resume_subscription_handoff(id, &context).await {
-                            Ok(snapshot) => {
-                                evidence["transportRequestId"] =
-                                    json!(context.transport_request_id);
-                                evidence["portRequestId"] = json!(context.port_request_id);
-                                evidence["outcome"] = json!("originalHandoffResumed");
-                                record["acceptedReceipt"] = original.clone();
-                                record["recovery"] = evidence;
-                                record["receipt"] = json!({"requestId":id,"method":method,"state":"completed","result":snapshot});
-                                storage::write(&path, &record)?;
-                            }
-                            Err(_) => {
-                                evidence["outcome"] = json!("unknown");
-                                record["recovery"] = evidence;
-                                storage::write(&path, &record)?;
-                            }
-                        }
-                        continue;
-                    }
-                    if let Some(request) = record["context"]["transportRequestId"].as_str() {
-                        let receipt = self.migration.vault.operation(request, &self.migration);
-                        match receipt {
-                            Ok(Some(receipt)) if receipt["state"] != "acceptedPending" => {
-                                evidence["transportReceipt"] = receipt;
-                            }
-                            _ => {
-                                evidence["outcome"] = json!("unknown");
-                                record["recovery"] = evidence;
-                                storage::write(&path, &record)?;
-                                continue;
-                            }
-                        }
-                    } else {
-                        evidence["outcome"] = json!("unknown");
-                        record["recovery"] = evidence;
-                        storage::write(&path, &record)?;
-                        continue;
-                    }
-                    None
-                }
-            } else {
-                ensure!(
-                    method == "subscription.command",
-                    "invalid subscription method"
+                // 单条结构/JSON 损坏的订阅回执必须局部隔离，绝不阻断其余健康来源恢复或卡死 restoring=true。
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown");
+                crate::fault_events::record_and_log(
+                    "subscriptionOperationCorrupt",
+                    "host.subscriptions",
+                    "subscriptionOperation",
+                    name,
+                    true,
                 );
-                None
-            };
-            // 重启只能确认已落盘的交接；当前快照不能证明旧命令是否产生过效果。
-            record["acceptedReceipt"] = original.clone();
-            record["recovery"] = evidence;
-            record["receipt"] = match result {
-                Some(result) => {
-                    json!({"requestId":id,"method":method,"state":"completed","result":result})
+                if let Some(source_id) = corrupt_source {
+                    self.subscriptions
+                        .frozen_sources
+                        .borrow_mut()
+                        .insert(source_id);
+                } else {
+                    self.subscriptions.writes_frozen.set(true);
                 }
-                None => {
-                    json!({"requestId":id,"method":method,"state":"blocked","error":{"code":"outcomeUnknown","message":"Host restarted before the original subscription outcome was confirmed; inspect the current state without replaying the request"}})
-                }
-            };
-            storage::write(&path, &record)?;
+            }
         }
+        Ok(())
+    }
+
+    async fn recover_one_subscription_operation(
+        &self,
+        path: &std::path::Path,
+        owners: &BTreeMap<String, String>,
+    ) -> std::result::Result<(), Option<String>> {
+        let mut record: Value = storage::read(path).map_err(|_| None)?;
+        let known_source = record["context"]["sourceId"]
+            .as_str()
+            .filter(|s| wire::request_id(s).is_ok())
+            .map(str::to_owned);
+        let valid_state = matches!(
+            record["receipt"]["state"].as_str(),
+            Some("acceptedPending" | "completed" | "blocked")
+        );
+        let valid_method = matches!(
+            record["receipt"]["method"].as_str(),
+            Some("subscription.handoff" | "subscription.command")
+        );
+        let valid_id = record["receipt"]["requestId"]
+            .as_str()
+            .is_some_and(|id| wire::request_id(id).is_ok());
+        // 必须在提前返回前校验状态枚举与必需字段，防止 `"acceptedPendin"` 等损坏状态绕过写冻结。
+        if !record.is_object()
+            || !record["receipt"].is_object()
+            || !valid_state
+            || !valid_method
+            || !valid_id
+        {
+            return Err(known_source);
+        }
+        if record["receipt"]["state"] != "acceptedPending"
+            && !(record["receipt"]["method"] == "subscription.handoff"
+                && record["receipt"]["error"]["code"] == "outcomeUnknown")
+        {
+            return Ok(());
+        }
+        let original = record
+            .get("acceptedReceipt")
+            .unwrap_or(&record["receipt"])
+            .clone();
+        let id = original["requestId"]
+            .as_str()
+            .ok_or_else(|| known_source.clone())?;
+        let expected_path = self
+            .subscription_path(id)
+            .map_err(|_| known_source.clone())?;
+        if path != expected_path {
+            return Err(known_source);
+        }
+        let method = original["method"]
+            .as_str()
+            .ok_or_else(|| known_source.clone())?;
+        let source = record["context"]["sourceId"]
+            .as_str()
+            .or_else(|| owners.get(id).map(String::as_str));
+        let resolved_source = source
+            .filter(|s| wire::request_id(s).is_ok())
+            .map(str::to_owned)
+            .or(known_source);
+        let mut evidence = json!({"generation":self.identity.generation});
+        let result = if method == "subscription.handoff" {
+            if let Some(source) = source.filter(|source| {
+                owners.get(id).map(String::as_str) == Some(*source)
+                    && self.subscriptions.sources.borrow().contains_key(*source)
+            }) {
+                evidence["ownerRequestId"] = json!(id);
+                Some(
+                    self.subscription_snapshot(source)
+                        .await
+                        .map_err(|_| resolved_source.clone())?,
+                )
+            } else {
+                if let Ok(context) =
+                    serde_json::from_value::<HandoffContext>(record["context"].clone())
+                {
+                    match self.resume_subscription_handoff(id, &context).await {
+                        Ok(snapshot) => {
+                            evidence["transportRequestId"] = json!(context.transport_request_id);
+                            evidence["portRequestId"] = json!(context.port_request_id);
+                            evidence["outcome"] = json!("originalHandoffResumed");
+                            record["acceptedReceipt"] = original.clone();
+                            record["recovery"] = evidence;
+                            record["receipt"] = json!({"requestId":id,"method":method,"state":"completed","result":snapshot});
+                            storage::write(path, &record).map_err(|_| resolved_source.clone())?;
+                        }
+                        Err(_) => {
+                            evidence["outcome"] = json!("unknown");
+                            record["recovery"] = evidence;
+                            storage::write(path, &record).map_err(|_| resolved_source.clone())?;
+                        }
+                    }
+                    return Ok(());
+                }
+                if let Some(request) = record["context"]["transportRequestId"].as_str() {
+                    let receipt = self.migration.vault.operation(request, &self.migration);
+                    match receipt {
+                        Ok(Some(receipt)) if receipt["state"] != "acceptedPending" => {
+                            evidence["transportReceipt"] = receipt;
+                        }
+                        _ => {
+                            evidence["outcome"] = json!("unknown");
+                            record["recovery"] = evidence;
+                            storage::write(path, &record).map_err(|_| resolved_source.clone())?;
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    evidence["outcome"] = json!("unknown");
+                    record["recovery"] = evidence;
+                    storage::write(path, &record).map_err(|_| resolved_source.clone())?;
+                    return Ok(());
+                }
+                None
+            }
+        } else {
+            if method != "subscription.command" {
+                return Err(resolved_source);
+            }
+            None
+        };
+        // 重启只能确认已落盘的交接；当前快照不能证明旧命令是否产生过效果。
+        record["acceptedReceipt"] = original.clone();
+        record["recovery"] = evidence;
+        record["receipt"] = match result {
+            Some(result) => {
+                json!({"requestId":id,"method":method,"state":"completed","result":result})
+            }
+            None => {
+                json!({"requestId":id,"method":method,"state":"blocked","error":{"code":"outcomeUnknown","message":"Host restarted before the original subscription outcome was confirmed; inspect the current state without replaying the request"}})
+            }
+        };
+        storage::write(path, &record).map_err(|_| resolved_source)?;
         Ok(())
     }
     pub(super) async fn close_subscriptions(&self) {
@@ -981,6 +1114,15 @@ impl Host {
         project: &str,
         source: &Rc<SourceSubscription>,
     ) -> Result<()> {
+        // 先检查项目连接身份并在无锁状态下异步读取快照，避免每 250ms 在事件循环上同步阻塞钥匙串。
+        let initial_identity = self.schedules.connections.shared_identity(self, project)?;
+        let epoch = source.account_epoch();
+        let snapshot = source.snapshot_async().await?;
+        if !matches!(snapshot["state"].as_str(), Some("ready" | "signed_out"))
+            || !snapshot["modelError"].is_null()
+        {
+            return Ok(());
+        }
         let Some(gate) = self
             .slots
             .borrow()
@@ -990,12 +1132,18 @@ impl Host {
             return Ok(());
         };
         let _lock = gate.write().await;
+        // 持锁后复核连接身份与账号代际，若异步读取期间发生重连或切号则放弃本轮写入。
+        if source.account_epoch() != epoch {
+            return Ok(());
+        }
         let (service, generation, connection) =
             self.schedules.connections.shared_identity(self, project)?;
-        let epoch = source.account_epoch();
-        let snapshot = source.snapshot()?;
-        if !matches!(snapshot["state"].as_str(), Some("ready" | "signed_out"))
-            || !snapshot["modelError"].is_null()
+        if (service.as_str(), generation.as_str(), connection.as_str())
+            != (
+                initial_identity.0.as_str(),
+                initial_identity.1.as_str(),
+                initial_identity.2.as_str(),
+            )
         {
             return Ok(());
         }

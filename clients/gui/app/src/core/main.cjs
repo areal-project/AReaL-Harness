@@ -41,7 +41,8 @@ const diagnostics = require("@areal/workbench/node/diagnostics");
 const { startSnapShots } = require("./snapshots/host.cjs");
 const cfg = require("./service-config.cjs");
 const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
-const { applyDesktopSessionNetworkPolicy } = require("@areal/workbench/node/desktop-network");
+const { createDesktopNetworkPolicyCoordinator } = require("@areal/workbench/node/desktop-network");
+const { sharedBrowserProfile } = require("./shared-browser-profile.cjs");
 const { SharedCoreBackend } = require("./service-client.cjs");
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { confirmHostQuit, confirmHostStop, hostActivityLabel } = require("./host-quit.cjs");
@@ -103,7 +104,7 @@ function startDesktop() {
   }
   const diagnosticsRoots = {
     mainRoot: join(applicationOwner.profile, "diagnostics", "main"),
-    desktopRoot: join(cfg.serviceHome(app), "diagnostics", "desktop"),
+    hostRoot: cfg.serviceOptions(app).hostHome,
   };
   diagnostics.start({
     role: "main",
@@ -112,6 +113,23 @@ function startDesktop() {
     version: app.getVersion(),
     packaged: app.isPackaged,
   });
+  if (settingsError) {
+    diagnostics.record({
+      type: "operation",
+      name: "startup-degraded",
+      outcome: "failed",
+      code: "config_unreadable",
+    });
+  }
+  const recallCoordinator = diagnostics.createRecallCoordinator({
+    onChange: () => publish(),
+  });
+  void diagnostics
+    .readPreviousRunRecall(diagnosticsRoots)
+    .then((signal) => {
+      recallCoordinator.setOffline(signal);
+    })
+    .catch(() => {});
   diagnostics.startCrashReporter({ app, crashReporter });
   registerDesktopShell(app, diagnostics);
 
@@ -147,11 +165,14 @@ function startDesktop() {
   /** @type {ReturnType<typeof createWindowController>} */
   let windowController;
 
-  const checkStaleBundle = () =>
-    bundleGuard.triggerRelaunchIfReplaced({
+  const checkStaleBundle = () => {
+    const handedOff = bundleGuard.triggerRelaunchIfReplaced({
       isBusy: () => quitCoordinator.isBusy(),
       requestRelaunchQuit: (execPath) => quitCoordinator.requestRelaunchQuit(execPath),
     });
+    if (handedOff) windowController.invalidateNavigationGeneration();
+    return handedOff;
+  };
 
   windowController = createWindowController({
     BrowserWindow,
@@ -168,7 +189,7 @@ function startDesktop() {
     onWindowBlur: () => snapShots?.setSnapShotShortcutSuppressed(false),
     onRendererReset: () => snapShots?.setSnapShotShortcutSuppressed(false),
     onDisposePreview: async () => {
-      await preview?.dispose();
+      await preview?.dispose({ deadlineMs: 4_000 });
     },
     onReportLifecycleError: (error) => backend?.reportLifecycleError(error),
   });
@@ -198,13 +219,21 @@ function startDesktop() {
     getPreview: () => preview,
   });
 
+  const collectHostDiagnostics = () =>
+    backend ? backend.collectHostDiagnostics() : Promise.resolve(null);
   const bugReports = new (require("./bug-reports.cjs").BugReports)({
     endpoint: process.env.AREAL_BUG_REPORT_URL,
     root: join(applicationOwner.profile, "bug-reports"),
-    collect: () => diagnostics.collect({ ...diagnosticsRoots, coreRoot: cfg.serviceHome(app) }),
+    collect: async () =>
+      diagnostics.collect({
+        ...diagnosticsRoots,
+        hostDiagnostics: await collectHostDiagnostics().catch(() => null),
+        coreRoot: cfg.serviceHome(app),
+      }),
     normalizeImage: (data) => normalizeNativeImage(data, nativeImage),
   });
-  const exportDiagnostics = () => saveDiagnostics(app, diagnosticsRoots, showSaveDialog);
+  const exportDiagnostics = () =>
+    saveDiagnostics(app, diagnosticsRoots, showSaveDialog, collectHostDiagnostics);
   const stopAndQuitFromMenu = () => {
     void quitCoordinator.requestStopAndQuit().catch((error) => {
       backend?.reportLifecycleError(error);
@@ -264,6 +293,80 @@ function startDesktop() {
   }
 
   let diagnosticTopology = "";
+  let appliedNetworkPolicyKey = "";
+  const networkPolicyCoordinator = createDesktopNetworkPolicyCoordinator(
+    () => [
+      { session: session.defaultSession },
+      {
+        session: sharedBrowserProfile.session,
+        options: {
+          onExternalBlockChange: (blocked) =>
+            sharedBrowserProfile.setExternalNetworkBlocked(blocked),
+        },
+      },
+    ],
+    (status) => {
+      if (status.blocked && status.code) {
+        console.error("Desktop network policy degraded; external network blocked", status.code);
+        diagnostics.record({
+          type: "operation",
+          name: "network-policy",
+          outcome: "failed",
+          code: status.code,
+        });
+      }
+      publish();
+    },
+  );
+  /**
+   * @param {ReturnType<typeof readLibraryStartupSettings>|Record<string, unknown>|undefined} nextSettings
+   * @param {{configUnreadable?: boolean, unreadableMessage?: string}} [meta]
+   */
+  async function syncDesktopNetworkPolicies(nextSettings, meta) {
+    return networkPolicyCoordinator.apply(nextSettings ?? {}, meta);
+  }
+  async function retryDesktopNetworkPolicies() {
+    // 优先直接重读磁盘上的 library.json（支持用户就地修复配置文件或 CA 证书后立刻生效），
+    // 若磁盘文件仍不可读，仅当 Host 已返回经验证的权威网络配置时才允许放行。
+    try {
+      const diskSettings = readLibraryStartupSettings(cfg.serviceHome(app));
+      settingsError = undefined;
+      appliedNetworkPolicyKey = JSON.stringify({
+        httpProxy: diskSettings?.httpProxy ?? "",
+        httpProxyNoProxy: diskSettings?.httpProxyNoProxy ?? "",
+        httpProxyCaCertPath: diskSettings?.httpProxyCaCertPath ?? "",
+      });
+      const result = await syncDesktopNetworkPolicies(diskSettings ?? {});
+      publish();
+      return result;
+    } catch (diskError) {
+      const current = backend?.snapshot();
+      if (current?.connection?.state === "ready" && current.networkSettingsVerified === true) {
+        const authoritativeSettings = current.library?.settings ?? {};
+        settingsError = undefined;
+        appliedNetworkPolicyKey = JSON.stringify({
+          httpProxy: authoritativeSettings.httpProxy ?? "",
+          httpProxyNoProxy: authoritativeSettings.httpProxyNoProxy ?? "",
+          httpProxyCaCertPath: authoritativeSettings.httpProxyCaCertPath ?? "",
+        });
+        const result = await syncDesktopNetworkPolicies(authoritativeSettings);
+        publish();
+        return result;
+      }
+      settingsError = diskError;
+      appliedNetworkPolicyKey = "__unreadable__";
+      const result = await syncDesktopNetworkPolicies(
+        {},
+        {
+          configUnreadable: true,
+          unreadableMessage:
+            "桌面配置文件（library.json）仍不可读，已保持拦截外部连接；请先修复后再重试。",
+        },
+      );
+      publish();
+      return result;
+    }
+  }
   function desktopSnapshot() {
     if (!backend) throw new Error(nativeText("lifecycle.preparing"));
     const state = backend.snapshot();
@@ -284,11 +387,39 @@ function startDesktop() {
     if (state.connection?.state === "ready" && state.library && !quitCoordinator.isQuitting()) {
       menuBar?.sync(state.library.settings?.showInMenuBar !== false);
       void updates?.setChannel(state.library.settings?.betaUpdates === true);
-      void snapShots
-        ?.configure(state.library.settings?.snapShot)
-        .catch((error) => console.error("SnapShots settings failed", error));
+      void Promise.resolve()
+        .then(() => snapShots?.configure(state.library.settings?.snapShot))
+        .catch((error) => {
+          console.error("SnapShots settings failed", error);
+          diagnostics.record({
+            type: "operation",
+            name: "snapshots",
+            outcome: "failed",
+            code: "SNAPSHOT_DEGRADED",
+          });
+        });
+      // 仅当后端明确收到经 Host 校验的权威网络配置时，才允许快照刷新替换桌面网络策略，
+      // 防止未验证的空快照覆盖磁盘重试结果或误解除 ca_cert_invalid / config_unreadable 拦截。
+      if (state.networkSettingsVerified === true) {
+        const nextNetKey = JSON.stringify({
+          httpProxy: state.library.settings?.httpProxy ?? "",
+          httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
+          httpProxyCaCertPath: state.library.settings?.httpProxyCaCertPath ?? "",
+        });
+        if (appliedNetworkPolicyKey !== nextNetKey) {
+          appliedNetworkPolicyKey = nextNetKey;
+          settingsError = undefined;
+          void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
+            console.error("Desktop network policy refresh failed", error),
+          );
+        }
+      }
     }
-    return { ...state, menuBar: menuBar?.snapshot() ?? null };
+    return {
+      ...state,
+      menuBar: menuBar?.snapshot() ?? null,
+      networkPolicy: networkPolicyCoordinator.snapshot(),
+    };
   }
 
   function nativeState() {
@@ -303,6 +434,8 @@ function startDesktop() {
       backendUpdate: snapshot.backendUpdate,
       lifecycle: snapshot.lifecycle,
       menuBar: snapshot.menuBar,
+      networkPolicy: snapshot.networkPolicy,
+      diagnosticsRecall: recallCoordinator.getState(),
       projectless: snapshot.projectless,
       power: snapshot.power,
       subscription: snapshot.subscription,
@@ -344,11 +477,25 @@ function startDesktop() {
             trusted: windowController.trusted,
           });
           startupTraceMain.advance("network_policy");
-          await Promise.all(
-            [session.defaultSession, session.fromPartition("persist:areal-embedded-browser")].map(
-              (target) => applyDesktopSessionNetworkPolicy(target, startupSettings),
-            ),
-          );
+          if (settingsError) {
+            // library.json 损坏时保持网络策略降级（阻断外部连接），避免未校验配置放行外连。
+            appliedNetworkPolicyKey = "__unreadable__";
+            await syncDesktopNetworkPolicies(
+              {},
+              {
+                configUnreadable: true,
+                unreadableMessage:
+                  "桌面配置文件（library.json）损坏或不可读，已阻断外部连接；请先在设置中修复后再重试。",
+              },
+            );
+          } else {
+            appliedNetworkPolicyKey = JSON.stringify({
+              httpProxy: startupSettings?.httpProxy ?? "",
+              httpProxyNoProxy: startupSettings?.httpProxyNoProxy ?? "",
+              httpProxyCaCertPath: startupSettings?.httpProxyCaCertPath ?? "",
+            });
+            await syncDesktopNetworkPolicies(startupSettings ?? {});
+          }
           startupTraceMain.advance("protocol_setup");
           require("../ipc/generated/host-ticket.cjs").registerHostTicket({
             home: cfg.serviceOptions(app).hostHome,
@@ -383,7 +530,17 @@ function startDesktop() {
           const connectBackend = async () => {
             // 重新打开应用是显式连接；成功连接过的窗口才按自动重连保留停止意图。
             await serviceBackend.init({ automatic: connectedOnce });
-            if (serviceBackend.status.connected) connectedOnce = true;
+            if (serviceBackend.status.connected) {
+              connectedOnce = true;
+              void serviceBackend
+                .readHostHealthSummary()
+                .then((summary) => {
+                  if (summary && typeof summary === "object") {
+                    recallCoordinator.setOnline(summary);
+                  }
+                })
+                .catch(() => {});
+            }
           };
 
           /** @type {typeof import("./native-browser-tools")} */
@@ -460,10 +617,32 @@ function startDesktop() {
                 void updates.install();
             }
           };
+          // 原生安装准备失败时后端已经过安全停止并置位 exitReady：
+          // 显式撤销退出态覆盖页并重拉应用（或重连未销毁后端），绝不再次打开停止确认框。
+          const recoverAfterInstallFailure = async () => {
+            quitCoordinator.recoverFromInstallFailure();
+            if (serviceBackend.disposed) {
+              app.relaunch();
+              app.exit(0);
+              return;
+            }
+            await serviceBackend.init({ automatic: false });
+            publish();
+            windowController.revealWindow({ checkBundle: false });
+          };
           const updater = (updates = setupUpdater({
             recoverInstall,
+            recoverAfterInstallFailure,
             hasWork: hasUpdateWork,
             onState: (state) => {
+              if (state?.status === "error") {
+                diagnostics.record({
+                  type: "operation",
+                  name: "updater",
+                  outcome: "failed",
+                  code: "UPDATER_ERROR",
+                });
+              }
               const window = windowController.getWindow();
               if (window && !window.isDestroyed())
                 sendDesktopEvent(window.webContents, "areal-core:update-changed", state);
@@ -516,6 +695,7 @@ function startDesktop() {
             requestStopService,
             updater,
             recoverInstall,
+            retryNetworkPolicy: retryDesktopNetworkPolicies,
           });
 
           Menu.setApplicationMenu(

@@ -6,7 +6,37 @@ use std::time::{Duration, Instant};
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_API_TIMEOUT: Duration = Duration::from_secs(45);
 const UPLOAD_API_TIMEOUT: Duration = Duration::from_secs(90);
+const MAX_PROBE_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
+
+/// 流式分块读取响应体并在分配前强制限制总字节数，避免上游异常返回超大响应体拖垮共享 Host 内存。
+pub(crate) async fn read_bounded_body(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, GatewayTransportError> {
+    if resp
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return Err(GatewayTransportError("Bot 服务响应体超过上限".into()));
+    }
+    let initial_cap = resp
+        .content_length()
+        .map(|len| (len as usize).min(max_bytes).min(64 * 1024))
+        .unwrap_or(0);
+    let mut buf = Vec::with_capacity(initial_cap);
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|err| GatewayTransportError(format!("读取 Bot 服务响应中断：{err}")))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(GatewayTransportError("Bot 服务响应体超过上限".into()));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct GatewayHttpResponse {
@@ -45,8 +75,23 @@ impl GatewayHttpClient {
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 let latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
-                let text = resp.text().await.unwrap_or_default();
-                let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                let parsed: Value = match read_bounded_body(resp, MAX_PROBE_RESPONSE_BYTES).await {
+                    Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+                    Err(err) => {
+                        return json!({
+                            "ok": false,
+                            "status": status,
+                            "latencyMs": latency_ms,
+                            "version": "",
+                            "arenaEnabled": false,
+                            "modelEnabled": false,
+                            "mcpEnabled": false,
+                            "pushEnabled": false,
+                            "keepAliveMode": "",
+                            "message": err.0,
+                        });
+                    }
+                };
                 let ok = (200..300).contains(&status) && parsed["ok"].as_bool().unwrap_or(true);
                 let message = if ok {
                     format!("已连通（{latency_ms}ms）")
@@ -88,7 +133,7 @@ impl GatewayHttpClient {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn request(
+    pub(crate) fn build_request(
         &self,
         method: Method,
         base_url: &str,
@@ -97,7 +142,7 @@ impl GatewayHttpClient {
         session_token: Option<&str>,
         body: Option<&Value>,
         timeout_override: Option<Duration>,
-    ) -> Result<GatewayHttpResponse, GatewayTransportError> {
+    ) -> anyhow::Result<reqwest::Request> {
         let url = format!("{}{}", base_url.trim_end_matches('/'), path);
         let timeout = timeout_override.unwrap_or_else(|| {
             if path.ends_with("/attachments") {
@@ -116,21 +161,22 @@ impl GatewayHttpClient {
         if let Some(payload) = body {
             req = req.header("Content-Type", "application/json").json(payload);
         }
+        req.build().map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))
+    }
 
-        let resp = req
-            .send()
+    pub(crate) async fn execute(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<GatewayHttpResponse, GatewayTransportError> {
+        let resp = self
+            .client
+            .execute(request)
             .await
             .map_err(|err| GatewayTransportError(format!("请求 Bot 服务失败：{err}")))?;
 
         let status = resp.status().as_u16();
         let ok = resp.status().is_success();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|err| GatewayTransportError(format!("读取 Bot 服务响应中断：{err}")))?;
-        if bytes.len() > MAX_RESPONSE_BYTES {
-            return Err(GatewayTransportError("Bot 服务响应体超过上限".into()));
-        }
+        let bytes = read_bounded_body(resp, MAX_RESPONSE_BYTES).await?;
 
         let parsed: Value = if bytes.is_empty() {
             Value::Null
@@ -166,5 +212,30 @@ impl GatewayHttpClient {
             error,
             code,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn request(
+        &self,
+        method: Method,
+        base_url: &str,
+        path: &str,
+        api_token: Option<&str>,
+        session_token: Option<&str>,
+        body: Option<&Value>,
+        timeout_override: Option<Duration>,
+    ) -> Result<GatewayHttpResponse, GatewayTransportError> {
+        let built = self
+            .build_request(
+                method,
+                base_url,
+                path,
+                api_token,
+                session_token,
+                body,
+                timeout_override,
+            )
+            .map_err(|err| GatewayTransportError(format!("请求 Bot 服务失败：{err}")))?;
+        self.execute(built).await
     }
 }

@@ -561,9 +561,9 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
     let mut log_lease = None;
     let log = if args.tui || args.desktop {
         fs::create_dir_all(&data)?;
-        let (log, lease) = super::retention::create_log(&data)?;
+        let (log, lease) = super::retention::create_log_async(data.clone()).await?;
         log_lease = Some(lease);
-        if super::retention::logs(&data).is_err() {
+        if super::retention::logs_async(data.clone()).await.is_err() {
             eprintln!("Could not clean retained launcher logs");
         }
         eprintln!(
@@ -592,7 +592,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         }
     }
     drop(log_lease);
-    if log.is_some() && super::retention::logs(&data).is_err() {
+    if log.is_some() && super::retention::logs_async(data.clone()).await.is_err() {
         eprintln!("Could not clean retained launcher logs");
     }
     result
@@ -660,8 +660,9 @@ async fn launch(
             );
         }
     }
-    let (temporary, _state_lease) =
-        super::retention::launcher_state(data).context("create launcher state")?;
+    let (temporary, _state_lease) = super::retention::launcher_state_async(data.to_path_buf())
+        .await
+        .context("create launcher state")?;
     let ready = args
         .ready_file
         .clone()
@@ -933,10 +934,10 @@ async fn supervise(
             return Ok((true, false));
         }
         tokio::select! { _ = terminate.recv() => return Ok((true, false)), _ = interrupt.recv() => return Ok((true, false)), _ = tokio::time::sleep(Duration::from_millis(50)) => {} }
-        bound_log(log);
+        bound_log_async(log).await;
         if last_log_cleanup.elapsed() >= Duration::from_secs(60) {
             if let Some(path) = log {
-                let _ = super::retention::logs(path.parent().unwrap());
+                let _ = super::retention::logs_async(path.parent().unwrap().to_path_buf()).await;
             }
             last_log_cleanup = Instant::now();
         }
@@ -1011,10 +1012,10 @@ async fn supervise(
             break false;
         }
         tokio::select! { _ = terminate.recv() => break false, _ = interrupt.recv() => break false, _ = tokio::time::sleep(Duration::from_millis(50)) => {} }
-        bound_log(log);
+        bound_log_async(log).await;
         if last_log_cleanup.elapsed() >= Duration::from_secs(60) {
             if let Some(path) = log {
-                let _ = super::retention::logs(path.parent().unwrap());
+                let _ = super::retention::logs_async(path.parent().unwrap().to_path_buf()).await;
             }
             last_log_cleanup = Instant::now();
         }
@@ -1029,9 +1030,9 @@ async fn supervise(
     Ok((false, unexpected_core_exit))
 }
 
-fn bound_log(path: Option<&Path>) {
+async fn bound_log_async(path: Option<&Path>) {
     if let Some(path) = path {
-        super::retention::bound_log(path);
+        super::retention::bound_log_async(path.to_path_buf()).await;
     }
 }
 

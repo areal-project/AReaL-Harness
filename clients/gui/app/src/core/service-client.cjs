@@ -93,6 +93,8 @@ class SharedCoreBackend {
     this.identity = undefined;
     /** @type {unknown} */
     this.controlState = undefined;
+    this.controlCorrupt = false;
+    this.controlForeign = false;
     this.unidentifiedStop = false;
     /** @type {string|null|undefined} */
     this.lifecycleError = undefined;
@@ -120,6 +122,8 @@ class SharedCoreBackend {
     this.nativeBrowserSource = undefined;
     /** @type {Record<string,unknown>} */
     this.nativeNetworkSettings = {};
+    this.nativeNetworkSettingsVerified = false;
+    this.libraryAvailable = false;
     /** @type {Map<string,import('./native-host-transport').DesktopThreadScope>} */
     this.nativeBrowserScopes = new Map();
     /** @type {((frame:import('./native-host-transport').DesktopCallback,signal:AbortSignal)=>Promise<unknown>)|undefined} */
@@ -229,6 +233,8 @@ class SharedCoreBackend {
     this.nativeBrowserEpoch = undefined;
     this.nativeBrowserSource = undefined;
     this.nativeNetworkSettings = {};
+    this.nativeNetworkSettingsVerified = false;
+    this.libraryAvailable = false;
     const original = this.nativeBrowser;
     this.nativeBrowser = undefined;
     this.nativeBrowserConnecting = undefined;
@@ -290,6 +296,7 @@ class SharedCoreBackend {
       onNetworkSettings: (settings) => {
         if (this.nativeBrowserEpoch !== epoch || this.disposed) return;
         this.nativeNetworkSettings = settings;
+        this.nativeNetworkSettingsVerified = true;
         this.onChange();
       },
       onClosed: () => {
@@ -370,6 +377,7 @@ class SharedCoreBackend {
       return;
     const navigation = shell.navigation.find((source) => source.sourceId === sourceId);
     if (!navigation) throw new Error("Original native GUI navigation unavailable");
+    this.libraryAvailable = navigation.state === "available";
     this.value = {
       library:
         navigation.state === "available"
@@ -427,6 +435,7 @@ class SharedCoreBackend {
         ...this.value.library,
         settings: { ...this.value.library.settings, ...this.nativeNetworkSettings },
       },
+      networkSettingsVerified: this.nativeNetworkSettingsVerified && this.libraryAvailable,
       desktopCapabilities,
       serviceSummary: {
         state: this.status.connected ? "running" : this.serviceExited ? "stopped" : "unknown",
@@ -507,15 +516,39 @@ class SharedCoreBackend {
   get controlPath() {
     return join(this.app.getPath("userData"), "service-control.json");
   }
+  /**
+   * 显式区分四种控制文件状态：
+   * - 缺失（ENOENT）：返回 `null`
+   * - 有效当前 home：返回合法控制对象（含 `references` / `state`）
+   * - 有效他目录 home：返回 `{ foreignControl: true, home }`
+   * - 损坏（含 `{}`、缺少 `home`、字段结构非法或 JSON 语法错误）：返回 `{ corruptControl: true }`
+   * @returns {Promise<Record<string,unknown>|null>}
+   */
   async readControl() {
     try {
       /** @type {unknown} */
       const control = JSON.parse(await readFile(this.controlPath, "utf8"));
-      if (control == null) throw new Error("后台操作引用损坏，请保留记录并检查原后台");
-      return record(control) && control.home === (await realpath(this.home)) ? control : null;
+      if (
+        !record(control) ||
+        typeof control.home !== "string" ||
+        !control.home.trim() ||
+        !lifecycleControl.isValidCurrentControlRecord(control)
+      ) {
+        return { corruptControl: true };
+      }
+      let currentHome = this.home;
+      try {
+        currentHome = await realpath(this.home);
+      } catch {
+        currentHome = this.home;
+      }
+      if (control.home !== currentHome) {
+        return { foreignControl: true, home: control.home };
+      }
+      return control;
     } catch (error) {
       if (desktopError(error).code === "ENOENT") return null;
-      throw error;
+      return { corruptControl: true };
     }
   }
   /** @param {{automatic?:boolean}} [options] @returns {Promise<void>} */
@@ -536,6 +569,17 @@ class SharedCoreBackend {
     this.connecting = (async () => {
       const control = await this.readControl();
       if (this.disposed) throw new Error("GUI 连接已关闭");
+      if (control && "corruptControl" in control && control.corruptControl === true) {
+        this.controlCorrupt = true;
+        this.connectionState = {
+          state: "unavailable",
+          recovery: "check",
+          message: lifecycleControl.corruptControlMessage,
+        };
+        this.onChange();
+        return;
+      }
+      this.controlCorrupt = false;
       this.loadReferences(control);
       if (automatic && this.controlState === "stopped") {
         this.connectionState = {
@@ -626,7 +670,12 @@ class SharedCoreBackend {
         this.hostStopResources.clear();
         await this.persistReferences();
       }
-      if (!this.lifecycleReferences.size && !this.hostUpdateReference) {
+      if (
+        !this.lifecycleReferences.size &&
+        !this.hostUpdateReference &&
+        !this.controlCorrupt &&
+        !this.controlForeign
+      ) {
         await rm(this.controlPath, { force: true });
         this.controlState = null;
       }
@@ -1166,6 +1215,30 @@ class SharedCoreBackend {
       if (!this.options.hostHome) throw new Error("Host home 尚未配置");
       await client.connect(this.options.hostHome);
       return await client.activity();
+    } finally {
+      client.close();
+    }
+  }
+  async collectHostDiagnostics() {
+    const client = new HostClient();
+    try {
+      if (!this.options.hostHome) return null;
+      await client.connect(this.options.hostHome);
+      return await client.diagnosticsCollect();
+    } catch {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+  async readHostHealthSummary() {
+    const client = new HostClient();
+    try {
+      if (!this.options.hostHome) return null;
+      await client.connect(this.options.hostHome);
+      return await client.diagnosticsHealthSummary();
+    } catch {
+      return null;
     } finally {
       client.close();
     }

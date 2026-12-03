@@ -54,11 +54,57 @@ fn import_preserves_original_records_and_fractional_activity_without_overwriting
     assert_eq!(value["since"], 1.0);
     std::fs::write(&p.path, b"{broken").unwrap();
     let mut corrupt = Projection::load(root.path());
-    assert!(corrupt.import(&imported).is_err());
+    // 损坏文件已被原子归档为 *.corrupt.*.bak，原字节完整保留且重建后可继续正常写入。
+    assert!(!corrupt.read_only);
+    let backups: Vec<_> = std::fs::read_dir(p.path.parent().unwrap())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("analytics.json.corrupt.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{broken");
     corrupt.turn("p", "thread", &json!({"id":"new"}), Some(day(now())));
     corrupt.flush();
-    assert_eq!(std::fs::read(&p.path).unwrap(), b"{broken");
-    assert!(corrupt.summary(now())["error"].is_string());
+    assert!(corrupt.summary(now())["error"].is_null());
+}
+
+#[test]
+fn bounded_rolling_window_keeps_serialized_analytics_under_192_kib() {
+    let root = tempfile::tempdir().unwrap();
+    let mut p = Projection::load(root.path());
+    for i in 0..4000usize {
+        let day_str = format!("2026-{:02}-{:02}", (i / 360) % 12 + 1, (i % 28) + 1);
+        p.turn(
+            "project-alpha-long-identifier",
+            "thread-beta-long-identifier",
+            &json!({
+                "id": format!("turn-{i:06}"),
+                "usage": {"inputTokens": 100, "outputTokens": 50, "cachedInputTokens": 10},
+                "items": [{
+                    "id": format!("call-{i:06}"),
+                    "type": "dynamicToolCall",
+                    "tool": "skill_read",
+                    "status": "completed",
+                    "success": true,
+                    "arguments": {"skill": {"id": format!("skill-name-{i:04}")}, "resource": "SKILL.md", "offset": 0}
+                }]
+            }),
+            Some(day_str),
+        );
+    }
+    p.flush();
+    let len = std::fs::metadata(&p.path).unwrap().len() as usize;
+    assert!(
+        len < MAX_ANALYTICS_BYTES,
+        "serialized analytics must stay under 192 KiB, got {len}"
+    );
+    let reopened = Projection::load(root.path());
+    assert!(!reopened.read_only);
+    assert!(reopened.summary(now())["error"].is_null());
 }
 
 #[tokio::test(flavor = "current_thread")]

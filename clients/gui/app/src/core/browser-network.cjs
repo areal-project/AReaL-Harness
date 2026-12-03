@@ -61,6 +61,7 @@ class WorkspaceNetworkPolicy {
     /** @type {Map<number,FrameGrant>} */
     this.frameGrants = new Map();
     this.active = true;
+    this.externalNetworkBlocked = false;
   }
   /** @param {URL} url */
   isControl(url) {
@@ -148,11 +149,22 @@ class WorkspaceNetworkPolicy {
       ["script", "stylesheet", "image", "font", "xhr", "media"].includes(details.resourceType)
     );
   }
+  /** @param {boolean} blocked */
+  setExternalNetworkBlocked(blocked) {
+    this.externalNetworkBlocked = blocked === true;
+  }
+  /** @param {URL} url */
+  isLocalLoopback(url) {
+    if (["areal-ui:", "devtools:", "data:", "blob:", "about:"].includes(url.protocol)) return true;
+    const host = url.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  }
   /** @param {NetworkRequest} details */
   permits(details) {
     if (this.permitsDevTools(details)) return true;
     const url = networkUrl(details.url, details.resourceType);
     if (!this.active || !url || this.isControl(url)) return false;
+    if (this.externalNetworkBlocked && !this.isLocalLoopback(url)) return false;
     const document = this.documentRequest(details);
     if (document && !document.allow) return false;
     if (details.webContentsId === undefined || !this.frameGrants.has(details.webContentsId))

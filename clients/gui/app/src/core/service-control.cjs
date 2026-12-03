@@ -194,15 +194,64 @@ function lifecycleProjection() {
   };
 }
 
+const corruptControlMessage =
+  "后台控制记录（service-control.json）已损坏，已保留原文件并阻止自动启动或覆盖；请检查后台状态或导出诊断后再显式恢复。";
+
+function corruptControlError() {
+  return Object.assign(new Error(corruptControlMessage), { code: "CONTROL_CORRUPT" });
+}
+
+/** 校验当前 home 对应的控制文件结构是否合法，防止空对象或损坏字段绕过损坏守卫。 @param {Record<string,unknown>} control */
+function isValidCurrentControlRecord(control) {
+  if (control.version === 2 || control.version === 3) {
+    if (control.hostUpdate != null) {
+      const update = control.hostUpdate;
+      if (
+        !record(update) ||
+        !["requestId", "hostId", "generation", "targetVersion"].every(
+          (key) => typeof update[key] === "string",
+        ) ||
+        !["prepare", "apply"].includes(String(update.action))
+      )
+        return false;
+    }
+    try {
+      readReferences(control.references);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+  return control.state === "stopped" || control.state === "unconfirmed";
+}
+
 /** @this {Backend} */
 async function persistReferences() {
   const write = async () => {
+    if (this.controlCorrupt) throw corruptControlError();
+    let existingForeign = this.controlForeign;
+    if (typeof this.readControl === "function") {
+      const existing = await this.readControl();
+      if (existing && typeof existing === "object" && existing.corruptControl === true) {
+        this.controlCorrupt = true;
+        throw corruptControlError();
+      }
+      existingForeign = Boolean(
+        existing && typeof existing === "object" && existing.foreignControl === true,
+      );
+      this.controlForeign = existingForeign;
+    }
     if (this.unidentifiedStop)
       throw Object.assign(new Error(originalDesktopMessage), { code: "LIFECYCLE_INCOMPLETE" });
     await mkdir(this.app.getPath("userData"), { recursive: true, mode: 0o700 });
     if (!this.lifecycleReferences.size && !this.hostReferences.size && !this.hostUpdateReference) {
-      await rm(this.controlPath, { force: true });
+      if (!existingForeign) await rm(this.controlPath, { force: true });
       return;
+    }
+    if (existingForeign) {
+      throw Object.assign(new Error("后台控制记录属于其他工作目录，已保留原文件并阻止覆盖。"), {
+        code: "CONTROL_FOREIGN",
+      });
     }
     const temporary = `${this.controlPath}.${randomUUID()}.tmp`;
     try {
@@ -238,8 +287,21 @@ async function persistReferences() {
   return pending;
 }
 
-/** @this {Backend}  @param {Record<string,unknown>|null} control */
-function loadReferences(control) {
+/** @this {Backend} @param {Record<string,unknown>|null} rawControl */
+function loadReferences(rawControl) {
+  if (rawControl && "corruptControl" in rawControl && rawControl.corruptControl === true) {
+    this.controlCorrupt = true;
+    throw corruptControlError();
+  }
+  this.controlCorrupt = false;
+  if (rawControl && "foreignControl" in rawControl && rawControl.foreignControl === true) {
+    this.controlForeign = true;
+    this.unidentifiedStop = false;
+    this.controlState = null;
+    return;
+  }
+  this.controlForeign = false;
+  const control = record(rawControl) ? rawControl : null;
   this.unidentifiedStop = control?.state === "unconfirmed";
   if (control?.version === 2 || control?.version === 3) {
     if (control.hostUpdate != null) {
@@ -563,6 +625,9 @@ async function hostUpdate(request) {
   }
 }
 module.exports = {
+  corruptControlMessage,
+  corruptControlError,
+  isValidCurrentControlRecord,
   originalDesktopMessage,
   hostUpdate,
   persistReferences,

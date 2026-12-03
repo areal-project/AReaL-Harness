@@ -348,10 +348,13 @@ async fn started_service(directory: &Path, child_pid: Option<u32>) -> Result<Opt
 }
 
 fn recovery_proof(directory: &Path, service: &Service) -> Result<storage::CrashReceipt> {
-    ensure!(
-        !storage::has_admitted_stop_receipt(directory, &service.identity)?,
-        "explicitStopIntent"
-    );
+    match storage::check_admitted_stop_receipt(directory, &service.identity) {
+        storage::AdmittedStopCheck::Found => bail!("explicitStopIntent"),
+        storage::AdmittedStopCheck::Unknown(reason) => {
+            bail!("stopReceiptUnreadable: {reason}")
+        }
+        storage::AdmittedStopCheck::NotFound => {}
+    }
     ensure!(
         service.state != State::Ready && service.state != State::Stopping,
         "serviceStillRunning"
@@ -887,9 +890,18 @@ pub async fn list(root: &Path) -> Result<Vec<Service>> {
         match status(root, &id).await {
             Ok(service) => out.push(service),
             Err(_) => {
-                let mut record: Service = storage::read(&entry.path().join("service.json"))?;
-                record.state = State::Unavailable;
-                out.push(record);
+                // 单项 service.json 损坏时仅跳过该项并记录诊断，不阻断其余健康服务列出。
+                match storage::read::<Service>(&entry.path().join("service.json")) {
+                    Ok(mut record) => {
+                        record.state = State::Unavailable;
+                        out.push(record);
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "local-service: skipping corrupt service record for {id}: {error}"
+                        );
+                    }
+                }
             }
         }
     }

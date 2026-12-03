@@ -12,9 +12,40 @@ import { call, type Action, type PlatformServices, type Snapshot } from "../serv
 import { conversationCatalog } from "./conversationCatalog.js";
 import { markRendererStartup } from "./startupTiming.js";
 import { isProjectHibernated } from "./userStates.js";
-type InitialLocation =
-  | { kind: "automatic" | "projectless" }
+import { consumeSkipRestoredSession } from "../resilience/crashBreaker.js";
+import { safeReadString, safeRemoveItem, safeWritePreference } from "../resilience/safeStorage.js";
+export type InitialLocation =
+  | { kind: "automatic" | "projectless" | "safeEmpty" }
   | { kind: "project"; projectId: string; threadId: string };
+
+/**
+ * 解析初始会话定位：触发安全模式时显式返回 `safeEmpty`，跳过记忆的坏会话。
+ */
+export function resolveInitialLocation(skipRestored: boolean): InitialLocation {
+  if (skipRestored) return { kind: "safeEmpty" };
+  const saved = safeReadString("areal-gui:project");
+  return saved === null
+    ? { kind: "automatic" }
+    : saved === ""
+      ? { kind: "projectless" }
+      : {
+          kind: "project",
+          projectId: saved,
+          threadId: safeReadString(`areal-gui:thread:${saved}`) ?? "",
+        };
+}
+
+/**
+ * 解析项目同步时的默认线程：处于安全模式空态（`safeEmpty`）时绝不自动重开记忆中的坏会话，
+ * 直至用户显式选择会话才解除。
+ */
+export function resolveSynchronizedThread(
+  projectId: string | undefined,
+  safeEmpty: boolean,
+): string {
+  if (!projectId || safeEmpty) return "";
+  return safeReadString(`areal-gui:thread:${projectId}`) ?? "";
+}
 type RestorationState = RestorationOwner & {
   pending: boolean;
   error: string;
@@ -105,18 +136,11 @@ export function useSessionNavigation(
       ),
     [],
   );
-  const [initialLocation] = useState<InitialLocation>(() => {
-    const saved = localStorage.getItem("areal-gui:project");
-    return saved === null
-      ? { kind: "automatic" }
-      : saved === ""
-        ? { kind: "projectless" }
-        : {
-            kind: "project",
-            projectId: saved,
-            threadId: localStorage.getItem(`areal-gui:thread:${saved}`) ?? "",
-          };
-  });
+  const [initialLocation] = useState<InitialLocation>(() =>
+    resolveInitialLocation(consumeSkipRestoredSession()),
+  );
+  // 安全模式下跳过自动恢复上次可能触发崩溃的会话，直至用户显式切换会话才解除。
+  const safeEmptyRef = useRef(initialLocation.kind === "safeEmpty");
   const [projectId, setProjectId] = useState(
     initialLocation.kind === "project" ? initialLocation.projectId : "",
   );
@@ -599,19 +623,18 @@ export function useSessionNavigation(
     if (snapshot.connection?.state !== "ready" || selectionReady) return;
     markRendererStartup("selection_ready", {
       hasProject: !!project?.id,
-      hasThread: !!localStorage.getItem(`areal-gui:thread:${project?.id ?? ""}`),
+      hasThread: !!safeReadString(`areal-gui:thread:${project?.id ?? ""}`),
     });
     setSelectedProject(project?.id ?? "");
     if (!project?.id) {
       setProjectId("");
       setThreadId("");
-      localStorage.setItem("areal-gui:project", "");
+      safeWritePreference("areal-gui:project", "");
       return;
     }
     setProjectId(project.id);
-    localStorage.setItem("areal-gui:project", project.id);
-    const remembered = localStorage.getItem(`areal-gui:thread:${project.id}`);
-    setThreadId(remembered ?? "");
+    safeWritePreference("areal-gui:project", project.id);
+    setThreadId(resolveSynchronizedThread(project.id, safeEmptyRef.current));
   };
   const synchronizeRestoration = () => {
     if (
@@ -734,10 +757,11 @@ export function useSessionNavigation(
       )
         return;
       pendingSelection.current = undefined;
+      safeEmptyRef.current = false;
       setNoProject(false);
       setProjectId(pid);
       setThreadId(id);
-      localStorage.setItem(`areal-gui:thread:${pid}`, id);
+      safeWritePreference(`areal-gui:thread:${pid}`, id);
       return;
     }
     const isCloud = Boolean(
@@ -796,34 +820,37 @@ export function useSessionNavigation(
       )
         return;
       pendingSelection.current = undefined;
+      safeEmptyRef.current = false;
       setNoProject(false);
       setProjectId(pid);
       setThreadId(id);
-      localStorage.setItem(`areal-gui:thread:${pid}`, id);
+      safeWritePreference(`areal-gui:thread:${pid}`, id);
       await restoring;
       return;
     }
     pendingSelection.current = undefined;
+    safeEmptyRef.current = false;
     setNoProject(false);
     setProjectId(pid);
     setThreadId(id);
-    localStorage.setItem(`areal-gui:thread:${pid}`, id);
+    safeWritePreference(`areal-gui:thread:${pid}`, id);
     // 选择保留到下次握手；离线时不向旧 Host 发起打开或预热。
     if (services.reads && services.reads.status().connection !== "ready") return;
     await restoreConversation(owner, target?.state?.connected ? "open" : "connect");
   };
   const selectDraft = (pid: string | undefined) => {
     pendingSelection.current = undefined;
+    safeEmptyRef.current = false;
     beginSessionLoad("");
     if (services.recoverPersistedHistory) {
       restorationAttempt.current = undefined;
       void services.recoverPersistedHistory(null).catch(() => {});
     }
-    if (pid) localStorage.removeItem(`areal-gui:thread:${pid}`);
+    if (pid) safeRemoveItem(`areal-gui:thread:${pid}`);
     setNoProject(!pid);
     setProjectId(pid ?? "");
     setThreadId("");
-    if (!pid) localStorage.setItem("areal-gui:project", "");
+    if (!pid) safeWritePreference("areal-gui:project", "");
   };
   return {
     resourceBrowsing,

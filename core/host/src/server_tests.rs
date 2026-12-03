@@ -1937,3 +1937,909 @@ async fn reconcile_preserves_settled_blocked_and_closes_not_started_crash_window
         })
         .await;
 }
+
+fn backdate_past_retention(path: &std::path::Path) {
+    use std::ffi::CString;
+    let cpath = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    let old = libc::timeval {
+        tv_sec: 1_600_000_000,
+        tv_usec: 0,
+    };
+    let times = [old, old];
+    assert_eq!(unsafe { libc::utimes(cpath.as_ptr(), times.as_ptr()) }, 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_on_missing_receipt()
+{
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    storage::private_dir(&host.home.join("host/operations")).unwrap();
+
+    // 场景 A：已完成更新的回执超过 24h 保留期；先 settle_update_start 清理指针，再 prune 回收过期回执。
+    let completed_id = uuid::Uuid::new_v4().to_string();
+    let completed_op = wire::operation_path(&host.home, &completed_id);
+    storage::write(
+        &completed_op,
+        &Operation {
+            digest: "d1".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": completed_id,
+                "method": "host.update",
+                "action": "apply",
+                "state": "completed"
+            }),
+            evidence: json!({"stopDispatch": "started"}),
+        },
+    )
+    .unwrap();
+    backdate_past_retention(&completed_op);
+    let pointer = host.home.join("host/update.json");
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": uuid::Uuid::new_v4().to_string(),
+            "applyRequestId": completed_id
+        }),
+    )
+    .unwrap();
+    host.settle_update_start().unwrap();
+    assert!(
+        !pointer.exists(),
+        "completed update pointer should be cleared"
+    );
+    prune_expired_operations(&host.home, None).unwrap();
+    assert!(
+        !completed_op.exists(),
+        "expired settled op should be pruned after pointer cleared"
+    );
+
+    // 场景 B：停止已派发但原更新回执缺失；Host 启动不崩溃，保留 update.json 与 UNKNOWN，并阻断冲突更新/停止。
+    let missing_apply = uuid::Uuid::new_v4().to_string();
+    let surviving_prepare = uuid::Uuid::new_v4().to_string();
+    let surviving_prepare_op = wire::operation_path(&host.home, &surviving_prepare);
+    storage::write(
+        &surviving_prepare_op,
+        &Operation {
+            digest: "d2".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": surviving_prepare,
+                "method": "host.update.prepare",
+                "state": "completed"
+            }),
+            evidence: json!({}),
+        },
+    )
+    .unwrap();
+    backdate_past_retention(&surviving_prepare_op);
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": missing_apply
+        }),
+    )
+    .unwrap();
+    host.settle_update_start().unwrap();
+    assert!(
+        pointer.exists(),
+        "missing receipt must preserve host/update.json"
+    );
+    prune_expired_operations(&host.home, None).unwrap();
+    assert!(
+        surviving_prepare_op.exists(),
+        "protected prepare receipt referenced by preserved update.json must not be pruned"
+    );
+    assert!(updates::restart_pending(&host.home).unwrap());
+    let status = host.update_status().unwrap();
+    assert_eq!(status["operation"]["state"], "admissionUnknown");
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    // 场景 B1：通过真实 stop_host 入口传入原缺失 apply ID，也必须被拒绝且不能写入新 stop 回执。
+    let stop_with_apply_id = host
+        .stop_host(Stop {
+            request_id: missing_apply.clone(),
+            expected_generation: host.identity.generation.clone(),
+            project_id: None,
+            service_generation: None,
+            strategy: StopStrategy::IfIdle,
+            suppress_scheduling: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(stop_with_apply_id.to_string().contains("stopInProgress"));
+    assert!(host.receipt(&missing_apply).unwrap().is_none());
+
+    // 场景 B2：apply 回执存在且 stopDispatch=started，但关联 stop 回执缺失；
+    // 通过真实 stop_host 入口传入原 stop ID 也必须被拒绝，且 update_status 必须报 admissionUnknown。
+    let missing_stop_id = uuid::Uuid::new_v4().to_string();
+    let active_apply_id = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &wire::operation_path(&host.home, &active_apply_id),
+        &Operation {
+            digest: "d-active-apply".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": active_apply_id,
+                "method": "host.update",
+                "hostId": host.identity.host_id,
+                "generation": host.identity.generation,
+                "targetVersion": "9.9.9",
+                "action": "apply",
+                "stopRequestId": missing_stop_id,
+                "state": "acceptedPending"
+            }),
+            evidence: json!({"stopDispatch": "started", "target": {}}),
+        },
+    )
+    .unwrap();
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": active_apply_id
+        }),
+    )
+    .unwrap();
+    let status_missing_stop = host.update_status().unwrap();
+    assert_eq!(
+        status_missing_stop["operation"]["state"],
+        "admissionUnknown"
+    );
+    let stop_with_missing_stop_id = host
+        .stop_host(Stop {
+            request_id: missing_stop_id.clone(),
+            expected_generation: host.identity.generation.clone(),
+            project_id: None,
+            service_generation: None,
+            strategy: StopStrategy::IfIdle,
+            suppress_scheduling: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        stop_with_missing_stop_id
+            .to_string()
+            .contains("stopInProgress")
+    );
+    assert!(host.receipt(&missing_stop_id).unwrap().is_none());
+
+    // 场景 B3：prepare-only 指针引用的 prepare 回执缺失，或为 `{"digest":"x","receipt":{}}` 结构损坏记录时，
+    // 均必须阻断冲突更新/停止，且 update_status 必须报 admissionUnknown。
+    let missing_prepare = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": missing_prepare,
+            "applyRequestId": null
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    storage::write(
+        &wire::operation_path(&host.home, &missing_prepare),
+        &json!({"digest": "x", "receipt": {}}),
+    )
+    .unwrap();
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    assert_eq!(
+        host.update_status().unwrap()["operation"]["state"],
+        "admissionUnknown"
+    );
+    let stop_after_bad_prepare = host
+        .stop_host(Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            project_id: None,
+            service_generation: None,
+            strategy: StopStrategy::IfIdle,
+            suppress_scheduling: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        stop_after_bad_prepare
+            .to_string()
+            .contains("stopInProgress")
+    );
+
+    // 场景 B4：已派发关联 stop 的回执为 `{"digest":"x","receipt":{}}` 结构损坏记录时，
+    // update_status 必须报 admissionUnknown，且 stop_host 必须拒绝原 stop ID。
+    storage::write(
+        &wire::operation_path(&host.home, &missing_stop_id),
+        &json!({"digest": "x", "receipt": {}}),
+    )
+    .unwrap();
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": active_apply_id
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        host.update_status().unwrap()["operation"]["state"],
+        "admissionUnknown"
+    );
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    // 场景 B5：apply 回执仅剩 {"state":"completed"}（缺 requestId/method/action）时，
+    // 启动结算绝不可删除 update.json，且 offline_service_status / restart_pending 必须返回 Ok(true) 而非报错。
+    let partial_corrupt_apply = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &wire::operation_path(&host.home, &partial_corrupt_apply),
+        &json!({"digest": "x", "receipt": {"state": "completed"}}),
+    )
+    .unwrap();
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": partial_corrupt_apply
+        }),
+    )
+    .unwrap();
+    host.settle_update_start().unwrap();
+    assert!(
+        pointer.exists(),
+        "settle_update_start must NOT delete update.json when apply receipt lacks identity fields"
+    );
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    assert!(updates::restart_pending(&host.home).unwrap());
+    // 空回执 {} 的离线状态检查同样必须返回 Ok(true) 而不崩溃 offline_service_status。
+    storage::write(
+        &wire::operation_path(&host.home, &partial_corrupt_apply),
+        &json!({"digest": "x", "receipt": {}}),
+    )
+    .unwrap();
+    assert!(updates::restart_pending(&host.home).unwrap());
+    storage::write(
+        &host.home.join("host/service-run.json"),
+        &json!({
+            "active": false,
+            "managed": false,
+            "pid": 0,
+            "acknowledgedStopRequestId": null,
+            "crashes": [],
+            "crashLoopStopped": false
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::offline_service_status(&host.home).unwrap()["restartPending"],
+        true
+    );
+
+    // 场景 B6：多项目停止合法产生 partial / settlementIncomplete 时，apply 回执与关联 stop 回执必须被识别为合法：
+    // update_status 返回真实状态而非 admissionUnknown，且以原 stopRequestId 调用 host.stop 可进入原回执核对路径。
+    for partial_state in ["partial", "settlementIncomplete"] {
+        let partial_apply_id = uuid::Uuid::new_v4().to_string();
+        let partial_stop_id = uuid::Uuid::new_v4().to_string();
+        storage::write(
+            &wire::operation_path(&host.home, &partial_stop_id),
+            &Operation {
+                digest: "d-partial-stop".into(),
+                receipt: json!({
+                    "version": VERSION,
+                    "requestId": partial_stop_id,
+                    "method": "host.stop",
+                    "state": partial_state
+                }),
+                evidence: json!({}),
+            },
+        )
+        .unwrap();
+        storage::write(
+            &wire::operation_path(&host.home, &partial_apply_id),
+            &Operation {
+                digest: "d-partial-apply".into(),
+                receipt: json!({
+                    "version": VERSION,
+                    "requestId": partial_apply_id,
+                    "method": "host.update",
+                    "action": "apply",
+                    "targetVersion": "9.9.9",
+                    "stopRequestId": partial_stop_id,
+                    "state": partial_state
+                }),
+                evidence: json!({"stopDispatch": "started", "target": {}}),
+            },
+        )
+        .unwrap();
+        storage::write(
+            &pointer,
+            &json!({
+                "prepareRequestId": surviving_prepare,
+                "applyRequestId": partial_apply_id
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            host.update_status().unwrap()["operation"]["state"],
+            partial_state
+        );
+        assert_eq!(
+            host.reserved_update_stop().unwrap(),
+            updates::UpdateStopReservation::ExistingStop(partial_stop_id.clone())
+        );
+
+        // 对照：若 prepare-only 指针指向的 prepare 回执状态被损坏为 partial / settlementIncomplete，
+        // 必须视为结构损坏并冻结（BlockedUnknown），绝不可放行新建停止或新 prepare。
+        let bad_prepare_id = uuid::Uuid::new_v4().to_string();
+        storage::write(
+            &wire::operation_path(&host.home, &bad_prepare_id),
+            &Operation {
+                digest: "d-bad-prepare".into(),
+                receipt: json!({
+                    "version": VERSION,
+                    "requestId": bad_prepare_id,
+                    "method": "host.update",
+                    "action": "prepare",
+                    "targetVersion": "9.9.9",
+                    "state": partial_state
+                }),
+                evidence: json!({}),
+            },
+        )
+        .unwrap();
+        storage::write(&pointer, &json!({"prepareRequestId": bad_prepare_id})).unwrap();
+        assert_eq!(
+            host.reserved_update_stop().unwrap(),
+            updates::UpdateStopReservation::BlockedUnknown
+        );
+    }
+
+    // 场景 B7：host/operations 中存在名为 .tmp-bad 的残留目录时，json_records(..., true) 绝不可因 remove_file(EISDIR) 阻断启动。
+    std::fs::create_dir(host.home.join("host/operations/.tmp-bad")).unwrap();
+    let scanned = storage::json_records(&host.home.join("host/operations"), true).unwrap();
+    assert!(!scanned.is_empty());
+    // 关机路径面对残留指针也必须优雅退出而非报错。
+    host.exec_update(false).unwrap();
+}
+
+#[test]
+fn gc_pauses_when_update_pointer_schema_or_apply_receipt_is_incomplete() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    storage::private_dir(&home.join("host/operations")).unwrap();
+
+    let old_stop_id = uuid::Uuid::new_v4().to_string();
+    let old_stop_path = wire::operation_path(home, &old_stop_id);
+    storage::write(
+        &old_stop_path,
+        &Operation {
+            digest: "d-stop".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": old_stop_id,
+                "method": "host.stop",
+                "state": "completed"
+            }),
+            evidence: json!({}),
+        },
+    )
+    .unwrap();
+    backdate_past_retention(&old_stop_path);
+
+    // 场景 1：update.json 是合法 JSON `{}` 但无法反序列化为 Pending；GC 必须保守暂停，不删过期回执。
+    storage::write(&home.join("host/update.json"), &json!({})).unwrap();
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        old_stop_path.exists(),
+        "structurally invalid update.json must pause host/operations GC"
+    );
+
+    // 场景 2：update.json 合法，但引用的 apply 回执不可读，无法得知 stopRequestId；GC 同样必须暂停。
+    let missing_apply = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &home.join("host/update.json"),
+        &json!({
+            "prepareRequestId": uuid::Uuid::new_v4().to_string(),
+            "applyRequestId": missing_apply
+        }),
+    )
+    .unwrap();
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        old_stop_path.exists(),
+        "unreadable apply receipt must pause host/operations GC to protect associated stop receipt"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn startup_survives_corrupt_and_missing_associated_stop_receipt_while_serving_healthy_projects()
+ {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for corrupt_stop_file in [true, false] {
+                let root = tempfile::tempdir().unwrap();
+                let home = root.path().canonicalize().unwrap().join("home");
+                let workspace = root.path().join("workspace");
+                std::fs::create_dir(&workspace).unwrap();
+                storage::private_dir(&home.join("host/operations")).unwrap();
+                storage::private_dir(&home.join("host/projects")).unwrap();
+                // 即使 host/operations 中残留名为 .tmp-bad 的目录，Host 启动扫描也不得因 remove_file 失败而退出。
+                std::fs::create_dir(home.join("host/operations/.tmp-bad")).unwrap();
+
+                let registration = ProjectRegistration {
+                    project_id: "healthy-proj".into(),
+                    workspace: workspace.canonicalize().unwrap(),
+                    data_dir: home.join("data"),
+                    source: ProjectSource::Cli,
+                    default_binding: false,
+                };
+                storage::write(&home.join("host/projects/healthy-proj.json"), &registration)
+                    .unwrap();
+
+                let prepare_id = uuid::Uuid::new_v4().to_string();
+                let apply_id = uuid::Uuid::new_v4().to_string();
+                let stop_id = uuid::Uuid::new_v4().to_string();
+                storage::write(
+                    &wire::operation_path(&home, &apply_id),
+                    &Operation {
+                        digest: "d-apply".into(),
+                        receipt: json!({
+                            "version": VERSION,
+                            "requestId": apply_id,
+                            "method": "host.update",
+                            "hostId": "host-fixture",
+                            "generation": "old-gen",
+                            "targetVersion": "9.9.9",
+                            "action": "apply",
+                            "stopRequestId": stop_id,
+                            "state": "acceptedPending"
+                        }),
+                        evidence: json!({"stopDispatch": "started", "target": {}}),
+                    },
+                )
+                .unwrap();
+                storage::write(
+                    &home.join("host/update.json"),
+                    &json!({
+                        "prepareRequestId": prepare_id,
+                        "applyRequestId": apply_id
+                    }),
+                )
+                .unwrap();
+                if corrupt_stop_file {
+                    storage::write(
+                        &home.join("host/stop.json"),
+                        &json!({
+                            "version": VERSION,
+                            "requestId": stop_id,
+                            "method": "host.stop",
+                            "state": "acceptedPending",
+                            "preparationPending": true
+                        }),
+                    )
+                    .unwrap();
+                    std::fs::write(wire::operation_path(&home, &stop_id), b"{corrupt-stop-op")
+                        .unwrap();
+                }
+
+                let task = tokio::task::spawn_local(run_local(RunOptions {
+                    home: home.clone(),
+                    bin_dir: std::env::current_exe().unwrap().parent().unwrap().into(),
+                }));
+                let client = tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        if let Ok(client) = Client::connect_at(home.clone()).await {
+                            return client;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("Host must start despite corrupt/missing associated stop receipt");
+
+                // 健康项目仍可正常查询。
+                assert_eq!(client.list().await.unwrap(), vec![registration]);
+                // 更新状态必须明确呈现 admissionUnknown。
+                let update_status = client.update_status().await.unwrap();
+                assert_eq!(update_status["operation"]["state"], "admissionUnknown");
+                // 冲突新停止必须被拒绝。
+                let err = client
+                    .stop(
+                        &uuid::Uuid::new_v4().to_string(),
+                        &client.identity().generation,
+                        StopStrategy::IfIdle,
+                    )
+                    .await
+                    .unwrap_err();
+                assert!(
+                    format!("{err:#}").contains("stopInProgress"),
+                    "unexpected error for corrupt_stop_file={corrupt_stop_file}: {err:#}"
+                );
+
+                task.abort();
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn malformed_subscription_operation_does_not_wedge_reads_for_healthy_sources() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let host = Rc::new(schedules::tests::fixture(root.path()));
+            storage::private_dir(&host.home.join("host/subscription-operations")).unwrap();
+            // 合法 JSON 且处于 acceptedPending，但缺少 requestId（结构损坏）。
+            storage::write(
+                &host
+                    .home
+                    .join("host/subscription-operations/malformed.json"),
+                &json!({"receipt": {"state": "acceptedPending"}}),
+            )
+            .unwrap();
+
+            host.subscriptions.restoring.set(true);
+            host.restore_subscriptions().await.unwrap();
+            host.subscriptions.restoring.set(false);
+
+            // 结构损坏回执只冻结未知归属的写入，绝不卡死 restoring=true，也不阻断健康来源的只读查询。
+            let conn = ConnectionGuard {
+                host: host.clone(),
+                id: "test-conn".into(),
+                socket: -1,
+            };
+            let read_result = host
+                .subscription_dispatch(
+                    "subscription.read",
+                    json!({"sourceId": "source-healthy"}),
+                    &conn,
+                )
+                .await;
+            assert!(
+                read_result.is_ok()
+                    || !read_result
+                        .as_ref()
+                        .unwrap_err()
+                        .to_string()
+                        .contains("recovery is still in progress")
+            );
+
+            let handoff_err = host
+                .subscription_dispatch(
+                    "subscription.handoff",
+                    json!({
+                        "requestId": uuid::Uuid::new_v4().to_string(),
+                        "expectedGeneration": host.identity.generation,
+                        "sourceId": "source-healthy",
+                        "migrationId": uuid::Uuid::new_v4().to_string(),
+                        "expectedAccountRevision": 0,
+                        "expectedTransportRevision": 0,
+                        "network": {}
+                    }),
+                    &conn,
+                )
+                .await
+                .unwrap_err();
+            assert!(handoff_err.to_string().contains("operationPending"));
+
+            // 场景 2：状态损坏为 "acceptedPendin"（非合法状态枚举）也必须触发写冻结，不得跳过。
+            let root2 = tempfile::tempdir().unwrap();
+            let host2 = Rc::new(schedules::tests::fixture(root2.path()));
+            storage::private_dir(&host2.home.join("host/subscription-operations")).unwrap();
+            let req_id = uuid::Uuid::new_v4().to_string();
+            storage::write(
+                &host2
+                    .home
+                    .join("host/subscription-operations")
+                    .join(format!("{req_id}.json")),
+                &json!({
+                    "receipt": {"requestId": req_id, "method": "subscription.handoff", "state": "acceptedPendin"},
+                    "context": {"sourceId": "source-typo"}
+                }),
+            )
+            .unwrap();
+            host2.subscriptions.restoring.set(true);
+            host2.restore_subscriptions().await.unwrap();
+            host2.subscriptions.restoring.set(false);
+            let conn2 = ConnectionGuard {
+                host: host2.clone(),
+                id: "test-conn-2".into(),
+                socket: -1,
+            };
+            let typo_err = host2
+                .subscription_dispatch(
+                    "subscription.handoff",
+                    json!({
+                        "requestId": uuid::Uuid::new_v4().to_string(),
+                        "expectedGeneration": host2.identity.generation,
+                        "sourceId": "source-typo",
+                        "migrationId": uuid::Uuid::new_v4().to_string(),
+                        "expectedAccountRevision": 0,
+                        "expectedTransportRevision": 0,
+                        "network": {}
+                    }),
+                    &conn2,
+                )
+                .await
+                .unwrap_err();
+            assert!(typo_err.to_string().contains("operationPending"));
+        })
+        .await;
+}
+
+#[test]
+fn cross_directory_gc_protects_vault_operation_referenced_by_pending_subscription_handoff() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    storage::private_dir(&home.join("host/operations")).unwrap();
+    storage::private_dir(&home.join("host/vault-operations")).unwrap();
+    storage::private_dir(&home.join("host/subscription-operations")).unwrap();
+
+    let protected_vault_id = uuid::Uuid::new_v4().to_string();
+    let unprotected_vault_id = uuid::Uuid::new_v4().to_string();
+    let protected_path = home
+        .join("host/vault-operations")
+        .join(format!("{protected_vault_id}.json"));
+    let unprotected_path = home
+        .join("host/vault-operations")
+        .join(format!("{unprotected_vault_id}.json"));
+
+    storage::write(
+        &protected_path,
+        &json!({"requestId": protected_vault_id, "state": "completed"}),
+    )
+    .unwrap();
+    storage::write(
+        &unprotected_path,
+        &json!({"requestId": unprotected_vault_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&protected_path);
+    backdate_past_retention(&unprotected_path);
+
+    let sub_op_id = uuid::Uuid::new_v4().to_string();
+    let protected_port_id = uuid::Uuid::new_v4().to_string();
+    let protected_port_path = home
+        .join("host/vault-operations")
+        .join(format!("{protected_port_id}.json"));
+    storage::write(
+        &protected_port_path,
+        &json!({"requestId": protected_port_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&protected_port_path);
+    storage::write(
+        &home
+            .join("host/subscription-operations")
+            .join(format!("{sub_op_id}.json")),
+        &json!({
+            "receipt": {"requestId": sub_op_id, "method": "subscription.handoff", "state": "acceptedPending"},
+            "context": {
+                "transportRequestId": protected_vault_id,
+                "portRequestId": protected_port_id
+            }
+        }),
+    )
+    .unwrap();
+
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        protected_path.exists() && protected_port_path.exists(),
+        "vault receipts referenced by pending subscription handoff must never be pruned"
+    );
+    assert!(
+        !unprotected_path.exists(),
+        "unreferenced expired settled vault receipt should be pruned"
+    );
+
+    // 场景 2：未决 handoff 缺少 portRequestId 时，必须视为引用集不完整并暂停 vault-operations 裁剪。
+    let missing_port_vault_id = uuid::Uuid::new_v4().to_string();
+    let missing_port_vault_path = home
+        .join("host/vault-operations")
+        .join(format!("{missing_port_vault_id}.json"));
+    storage::write(
+        &missing_port_vault_path,
+        &json!({"requestId": missing_port_vault_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&missing_port_vault_path);
+    storage::write(
+        &home
+            .join("host/subscription-operations")
+            .join(format!("{sub_op_id}.json")),
+        &json!({
+            "receipt": {"requestId": sub_op_id, "method": "subscription.handoff", "state": "acceptedPending"},
+            "context": {"transportRequestId": protected_vault_id}
+        }),
+    )
+    .unwrap();
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        missing_port_vault_path.exists(),
+        "pending handoff missing portRequestId must pause vault-operations GC conservatively"
+    );
+
+    // 场景 3：subscription-operations 误成普通文件时，GC 必须成功返回且暂停裁剪，不得拖垮 Host 启动。
+    let root_bad_dir = tempfile::tempdir().unwrap();
+    let home_bad_dir = root_bad_dir.path();
+    storage::private_dir(&home_bad_dir.join("host/operations")).unwrap();
+    storage::private_dir(&home_bad_dir.join("host/vault-operations")).unwrap();
+    std::fs::write(
+        home_bad_dir.join("host/subscription-operations"),
+        b"not-a-dir",
+    )
+    .unwrap();
+    let preserved_id = uuid::Uuid::new_v4().to_string();
+    let preserved_path = home_bad_dir
+        .join("host/vault-operations")
+        .join(format!("{preserved_id}.json"));
+    storage::write(
+        &preserved_path,
+        &json!({"requestId": preserved_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&preserved_path);
+    prune_expired_operations(home_bad_dir, None).unwrap();
+    assert!(
+        preserved_path.exists(),
+        "unreadable subscription-operations path must pause vault-operations GC without failing startup"
+    );
+
+    // 场景 4：若 subscription-operations 目录存在损坏文件，必须保守跳过 vault-operations 裁剪。
+    let another_old_id = uuid::Uuid::new_v4().to_string();
+    let another_old_path = home
+        .join("host/vault-operations")
+        .join(format!("{another_old_id}.json"));
+    storage::write(
+        &another_old_path,
+        &json!({"requestId": another_old_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&another_old_path);
+    std::fs::write(
+        home.join("host/subscription-operations/corrupt.json"),
+        b"{broken",
+    )
+    .unwrap();
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        another_old_path.exists(),
+        "corrupt subscription operation must pause vault-operations GC conservatively"
+    );
+}
+
+#[test]
+fn library_store_change_quarantines_corrupt_library_and_saves_repaired_setting() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    let core_home = host.home.join("workbench/native");
+    storage::private_dir(&core_home).unwrap();
+    let library_path = core_home.join("library.json");
+    std::fs::write(&library_path, b"{corrupt-library-json").unwrap();
+
+    let updated = library_store::change(&host, "host", |doc| {
+        doc["settings"] = json!({"httpProxyCaCertPath": ""});
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(updated["settings"]["httpProxyCaCertPath"], "");
+    let backups: Vec<_> = std::fs::read_dir(&core_home)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("library.json.corrupt.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        std::fs::read(backups[0].path()).unwrap(),
+        b"{corrupt-library-json"
+    );
+    let saved: Value = storage::read(&library_path).unwrap();
+    assert_eq!(saved["settings"]["httpProxyCaCertPath"], "");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn diagnostics_collect_requires_local_manage_and_health_summary_is_scope_isolated() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let host = Rc::new(schedules::tests::fixture(root.path()));
+            let ws_a = root.path().join("ws-a");
+            let ws_b = root.path().join("ws-b");
+            std::fs::create_dir(&ws_a).unwrap();
+            std::fs::create_dir(&ws_b).unwrap();
+
+            // 制造一个宿主级 panic 与一个仅属于 proj-b 的损坏 journal。
+            let _ = crate::diagnostics::write_panic_record(
+                &host.home,
+                "host",
+                Some(("/var/tmp/secret-machine/core/host/src/server.rs", 123, 4)),
+                "   0: areal_host::server::run\n             at /var/tmp/secret-machine/core/host/src/server.rs:123:4\n",
+            );
+            storage::private_dir(&host.home.join("host/projects")).unwrap();
+            std::fs::write(
+                host.home.join("host/projects/private-client-alpha.json"),
+                b"{broken-project-body}",
+            )
+            .unwrap();
+
+            let reg_a = ProjectRegistration {
+                project_id: "proj-a".into(),
+                workspace: ws_a.canonicalize().unwrap(),
+                data_dir: host.home.join("data-a"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            let reg_b = ProjectRegistration {
+                project_id: "proj-b".into(),
+                workspace: ws_b.canonicalize().unwrap(),
+                data_dir: host.home.join("data-b"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            host.slots
+                .borrow_mut()
+                .insert("proj-a".into(), Slot::imported(reg_a));
+            let mut slot_b = Slot::imported(reg_b);
+            slot_b.uncertain_start = true;
+            host.slots.borrow_mut().insert("proj-b".into(), slot_b);
+
+            // 1. 本地管理会话（local && gui_write && manage）允许 diagnostics.collect 与完整 local healthSummary。
+            let mut local_session =
+                gateway_owner::LocalSession::new(host.clone(), "conn-local".into()).unwrap();
+            let collected = local_session
+                .request(&json!({"id": "c1", "method": "diagnostics.collect", "params": {}}))
+                .await
+                .unwrap();
+            assert_eq!(collected["mode"], "online");
+            assert_eq!(collected["panics"].as_array().unwrap().len(), 1);
+            assert_eq!(collected["quarantines"]["projectRegistrations"], 1);
+            let collected_json = serde_json::to_string(&collected).unwrap();
+            assert!(!collected_json.contains("private-client-alpha"));
+            assert!(!collected_json.contains("secret-machine"));
+
+            let local_health = local_session
+                .request(&json!({"id": "h1", "method": "diagnostics.healthSummary", "params": {}}))
+                .await
+                .unwrap();
+            assert_eq!(local_health["scope"], "local");
+            assert_eq!(local_health["degraded"], true);
+            assert_eq!(local_health["shouldPromptRecall"], true);
+            assert_eq!(local_health["recentPanicCount"], 1);
+            assert!(local_health["quarantinedCount"].as_u64().unwrap_or(0) >= 1);
+
+            // 2. 未授权浏览器设备对 diagnostics.collect 与 diagnostics.healthSummary 均被拒绝（FORBIDDEN）。
+            let mut browser_session = gateway_owner::LocalSession::browser_with_key(
+                host.clone(),
+                "conn-browser".into(),
+                "browser-unapproved".into(),
+                [0u8; 32],
+            )
+            .unwrap();
+            let err = browser_session
+                .request(&json!({"id": "c2", "method": "diagnostics.collect", "params": {}}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("FORBIDDEN"));
+            let err_health = browser_session
+                .request(&json!({"id": "h2", "method": "diagnostics.healthSummary", "params": {}}))
+                .await
+                .unwrap_err();
+            assert!(err_health.to_string().contains("FORBIDDEN"));
+        })
+        .await;
+}

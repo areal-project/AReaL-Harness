@@ -26,6 +26,11 @@ import { queueText, type QueueEditInput } from "./Queue.js";
 import { imageAnnotationTitle } from "./imageAnnotations.js";
 import type { Action, Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
+import {
+  readSubmissionIdentityJson,
+  safeRemoveItem,
+  writeSubmissionIdentity,
+} from "./resilience/safeStorage.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { useAutoReconcile } from "./errors/autoReconcile.js";
 import { wasReported } from "./errors/reported.js";
@@ -59,18 +64,30 @@ export function ComposerQueue({
   const [confirmed, setConfirmed] = useState<{ owner: string; revision: number } | null>(null);
   const [error, setError] = useState("");
   const operationKey = `areal-gui:draft:${project.id}:${thread.id}:queue-operation`;
+  const [initialQueueState] = useState<{
+    corrupt: boolean;
+    unknown: { requestId: string; operation: QueueEditInput["operation"] } | null;
+  }>(() => {
+    // 读取原队列操作标识时损坏不抛出白屏，而是冻结新队列写入并保留原始记录供核对。
+    const loaded = readSubmissionIdentityJson(operationKey);
+    if (loaded.status === "missing") return { corrupt: false, unknown: null };
+    if (loaded.status === "corrupt") return { corrupt: true, unknown: null };
+    const value = loaded.value;
+    if (!modelRecord(value)) return { corrupt: true, unknown: null };
+    const request = { ...value, projectId: project.id, threadId: thread.id };
+    if (!isRequest("queue", request) || request.requestId === undefined) {
+      return { corrupt: true, unknown: null };
+    }
+    return {
+      corrupt: false,
+      unknown: { requestId: request.requestId, operation: request.operation },
+    };
+  });
+  const corruptOperation = initialQueueState.corrupt;
   const [unknown, setUnknown] = useState<{
     requestId: string;
     operation: QueueEditInput["operation"];
-  } | null>(() => {
-    const value: unknown = JSON.parse(localStorage.getItem(operationKey) ?? "null");
-    if (value === null) return null;
-    if (!modelRecord(value)) throw new Error("原队列操作标识无效，请保留记录并核对。");
-    const request = { ...value, projectId: project.id, threadId: thread.id };
-    if (!isRequest("queue", request) || request.requestId === undefined)
-      throw new Error("原队列操作标识无效，请保留记录并核对。");
-    return { requestId: request.requestId, operation: request.operation };
-  });
+  } | null>(initialQueueState.unknown);
   const [drag, setDrag] = useState<{ id: string; ids: string[]; revision: number } | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const running = thread.turns?.find((turn: Data) => turn.status === "inProgress");
@@ -79,13 +96,19 @@ export function ComposerQueue({
     busy ||
     !!editingId ||
     !!unknown ||
+    corruptOperation ||
     (confirmed?.owner === operationKey && queue?.revision < confirmed.revision);
   const edit = async (request: QueueEditInput, revision = queue.revision) => {
     if (locked) return;
+    const unresolved = { requestId: crypto.randomUUID(), operation: request.operation };
+    // 提交身份持久化失败必须阻止新派发，避免发出后丢回包无法核对。
+    const persisted = writeSubmissionIdentity(operationKey, JSON.stringify(unresolved));
+    if (!persisted.ok) {
+      setError("本地存储已满或不可用，无法安全记录本次队列操作身份，已阻止发送。");
+      return;
+    }
     setBusy(true);
     setError("");
-    const unresolved = { requestId: crypto.randomUUID(), operation: request.operation };
-    localStorage.setItem(operationKey, JSON.stringify(unresolved));
     setUnknown(unresolved);
     setAwaiting(true);
     try {
@@ -100,16 +123,16 @@ export function ComposerQueue({
         owner: operationKey,
         revision: "revision" in result ? result.revision : result.queueRevision,
       });
-      localStorage.removeItem(operationKey);
+      safeRemoveItem(operationKey);
       setUnknown(null);
     } catch (cause) {
       const failure = cause as Error & { submissionUnknown?: boolean; requestId?: string };
       if (failure.submissionUnknown && failure.requestId) {
         const unresolved = { requestId: failure.requestId, operation: request.operation };
-        localStorage.setItem(operationKey, JSON.stringify(unresolved));
+        writeSubmissionIdentity(operationKey, JSON.stringify(unresolved));
         setUnknown(unresolved);
       } else {
-        localStorage.removeItem(operationKey);
+        safeRemoveItem(operationKey);
         setUnknown(null);
         if (!wasReported(failure)) setError(errorText(t, failure));
       }
@@ -178,6 +201,9 @@ export function ComposerQueue({
     setDrag(null);
     setOver(null);
   };
+  const corruptNotice = corruptOperation && (
+    <FeedbackNotice tone="warning" message="本地队列记录已损坏，已冻结变更，请核对原操作。" />
+  );
   const unresolvedNotice = unresolved && (
     <FeedbackNotice
       transient
@@ -198,10 +224,12 @@ export function ComposerQueue({
       {t("recovery.checkOriginal")}
     </Button>
   );
-  if (!queue || (!items.length && !error && !unresolved && !unknown)) return null;
+  if (!queue && !corruptOperation) return null;
+  if (!items.length && !error && !unresolved && !unknown && !corruptOperation) return null;
   if (!items.length)
     return (
       <div className="composer-queue-feedback">
+        {corruptNotice}
         {error && (
           <FeedbackNotice transient tone="error" message={error} onDismiss={() => setError("")} />
         )}
@@ -211,6 +239,7 @@ export function ComposerQueue({
     );
   return (
     <section className="composer-queue" aria-label="待发送消息">
+      {corruptNotice}
       {checkOriginal}
       {queue.paused && items.length > 0 && (
         <div className="composer-queue-pause">

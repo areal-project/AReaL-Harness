@@ -58,7 +58,15 @@ export class DesktopSnapShots {
   }
 
   configure(raw: unknown, force = false): Promise<void> {
-    const settings = readSnapShotSettings(raw);
+    let settings: SnapShotSettings;
+    try {
+      settings = readSnapShotSettings(raw);
+    } catch (error) {
+      // 单项 SnapShots 配置字段异常只降级该功能，绝不同步抛出打断 Main 状态发布。
+      this.message = error instanceof Error ? error.message : "SnapShots 配置无效，已停用。";
+      this.changed();
+      return Promise.reject(error);
+    }
     const serialized = JSON.stringify(settings);
     if (!force && this.applied === serialized) return this.configuration;
     this.applied = serialized;

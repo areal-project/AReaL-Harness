@@ -148,6 +148,30 @@ export const bugReportMessages = {
     "zh-CN": "删除仅移除本机记录；已导出的副本需自行删除。",
     en: "Deletion removes the local record only. Delete any exported copies separately.",
   },
+  "bugReport.copySummary": {
+    "zh-CN": "复制最小摘要",
+    en: "Copy minimal summary",
+  },
+  "bugReport.copiedSummary": {
+    "zh-CN": "已复制最小脱敏摘要",
+    en: "Copied minimal redacted summary",
+  },
+  "bugReport.openGithubIssue": {
+    "zh-CN": "打开 GitHub 反馈",
+    en: "Open GitHub Issue",
+  },
+  "bugReport.recallBanner": {
+    "zh-CN": "上次运行出现异常，是否提交反馈？",
+    en: "The previous run encountered an issue. Report it?",
+  },
+  "bugReport.recallAction": {
+    "zh-CN": "反馈问题",
+    en: "Report issue",
+  },
+  "bugReport.recallDismiss": {
+    "zh-CN": "忽略",
+    en: "Dismiss",
+  },
   "bugReport.noDiagnostics": {
     "zh-CN": "未附带诊断上下文",
     en: "No diagnostic context attached",

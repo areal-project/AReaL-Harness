@@ -80,6 +80,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
   const platform = options.platform ?? process.platform;
   let quitting = false;
   let exitReady = false;
+  let lastQuitIntent: QuitIntent | null = null;
   let quitRequestSequence = 0;
   let quitAttempt: QuitAttempt | null = null;
 
@@ -434,7 +435,13 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       recordQuitStage(attempt, "disconnect");
       await backend.shutdown();
-      await options.getPreview()?.dispose();
+      // 后端已断开后，内嵌浏览器释放超限或失败不得阻塞 Cmd+Q 退出。
+      await Promise.resolve()
+        .then(() => options.getPreview()?.dispose({ deadlineMs: 4_000 }))
+        .catch((disposeError) => {
+          console.error("Preview dispose failed during quit", disposeError);
+        });
+      lastQuitIntent = intent;
       exitReady = true;
       recordQuitStage(attempt, "exit-ready");
       if (intent === "relaunch") {
@@ -471,6 +478,25 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     return promise;
   }
 
+  /**
+   * 仅当安装前停止已完成（exitReady 且 intent === "install"）但原生安装准备失败时，
+   * 显式撤销退出覆盖页与退出门闩，允许上层执行后台恢复或重拉应用。
+   */
+  function recoverFromInstallFailure(): boolean {
+    if (!exitReady || lastQuitIntent !== "install") return false;
+    exitReady = false;
+    quitting = false;
+    lastQuitIntent = null;
+    quitAttempt = null;
+    const window = options.getWindow();
+    if (window && !window.isDestroyed()) {
+      options.sendDesktopEvent(window.webContents, "areal-core:quit-progress", { state: "idle" });
+    }
+    options.getPreview()?.setPresentationSuppressed(false);
+    options.announceWindowOpened();
+    return true;
+  }
+
   function handleBeforeQuit(event: ElectronEvent) {
     if (exitReady) return;
     event.preventDefault();
@@ -501,6 +527,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     requestQuit,
     requestStopAndQuit: () => requestQuit("stop"),
     requestRelaunchQuit: (execPath: string) => requestQuit("relaunch", execPath),
+    recoverFromInstallFailure,
     handleBeforeQuit,
   };
 }

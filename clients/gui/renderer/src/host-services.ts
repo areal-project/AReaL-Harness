@@ -1,4 +1,5 @@
 import { refreshTaskDirectory, type TaskDirectoryState } from "./host-task-directory.js";
+import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
 import {
   createHostSnapshotProjector,
   shellSnapshot,
@@ -204,32 +205,44 @@ export function createHostReadServices(
     const shellState = reads.shell;
     const shell = "value" in shellState ? shellState.value : shellState.previous;
     const currentSession = "value" in reads.session ? reads.session.value : reads.session.previous;
+    let degradedSession: { projectId: string; threadId: string; summary: string } | undefined;
     if (currentSession && currentSession !== session) {
-      let nextObservation: Observation;
+      let nextObservation: Observation | undefined;
       try {
         nextObservation = readObservationResult(currentSession.snapshot);
-      } catch {
-        snapshot = {
-          ...snapshot,
-          connection: { state: "unavailable", message: "Host conversation read unavailable" },
+      } catch (cause) {
+        // 单会话快照校验失败仅隔离该会话视图，绝不把全局 connection 覆盖为 unavailable。
+        recordRendererError({
+          source: "session-observation",
+          scope: "hostServices.readObservationResult",
+          cause,
+          errorCode: "SESSION_OBSERVATION_INVALID",
+        });
+        degradedSession = {
+          projectId: currentSession.projectId,
+          threadId: currentSession.threadId,
+          summary: "当前会话数据校验异常，已隔离显示；你可以切换到其他健康会话或导出诊断。",
         };
-        for (const listener of listeners) listener(snapshot);
-        return;
+        readingWindow = undefined;
+        observation = undefined;
+        session = undefined;
       }
-      const connection = client.snapshot();
-      if (connection.connection === "ready") {
-        pruneWindows();
-        const key = sessionDisplayKey(connection.identity.hostId, currentSession);
-        const cached = windows.get(key);
-        if (readingWindow && readingWindow !== cached)
-          readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
-        readingWindow = refreshReadingWindow(cached, currentSession, nextObservation);
-        windows.delete(key);
-        windows.set(key, readingWindow);
-        pruneWindows();
+      if (nextObservation) {
+        const connection = client.snapshot();
+        if (connection.connection === "ready") {
+          pruneWindows();
+          const key = sessionDisplayKey(connection.identity.hostId, currentSession);
+          const cached = windows.get(key);
+          if (readingWindow && readingWindow !== cached)
+            readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
+          readingWindow = refreshReadingWindow(cached, currentSession, nextObservation);
+          windows.delete(key);
+          windows.set(key, readingWindow);
+          pruneWindows();
+        }
+        observation = nextObservation;
+        session = currentSession;
       }
-      observation = nextObservation;
-      session = currentSession;
     } else if (!currentSession && readingWindow) {
       readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
       readingWindow = undefined;
@@ -240,7 +253,7 @@ export function createHostReadServices(
     const projection = projectSnapshot(
       shell,
       shellState.state === "fresh",
-      currentSession,
+      degradedSession ? undefined : currentSession,
       observation,
       {
         shellExtras,
@@ -253,7 +266,28 @@ export function createHostReadServices(
         commandOutcomes,
       },
     );
-    snapshot = projection.snapshot;
+    snapshot = degradedSession
+      ? {
+          ...projection.snapshot,
+          projects: projection.snapshot.projects.map((project) =>
+            project.id === degradedSession.projectId ||
+            project.hostProjectId === degradedSession.projectId
+              ? {
+                  ...project,
+                  // 仅隔离当前 (projectId, threadId) 会话观测错误，绝不污染整项目级 project.error。
+                  observationErrors: {
+                    ...project.observationErrors,
+                    [degradedSession.threadId]: {
+                      code: "SESSION_OBSERVATION_INVALID",
+                      message: degradedSession.summary,
+                      connectionGeneration: project.core?.connectionGeneration ?? "",
+                    },
+                  },
+                }
+              : project,
+          ),
+        }
+      : projection.snapshot;
     if (projection.snapshot.connection?.state === "ready") markRendererStartup("shell_fresh");
     if (currentSession) sessionLoadTiming(currentSession.threadId)?.mark("projection");
     librarySourceId = projection.sourceId;

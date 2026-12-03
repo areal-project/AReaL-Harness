@@ -7,6 +7,8 @@ import {
 import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
 import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
 import type { PlatformServices, Snapshot, Data } from "./services.js";
+import { recordRendererError, subscribeRendererErrors } from "./resilience/rendererErrorBuffer.js";
+import { registerExternalOpener } from "./resilience/feedbackLinks.js";
 import {
   readCommandResult,
   readFields,
@@ -129,16 +131,34 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
     let value: Snapshot;
     try {
       value = readSnapshot(raw);
-    } catch {
+    } catch (cause) {
+      recordRendererError({
+        source: "session-observation",
+        scope: "desktopServices.onNativeState",
+        cause,
+        errorCode: "NATIVE_STATE_INVALID",
+      });
       return;
     }
     latest = value;
     for (const listener of listeners) listener(value);
   });
+  const unsubscribeRendererErrors = bridge.reportRendererDiagnostic
+    ? subscribeRendererErrors((record) => {
+        bridge.reportRendererDiagnostic?.(record);
+      })
+    : () => {};
+  const unregisterExternalOpener = bridge.openExternal
+    ? registerExternalOpener(async (url) => {
+        await bridge.openExternal!(url);
+      })
+    : () => {};
   window.addEventListener(
     "pagehide",
     () => {
       unsubscribe();
+      unsubscribeRendererErrors();
+      unregisterExternalOpener();
       listeners.clear();
     },
     { once: true },
@@ -236,6 +256,9 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
     updateState: async () => readUpdateState(await bridge.updateState()),
     downloadUpdate: async () => readUpdateState(await bridge.downloadUpdate()),
     recoverUpdateResources: async () => readUpdateState(await bridge.recoverUpdateResources()),
+    ...(bridge.retryNetworkPolicy && {
+      retryNetworkPolicy: async () => bridge.retryNetworkPolicy!(),
+    }),
     onUpdate: (listener) => bridge.onUpdate((value) => listener(readUpdateState(value))),
     onQuitRequested: bridge.onQuitRequested,
     onWindowClosing: bridge.onWindowClosing,
@@ -249,4 +272,16 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
 export function droppedFilePath(file: File): string | null {
   const path: unknown = nativeDroppedFilePath?.(file);
   return typeof path === "string" && path.length ? path : null;
+}
+
+/** 判断当前是否处于桌面 Electron 壳环境；仅经 desktop-services 访问 preload。 */
+export function isDesktopEnvironment(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean((window as unknown as { arealDesktop?: DesktopBridge }).arealDesktop);
+}
+
+/** 挂载前恢复页写入 DOM 后通知桌面主进程解除首屏隐藏门禁；仅经 desktop-services 访问 preload。 */
+export function notifyDesktopPresentReady(): void {
+  const bridge = (window as unknown as { arealDesktop?: DesktopBridge }).arealDesktop;
+  void bridge?.presentReady?.().catch(() => {});
 }

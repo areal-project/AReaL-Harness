@@ -258,6 +258,29 @@ enum ConnectOutcome {
     Transient(String),
 }
 
+fn cached_tls_client_config() -> Result<Arc<rustls::ClientConfig>, String> {
+    static CONFIG: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>> =
+        std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let certificates = rustls_native_certs::load_native_certs();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add_parsable_certificates(certificates.certs);
+            if roots.is_empty() {
+                return Err("系统未提供可用 TLS 根证书".into());
+            }
+            let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .map_err(|err| format!("TLS 配置失败：{err}"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            Ok(Arc::new(config))
+        })
+        .clone()
+}
+
 async fn connect_once(
     ws_url: &str,
     target: &StreamTarget,
@@ -265,24 +288,10 @@ async fn connect_once(
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     ConnectOutcome,
 > {
-    // 完整二进制同时链接 ring 和 aws-lc，wss:// 必须显式指定 Rustls ring provider，避免默认 provider 冲突。
+    // 完整二进制同时链接 ring 和 aws-lc，wss:// 必须显式指定 Rustls ring provider，并缓存系统根证书避免每次重连重扫钥匙串。
     let connector = if ws_url.starts_with("wss://") {
-        let certificates = rustls_native_certs::load_native_certs();
-        let mut roots = rustls::RootCertStore::empty();
-        roots.add_parsable_certificates(certificates.certs);
-        if roots.is_empty() {
-            return Err(ConnectOutcome::Transient(
-                "系统未提供可用 TLS 根证书".into(),
-            ));
-        }
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|err| ConnectOutcome::Transient(format!("TLS 配置失败：{err}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        Some(tokio_tungstenite::Connector::Rustls(Arc::new(config)))
+        let config = cached_tls_client_config().map_err(ConnectOutcome::Transient)?;
+        Some(tokio_tungstenite::Connector::Rustls(config))
     } else {
         None
     };

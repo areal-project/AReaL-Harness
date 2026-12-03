@@ -103,7 +103,11 @@ impl Client {
             .args(["host", "run"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(storage::open_private(&home.join("host.log"), true)?)
+            .stderr(storage::open_rotating_log(
+                &home.join("host.log"),
+                2 * 1024 * 1024,
+                3,
+            )?)
             .kill_on_drop(false);
         let mut child = command.spawn().await?;
         drop(command);
@@ -121,12 +125,14 @@ impl Client {
             if let Some(status) = child.try_wait()? {
                 ensure!(
                     status.success() || status.code() == Some(73),
-                    "Host launch failed: {status}"
+                    "Host launch failed: {status}; {}",
+                    crate::diagnostics::launch_failure_hint(&home)
                 );
             }
             ensure!(
                 tokio::time::Instant::now() < deadline,
-                "Host startup timed out"
+                "Host startup timed out; {}",
+                crate::diagnostics::launch_failure_hint(&home)
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -219,6 +225,12 @@ impl Client {
     }
     pub async fn activity(&self) -> Result<Activity> {
         self.call("host.activity", json!({})).await
+    }
+    pub async fn diagnostics_collect(&self) -> Result<Value> {
+        self.call("diagnostics.collect", json!({})).await
+    }
+    pub async fn diagnostics_health_summary(&self) -> Result<Value> {
+        self.call("diagnostics.healthSummary", json!({})).await
     }
     pub async fn release_when_unused(&self, request_id: &str) -> Result<Value> {
         self.call(

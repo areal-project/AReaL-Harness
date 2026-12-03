@@ -12,10 +12,16 @@ import {
 import { ActionButton } from "../components/ui/action-button.js";
 import { Feedback } from "../components/ui/feedback.js";
 import { Input } from "../components/ui/input.js";
-import type { Action, Data } from "../services.js";
+import type { Action, Data, PlatformServices, Snapshot } from "../services.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 
-type SettingsProps = { settings: Data; action?: Action; connected: boolean };
+type SettingsProps = {
+  settings: Data;
+  action?: Action;
+  connected: boolean;
+  networkPolicy?: Snapshot["networkPolicy"];
+  retryNetworkPolicy?: PlatformServices["retryNetworkPolicy"];
+};
 
 function SavedSetting({
   settings,
@@ -162,6 +168,29 @@ function SavedSetting({
 
 export function DesktopEnvironmentSettings(props: SettingsProps) {
   const { t } = useI18n();
+  const [retryingPolicy, setRetryingPolicy] = useState(false);
+  const [retryFeedback, setRetryFeedback] = useState("");
+  const retryPolicy = async () => {
+    if (!props.retryNetworkPolicy || retryingPolicy) return;
+    setRetryingPolicy(true);
+    setRetryFeedback("");
+    try {
+      const result = (await props.retryNetworkPolicy()) as { ok?: boolean } | undefined;
+      if (result && result.ok === false) {
+        setRetryFeedback("校验仍未通过，外连保持拦截。");
+      }
+    } catch {
+      setRetryFeedback("重试网络策略失败，外连保持拦截。");
+    } finally {
+      setRetryingPolicy(false);
+    }
+  };
+  const degradedReason =
+    props.networkPolicy?.code === "ca_cert_invalid"
+      ? "CA 证书不可读或无效，已拦截外部连接；修复文件后点击重试。"
+      : props.networkPolicy?.code === "config_unreadable"
+        ? "桌面配置文件损坏，已拦截外部连接；修复配置后点击重试。"
+        : "桌面网络策略未生效，已拦截外部连接；请检查代理或证书后重试。";
   return (
     <>
       <SettingsSection title={t("settings.desktop.terminal")}>
@@ -184,6 +213,32 @@ export function DesktopEnvironmentSettings(props: SettingsProps) {
       </SettingsSection>
       <SettingsSection title={t("settings.desktop.network")}>
         <SettingsGroupCard>
+          {props.networkPolicy?.blocked && (
+            <SettingsRow
+              label="外连已保护性拦截"
+              description={degradedReason}
+              control={
+                props.retryNetworkPolicy ? (
+                  <ActionButton
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={retryingPolicy}
+                    onClick={() => void retryPolicy()}
+                  >
+                    {retryingPolicy ? "正在校验…" : "重新应用策略"}
+                  </ActionButton>
+                ) : null
+              }
+              detail={
+                retryFeedback ? (
+                  <p role="alert" className="ui-feedback">
+                    {retryFeedback}
+                  </p>
+                ) : undefined
+              }
+            />
+          )}
           <SavedSetting
             {...props}
             setting="httpProxy"

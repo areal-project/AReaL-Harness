@@ -144,6 +144,23 @@ pub(crate) fn generations(directory: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 异步路径下将阻塞 `flock()` 与目录扫描卸载至 blocking 线程池，避免卡住 Tokio 事件循环。
+pub(crate) async fn create_log_async(data: PathBuf) -> Result<(PathBuf, File)> {
+    tokio::task::spawn_blocking(move || create_log(&data)).await?
+}
+
+pub(crate) async fn logs_async(data: PathBuf) -> Result<()> {
+    tokio::task::spawn_blocking(move || logs(&data)).await?
+}
+
+pub(crate) async fn launcher_state_async(data: PathBuf) -> Result<(tempfile::TempDir, File)> {
+    tokio::task::spawn_blocking(move || launcher_state(&data)).await?
+}
+
+pub(crate) async fn bound_log_async(path: PathBuf) {
+    let _ = tokio::task::spawn_blocking(move || bound_log(&path)).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

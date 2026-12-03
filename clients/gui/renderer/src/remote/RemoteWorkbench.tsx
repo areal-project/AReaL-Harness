@@ -551,6 +551,30 @@ function Session({ view, api }: { view: View; api: API }) {
         {(localError || view.notice) && (
           <p role={localError ? "alert" : "status"}>{localError || view.notice}</p>
         )}
+        {localError && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const summary = buildMinimalRedactedSummary({ surface: "remote" });
+                void navigator.clipboard?.writeText?.(summary).catch(() => {});
+              }}
+            >
+              复制诊断
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const url = buildPrefilledGithubIssueUrl({ surface: "remote" });
+                window.open(url, "_blank", "noopener,noreferrer");
+              }}
+            >
+              反馈问题
+            </Button>
+          </div>
+        )}
         {view.unknown && (
           <Button variant="outline" size="sm" onClick={api.query}>
             核对原操作
@@ -560,35 +584,53 @@ function Session({ view, api }: { view: View; api: API }) {
     </TooltipProvider>
   );
 }
+import { ErrorBoundary } from "../resilience/ErrorBoundary.js";
+import {
+  buildMinimalRedactedSummary,
+  buildPrefilledGithubIssueUrl,
+} from "../resilience/feedbackLinks.js";
+import { installGlobalRendererErrorCapture } from "../resilience/rendererErrorBuffer.js";
+
 export function createRemoteWorkbench(api: API) {
+  installGlobalRendererErrorCapture();
   const home = createRoot(document.getElementById("remote-projects")!);
   const session = createRoot(document.getElementById("remote-session-ui")!);
   return {
     render(view: View) {
       home.render(
-        <ApplicationIntlProvider>
-          <Home view={view} api={api} />
-        </ApplicationIntlProvider>,
+        <ErrorBoundary level="root" scope="remote.projects">
+          <ApplicationIntlProvider>
+            <Home view={view} api={api} />
+          </ApplicationIntlProvider>
+        </ErrorBoundary>,
       );
       session.render(
-        <ApplicationIntlProvider>
-          {view.detail ? (
-            <Session
-              key={`${view.detail.projectId}/${view.detail.snapshot.threadId}`}
-              view={view}
-              api={api}
-            />
-          ) : view.sessionOpen ? (
-            <>
-              <header className="remote-chat-heading">
-                <Button variant="ghost" size="sm" onClick={api.close}>
-                  返回项目列表
-                </Button>
-              </header>
-              <p role={view.error ? "alert" : "status"}>{view.error || "正在读取会话…"}</p>
-            </>
-          ) : null}
-        </ApplicationIntlProvider>,
+        <ErrorBoundary
+          level="root"
+          scope="remote.session"
+          resetKey={
+            view.detail ? `${view.detail.projectId}/${view.detail.snapshot.threadId}` : "idle"
+          }
+        >
+          <ApplicationIntlProvider>
+            {view.detail ? (
+              <Session
+                key={`${view.detail.projectId}/${view.detail.snapshot.threadId}`}
+                view={view}
+                api={api}
+              />
+            ) : view.sessionOpen ? (
+              <>
+                <header className="remote-chat-heading">
+                  <Button variant="ghost" size="sm" onClick={api.close}>
+                    返回项目列表
+                  </Button>
+                </header>
+                <p role={view.error ? "alert" : "status"}>{view.error || "正在读取会话…"}</p>
+              </>
+            ) : null}
+          </ApplicationIntlProvider>
+        </ErrorBoundary>,
       );
     },
   };

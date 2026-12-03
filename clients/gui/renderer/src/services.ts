@@ -98,6 +98,17 @@ export interface Snapshot {
   verifiedDesktopHost?: { hostId: string; generation: string };
   power?: { enabled: boolean; active: boolean; error: string | null } | null;
   menuBar?: { supported: boolean; active: boolean; error: string | null } | null;
+  networkPolicy?: {
+    blocked: boolean;
+    code: "ca_cert_invalid" | "network_policy_failed" | "config_unreadable" | null;
+    message: string | null;
+    updatedAt?: string;
+  } | null;
+  diagnosticsRecall?: {
+    degraded: boolean;
+    signalDigest?: string;
+    reasons: string[];
+  } | null;
   projectless?: { directory: string };
   revision?: number;
   connection?: {
@@ -251,6 +262,7 @@ export interface PlatformServices {
   updateState?(): Promise<UpdateState>;
   downloadUpdate?(): Promise<UpdateState>;
   recoverUpdateResources?(): Promise<UpdateState>;
+  retryNetworkPolicy?(): Promise<unknown>;
   onUpdate?(listener: (state: UpdateState) => void): () => void;
   snapshot(): Promise<Snapshot>;
   onState(listener: (state: Snapshot) => void): () => void;

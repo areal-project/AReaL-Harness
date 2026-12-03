@@ -193,7 +193,13 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
         .join("host/launch")
         .join(storage::digest(b"project"))
         .join("inputs.json");
-    let projected: Option<LaunchInputs> = storage::read_optional(&saved_path).unwrap();
+    // 未进入 before_launch 前不得提前覆盖 inputs.json；启动投影从本次 prepare_activation 结果核验。
+    assert!(
+        storage::read_optional::<LaunchInputs>(&saved_path)
+            .unwrap()
+            .is_none()
+    );
+    let projected = host.slots.borrow()["project"].last_prepared_inputs.clone();
     release.0.release();
     let done = writing.await.unwrap();
     assert!(
@@ -232,7 +238,10 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
         host.slots.borrow()["project"].credentials[openai],
         "new-synthetic"
     );
-    let restored: LaunchInputs = storage::read(&saved_path).unwrap();
+    let restored = host.slots.borrow()["project"]
+        .last_prepared_inputs
+        .clone()
+        .unwrap();
     assert!(restored.credential_names.contains(&openai.to_owned()));
 }
 
@@ -335,7 +344,15 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
         .join("host/launch")
         .join(storage::digest(b"project"))
         .join("inputs.json");
-    let projected: LaunchInputs = storage::read(&saved_path).unwrap();
+    assert!(
+        storage::read_optional::<LaunchInputs>(&saved_path)
+            .unwrap()
+            .is_none()
+    );
+    let projected = host.slots.borrow()["project"]
+        .last_prepared_inputs
+        .clone()
+        .unwrap();
     for name in deferred {
         assert!(!projected.credential_names.contains(&name.to_owned()));
         assert_eq!(

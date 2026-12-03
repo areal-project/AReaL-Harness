@@ -308,6 +308,23 @@ pub(crate) fn snapshot(
     statuses: &[ProjectStatus],
     sources: &[NavigationSource],
 ) -> Result<ShellView> {
+    snapshot_with_isolation(statuses, sources, false)
+}
+
+/// 面向共享订阅的隔离快照：单个导航源损坏时仅将该源降级为 `NavigationState::Unknown`，
+/// 绝不把损坏文件伪装成 `Available`，也绝不拖垮其他健康导航源或所有客户端的侧栏。
+pub(crate) fn snapshot_resilient(
+    statuses: &[ProjectStatus],
+    sources: &[NavigationSource],
+) -> Result<ShellView> {
+    snapshot_with_isolation(statuses, sources, true)
+}
+
+fn snapshot_with_isolation(
+    statuses: &[ProjectStatus],
+    sources: &[NavigationSource],
+    isolate_corrupt_sources: bool,
+) -> Result<ShellView> {
     let mut projects: BTreeMap<_, _> = statuses
         .iter()
         .map(|status| {
@@ -338,159 +355,199 @@ pub(crate) fn snapshot(
         .collect();
     let mut navigation = Vec::new();
     for source in sources {
-        let library = read_library(&source.core_home.join("library.json"))?;
-        let index: Vec<ProjectMetadata> =
-            read_document(&source.core_home.join("projects.json"))?.unwrap_or_default();
-        ensure!(
-            index.len() <= MAX_ENTRIES,
-            "navigation project limit exceeded"
-        );
-        let mut index_ids = BTreeSet::new();
-        ensure!(
-            index.iter().all(|item| index_ids.insert(&item.id)),
-            "sourceConflict: duplicate navigation project"
-        );
-        let mut bindings = source.bindings.clone();
-        for binding in &mut bindings {
-            if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
-                if let Some(logical_alias) = &metadata.logical_project_id {
-                    let logical = source
-                        .bindings
-                        .iter()
-                        .find(|item| &item.alias == logical_alias)
-                        .context("sourceConflict: logical navigation project is not registered")?;
-                    ensure!(
-                        binding
-                            .logical_project_id
-                            .as_ref()
-                            .is_none_or(|id| id == &logical.project_id),
-                        "sourceConflict: logical navigation project changed"
+        if isolate_corrupt_sources {
+            let mut staged = projects.clone();
+            match apply_navigation_source(&mut staged, source) {
+                Ok(entry) => {
+                    projects = staged;
+                    navigation.push(entry);
+                }
+                Err(_) => {
+                    crate::fault_events::record_and_log(
+                        "navigationSourceCorrupt",
+                        "host.shell",
+                        "navigationSource",
+                        &source.source_id,
+                        true,
                     );
-                    binding.logical_project_id = Some(logical.project_id.clone());
+                    navigation.push(SourceNavigation {
+                        provider_revision: None,
+                        source_id: source.source_id.clone(),
+                        state: NavigationState::Unknown,
+                        bindings: source.bindings.clone(),
+                        projects: BTreeMap::new(),
+                        threads: BTreeMap::new(),
+                        project_order: Vec::new(),
+                        sections: Vec::new(),
+                        sidebar_thread_order: Vec::new(),
+                        sidebar_revision: 0,
+                        preferences: NavigationPreferences::default(),
+                        settings: serde_json::Map::new(),
+                    });
                 }
-                binding.projectless |= metadata.projectless;
             }
-        }
-        let state = if library.is_some() {
-            NavigationState::Available
         } else {
-            NavigationState::Unknown
-        };
-        let library = library.unwrap_or_default();
-        let mut deleted_projects = BTreeSet::new();
-        for binding in &bindings {
-            if !binding.owned {
-                continue;
-            }
-            if let (Some(metadata), Some(project)) = (
-                index.iter().find(|item| item.id == binding.alias),
-                projects.get(&binding.project_id),
-            ) && read_worktree_display(source, binding, metadata, &project.workspace)?.1
-            {
-                deleted_projects.insert(binding.project_id.clone());
-            }
+            navigation.push(apply_navigation_source(&mut projects, source)?);
         }
-        bindings.retain(|binding| !deleted_projects.contains(&binding.project_id));
-        for id in &deleted_projects {
-            projects.remove(id);
-        }
-        let aliases: BTreeSet<_> = bindings
-            .iter()
-            .map(|binding| binding.alias.clone())
-            .collect();
-        let belongs = |key: &str| {
-            key.split_once(':')
-                .is_some_and(|(alias, _)| aliases.contains(alias))
-        };
-        for binding in &bindings {
-            let Some(project) = projects.get_mut(&binding.project_id) else {
-                continue;
-            };
-            if !binding.owned {
-                continue;
-            }
-            ensure!(
-                project.alias.is_none(),
-                "sourceConflict: project has multiple navigation owners"
-            );
-            project.alias = Some(ProjectAlias {
-                source_id: source.source_id.clone(),
-                project_id: binding.alias.clone(),
-            });
-            project.logical_project_id = binding.logical_project_id.clone();
-            project.projectless = binding.projectless;
-            if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
-                project.worktree =
-                    read_worktree_display(source, binding, metadata, &project.workspace)?.0;
-            }
-            let cached = library
-                .projects
-                .get(&binding.alias)
-                .and_then(|metadata| metadata.navigation_summaries.clone());
-            project.summaries = if let Some(mut items) = cached {
-                validate_summaries(&items)?;
-                // 磁盘缓存只保留导航元数据，不把历史瞬时运行态当成离线项目正在执行。
-                for item in &mut items {
-                    item.activity = None;
-                }
-                Summaries::Cached { items }
-            } else {
-                let prefix = format!("{}:", binding.alias);
-                let items = library
-                    .threads
-                    .keys()
-                    .filter_map(|key| key.strip_prefix(&prefix))
-                    .map(|id| NavigationSummary {
-                        id: id.into(),
-                        cloud: None,
-                        parent_thread_id: None,
-                        conversation: None,
-                        name: None,
-                        preview: None,
-                        created_at: None,
-                        updated_at: None,
-                        desktop: SummaryDesktop::default(),
-                        activity: None,
-                    })
-                    .collect();
-                Summaries::Unknown { items }
-            };
-        }
-        navigation.push(SourceNavigation {
-            provider_revision: None,
-            source_id: source.source_id.clone(),
-            state,
-            bindings,
-            projects: library
-                .projects
-                .into_iter()
-                .filter(|(id, _)| aliases.contains(id.as_str()))
-                .map(|(id, metadata)| (id, metadata.metadata))
-                .collect(),
-            threads: library
-                .threads
-                .into_iter()
-                .filter(|(key, _)| belongs(key))
-                .collect(),
-            project_order: library
-                .project_order
-                .into_iter()
-                .filter(|id| aliases.contains(id.as_str()))
-                .collect(),
-            sections: library.sections,
-            sidebar_thread_order: library
-                .sidebar_thread_order
-                .into_iter()
-                .filter(|key| belongs(key))
-                .collect(),
-            sidebar_revision: library.sidebar_revision,
-            preferences: library.settings,
-            settings: library.raw_settings,
-        });
     }
     Ok(ShellView {
         projects: projects.into_values().collect(),
         navigation,
+    })
+}
+
+fn apply_navigation_source(
+    projects: &mut BTreeMap<String, ShellProject>,
+    source: &NavigationSource,
+) -> Result<SourceNavigation> {
+    let library = read_library(&source.core_home.join("library.json"))?;
+    let index: Vec<ProjectMetadata> =
+        read_document(&source.core_home.join("projects.json"))?.unwrap_or_default();
+    ensure!(
+        index.len() <= MAX_ENTRIES,
+        "navigation project limit exceeded"
+    );
+    let mut index_ids = BTreeSet::new();
+    ensure!(
+        index.iter().all(|item| index_ids.insert(&item.id)),
+        "sourceConflict: duplicate navigation project"
+    );
+    let mut bindings = source.bindings.clone();
+    for binding in &mut bindings {
+        if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
+            if let Some(logical_alias) = &metadata.logical_project_id {
+                let logical = source
+                    .bindings
+                    .iter()
+                    .find(|item| &item.alias == logical_alias)
+                    .context("sourceConflict: logical navigation project is not registered")?;
+                ensure!(
+                    binding
+                        .logical_project_id
+                        .as_ref()
+                        .is_none_or(|id| id == &logical.project_id),
+                    "sourceConflict: logical navigation project changed"
+                );
+                binding.logical_project_id = Some(logical.project_id.clone());
+            }
+            binding.projectless |= metadata.projectless;
+        }
+    }
+    let state = if library.is_some() {
+        NavigationState::Available
+    } else {
+        NavigationState::Unknown
+    };
+    let library = library.unwrap_or_default();
+    let mut deleted_projects = BTreeSet::new();
+    for binding in &bindings {
+        if !binding.owned {
+            continue;
+        }
+        if let (Some(metadata), Some(project)) = (
+            index.iter().find(|item| item.id == binding.alias),
+            projects.get(&binding.project_id),
+        ) && read_worktree_display(source, binding, metadata, &project.workspace)?.1
+        {
+            deleted_projects.insert(binding.project_id.clone());
+        }
+    }
+    bindings.retain(|binding| !deleted_projects.contains(&binding.project_id));
+    for id in &deleted_projects {
+        projects.remove(id);
+    }
+    let aliases: BTreeSet<_> = bindings
+        .iter()
+        .map(|binding| binding.alias.clone())
+        .collect();
+    let belongs = |key: &str| {
+        key.split_once(':')
+            .is_some_and(|(alias, _)| aliases.contains(alias))
+    };
+    for binding in &bindings {
+        let Some(project) = projects.get_mut(&binding.project_id) else {
+            continue;
+        };
+        if !binding.owned {
+            continue;
+        }
+        ensure!(
+            project.alias.is_none(),
+            "sourceConflict: project has multiple navigation owners"
+        );
+        project.alias = Some(ProjectAlias {
+            source_id: source.source_id.clone(),
+            project_id: binding.alias.clone(),
+        });
+        project.logical_project_id = binding.logical_project_id.clone();
+        project.projectless = binding.projectless;
+        if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
+            project.worktree =
+                read_worktree_display(source, binding, metadata, &project.workspace)?.0;
+        }
+        let cached = library
+            .projects
+            .get(&binding.alias)
+            .and_then(|metadata| metadata.navigation_summaries.clone());
+        project.summaries = if let Some(mut items) = cached {
+            validate_summaries(&items)?;
+            // 磁盘缓存只保留导航元数据，不把历史瞬时运行态当成离线项目正在执行。
+            for item in &mut items {
+                item.activity = None;
+            }
+            Summaries::Cached { items }
+        } else {
+            let prefix = format!("{}:", binding.alias);
+            let items = library
+                .threads
+                .keys()
+                .filter_map(|key| key.strip_prefix(&prefix))
+                .map(|id| NavigationSummary {
+                    id: id.into(),
+                    cloud: None,
+                    parent_thread_id: None,
+                    conversation: None,
+                    name: None,
+                    preview: None,
+                    created_at: None,
+                    updated_at: None,
+                    desktop: SummaryDesktop::default(),
+                    activity: None,
+                })
+                .collect();
+            Summaries::Unknown { items }
+        };
+    }
+    Ok(SourceNavigation {
+        provider_revision: None,
+        source_id: source.source_id.clone(),
+        state,
+        bindings,
+        projects: library
+            .projects
+            .into_iter()
+            .filter(|(id, _)| aliases.contains(id.as_str()))
+            .map(|(id, metadata)| (id, metadata.metadata))
+            .collect(),
+        threads: library
+            .threads
+            .into_iter()
+            .filter(|(key, _)| belongs(key))
+            .collect(),
+        project_order: library
+            .project_order
+            .into_iter()
+            .filter(|id| aliases.contains(id.as_str()))
+            .collect(),
+        sections: library.sections,
+        sidebar_thread_order: library
+            .sidebar_thread_order
+            .into_iter()
+            .filter(|key| belongs(key))
+            .collect(),
+        sidebar_revision: library.sidebar_revision,
+        preferences: library.settings,
+        settings: library.raw_settings,
     })
 }
 
@@ -1327,5 +1384,51 @@ mod tests {
             panic!("expected cached summaries");
         };
         assert_eq!(items[0].activity, None);
+    }
+
+    #[test]
+    fn snapshot_resilient_isolates_corrupt_source_while_preserving_healthy_source() {
+        let healthy_root = tempfile::tempdir().unwrap();
+        let broken_root = tempfile::tempdir().unwrap();
+        write(
+            healthy_root.path(),
+            "library.json",
+            json!({"projects": {"healthy-alias": {"name": "Healthy"}}}),
+        );
+        std::fs::write(broken_root.path().join("library.json"), b"{corrupt").unwrap();
+
+        let healthy_source = NavigationSource {
+            source_id: "source-healthy".into(),
+            core_home: healthy_root.path().to_path_buf(),
+            bindings: vec![NavigationBinding {
+                project_id: "proj-healthy".into(),
+                alias: "healthy-alias".into(),
+                owned: true,
+                logical_project_id: None,
+                projectless: false,
+            }],
+        };
+        let broken_source = NavigationSource {
+            source_id: "source-broken".into(),
+            core_home: broken_root.path().to_path_buf(),
+            bindings: vec![NavigationBinding {
+                project_id: "proj-broken".into(),
+                alias: "broken-alias".into(),
+                owned: true,
+                logical_project_id: None,
+                projectless: false,
+            }],
+        };
+
+        let view = snapshot_resilient(
+            &[status("proj-healthy"), status("proj-broken")],
+            &[healthy_source, broken_source],
+        )
+        .unwrap();
+        assert_eq!(view.navigation.len(), 2);
+        assert_eq!(view.navigation[0].source_id, "source-healthy");
+        assert_eq!(view.navigation[0].state, NavigationState::Available);
+        assert_eq!(view.navigation[1].source_id, "source-broken");
+        assert_eq!(view.navigation[1].state, NavigationState::Unknown);
     }
 }

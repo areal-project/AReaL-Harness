@@ -249,9 +249,28 @@ pub(super) async fn listen(
     }
     let owner = source.clone();
     source.track(tokio::task::spawn_local(async move {
+        let mut last_accept_error: Option<std::time::Instant> = None;
         loop {
             let connection=tokio::select! {_=owner.lifetime.cancelled()=>break, result=listener.accept()=>result};
-            let Ok((socket,_))=connection else {break;};
+            let (socket, _) = match connection {
+                Ok(pair) => pair,
+                Err(_) => {
+                    if last_accept_error
+                        .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5))
+                    {
+                        last_accept_error = Some(std::time::Instant::now());
+                        crate::fault_events::record_and_log(
+                            "listenerAcceptError",
+                            "host.subscription_transport",
+                            "listener",
+                            "subscription-proxy",
+                            false,
+                        );
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
+            };
             let account=owner.clone();let connection_owner=owner.clone();let token=token.clone();
             owner.track(tokio::task::spawn_local(async move {
                 let service=service_fn(move |request|handle(account.clone(),token.clone(),request));

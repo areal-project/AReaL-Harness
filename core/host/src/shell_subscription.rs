@@ -95,12 +95,45 @@ impl ReadModels {
         let sources = host.migration.navigation_sources(&registrations)?;
         let mut source_stamps = Vec::new();
         for source in &sources {
+            let library = source_stamp(&source.core_home.join("library.json"), false)
+                .unwrap_or_else(|_| {
+                    crate::fault_events::record(
+                        "navigationSourceStampFailed",
+                        "host.shell",
+                        "library",
+                        &source.source_id,
+                        false,
+                    );
+                    json!("error")
+                });
+            let projects = source_stamp(&source.core_home.join("projects.json"), false)
+                .unwrap_or_else(|_| {
+                    crate::fault_events::record(
+                        "navigationSourceStampFailed",
+                        "host.shell",
+                        "projects",
+                        &source.source_id,
+                        false,
+                    );
+                    json!("error")
+                });
+            let worktrees = source_stamp(&source.core_home.join("worktree-requests"), true)
+                .unwrap_or_else(|_| {
+                    crate::fault_events::record(
+                        "navigationSourceStampFailed",
+                        "host.shell",
+                        "worktrees",
+                        &source.source_id,
+                        false,
+                    );
+                    json!("error")
+                });
             source_stamps.push(json!({
                 "sourceId":source.source_id,"home":source.core_home,"bindings":source.bindings,
                 "providers":host.gateway.workbench.provider_revision(host, &source.source_id),
-                "library":source_stamp(&source.core_home.join("library.json"), false)?,
-                "projects":source_stamp(&source.core_home.join("projects.json"), false)?,
-                "worktrees":source_stamp(&source.core_home.join("worktree-requests"), true)?
+                "library":library,
+                "projects":projects,
+                "worktrees":worktrees
             }));
         }
         let mut revisions = BTreeMap::new();
@@ -139,7 +172,7 @@ impl ReadModels {
         {
             return Ok(view.clone());
         }
-        let mut view = shell::snapshot(&status.projects, &sources)?;
+        let mut view = shell::snapshot_resilient(&status.projects, &sources)?;
         for source in &mut view.navigation {
             source.provider_revision = host
                 .gateway

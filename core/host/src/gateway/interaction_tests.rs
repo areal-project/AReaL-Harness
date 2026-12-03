@@ -3152,3 +3152,79 @@ async fn operator_without_manage_can_configure_full_access_and_wildcard_grant_li
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn remote_device_cannot_collect_full_diagnostics_and_health_summary_stays_project_scoped() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            // 在 Host 上制造宿主级 panic、损坏 update.json，以及未授权的第二个降级项目。
+            let _ = crate::diagnostics::write_panic_record(
+                &f.host.home,
+                "host",
+                Some(("/var/tmp/private-host/core/host/src/server.rs", 88, 1)),
+                "   0: areal_host::server::run\n             at /var/tmp/private-host/core/host/src/server.rs:88:1\n",
+            );
+            std::fs::write(f.host.home.join("host/update.json"), b"{corrupt-update}").unwrap();
+            let ws2 = f.root.path().join("ws-other");
+            std::fs::create_dir(&ws2).unwrap();
+            let mut other_slot = crate::server::Slot::imported(crate::ProjectRegistration {
+                project_id: "other-project".into(),
+                workspace: ws2.canonicalize().unwrap(),
+                data_dir: f.host.home.join("other-data"),
+                source: crate::ProjectSource::Cli,
+                default_binding: false,
+            });
+            other_slot.uncertain_start = true;
+            f.host
+                .slots
+                .borrow_mut()
+                .insert("other-project".into(), other_slot);
+
+            // 1. 远程已配对设备调用 diagnostics.collect 必须一律返回 FORBIDDEN（即使持有全部远程能力）。
+            let mut remote_session = f.session("a");
+            remote_session.gui_read = true;
+            remote_session.gui_write = true;
+            let collect_err = remote_session
+                .request(&json!({"id": "rc1", "method": "diagnostics.collect", "params": {}}))
+                .await
+                .unwrap_err();
+            assert!(collect_err.to_string().contains("FORBIDDEN"));
+
+            // 2. 远程设备调用 diagnostics.healthSummary 只可见自己授权项目（"project"），
+            // 绝不可看到宿主 panic、updateUnknown 或未授权的 other-project 降级。
+            let summary_clean = remote_session
+                .request(&json!({"id": "rh1", "method": "diagnostics.healthSummary", "params": {}}))
+                .await
+                .unwrap();
+            assert_eq!(summary_clean["scope"], "project-scoped");
+            assert_eq!(summary_clean["degraded"], false);
+            assert_eq!(summary_clean["shouldPromptRecall"], false);
+            assert_eq!(summary_clean["recentPanicCount"], 0);
+            assert_eq!(summary_clean["quarantinedCount"], 0);
+            assert_eq!(summary_clean["updateUnknown"], false);
+            assert_eq!(summary_clean["affectedProjectCount"], 0);
+
+            // 3. 当且仅当其已获授权的 "project" 降级时，才在 authorizedDegradedProjects 中看到该别名。
+            f.host
+                .slots
+                .borrow_mut()
+                .get_mut("project")
+                .unwrap()
+                .uncertain_start = true;
+            let summary_degraded = remote_session
+                .request(&json!({"id": "rh2", "method": "diagnostics.healthSummary", "params": {}}))
+                .await
+                .unwrap();
+            assert_eq!(summary_degraded["scope"], "project-scoped");
+            assert_eq!(summary_degraded["degraded"], true);
+            assert_eq!(summary_degraded["affectedProjectCount"], 1);
+            assert_eq!(
+                summary_degraded["authorizedDegradedProjects"],
+                json!([f.alias])
+            );
+            assert_eq!(summary_degraded["recentPanicCount"], 0);
+            assert_eq!(summary_degraded["updateUnknown"], false);
+        })
+        .await;
+}

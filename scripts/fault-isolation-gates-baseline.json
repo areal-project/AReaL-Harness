@@ -1,0 +1,32 @@
+{
+  "rendererRawLocalStorage": {
+    "clients/gui/renderer/src/AgentsPane.tsx": 4,
+    "clients/gui/renderer/src/CloudComposer.tsx": 3,
+    "clients/gui/renderer/src/DraftComposer.tsx": 12,
+    "clients/gui/renderer/src/GitPane.tsx": 6,
+    "clients/gui/renderer/src/Goal.tsx": 2,
+    "clients/gui/renderer/src/Inbox.tsx": 2,
+    "clients/gui/renderer/src/PlanPane.tsx": 2,
+    "clients/gui/renderer/src/ProcessesPane.tsx": 5,
+    "clients/gui/renderer/src/ProjectlessDraft.tsx": 4,
+    "clients/gui/renderer/src/SideChatPane.tsx": 11,
+    "clients/gui/renderer/src/TaskCenter.tsx": 10,
+    "clients/gui/renderer/src/TaskDraft.tsx": 5,
+    "clients/gui/renderer/src/UserFeedback.tsx": 1,
+    "clients/gui/renderer/src/UserPromptEdit.tsx": 2,
+    "clients/gui/renderer/src/WorkgroupPlanEditor.tsx": 2,
+    "clients/gui/renderer/src/WorkgroupsPane.tsx": 10,
+    "clients/gui/renderer/src/app-shell/SidePane.tsx": 2,
+    "clients/gui/renderer/src/composerDraftStorage.js": 2,
+    "clients/gui/renderer/src/settings/HooksSettings.tsx": 2,
+    "clients/gui/renderer/src/settings/SessionSettings.tsx": 2,
+    "clients/gui/renderer/src/settings/SpaceReclamation.tsx": 1,
+    "clients/gui/renderer/src/settings/applicationPreferences.ts": 2,
+    "clients/gui/renderer/src/settings/labsFeatures.ts": 2,
+    "clients/gui/renderer/src/settings/preferences.ts": 2,
+    "clients/gui/renderer/src/settings/workspaceShortcuts.ts": 1,
+    "clients/gui/renderer/src/state/resourceDraft.ts": 2,
+    "clients/gui/renderer/src/terminal/terminalWorkspace.ts": 4,
+    "clients/gui/renderer/src/views/UpgradeGuide.tsx": 3
+  }
+}

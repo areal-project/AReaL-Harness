@@ -91,6 +91,8 @@ export function GeneralSettings({
   settings = {},
   power,
   menuBar,
+  networkPolicy,
+  retryNetworkPolicy,
   projectlessDirectory,
   chooseProjectlessDirectory,
   fileOpen,
@@ -102,6 +104,8 @@ export function GeneralSettings({
   settings?: Data;
   power?: Snapshot["power"];
   menuBar?: Snapshot["menuBar"];
+  networkPolicy?: Snapshot["networkPolicy"];
+  retryNetworkPolicy?: PlatformServices["retryNetworkPolicy"];
   projectlessDirectory?: string;
   chooseProjectlessDirectory?: PlatformServices["chooseProjectlessDirectory"];
   fileOpen?: PlatformServices["fileOpen"];
@@ -212,7 +216,13 @@ export function GeneralSettings({
           />
         </SettingsGroupCard>
       </SettingsSection>
-      <DesktopEnvironmentSettings settings={settings} action={action} connected={connected} />
+      <DesktopEnvironmentSettings
+        settings={settings}
+        action={action}
+        connected={connected}
+        networkPolicy={networkPolicy}
+        retryNetworkPolicy={retryNetworkPolicy}
+      />
       <SettingsSection title={t("settings.displaySettings.power")}>
         <SettingsGroupCard>
           <SettingsRow

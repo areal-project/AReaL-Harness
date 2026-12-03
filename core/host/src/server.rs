@@ -262,6 +262,9 @@ struct Slot {
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
     probe_failures: u8,
+    /// 供单测观察 `prepare_activation` 产出的投影启动输入（未进入 `before_launch` 前不会提前写盘 `inputs.json`）。
+    #[cfg(test)]
+    last_prepared_inputs: Option<LaunchInputs>,
 }
 struct Host {
     clients: RefCell<BTreeMap<String, Option<u32>>>,
@@ -302,6 +305,8 @@ impl Slot {
             live_ensure: None,
             live_idle_stop: None,
             probe_failures: 0,
+            #[cfg(test)]
+            last_prepared_inputs: None,
         }
     }
 }
@@ -448,6 +453,15 @@ pub(crate) async fn run_local_mode(
     wait_for_lock: bool,
 ) -> Result<HostExit> {
     let home = storage::prepare_host_home(&options.home)?;
+    // 安装结构化脱敏 panic hook，仅落盘产品相对位置与帧，绝不记录 panic payload 原文。
+    crate::diagnostics::install_panic_hook(home.clone(), "host");
+    // 托管与非托管启动均在入口核验并轮转日志（拒绝符号链接），防止 launchd / 长期运行无界增长。
+    let active_log_path = home.join(if managed {
+        "host-service.log"
+    } else {
+        "host.log"
+    });
+    let _ = storage::rotate_attached_stdio_log(&active_log_path, 2 * 1024 * 1024, 3);
     let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await? else {
         return Ok(HostExit::AlreadyRunning);
     };
@@ -481,6 +495,8 @@ pub(crate) async fn run_local_mode(
     }
     let listener = UnixListener::bind(&socket)?;
     let bound = crate::service_run::socket_identity(&socket)?;
+    let mut discovery_guard =
+        StartupDiscoveryGuard::new(socket.clone(), bound, directory.join("host.json"));
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let identity = HostIdentity {
         version: VERSION,
@@ -495,7 +511,24 @@ pub(crate) async fn run_local_mode(
     storage::write(&identity.auth_file, &token)?;
     let mut slots = BTreeMap::new();
     for path in storage::json_records(&directory.join("projects"), true)? {
-        let registration: ProjectRegistration = storage::read(&path)?;
+        let registration: ProjectRegistration = match storage::read(&path) {
+            Ok(registration) => registration,
+            Err(_) => {
+                // 单项目注册文件损坏时仅隔离该项目，允许其余健康项目正常上线；stderr 只落固定码与脱敏摘要。
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown");
+                crate::fault_events::record_and_log(
+                    "projectRegistrationCorrupt",
+                    "host.startup",
+                    "project",
+                    name,
+                    true,
+                );
+                continue;
+            }
+        };
         slots.insert(
             registration.project_id.clone(),
             Slot::imported(registration),
@@ -519,9 +552,26 @@ pub(crate) async fn run_local_mode(
     }
     let journal = crate::journal::Journal::new(&home)?;
     let remote = crate::remote_state::RemoteState::new(&home);
-    let stop: Option<Value> = storage::read_optional(&directory.join("stop.json"))?;
-    let stop =
-        stop.filter(|v| !ReceiptState::is(v, ReceiptState::Completed) && !settled_refusal(v));
+    let stop: Option<Value> = match storage::read_optional(&directory.join("stop.json")) {
+        Ok(stop) => {
+            stop.filter(|v| !ReceiptState::is(v, ReceiptState::Completed) && !settled_refusal(v))
+        }
+        Err(_) => {
+            // host/stop.json 损坏时保留未知停止占位以阻断新停止准入，同时允许 Host 启动服务健康项目。
+            crate::fault_events::record_and_log(
+                "stopPointerCorrupt",
+                "host.startup",
+                "stop",
+                "stop.json",
+                true,
+            );
+            Some(json!({
+                "version": VERSION,
+                "requestId": "corrupt-stop-pointer",
+                "state": "admissionUnknown"
+            }))
+        }
+    };
     let (changes, _) = watch::channel(0);
     let host = Rc::new(Host {
         schedules: schedules::Schedules::load(&home)?,
@@ -550,28 +600,68 @@ pub(crate) async fn run_local_mode(
         .borrow()
         .as_ref()
         .and_then(|receipt| receipt["requestId"].as_str())
+        .filter(|id| *id != "corrupt-stop-pointer")
         .map(str::to_owned);
-    if let Some(request_id) = interrupted_stop
-        && host
-            .receipt(&request_id)?
-            .is_some_and(|record| record.receipt["preparationPending"] == true)
-    {
-        // 新进程已持有 Host 锁；仅结算原准备中断，不重放停止或放行已派发的 UNKNOWN。
-        host.reconcile(&request_id).await?;
+    if let Some(request_id) = interrupted_stop {
+        match host.receipt(&request_id) {
+            Ok(Some(record)) if record.receipt["preparationPending"] == true => {
+                // 新进程已持有 Host 锁；仅结算原准备中断，不重放停止或放行已派发的 UNKNOWN。
+                host.reconcile(&request_id).await?;
+            }
+            Ok(_) => {}
+            Err(_) => {
+                // 未结算 stop 对应的操作文件损坏时，保留 host.stop 未知占位阻断新停止，但不拖垮 Host 启动。
+                crate::fault_events::record_and_log(
+                    "operationReceiptCorrupt",
+                    "host.startup",
+                    "operation",
+                    &request_id,
+                    true,
+                );
+            }
+        }
     }
     let registrations = host.registrations();
     host.schedules.import(&host.migration, &registrations)?;
     plugins::import(&host, &registrations);
-    for path in storage::json_records(&directory.join("operations"), true)? {
-        let record: Operation = storage::read(&path)?;
+    // 先仅结算待生效的调度意图；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
+    let startup_operations = match storage::json_records(&directory.join("operations"), true) {
+        Ok(paths) => paths,
+        Err(_) => {
+            crate::fault_events::record_and_log(
+                "operationsDirUnreadable",
+                "host.startup",
+                "operation",
+                "operations",
+                true,
+            );
+            Vec::new()
+        }
+    };
+    for path in startup_operations {
+        let record: Operation = match storage::read(&path) {
+            Ok(record) => record,
+            Err(_) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown");
+                crate::fault_events::record_and_log(
+                    "operationReceiptCorrupt",
+                    "host.startup",
+                    "operation",
+                    name,
+                    true,
+                );
+                continue;
+            }
+        };
         if record.evidence["schedulingIntentPending"] == true {
             host.apply_scheduling_intent(
                 record.receipt["requestId"]
                     .as_str()
                     .context("missing scheduling request identity")?,
             )?;
-        } else if record.settled() && storage::past_retention(&path)? {
-            std::fs::remove_file(&path)?;
         }
     }
     host.subscriptions.restoring.set(true);
@@ -584,7 +674,15 @@ pub(crate) async fn run_local_mode(
     )
     .await?;
     storage::write(&directory.join("host.json"), &host.identity)?;
+    discovery_guard.mark_discovery_written();
     host.settle_update_start()?;
+    let active_stop_id = host
+        .stop
+        .borrow()
+        .as_ref()
+        .and_then(|receipt| receipt["requestId"].as_str())
+        .map(str::to_owned);
+    prune_expired_operations(&host.home, active_stop_id.as_deref())?;
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());
     let gateway = gateway_owner::run(host.clone());
@@ -597,14 +695,34 @@ pub(crate) async fn run_local_mode(
     let discovery = crate::service_run::until_discovery_lost(&host.home, &host.identity.generation);
     tokio::pin!(scheduler, connections, gateway);
     tokio::pin!(subscriptions, power, discovery, idle, release, read_models);
+    let mut last_accept_error: Option<std::time::Instant> = None;
+    let mut log_rotation_tick = tokio::time::interval(Duration::from_secs(60));
+    log_rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let orphaned = loop {
         tokio::select! {
             _=host.exit.notified()=>break false,
             _=&mut discovery=>break true,
+            _=log_rotation_tick.tick()=> {
+                let log_path = active_log_path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = storage::rotate_attached_stdio_log(&log_path, 2 * 1024 * 1024, 3);
+                });
+            },
             result=&mut restoring_subscriptions, if restoring=> {
-                result?;
                 restoring = false;
-                host.subscriptions.restoring.set(false);
+                match result {
+                    Ok(()) => host.subscriptions.restoring.set(false),
+                    Err(_) => {
+                        // 订阅恢复失败时保持 restoring=true 阻断订阅写入，但不拖垮 Host 与其他健康项目。
+                        crate::fault_events::record_and_log(
+                            "subscriptionRestoreFailed",
+                            "host.subscriptions",
+                            "subscription",
+                            "restore",
+                            true,
+                        );
+                    }
+                }
             },
             result=loopback.run()=>{result?;unreachable!("loopback listener lives with Host")},
             _=&mut scheduler=>unreachable!("scheduler lifetime is the Host lifetime"),
@@ -615,9 +733,28 @@ pub(crate) async fn run_local_mode(
             _=&mut idle=>unreachable!("idle collection lives with the Host"),
             _=&mut release=>unreachable!("release policy lives with the Host"),
             _=&mut read_models=>unreachable!("read projections live with the Host"),
-            connection=listener.accept()=> {let (stream,_)=connection?;let host=host.clone();tokio::task::spawn_local(async move {let _=connection_loop(host,stream).await;});}
+            connection=listener.accept()=> match connection {
+                Ok((stream,_))=> {
+                    let host=host.clone();
+                    tokio::task::spawn_local(async move {let _=connection_loop(host,stream).await;});
+                }
+                Err(_)=> {
+                    if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                        last_accept_error = Some(std::time::Instant::now());
+                        crate::fault_events::record_and_log(
+                            "listenerAcceptError",
+                            "host.control",
+                            "listener",
+                            "control.sock",
+                            false,
+                        );
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
         }
     };
+    discovery_guard.disarm();
     drop(loopback);
     host.gateway.workbench.cloud.sessions.close_all(&host);
     host.gateway.workbench.stop().await;
@@ -635,6 +772,258 @@ pub(crate) async fn run_local_mode(
     host.exec_update(managed)?;
     drop(lock);
     Ok(HostExit::Stopped)
+}
+
+/// 启动阶段 RAII 清理守卫：在进入主循环前若因晚阶段失败返回错误，自动清理本代次写入的 socket 与 host.json，避免残留脏发现文件。
+struct StartupDiscoveryGuard {
+    socket: PathBuf,
+    bound: (u64, u64),
+    discovery: PathBuf,
+    discovery_written: bool,
+    armed: bool,
+}
+
+impl StartupDiscoveryGuard {
+    fn new(socket: PathBuf, bound: (u64, u64), discovery: PathBuf) -> Self {
+        Self {
+            socket,
+            bound,
+            discovery,
+            discovery_written: false,
+            armed: true,
+        }
+    }
+
+    fn mark_discovery_written(&mut self) {
+        self.discovery_written = true;
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StartupDiscoveryGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            if self.discovery_written {
+                let _ = std::fs::remove_file(&self.discovery);
+            }
+            crate::service_run::remove_own_socket(&self.socket, self.bound);
+        }
+    }
+}
+
+/// 跨目录引用保护的过期回执清理：必须在 `settle_update_start()` 之后调用，
+/// 且在发现上游指针或跨目录未决事务不可读时保守跳过对应目录裁剪，绝不误删仍在引用中的已结算回执。
+pub(super) fn prune_expired_operations(
+    home: &std::path::Path,
+    active_stop_id: Option<&str>,
+) -> Result<()> {
+    let host_dir = home.join("host");
+    let update_refs = updates::protected_update_operation_ids(home);
+    let mut protected_host_ops = update_refs.ids;
+    let mut host_ops_refs_complete = update_refs.complete;
+    if let Some(id) = active_stop_id {
+        if id == "corrupt-stop-pointer" {
+            host_ops_refs_complete = false;
+        } else {
+            protected_host_ops.insert(id.to_owned());
+        }
+    }
+    let stop_pointer = host_dir.join("stop.json");
+    if stop_pointer.exists() {
+        match storage::read_optional::<Value>(&stop_pointer) {
+            Ok(Some(stop_val)) if stop_val.is_object() => {
+                if let Some(id) = stop_val["requestId"].as_str() {
+                    protected_host_ops.insert(id.to_owned());
+                } else {
+                    host_ops_refs_complete = false;
+                }
+            }
+            Ok(None) => {}
+            _ => {
+                host_ops_refs_complete = false;
+                crate::fault_events::record_and_log(
+                    "stopPointerCorrupt",
+                    "host.gc",
+                    "stop",
+                    "stop.json",
+                    true,
+                );
+            }
+        }
+    }
+
+    let (mut protected_vault_ops, mut vault_refs_complete) =
+        crate::vault::Vault::protected_slot_operation_ids(home)?;
+    let sub_ops_dir = host_dir.join("subscription-operations");
+    if sub_ops_dir.exists() {
+        match storage::json_records(&sub_ops_dir, false) {
+            Err(_) => {
+                // 目录损坏（如路径误成普通文件或不可枚举）时暂停依赖该引用集的 GC，不阻断 Host 启动。
+                vault_refs_complete = false;
+                crate::fault_events::record_and_log(
+                    "subscriptionOpsDirUnreadable",
+                    "host.gc",
+                    "subscriptionOperation",
+                    "subscription-operations",
+                    true,
+                );
+            }
+            Ok(records) => {
+                for path in records {
+                    let record: Value = match storage::read::<Value>(&path) {
+                        Ok(record)
+                            if record.is_object()
+                                && record["receipt"].is_object()
+                                && matches!(
+                                    record["receipt"]["state"].as_str(),
+                                    Some("acceptedPending" | "completed" | "blocked")
+                                )
+                                && record["receipt"]["requestId"].is_string() =>
+                        {
+                            record
+                        }
+                        _ => {
+                            // 上游未决订阅回执不可读或结构不完整时无法穷举其引用的 Vault 回执 ID，保守暂停 vault-operations 裁剪。
+                            vault_refs_complete = false;
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            crate::fault_events::record_and_log(
+                                "subscriptionOperationCorrupt",
+                                "host.gc",
+                                "subscriptionOperation",
+                                name,
+                                true,
+                            );
+                            continue;
+                        }
+                    };
+                    let pending_or_unknown = record["receipt"]["state"] == "acceptedPending"
+                        || record["receipt"]["error"]["code"] == "outcomeUnknown";
+                    if pending_or_unknown {
+                        let is_handoff = record["receipt"]["method"] == "subscription.handoff";
+                        if is_handoff && !record["context"].is_object() {
+                            vault_refs_complete = false;
+                        }
+                        if let Some(id) = record["context"]["transportRequestId"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                        {
+                            protected_vault_ops.insert(id.to_owned());
+                        } else if is_handoff {
+                            // 未决 handoff 缺少 transportRequestId，保守暂停 vault-operations 裁剪。
+                            vault_refs_complete = false;
+                        }
+                        if let Some(id) = record["context"]["portRequestId"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                        {
+                            protected_vault_ops.insert(id.to_owned());
+                        } else if is_handoff {
+                            // 未决 handoff 同样依赖 portRequestId 证明第二次 revision 变更，缺失时必须暂停裁剪。
+                            vault_refs_complete = false;
+                        }
+                        if let Some(id) = record["receipt"]["requestId"].as_str() {
+                            protected_host_ops.insert(id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if host_ops_refs_complete {
+        match storage::json_records(&host_dir.join("operations"), true) {
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "operationsDirUnreadable",
+                    "host.gc",
+                    "operation",
+                    "operations",
+                    true,
+                );
+            }
+            Ok(records) => {
+                for path in records {
+                    let record: Operation = match storage::read(&path) {
+                        Ok(record) => record,
+                        Err(_) => continue,
+                    };
+                    if record.evidence["schedulingIntentPending"] == true {
+                        continue;
+                    }
+                    let stem = path.file_stem().and_then(|s| s.to_str());
+                    let request_id = record.receipt["requestId"].as_str();
+                    if request_id.is_some_and(|id| protected_host_ops.contains(id))
+                        || stem.is_some_and(|id| protected_host_ops.contains(id))
+                    {
+                        continue;
+                    }
+                    if record.settled() && storage::past_retention(&path)? {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
+
+    let vault_ops_dir = host_dir.join("vault-operations");
+    if vault_refs_complete && vault_ops_dir.exists() {
+        match storage::json_records(&vault_ops_dir, false) {
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "vaultOperationsDirUnreadable",
+                    "host.gc",
+                    "vaultOperation",
+                    "vault-operations",
+                    true,
+                );
+            }
+            Ok(records) => {
+                for path in records {
+                    let receipt: Value = match storage::read::<Value>(&path) {
+                        Ok(receipt) if receipt.is_object() => receipt,
+                        _ => {
+                            // 损坏的回执原件绝不删除，以免掩盖原写入状态。
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            crate::fault_events::record_and_log(
+                                "vaultOperationCorrupt",
+                                "host.gc",
+                                "vaultOperation",
+                                name,
+                                true,
+                            );
+                            continue;
+                        }
+                    };
+                    let settled = matches!(
+                        receipt["state"].as_str(),
+                        Some("completed" | "blocked" | "failed")
+                    );
+                    let stem = path.file_stem().and_then(|s| s.to_str());
+                    let request_id = receipt["requestId"].as_str();
+                    if !settled
+                        || request_id.is_some_and(|id| protected_vault_ops.contains(id))
+                        || stem.is_some_and(|id| protected_vault_ops.contains(id))
+                    {
+                        continue;
+                    }
+                    if storage::past_retention(&path)? {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 async fn write_local_frame(
     writer: &mut (impl tokio::io::AsyncWrite + Unpin),
@@ -1669,6 +2058,14 @@ impl Host {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.activity().await)?)
             }
+            "diagnostics.collect" => {
+                serde_json::from_value::<Empty>(params)?;
+                Ok(self.diagnostics_collect().await)
+            }
+            "diagnostics.healthSummary" => {
+                serde_json::from_value::<Empty>(params)?;
+                Ok(self.diagnostics_health_summary_local().await)
+            }
             "host.power" => {
                 let query: power::Query = serde_json::from_value(params)?;
                 self.refresh_power().await?;
@@ -1717,6 +2114,31 @@ impl Host {
             _ => Err(error("methodNotFound", "unknown Host method")),
         }
     }
+    pub(super) fn degraded_project_ids(&self) -> BTreeSet<String> {
+        self.slots
+            .borrow()
+            .iter()
+            .filter(|(id, slot)| slot.uncertain_start || self.journal.is_project_corrupt(id))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub(super) async fn diagnostics_collect(&self) -> Value {
+        crate::diagnostics::collect_bundle_async(
+            self.home.clone(),
+            Some((
+                self.identity.host_id.clone(),
+                self.identity.generation.clone(),
+            )),
+        )
+        .await
+    }
+
+    pub(super) async fn diagnostics_health_summary_local(&self) -> Value {
+        let degraded: Vec<String> = self.degraded_project_ids().into_iter().collect();
+        crate::diagnostics::health_summary_local_async(self.home.clone(), degraded).await
+    }
+
     async fn register(&self, mut input: Register) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         self.admission()?;
@@ -2642,6 +3064,10 @@ impl Host {
             &inputs,
             &credentials,
         )?;
+        #[cfg(test)]
+        if let Some(slot) = self.slots.borrow_mut().get_mut(&input.project_id) {
+            slot.last_prepared_inputs = Some(prepared.saved.clone());
+        }
         let spec = &mut prepared.spec;
         let mut journal = self
             .receipt(&input.request_id)?
@@ -3179,14 +3605,25 @@ impl Host {
     async fn stop_host(&self, input: Stop) -> Result<Value> {
         let _host_guard = self.host_stop_gate.lock().await;
         self.generation(&input.expected_generation)?;
-        ensure!(
-            self.reserved_update_stop()?
-                .is_none_or(|id| id == input.request_id),
-            error(
-                "stopInProgress",
-                "reconcile the original controlled update before a new stop"
-            )
-        );
+        let reservation = self.reserved_update_stop()?;
+        match &reservation {
+            updates::UpdateStopReservation::None => {}
+            updates::UpdateStopReservation::BlockedUnknown => {
+                return Err(error(
+                    "stopInProgress",
+                    "reconcile the original controlled update before a new stop",
+                ));
+            }
+            updates::UpdateStopReservation::ExistingStop(stop_id) => {
+                // 仅允许以可读原 stop ID 进入已有回执的核对路径，绝不可落入 stop_host_new()。
+                if input.request_id != *stop_id || self.receipt(&input.request_id)?.is_none() {
+                    return Err(error(
+                        "stopInProgress",
+                        "reconcile the original controlled update before a new stop",
+                    ));
+                }
+            }
+        }
         if input.project_id.is_some() || input.service_generation.is_some() {
             return Err(error(
                 "invalidRequest",

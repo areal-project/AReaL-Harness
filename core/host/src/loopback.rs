@@ -41,6 +41,7 @@ use tokio_util::task::AbortOnDropHandle;
 
 const METHODS: &[&str] = &[
     "host.status",
+    "diagnostics.healthSummary",
     "shell.subscribe",
     "shell.unsubscribe",
     "session.open",
@@ -88,6 +89,8 @@ const WRITE_METHODS: &[&str] = &[
     "plugins.command",
     "bots.read",
     "bots.command",
+    "diagnostics.collect",
+    "diagnostics.healthSummary",
     "worktree.command",
     "desktop.command",
 ];
@@ -275,8 +278,10 @@ impl Loopback {
             | "plugins.read"
             | "bots.read"
             | "bots.command"
+            | "diagnostics.collect"
             | "plugins.command"
             | "desktop.command" => "manage",
+            "diagnostics.healthSummary" => "observe",
             _ if WRITE_METHODS.contains(&method) => "observe",
             _ => return false,
         };
@@ -317,6 +322,8 @@ pub(super) struct Listener {
     host: Rc<Host>,
     listener: Option<TcpListener>,
     connections: JoinSet<()>,
+    last_accept_error: Option<std::time::Instant>,
+    accept_backoff_until: Option<tokio::time::Instant>,
 }
 impl Drop for Listener {
     fn drop(&mut self) {
@@ -384,6 +391,8 @@ pub(super) async fn bind(host: Rc<Host>, enabled: bool) -> Result<Listener> {
         host,
         listener,
         connections: JoinSet::new(),
+        last_accept_error: None,
+        accept_backoff_until: None,
     })
 }
 impl Listener {
@@ -392,14 +401,42 @@ impl Listener {
             return std::future::pending().await;
         };
         loop {
-            tokio::select! {
-                accepted = listener.accept() => {
-                    let (stream, peer) = accepted?;
-                    while self.connections.try_join_next().is_some() {}
-                    if !peer.ip().is_loopback() || self.connections.len() >= MAX_CONNECTIONS { continue; }
-                    let host = self.host.clone();
-                    self.connections.spawn_local(async move { let _ = connection(host, stream).await; });
+            if let Some(until) = self.accept_backoff_until {
+                if tokio::time::Instant::now() < until {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(until) => {
+                            self.accept_backoff_until = None;
+                        }
+                        _ = self.connections.join_next(), if !self.connections.is_empty() => {}
+                    }
+                    continue;
                 }
+                self.accept_backoff_until = None;
+            }
+            tokio::select! {
+                accepted = listener.accept() => match accepted {
+                    Ok((stream, peer)) => {
+                        while self.connections.try_join_next().is_some() {}
+                        if !peer.ip().is_loopback() || self.connections.len() >= MAX_CONNECTIONS { continue; }
+                        let host = self.host.clone();
+                        self.connections.spawn_local(async move { let _ = connection(host, stream).await; });
+                    }
+                    Err(_) => {
+                        // 瞬态 accept 错误（如 EMFILE/ECONNRESET）跨 select 轮次保持节流与退避，避免外层取消重置计时器。
+                        if self.last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                            self.last_accept_error = Some(std::time::Instant::now());
+                            crate::fault_events::record_and_log(
+                                "listenerAcceptError",
+                                "host.loopback",
+                                "listener",
+                                "loopback",
+                                false,
+                            );
+                        }
+                        self.accept_backoff_until =
+                            Some(tokio::time::Instant::now() + Duration::from_millis(50));
+                    }
+                },
                 _ = self.connections.join_next(), if !self.connections.is_empty() => {}
             }
         }
@@ -881,6 +918,15 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             ensure!(METHODS.contains(&input.method.as_str()) && (negotiated || input.method == "host.status"), wire::error("methodNotFound","method is not available on this connection"));
                             match input.method.as_str() {
                                 "host.status" => { ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), wire::error("invalidRequest","status takes no arguments")); host.dispatch("host.status",input.params).await },
+                                "diagnostics.healthSummary" => {
+                                    ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), "INVALID_PARAMS");
+                                    if device_id.as_deref().is_none_or(|d| host.loopback.browser_permits(d, "manage")) {
+                                        Ok(host.diagnostics_health_summary_local().await)
+                                    } else {
+                                        let degraded: Vec<String> = host.degraded_project_ids().into_iter().collect();
+                                        Ok(crate::diagnostics::health_summary_project_scoped(degraded))
+                                    }
+                                }
                                 "shell.subscribe" => {
                                     ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), "INVALID_PARAMS");
                                     let (subscription,value) = super::shell_subscription::Subscription::open(&host,&connection_id).await?;
@@ -1217,7 +1263,7 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
         );
     } else if matches!(
         request["method"].as_str(),
-        Some("providers.read" | "bots.read")
+        Some("providers.read" | "bots.read" | "diagnostics.collect" | "diagnostics.healthSummary")
     ) {
         value["submissionUnknown"] = json!(false);
     }

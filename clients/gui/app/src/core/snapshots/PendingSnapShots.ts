@@ -35,13 +35,20 @@ export class PendingSnapShots {
   async list(): Promise<DesktopPendingSnapShot[]> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const names = await readdir(this.directory);
-    const items = await Promise.all(
+    // 单文件损坏只跳过该条目，不阻断其余健康待交付截图列表。
+    const settled = await Promise.allSettled(
       names
         .filter((name) => /^[a-f0-9-]{1,64}\.json$/i.test(name))
         .map(async (name) =>
           readPendingSnapShot(JSON.parse(await readFile(join(this.directory, name), "utf8"))),
         ),
     );
+    const items = settled
+      .filter(
+        (entry): entry is PromiseFulfilledResult<DesktopPendingSnapShot> =>
+          entry.status === "fulfilled",
+      )
+      .map((entry) => entry.value);
     return items.sort((a, b) => a.source.capturedAt.localeCompare(b.source.capturedAt));
   }
 

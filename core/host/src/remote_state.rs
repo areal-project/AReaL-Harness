@@ -506,7 +506,23 @@ impl RemoteState {
             return Ok(Some(state.source_id));
         }
         for path in storage::json_records(&home.join("host/remote-operations"), false)? {
-            let receipt: Value = storage::read(&path)?;
+            let receipt: Value = match storage::read(&path) {
+                Ok(receipt) => receipt,
+                Err(_) => {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record_and_log(
+                        "remoteOperationCorrupt",
+                        "host.remote",
+                        "remoteOperation",
+                        name,
+                        true,
+                    );
+                    continue;
+                }
+            };
             if receipt["state"] == "acceptedPending" {
                 return Ok(Some(
                     receipt["sourceId"]
@@ -1020,7 +1036,27 @@ impl RemoteState {
                 }
                 for path in storage::json_records(&self.home.join("host/remote-operations"), false)?
                 {
-                    let receipt: Value = storage::read(&path)?;
+                    let receipt: Value = match storage::read(&path) {
+                        Ok(receipt) => receipt,
+                        Err(_) => {
+                            // 不可读的回执可能是未结算的 acceptedPending 写入：按 UNKNOWN 保守拒绝覆盖。
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            crate::fault_events::record(
+                                "remoteOperationCorrupt",
+                                "host.remote",
+                                "remoteOperation",
+                                name,
+                                true,
+                            );
+                            return Err(error(
+                                "operationPending",
+                                "an earlier Remote operation receipt is unreadable; inspect before replacing",
+                            ));
+                        }
+                    };
                     if receipt["state"] == "acceptedPending" {
                         return Err(error(
                             "operationPending",
@@ -1094,7 +1130,24 @@ impl RemoteState {
             self.save_receipt(receipt)?;
         }
         for path in storage::json_records(&self.home.join("host/remote-operations"), true)? {
-            let mut receipt: Value = storage::read(&path)?;
+            let mut receipt: Value = match storage::read(&path) {
+                Ok(receipt) => receipt,
+                Err(_) => {
+                    // 保留损坏的远程操作回执原件不删改，仅隔离跳过以免拖垮 Host 恢复。
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record_and_log(
+                        "remoteOperationCorrupt",
+                        "host.remote",
+                        "remoteOperation",
+                        name,
+                        true,
+                    );
+                    continue;
+                }
+            };
             if receipt["state"] != "acceptedPending" {
                 continue;
             }

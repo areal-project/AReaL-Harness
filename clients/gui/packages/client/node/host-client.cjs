@@ -215,6 +215,14 @@ class HostClient {
     this.requireCapability("activity");
     return this.request("host.activity", {});
   }
+  diagnosticsCollect() {
+    this.requireCapability("diagnosticsV1");
+    return this.request("diagnostics.collect", {});
+  }
+  diagnosticsHealthSummary() {
+    this.requireCapability("diagnosticsV1");
+    return this.request("diagnostics.healthSummary", {});
+  }
   /** @param {string} requestId */
   releaseWhenUnused(requestId) {
     this.requireCapability("idleReleaseV1");

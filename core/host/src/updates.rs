@@ -50,15 +50,176 @@ fn pending(home: &Path) -> Result<Option<Pending>> {
 }
 
 pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
-    let Some(pending) = pending(home)? else {
-        return Ok(false);
+    let pending = match pending(home) {
+        Ok(Some(pending)) => pending,
+        Ok(None) => return Ok(false),
+        Err(_) => {
+            // host/update.json 损坏时保守保留 restart_pending=true，不崩溃离线状态查询。
+            crate::fault_events::record_and_log(
+                "updatePointerCorrupt",
+                "host.updates",
+                "update",
+                "update.json",
+                true,
+            );
+            return Ok(true);
+        }
+    };
+    let expected_action = if pending.apply_request_id.is_some() {
+        "apply"
+    } else {
+        "prepare"
     };
     let id = pending
         .apply_request_id
         .as_ref()
         .unwrap_or(&pending.prepare_request_id);
-    let record: Operation = storage::read(&wire::operation_path(home, id))?;
-    needs_restart(&record.receipt, env!("CARGO_PKG_VERSION"))
+    let record: Operation = match storage::read(&wire::operation_path(home, id)) {
+        Ok(record) if is_valid_update_receipt(&record, id, expected_action) => record,
+        _ => {
+            // 更新回执缺失、不可解析或结构损坏时保留 UNKNOWN，不静默清除待重启标志也不崩溃离线查询。
+            crate::fault_events::record_and_log(
+                "updateReceiptUnreadable",
+                "host.updates",
+                "update",
+                id,
+                true,
+            );
+            return Ok(true);
+        }
+    };
+    match needs_restart(&record.receipt, env!("CARGO_PKG_VERSION")) {
+        Ok(needed) => Ok(needed),
+        Err(_) => {
+            crate::fault_events::record_and_log(
+                "updateReceiptUnreadable",
+                "host.updates",
+                "update",
+                id,
+                true,
+            );
+            Ok(true)
+        }
+    }
+}
+
+/// 校验更新回执 JSON 对象满足必需字段（对象、requestId、method、action 与按动作区分的已定义状态），
+/// 供更新状态机与诊断模块共享同一权威判定，防止结构损坏的回执绕过 UNKNOWN 保护。
+pub(crate) fn is_valid_update_receipt_value(
+    receipt: &Value,
+    expected_id: &str,
+    expected_action: &str,
+) -> bool {
+    let valid_state = match expected_action {
+        "prepare" => matches!(
+            receipt["state"].as_str(),
+            Some("acceptedPending" | "prepared" | "completed" | "blocked" | "admissionUnknown")
+        ),
+        "apply" => matches!(
+            receipt["state"].as_str(),
+            Some(
+                "acceptedPending"
+                    | "completed"
+                    | "blocked"
+                    | "partial"
+                    | "settlementIncomplete"
+                    | "admissionUnknown"
+            )
+        ),
+        _ => false,
+    };
+    receipt.is_object()
+        && receipt["requestId"].as_str() == Some(expected_id)
+        && receipt["method"].as_str() == Some("host.update")
+        && receipt["action"].as_str() == Some(expected_action)
+        && valid_state
+}
+
+fn is_valid_update_receipt(record: &Operation, expected_id: &str, expected_action: &str) -> bool {
+    is_valid_update_receipt_value(&record.receipt, expected_id, expected_action)
+}
+
+/// 校验关联停止回执满足必需字段（对象、requestId、method 与已定义状态）。
+fn is_valid_stop_receipt(record: &Operation, expected_id: &str) -> bool {
+    record.receipt.is_object()
+        && record.receipt["requestId"].as_str() == Some(expected_id)
+        && record.receipt["method"].as_str() == Some("host.stop")
+        && matches!(
+            record.receipt["state"].as_str(),
+            Some(
+                "acceptedPending"
+                    | "completed"
+                    | "blocked"
+                    | "partial"
+                    | "settlementIncomplete"
+                    | "admissionUnknown"
+            )
+        )
+}
+
+pub(super) struct ProtectedUpdateRefs {
+    pub ids: BTreeSet<String>,
+    /// 仅当 `host/update.json` 与其引用的整条更新/停止证据链均可解析且完整时为 `true`；
+    /// 为 `false` 时 GC 必须暂停裁剪 `host/operations/`，绝不误删未知引用的回执。
+    pub complete: bool,
+}
+
+/// 收集当前 `host/update.json` 引用的全部受保护操作 ID（prepare、apply 及关联 stopRequestId），
+/// 并严格按所有者类型校验引用完整性，确保 24h 过期操作裁剪绝不提前删除仍在使用的更新或关联停止回执。
+pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs {
+    let mut ids = BTreeSet::new();
+    let pending = match pending(home) {
+        Ok(Some(pending)) => pending,
+        Ok(None) => {
+            return ProtectedUpdateRefs {
+                ids,
+                complete: true,
+            };
+        }
+        Err(_) => {
+            crate::fault_events::record_and_log(
+                "updatePointerCorrupt",
+                "host.gc",
+                "update",
+                "update.json",
+                true,
+            );
+            return ProtectedUpdateRefs {
+                ids,
+                complete: false,
+            };
+        }
+    };
+    ids.insert(pending.prepare_request_id.clone());
+    let mut complete = true;
+    if let Some(apply_id) = &pending.apply_request_id {
+        ids.insert(apply_id.clone());
+        match storage::read::<Operation>(&wire::operation_path(home, apply_id)) {
+            Ok(record) if is_valid_update_receipt(&record, apply_id, "apply") => {
+                if let Some(stop_id) = record.receipt["stopRequestId"].as_str() {
+                    ids.insert(stop_id.to_owned());
+                } else if record.evidence["stopDispatch"] == "started" {
+                    // stop 已派发但 apply 回执缺少 stopRequestId，无法穷举受保护的停止回执。
+                    complete = false;
+                }
+            }
+            _ => {
+                // apply 回执缺失、不可读或结构损坏时无法解析关联的 stopRequestId，必须暂停 operations GC。
+                complete = false;
+            }
+        }
+    }
+    ProtectedUpdateRefs { ids, complete }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum UpdateStopReservation {
+    /// 无未决更新占用，允许新更新与新停止。
+    None,
+    /// 存在可读且磁盘落盘的关联 stop 回执：仅允许以该 stop ID 进入原回执核对路径，绝不可落入新建停止。
+    ExistingStop(String),
+    /// 更新指针或关联回执缺失/损坏（UNKNOWN）：严格冻结一切冲突更新与停止准入。
+    BlockedUnknown,
 }
 
 fn needs_restart(receipt: &Value, running: &str) -> Result<bool> {
@@ -366,41 +527,134 @@ fn inventory(
 
 impl Host {
     pub(super) fn update_status(&self) -> Result<Value> {
-        let Some(pending) = pending(&self.home)? else {
-            return Ok(
-                json!({"restartPending":false,"targetVersion":null,"prepareRequestId":null,"operation":null}),
-            );
+        let pending = match pending(&self.home) {
+            Ok(Some(pending)) => pending,
+            Ok(None) => {
+                return Ok(
+                    json!({"restartPending":false,"targetVersion":null,"prepareRequestId":null,"operation":null}),
+                );
+            }
+            Err(_) => {
+                return Ok(json!({
+                    "restartPending": true,
+                    "targetVersion": null,
+                    "prepareRequestId": null,
+                    "operation": {
+                        "version": VERSION,
+                        "requestId": "corrupt-update-pointer",
+                        "method": "host.update",
+                        "hostId": self.identity.host_id,
+                        "generation": self.identity.generation,
+                        "state": "admissionUnknown",
+                        "message": "Update pointer host/update.json is unreadable; conflicting updates blocked until reconciled.",
+                    }
+                }));
+            }
         };
         let id = pending
             .apply_request_id
             .as_ref()
             .unwrap_or(&pending.prepare_request_id);
-        let operation = self
-            .receipt(id)?
-            .context("missing original update receipt")?
-            .receipt;
+        let expected_action = if pending.apply_request_id.is_some() {
+            "apply"
+        } else {
+            "prepare"
+        };
+        let record = match self.receipt(id) {
+            Ok(Some(record)) if is_valid_update_receipt(&record, id, expected_action) => record,
+            Ok(_) | Err(_) => {
+                // 回执缺失、不可读或结构损坏时保留原 ID 与 admissionUnknown，不崩溃状态查询也不静默清除指针。
+                return Ok(json!({
+                    "restartPending": true,
+                    "targetVersion": null,
+                    "prepareRequestId": pending.prepare_request_id,
+                    "operation": {
+                        "version": VERSION,
+                        "requestId": id,
+                        "method": "host.update",
+                        "hostId": self.identity.host_id,
+                        "generation": self.identity.generation,
+                        "action": expected_action,
+                        "state": "admissionUnknown",
+                        "message": "Original update receipt is missing or unreadable; reconcile before starting a new update.",
+                    }
+                }));
+            }
+        };
+        let mut operation = record.receipt;
+        if pending.apply_request_id.is_some()
+            && !matches!(operation["state"].as_str(), Some("completed" | "blocked"))
+            && record.evidence["stopDispatch"] == "started"
+        {
+            let stop_evidence_missing = match operation["stopRequestId"].as_str() {
+                Some(stop_id) => !matches!(
+                    self.receipt(stop_id),
+                    Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id)
+                ),
+                None => true,
+            };
+            if stop_evidence_missing {
+                // apply 已派发停止但关联 stop 回执缺失或损坏：对外明确投影 admissionUnknown。
+                operation["state"] = json!("admissionUnknown");
+                operation["message"] = json!(
+                    "Associated stop receipt for controlled update is missing or unreadable; reconcile before starting a new update or stop."
+                );
+                return Ok(json!({
+                    "restartPending": true,
+                    "targetVersion": operation["targetVersion"],
+                    "prepareRequestId": pending.prepare_request_id,
+                    "operation": operation,
+                }));
+            }
+        }
         Ok(
-            json!({"restartPending":needs_restart(&operation, &self.identity.executable_version)?,"targetVersion":operation["targetVersion"],"prepareRequestId":pending.prepare_request_id,"operation":operation}),
+            json!({"restartPending":needs_restart(&operation, &self.identity.executable_version).unwrap_or(true),"targetVersion":operation["targetVersion"],"prepareRequestId":pending.prepare_request_id,"operation":operation}),
         )
     }
 
-    pub(super) fn reserved_update_stop(&self) -> Result<Option<String>> {
-        let Some(pending) = pending(&self.home)? else {
-            return Ok(None);
+    pub(super) fn reserved_update_stop(&self) -> Result<UpdateStopReservation> {
+        let pending = match pending(&self.home) {
+            Ok(Some(pending)) => pending,
+            Ok(None) => return Ok(UpdateStopReservation::None),
+            Err(_) => {
+                // 指针文件损坏时冻结冲突更新与停止，绝不放行任何 ID 进入新建停止。
+                return Ok(UpdateStopReservation::BlockedUnknown);
+            }
         };
         let Some(id) = pending.apply_request_id else {
-            return Ok(None);
+            // prepare-only 指针仍须核验原 prepare 回执结构有效，防止回执缺失或结构损坏时被静默覆盖。
+            return match self.receipt(&pending.prepare_request_id) {
+                Ok(Some(record))
+                    if is_valid_update_receipt(&record, &pending.prepare_request_id, "prepare") =>
+                {
+                    Ok(UpdateStopReservation::None)
+                }
+                Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+            };
         };
-        let record = self
-            .receipt(&id)?
-            .context("missing original apply receipt")?;
+        let record = match self.receipt(&id) {
+            Ok(Some(record)) if is_valid_update_receipt(&record, &id, "apply") => record,
+            Ok(_) | Err(_) => {
+                // 原 apply 回执缺失、损坏或结构不合法时严格冻结冲突更新/停止，绝不放行给 stop_host_new()。
+                return Ok(UpdateStopReservation::BlockedUnknown);
+            }
+        };
         if matches!(
             record.receipt["state"].as_str(),
             Some("completed" | "blocked")
         ) {
-            return Ok(None);
+            return Ok(UpdateStopReservation::None);
         }
-        Ok(record.receipt["stopRequestId"].as_str().map(str::to_owned))
+        let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
+            return Ok(UpdateStopReservation::BlockedUnknown);
+        };
+        // 仅当关联 stop 回执本身存在且结构合法时，才允许以该 stop ID 进入原回执核对路径。
+        match self.receipt(stop_id) {
+            Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id) => {
+                Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned()))
+            }
+            Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+        }
     }
 
     pub(super) async fn update(&self, input: Request) -> Result<Value> {
@@ -443,7 +697,7 @@ impl Host {
         require_upgrade(&input.target_version, &self.identity.executable_version)
             .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
         ensure!(
-            self.reserved_update_stop()?.is_none(),
+            matches!(self.reserved_update_stop()?, UpdateStopReservation::None),
             wire::error(
                 "stopInProgress",
                 "reconcile original update before new intent"
@@ -710,23 +964,99 @@ impl Host {
     }
 
     pub(super) fn settle_update_start(&self) -> Result<()> {
-        let Some(pending) = pending(&self.home)? else {
-            return Ok(());
+        let update_pointer = self.home.join("host/update.json");
+        let pending = match pending(&self.home) {
+            Ok(Some(pending)) => pending,
+            Ok(None) => return Ok(()),
+            Err(_) => {
+                // 指针文件损坏时允许 Host 正常启动服务健康项目，同时保留损坏文件以阻断冲突更新。
+                crate::fault_events::record_and_log(
+                    "updatePointerCorrupt",
+                    "host.startup",
+                    "update",
+                    "update.json",
+                    true,
+                );
+                return Ok(());
+            }
         };
         let Some(id) = pending.apply_request_id else {
+            // prepare-only 指针：仅当回执结构合法且目标版本已不高于当前运行版本（已证明无需再重启）时才清除。
+            if let Ok(Some(prepared)) = self.receipt(&pending.prepare_request_id)
+                && is_valid_update_receipt(&prepared, &pending.prepare_request_id, "prepare")
+                && matches!(
+                    needs_restart(&prepared.receipt, &self.identity.executable_version),
+                    Ok(false)
+                )
+            {
+                let _ = std::fs::remove_file(&update_pointer);
+            }
             return Ok(());
         };
-        let mut record = self.receipt(&id)?.context("missing update receipt")?;
-        if record.receipt["state"] == "completed" || record.evidence["stopDispatch"] != "started" {
+        let mut record = match self.receipt(&id) {
+            Ok(Some(record)) if is_valid_update_receipt(&record, &id, "apply") => record,
+            _ => {
+                // 回执缺失、不可读或结构损坏（如仅含 {"state":"completed"} 缺身份字段）：
+                // 绝不崩溃 Host 启动，也绝不清除 host/update.json，保留 UNKNOWN 阻止冲突更新/停止。
+                crate::fault_events::record_and_log(
+                    "updateReceiptUnreadable",
+                    "host.startup",
+                    "update",
+                    &id,
+                    true,
+                );
+                return Ok(());
+            }
+        };
+        if record.receipt["state"] == "completed" {
+            // 已证明终态：安全清理指针，防止后续 24h 回执裁剪后残留悬空指针。
+            let _ = std::fs::remove_file(&update_pointer);
             return Ok(());
         }
-        let target: Target = serde_json::from_value(record.evidence["target"].clone())?;
-        let stop_id = record.receipt["stopRequestId"]
-            .as_str()
-            .context("missing original stop identity")?;
-        let stop = self.receipt(stop_id)?;
+        if record.receipt["state"] == "blocked" && record.evidence["stopDispatch"] == "notStarted" {
+            // 未派发停止且已明确 blocked：安全清理指针。
+            let _ = std::fs::remove_file(&update_pointer);
+            return Ok(());
+        }
+        if record.evidence["stopDispatch"] != "started" {
+            return Ok(());
+        }
+        let Ok(target) = serde_json::from_value::<Target>(record.evidence["target"].clone()) else {
+            crate::fault_events::record_and_log(
+                "updateTargetUnreadable",
+                "host.startup",
+                "update",
+                &id,
+                true,
+            );
+            return Ok(());
+        };
+        let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
+            crate::fault_events::record_and_log(
+                "updateStopIdMissing",
+                "host.startup",
+                "update",
+                &id,
+                true,
+            );
+            return Ok(());
+        };
+        let stop = match self.receipt(stop_id) {
+            Ok(stop) => stop,
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "updateStopReceiptUnreadable",
+                    "host.startup",
+                    "update",
+                    stop_id,
+                    true,
+                );
+                return Ok(());
+            }
+        };
         if stop.is_some_and(|s| {
-            s.receipt["state"] == "completed"
+            is_valid_stop_receipt(&s, stop_id)
+                && s.receipt["state"] == "completed"
                 && s.receipt["hostId"] == record.receipt["hostId"]
                 && s.receipt["generation"] == record.receipt["generation"]
         }) && record.receipt["hostId"] == self.identity.host_id
@@ -736,21 +1066,44 @@ impl Host {
         {
             record.receipt["state"] = json!("completed");
             self.save(&id, &record.digest, &record.receipt)?;
+            let _ = std::fs::remove_file(&update_pointer);
         }
         Ok(())
     }
 
     pub(super) fn exec_update(&self, managed: bool) -> Result<()> {
         use std::os::unix::process::CommandExt;
-        let Some(pending) = pending(&self.home)? else {
-            return Ok(());
+        let pending = match pending(&self.home) {
+            Ok(Some(pending)) => pending,
+            Ok(None) => return Ok(()),
+            Err(_) => {
+                // 损坏的 update.json 已在启动期保留为 UNKNOWN，关闭 Host 时不阻止正常退出，也不执行切换。
+                crate::fault_events::record_and_log(
+                    "updatePointerCorrupt",
+                    "host.shutdown",
+                    "update",
+                    "update.json",
+                    true,
+                );
+                return Ok(());
+            }
         };
         let Some(id) = pending.apply_request_id else {
             return Ok(());
         };
-        let mut record = self
-            .receipt(&id)?
-            .context("missing original update receipt")?;
+        let mut record = match self.receipt(&id) {
+            Ok(Some(record)) => record,
+            Ok(None) | Err(_) => {
+                crate::fault_events::record_and_log(
+                    "updateReceiptUnreadable",
+                    "host.shutdown",
+                    "update",
+                    &id,
+                    true,
+                );
+                return Ok(());
+            }
+        };
         if matches!(
             record.receipt["state"].as_str(),
             Some("completed" | "blocked")
@@ -857,7 +1210,13 @@ mod tests {
                 &wire::operation_path(root.path(), "prepare"),
                 &Operation {
                     digest: "fixture".into(),
-                    receipt: json!({"state":"prepared","targetVersion":target}),
+                    receipt: json!({
+                        "requestId": "prepare",
+                        "method": "host.update",
+                        "action": "prepare",
+                        "state": "prepared",
+                        "targetVersion": target
+                    }),
                     evidence: Value::Null,
                 },
             )
@@ -876,7 +1235,13 @@ mod tests {
             &wire::operation_path(root.path(), "prepare"),
             &Operation {
                 digest: "fixture".into(),
-                receipt: json!({"state":"prepared","targetVersion":"9.0.0"}),
+                receipt: json!({
+                    "requestId": "prepare",
+                    "method": "host.update",
+                    "action": "prepare",
+                    "state": "prepared",
+                    "targetVersion": "9.0.0"
+                }),
                 evidence: Value::Null,
             },
         )

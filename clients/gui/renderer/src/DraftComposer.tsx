@@ -2,6 +2,13 @@ import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useDraftComposerState } from "./draftComposerState.js";
 import {
+  readSubmissionIdentityJson,
+  safeReadString,
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "./resilience/safeStorage.js";
+import {
   useReadOnly,
   useConversationSubmitReadOnly,
   useConversationCreateReadOnly,
@@ -197,7 +204,29 @@ export function DraftComposer({
     requestedServiceTier,
   );
   const preferenceNotice = notice ? t("chat.composer.previousEffortUnsupported") : "";
-  const [unknown, setUnknown] = useState(() => localStorage.getItem(`${key}:pending-create`));
+  /** 从单一权威记录读取未结算的草稿创建请求 ID（优先 `:pending-create-request`，兼容旧 `:pending-create`）。 */
+  function readPendingCreateId(key: string): { requestId: string | null; corrupt: boolean } {
+    const loaded = readSubmissionIdentityJson<{ requestId?: unknown }>(
+      `${key}:pending-create-request`,
+      (value): value is { requestId?: unknown } =>
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        typeof (value as { requestId?: unknown }).requestId === "string" &&
+        (value as { requestId: string }).requestId.trim().length > 0,
+    );
+    if (loaded.status === "ok" && typeof loaded.value.requestId === "string") {
+      return { requestId: loaded.value.requestId, corrupt: false };
+    }
+    const legacy = safeReadString(`${key}:pending-create`);
+    if (legacy) return { requestId: legacy, corrupt: false };
+    if (loaded.status === "corrupt") return { requestId: null, corrupt: true };
+    return { requestId: null, corrupt: false };
+  }
+
+  const [initialPendingCreate] = useState(() => readPendingCreateId(key));
+  const [unknown, setUnknown] = useState<string | null>(initialPendingCreate.requestId);
+  const corruptPendingCreate = initialPendingCreate.corrupt;
   const [checkingCreation, setCheckingCreation] = useState(false);
   const [creationChecked, setCreationChecked] = useState(false);
   const acceptedRecovery = useRef<string | null>(null);
@@ -225,7 +254,10 @@ export function DraftComposer({
   });
   // 常规草稿发送只锁提交防重入，不把编辑区和底部工具栏集体置灰，避免 50ms 往返造成整块闪烁。
   const editLocked =
-    !!unknown || !!reviewDraft.error || (busy && activeCreation?.worktree === true);
+    !!unknown ||
+    corruptPendingCreate ||
+    !!reviewDraft.error ||
+    (busy && activeCreation?.worktree === true);
   const executionReady = backendReady && !!project.state?.connected;
   const modelReady = executionReady || (backendReady && !!prepareProject && modelCatalogReady);
   const modelSelectionDisabled = editLocked || !modelReady;
@@ -288,11 +320,14 @@ export function DraftComposer({
     setCheckingCreation(true);
     setDraftError("");
     try {
-      const frozen = JSON.parse(localStorage.getItem(`${key}:pending-create-request`) ?? "null");
+      const loadedFrozen = readSubmissionIdentityJson<{ requestId?: unknown; projectId?: unknown }>(
+        `${key}:pending-create-request`,
+      );
+      const frozen = loadedFrozen.status === "ok" ? loadedFrozen.value : null;
       if (frozen && (frozen.requestId !== requestId || frozen.projectId !== project.id))
         throw new Error(t("worktree.recoveryMismatch"));
       const result = await readAction("reconcile", { projectId: project.id, requestId });
-      if (!mounted.current || localStorage.getItem(`${key}:pending-create`) !== requestId) return;
+      if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
       const outcome = recoveredOutcome({ ...project, outcomes: result.outcomes }, requestId, "", {
         requestId,
         method: "areal/thread/start",
@@ -303,8 +338,8 @@ export function DraftComposer({
           ? outcome
           : undefined;
       if (creationOutcome?.status === "failed" || creationOutcome?.accepted === false) {
-        localStorage.removeItem(`${key}:pending-create`);
-        localStorage.removeItem(`${key}:pending-create-request`);
+        safeRemoveItem(`${key}:pending-create`);
+        safeRemoveItem(`${key}:pending-create-request`);
         setUnknown(null);
         setDraftError(
           creationOutcome.admissionState === "notAdmitted"
@@ -318,7 +353,7 @@ export function DraftComposer({
         operation: "worktreeRead",
         requestId,
       });
-      if (!mounted.current || localStorage.getItem(`${key}:pending-create`) !== requestId) return;
+      if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
       if (worktreeRecord.state === "ready" && worktreeRecord.threadId) {
         finishRecoveredCreation(worktreeRecord.threadId);
         return;
@@ -334,7 +369,7 @@ export function DraftComposer({
       setCreationChecked(true);
       setDraftError(t("worktree.unknown"));
     } catch (cause) {
-      if (!mounted.current || localStorage.getItem(`${key}:pending-create`) !== requestId) return;
+      if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
       const failure = cause as RecoveryFailure;
       setDraftError(recoveryMessage(failure));
       if (failure.submissionUnknown === true) setCreationChecked(true);
@@ -424,6 +459,16 @@ export function DraftComposer({
     if (!prepareBrowserDraft) return;
     const prepare = async () => {
       if (sending.has(key) || unknown || conversationCreateReadOnly) return;
+      const existingCreate = readPendingCreateId(key);
+      if (corruptPendingCreate || existingCreate.corrupt) {
+        if (mounted.current)
+          setDraftError("本地待核对创建记录已损坏，已保留原记录并阻止新建会话。");
+        return undefined;
+      }
+      if (existingCreate.requestId) {
+        if (mounted.current) setUnknown(existingCreate.requestId);
+        return undefined;
+      }
       if (!executionReady && !prepareProject) {
         setDraftError("项目连接尚未就绪，请稍后打开浏览器。");
         return;
@@ -435,34 +480,43 @@ export function DraftComposer({
       try {
         const owner = prepareProject ? await prepareProject() : project;
         const request = makeCreationRequest(owner, worktree, requestId);
-        localStorage.setItem(`${key}:pending-create-request`, JSON.stringify(request));
+        // 创建前必须落盘原请求身份；存储满时阻断派发，防止丢包后无法核对。
+        const persisted = writeSubmissionIdentity(
+          `${key}:pending-create-request`,
+          JSON.stringify(request),
+        );
+        if (!persisted.ok) {
+          if (mounted.current)
+            setDraftError("本地存储已满或不可用，无法安全保存原请求身份，已阻止发送。");
+          return undefined;
+        }
         const result = await readAction("create", request);
         accepted = true;
         if (!mounted.current) {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           return;
         }
         const targetKey = stageThreadDraft(project.id, result.threadId, text, files);
         await moveSnapShotDraft(key, targetKey);
         if (!mounted.current) {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           return;
         }
         transferNewReviewComments(project.id, result.threadId);
         transferComposerSkills(key, targetKey);
         transferComposerPlugins(key, targetKey);
-        if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
-        localStorage.removeItem(`${key}:pending-create-request`);
+        if (goalMode) safeWritePreference(`${targetKey}:goal`, "true");
+        safeRemoveItem(`${key}:pending-create-request`);
         onWorktreeCreated?.();
         clear();
         return result.threadId as string;
       } catch (cause) {
         const failure = cause as RecoveryFailure;
         if (accepted || failure.submissionUnknown) {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           if (mounted.current) setUnknown(requestId);
         } else {
-          localStorage.removeItem(`${key}:pending-create-request`);
+          safeRemoveItem(`${key}:pending-create-request`);
           if (mounted.current) setDraftError(recoveryMessage(failure));
         }
         return undefined;
@@ -577,7 +631,15 @@ export function DraftComposer({
         throw new Error("当前任务配置未提供所选 Skill 的确切版本，草稿已保留。");
       creationAttempted = true;
       const creationRequest = makeCreationRequest(owner, selection, creationRequestId);
-      localStorage.setItem(`${key}:pending-create-request`, JSON.stringify(creationRequest));
+      // 派发创建请求前必须持久落盘同一权威记录；存储满时阻断发送，避免刷新后丢失请求身份并重复建会。
+      const persistedCreation = writeSubmissionIdentity(
+        `${key}:pending-create-request`,
+        JSON.stringify(creationRequest),
+      );
+      if (!persistedCreation.ok) {
+        setDraftError("本地存储已满或不可用，无法安全保存原请求身份，已阻止发送。");
+        return;
+      }
       setActiveCreation({
         requestId: creationRequestId,
         text: value,
@@ -585,7 +647,8 @@ export function DraftComposer({
       });
       const result = await readAction("create", creationRequest);
       if (stoppedCreation.current.has(creationRequestId)) return;
-      localStorage.removeItem(`${key}:pending-create-request`);
+      safeRemoveItem(`${key}:pending-create`);
+      safeRemoveItem(`${key}:pending-create-request`);
       onWorktreeCreated?.();
       targetKey = stageThreadDraft(owner.id, result.threadId, value, files);
       await moveSnapShotDraft(key, targetKey);
@@ -611,15 +674,24 @@ export function DraftComposer({
           threadId: result.threadId,
           operation: "goal",
         });
+        const goalRequestId = crypto.randomUUID();
+        const persistedGoal = writeSubmissionIdentity(`${targetKey}:pending`, goalRequestId);
+        if (!persistedGoal.ok) {
+          throw new Error("本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。");
+        }
+        safeWritePreference(`${targetKey}:pending-goal`, goalRequestId);
         await action("manage", {
           projectId: owner.id,
           threadId: result.threadId,
           operation: "goalCreate",
+          requestId: goalRequestId,
           objective: submittedInput.text,
           expectedRevision: latest.revision ?? 0,
           inferLimits: true,
         });
-        localStorage.removeItem(`${targetKey}:goal`);
+        safeRemoveItem(`${targetKey}:pending`);
+        safeRemoveItem(`${targetKey}:pending-goal`);
+        safeRemoveItem(`${targetKey}:goal`);
         attachmentDrafts.set(targetKey, submittedInput.files);
       } else {
         const attachmentOwner = submittedInput.files.length
@@ -631,7 +703,16 @@ export function DraftComposer({
             ).projects.find((project) => project.id === owner.id)
           : owner;
         if (!attachmentOwner) throw new Error("无法确认附件所属的执行会话，草稿已保留。");
+        const firstSendRequestId = crypto.randomUUID();
+        const persistedFirstSend = writeSubmissionIdentity(
+          `${targetKey}:pending`,
+          firstSendRequestId,
+        );
+        if (!persistedFirstSend.ok) {
+          throw new Error("本地存储已满或不可用，无法安全记录首条消息发送身份，已阻止发送。");
+        }
         await submitMessage(action, owner.id, result.threadId, value, files, {
+          requestId: firstSendRequestId,
           onSendStart: () => {
             sendStarted = true;
           },
@@ -649,6 +730,7 @@ export function DraftComposer({
             intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
           },
         });
+        safeRemoveItem(`${targetKey}:pending`);
         const remaining = (attachmentDrafts.get(targetKey) ?? []).filter(
           (file) => !files.includes(file),
         );
@@ -667,8 +749,10 @@ export function DraftComposer({
       if (stoppedCreation.current.has(creationRequestId)) return;
       if (!sendStarted || !failure.submissionUnknown) cancelTurnStart(turnStart);
       if (!failure.submissionUnknown) {
-        localStorage.removeItem(`${key}:pending-create-request`);
+        safeRemoveItem(`${key}:pending-create`);
+        safeRemoveItem(`${key}:pending-create-request`);
         if (targetKey) {
+          safeRemoveItem(`${targetKey}:pending`);
           attachmentErrors.set(targetKey, currentErrorText(failure));
         } else setDraftError(recoveryMessage(failure));
       }
@@ -676,15 +760,15 @@ export function DraftComposer({
       if (turnStart && sendStarted && failure.submissionUnknown) turnStart.requestId = requestId;
       if (creationAttempted && failure.submissionUnknown && requestId) {
         if (targetKey) {
-          localStorage.setItem(`${targetKey}:pending`, requestId);
+          writeSubmissionIdentity(`${targetKey}:pending`, requestId);
           if (failure.outcome && "operation" in failure.outcome)
-            localStorage.setItem(
+            safeWritePreference(
               `${targetKey}:pending-operation`,
               JSON.stringify(failure.outcome.operation),
             );
-          if (goalMode) localStorage.setItem(`${targetKey}:pending-goal`, requestId);
+          if (goalMode) safeWritePreference(`${targetKey}:pending-goal`, requestId);
         } else {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           setUnknown(requestId);
         }
       }

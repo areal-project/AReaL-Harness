@@ -33,6 +33,12 @@ import {
 } from "./conversationSelectionReference.js";
 import { parseSideSlashCommand } from "./sideSlashCommand.js";
 import { composerDraftStorage, flushComposerDrafts } from "./composerDraftStorage.js";
+import {
+  safeReadString,
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "./resilience/safeStorage.js";
 import { composerPending } from "./composerPending.js";
 import { useComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
 import { UiMessageError, useI18n } from "./i18n/IntlProvider.js";
@@ -243,9 +249,7 @@ export function Composer({
     if (admissionError) attachmentErrors.set(key, admissionError);
     else attachmentErrors.delete(key);
   }, [key, admissionError]);
-  const [unknown, setUnknown] = useState<string | null>(() =>
-    composerDraftStorage.getItem(`${key}:pending`),
-  );
+  const [unknown, setUnknown] = useState<string | null>(() => safeReadString(`${key}:pending`));
   // 核对不出结果的那次发送；提示用原编号做键，和全局提示合并成一条。
   const [unresolved, setUnresolved] = useState<string | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<Pick<
@@ -456,7 +460,8 @@ export function Composer({
     setGoalError("");
   }, [key]);
   useEffect(() => {
-    setUnknown(composerDraftStorage.getItem(`${key}:pending`));
+    // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
+    setUnknown(safeReadString(`${key}:pending`));
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
     if (!busy) {
       const draft = composerDraftStorage.getItem(key) ?? "";
@@ -484,12 +489,11 @@ export function Composer({
       (entry: Data) => entry.params?.requestId === unknown,
     )?.operation;
     if (pendingOperation)
-      composerDraftStorage.setItem(`${key}:pending-operation`, JSON.stringify(pendingOperation));
+      safeWritePreference(`${key}:pending-operation`, JSON.stringify(pendingOperation));
     if (pending) return;
     let operation: RecoveryOperation | undefined;
     try {
-      operation =
-        JSON.parse(composerDraftStorage.getItem(`${key}:pending-operation`) ?? "null") ?? undefined;
+      operation = JSON.parse(safeReadString(`${key}:pending-operation`) ?? "null") ?? undefined;
     } catch {}
     operation ??= project.outcomes?.[unknown]?.operation;
     const outcome = recoveredOutcome(project, unknown, thread.id, operation);
@@ -499,21 +503,21 @@ export function Composer({
     )?.pendingTurnStart;
     if (outcome.accepted === false && turnStart?.requestId === unknown) cancelTurnStart(turnStart);
     const draftUnchanged =
-      composerDraftStorage.getItem(`${key}:pending-draft-version`) ===
+      safeReadString(`${key}:pending-draft-version`) ===
       (composerDraftStorage.getItem(`${key}:version`) ?? "0");
-    composerDraftStorage.removeItem(`${key}:pending-draft-version`);
-    composerDraftStorage.removeItem(`${key}:pending`);
-    composerDraftStorage.removeItem(`${key}:pending-operation`);
+    safeRemoveItem(`${key}:pending-draft-version`);
+    safeRemoveItem(`${key}:pending`);
+    safeRemoveItem(`${key}:pending-operation`);
     window.dispatchEvent(new Event("areal-snapshot-drain"));
     setUnknown(null);
     setUnresolved(null);
     reconcileReviewSubmission(reviewKey, unknown, outcome.accepted !== false);
-    const wasGoal = composerDraftStorage.getItem(`${key}:pending-goal`) === unknown;
-    composerDraftStorage.removeItem(`${key}:pending-goal`);
-    const wasContinue = composerDraftStorage.getItem(`${key}:pending-continue`) === unknown;
-    composerDraftStorage.removeItem(`${key}:pending-continue`);
-    const wasConfigure = composerDraftStorage.getItem(`${key}:pending-configure`) === unknown;
-    composerDraftStorage.removeItem(`${key}:pending-configure`);
+    const wasGoal = safeReadString(`${key}:pending-goal`) === unknown;
+    safeRemoveItem(`${key}:pending-goal`);
+    const wasContinue = safeReadString(`${key}:pending-continue`) === unknown;
+    safeRemoveItem(`${key}:pending-continue`);
+    const wasConfigure = safeReadString(`${key}:pending-configure`) === unknown;
+    safeRemoveItem(`${key}:pending-configure`);
     if (outcome.status === "failed")
       setDeliveryNotice({ message: t("errors.turnFailed"), detail: outcome.message || undefined });
     else if (outcome.accepted === false)
@@ -613,6 +617,8 @@ export function Composer({
         clearingPending.current = false;
       });
     }
+    let preDispatchPendingId: string | undefined;
+    let preDispatchKeyKind: "send" | "configure" | "goal" | undefined;
     try {
       if (sideCommand && onSide) {
         await onSide(sideCommand.text);
@@ -620,20 +626,50 @@ export function Composer({
         return;
       }
       if (creatingGoal) {
+        const goalRequestId = crypto.randomUUID();
+        const persistedGoal = writeSubmissionIdentity(`${key}:pending`, goalRequestId);
+        if (!persistedGoal.ok) {
+          setGoalError("本地存储已满或不可用，无法安全记录本次操作身份，已阻止发送。");
+          return;
+        }
+        preDispatchPendingId = goalRequestId;
+        preDispatchKeyKind = "goal";
+        safeWritePreference(`${key}:pending-goal`, goalRequestId);
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         await action("manage", {
           projectId: project.id,
           threadId: thread.id,
           operation: "goalCreate",
+          requestId: goalRequestId,
           expectedRevision: thread.goals?.revision ?? 0,
           objective: submittedInput.text,
           inferLimits: true,
         });
+        safeRemoveItem(`${key}:pending`);
+        safeRemoveItem(`${key}:pending-goal`);
+        safeRemoveItem(`${key}:pending-draft-version`);
+        preDispatchPendingId = undefined;
         clearText();
         changeGoalMode(false);
         return;
       }
       if (approvePlan) {
         configurationRequestId = crypto.randomUUID();
+        const persistedConfigure = writeSubmissionIdentity(
+          `${key}:pending`,
+          configurationRequestId,
+        );
+        if (!persistedConfigure.ok) {
+          setPendingMessage(key);
+          cancelTurnStart(turnStart);
+          if (!enqueue && value) api.current?.setText(value);
+          setAdmissionError("本地存储已满或不可用，无法安全记录本次配置切换身份，已阻止发送。");
+          return;
+        }
+        preDispatchPendingId = configurationRequestId;
+        preDispatchKeyKind = "configure";
+        safeWritePreference(`${key}:pending-configure`, configurationRequestId);
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         await action("configure", {
           projectId: project.id,
           threadId: thread.id,
@@ -641,9 +677,27 @@ export function Composer({
           expectedRevision: config?.revision,
           options: planModeOptions(false, config?.options),
         });
+        safeRemoveItem(`${key}:pending`);
+        safeRemoveItem(`${key}:pending-configure`);
+        safeRemoveItem(`${key}:pending-draft-version`);
+        preDispatchPendingId = undefined;
         configurationRequestId = undefined;
       }
+      // 发送前先持久化权威 requestId；存储配额满或不可用时阻止派发，避免丢回包刷新后重发。
+      const sendRequestId = crypto.randomUUID();
+      const persistedSend = writeSubmissionIdentity(`${key}:pending`, sendRequestId);
+      if (!persistedSend.ok) {
+        setPendingMessage(key);
+        cancelTurnStart(turnStart);
+        if (!enqueue && value) api.current?.setText(value);
+        setAdmissionError("本地存储已满或不可用，无法安全记录本次发送身份，已阻止发送。");
+        return;
+      }
+      preDispatchPendingId = sendRequestId;
+      preDispatchKeyKind = "send";
+      safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
       const sent = await submitMessage(action, project.id, thread.id, value, files, {
+        requestId: sendRequestId,
         onSendStart: () => {
           sendStarted = true;
         },
@@ -658,6 +712,9 @@ export function Composer({
           intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
         },
       });
+      safeRemoveItem(`${key}:pending`);
+      safeRemoveItem(`${key}:pending-draft-version`);
+      preDispatchPendingId = undefined;
       clear();
       if (sent?.queued) {
         setPendingMessage(key);
@@ -670,29 +727,39 @@ export function Composer({
         submissionUnknown?: boolean;
         requestId?: string;
       };
+      const resolvedRequestId = error.requestId ?? preDispatchPendingId;
       if (!sendStarted || !error.submissionUnknown) cancelTurnStart(turnStart);
-      else if (turnStart) turnStart.requestId = error.requestId;
+      else if (turnStart) turnStart.requestId = resolvedRequestId;
       if (creatingGoal) setGoalError(goalControlError(error));
-      else if (!(error.submissionUnknown && error.requestId)) {
+      else if (!(error.submissionUnknown && resolvedRequestId)) {
         if (files.length > 0) {
           setAdmissionAttempt((attempt) => attempt + 1);
           setAdmissionError(admissionText(error));
         } else if (!error.submissionUnknown) showDeliveryNotice(error);
         else setAdmissionError(recoveryMessage(error, "operation", t));
       }
-      if (error.submissionUnknown && error.requestId) {
+      if (error.submissionUnknown && resolvedRequestId) {
         const failure = error as RecoveryFailure;
         if (failure.outcome && "operation" in failure.outcome)
-          composerDraftStorage.setItem(
+          safeWritePreference(
             `${key}:pending-operation`,
             JSON.stringify(failure.outcome.operation),
           );
-        if (configurationRequestId)
-          composerDraftStorage.setItem(`${key}:pending-configure`, error.requestId);
-        if (creatingGoal) composerDraftStorage.setItem(`${key}:pending-goal`, error.requestId);
-        composerDraftStorage.setItem(`${key}:pending-draft-version`, submittedDraftVersion);
-        setUnknown(error.requestId);
-        composerDraftStorage.setItem(`${key}:pending`, error.requestId);
+        if (configurationRequestId || preDispatchKeyKind === "configure")
+          safeWritePreference(`${key}:pending-configure`, resolvedRequestId);
+        if (creatingGoal || preDispatchKeyKind === "goal")
+          safeWritePreference(`${key}:pending-goal`, resolvedRequestId);
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
+        if (resolvedRequestId !== preDispatchPendingId) {
+          writeSubmissionIdentity(`${key}:pending`, resolvedRequestId);
+        }
+        setUnknown(resolvedRequestId);
+      } else if (preDispatchPendingId) {
+        // 明确未发送或已确定拒绝时清理发送前预登记的 pending 标识。
+        safeRemoveItem(`${key}:pending`);
+        safeRemoveItem(`${key}:pending-configure`);
+        safeRemoveItem(`${key}:pending-goal`);
+        safeRemoveItem(`${key}:pending-draft-version`);
       }
     } finally {
       markSending(key, false);
@@ -714,8 +781,8 @@ export function Composer({
       const error = cause as Error & { submissionUnknown?: boolean; requestId?: string };
       if (!error.submissionUnknown) showDeliveryNotice(error);
       if (error.submissionUnknown && error.requestId) {
-        composerDraftStorage.setItem(`${key}:pending`, error.requestId);
-        composerDraftStorage.setItem(`${key}:pending-continue`, error.requestId);
+        writeSubmissionIdentity(`${key}:pending`, error.requestId);
+        safeWritePreference(`${key}:pending-continue`, error.requestId);
         setUnknown(error.requestId);
       }
     } finally {
@@ -740,14 +807,11 @@ export function Composer({
       if (failure.submissionUnknown) {
         const originalId = failure.requestId ?? requestId;
         setUnknown(originalId);
-        composerDraftStorage.setItem(`${key}:pending`, originalId);
-        composerDraftStorage.setItem(`${key}:pending-configure`, originalId);
+        writeSubmissionIdentity(`${key}:pending`, originalId);
+        safeWritePreference(`${key}:pending-configure`, originalId);
         const outcome = (failure as RecoveryFailure).outcome;
         if (outcome && "operation" in outcome)
-          composerDraftStorage.setItem(
-            `${key}:pending-operation`,
-            JSON.stringify(outcome.operation),
-          );
+          safeWritePreference(`${key}:pending-operation`, JSON.stringify(outcome.operation));
       } else setAdmissionError(recoveryMessage(failure, "operation", t));
     } finally {
       markSending(key, false);

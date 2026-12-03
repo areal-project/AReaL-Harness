@@ -11,6 +11,8 @@ const PARTITION = "persist:areal-embedded-browser";
 
 class SharedBrowserProfile {
   constructor() {
+    /** @type {Map<symbol, ProfileHost>} */
+    this.hostRegistrations = new Map();
     /** @type {Set<ProfileHost>} */
     this.hosts = new Set();
     /** @type {Set<()=>string[]>} */
@@ -67,11 +69,29 @@ class SharedBrowserProfile {
     }
     return this.targetSession;
   }
+  /** @param {boolean} blocked */
+  setExternalNetworkBlocked(blocked) {
+    this.policy.setExternalNetworkBlocked(blocked);
+  }
   /** @param {ProfileHost} host */
   registerHost(host) {
-    this.hosts.add(host);
-    this.endpointProviders.add(host.controlEndpoints);
-    return () => this.hosts.delete(host);
+    // 每次注册绑定独立令牌；旧关闭代际的延迟注销绝不能删掉后续重开窗口的新注册。
+    const token = Symbol("profile-host");
+    this.hostRegistrations.set(token, host);
+    this.rebuildHostRegistry();
+    return () => {
+      if (!this.hostRegistrations.delete(token)) return false;
+      this.rebuildHostRegistry();
+      return true;
+    };
+  }
+  rebuildHostRegistry() {
+    this.hosts.clear();
+    this.endpointProviders.clear();
+    for (const host of this.hostRegistrations.values()) {
+      this.hosts.add(host);
+      this.endpointProviders.add(host.controlEndpoints);
+    }
   }
   /** @param {Omit<RegisteredPage,"kind">} record */
   registerPage(record) {
@@ -170,7 +190,16 @@ class SharedBrowserProfile {
           [...importers].map((record) => {
             if (record.contents.isDestroyed()) return;
             return new Promise((resolve) => {
-              record.contents.once("destroyed", () => resolve(undefined));
+              // 5 秒兜底超时，防止临时 importer WebContents 未触发 destroyed 永久锁死 browser_profile_busy。
+              const timer = setTimeout(() => {
+                record.contents.removeListener("destroyed", done);
+                resolve(undefined);
+              }, 5_000);
+              const done = () => {
+                clearTimeout(timer);
+                resolve(undefined);
+              };
+              record.contents.once("destroyed", done);
               record.contents.close({ waitForBeforeUnload: false });
             });
           }),
@@ -183,4 +212,4 @@ class SharedBrowserProfile {
 }
 
 const sharedBrowserProfile = new SharedBrowserProfile();
-module.exports = { sharedBrowserProfile, PARTITION };
+module.exports = { SharedBrowserProfile, sharedBrowserProfile, PARTITION };

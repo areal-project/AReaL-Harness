@@ -137,4 +137,316 @@ test("operations isolate concurrent events and export only projected fields", as
   assert.ok(afterFailure.incident.events.some((event) => event.type === "resource-sample"));
   assert.ok(afterFailure.incident.events.some((event) => event.type === "socket-error"));
   assert.equal(typeof afterFailure.incident.windowTruncated, "boolean");
+
+  // 切片 3：结构化 renderer-error 仅保留白名单产品帧，绝不放行自由文本、绝对路径或路径穿越；
+  // 同时验证无 desktopRoot 时的 collect 与离线 Host panic 合并及 recall 信号检测。
+  diagnostics.record({
+    type: "renderer-error",
+    source: "error-boundary",
+    level: "panel",
+    scope: "workbench.main",
+    errorName: "TypeError",
+    code: "CHUNK_LOAD_FAILED",
+    frames: [
+      { file: "src/App.tsx", line: 42, column: 7, fn: "renderApp" },
+      { file: "/var/tmp/private-secret/leak.ts", line: 1, column: 1, fn: "leakFn" },
+      { file: "src/../../etc/passwd", line: 1, column: 1 },
+    ],
+  });
+  diagnostics.record({
+    type: "unhandled-rejection",
+    errorName: "RangeError",
+    code: "PRELOAD_ERROR",
+  });
+  diagnostics.record({
+    type: "operation",
+    name: "network-policy",
+    outcome: "failed",
+    code: "ca_cert_invalid",
+  });
+
+  const hostRoot = path.join(root, "host-home");
+  await fs.mkdir(path.join(hostRoot, "diagnostics", "panics"), { recursive: true, mode: 0o700 });
+  await fs.mkdir(path.join(hostRoot, "host"), { recursive: true, mode: 0o700 });
+  await fs.writeFile(
+    path.join(
+      hostRoot,
+      "diagnostics",
+      "panics",
+      "0000000000001000-11111111-2222-4333-8444-555555555555.json",
+    ),
+    JSON.stringify({
+      id: "11111111-2222-4333-8444-555555555555",
+      timestampMs: 1000,
+      role: "host",
+      location: "core/host/src/server.rs:88:4",
+      frames: [
+        { file: "core/host/src/server.rs", line: 88, column: 4, fn: "areal_host::server::run" },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "service-run.json"),
+    JSON.stringify({
+      active: false,
+      managed: true,
+      pid: 123,
+      acknowledgedStopRequestId: null,
+      crashes: [1000],
+      crashLoopStopped: false,
+      lastExitKind: "unexpectedRestart",
+    }),
+    { mode: 0o600 },
+  );
+
+  const merged = await diagnostics.collect({ mainRoot, hostRoot });
+  const mergedJson = JSON.stringify(merged);
+  assert.ok(!mergedJson.includes("private-secret"));
+  assert.ok(!mergedJson.includes("etc/passwd"));
+  const rendererErrEvent = merged.runs[0].events.find((e) => e.type === "renderer-error");
+  assert.equal(rendererErrEvent.frames.length, 1);
+  assert.equal(rendererErrEvent.frames[0].file, "src/App.tsx");
+  assert.ok(merged.runs[0].events.some((e) => e.type === "unhandled-rejection"));
+  assert.ok(
+    merged.runs[0].events.some(
+      (e) => e.type === "operation" && e.name === "network-policy" && e.code === "ca_cert_invalid",
+    ),
+  );
+  assert.equal(merged.host.panics.length, 1);
+  assert.equal(merged.host.serviceRun.crashCount, 1);
+
+  const recall = await diagnostics.readPreviousRunRecall({ mainRoot, hostRoot });
+  assert.equal(recall.degraded, true);
+  assert.ok(recall.reasons.includes("hostPanic"));
+  assert.ok(recall.reasons.includes("hostUnexpectedRestart"));
+  assert.ok(typeof recall.signalDigest === "string" && recall.signalDigest.length === 16);
+
+  // P1 #2/#4 回归：离线导出忽略非本模块命名文件（如 unrelated.json），且剥离非源码扩展名路径（如 .txt）。
+  await fs.writeFile(
+    path.join(hostRoot, "diagnostics", "panics", "unrelated.json"),
+    JSON.stringify({
+      id: "22222222-3333-4444-8555-666666666666",
+      timestampMs: 2000,
+      role: "host",
+      location: "core/customer-notes.txt:1:2",
+      frames: [{ file: "core/customer-notes.txt", line: 1, column: 2 }],
+    }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(
+      hostRoot,
+      "diagnostics",
+      "panics",
+      "0000000000000002-33333333-4444-4555-8666-777777777777.json",
+    ),
+    JSON.stringify({
+      id: "33333333-4444-4555-8666-777777777777",
+      timestampMs: 2001,
+      role: "host",
+      location: "core/customer-notes.txt:1:2",
+      frames: [
+        { file: "core/customer-notes.txt", line: 1, column: 2 },
+        { file: "core/host/src/server.rs", line: 10, column: 2 },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  const panicStrict = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(panicStrict.host.panics.length, 2);
+  assert.ok(!JSON.stringify(panicStrict.host.panics).includes("unrelated"));
+  assert.ok(!JSON.stringify(panicStrict.host.panics).includes("customer-notes.txt"));
+  const secondPanic = panicStrict.host.panics.find(
+    (p) => p.id === "33333333-4444-4555-8666-777777777777",
+  );
+  assert.equal(secondPanic.location, undefined);
+  assert.equal(secondPanic.frames.length, 1);
+  assert.equal(secondPanic.frames[0].file, "core/host/src/server.rs");
+
+  // P1/P2 #6 回归：Host 按 SHA-256(requestId).json 落盘完整合法回执（含无连字符 32 位 UUID）时，
+  // 离线采集必须正确识别；缺字段回执（即使 state=completed）或非法 applyRequestId 绝不能误报为正常或回退旧 prepare。
+  const crypto = require("node:crypto");
+  const compactPrepareId = "44444444555546668777888888888888";
+  const compactOpDigest = crypto
+    .createHash("sha256")
+    .update(compactPrepareId, "utf8")
+    .digest("hex");
+  await fs.mkdir(path.join(hostRoot, "host", "operations"), { recursive: true, mode: 0o700 });
+  await fs.writeFile(
+    path.join(hostRoot, "host", "update.json"),
+    JSON.stringify({ prepareRequestId: compactPrepareId }),
+    { mode: 0o600 },
+  );
+  // 1) 缺 requestId/method/action 的损坏回执即使 state=completed 也必须报 "unknown" 而非 "none"。
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${compactOpDigest}.json`),
+    JSON.stringify({ digest: "x", receipt: { state: "completed" } }),
+    { mode: 0o600 },
+  );
+  const offlineMissingFields = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineMissingFields.host.updateState, "unknown");
+  assert.ok(
+    offlineMissingFields.host.checks.some(
+      (c) => c.id === "updatePointer" && c.status === "error" && c.code === "updateStateUnknown",
+    ),
+  );
+
+  // 2) 合法完整 prepare 回执（无连字符 UUID）必须识别为 "prepared"。
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${compactOpDigest}.json`),
+    JSON.stringify({
+      digest: "x",
+      receipt: {
+        requestId: compactPrepareId,
+        method: "host.update",
+        action: "prepare",
+        state: "prepared",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const offlinePrepared = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlinePrepared.host.updateState, "prepared");
+
+  // 3) prepare 带连字符、apply 为无连字符 UUID 时，必须读取 apply 回执（pending），绝不回退到旧 prepare。
+  const hyphenPrepareId = "44444444-5555-4666-8777-888888888888";
+  const compactApplyId = "55555555666647778888999999999999";
+  const hyphenPrepDigest = crypto
+    .createHash("sha256")
+    .update(hyphenPrepareId, "utf8")
+    .digest("hex");
+  const applyDigest = crypto.createHash("sha256").update(compactApplyId, "utf8").digest("hex");
+  await fs.writeFile(
+    path.join(hostRoot, "host", "update.json"),
+    JSON.stringify({ prepareRequestId: hyphenPrepareId, applyRequestId: compactApplyId }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${hyphenPrepDigest}.json`),
+    JSON.stringify({
+      digest: "p",
+      receipt: {
+        requestId: hyphenPrepareId,
+        method: "host.update",
+        action: "prepare",
+        state: "prepared",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${applyDigest}.json`),
+    JSON.stringify({
+      digest: "a",
+      receipt: {
+        requestId: compactApplyId,
+        method: "host.update",
+        action: "apply",
+        state: "acceptedPending",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const offlineApplyCompact = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineApplyCompact.host.updateState, "pending");
+
+  // 4) 大写 URN:UUID: 前缀会被 Rust uuid 1.22.0 拒绝：即使 apply 回执仍合法，离线采集也必须返回 "unknown"。
+  await fs.writeFile(
+    path.join(hostRoot, "host", "update.json"),
+    JSON.stringify({
+      prepareRequestId: `URN:UUID:${hyphenPrepareId}`,
+      applyRequestId: compactApplyId,
+    }),
+    { mode: 0o600 },
+  );
+  const offlineUppercaseUrn = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineUppercaseUrn.host.updateState, "unknown");
+
+  // P2 #6 回归：Host 不可达且 update.json / stop.json 损坏时，离线导出绝不可误报为 "none"，必须报 "unknown"。
+  await fs.writeFile(path.join(hostRoot, "host", "update.json"), "{corrupt-update", {
+    mode: 0o600,
+  });
+  await fs.writeFile(path.join(hostRoot, "host", "stop.json"), "{corrupt-stop", { mode: 0o600 });
+  const offlineCorrupt = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineCorrupt.host.updateState, "unknown");
+  assert.equal(offlineCorrupt.host.stopState, "unknown");
+  assert.ok(
+    offlineCorrupt.host.checks.some(
+      (c) => c.id === "hostReachability" && c.code === "hostUnreachableOfflineFallback",
+    ),
+  );
+
+  // P2 #6 回归：父目录 host/ 不可访问（EACCES）时，lstat 失败必须报 "unknown" 而非 "none"。
+  const hostStateDir = path.join(hostRoot, "host");
+  await fs.chmod(hostStateDir, 0o000);
+  try {
+    const offlineEacces = await diagnostics.collect({ mainRoot, hostRoot });
+    assert.equal(offlineEacces.host.updateState, "unknown");
+    assert.equal(offlineEacces.host.stopState, "unknown");
+  } finally {
+    await fs.chmod(hostStateDir, 0o700);
+  }
+
+  // P2 #8 回归：通过 Main 同款 createRecallCoordinator + 两个可控 Promise 分别以相反异步顺序完成，
+  // 断言两次发布的中间态与第二次发布最终态均不互相覆盖，且最终 reasons 与 signalDigest 完全一致。
+  const runAsyncOrder = async (firstToResolve) => {
+    /** @type {Array<{degraded:boolean,signalDigest?:string,reasons:string[]}>} */
+    const published = [];
+    const coordinator = diagnostics.createRecallCoordinator({
+      onChange: (state) => published.push(state),
+    });
+    let resolveOffline;
+    let resolveOnline;
+    const offlinePromise = new Promise((resolve) => {
+      resolveOffline = resolve;
+    });
+    const onlinePromise = new Promise((resolve) => {
+      resolveOnline = resolve;
+    });
+    const p1 = offlinePromise.then((sig) => coordinator.setOffline(sig));
+    const p2 = onlinePromise.then((sum) => coordinator.setOnline(sum));
+
+    const offlinePayload = {
+      degraded: true,
+      signalDigest: "aaaa1111bbbb2222",
+      reasons:
+        firstToResolve === "offline"
+          ? ["hostPanic", "previousMainError"]
+          : ["previousMainError", "hostPanic"],
+    };
+    const onlinePayload = {
+      shouldPromptRecall: true,
+      signalDigest: "cccc3333dddd4444",
+      degradedReasons:
+        firstToResolve === "offline"
+          ? ["updateStateUnknown", "hostPanic"]
+          : ["hostPanic", "updateStateUnknown"],
+    };
+    if (firstToResolve === "offline") {
+      resolveOffline(offlinePayload);
+      await p1;
+      resolveOnline(onlinePayload);
+      await p2;
+    } else {
+      resolveOnline(onlinePayload);
+      await p2;
+      resolveOffline(offlinePayload);
+      await p1;
+    }
+    return published;
+  };
+  const pubOfflineFirst = await runAsyncOrder("offline");
+  const pubOnlineFirst = await runAsyncOrder("online");
+  assert.equal(pubOfflineFirst.length, 2);
+  assert.equal(pubOnlineFirst.length, 2);
+  assert.deepEqual(pubOfflineFirst[0].reasons, ["hostPanic", "previousMainError"]);
+  assert.deepEqual(pubOnlineFirst[0].reasons, ["hostPanic", "updateStateUnknown"]);
+  assert.deepEqual(pubOfflineFirst[1], pubOnlineFirst[1]);
+  assert.deepEqual(pubOfflineFirst[1].reasons, [
+    "hostPanic",
+    "previousMainError",
+    "updateStateUnknown",
+  ]);
+  assert.equal(pubOfflineFirst[1].signalDigest.length, 16);
 });
