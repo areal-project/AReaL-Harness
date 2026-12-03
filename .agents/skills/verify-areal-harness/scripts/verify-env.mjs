@@ -233,9 +233,9 @@ async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
       } else if (userText === "触发可取消的长任务") {
         res.write(chunk({ content: "正在处理长任务…" }));
         heldResponses.add(res);
-        req.on("close", () => {
+        // 请求体读完也会触发 req.close；只有响应关闭才代表观察中的模型流已结束。
+        res.once("close", () => {
           heldResponses.delete(res);
-          if (!res.writableEnded) res.end();
         });
         return;
       } else if (userText === "切换模型后的引导消息") {

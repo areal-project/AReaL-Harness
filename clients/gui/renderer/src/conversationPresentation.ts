@@ -1,4 +1,4 @@
-import type { Translate } from "./i18n/IntlProvider.js";
+import type { MessageId, Translate } from "./i18n/IntlProvider.js";
 import type { Data } from "./services.js";
 
 const recordItems = (value: unknown): Data[] =>
@@ -657,6 +657,73 @@ export function goalContinuationLabel(turn: {
   goal?: { origin?: string; sequence?: number };
 }): string | null {
   return turn.goal?.origin === "continuation" ? `目标自动继续 · 第 ${turn.goal.sequence} 轮` : null;
+}
+
+const liveStopMessages = {
+  stop_requested: "chat.timeline.interruption.stop",
+  managed_stop_requested: "chat.timeline.interruption.managed",
+  goal_pause_requested: "chat.timeline.interruption.goal",
+  server_drain_requested: "chat.timeline.interruption.drain",
+  task_worker_stop_requested: "chat.timeline.interruption.worker",
+  side_close_requested: "chat.timeline.interruption.side",
+  scheduled_approval_expired: "chat.timeline.interruption.approval",
+  parent_cancellation_observed: "chat.timeline.interruption.parent",
+  stop_persistence_failed: "chat.timeline.interruption.persist",
+  core_shutdown_observed: "chat.timeline.interruption.shutdown",
+  cancellation_origin_unknown: "chat.timeline.interruption.other",
+} as const satisfies Record<string, MessageId>;
+
+/** 恢复标记只说明历史边界，不能盖过失败回执，也不能据此判断是谁按了停止。 */
+export function turnSettlementMessage(turn: Data): MessageId | undefined {
+  const outcome = turn.error?.outcome;
+  const reason = outcome?.details?.reason;
+  if (
+    turn.status === "failed" &&
+    outcome?.code === "HARNESS_INTERNAL_ERROR" &&
+    outcome.class === "infrastructure" &&
+    ["core", "core_recovery"].includes(outcome.source)
+  ) {
+    if (reason === "unknown_tool_outcome") return "chat.timeline.interruption.toolUnknown";
+    if (reason === "unknown_hook_outcome") return "chat.timeline.interruption.hookUnknown";
+    if (reason === "unknown_process_outcome") return "chat.timeline.interruption.processUnknown";
+  }
+  if (turn.status !== "interrupted") return undefined;
+  if (outcome) {
+    if (outcome.code === "HARNESS_INTERRUPTED" && outcome.class === "interrupted") {
+      if (outcome.source === "core_recovery" && reason === "unfinished_turn_on_recovery")
+        return "chat.timeline.interruption.coreRecovery";
+      if (
+        outcome.source === "core" &&
+        typeof reason === "string" &&
+        Object.hasOwn(liveStopMessages, reason)
+      )
+        return liveStopMessages[reason as keyof typeof liveStopMessages];
+    }
+    return "chat.timeline.interruption.other";
+  }
+  if (turn.interruption === "userPause") return "chat.timeline.interruption.userPause";
+  if (turn.interruption === "coreRecovery") return "chat.timeline.interruption.coreRecovery";
+  return "chat.timeline.interruption.other";
+}
+
+const unconfirmedCleanupReasons = new Set([
+  "managed_process_cleanup_unconfirmed",
+  "workgroup_cleanup_unconfirmed",
+  "runtime_scope_cleanup_unconfirmed",
+  "child_cleanup_unconfirmed",
+  "unknown_process_outcome",
+  "unknown_hook_outcome",
+  "unknown_tool_outcome",
+]);
+
+export function hasUnconfirmedCleanup(turn: Data): boolean {
+  return (
+    turn.status === "failed" &&
+    !turnSettlementMessage(turn) &&
+    stringItems(turn.error?.outcome?.details?.settlementIssues).some((reason) =>
+      unconfirmedCleanupReasons.has(reason),
+    )
+  );
 }
 
 // 分类只来自 Core 的结构化终态，不按错误正文反推执行事实。

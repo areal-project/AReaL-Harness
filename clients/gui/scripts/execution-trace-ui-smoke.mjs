@@ -24,7 +24,7 @@ const item=(id,text)=>({id,type:'agentMessage',text});
 const tool=(id,callId,tool,args={})=>({id,type:'dynamicToolCall',callId,tool,arguments:args,status:'completed',success:true,contentItems:[{type:'text',text:'summary'}]});
 const turn=(id,status,items,extra={})=>({id,status,items,...extra});
 const rootTurn=turn('recent','completed',[tool('spawn','call-spawn','agent_spawn'),{...tool('raw','call-raw','exec_command'),execution:{resultSnapshot:{uri:'fixture://raw'}}}],{durationMs:42000,trace:{startedAtMs:now-50000,queueDurationMs:1200,activities:[{id:'failure',kind:'model',label:'failed attempt',status:'failed',durationMs:12000,startedAtMs:now-50000,error:'retry error'},{id:'retry',kind:'retryWait',label:'retry',status:'completed',durationMs:1000,startedAtMs:now-38000}]}});
-const old=turn('old','interrupted',[item('old-message','ancient-needle')],{trace:{startedAtMs:now-86400000,activities:[{id:'stale',kind:'model',label:'stale model',status:'running',startedAtMs:now-86400000}]}});
+const old=turn('old','interrupted',[item('old-message','ancient-needle')],{interruption:'userPause',error:{message:'raw message',outcome:{class:'interrupted',source:'core',code:'HARNESS_INTERRUPTED',details:{reason:'stop_requested'}}},trace:{startedAtMs:now-86400000,activities:[{id:'stale',kind:'model',label:'stale model',status:'running',startedAtMs:now-86400000},{id:'cancelled-activity',kind:'model',label:'stopped model',status:'cancelled',startedAtMs:now-86400000}]}});
 const child=turn('child-turn','completed',[tool('nested-spawn','nested-call','agent_spawn')],{durationMs:22000});
 const nested=turn('nested-turn','completed',[item('nested-message','nested evidence')],{durationMs:3000});
 const worker=turn('worker-turn','completed',[item('worker-message','isolated worker evidence')],{durationMs:5000});
@@ -94,6 +94,11 @@ try {
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__trace.html`);
   await page.locator('[data-trajectory-turn="recent"]').waitFor();
   await page.locator('[data-trajectory-turn="old"]').waitFor();
+  const interrupted = page.locator('[data-trajectory-turn="old"]');
+  await interrupted.getByText("Core 收到了本轮的停止请求。", { exact: true }).waitFor();
+  await interrupted.getByText("异常 0", { exact: true }).waitFor();
+  assert.equal(await interrupted.getByRole("alert").count(), 0);
+  report.checks.push("typed stop receipt stays inspectable without a failure alert");
   assert.ok(
     (await page.evaluate(() => window.traceFixture.calls)).some((c) => c.cursor === "older"),
   );
@@ -154,7 +159,10 @@ try {
     if (scope === "turnIncludingSubagents")
       assert.ok(copied.children.some((child) => child.execution.executionId === "child"));
     if (scope === "conversationIncludingSubagents")
-      assert.ok(copied.turns.some((turn) => turn.id === "old"));
+      assert.equal(
+        copied.turns.find((turn) => turn.id === "old")?.error?.outcome?.details?.reason,
+        "stop_requested",
+      );
     if (scope === "filtered") assert.ok(Array.isArray(copied.records) && copied.coverage);
   }
   report.checks.push("three clipboard scopes");

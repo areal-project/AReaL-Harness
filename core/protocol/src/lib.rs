@@ -120,6 +120,55 @@ pub struct TurnOutcome {
     pub details: Option<Value>,
 }
 
+/// 只把可公开的原因标识写进遥测和命令行；未知值留在原回执，不透传任意文本。
+pub fn diagnostic_turn_reason(value: &Value) -> Option<&str> {
+    let reason = value.as_str()?;
+    matches!(
+        reason,
+        "stop_requested"
+            | "managed_stop_requested"
+            | "goal_pause_requested"
+            | "server_drain_requested"
+            | "task_worker_stop_requested"
+            | "side_close_requested"
+            | "scheduled_approval_expired"
+            | "parent_cancellation_observed"
+            | "stop_persistence_failed"
+            | "core_shutdown_observed"
+            | "cancellation_origin_unknown"
+            | "unfinished_turn_on_recovery"
+            | "response_timeout"
+            | "provider_length_stop"
+            | "empty_completion"
+            | "invalid_tool_arguments"
+            | "pending_verification"
+            | "unknown_process_outcome"
+            | "unknown_tool_outcome"
+            | "unknown_hook_outcome"
+            | "persist_failed"
+            | "transport"
+            | "rate_limited"
+            | "unavailable"
+            | "incomplete_stream"
+            | "http_error"
+            | "request_body_too_large"
+            | "model_round_limit"
+            | "final_handoff_requested_tools"
+            | "report_phase_exhausted"
+            | "report_tool_unavailable"
+            | "unexpected_report_tool"
+            | "unclassified"
+            | "managed_process_cleanup_unconfirmed"
+            | "workgroup_cleanup_unconfirmed"
+            | "runtime_scope_cleanup_unconfirmed"
+            | "child_cleanup_unconfirmed"
+            | "goal_ledger_persist_failed"
+            | "goal_dependency_failed"
+            | "turn_execution_panicked"
+    )
+    .then_some(reason)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Input {

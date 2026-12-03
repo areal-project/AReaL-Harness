@@ -520,10 +520,8 @@ pub(crate) fn snapshot_turn(
     );
     let page = prefix(&text[offset..], bytes);
     let next = offset + page.len();
-    Ok(
-        json!({"threadId":state.thread.id,"turnId":turn.id,"status":turn.status,
+    let mut value = json!({"threadId":state.thread.id,"turnId":turn.id,"status":turn.status,
         "settled":active.is_none(),"threadStatus":if latest {state.thread.status.clone()} else {ThreadStatus::Idle},
-        "stopRequested":active.is_some_and(|a|a.cancel.is_cancelled()) || turn.status == TurnStatus::Interrupted,
         "resourcesReleased":active.is_none() && (!latest || state.quarantined_admission.is_none()),
         "capabilities":{"sendInput":active.is_some_and(|a| !a.sealed && !a.cancel.is_cancelled())},
         "activity":{"recordedItems":turn.items.len(),"toolCalls":turn.items.iter().filter(|i|matches!(i,Item::DynamicToolCall{..})).count(),"lastTool":turn.items.iter().rev().find_map(|i|if let Item::DynamicToolCall{id,tool,status,..}=i{Some(json!({"id":id,"tool":tool,"status":status}))}else{None})},
@@ -531,8 +529,14 @@ pub(crate) fn snapshot_turn(
         "source":source,"sourceItemId":source_item_id,
         "partial":turn.status != TurnStatus::Completed || source != "message",
         "maxModelRounds":turn.configuration.as_ref().and_then(|c|c.options.max_model_rounds),
-        "text":page,"offset":offset,"nextOffset":(next < text.len()).then_some(next),"textBytes":text.len()}),
-    )
+        "text":page,"offset":offset,"nextOffset":(next < text.len()).then_some(next),"textBytes":text.len()});
+    if let Some(admitted) = active
+        .map(|a| a.admitted_stop)
+        .or_else(|| crate::outcome::persisted_stop_requested(turn))
+    {
+        value["stopRequested"] = admitted.into();
+    }
+    Ok(value)
 }
 
 impl Engine {

@@ -115,10 +115,21 @@ Core 在请求前持久化领取标记。失败、取消、UNKNOWN 或重启均�
 | `LLM_RESPONSE_FAILED` | 其他已识别模型故障，具体原因由 details 表达；非法 tool index 保留 `invalid_tool_call_index`，不归为 context overflow 或 invalid tool JSON |
 | `MODEL_REQUEST_TOO_LARGE` | 实际请求字节限额；`core_request_budget` 在发送前拒绝，`provider_http` 为已发送的 HTTP 413。本地拒绝的 details 保留阶段、字节/下界、上限与 requestSent；供应商 413 保留 HTTP 状态与已发送标记 |
 | `MODEL_SHARED_BUDGET_EXHAUSTED` | 模型服务明确返回 `budget_exhausted`，`class=agent`；不自动重试或解除预算。带合法最终零 usage 的拒绝按已知零结算，未提供最终 usage 仍保持 UNKNOWN |
-| `HARNESS_INTERRUPTED` | 活跃 Turn 观察到本地取消并结算为 `interrupted`，`class=interrupted`、`source=core`。该码不把责任归给用户、客户端或模型。 |
+| `HARNESS_INTERRUPTED` | 本轮已停止且没有完成；`class=interrupted`。运行时观察到取消的来源为 `core`；恢复时发现缺少终态的来源为 `core_recovery`。 |
 | `HARNESS_INTERNAL_ERROR` | 未分类 Core 错误、持久化失败或恢复到 UNKNOWN 工具结果，`class=infrastructure` |
 
-`details.reason` 区分停止请求（`stop_requested`）、受管执行的停止请求（`managed_stop_requested`）、观察到 Core 关闭（`core_shutdown_observed`）和来源不明（`cancellation_origin_unknown`）。`initiator=unknown`；`coreShutdownObserved` 单独记录是否同时观察到 Core 关闭。共享连接断开本身不会停止 Turn。HTTP 200、推理增量或请求审计 `interrupted_or_unfinished` 只证明请求已开始或未正常结算；它们既不是成功回执，也不能证明对端先断流。Core 确认模型流提前结束或得到具体模型错误时保留失败原因；停止时仍未确认的工具/进程结果保留 UNKNOWN。客户端和平台应先读目标 Turn 的状态和 outcome，不能用传输错误或部分输出覆盖它。
+`details.reason` 说明 Core 实际观察到了什么：
+
+| 观察点 | reason |
+|---|---|
+| 本轮停止请求；受管执行停止；暂停 Goal；服务排空并取消活动轮次 | `stop_requested`、`managed_stop_requested`、`goal_pause_requested`、`server_drain_requested` |
+| 停止任务 worker；关闭 Side；定时审批过期 | `task_worker_stop_requested`、`side_close_requested`、`scheduled_approval_expired` |
+| Core 正在关闭；关联父轮的取消信号已触发；原因未记录；停止操作未能持久化后停止执行 | `core_shutdown_observed`、`parent_cancellation_observed`、`cancellation_origin_unknown`、`stop_persistence_failed` |
+| 重新打开 Store 时上一轮仍为 `inProgress`，没有终态且没有更具体的失败 | `unfinished_turn_on_recovery`（只证明缺少终态） |
+
+Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。已接受的最终答案不因随后回收子任务而变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
+
+`initiator=unknown`：知道是哪个操作停止了执行，不代表知道是哪位用户或哪个外部组件发起的。`coreShutdownObserved` 单独记录结算时是否已观察到 Core 关闭。保留本轮的部分输出和执行记录；继续会创建新 Turn，不会自动重放副作用。
 
 Provider HTTP 错误体最多读取 64 KiB、等待 2 秒，仅保留白名单 code/type/reason；原始响应体、Provider message、鉴权信息不写入 outcome。HTTP 状态码保留在 `details.httpStatus`。错误分类不启用重试、不将失败转换为成功、不自动续轮或评分；未识别的 code 应保留为未知原因。
 
@@ -492,10 +503,12 @@ Harness 使用 `service.name=areal-core` 标明自身，并通过 `service.insta
 
 持久 OTLP Logs 通道在每个 Turn 的事件中附加 `areal.trajectory.schema_version=areal.trajectory/v1`、`areal.event.id`（UUID）和从 1 开始的 `areal.event.sequence`。`areal.turn.completed` 附带 `areal.turn.event_count`（含终态）与 `areal.turn.events_sha256`：按序号把 UTF-8 `sequence:event_id\n` 拼接后计算 SHA-256。序号在尝试排队前分配，因此内存拒收、磁盘淘汰、传输缺失会留下缺口。接收端只有在清单、连续序号、唯一身份全部匹配，且无采集截断时才能确认送达完整；终态缺失、旧协议或协议字段缺失须保留未知，不能从 DONE 推导完整。正常执行结果与送达完整性独立。
 
+运行中结算的 `areal.turn.completed` 事件与本轮最终回执使用同一个 `status`，结束事件名本身不代表成功。若有 outcome，记录 `areal.turn.outcome.code/class/source/reason` 所对应的四个独立属性（reason 只取已知的公开标识）；另可有 `areal.turn.interruption`、`areal.turn.stop_requested`、`areal.turn.core_shutdown_observed` 与 `areal.turn.settlement_issues`（以逗号分隔的已知原因标识）。不会将错误原文或 details 整体写入这些属性。失败 span 标为 ERROR；中断保留独立状态。重启修复完成后在新进程本地记录 thread/turn 及原因，不补造上一进程的结束事件。
+
 | 属性                                                                 | 契约                                                                                                                                                           |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `service.version` / `service.build.revision` / `service.build.dirty` | 资源中的包版本、构建提交和构建时是否有本地修改；缺少 Git 构建信息时为 `unknown`。源码包构建可显式注入 `AREAL_BUILD_REVISION` / `AREAL_BUILD_DIRTY`             |
-| `areal.model.request.id`                                             | 每次 Engine 模型请求的 UUID；同一请求在收到流之前的 HTTP 重试共用身份                                                                                          |
+| `areal.model.request.id` | 每个 Engine 模型调用的本地 UUID，与本地请求审计的 `requestId` 相同；收流前的 HTTP 重试共用它。它不是供应商请求 ID，不会作为新请求头发出 |
 | `areal.model.adapter.version`                                        | `areal.model/v1`                                                                                                                                               |
 | `areal.model.request.protocol` / `.transport` / `.purpose`           | `chat-completions` 或 `responses`；`http` 或 `websocket`；`solve` 或 `summary`                                                                                 |
 | `areal.model.request.history_thinking` | 本次请求采用的 `preserve` 或 `omit`；缺少字段的历史记录保持未知 |
@@ -539,6 +552,8 @@ Goal 的 steer（包括向计量子任务发送 `agent_send_input`）立即持�
 `agent_cancel` 接受 `{threadId,mode?:"graceful"|"force"}`，默认 graceful。两种模式立即停止继续执行当前响应的工具和启动下一请求；graceful 为已发请求保留最多 60 秒结算，force 为 1 秒，均受原 Goal/研究 worker 剩余期限约束。重复取消不延长期限；收尾中改为 force 会缩短期限。它不保证生成交接报告，也不保证 provider 返回 usage。`agent_send_input` 可先要求作者提交交接。外层 Turn 在期限内继续驱动取消中的生成循环，不能先丢弃响应 future；首包前的已发请求也遵守此规则。截止仍缺最终用量时，原账本保留 UNKNOWN 和预留，不补零、不追加预算。崩溃后的未结算请求仍按原恢复契约保留未知，不声明支持 provider 用量补查。
 
 `agent_read/wait/cancel` 返回 `stopRequested`、`resourcesReleased`，并在 Goal 子线程上附 `accounting.{usageSettled,pendingRequests,unknownRequests,scope}`。这是当前 child turn 的计量状态，不能代替整棵 Goal 的账本。快照 `activity` 提供已记录 item/tool 数及最后工具身份/状态；它不是心跳时间。取消请求返回成功不等于 settled；只有清理完成后才能接管文件。短 wait 超时、源码 SHA 不变或旧交接文字都不能单独证明线程卡死。
+
+对共享子轮次，`stopRequested` 表示已有受理依据的停止请求；父轮清理、Core 关闭或旧记录的 `interrupted` 状态本身不构成依据。无法判断的旧记录省略这个可选字段；受管执行自身已持久化的取消仍为 true。
 
 ### 压缩后的精确工作片段
 

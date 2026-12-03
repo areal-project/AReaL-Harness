@@ -84,7 +84,7 @@ impl Engine {
         self: &Arc<Self>,
         cwd: String,
         parent: Option<(&Thread, usize, bool, &[crate::plugin_hooks::BoundHook])>,
-        initial: Option<(Vec<Input>, CancellationToken)>,
+        initial: Option<(Vec<Input>, CancellationToken, Option<CancellationToken>)>,
         dynamic_tools: Vec<areal_protocol::ToolDefinition>,
         host: Option<Arc<dyn tools::DynamicToolHost>>,
         desktop: Option<areal_protocol::desktop::DesktopState>,
@@ -201,14 +201,14 @@ impl Engine {
             toolset_revision: 0,
         };
         let initial = match initial {
-            Some((input, cancel)) => {
+            Some((input, cancel, parent_cancel)) => {
                 if cancel.is_cancelled() {
                     return Err(Error::Closed);
                 }
                 let (candidate, turn) = self.prepare_turn(&thread, input)?;
                 let admission = self.reserve_active_turn()?;
                 thread = candidate;
-                Some((turn, cancel, admission))
+                Some((turn, cancel, parent_cancel, admission))
             }
             None => None,
         };
@@ -216,7 +216,7 @@ impl Engine {
             for receipt in &mut data.receipts {
                 if receipt.method == "areal/thread/start" && receipt.result.is_null() {
                     receipt.result = json!({"threadId":thread_id});
-                    if let Some((turn, _, _)) = &initial {
+                    if let Some((turn, _, _, _)) = &initial {
                         receipt.result["turnId"] = json!(turn.id);
                     }
                 }
@@ -301,8 +301,9 @@ impl Engine {
             return Err(error);
         }
         // 子会话与首个 Turn 使用同一次快照和准入；失败不会留下不可启动的空子会话。
-        let turn = initial.map(|(turn, cancel, admission)| {
+        let turn = initial.map(|(turn, cancel, parent_cancel, admission)| {
             self.activate(&cell, &mut guard, &turn, cancel, admission);
+            guard.active.as_mut().unwrap().parent_cancel = parent_cancel;
             turn
         });
         drop(guard);
@@ -754,7 +755,7 @@ impl Engine {
             .create_inner(
                 state.thread.cwd.clone(),
                 Some((&state.thread, parent.depth, research, &active.hooks)),
-                Some((input, token)),
+                Some((input, token, Some(active.cancel.clone()))),
                 if research {
                     Vec::new()
                 } else {

@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, RefreshCw, X, ChevronDown, ChevronRight } from "lucide-react";
 import type { Action, Data } from "./services.js";
 import { trajectoryEntries, type TrajectoryEntry } from "./trajectory.js";
+import { hasUnconfirmedCleanup, turnSettlementMessage } from "./conversationPresentation.js";
 import {
   activityDuration,
   copyTrace,
@@ -47,8 +48,7 @@ const activityKeys: Record<string, MessageId> = {
   questionWait: "trace.questionWait",
   compaction: "trace.compaction",
 };
-const isException = (status?: string) =>
-  ["failed", "unknown", "interrupted", "cancelled"].includes(status ?? "");
+const isException = (status?: string) => status === "failed" || status === "unknown";
 const entryId = (node: TraceNode, turn: Data, entry: TrajectoryEntry) =>
   `${node.threadId}:${turn.id}:${entry.id}`;
 
@@ -274,7 +274,7 @@ export function ModelTrajectoryPane({
       matches &&
       (filter === "all" ||
         (filter === "running" && turn.status === "inProgress" && entry.status === "running") ||
-        (filter === "exceptions" && (isException(entry.status) || !!turn.error)) ||
+        (filter === "exceptions" && (isException(entry.status) || turn.status === "failed")) ||
         (filter === "failed" && turn.status === "failed") ||
         (filter === "slow" && ms != null && ms >= thresholdMs) ||
         (filter === "interrupted" && turn.status === "interrupted") ||
@@ -328,6 +328,9 @@ export function ModelTrajectoryPane({
         records: filtered.map((c) => ({
           threadId: c.node.threadId,
           turnId: c.turn.id,
+          turnStatus: c.turn.status,
+          outcomeCode: c.turn.error?.outcome?.code,
+          outcomeReason: c.turn.error?.outcome?.details?.reason,
           path: c.path,
           entry: c.entry,
         })),
@@ -383,6 +386,7 @@ export function ModelTrajectoryPane({
         ))}
       {node.turns.map((turn, index) => {
         const entries = trajectoryEntries(turn);
+        const settlementMessage = turnSettlementMessage(turn);
         const children = node.children.filter(
           (c) => traceCreationTurn(node, c.execution) === turn.id,
         );
@@ -439,7 +443,8 @@ export function ModelTrajectoryPane({
               </span>
               <span>
                 {t("trace.errors")}{" "}
-                {entries.filter((e) => isException(e.status)).length + (turn.error ? 1 : 0)}
+                {entries.filter((e) => isException(e.status)).length +
+                  (turn.status === "failed" ? 1 : 0)}
               </span>
             </div>
             <div className="trajectory-meta">
@@ -455,13 +460,9 @@ export function ModelTrajectoryPane({
                 {t("trace.continued")} {turn.continuedFromTurnId}
               </p>
             )}
-            {turn.interruption && (
-              <p className="trajectory-meta">
-                {t("trace.recovery")}:{" "}
-                {typeof turn.interruption === "string"
-                  ? turn.interruption
-                  : JSON.stringify(turn.interruption)}
-              </p>
+            {settlementMessage && <p className="trajectory-meta">{t(settlementMessage)}</p>}
+            {hasUnconfirmedCleanup(turn) && (
+              <p className="trajectory-meta">{t("chat.timeline.interruption.cleanup")}</p>
             )}
             {turn.status !== "inProgress" && turn.durationMs == null && (
               <p className="trajectory-meta">{t("trace.incompleteTime")}</p>
@@ -604,7 +605,7 @@ export function ModelTrajectoryPane({
                   ),
               )
               .map((child) => childView(node, child))}
-            {turn.error && (
+            {turn.error && turn.status !== "interrupted" && (
               <pre className="trajectory-error" role="alert">
                 {[presentError(t, turn.error).message, presentError(t, turn.error).detail]
                   .filter(Boolean)

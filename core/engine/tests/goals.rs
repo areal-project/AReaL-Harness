@@ -588,6 +588,54 @@ async fn next(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Call>) -> Call {
 }
 
 #[tokio::test]
+async fn stopping_an_ordinary_turn_after_a_completed_goal_pauses_its_queue() {
+    let (_dir, engine, mut requests) = controlled(Limits::default());
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    engine
+        .goal_create("test".into(), request(&thread.id))
+        .await
+        .unwrap();
+    next(&mut requests).await.report("complete");
+    next(&mut requests).await.answer("finished");
+    let goal = stopped(&engine, &thread.id).await;
+    assert_eq!(goal["goal"]["status"], "completed");
+    let ordinary = engine
+        .start(&thread.id, vec![Input::text("separate ordinary work")])
+        .await
+        .unwrap();
+    assert!(ordinary.goal.is_none());
+    let pending = next(&mut requests).await;
+    engine
+        .interrupt_guarded(
+            &thread.id,
+            &ordinary.id,
+            Some(areal_protocol::desktop::TurnInterruptAdmissionGuard {
+                ordinary_session: true,
+            }),
+        )
+        .await
+        .unwrap();
+    let queue = engine.queue(&thread.id).await.unwrap();
+    assert!(queue.paused);
+    assert_eq!(queue.pause_reason.as_deref(), Some("stopped"));
+    pending.answer("late");
+    let settled = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = settled.turns.last().unwrap();
+    assert_eq!(turn.status, areal_protocol::TurnStatus::Interrupted);
+    assert!(matches!(
+        turn.interruption,
+        Some(areal_protocol::TurnInterruption::UserPause)
+    ));
+    let after = engine.goal_get(&thread.id).await.unwrap();
+    assert_eq!(after["revision"], goal["revision"]);
+    assert_eq!(after["goal"]["status"], "completed");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn pause_settles_then_resume_keeps_unknown_reservations_and_clear_keeps_cas() {
     let (_dir, e, mut rx) = controlled(Limits::default());
     let t = e.create("/workspace".into()).await.unwrap();
@@ -600,6 +648,22 @@ async fn pause_settles_then_resume_keeps_unknown_reservations_and_clear_keeps_ca
         .unwrap();
     let settled = stopped(&e, &t.id).await;
     assert_eq!(settled["goal"]["status"], "paused");
+    let thread = e.read(&t.id, true).await.unwrap();
+    let cause = thread
+        .turns
+        .last()
+        .unwrap()
+        .error
+        .as_ref()
+        .unwrap()
+        .outcome
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        cause.details.as_ref().unwrap()["reason"],
+        "goal_pause_requested"
+    );
+    assert_eq!(cause.details.as_ref().unwrap()["initiator"], "unknown");
     assert_eq!(settled["goal"]["usage"]["unknownRequests"], 1);
     assert!(pending.reply.is_closed());
     assert_eq!(

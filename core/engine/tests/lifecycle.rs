@@ -796,10 +796,21 @@ async fn parent_cancellation_waits_for_nested_children() {
     engine.interrupt(&parent.id, &turn.id).await.unwrap();
     settled(&engine, &parent.id).await;
     for id in [&child.id, &grandchild.id] {
-        assert_eq!(
-            engine.read(id, true).await.unwrap().turns[0].status,
-            TurnStatus::Interrupted
-        );
+        let thread = engine.read(id, true).await.unwrap();
+        let turn = &thread.turns[0];
+        assert_eq!(turn.status, TurnStatus::Interrupted);
+        let details = turn
+            .error
+            .as_ref()
+            .unwrap()
+            .outcome
+            .as_ref()
+            .unwrap()
+            .details
+            .as_ref()
+            .unwrap();
+        assert_eq!(details["reason"], "parent_cancellation_observed");
+        assert_eq!(details["initiator"], "unknown");
     }
     assert!(
         engine
@@ -838,6 +849,20 @@ async fn model_panics_settle_the_turn_and_release_the_permit() {
                 TurnStatus::Failed
             }
         );
+        if prompt != "healthy" {
+            assert_eq!(
+                turn.error
+                    .as_ref()
+                    .unwrap()
+                    .outcome
+                    .as_ref()
+                    .unwrap()
+                    .details
+                    .as_ref()
+                    .unwrap()["reason"],
+                "turn_execution_panicked"
+            );
+        }
     }
     engine.shutdown().await;
 }

@@ -206,36 +206,66 @@ fn execution_receipts_observed(
     })
 }
 
-/// 取消后只排空流以结算尾部用量；不执行工具，不伪造缺失用量。
+/// 取消后只收取已有请求的尾部计量及终止证据；不执行工具或发布迟到输出。
 pub(crate) async fn settle_cancelled_stream(
     stream: &mut model::ModelStream,
     grace: Duration,
-) -> Option<areal_protocol::ModelUsage> {
+) -> (Option<areal_protocol::ModelUsage>, Option<anyhow::Error>) {
     let mut usage: Option<areal_protocol::ModelUsage> = None;
+    let mut terminal = None;
     let _ = tokio::time::timeout(grace, async {
         while let Some(event) = stream.next().await {
             match event {
                 Ok(model::ModelEvent::Usage(value)) => usage
                     .get_or_insert_with(Default::default)
                     .add_assign(&value),
-                Err(_) => break,
+                Err(error) => {
+                    terminal = crate::outcome::observed_failure(error);
+                    break;
+                }
                 _ => {}
             }
         }
     })
     .await;
-    usage
+    (usage, terminal)
 }
 
 impl Engine {
+    async fn finish_stopped_request(
+        &self,
+        cell: &Cell,
+        trace: &mut Option<execution_trace::TraceTimer>,
+        operation: &mut trajectory::Operation,
+        terminal: Option<&anyhow::Error>,
+    ) -> anyhow::Result<()> {
+        let classified = terminal.map(crate::outcome::activity_error);
+        let code = classified.as_deref().unwrap_or("cancelled");
+        operation.finish(Some(code));
+        self.trace_finish(cell, trace, Some(code)).await
+    }
+    #[cfg(test)]
+    async fn final_answer_checkpoint(cell: &Cell, accepted: bool) {
+        let gate = {
+            let mut state = cell.state.lock().await;
+            let gate = &mut state.active.as_mut().unwrap().final_answer_gate;
+            if gate.as_ref().is_none_or(|g| g.0 != accepted) {
+                return;
+            }
+            gate.take().unwrap()
+        };
+        let _ = gate.1.send(());
+        let _ = gate.2.await;
+    }
+
     pub(crate) async fn settle_cancelled_model(
         &self,
         cell: &Cell,
         stream: &mut model::ModelStream,
         operation: &mut trajectory::Operation,
-    ) {
+    ) -> anyhow::Result<()> {
         let grace = Duration::from_millis(cell.cancel_grace_ms.load(Ordering::Acquire) as u64);
-        let usage = settle_cancelled_stream(stream, grace)
+        let (usage, terminal) = settle_cancelled_stream(stream, grace)
             .instrument(operation.span.clone())
             .await;
         // 没有用量事件不等于提供方明确报告零消费。
@@ -247,6 +277,7 @@ impl Engine {
                     .add_assign(&usage);
             }
         }
+        terminal.map_or(Ok(()), Err)
     }
 
     // 子作者协作不是紧急取消：保留当前请求直到计量结算，丢弃过时输出但不执行工具。
@@ -257,11 +288,11 @@ impl Engine {
         cancel: &CancellationToken,
         stream: &mut model::ModelStream,
         operation: &mut trajectory::Operation,
-    ) {
+    ) -> anyhow::Result<()> {
         loop {
             tokio::select! {
                 biased;
-                _ = cancel.cancelled() => { self.settle_cancelled_model(cell, stream, operation).await; break; },
+                _ = cancel.cancelled() => return self.settle_cancelled_model(cell, stream, operation).await,
                 // 协作纠偏沿用请求的空闲期限；有活动就刷新，原 Goal/worker 总期限由外层执行器控制。
                 event = tokio::time::timeout(self.limits.stream_idle_timeout, stream.next().instrument(operation.span.clone())) => match event {
                     Ok(Some(Ok(model::ModelEvent::Usage(value)))) => {
@@ -271,10 +302,12 @@ impl Engine {
                             .usage.get_or_insert_with(Default::default).add_assign(&value);
                     },
                     Ok(Some(Ok(_))) => {},
+                    Ok(Some(Err(error))) => return crate::outcome::observed_failure(error).map_or(Ok(()), Err),
                     _ => break,
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) async fn generate(
@@ -982,30 +1015,38 @@ impl Engine {
                     tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {
-                            if let Ok(Ok(mut stream)) = (&mut pending_response).await {
-                                self.settle_cancelled_model(cell, &mut stream, &mut operation).await;
-                            }
-                            self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?;
-                            anyhow::bail!(crate::outcome::TurnCancelled);
+                            let terminal = match (&mut pending_response).await {
+                                Ok(Ok(mut stream)) => self.settle_cancelled_model(cell, &mut stream, &mut operation).await.err(),
+                                Ok(Err(error)) => crate::outcome::observed_failure(error),
+                                Err(_) => None,
+                            };
+                            self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
+                            return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into()));
                         },
                         settle = steer.recv(), if interrupt_for_steer => {
+                            let mut terminal = None;
                             if settle == Some(true) {
                                 // HTTP 首包之前也不能丢弃已经发出的请求。
                                 let result = tokio::select! {
                                     _ = cancel.cancelled() => {
-                                        if let Ok(Ok(mut stream)) = (&mut pending_response).await {
-                                            self.settle_cancelled_model(cell, &mut stream, &mut operation).await;
-                                        }
-                                        self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?;
-                            anyhow::bail!(crate::outcome::TurnCancelled);
+                                        let terminal = match (&mut pending_response).await {
+                                            Ok(Ok(mut stream)) => self.settle_cancelled_model(cell, &mut stream, &mut operation).await.err(),
+                                            Ok(Err(error)) => crate::outcome::observed_failure(error),
+                                            Err(_) => None,
+                                        };
+                                        self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
+                                        return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into()));
                                     },
                                     result = &mut pending_response => result,
                                 };
-                                if let Ok(Ok(mut stream)) = result {
-                                    self.settle_child_steering(cell, cancel, &mut stream, &mut operation).await;
-                                }
+                                terminal = match result {
+                                    Ok(Ok(mut stream)) => self.settle_child_steering(cell, cancel, &mut stream, &mut operation).await.err(),
+                                    Ok(Err(error)) => crate::outcome::observed_failure(error),
+                                    Err(_) => None,
+                                };
                             }
-                            self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?;
+                            self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
+                            if cancel.is_cancelled() { return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into())); }
                             complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
                             complete_item(cell, &thread_id, &turn_id, &item_id).await;
                             continue 'restart;
@@ -1023,14 +1064,20 @@ impl Engine {
                 loop {
                     let next = tokio::select! {
                         biased;
-                        _ = cancel.cancelled() => { self.settle_cancelled_model(cell, &mut stream, &mut operation).await; self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
+                        _ = cancel.cancelled() => {
+                            let terminal = self.settle_cancelled_model(cell, &mut stream, &mut operation).await.err();
+                            self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
+                            return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into()));
+                        },
                         settle = steer.recv(), if interrupt_for_steer => {
-                            if settle == Some(true) {
-                                self.settle_child_steering(cell, cancel, &mut stream, &mut operation).await;
+                            let terminal = if settle == Some(true) {
+                                self.settle_child_steering(cell, cancel, &mut stream, &mut operation).await.err()
                             } else {
-                                self.settle_cancelled_model(cell, &mut stream, &mut operation).await;
-                            }
-                            self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?;
+                                // 新输入已受理；旧请求的输出不会成为当前轮的终态。
+                                self.settle_cancelled_model(cell, &mut stream, &mut operation).await.err()
+                            };
+                            self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
+                            if cancel.is_cancelled() { return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into())); }
                             complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
                             complete_item(cell, &thread_id, &turn_id, &item_id).await;
                             continue 'restart;
@@ -1350,8 +1397,20 @@ impl Engine {
                                 complete_item(cell, &thread_id, &turn_id, &item_id).await;
                                 continue 'restart;
                             }
+                            #[cfg(test)]
+                            Self::final_answer_checkpoint(cell, false).await;
                             {
                                 let mut state = cell.state.lock().await;
+                                // 与 stop/steer 准入共用同一把锁，迟到的旧回答不能跨过已受理的操作。
+                                anyhow::ensure!(
+                                    !cancel.is_cancelled(),
+                                    crate::outcome::TurnCancelled
+                                );
+                                if steer.try_recv().is_ok() {
+                                    drop(state);
+                                    complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                    continue 'restart;
+                                }
                                 // 工具与子任务都不再要求续轮后，才将本条正文作为最终回答发布。
                                 if let Some(Item::AgentMessage { phase, .. }) = state
                                     .thread
@@ -1364,8 +1423,12 @@ impl Engine {
                                 {
                                     *phase = Some(areal_protocol::AgentMessagePhase::FinalAnswer);
                                 }
-                                state.active.as_mut().unwrap().sealed = true;
+                                let active = state.active.as_mut().unwrap();
+                                active.sealed = true;
+                                active.final_answer_accepted = true;
                             }
+                            #[cfg(test)]
+                            Self::final_answer_checkpoint(cell, true).await;
                             complete_item(cell, &thread_id, &turn_id, &item_id).await;
                             return Ok(());
                         }
@@ -1452,18 +1515,20 @@ impl Engine {
                     let delta = match delta {
                         Ok(delta) => delta,
                         Err(error) => {
-                            self.trace_finish(cell, &mut request_trace, Some(&error.to_string()))
+                            let safe_code = crate::outcome::activity_error(&error);
+                            self.trace_finish(cell, &mut request_trace, Some(&safe_code))
                                 .await?;
-                            operation.span.record(
-                                "error.message",
-                                tracing::field::display(format_args!("{error:#}")),
-                            );
-                            operation.finish(Some("model_request_failed"));
+                            operation.span.record("error.message", safe_code.as_str());
+                            operation.finish(Some(&safe_code));
                             drop(operation);
                             drop(model_span);
                             // 先释放失败流及共享模型许可，再等待退避；绝不重放已执行的工具。
                             drop(stream);
                             drop(permit);
+                            if cancel.is_cancelled() {
+                                return Err(crate::outcome::observed_failure(error)
+                                    .unwrap_or_else(|| crate::outcome::TurnCancelled.into()));
+                            }
                             self.yield_settled_workspace_lease(cell).await;
                             // 默认保持未知消费保护；显式实验仅在持久保留整次请求上界后有限续跑。
                             if let Err(blocker) = model.check_work() {
@@ -2090,8 +2155,9 @@ mod cancellation_usage_tests {
                         areal_protocol::ModelUsage::default(),
                     ))
                 })));
-            let usage = settle_cancelled_stream(&mut stream, Duration::from_secs(1)).await;
+            let (usage, error) = settle_cancelled_stream(&mut stream, Duration::from_secs(1)).await;
             assert_eq!(usage.is_some(), observed);
+            assert!(error.is_none());
         }
     }
     #[tokio::test]

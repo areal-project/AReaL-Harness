@@ -1506,8 +1506,14 @@ impl Engine {
                     tokio::pin!(pending);
                     let mut stream = tokio::select! {
                         _ = cancel.cancelled() => {
-                            if let Ok(Ok(Ok(mut stream))) = tokio::time::timeout(Duration::from_millis(cell.cancel_grace_ms.load(Ordering::Acquire) as u64), &mut pending).await {
-                                self.settle_cancelled_model(cell, &mut stream, &mut request).await;
+                            match tokio::time::timeout(Duration::from_millis(cell.cancel_grace_ms.load(Ordering::Acquire) as u64), &mut pending).await {
+                                Ok(Ok(Ok(mut stream))) => self.settle_cancelled_model(cell, &mut stream, &mut request).await?,
+                                Ok(Ok(Err(error))) => {
+                                    if let Some(error) = crate::outcome::observed_failure(error) {
+                                        return Err(error);
+                                    }
+                                }
+                                _ => {}
                             }
                             anyhow::bail!(crate::outcome::TurnCancelled);
                         },
@@ -1516,7 +1522,7 @@ impl Engine {
                     loop {
                         let event = tokio::select! {
                             _ = cancel.cancelled() => {
-                                self.settle_cancelled_model(cell, &mut stream, &mut request).await;
+                                self.settle_cancelled_model(cell, &mut stream, &mut request).await?;
                                 anyhow::bail!(crate::outcome::TurnCancelled);
                             },
                             result = tokio::time::timeout_at(response_deadline.deadline(), stream.next()) => result.map_err(|_| response_deadline.idle_error("compaction"))?,
@@ -1552,18 +1558,21 @@ impl Engine {
                     anyhow::ensure!(valid_summary(&summary), "model returned an empty or tool-shaped context summary");
                     Ok(())
                 }.instrument(request_span).await;
-                self.trace_finish(cell, &mut summary_trace, response.as_ref().err().map(|e| e.to_string()).as_deref()).await?;
+                let activity_error = response.as_ref().err().map(crate::outcome::activity_error);
+                self.trace_finish(cell, &mut summary_trace, activity_error.as_deref()).await?;
                 let measured = generation.lock().unwrap().clone();
                 if let Some(turn) = cell.state.lock().await.thread.turns.last_mut() { turn.generation = Some(measured); }
-                if let Err(error) = &response {
-                    request.span.record("error.message", tracing::field::display(format_args!("{error:#}")));
+                if let Some(code) = activity_error.as_deref() {
+                    request.span.record("error.message", code);
                 }
                 attempt_usage = request.usage().clone();
-                request.finish(response.as_ref().err().map(|_| "model_request_failed"));
+                request.finish(activity_error.as_deref());
                 drop(request);
                 usage.add_assign(&attempt_usage);
                 self.store.save_audit(json!({"kind":"contextSummary","threadId":snapshot.id,"attempt":attempt+1,"networkRetries":network_retries,"beforeBytes":before_bytes,"estimatedInputTokens":estimated_tokens,"tokenWindow":budget.window,"outputReserveTokens":budget.reserve,"inputMode":if preserved_prefix.is_some(){"preservedPrefix"}else{"quotedEvidence"},"prefixMessages":preserved_prefix.map(|(count,_)|count),"response":summary,"rejectedTools":rejected_tools,"usage":attempt_usage,"error":response.as_ref().err().map(|e|e.to_string()),"cancelled":cancel.is_cancelled()})).await?;
-                anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
+                if cancel.is_cancelled() {
+                    return Err(response.err().and_then(crate::outcome::observed_failure).unwrap_or_else(|| crate::outcome::TurnCancelled.into()));
+                }
                 let error = match response {
                     Ok(()) => {
                         accepted = Some(summary);

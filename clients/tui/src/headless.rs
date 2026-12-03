@@ -103,30 +103,7 @@ fn turn_failure(turn: &Value) -> String {
         ],
     );
     let mut message = format!("turn ended: {status}; outcome={code}");
-    let reason = known(
-        &outcome["details"]["reason"],
-        &[
-            "stop_requested",
-            "managed_stop_requested",
-            "core_shutdown_observed",
-            "cancellation_origin_unknown",
-            "response_timeout",
-            "provider_length_stop",
-            "empty_completion",
-            "invalid_tool_arguments",
-            "pending_verification",
-            "unknown_process_outcome",
-            "unknown_tool_outcome",
-            "persist_failed",
-            "transport",
-            "rate_limited",
-            "unavailable",
-            "incomplete_stream",
-            "http_error",
-            "request_body_too_large",
-        ],
-    );
-    if reason != "unknown" {
+    if let Some(reason) = areal_protocol::diagnostic_turn_reason(&outcome["details"]["reason"]) {
         message.push_str(&format!("; reason={reason}"));
     }
     if let Some(status) = outcome["details"]["httpStatus"]

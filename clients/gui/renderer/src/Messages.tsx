@@ -50,6 +50,8 @@ import {
   progressGroups,
   goalContinuationLabel,
   turnFailureMessage,
+  turnSettlementMessage,
+  hasUnconfirmedCleanup,
   approvalProgress,
   commandResourceLabel,
 } from "./conversationPresentation.js";
@@ -1192,19 +1194,11 @@ export function Messages({
                     command && queue?.pauseReason === "stopped" && turn.interruption !== "userPause"
                       ? commandResourceLabel(command)
                       : null;
-                  const hasInterruption =
-                    turn.status === "interrupted" ||
-                    (turn.status === "failed" && !!turn.interruption);
+                  const settlementMessage = turnSettlementMessage(turn);
+                  const hasInterruption = !!settlementMessage;
                   const stopHeading = (
                     <TimelineNotice className="turn-stop-heading" role="status">
-                      {t(
-                        turn.interruption === "userPause"
-                          ? "chat.timeline.interruption.userPause"
-                          : turn.interruption === "coreRecovery"
-                            ? "chat.timeline.interruption.coreRecovery"
-                            : "chat.timeline.interruption.other",
-                      )}
-                      {turn.error ? `：${turnFailureMessage(turn)}` : ""}
+                      {settlementMessage && t(settlementMessage)}
                     </TimelineNotice>
                   );
                   return (
@@ -1568,6 +1562,11 @@ export function Messages({
                         </div>
                       ) : null}
                       {hasInterruption && stopHeading}
+                      {hasUnconfirmedCleanup(turn) && (
+                        <TimelineNotice role="status">
+                          {t("chat.timeline.interruption.cleanup")}
+                        </TimelineNotice>
+                      )}
                       <CompactionNotices turn={turn} />
                       <TurnRetries turn={turn} />
                       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />

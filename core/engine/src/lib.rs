@@ -261,11 +261,21 @@ struct Active {
     id: String,
     cancel: CancellationToken,
     stop_request: Option<outcome::StopRequest>,
+    admitted_stop: bool,
+    parent_cancel: Option<CancellationToken>,
     steer: mpsc::Sender<bool>,
     children: Vec<String>,
     model_children: Vec<String>,
     open_items: HashSet<String>,
     sealed: bool,
+    final_answer_accepted: bool,
+    // 仅供测试在最终回答提交点前后精确交错控制请求。
+    #[cfg(test)]
+    final_answer_gate: Option<(
+        bool,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
     scope: Option<String>,
     base_scope: Option<String>,
     navigation_scopes: BTreeMap<String, String>,

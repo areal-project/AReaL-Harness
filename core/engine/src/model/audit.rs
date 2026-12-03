@@ -34,6 +34,8 @@ impl Audit {
             .filter_map(|key| body.get(*key).map(|v| ((*key).to_owned(), v.clone())))
             .collect();
         let request_id = uuid::Uuid::new_v4().to_string();
+        // 轨迹和本地审计共享本次请求的身份；它不是供应商的响应 ID，HTTP 重试另行计数。
+        tracing::Span::current().record("areal.model.request.id", request_id.as_str());
         let bytes = serde_json::to_vec(body).unwrap_or_default();
         let mut value = json!({"requestId":request_id,"purpose":format!("{purpose:?}"),"parameters":parameters,
             "bodySha256":format!("{:x}",Sha256::digest(&bytes)),"bodyBytes":bytes.len(),

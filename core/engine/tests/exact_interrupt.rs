@@ -68,6 +68,8 @@ async fn guarded_terminal_turn_does_not_pause_future_queue() {
     let before = engine.queue(&thread.id).await.unwrap();
     assert!(!before.paused);
     let result = engine.interrupt_guarded(&thread.id, &turn, guard()).await;
+    // 旧无 guard RPC 对已知终态仍返回成功，但取原回执不能暂停将来的输入。
+    engine.interrupt(&thread.id, &turn).await.unwrap();
     let after = engine.queue(&thread.id).await.unwrap();
     assert_eq!(
         serde_json::to_value(after).unwrap(),
@@ -95,6 +97,10 @@ async fn stale_a_does_not_cancel_b_and_exact_ordinary_stop_settles_b() {
         .unwrap();
     let b = start(&engine, &thread.id, "b").await;
     let before = serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap();
+    assert!(matches!(
+        engine.interrupt(&thread.id, &a).await,
+        Err(Error::Conflict)
+    ));
     assert!(matches!(
         engine.interrupt_guarded(&thread.id, &a, guard()).await,
         Err(Error::Conflict)

@@ -614,9 +614,9 @@ impl Engine {
                     .is_some_and(|g| g.status == GoalStatus::Active),
             );
             if action == "pause"
-                && let Some(active) = &state.active
+                && let Some(active) = &mut state.active
             {
-                active.cancel.cancel();
+                active.request_stop(crate::outcome::StopRequest::GoalPause);
             }
             if action == "clear" {
                 engine

@@ -298,7 +298,7 @@ impl Operation {
         self.truncated = true;
         self.span.record("areal.capture.truncated", true);
     }
-    pub fn finish(&mut self, error: Option<&'static str>) {
+    pub fn finish(&mut self, error: Option<&str>) {
         if self.finished {
             return;
         }

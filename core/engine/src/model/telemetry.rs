@@ -14,7 +14,6 @@ pub(super) fn request(
     if span.is_disabled() {
         return;
     }
-    span.record("areal.model.request.id", uuid::Uuid::new_v4().to_string());
     span.record("areal.model.adapter.version", "areal.model/v1");
     span.record(
         "areal.model.request.protocol",
@@ -150,6 +149,11 @@ mod tests {
                 areal.model.response.incomplete_details = tracing::field::Empty);
                 let _entered = span.enter();
                 request(&body, ModelProtocol::Responses, RequestPurpose::Solve, true);
+                let audit = super::super::audit::Audit::new(None, &body, RequestPurpose::Solve);
+                assert_eq!(
+                    capture.0.lock().unwrap()["areal.model.request.id"],
+                    audit.value["requestId"].as_str().unwrap()
+                );
                 response(
                     &json!({"type":"response.incomplete", "response":{"id":"provider-id", "model":"snapshot-actual", "status":"incomplete", "incomplete_details":{"reason":"max_output_tokens"}}}),
                     ModelProtocol::Responses,
