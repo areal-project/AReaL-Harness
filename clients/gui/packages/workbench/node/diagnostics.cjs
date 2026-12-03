@@ -3,7 +3,7 @@
 const { readModelRequests, dumps, instanceSelection } = require("./model-diagnostics.cjs");
 const fs = require("node:fs");
 const { join, dirname, resolve } = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { monitorEventLoopDelay } = require("node:perf_hooks");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const os = require("node:os");
@@ -16,9 +16,16 @@ const OPERATION_NAMES = new Set([
   "task-send",
   "history-load",
   "reconnect",
+  "preload",
+  "network-policy",
+  "startup-degraded",
+  "updater",
+  "snapshots",
+  "native-state",
 ]);
 
 /**
+ * @typedef {{file:string,line?:number,column?:number,fn?:string}} ProductStackFrame
  * @typedef {{boundary:'main-desktop'|'desktop-core',projectId?:string,coreGeneration?:string,connectionGeneration?:number,hostPid?:number,corePid?:number,serviceId?:string}} SocketTarget
  * @typedef {({type:'socket-open'} & SocketTarget) | ({type:'socket-error',code:unknown} & SocketTarget) | ({type:'socket-close',closeCode:unknown} & SocketTarget)
  * | {type:'operation',name:string,outcome:'started'|'ok'|'failed'|'unknown',durationMs?:number,projectId?:string,coreGeneration?:string,requestId?:string,incidentId?:string,code?:unknown,reason?:unknown}
@@ -32,6 +39,8 @@ const OPERATION_NAMES = new Set([
  * | {type:'child-process-gone',processType:unknown,reason:unknown,exitCode:unknown}
  * | {type:'resource-sample',rssBytes:number,heapUsedBytes:number,uptimeSeconds:number,eventLoopDelayMs?:number,eventLoopP50Ms?:number,eventLoopP99Ms?:number,eventLoopMaxMs?:number,eventLoopSamples?:number}
  * | {type:'uncaught-exception',errorName:unknown,code:unknown}
+ * | {type:'unhandled-rejection',errorName:unknown,code:unknown}
+ * | {type:'renderer-error',source:unknown,level?:unknown,scope?:unknown,errorName:unknown,code?:unknown,frames?:unknown}
  * | {type:'desktop-exit-timeout',cause:'completed-lifecycle'|'external-quit'|'signal',stage:'disconnect'|'metadata'}
  * | {type:'quit-stage',attempt:number,elapsedMs:number,stage:'checking'|'readiness'|'reconcile'|'native-confirmation'|'stop'|'terminal'|'finalizing'|'disconnect'|'exit-ready'|'canceled'|'failed'|'incomplete'}
  * | {type:'exit-requested'|'process-exit',exitCode:number} | {type:'crash-reporter',state:'ready'|'unavailable'}} Incident
@@ -76,7 +85,39 @@ const CODES = new Set([
   "LIMIT_EXCEEDED",
   "RESPONSE_TOO_LARGE",
   "RESPONSE_INVALID",
+  "PRELOAD_ERROR",
+  "DID_FAIL_LOAD",
+  "STARTUP_PRESENT_TIMEOUT",
+  "STARTUP_LOAD_FAILED",
+  "RENDERER_CRASH_LOOP",
+  "RENDERER_GONE_RELOAD_FAILED",
+  "NATIVE_STATE_INVALID",
+  "SNAPSHOT_DEGRADED",
+  "UPDATER_ERROR",
+  "ca_cert_invalid",
+  "config_unreadable",
+  "STORAGE_QUOTA_EXCEEDED",
+  "STORAGE_UNAVAILABLE",
+  "STORAGE_JSON_CORRUPT",
+  "SUBMISSION_IDENTITY_INVALID",
+  "SUBMISSION_IDENTITY_CORRUPT",
+  "SESSION_OBSERVATION_INVALID",
+  "CHUNK_LOAD_FAILED",
+  "BOOTSTRAP_FAILED",
+  "REMOTE_WORKBENCH_MOUNT_FAILED",
 ]);
+const RENDERER_SOURCES = new Set([
+  "window-error",
+  "unhandled-rejection",
+  "error-boundary",
+  "storage",
+  "bootstrap",
+  "session-observation",
+]);
+const BOUNDARY_LEVELS = new Set(["root", "panel", "item", "editor"]);
+const PRODUCT_FRAME_PATH = /^(?:assets|src|remote-web|packages|app)\/[A-Za-z0-9_./-]{1,140}$/;
+const PRODUCT_FN_NAME = /^[A-Za-z0-9_$.<>-]{1,80}$/;
+const RENDERER_SCOPE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const REASONS = new Set([
   "clean-exit",
   "abnormal-exit",
@@ -361,8 +402,38 @@ function projectIncident(event, maps) {
       value.eventLoopSamples = integer(event.eventLoopSamples);
       break;
     case "uncaught-exception":
+    case "unhandled-rejection":
       value.errorName = choose(ERRORS, event.errorName);
       value.code = choose(CODES, event.code, "OTHER");
+      break;
+    case "renderer-error":
+      value.source = choose(RENDERER_SOURCES, event.source);
+      if (typeof event.level === "string" && BOUNDARY_LEVELS.has(event.level))
+        value.level = event.level;
+      if (typeof event.scope === "string" && RENDERER_SCOPE.test(event.scope))
+        value.scope = event.scope;
+      value.errorName = choose(ERRORS, event.errorName);
+      if (event.code !== undefined) value.code = choose(CODES, event.code, "OTHER");
+      if (Array.isArray(event.frames)) {
+        // 仅允许通过仓库相对路径白名单的产品源码栈帧进入诊断环，绝不放行任意错误消息或绝对路径。
+        value.frames = event.frames
+          .slice(0, 8)
+          .filter(
+            (frame) =>
+              object(frame) &&
+              typeof frame.file === "string" &&
+              !frame.file.includes("..") &&
+              PRODUCT_FRAME_PATH.test(frame.file),
+          )
+          .map((frame) => ({
+            file: frame.file,
+            ...(integer(frame.line, 1, 1000000) !== undefined ? { line: frame.line } : {}),
+            ...(integer(frame.column, 1, 1000000) !== undefined ? { column: frame.column } : {}),
+            ...(typeof frame.fn === "string" && PRODUCT_FN_NAME.test(frame.fn)
+              ? { fn: frame.fn }
+              : {}),
+          }));
+      }
       break;
     case "process-exit":
     case "exit-requested":
@@ -405,6 +476,8 @@ function projectIncident(event, maps) {
     : [
           "socket-error",
           "uncaught-exception",
+          "unhandled-rejection",
+          "renderer-error",
           "renderer-gone",
           "child-process-gone",
           "desktop-spawn-error",
@@ -808,6 +881,13 @@ function start({ role, root, appRunId, version, packaged }) {
   process.on("uncaughtExceptionMonitor", (error) =>
     record({ type: "uncaught-exception", errorName: error?.name, code: errorCode(error) }),
   );
+  process.on("unhandledRejection", (reason) =>
+    record({
+      type: "unhandled-rejection",
+      errorName: object(reason) && typeof reason.name === "string" ? reason.name : "Error",
+      code: errorCode(reason),
+    }),
+  );
   const eventLoop = role === "main" ? monitorEventLoopDelay({ resolution: 10 }) : null;
   eventLoop?.enable();
   process.once("exit", (exitCode) => {
@@ -864,8 +944,143 @@ function startCrashReporter({ app, crashReporter }) {
     record({ type: "crash-reporter", state: "unavailable" });
   }
 }
-/** @param {{mainRoot:string,desktopRoot:string,coreRoot?:string,instance?:Parameters<typeof instanceSelection>[0]}} roots */
-async function collect({ mainRoot, desktopRoot, coreRoot, instance }) {
+/** @param {unknown} value */
+function projectHostPanic(value) {
+  if (!object(value) || typeof value.id !== "string" || !UUID.test(value.id)) return null;
+  const role = choose(new Set(["host", "cli", "service-host"]), value.role, "");
+  if (!role) return null;
+  const timestampMs = integer(value.timestampMs);
+  if (timestampMs === undefined) return null;
+  const loc =
+    typeof value.location === "string" &&
+    /^(?:core|clients|runtime)\/[A-Za-z0-9_./-]{1,220}:\d{1,7}:\d{1,7}$/.test(value.location) &&
+    !value.location.includes("..")
+      ? value.location
+      : undefined;
+  const frames = Array.isArray(value.frames)
+    ? value.frames
+        .slice(0, 16)
+        .filter(
+          (frame) =>
+            object(frame) &&
+            typeof frame.file === "string" &&
+            !frame.file.includes("..") &&
+            /^(?:core|clients|runtime)\/[A-Za-z0-9_./-]{1,220}$/.test(frame.file),
+        )
+        .map((frame) => ({
+          file: frame.file,
+          ...(integer(frame.line, 1, 10000000) !== undefined ? { line: frame.line } : {}),
+          ...(integer(frame.column, 1, 10000000) !== undefined ? { column: frame.column } : {}),
+          ...(typeof frame.fn === "string" && /^[A-Za-z0-9_:<>.$-]{1,128}$/.test(frame.fn)
+            ? { fn: frame.fn }
+            : {}),
+        }))
+    : [];
+  return { id: value.id, timestampMs, role, ...(loc ? { location: loc } : {}), frames };
+}
+/** @param {unknown} value */
+function projectHostBundle(value) {
+  if (!object(value) || value.schemaVersion !== 1) return undefined;
+  const mode = value.mode === "online" || value.mode === "offline" ? value.mode : "offline";
+  const hostVersion =
+    typeof value.hostVersion === "string" && VERSION.test(value.hostVersion)
+      ? value.hostVersion
+      : "unknown";
+  const osName = choose(new Set(["macos", "linux", "windows"]), value.os);
+  const arch = choose(new Set(["aarch64", "x86_64", "arm64", "x64"]), value.arch);
+  const run = object(value.serviceRun)
+    ? {
+        active: value.serviceRun.active === true,
+        managed: value.serviceRun.managed === true,
+        crashCount: integer(value.serviceRun.crashCount, 0, 1000000) ?? 0,
+        crashLoopStopped: value.serviceRun.crashLoopStopped === true,
+        ...(typeof value.serviceRun.lastExitKind === "string" &&
+        ["clean", "unmanagedReset", "crashLoopStopped", "unexpectedRestart"].includes(
+          value.serviceRun.lastExitKind,
+        )
+          ? { lastExitKind: value.serviceRun.lastExitKind }
+          : {}),
+      }
+    : undefined;
+  const quarantines = object(value.quarantines)
+    ? {
+        total: integer(value.quarantines.total, 0, 1000000) ?? 0,
+        projectRegistrations: integer(value.quarantines.projectRegistrations, 0, 1000000) ?? 0,
+        journals: integer(value.quarantines.journals, 0, 1000000) ?? 0,
+        operations: integer(value.quarantines.operations, 0, 1000000) ?? 0,
+        vaultOperations: integer(value.quarantines.vaultOperations, 0, 1000000) ?? 0,
+        subscriptionOperations: integer(value.quarantines.subscriptionOperations, 0, 1000000) ?? 0,
+        other: integer(value.quarantines.other, 0, 1000000) ?? 0,
+      }
+    : undefined;
+  const panics = Array.isArray(value.panics)
+    ? value.panics.slice(0, 20).map(projectHostPanic).filter(Boolean)
+    : [];
+  const faultEvents = Array.isArray(value.faultEvents)
+    ? value.faultEvents
+        .slice(0, 256)
+        .filter(
+          (ev) =>
+            object(ev) &&
+            typeof ev.diagnosticId === "string" &&
+            UUID.test(ev.diagnosticId) &&
+            typeof ev.code === "string" &&
+            /^[A-Za-z0-9_.-]{1,128}$/.test(ev.code) &&
+            typeof ev.scope === "string" &&
+            /^[A-Za-z0-9_.-]{1,64}$/.test(ev.scope) &&
+            typeof ev.resourceKind === "string" &&
+            /^[A-Za-z0-9_.-]{1,64}$/.test(ev.resourceKind) &&
+            typeof ev.resourceId === "string" &&
+            /^(?:id:[a-f0-9]{16}|[a-f0-9-]{36}|[a-f0-9]{64}|[a-z0-9._-]{1,40})$/i.test(
+              ev.resourceId,
+            ),
+        )
+        .map((ev) => ({
+          diagnosticId: ev.diagnosticId,
+          timestampMs: integer(ev.timestampMs) ?? 0,
+          code: ev.code,
+          scope: ev.scope,
+          resourceKind: ev.resourceKind,
+          resourceId: ev.resourceId,
+          quarantined: ev.quarantined === true,
+        }))
+    : [];
+  const checks = Array.isArray(value.checks)
+    ? value.checks
+        .slice(0, 64)
+        .filter(
+          (item) =>
+            object(item) &&
+            typeof item.id === "string" &&
+            /^[A-Za-z0-9_.-]{1,64}$/.test(item.id) &&
+            typeof item.status === "string" &&
+            ["ok", "warn", "error", "notConfigured"].includes(item.status),
+        )
+        .map((item) => ({
+          id: item.id,
+          status: item.status,
+          ...(typeof item.code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(item.code)
+            ? { code: item.code }
+            : {}),
+        }))
+    : [];
+  return {
+    schemaVersion: 1,
+    mode,
+    hostVersion,
+    os: osName,
+    arch,
+    ...(run ? { serviceRun: run } : {}),
+    updateState: choose(new Set(["none", "prepared", "pending", "unknown"]), value.updateState),
+    stopState: choose(new Set(["none", "completed", "pending", "unknown"]), value.stopState),
+    ...(quarantines ? { quarantines } : {}),
+    faultEvents,
+    panics,
+    checks,
+  };
+}
+/** @param {{mainRoot:string,desktopRoot?:string,hostRoot?:string,hostDiagnostics?:unknown,coreRoot?:string,instance?:Parameters<typeof instanceSelection>[0]}} roots */
+async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreRoot, instance }) {
   const omissions = {
     rejectedEntries: 0,
     invalidLines: 0,
@@ -934,10 +1149,10 @@ async function collect({ mainRoot, desktopRoot, coreRoot, instance }) {
   }
   const runs = [],
     crashDumps = [];
-  for (const [role, root] of [
-    ["main", mainRoot],
-    ["desktop", desktopRoot],
-  ]) {
+  /** @type {Array<[string, string]>} */
+  const roleRoots = [["main", mainRoot]];
+  if (typeof desktopRoot === "string" && desktopRoot) roleRoots.push(["desktop", desktopRoot]);
+  for (const [role, root] of roleRoots) {
     crashDumps.push({ role, ...dumps(root, directory, omissions) });
     const candidates = list(root).filter((entry) => {
       if (!UUID.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) {
@@ -1045,6 +1260,50 @@ async function collect({ mainRoot, desktopRoot, coreRoot, instance }) {
     omissions,
     available: () => remaining > 0,
   });
+  let host = projectHostBundle(hostDiagnostics);
+  if (!host && typeof hostRoot === "string" && hostRoot) {
+    // Host 不可达时离线读取 <hostRoot>/diagnostics/panics 与 host/service-run.json，沿用同一白名单投影。
+    const panicRoot = join(hostRoot, "diagnostics", "panics");
+    const panicEntries = list(panicRoot, 32).filter(
+      (entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".json"),
+    );
+    const panics = [];
+    for (const entry of panicEntries.slice(-20)) {
+      const parsed = await json(join(panicRoot, entry.name), true, 64 * 1024);
+      const projected = projectHostPanic(parsed);
+      if (projected) panics.push(projected);
+    }
+    const serviceRunRaw = await json(join(hostRoot, "host", "service-run.json"), true, 8192);
+    const serviceRun = object(serviceRunRaw)
+      ? {
+          active: serviceRunRaw.active === true,
+          managed: serviceRunRaw.managed === true,
+          crashCount: Array.isArray(serviceRunRaw.crashes) ? serviceRunRaw.crashes.length : 0,
+          crashLoopStopped: serviceRunRaw.crashLoopStopped === true,
+          ...(typeof serviceRunRaw.lastExitKind === "string" &&
+          ["clean", "unmanagedReset", "crashLoopStopped", "unexpectedRestart"].includes(
+            serviceRunRaw.lastExitKind,
+          )
+            ? { lastExitKind: serviceRunRaw.lastExitKind }
+            : {}),
+        }
+      : undefined;
+    if (panics.length > 0 || serviceRun) {
+      host = {
+        schemaVersion: 1,
+        mode: "offline",
+        hostVersion: "unknown",
+        os: process.platform === "darwin" ? "macos" : process.platform,
+        arch: process.arch,
+        ...(serviceRun ? { serviceRun } : {}),
+        updateState: "none",
+        stopState: "none",
+        faultEvents: [],
+        panics,
+        checks: [],
+      };
+    }
+  }
   const currentRecorder = recorder
     ? { role: recorder.header?.role, ...projectHealth(recorder.health) }
     : { state: "unavailable" };
@@ -1071,10 +1330,66 @@ async function collect({ mainRoot, desktopRoot, coreRoot, instance }) {
     dumpContentsIncluded: false,
     crashDumps,
     runs,
+    ...(host ? { host } : {}),
     instance: instance ? instanceSelection(instance) : undefined,
     modelRequests,
   };
   return report;
+}
+/**
+ * 扫描上一次运行留下的异常退出、渲染崩溃或宿主 panic/crash-loop 信号，
+ * 供启动后一次性轻召回条展示（仅输出脱敏摘要与枚举原因，绝不含路径或自由文本）。
+ * @param {{mainRoot:string,hostRoot?:string}} roots
+ */
+async function readPreviousRunRecall({ mainRoot, hostRoot }) {
+  const report = await collect({ mainRoot, hostRoot });
+  const currentRunId = recorder?.header?.runId;
+  const reasons = new Set();
+  const seeds = [];
+  const previousMainRuns = report.runs
+    .filter((run) => run.header.role === "main" && run.header.runId !== currentRunId)
+    .sort((a, b) =>
+      String(b.header.startedAt ?? "").localeCompare(String(a.header.startedAt ?? "")),
+    );
+  const latestPrevious = previousMainRuns[0];
+  if (latestPrevious) {
+    if (latestPrevious.status === "termination-unconfirmed") {
+      reasons.add("previousTerminationUnconfirmed");
+      seeds.push(`unconfirmed:${latestPrevious.header.runId}`);
+    }
+    for (const ev of latestPrevious.events) {
+      if (ev.type === "renderer-gone") {
+        reasons.add("previousRendererGone");
+        seeds.push(`renderer-gone:${latestPrevious.header.runId}:${ev.seq}`);
+      } else if (ev.type === "uncaught-exception" || ev.type === "unhandled-rejection") {
+        reasons.add("previousMainError");
+        seeds.push(`main-err:${latestPrevious.header.runId}:${ev.seq}`);
+      }
+    }
+  }
+  if (report.host) {
+    const firstPanic = report.host.panics[0];
+    if (firstPanic) {
+      reasons.add("hostPanic");
+      seeds.push(`host-panic:${firstPanic.id}`);
+    }
+    if (report.host.serviceRun?.crashLoopStopped) {
+      reasons.add("crashLoopStopped");
+      seeds.push("host-crash-loop");
+    } else if ((report.host.serviceRun?.crashCount ?? 0) > 0) {
+      reasons.add("hostUnexpectedRestart");
+      seeds.push(`host-crashes:${report.host.serviceRun?.crashCount}`);
+    }
+  }
+  const reasonList = [...reasons].sort();
+  if (reasonList.length === 0) {
+    return { degraded: false, reasons: [] };
+  }
+  const signalDigest = createHash("sha256")
+    .update(JSON.stringify({ reasons: reasonList, seeds: seeds.slice(0, 8) }))
+    .digest("hex")
+    .slice(0, 16);
+  return { degraded: true, signalDigest, reasons: reasonList };
 }
 /** @param {string} destination @param {Parameters<typeof collect>[0]} roots */
 async function exportTo(destination, roots) {
@@ -1096,4 +1411,12 @@ async function exportTo(destination, roots) {
 function errorCode(error) {
   return object(error) && typeof error.code === "string" ? error.code : undefined;
 }
-module.exports = { start, record, withOperation, startCrashReporter, exportTo, collect };
+module.exports = {
+  start,
+  record,
+  withOperation,
+  startCrashReporter,
+  exportTo,
+  collect,
+  readPreviousRunRecall,
+};

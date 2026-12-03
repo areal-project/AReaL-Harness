@@ -41,6 +41,7 @@ use tokio_util::task::AbortOnDropHandle;
 
 const METHODS: &[&str] = &[
     "host.status",
+    "diagnostics.healthSummary",
     "shell.subscribe",
     "shell.unsubscribe",
     "session.open",
@@ -88,6 +89,8 @@ const WRITE_METHODS: &[&str] = &[
     "plugins.command",
     "bots.read",
     "bots.command",
+    "diagnostics.collect",
+    "diagnostics.healthSummary",
     "worktree.command",
     "desktop.command",
 ];
@@ -275,8 +278,10 @@ impl Loopback {
             | "plugins.read"
             | "bots.read"
             | "bots.command"
+            | "diagnostics.collect"
             | "plugins.command"
             | "desktop.command" => "manage",
+            "diagnostics.healthSummary" => "observe",
             _ if WRITE_METHODS.contains(&method) => "observe",
             _ => return false,
         };
@@ -913,6 +918,15 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             ensure!(METHODS.contains(&input.method.as_str()) && (negotiated || input.method == "host.status"), wire::error("methodNotFound","method is not available on this connection"));
                             match input.method.as_str() {
                                 "host.status" => { ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), wire::error("invalidRequest","status takes no arguments")); host.dispatch("host.status",input.params).await },
+                                "diagnostics.healthSummary" => {
+                                    ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), "INVALID_PARAMS");
+                                    if device_id.as_deref().is_none_or(|d| host.loopback.browser_permits(d, "manage")) {
+                                        Ok(host.diagnostics_health_summary_local())
+                                    } else {
+                                        let degraded: Vec<String> = host.degraded_project_ids().into_iter().collect();
+                                        Ok(crate::diagnostics::health_summary_project_scoped(degraded))
+                                    }
+                                }
                                 "shell.subscribe" => {
                                     ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), "INVALID_PARAMS");
                                     let (subscription,value) = super::shell_subscription::Subscription::open(&host,&connection_id).await?;
@@ -1249,7 +1263,7 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
         );
     } else if matches!(
         request["method"].as_str(),
-        Some("providers.read" | "bots.read")
+        Some("providers.read" | "bots.read" | "diagnostics.collect" | "diagnostics.healthSummary")
     ) {
         value["submissionUnknown"] = json!(false);
     }

@@ -1219,6 +1219,30 @@ class SharedCoreBackend {
       client.close();
     }
   }
+  async collectHostDiagnostics() {
+    const client = new HostClient();
+    try {
+      if (!this.options.hostHome) return null;
+      await client.connect(this.options.hostHome);
+      return await client.diagnosticsCollect();
+    } catch {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+  async readHostHealthSummary() {
+    const client = new HostClient();
+    try {
+      if (!this.options.hostHome) return null;
+      await client.connect(this.options.hostHome);
+      return await client.diagnosticsHealthSummary();
+    } catch {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
   /** @param {import('./host-lifecycle.cjs').HostReference} reference @param {unknown} value @returns {Promise<HostLifecycleResult>} */
   async acceptHostStop(reference, value) {
     const receipt = readHostReceipt(reference, value);

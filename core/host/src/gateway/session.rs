@@ -68,6 +68,7 @@ const METHODS: &[&str] = &[
     "subscription.close",
     "work.list",
     "attention.list",
+    "diagnostics.healthSummary",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1473,6 +1474,53 @@ impl Session {
         if shared_reads::METHODS.contains(&method) {
             ensure!(request.get("context").is_none(), "INVALID_PARAMS");
             return self.shell_request(method, params).await;
+        }
+        if method == "diagnostics.collect" {
+            // 完整本机脱敏包严格限定 local && gui_write && manage，绝不对 Remote/Mobile、单项目、observe-only 或已撤权设备放行。
+            ensure!(self.local && self.gui_write, "FORBIDDEN");
+            self.authorize(None, "manage")?;
+            ensure!(
+                request.get("context").is_none()
+                    && request.get("commandId").is_none()
+                    && exact(params, &[]),
+                "INVALID_PARAMS"
+            );
+            return Ok(self.host.diagnostics_collect());
+        }
+        if method == "diagnostics.healthSummary" {
+            ensure!(
+                request.get("context").is_none()
+                    && request.get("commandId").is_none()
+                    && exact(params, &[]),
+                "INVALID_PARAMS"
+            );
+            let full_local = self.local
+                && self
+                    .browser_device
+                    .as_deref()
+                    .is_none_or(|d| self.host.loopback.browser_permits(d, "manage"));
+            if full_local {
+                return Ok(self.host.diagnostics_health_summary_local());
+            }
+            // Remote / Mobile 或仅 observe 的本机浏览器只可见自己授权范围内的项目降级信号，绝不泄漏宿主级或他项故障。
+            let degraded_ids = self.host.degraded_project_ids();
+            let authorized_degraded: Vec<String> = self
+                .bindings()?
+                .into_iter()
+                .filter_map(|(id, alias)| {
+                    if !degraded_ids.contains(&id) {
+                        return None;
+                    }
+                    if self.local || gateway_owner::grant_allows_project(&self.grant, &alias) {
+                        Some(alias)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            return Ok(crate::diagnostics::health_summary_project_scoped(
+                authorized_degraded,
+            ));
         }
         if method == "host.describe" {
             ensure!(

@@ -1,5 +1,6 @@
 import React from "react";
 import { navigateToSafeMode, recordRootRenderCrash } from "./crashBreaker.js";
+import { buildPrefilledGithubIssueUrl } from "./feedbackLinks.js";
 import {
   formatRedactedDiagnosticSummary,
   recordRendererError,
@@ -85,6 +86,18 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
   };
 
+  private readonly openGithubFeedback = () => {
+    const url = buildPrefilledGithubIssueUrl({
+      surface: "boundary",
+      boundaryLevel: this.props.level,
+      boundaryScope: this.props.scope,
+      incidentId: this.state.record?.id ?? "unknown",
+    });
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
   render(): React.ReactNode {
     const { record, copied } = this.state;
     if (!record) return this.props.children;
@@ -120,6 +133,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           >
             {copied ? "已复制诊断" : "复制诊断"}
           </button>
+          <button
+            type="button"
+            onClick={this.openGithubFeedback}
+            className="ml-2 underline hover:text-foreground"
+          >
+            反馈问题
+          </button>
         </div>
       );
     }
@@ -146,6 +166,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               className="rounded border border-border px-2 py-1 hover:bg-muted"
             >
               {copied ? "已复制诊断" : "复制诊断"}
+            </button>
+            <button
+              type="button"
+              onClick={this.openGithubFeedback}
+              className="rounded border border-border px-2 py-1 hover:bg-muted"
+            >
+              反馈问题
             </button>
           </div>
         </div>
@@ -207,6 +234,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               className="rounded border border-border px-3 py-1.5 text-xs hover:bg-muted"
             >
               {copied ? "已复制脱敏诊断" : "复制脱敏诊断"}
+            </button>
+            <button
+              type="button"
+              onClick={this.openGithubFeedback}
+              className="rounded border border-border px-3 py-1.5 text-xs hover:bg-muted"
+            >
+              反馈问题
             </button>
           </div>
         </div>

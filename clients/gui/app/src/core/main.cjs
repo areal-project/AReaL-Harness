@@ -104,7 +104,7 @@ function startDesktop() {
   }
   const diagnosticsRoots = {
     mainRoot: join(applicationOwner.profile, "diagnostics", "main"),
-    desktopRoot: join(cfg.serviceHome(app), "diagnostics", "desktop"),
+    hostRoot: cfg.serviceOptions(app).hostHome,
   };
   diagnostics.start({
     role: "main",
@@ -113,6 +113,25 @@ function startDesktop() {
     version: app.getVersion(),
     packaged: app.isPackaged,
   });
+  if (settingsError) {
+    diagnostics.record({
+      type: "operation",
+      name: "startup-degraded",
+      outcome: "failed",
+      code: "config_unreadable",
+    });
+  }
+  /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}} */
+  let diagnosticsRecall = { degraded: false, reasons: [] };
+  void diagnostics
+    .readPreviousRunRecall(diagnosticsRoots)
+    .then((signal) => {
+      if (signal.degraded) {
+        diagnosticsRecall = signal;
+        publish();
+      }
+    })
+    .catch(() => {});
   diagnostics.startCrashReporter({ app, crashReporter });
   registerDesktopShell(app, diagnostics);
 
@@ -202,13 +221,21 @@ function startDesktop() {
     getPreview: () => preview,
   });
 
+  const collectHostDiagnostics = () =>
+    backend ? backend.collectHostDiagnostics() : Promise.resolve(null);
   const bugReports = new (require("./bug-reports.cjs").BugReports)({
     endpoint: process.env.AREAL_BUG_REPORT_URL,
     root: join(applicationOwner.profile, "bug-reports"),
-    collect: () => diagnostics.collect({ ...diagnosticsRoots, coreRoot: cfg.serviceHome(app) }),
+    collect: async () =>
+      diagnostics.collect({
+        ...diagnosticsRoots,
+        hostDiagnostics: await collectHostDiagnostics().catch(() => null),
+        coreRoot: cfg.serviceHome(app),
+      }),
     normalizeImage: (data) => normalizeNativeImage(data, nativeImage),
   });
-  const exportDiagnostics = () => saveDiagnostics(app, diagnosticsRoots, showSaveDialog);
+  const exportDiagnostics = () =>
+    saveDiagnostics(app, diagnosticsRoots, showSaveDialog, collectHostDiagnostics);
   const stopAndQuitFromMenu = () => {
     void quitCoordinator.requestStopAndQuit().catch((error) => {
       backend?.reportLifecycleError(error);
@@ -364,7 +391,15 @@ function startDesktop() {
       void updates?.setChannel(state.library.settings?.betaUpdates === true);
       void Promise.resolve()
         .then(() => snapShots?.configure(state.library.settings?.snapShot))
-        .catch((error) => console.error("SnapShots settings failed", error));
+        .catch((error) => {
+          console.error("SnapShots settings failed", error);
+          diagnostics.record({
+            type: "operation",
+            name: "snapshots",
+            outcome: "failed",
+            code: "SNAPSHOT_DEGRADED",
+          });
+        });
       // 仅当后端明确收到经 Host 校验的权威网络配置时，才允许快照刷新替换桌面网络策略，
       // 防止未验证的空快照覆盖磁盘重试结果或误解除 ca_cert_invalid / config_unreadable 拦截。
       if (state.networkSettingsVerified === true) {
@@ -402,6 +437,7 @@ function startDesktop() {
       lifecycle: snapshot.lifecycle,
       menuBar: snapshot.menuBar,
       networkPolicy: snapshot.networkPolicy,
+      diagnosticsRecall,
       projectless: snapshot.projectless,
       power: snapshot.power,
       subscription: snapshot.subscription,
@@ -496,7 +532,41 @@ function startDesktop() {
           const connectBackend = async () => {
             // 重新打开应用是显式连接；成功连接过的窗口才按自动重连保留停止意图。
             await serviceBackend.init({ automatic: connectedOnce });
-            if (serviceBackend.status.connected) connectedOnce = true;
+            if (serviceBackend.status.connected) {
+              connectedOnce = true;
+              void serviceBackend
+                .readHostHealthSummary()
+                .then((summary) => {
+                  if (
+                    summary &&
+                    typeof summary === "object" &&
+                    summary.shouldPromptRecall === true &&
+                    Array.isArray(summary.degradedReasons)
+                  ) {
+                    const mergedReasons = [
+                      ...new Set([
+                        ...diagnosticsRecall.reasons,
+                        ...summary.degradedReasons.filter(
+                          /** @param {unknown} r @returns {r is string} */ (r) =>
+                            typeof r === "string",
+                        ),
+                      ]),
+                    ].sort();
+                    const hostDigest =
+                      typeof summary.signalDigest === "string" ? summary.signalDigest : "";
+                    const nextDigest = diagnosticsRecall.signalDigest
+                      ? `${diagnosticsRecall.signalDigest}:${hostDigest}`
+                      : hostDigest || undefined;
+                    diagnosticsRecall = {
+                      degraded: true,
+                      ...(nextDigest ? { signalDigest: nextDigest } : {}),
+                      reasons: mergedReasons,
+                    };
+                    publish();
+                  }
+                })
+                .catch(() => {});
+            }
           };
 
           /** @type {typeof import("./native-browser-tools")} */
@@ -591,6 +661,14 @@ function startDesktop() {
             recoverAfterInstallFailure,
             hasWork: hasUpdateWork,
             onState: (state) => {
+              if (state?.status === "error") {
+                diagnostics.record({
+                  type: "operation",
+                  name: "updater",
+                  outcome: "failed",
+                  code: "UPDATER_ERROR",
+                });
+              }
               const window = windowController.getWindow();
               if (window && !window.isDestroyed())
                 sendDesktopEvent(window.webContents, "areal-core:update-changed", state);

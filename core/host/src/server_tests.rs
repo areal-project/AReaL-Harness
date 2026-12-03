@@ -2751,3 +2751,95 @@ fn library_store_change_quarantines_corrupt_library_and_saves_repaired_setting()
     let saved: Value = storage::read(&library_path).unwrap();
     assert_eq!(saved["settings"]["httpProxyCaCertPath"], "");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn diagnostics_collect_requires_local_manage_and_health_summary_is_scope_isolated() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let host = Rc::new(schedules::tests::fixture(root.path()));
+            let ws_a = root.path().join("ws-a");
+            let ws_b = root.path().join("ws-b");
+            std::fs::create_dir(&ws_a).unwrap();
+            std::fs::create_dir(&ws_b).unwrap();
+
+            // 制造一个宿主级 panic 与一个仅属于 proj-b 的损坏 journal。
+            let _ = crate::diagnostics::write_panic_record(
+                &host.home,
+                "host",
+                Some(("/var/tmp/secret-machine/core/host/src/server.rs", 123, 4)),
+                "   0: areal_host::server::run\n             at /var/tmp/secret-machine/core/host/src/server.rs:123:4\n",
+            );
+            storage::private_dir(&host.home.join("host/projects")).unwrap();
+            std::fs::write(
+                host.home.join("host/projects/private-client-alpha.json"),
+                b"{broken-project-body}",
+            )
+            .unwrap();
+
+            let reg_a = ProjectRegistration {
+                project_id: "proj-a".into(),
+                workspace: ws_a.canonicalize().unwrap(),
+                data_dir: host.home.join("data-a"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            let reg_b = ProjectRegistration {
+                project_id: "proj-b".into(),
+                workspace: ws_b.canonicalize().unwrap(),
+                data_dir: host.home.join("data-b"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            host.slots
+                .borrow_mut()
+                .insert("proj-a".into(), Slot::imported(reg_a));
+            let mut slot_b = Slot::imported(reg_b);
+            slot_b.uncertain_start = true;
+            host.slots.borrow_mut().insert("proj-b".into(), slot_b);
+
+            // 1. 本地管理会话（local && gui_write && manage）允许 diagnostics.collect 与完整 local healthSummary。
+            let mut local_session =
+                gateway_owner::LocalSession::new(host.clone(), "conn-local".into()).unwrap();
+            let collected = local_session
+                .request(&json!({"id": "c1", "method": "diagnostics.collect", "params": {}}))
+                .await
+                .unwrap();
+            assert_eq!(collected["mode"], "online");
+            assert_eq!(collected["panics"].as_array().unwrap().len(), 1);
+            assert_eq!(collected["quarantines"]["projectRegistrations"], 1);
+            let collected_json = serde_json::to_string(&collected).unwrap();
+            assert!(!collected_json.contains("private-client-alpha"));
+            assert!(!collected_json.contains("secret-machine"));
+
+            let local_health = local_session
+                .request(&json!({"id": "h1", "method": "diagnostics.healthSummary", "params": {}}))
+                .await
+                .unwrap();
+            assert_eq!(local_health["scope"], "local");
+            assert_eq!(local_health["degraded"], true);
+            assert_eq!(local_health["shouldPromptRecall"], true);
+            assert_eq!(local_health["recentPanicCount"], 1);
+            assert!(local_health["quarantinedCount"].as_u64().unwrap_or(0) >= 1);
+
+            // 2. 未授权浏览器设备对 diagnostics.collect 与 diagnostics.healthSummary 均被拒绝（FORBIDDEN）。
+            let mut browser_session = gateway_owner::LocalSession::browser_with_key(
+                host.clone(),
+                "conn-browser".into(),
+                "browser-unapproved".into(),
+                [0u8; 32],
+            )
+            .unwrap();
+            let err = browser_session
+                .request(&json!({"id": "c2", "method": "diagnostics.collect", "params": {}}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("FORBIDDEN"));
+            let err_health = browser_session
+                .request(&json!({"id": "h2", "method": "diagnostics.healthSummary", "params": {}}))
+                .await
+                .unwrap_err();
+            assert!(err_health.to_string().contains("FORBIDDEN"));
+        })
+        .await;
+}

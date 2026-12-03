@@ -240,8 +240,8 @@ function normalizeNativeImage(data, nativeImage) {
   return `data:image/png;base64,${png.toString("base64")}`;
 }
 
-/** @param {import('electron').App} app @param {{mainRoot:string,desktopRoot:string}} diagnosticsRoots @param {(options:import('electron').SaveDialogOptions)=>Promise<import('electron').SaveDialogReturnValue>} showSaveDialog */
-async function exportDiagnostics(app, diagnosticsRoots, showSaveDialog) {
+/** @param {import('electron').App} app @param {{mainRoot:string,hostRoot?:string}} diagnosticsRoots @param {(options:import('electron').SaveDialogOptions)=>Promise<import('electron').SaveDialogReturnValue>} showSaveDialog @param {()=>Promise<unknown>} [collectHostDiagnostics] */
+async function exportDiagnostics(app, diagnosticsRoots, showSaveDialog, collectHostDiagnostics) {
   try {
     const options = {
       title: nativeText("diagnostics.exportTitle"),
@@ -251,8 +251,13 @@ async function exportDiagnostics(app, diagnosticsRoots, showSaveDialog) {
     const result = await showSaveDialog(options);
     if (result.canceled || !result.filePath) return { canceled: true };
     const selectedService = serviceOptions(app);
+    const hostDiagnostics = collectHostDiagnostics
+      ? await collectHostDiagnostics().catch(() => undefined)
+      : undefined;
     await diagnostics.exportTo(result.filePath, {
       ...diagnosticsRoots,
+      hostRoot: diagnosticsRoots.hostRoot ?? selectedService.hostHome,
+      hostDiagnostics,
       coreRoot: selectedService.home,
       instance: {
         packaged: app.isPackaged,

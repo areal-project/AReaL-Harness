@@ -4,6 +4,10 @@ import startupIcon from "../../../app/assets/icon-1024.png";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { Button } from "../components/ui/button.js";
 import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import {
+  buildMinimalRedactedSummary,
+  buildPrefilledGithubIssueUrl,
+} from "../resilience/feedbackLinks.js";
 import { preloadWorkbenchSettings } from "./LazyWorkbenchSettings.js";
 import type { BackendStatusAction } from "../BackendStatusNotice.js";
 import type { PlatformServices, Snapshot } from "../services.js";
@@ -62,6 +66,36 @@ export function StartupScreen({
     state.lifecycle?.message ||
     state.connection?.message;
   const [slowHint, setSlowHint] = useState(false);
+  const [copiedDiagnostic, setCopiedDiagnostic] = useState(false);
+  const copyStartupSummary = () => {
+    const summary = buildMinimalRedactedSummary({
+      surface: "startup",
+      reasons: [
+        ...(state.connection?.state ? [`connection:${state.connection.state}`] : []),
+        ...(state.restoration.failed ? ["restorationFailed"] : []),
+      ],
+    });
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(summary).then(
+        () => setCopiedDiagnostic(true),
+        () => {},
+      );
+    }
+  };
+  const openStartupFeedback = () => {
+    const url = buildPrefilledGithubIssueUrl({
+      surface: "startup",
+      reasons: [
+        ...(state.connection?.state ? [`connection:${state.connection.state}`] : []),
+        ...(state.restoration.failed ? ["restorationFailed"] : []),
+      ],
+    });
+    if (services.openExternal) {
+      void services.openExternal(url).catch(() => {});
+    } else if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
   useEffect(() => {
     preloadWorkbenchSettings();
   }, []);
@@ -145,6 +179,12 @@ export function StartupScreen({
                     )}
                     <Button variant="ghost" size="sm" onClick={onSettings}>
                       {t(actionable ? "recovery.checkSettings" : "startup.openSettings")}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={copyStartupSummary}>
+                      {t(copiedDiagnostic ? "bugReport.copiedSummary" : "bugReport.copySummary")}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={openStartupFeedback}>
+                      {t("bugReport.recallAction")}
                     </Button>
                     {showQuitAction && (
                       <Button

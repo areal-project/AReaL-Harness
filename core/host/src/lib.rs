@@ -7,6 +7,7 @@ mod client;
 mod credential_io;
 #[cfg(target_os = "macos")]
 pub use credential_io::run as run_credential_io;
+pub mod diagnostics;
 mod fault_events;
 mod gateway;
 mod history_snapshot;
@@ -65,6 +66,7 @@ pub const CAPABILITIES: &[&str] = &[
     "updates",
     "workbenchUtilities",
     "botsV1",
+    "diagnosticsV1",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

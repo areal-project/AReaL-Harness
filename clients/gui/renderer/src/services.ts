@@ -104,6 +104,11 @@ export interface Snapshot {
     message: string | null;
     updatedAt?: string;
   } | null;
+  diagnosticsRecall?: {
+    degraded: boolean;
+    signalDigest?: string;
+    reasons: string[];
+  } | null;
   projectless?: { directory: string };
   revision?: number;
   connection?: {

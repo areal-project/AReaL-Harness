@@ -103,6 +103,51 @@ pub fn open_private(path: &Path, create: bool) -> Result<File> {
     Ok(file)
 }
 
+/// 以追加模式打开 0600 私有日志文件；超过 `max_bytes` 时按 `.1`..`.backups` 轮转，
+/// 避免重启截断覆盖现场日志，同时限制磁盘占用并拒绝符号链接。
+pub fn open_rotating_log(path: &Path, max_bytes: u64, backups: usize) -> Result<File> {
+    if let Some(parent) = path.parent() {
+        private_dir(parent)?;
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        ensure!(
+            meta.file_type().is_file(),
+            "rotating log target is not a regular file"
+        );
+        ensure!(
+            meta.uid() == unsafe { libc::geteuid() },
+            "rotating log owner mismatch"
+        );
+        if meta.len() >= max_bytes && backups > 0 {
+            let rotated_path = |idx: usize| -> PathBuf {
+                let mut name = path.as_os_str().to_os_string();
+                name.push(format!(".{idx}"));
+                PathBuf::from(name)
+            };
+            let oldest = rotated_path(backups);
+            if std::fs::symlink_metadata(&oldest).is_ok_and(|m| m.file_type().is_file()) {
+                let _ = std::fs::remove_file(&oldest);
+            }
+            for idx in (1..backups).rev() {
+                let src = rotated_path(idx);
+                let dst = rotated_path(idx + 1);
+                if std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_file()) {
+                    let _ = std::fs::rename(&src, &dst);
+                }
+            }
+            let _ = std::fs::rename(path, rotated_path(1));
+        }
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    validate(&file)?;
+    Ok(file)
+}
+
 fn validate(file: &File) -> Result<()> {
     let m = file.metadata()?;
     ensure!(
@@ -699,5 +744,42 @@ mod tests {
         let link = root.path().join("link.json");
         symlink(&backup, &link).unwrap();
         assert!(quarantine_corrupt_config(&link).is_err());
+    }
+
+    #[test]
+    fn rotating_log_appends_rotates_bounded_backups_and_rejects_symlinks() {
+        use std::io::Write;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        private_dir(&home).unwrap();
+        let log = home.join("host.log");
+
+        // 首次打开追加写入，二次打开不得截断覆盖已有现场。
+        {
+            let mut f = open_rotating_log(&log, 64, 3).unwrap();
+            writeln!(f, "first-line").unwrap();
+        }
+        {
+            let mut f = open_rotating_log(&log, 64, 3).unwrap();
+            writeln!(f, "second-line").unwrap();
+        }
+        let body = std::fs::read_to_string(&log).unwrap();
+        assert!(body.contains("first-line"));
+        assert!(body.contains("second-line"));
+
+        // 超过阈值后按 .1/.2/.3 轮转且不超过 backups 个备份。
+        for i in 0..5 {
+            let mut f = open_rotating_log(&log, 16, 3).unwrap();
+            writeln!(f, "payload-chunk-{i:02}-0123456789abcdef").unwrap();
+        }
+        assert!(home.join("host.log.1").exists());
+        assert!(home.join("host.log.2").exists());
+        assert!(home.join("host.log.3").exists());
+        assert!(!home.join("host.log.4").exists());
+
+        // 拒绝符号链接目标。
+        let sym = home.join("sym.log");
+        symlink(&log, &sym).unwrap();
+        assert!(open_rotating_log(&sym, 64, 3).is_err());
     }
 }

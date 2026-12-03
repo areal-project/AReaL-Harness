@@ -123,6 +123,8 @@ const desktopBridge = {
   getHostTicket: () => ipcRenderer.invoke("areal-native:host-ticket"),
   /** @param {unknown} locale */
   setInterfaceLocale: (locale) => sendDesktop("areal-core:interface-locale", locale),
+  /** @param {unknown} record */
+  reportRendererDiagnostic: (record) => sendDesktop("areal-core:renderer-diagnostic", record),
   /** @returns {Promise<unknown>} */
   presentReady: () => invokeDesktop("areal-core:present-ready"),
   /** @returns {Promise<unknown>} */

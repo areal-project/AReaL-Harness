@@ -1368,7 +1368,7 @@ async fn invalid_header_token_fails_before_dispatch_and_allows_same_command_id_r
         .execute_command_with_id("cmd-header-retry", &params)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("INVALID_BOT_REQUEST"));
+    assert!(err.to_string().contains("INVALID_PARAMS"));
     assert!(service.settled_command("cmd-header-retry").is_none());
 
     // 修正 token 后，同一 commandId 必须可重新派发并成功。

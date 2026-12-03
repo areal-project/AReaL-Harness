@@ -8,6 +8,7 @@ import {
   getRendererErrorRecords,
   recordRendererError,
 } from "./rendererErrorBuffer.js";
+import { buildMinimalRedactedSummary, buildPrefilledGithubIssueUrl } from "./feedbackLinks.js";
 import {
   clearCrashBreaker,
   consumeSkipRestoredSession,
@@ -231,5 +232,43 @@ describe("Slice 2 Renderer resilience", () => {
     expect(resolveSynchronizedThread("single-proj", initial.kind === "safeEmpty")).toBe("");
     // 解除安全空态后（用户手动选择后）才允许正常读取。
     expect(resolveSynchronizedThread("single-proj", false)).toBe("crashing-thread-id");
+  });
+
+  it("minimal redacted summary and GitHub Issue URL never leak keyword-free private chat text or paths", () => {
+    clearRendererErrorRecords();
+    const secretErr = new TypeError(
+      "Q3 board confidential merger valuation 42M at /var/tmp/private-repo/acme.txt",
+    );
+    secretErr.stack = [
+      `TypeError: ${secretErr.message}`,
+      "    at renderThread (areal-ui://app/src/Conversation.tsx:88:12)",
+      "    at privateFn (file:///var/tmp/private-repo/acme.txt:1:1)",
+    ].join("\n");
+    recordRendererError({
+      source: "error-boundary",
+      level: "panel",
+      scope: "workbench.main",
+      cause: secretErr,
+    });
+
+    const summary = buildMinimalRedactedSummary({
+      surface: "desktop",
+      reportId: "11111111-2222-4333-8444-555555555555",
+      reasons: ["hostPanic", "invalid reason with spaces"],
+    });
+    expect(summary).toContain("src/Conversation.tsx:88");
+    expect(summary).toContain("hostPanic");
+    expect(summary).not.toContain("merger valuation");
+    expect(summary).not.toContain("acme.txt");
+    expect(summary).not.toContain("invalid reason");
+
+    const url = buildPrefilledGithubIssueUrl({
+      surface: "desktop",
+      boundaryScope: "workbench.main",
+    });
+    expect(url.startsWith("https://github.com/areal-project/AReaL-Harness/issues/new?")).toBe(true);
+    expect(url.length).toBeLessThan(2400);
+    expect(url).not.toContain("merger");
+    expect(url).not.toContain("acme");
   });
 });

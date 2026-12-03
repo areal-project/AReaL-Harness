@@ -43,6 +43,20 @@ pub(crate) struct ServiceRun {
     acknowledged_stop_request_id: Option<String>,
     crashes: Vec<u64>,
     crash_loop_stopped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_exit_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_exit_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ServiceRunSnapshot {
+    pub active: bool,
+    pub managed: bool,
+    pub crash_count: u32,
+    pub crash_loop_stopped: bool,
+    pub last_exit_kind: Option<String>,
+    pub last_exit_at_ms: Option<u64>,
 }
 impl ServiceRun {
     pub(crate) fn prepare(home: &Path, managed: bool) -> Result<Option<Duration>> {
@@ -74,6 +88,10 @@ impl ServiceRun {
     ) -> Option<Duration> {
         if !managed {
             self.acknowledged_stop_request_id = completed_stop;
+            if self.active || !self.crashes.is_empty() || self.crash_loop_stopped {
+                self.last_exit_kind = Some("unmanagedReset".into());
+                self.last_exit_at_ms = Some(now);
+            }
             self.crashes.clear();
             self.crash_loop_stopped = false;
             self.active = true;
@@ -91,8 +109,12 @@ impl ServiceRun {
             if self.crashes.len() > 5 {
                 self.active = false;
                 self.crash_loop_stopped = true;
+                self.last_exit_kind = Some("crashLoopStopped".into());
+                self.last_exit_at_ms = Some(now);
                 return None;
             }
+            self.last_exit_kind = Some("unexpectedRestart".into());
+            self.last_exit_at_ms = Some(now);
             Duration::from_secs(1 << (self.crashes.len() - 1))
         } else {
             Duration::ZERO
@@ -124,7 +146,27 @@ impl ServiceRun {
         let path = home.join("host/service-run.json");
         let mut state: Self = storage::read(&path)?;
         state.active = false;
+        state.last_exit_kind = Some("clean".into());
+        state.last_exit_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok());
         storage::write(&path, &state)
+    }
+
+    pub(crate) fn read_snapshot(home: &Path) -> Result<Option<ServiceRunSnapshot>> {
+        let Some(state) = storage::read_optional::<Self>(&home.join("host/service-run.json"))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(ServiceRunSnapshot {
+            active: state.active,
+            managed: state.managed,
+            crash_count: state.crashes.len().min(u32::MAX as usize) as u32,
+            crash_loop_stopped: state.crash_loop_stopped,
+            last_exit_kind: state.last_exit_kind,
+            last_exit_at_ms: state.last_exit_at_ms,
+        }))
     }
     pub(crate) fn acknowledge_controlled_stop(home: &Path, id: &str) -> Result<Option<String>> {
         let stop: Value = storage::read(&home.join("host/stop.json"))?;

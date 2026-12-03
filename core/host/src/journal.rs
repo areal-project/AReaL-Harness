@@ -406,6 +406,13 @@ impl Journal {
         Ok(())
     }
 
+    pub(crate) fn is_project_corrupt(&self, project_id: &str) -> bool {
+        let Ok(path) = self.record_path(project_id) else {
+            return false;
+        };
+        self.corrupt_paths.borrow().contains_key(&path)
+    }
+
     pub(crate) fn initialize(&self, project_id: &str, snapshot: Value) -> Result<()> {
         let snapshot = Snapshot::parse(snapshot)?;
         let digest = storage::digest(&serde_json::to_vec(&snapshot)?);

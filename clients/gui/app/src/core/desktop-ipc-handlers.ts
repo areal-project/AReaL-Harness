@@ -491,6 +491,24 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     setNativeLocale(locale);
   });
 
+  onDesktopIpc("areal-core:renderer-diagnostic", (event, payload) => {
+    try {
+      trustedSender(event);
+    } catch {
+      return;
+    }
+    if (!modelRecord(payload)) return;
+    diagnostics.record({
+      type: "renderer-error",
+      source: payload.source,
+      level: payload.level,
+      scope: payload.scope,
+      errorName: payload.errorName,
+      code: payload.errorCode,
+      frames: payload.frames,
+    });
+  });
+
   onDesktopIpc("areal-core:window-close-decision", (event, decision) => {
     windowController.decideWindowClose(event, decision);
   });

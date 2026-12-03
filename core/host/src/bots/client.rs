@@ -161,8 +161,7 @@ impl GatewayHttpClient {
         if let Some(payload) = body {
             req = req.header("Content-Type", "application/json").json(payload);
         }
-        req.build()
-            .map_err(|_| anyhow::anyhow!("INVALID_BOT_REQUEST"))
+        req.build().map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))
     }
 
     pub(crate) async fn execute(

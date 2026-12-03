@@ -62,6 +62,7 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * }} DesktopInvokeArguments */
 /** @typedef {{
  * "areal-core:interface-locale":[locale:unknown],
+ * "areal-core:renderer-diagnostic":[record:unknown],
  * "areal-core:window-close-decision":[decision:unknown],
  * "areal-core:quit-decision":[decision:unknown]
  * }} DesktopSendArguments */
@@ -109,7 +110,7 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * retryNetworkPolicy?:BridgeInvoke<'areal-core:retry-network-policy'>,
  * updateState:BridgeInvoke<'areal-core:update-state'>,downloadUpdate:BridgeInvoke<'areal-core:update-download'>,
  * recoverUpdateResources:BridgeInvoke<'areal-core:update-recover-resources'>,
- * setInterfaceLocale:(locale:unknown)=>void,nativeState:BridgeInvoke<'areal-core:native-state'>,
+ * setInterfaceLocale:(locale:unknown)=>void,reportRendererDiagnostic?:(record:unknown)=>void,nativeState:BridgeInvoke<'areal-core:native-state'>,
  * onNativeState:(listener:(value:unknown)=>void)=>()=>void,
  * onPreviewEvent:(listener:(value:unknown)=>void)=>()=>void,onTheme:(listener:(value:unknown)=>void)=>()=>void,
  * onUpdate:(listener:(value:unknown)=>void)=>()=>void,

@@ -2,6 +2,7 @@ import { AppProviders, WorkbenchProviders } from "./app-shell/WorkbenchProviders
 import React, { useEffect, useSyncExternalStore } from "react";
 import { WorkSurface, WorkbenchShell } from "./app-shell/WorkbenchShell.js";
 import { BackendStatusNotice } from "./BackendStatusNotice.js";
+import { BugReportDialog } from "./BugReportDialog.js";
 import { Button } from "./components/ui/button.js";
 import { sending, subscribeSending } from "./Composer.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -9,6 +10,7 @@ import { DismissIcon } from "./interfaceIcons.js";
 import { Inbox } from "./Inbox.js";
 import { recoverySettings } from "./recoveryPresentation.js";
 import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
+import { safeReadString, safeWritePreference } from "./resilience/safeStorage.js";
 import { type Data, type PlatformServices } from "./services.js";
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
@@ -482,6 +484,19 @@ function AppContent({ services }: { services: PlatformServices }) {
       panelBody={panelBody}
     />
   );
+  const [recallBugReportOpen, setRecallBugReportOpen] = React.useState(false);
+  const [dismissedRecallDigest, setDismissedRecallDigest] = React.useState<string>(
+    () => safeReadString("areal.diagnostics.recall.dismissed") ?? "",
+  );
+  const recallSignal = snapshot.diagnosticsRecall;
+  const showRecallBanner =
+    recallSignal?.degraded === true &&
+    (!recallSignal.signalDigest || recallSignal.signalDigest !== dismissedRecallDigest);
+  const dismissRecallBanner = () => {
+    const digest = recallSignal?.signalDigest ?? "dismissed";
+    setDismissedRecallDigest(digest);
+    safeWritePreference("areal.diagnostics.recall.dismissed", digest);
+  };
   return (
     <WorkbenchProviders
       bridge={services.snapShots}
@@ -507,6 +522,11 @@ function AppContent({ services }: { services: PlatformServices }) {
         data-startup-ready={startupReady}
         data-shell-ready={shellReady}
       >
+        <BugReportDialog
+          open={recallBugReportOpen}
+          onClose={() => setRecallBugReportOpen(false)}
+          services={services}
+        />
         <UpgradeGuide
           services={services}
           ready={snapshot.connection?.state === "ready"}
@@ -515,6 +535,30 @@ function AppContent({ services }: { services: PlatformServices }) {
           onModels={openModelSettings}
         />
         <ToastHost />
+        {showRecallBanner && (
+          <div
+            role="status"
+            data-testid="diagnostics-recall-banner"
+            className="flex items-center justify-between gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-xs text-foreground"
+          >
+            <span>{t("bugReport.recallBanner")}</span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  dismissRecallBanner();
+                  setRecallBugReportOpen(true);
+                }}
+              >
+                {t("bugReport.recallAction")}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={dismissRecallBanner}>
+                {t("bugReport.recallDismiss")}
+              </Button>
+            </div>
+          </div>
+        )}
         {!session.readOnly && (
           <BackendStatusNotice
             summary={snapshot.serviceSummary}

@@ -155,6 +155,8 @@ impl ServiceInstallation {
         let host_dir = self.home.join("host");
         storage::private_dir(&host_dir)
             .with_context(|| format!("check Host directory {}", host_dir.display()))?;
+        // 托管服务日志预先按 2 MiB × 3 轮转，防止长时间运行无界增长或覆盖现场。
+        let _ = storage::open_rotating_log(&self.home.join("host-service.log"), 2 * 1024 * 1024, 3);
         self.ensure_no_downgrade(env!("CARGO_PKG_VERSION"))?;
         let lock_path = self.home.join("host.lock");
         let lock = storage::open_private(&lock_path, true)

@@ -39,6 +39,7 @@ add("shell", "系统通知点击", "onNotificationOpen");
 add("transitional", "业务命令；网页走 Host desktop.command 与 session.*", "command");
 add("shell", "读取和订阅窗口、菜单栏与资源恢复状态", "nativeState onNativeState");
 add("shell", "重试应用桌面代理与 CA 证书网络策略", "retryNetworkPolicy");
+add("shell", "将渲染进程结构化脱敏故障写入本机诊断环", "reportRendererDiagnostic");
 add("transitional", "旧版快照探针；业务从 Host 读模型获取", "snapshot");
 add("transitional", "选目录后加项目，加项目这一步是业务", "chooseProject");
 

@@ -473,6 +473,12 @@ export function createWindowController(options: WindowControllerOptions) {
             trustedRendererUrl(currentFrame?.url);
           if (!committedFrameAlive) {
             resetRendererState(owner);
+            options.diagnostics.record({
+              type: "operation",
+              name: "startup-degraded",
+              outcome: "failed",
+              code: "DID_FAIL_LOAD",
+            });
             void presentRecoveryIfCurrent(createdWindow, navigationGeneration, "DID_FAIL_LOAD");
           }
         },

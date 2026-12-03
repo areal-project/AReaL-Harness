@@ -1,5 +1,6 @@
 //! 统一产品命令；子命令只装配已有入口，历史、工具循环和队列仍属于 Core。
 mod cloud;
+mod doctor;
 mod history_snapshot;
 mod host;
 mod local;
@@ -80,6 +81,8 @@ enum Command {
     AppServer(Box<areal_server::Args>),
     /// 校验或查看脱敏后的有效配置。
     Config(Box<areal_server::ConfigCli>),
+    /// 离线或在线自检本机环境并导出白名单脱敏诊断包。
+    Doctor(doctor::Options),
     /// 查看轨迹导出状态或重新排队失败记录。
     Trajectory(trajectory::Options),
     /// 轨迹导出内部 worker；共享持久队列，不拥有 Agent 会话。
@@ -271,6 +274,7 @@ async fn main() {
         Some(Command::Serve { args }) => areal_service_host::launcher::run(args).await,
         Some(Command::AppServer(args)) => areal_server::run(*args).await,
         Some(Command::Config(args)) => areal_server::diagnose(*args).await,
+        Some(Command::Doctor(options)) => doctor::run(options).await,
         Some(Command::Trajectory(options)) => trajectory::run(options),
         Some(Command::TrajectoryWorker { spool_dir }) => {
             areal_trajectory::run_worker(spool_dir).await

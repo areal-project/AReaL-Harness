@@ -137,4 +137,88 @@ test("operations isolate concurrent events and export only projected fields", as
   assert.ok(afterFailure.incident.events.some((event) => event.type === "resource-sample"));
   assert.ok(afterFailure.incident.events.some((event) => event.type === "socket-error"));
   assert.equal(typeof afterFailure.incident.windowTruncated, "boolean");
+
+  // 切片 3：结构化 renderer-error 仅保留白名单产品帧，绝不放行自由文本、绝对路径或路径穿越；
+  // 同时验证无 desktopRoot 时的 collect 与离线 Host panic 合并及 recall 信号检测。
+  diagnostics.record({
+    type: "renderer-error",
+    source: "error-boundary",
+    level: "panel",
+    scope: "workbench.main",
+    errorName: "TypeError",
+    code: "CHUNK_LOAD_FAILED",
+    frames: [
+      { file: "src/App.tsx", line: 42, column: 7, fn: "renderApp" },
+      { file: "/var/tmp/private-secret/leak.ts", line: 1, column: 1, fn: "leakFn" },
+      { file: "src/../../etc/passwd", line: 1, column: 1 },
+    ],
+  });
+  diagnostics.record({
+    type: "unhandled-rejection",
+    errorName: "RangeError",
+    code: "PRELOAD_ERROR",
+  });
+  diagnostics.record({
+    type: "operation",
+    name: "network-policy",
+    outcome: "failed",
+    code: "ca_cert_invalid",
+  });
+
+  const hostRoot = path.join(root, "host-home");
+  await fs.mkdir(path.join(hostRoot, "diagnostics", "panics"), { recursive: true, mode: 0o700 });
+  await fs.mkdir(path.join(hostRoot, "host"), { recursive: true, mode: 0o700 });
+  await fs.writeFile(
+    path.join(
+      hostRoot,
+      "diagnostics",
+      "panics",
+      "0000000000001000-11111111-2222-4333-8444-555555555555.json",
+    ),
+    JSON.stringify({
+      id: "11111111-2222-4333-8444-555555555555",
+      timestampMs: 1000,
+      role: "host",
+      location: "core/host/src/server.rs:88:4",
+      frames: [
+        { file: "core/host/src/server.rs", line: 88, column: 4, fn: "areal_host::server::run" },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "service-run.json"),
+    JSON.stringify({
+      active: false,
+      managed: true,
+      pid: 123,
+      acknowledgedStopRequestId: null,
+      crashes: [1000],
+      crashLoopStopped: false,
+      lastExitKind: "unexpectedRestart",
+    }),
+    { mode: 0o600 },
+  );
+
+  const merged = await diagnostics.collect({ mainRoot, hostRoot });
+  const mergedJson = JSON.stringify(merged);
+  assert.ok(!mergedJson.includes("private-secret"));
+  assert.ok(!mergedJson.includes("etc/passwd"));
+  const rendererErrEvent = merged.runs[0].events.find((e) => e.type === "renderer-error");
+  assert.equal(rendererErrEvent.frames.length, 1);
+  assert.equal(rendererErrEvent.frames[0].file, "src/App.tsx");
+  assert.ok(merged.runs[0].events.some((e) => e.type === "unhandled-rejection"));
+  assert.ok(
+    merged.runs[0].events.some(
+      (e) => e.type === "operation" && e.name === "network-policy" && e.code === "ca_cert_invalid",
+    ),
+  );
+  assert.equal(merged.host.panics.length, 1);
+  assert.equal(merged.host.serviceRun.crashCount, 1);
+
+  const recall = await diagnostics.readPreviousRunRecall({ mainRoot, hostRoot });
+  assert.equal(recall.degraded, true);
+  assert.ok(recall.reasons.includes("hostPanic"));
+  assert.ok(recall.reasons.includes("hostUnexpectedRestart"));
+  assert.ok(typeof recall.signalDigest === "string" && recall.signalDigest.length === 16);
 });

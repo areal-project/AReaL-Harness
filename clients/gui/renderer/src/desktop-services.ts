@@ -7,7 +7,7 @@ import {
 import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
 import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
 import type { PlatformServices, Snapshot, Data } from "./services.js";
-import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
+import { recordRendererError, subscribeRendererErrors } from "./resilience/rendererErrorBuffer.js";
 import {
   readCommandResult,
   readFields,
@@ -142,10 +142,16 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
     latest = value;
     for (const listener of listeners) listener(value);
   });
+  const unsubscribeRendererErrors = bridge.reportRendererDiagnostic
+    ? subscribeRendererErrors((record) => {
+        bridge.reportRendererDiagnostic?.(record);
+      })
+    : () => {};
   window.addEventListener(
     "pagehide",
     () => {
       unsubscribe();
+      unsubscribeRendererErrors();
       listeners.clear();
     },
     { once: true },

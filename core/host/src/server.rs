@@ -448,6 +448,8 @@ pub(crate) async fn run_local_mode(
     wait_for_lock: bool,
 ) -> Result<HostExit> {
     let home = storage::prepare_host_home(&options.home)?;
+    // 安装结构化脱敏 panic hook，仅落盘产品相对位置与帧，绝不记录 panic payload 原文。
+    crate::diagnostics::install_panic_hook(home.clone(), "host");
     let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await? else {
         return Ok(HostExit::AlreadyRunning);
     };
@@ -2036,6 +2038,14 @@ impl Host {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.activity().await)?)
             }
+            "diagnostics.collect" => {
+                serde_json::from_value::<Empty>(params)?;
+                Ok(self.diagnostics_collect())
+            }
+            "diagnostics.healthSummary" => {
+                serde_json::from_value::<Empty>(params)?;
+                Ok(self.diagnostics_health_summary_local())
+            }
             "host.power" => {
                 let query: power::Query = serde_json::from_value(params)?;
                 self.refresh_power().await?;
@@ -2084,6 +2094,30 @@ impl Host {
             _ => Err(error("methodNotFound", "unknown Host method")),
         }
     }
+    pub(super) fn degraded_project_ids(&self) -> BTreeSet<String> {
+        self.slots
+            .borrow()
+            .iter()
+            .filter(|(id, slot)| slot.uncertain_start || self.journal.is_project_corrupt(id))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub(super) fn diagnostics_collect(&self) -> Value {
+        crate::diagnostics::collect_bundle(
+            &self.home,
+            Some(crate::diagnostics::OnlineContext {
+                host_id: &self.identity.host_id,
+                generation: &self.identity.generation,
+            }),
+        )
+    }
+
+    pub(super) fn diagnostics_health_summary_local(&self) -> Value {
+        let degraded: Vec<String> = self.degraded_project_ids().into_iter().collect();
+        crate::diagnostics::health_summary_local(&self.home, degraded)
+    }
+
     async fn register(&self, mut input: Register) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         self.admission()?;

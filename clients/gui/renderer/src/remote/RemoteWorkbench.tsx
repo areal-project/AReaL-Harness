@@ -551,6 +551,30 @@ function Session({ view, api }: { view: View; api: API }) {
         {(localError || view.notice) && (
           <p role={localError ? "alert" : "status"}>{localError || view.notice}</p>
         )}
+        {localError && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const summary = buildMinimalRedactedSummary({ surface: "remote" });
+                void navigator.clipboard?.writeText?.(summary).catch(() => {});
+              }}
+            >
+              复制诊断
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const url = buildPrefilledGithubIssueUrl({ surface: "remote" });
+                window.open(url, "_blank", "noopener,noreferrer");
+              }}
+            >
+              反馈问题
+            </Button>
+          </div>
+        )}
         {view.unknown && (
           <Button variant="outline" size="sm" onClick={api.query}>
             核对原操作
@@ -561,6 +585,10 @@ function Session({ view, api }: { view: View; api: API }) {
   );
 }
 import { ErrorBoundary } from "../resilience/ErrorBoundary.js";
+import {
+  buildMinimalRedactedSummary,
+  buildPrefilledGithubIssueUrl,
+} from "../resilience/feedbackLinks.js";
 import { installGlobalRendererErrorCapture } from "../resilience/rendererErrorBuffer.js";
 
 export function createRemoteWorkbench(api: API) {
