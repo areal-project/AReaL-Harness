@@ -1,0 +1,19 @@
+core/engine/src/tests.rs
+  s_ce86bce3c70060::t_7b293a18c20b9b 1057
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "0673c5a6af13e3223e54a1cff1ac55a26c2d74a3",
+  "prompts": {},
+  "sessions": {
+    "s_ce86bce3c70060": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23aa6-723b-7792-ba55-1dc012d5e563",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
