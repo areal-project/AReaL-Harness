@@ -74,7 +74,7 @@ impl Engine {
         self.trace_finish(cell, &mut timer, error.as_deref())
             .await?;
         acquired
-            .ok_or_else(|| anyhow::anyhow!("cancelled"))?
+            .ok_or(crate::outcome::TurnCancelled)?
             .map_err(Into::into)
     }
     pub(crate) async fn trace_begin(

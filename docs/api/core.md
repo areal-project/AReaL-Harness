@@ -77,7 +77,9 @@ input 为有序 text/image/audio/file 等内容，UTF-8 文本合计最多 1 MiB
 
 事件包括 thread/started、turn/started/completed、item/started/completed、item/agentMessage/delta；AReaL 媒体通知为 areal/item/agentMedia/available。终态 completed/interrupted/failed 在保存后发布。steer 保留已输出文本，取消当前模型请求后在同一 Turn 继续。
 
-可选 `admissionGuard: {ordinarySession: true}` 要求指定 `turnId` 在 Core 获得 Thread → Tasks 锁时仍是活动 Turn，且当前所有权属于普通会话；锁持续到队列持久化和取消完成。目标已结束/更换或属于 Task、Goal、协调者/子会话时，在任何队列、Goal 或取消操作前返回冲突（-32009）；`ordinarySession: false` 无效（-32602）。能力标志为 `features.turnInterruptAdmissionGuard`，依赖此保证的客户端在缺失时必须拒绝停止。省略 guard 保留旧行为，包括历史终态 Turn 可暂停队列。返回成功仅表示取消已受理，客户端仍需等待原 Turn 的 terminal 事件；该方法没有提交收据。
+可选 `admissionGuard: {ordinarySession: true}` 要求指定 `turnId` 在 Core 获得 Thread → Tasks 锁时仍是活动 Turn，且当前所有权属于普通会话；锁持续到队列持久化和取消完成。目标已结束/更换或属于 Task、Goal、协调者/子会话时，在任何队列、Goal 或取消操作前返回冲突（-32009）；`ordinarySession: false` 无效（-32602）。能力标志为 `features.turnInterruptAdmissionGuard`，依赖此保证的客户端在缺失时必须拒绝停止。
+
+省略 guard 时，若已有活动 Turn，只有匹配的 `turnId` 才能停止它；未知 ID 或误指其他活动 Turn 均返回冲突。普通会话空闲时，请求可引用本会话已知的任一终态 Turn 来暂停队列，包括较早的 Turn。已暂停的队列保留原原因和 revision。这个操作不改写任何 Turn，不影响新 Goal、仍可恢复的 Goal 或 Task 预留；仅保留已完成 Goal 的历史不妨碍暂停普通队列。成功响应不是原 Turn 因这次请求而中断的证据；请查原 Turn 的终态事件或历史。本方法没有独立的受理回执。
 
 上下文压缩可能将活动 Turn 的前缀移入冷历史，因此 `turn/started` / `turn/completed` 的 `turn.items` 不能视为完整历史替换。客户端按稳定 Item ID 合并已观察条目，更新同 ID 内容与阶段，追加新条目，并保留事件中省略的旧条目及其顺序；已有 Turn 的重复开始回执不能覆盖已显示消息或把终态回退为运行中。`areal/model/completionDiscarded` 才显式移除指定的未提交模型响应。`thread/read(includeTurns:true)`、旧模式 `thread/resume` 和 `areal/thread/observe` 还原冷历史，作为可替换本地投影的权威完整基线。压缩、正常完成、停止和失败均不应隐藏已保留的用户输入、steer 或 Agent 回复。
 
@@ -115,7 +117,21 @@ Core 在请求前持久化领取标记。失败、取消、UNKNOWN 或重启均�
 | `LLM_RESPONSE_FAILED` | 其他已识别模型故障，具体原因由 details 表达；非法 tool index 保留 `invalid_tool_call_index`，不归为 context overflow 或 invalid tool JSON |
 | `MODEL_REQUEST_TOO_LARGE` | 实际请求字节限额；`core_request_budget` 在发送前拒绝，`provider_http` 为已发送的 HTTP 413。本地拒绝的 details 保留阶段、字节/下界、上限与 requestSent；供应商 413 保留 HTTP 状态与已发送标记 |
 | `MODEL_SHARED_BUDGET_EXHAUSTED` | 模型服务明确返回 `budget_exhausted`，`class=agent`；不自动重试或解除预算。带合法最终零 usage 的拒绝按已知零结算，未提供最终 usage 仍保持 UNKNOWN |
+| `HARNESS_INTERRUPTED` | 本轮已停止且没有完成；`class=interrupted`。运行时观察到取消的来源为 `core`；恢复时发现缺少终态的来源为 `core_recovery`。 |
 | `HARNESS_INTERNAL_ERROR` | 未分类 Core 错误、持久化失败或恢复到 UNKNOWN 工具结果，`class=infrastructure` |
+
+`details.reason` 说明 Core 实际观察到了什么：
+
+| 观察点 | reason |
+|---|---|
+| 本轮停止请求；受管执行停止；暂停 Goal；服务排空并取消活动轮次 | `stop_requested`、`managed_stop_requested`、`goal_pause_requested`、`server_drain_requested` |
+| 停止任务 worker；关闭 Side；定时审批过期 | `task_worker_stop_requested`、`side_close_requested`、`scheduled_approval_expired` |
+| Core 正在关闭；关联父轮的取消信号已触发；原因未记录；停止操作未能持久化后停止执行 | `core_shutdown_observed`、`parent_cancellation_observed`、`cancellation_origin_unknown`、`stop_persistence_failed` |
+| 重新打开 Store 时上一轮仍为 `inProgress`，没有终态且没有更具体的失败 | `unfinished_turn_on_recovery`（只证明缺少终态） |
+
+Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。已接受的最终答案不因随后回收子任务而变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
+
+`initiator=unknown`：知道是哪个操作停止了执行，不代表知道是哪位用户或哪个外部组件发起的。`coreShutdownObserved` 单独记录结算时是否已观察到 Core 关闭。保留本轮的部分输出和执行记录；继续会创建新 Turn，不会自动重放副作用。
 
 Provider HTTP 错误体最多读取 64 KiB、等待 2 秒，仅保留白名单 code/type/reason；原始响应体、Provider message、鉴权信息不写入 outcome。HTTP 状态码保留在 `details.httpStatus`。错误分类不启用重试、不将失败转换为成功、不自动续轮或评分；未识别的 code 应保留为未知原因。
 
@@ -261,6 +277,8 @@ JSONL 的 30 天期限按文件最后修改时间计算，不逐条检查行的�
 未设置 tokenBudget 表示不限 token，仍维护 Goal 计量和未知消费检查。合法 usage 对象中输入/输出计数均为 0，且终态确认时，按已知零结算；裸数值 `usage: 0`、缺失计数或非法值不能视为已知零。普通 error 事件中的 usage 即使为 0，也不替代最终用量确认。提供方伪造零计数会导致低估，Harness 不据此推断实际计费。
 
 开始消费响应流前的传输失败、HTTP 错误状态和非 SSE 响应也记为 `outcome=failed`，`error` 保存脱敏诊断；非 SSE 响应提示检查完整 API endpoint，不记录错误页正文或原始响应 header。取消或未完成的请求仍记为 `interrupted_or_unfinished`。
+
+逐请求 JSON 和 `requests.jsonl` 的收尾记录中，`dispatch.inferenceSendAttempts` 统计本地尝试发送推理 HTTP 请求或 WebSocket `response.create` 的次数，`dispatch.websocketHandshakeAttempts` 单独统计 WebSocket 握手。若停止阻止了下一步，`dispatch.stoppedBefore` 为 `httpRequest`、`websocketHandshake` 或 `websocketResponseCreate`。例如握手完成后、推理发送前停止时，两项计数分别为 0 和 1；`httpAttempts=1` 不能证明发过推理。发送尝试不证明供应商收到或计费。旧记录、初始 `pending` 快照及未观察到派发边界的记录缺少 `dispatch`，不能当作零次发送。
 
 Chat Completions 和 Responses 的单个工具调用 ID 上限为 64 KiB（含边界），字节数同时计入响应的工具总缓冲。Chat 的同一调用按分片累计。合法 ID 按原值与工具结果关联；超出预算时拒绝该响应的工具调用，不截断 ID。
 
@@ -489,17 +507,19 @@ Harness 使用 `service.name=areal-core` 标明自身，并通过 `service.insta
 
 持久 OTLP Logs 通道在每个 Turn 的事件中附加 `areal.trajectory.schema_version=areal.trajectory/v1`、`areal.event.id`（UUID）和从 1 开始的 `areal.event.sequence`。`areal.turn.completed` 附带 `areal.turn.event_count`（含终态）与 `areal.turn.events_sha256`：按序号把 UTF-8 `sequence:event_id\n` 拼接后计算 SHA-256。序号在尝试排队前分配，因此内存拒收、磁盘淘汰、传输缺失会留下缺口。接收端只有在清单、连续序号、唯一身份全部匹配，且无采集截断时才能确认送达完整；终态缺失、旧协议或协议字段缺失须保留未知，不能从 DONE 推导完整。正常执行结果与送达完整性独立。
 
+运行中结算的 `areal.turn.completed` 事件与本轮最终回执使用同一个 `status`，结束事件名本身不代表成功。若有 outcome，记录 `areal.turn.outcome.code/class/source/reason` 所对应的四个独立属性（reason 只取已知的公开标识）；另可有 `areal.turn.interruption`、`areal.turn.stop_requested`、`areal.turn.core_shutdown_observed` 与 `areal.turn.settlement_issues`（以逗号分隔的已知原因标识）。不会将错误原文或 details 整体写入这些属性。失败 span 标为 ERROR；中断保留独立状态。重启修复完成后在新进程本地记录 thread/turn 及原因，不补造上一进程的结束事件。
+
 | 属性                                                                 | 契约                                                                                                                                                           |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `service.version` / `service.build.revision` / `service.build.dirty` | 资源中的包版本、构建提交和构建时是否有本地修改；缺少 Git 构建信息时为 `unknown`。源码包构建可显式注入 `AREAL_BUILD_REVISION` / `AREAL_BUILD_DIRTY`             |
-| `areal.model.request.id`                                             | 每次 Engine 模型请求的 UUID；同一请求在收到流之前的 HTTP 重试共用身份                                                                                          |
+| `areal.model.request.id` | 每个 Engine 模型调用的本地 UUID，与本地请求审计的 `requestId` 相同；收流前的 HTTP 重试共用它。它不是供应商请求 ID，不会作为新请求头发出 |
 | `areal.model.adapter.version`                                        | `areal.model/v1`                                                                                                                                               |
 | `areal.model.request.protocol` / `.transport` / `.purpose`           | `chat-completions` 或 `responses`；`http` 或 `websocket`；`solve` 或 `summary`                                                                                 |
 | `areal.model.request.history_thinking` | 本次请求采用的 `preserve` 或 `omit`；缺少字段的历史记录保持未知 |
 | `areal.model.request.body` / `.sha256`                               | 协议适配、媒体解析、工具 schema 和采样配置应用后的完整请求 JSON **字符串**及其原始 UTF-8 SHA-256；不含认证头。字符串不转成 OTLP 嵌套对象，避免重序列化改变摘要 |
-| `areal.model.request.wire`                                           | Responses WebSocket 实际发送的 JSON 字符串，可能使用 `previous_response_id` 和增量 input；`.body` 仍保存完整有效输入                                           |
+| `areal.model.request.wire`                                           | 本地 WebSocket 发送尝试返回后记录的 JSON，可含 `previous_response_id` 和增量 input；派发前停止不记录，发送报错不证明对端收到。`.body` 保留完整输入                                           |
 | `gen_ai.response.id` / `.model` / `.finish_reasons`                  | 供应商实际返回的响应 ID、模型名称与结束原因；未返回则缺省，不根据请求别名推断 checkpoint                                                                       |
-| `areal.model.response.accepted`                                      | 响应在 Engine 请求结算时被接受；失败、取消、被 steering 丢弃的响应为 false。它不是任务正确性或训练质量的证明                                                   |
+| `areal.model.response.accepted`                                      | 响应是否被 Engine 接纳。对求解请求，最终回答被接受或至少一个工具调用获准派发才为 true；此前被丢弃的响应仍计用量。该字段不评价答案质量或工具执行成败                                                   |
 | `areal.model.response.status` / `.incomplete_details` | Responses 返回的状态与不完整原因；`finish_reasons` 优先保存实际 `reason`，否则保留终态 status |
 | `areal.model.response.usage_details`                                 | 已收到的细分 token 用量；未知值保持未知。取消排空期收到的用量同时记到请求和 Turn                                                                               |
 | `gen_ai.tool.call.arguments`                                         | 模型原始工具意图                                                                                                                                               |
@@ -536,6 +556,8 @@ Goal 的 steer（包括向计量子任务发送 `agent_send_input`）立即持�
 `agent_cancel` 接受 `{threadId,mode?:"graceful"|"force"}`，默认 graceful。两种模式立即停止继续执行当前响应的工具和启动下一请求；graceful 为已发请求保留最多 60 秒结算，force 为 1 秒，均受原 Goal/研究 worker 剩余期限约束。重复取消不延长期限；收尾中改为 force 会缩短期限。它不保证生成交接报告，也不保证 provider 返回 usage。`agent_send_input` 可先要求作者提交交接。外层 Turn 在期限内继续驱动取消中的生成循环，不能先丢弃响应 future；首包前的已发请求也遵守此规则。截止仍缺最终用量时，原账本保留 UNKNOWN 和预留，不补零、不追加预算。崩溃后的未结算请求仍按原恢复契约保留未知，不声明支持 provider 用量补查。
 
 `agent_read/wait/cancel` 返回 `stopRequested`、`resourcesReleased`，并在 Goal 子线程上附 `accounting.{usageSettled,pendingRequests,unknownRequests,scope}`。这是当前 child turn 的计量状态，不能代替整棵 Goal 的账本。快照 `activity` 提供已记录 item/tool 数及最后工具身份/状态；它不是心跳时间。取消请求返回成功不等于 settled；只有清理完成后才能接管文件。短 wait 超时、源码 SHA 不变或旧交接文字都不能单独证明线程卡死。
+
+对共享子轮次，`stopRequested` 表示已有受理依据的停止请求；父轮清理、Core 关闭或旧记录的 `interrupted` 状态本身不构成依据。无法判断的旧记录省略这个可选字段；受管执行自身已持久化的取消仍为 true。
 
 ### 压缩后的精确工作片段
 

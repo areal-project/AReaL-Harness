@@ -47,7 +47,7 @@ async fn start(engine: &Arc<Engine>, thread: &str, request: &str) -> String {
         .to_owned()
 }
 #[tokio::test]
-async fn guarded_terminal_turn_does_not_pause_future_queue() {
+async fn terminal_turn_keeps_its_result_and_only_unguarded_stop_pauses_the_idle_queue() {
     let root = tempfile::tempdir().unwrap();
     let engine = Engine::open(
         root.path(),
@@ -68,13 +68,29 @@ async fn guarded_terminal_turn_does_not_pause_future_queue() {
     let before = engine.queue(&thread.id).await.unwrap();
     assert!(!before.paused);
     let result = engine.interrupt_guarded(&thread.id, &turn, guard()).await;
-    let after = engine.queue(&thread.id).await.unwrap();
-    assert_eq!(
-        serde_json::to_value(after).unwrap(),
-        serde_json::to_value(before).unwrap(),
-        "terminal stop mutated future queue"
-    );
     assert!(matches!(result, Err(Error::Conflict)), "{result:?}");
+    assert!(matches!(
+        engine.interrupt(&thread.id, "unknown-turn").await,
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap(),
+        serde_json::to_value(&before).unwrap(),
+    );
+    engine.interrupt(&thread.id, &turn).await.unwrap();
+    let paused = engine.queue(&thread.id).await.unwrap();
+    assert!(paused.paused);
+    assert_eq!(paused.pause_reason.as_deref(), Some("stopped"));
+    assert_eq!(paused.revision, before.revision + 1);
+    engine.interrupt(&thread.id, &turn).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap(),
+        serde_json::to_value(paused).unwrap(),
+    );
+    assert_eq!(
+        serde_json::to_value(engine.read(&thread.id, true).await.unwrap().turns).unwrap(),
+        serde_json::to_value(completed.turns).unwrap(),
+    );
     engine.shutdown().await;
 }
 
@@ -95,6 +111,10 @@ async fn stale_a_does_not_cancel_b_and_exact_ordinary_stop_settles_b() {
         .unwrap();
     let b = start(&engine, &thread.id, "b").await;
     let before = serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap();
+    assert!(matches!(
+        engine.interrupt(&thread.id, &a).await,
+        Err(Error::Conflict)
+    ));
     assert!(matches!(
         engine.interrupt_guarded(&thread.id, &a, guard()).await,
         Err(Error::Conflict)
@@ -132,10 +152,33 @@ async fn stale_a_does_not_cancel_b_and_exact_ordinary_stop_settles_b() {
         settled.turns.last().unwrap().status,
         areal_protocol::TurnStatus::Interrupted
     );
-    assert_eq!(settled.turns.last().unwrap().id, b);
+    let turn = settled.turns.last().unwrap();
+    assert_eq!(turn.id, b);
+    assert_eq!(
+        turn.interruption,
+        Some(areal_protocol::TurnInterruption::UserPause)
+    );
+    let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(outcome.code, "HARNESS_INTERRUPTED");
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "stop_requested"
+    );
     let queue = engine.queue(&thread.id).await.unwrap();
     assert!(queue.paused);
     assert_eq!(queue.pause_reason.as_deref(), Some("stopped"));
+    // A 并非最新 Turn；B 已收尾后，旧公开入口仍可暂停普通队列，但不能改写两轮历史。
+    let before = serde_json::to_value(&settled.turns).unwrap();
+    engine
+        .edit_queue(thread.id.clone(), 0, "resume".into(), json!({}))
+        .await
+        .unwrap();
+    engine.interrupt(&thread.id, &a).await.unwrap();
+    assert!(engine.queue(&thread.id).await.unwrap().paused);
+    assert_eq!(
+        serde_json::to_value(engine.read(&thread.id, true).await.unwrap().turns).unwrap(),
+        before
+    );
     engine.shutdown().await;
 }
 

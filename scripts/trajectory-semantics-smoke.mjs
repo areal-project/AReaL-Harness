@@ -224,6 +224,33 @@ try {
       : false;
   }, "all five root/child/second/error/cancel terminal records uploaded");
   assert.deepEqual(modelErrors, []);
+  // 读取本次隔离 Core 的审计。只有同一 UUID 真正在 OTLP 中出现，才能跨两份产物定位。
+  const files = await readdir(directory, { recursive: true, withFileTypes: true });
+  const identities = [];
+  for (const file of files) {
+    if (
+      file.name !== "requests.jsonl" ||
+      !file.isFile() ||
+      !file.parentPath.endsWith("model-requests")
+    )
+      continue;
+    const contents = await readFile(join(file.parentPath, file.name), "utf8");
+    for (const line of contents.trim().split("\n").filter(Boolean)) {
+      const { requestId, threadId, turnId, purpose, httpAttempts } = JSON.parse(line);
+      if (turnId && purpose === "Solve" && httpAttempts > 0) {
+        assert(
+          accepted.some((wire) => wire.includes(Buffer.from(requestId))),
+          "OTLP must carry the local request audit UUID",
+        );
+        identities.push({ requestId, threadId, turnId });
+      }
+    }
+  }
+  assert(
+    new Set(identities.map((entry) => entry.turnId)).size >= 5,
+    "all fixture turns have request identities",
+  );
+  await writeFile(join(output, "request-identities.json"), JSON.stringify(identities, null, 2));
   assert(requests.some((request) => request.model === "trajectory-second"));
   assert(
     requests.some((request) =>

@@ -560,25 +560,46 @@ async fn admission_write_failure_releases_active_slot_before_a_healthy_start() {
 
 #[tokio::test]
 async fn unconfirmed_final_persistence_quarantines_capacity() {
-    let (dir, engine, _model, mut entered) = setup(Limits {
+    let (dir, engine, _model, _entered) = setup(Limits {
         max_active_turns: 1,
         ..Limits::default()
     });
     let broken = engine.create("/broken".into()).await.unwrap();
     let other = engine.create("/other".into()).await.unwrap();
+    let mut events = engine.subscribe(&broken.id).await.unwrap();
     let turn = engine
         .start(&broken.id, vec![Input::text("hold")])
         .await
         .unwrap();
-    entered.recv().await.unwrap();
+    // 请求刚进入模型时，Core 可能仍在落盘；收到本轮前缀后，夹具会一直等待停止。
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "item/agentMessage/delta"
+                && event["params"]["turnId"] == turn.id
+                && event["params"]["delta"] == "prefix"
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
     let path = dir.path().join(format!("{}.json", broken.id));
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     engine.interrupt(&broken.id, &turn.id).await.unwrap();
-    assert!(matches!(
-        settled(&engine, &broken.id).await.status,
-        ThreadStatus::SystemError
-    ));
+    let thread = settled(&engine, &broken.id).await;
+    assert!(matches!(thread.status, ThreadStatus::SystemError));
+    let failed = thread.turns.last().unwrap();
+    assert_eq!(failed.id, turn.id);
+    assert_eq!(failed.status, TurnStatus::Failed);
+    let outcome = failed.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(outcome.source, "core_store");
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "persist_failed"
+    );
     assert!(matches!(
         engine.start(&other.id, vec![Input::text("hello")]).await,
         Err(areal_engine::Error::Exhausted(_))
@@ -796,10 +817,21 @@ async fn parent_cancellation_waits_for_nested_children() {
     engine.interrupt(&parent.id, &turn.id).await.unwrap();
     settled(&engine, &parent.id).await;
     for id in [&child.id, &grandchild.id] {
-        assert_eq!(
-            engine.read(id, true).await.unwrap().turns[0].status,
-            TurnStatus::Interrupted
-        );
+        let thread = engine.read(id, true).await.unwrap();
+        let turn = &thread.turns[0];
+        assert_eq!(turn.status, TurnStatus::Interrupted);
+        let details = turn
+            .error
+            .as_ref()
+            .unwrap()
+            .outcome
+            .as_ref()
+            .unwrap()
+            .details
+            .as_ref()
+            .unwrap();
+        assert_eq!(details["reason"], "parent_cancellation_observed");
+        assert_eq!(details["initiator"], "unknown");
     }
     assert!(
         engine
@@ -838,6 +870,20 @@ async fn model_panics_settle_the_turn_and_release_the_permit() {
                 TurnStatus::Failed
             }
         );
+        if prompt != "healthy" {
+            assert_eq!(
+                turn.error
+                    .as_ref()
+                    .unwrap()
+                    .outcome
+                    .as_ref()
+                    .unwrap()
+                    .details
+                    .as_ref()
+                    .unwrap()["reason"],
+                "turn_execution_panicked"
+            );
+        }
     }
     engine.shutdown().await;
 }
@@ -865,6 +911,16 @@ async fn shutdown_waits_for_concurrent_admission_and_durable_finalization() {
     while let Some(task) = tasks.join_next().await {
         task.unwrap();
     }
+    let interrupted = engine.read(&first.id, true).await.unwrap();
+    let turn = &interrupted.turns[0];
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    assert!(turn.interruption.is_none());
+    let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "core_shutdown_observed"
+    );
+    assert_eq!(outcome.details.as_ref().unwrap()["initiator"], "unknown");
     let (threads, _) = engine.list(None, 100, None).await.unwrap();
     for thread in &threads {
         let thread = engine.read(&thread.id, true).await.unwrap();

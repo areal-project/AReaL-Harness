@@ -227,8 +227,8 @@ try {
     assert.equal(await time.evaluate((element) => getComputedStyle(element).opacity), "1");
     assert.ok((await time.getAttribute("aria-label")).includes("2026"));
     for (const [state, expected] of [
-      ["paused", "你暂停了本轮执行"],
-      ["recovery", "后台服务恢复时中断了本轮执行"],
+      ["paused", "本轮执行已暂停"],
+      ["recovery", "服务恢复时发现本轮没有终态记录"],
       ["waiting", "正在等待重试"],
       ["recovered", "重试后已恢复"],
       ["exhausted", "回复未完成"],

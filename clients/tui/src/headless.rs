@@ -2,7 +2,118 @@ use crate::{client::Client, safe_text};
 use anyhow::{Context, Result, bail};
 use areal_protocol::Input;
 use areal_protocol::desktop::VersionRef;
-use serde_json::json;
+use serde_json::{Value, json};
+
+// 恢复后可能先收到同一 Thread 的其他 Turn 的交互。只暂存“需要重读”的标记，
+// 不凭通知猜归属，也不缓存问题正文；由 Core 的 pending 列表和本次回执共同确定目标。
+#[derive(Default)]
+struct HeadlessInteractions {
+    early: bool,
+    lookup: Option<(u64, String)>,
+    stop_requested_for: Option<String>,
+}
+
+impl HeadlessInteractions {
+    fn receive(
+        &mut self,
+        client: &mut Client,
+        event: &Value,
+        thread: Option<&str>,
+        turn: Option<&str>,
+    ) -> Result<bool> {
+        let Some(thread) = thread else {
+            return Ok(false);
+        };
+        let requested = &event["params"]["interaction"];
+        let mut interrupt = false;
+        if event["method"] == "areal/interaction/requested"
+            && requested["threadId"].as_str() == Some(thread)
+            && let Some(candidate) = requested["turnId"].as_str()
+        {
+            if turn == Some(candidate) {
+                interrupt = true;
+            } else {
+                self.early = true;
+            }
+        }
+        if let Some((id, owner)) = &self.lookup
+            && event["id"].as_u64() == Some(*id)
+        {
+            if turn == Some(owner.as_str()) {
+                let list = event["result"]["data"]
+                    .as_array()
+                    .context("invalid pending interaction list")?;
+                interrupt = list.iter().any(|item| {
+                    item["threadId"].as_str() == Some(thread)
+                        && item["turnId"].as_str() == turn
+                        && item["status"] == "pending"
+                });
+            }
+            self.lookup = None;
+        }
+        let Some(turn) = turn else { return Ok(false) };
+        if self.stop_requested_for.as_deref() == Some(turn) {
+            return Ok(false);
+        }
+        if interrupt {
+            if client
+                .send_if_open("turn/interrupt", json!({"threadId":thread, "turnId":turn}))?
+                .is_some()
+            {
+                self.stop_requested_for = Some(turn.to_owned());
+                return Ok(true);
+            }
+        } else if self.early && self.lookup.is_none() {
+            self.early = false;
+            self.lookup = client
+                .send_if_open("areal/interaction/list", json!({"threadId":thread}))?
+                .map(|id| (id, turn.to_owned()));
+        }
+        Ok(false)
+    }
+}
+
+fn known(value: &Value, allowed: &[&'static str]) -> &'static str {
+    allowed
+        .iter()
+        .copied()
+        .find(|s| Some(*s) == value.as_str())
+        .unwrap_or("unknown")
+}
+
+fn turn_failure(turn: &Value) -> String {
+    let outcome = &turn["error"]["outcome"];
+    let status = known(&turn["status"], &["failed", "interrupted"]);
+    let code = known(
+        &outcome["code"],
+        &[
+            "HARNESS_INTERRUPTED",
+            "HARNESS_INTERNAL_ERROR",
+            "AGENT_MAX_TURNS_EXCEEDED",
+            "AGENT_RUN_TIMEOUT",
+            "GOAL_PROGRESS_UNREPORTED",
+            "GOAL_TOKEN_BUDGET",
+            "LLM_CONTEXT_WINDOW_EXCEEDED",
+            "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED",
+            "LLM_RESPONSE_FAILED",
+            "LLM_RESPONSE_TIMEOUT",
+            "MODEL_PARAMETER_UNSUPPORTED",
+            "MODEL_REQUEST_TOO_LARGE",
+            "MODEL_SHARED_BUDGET_EXHAUSTED",
+        ],
+    );
+    let mut message = format!("turn ended: {status}; outcome={code}");
+    if let Some(reason) = areal_protocol::diagnostic_turn_reason(&outcome["details"]["reason"]) {
+        message.push_str(&format!("; reason={reason}"));
+    }
+    if let Some(status) = outcome["details"]["httpStatus"]
+        .as_u64()
+        .filter(|s| (100..=599).contains(s))
+    {
+        message.push_str(&format!("; HTTP {status}"));
+    }
+    message
+}
 
 #[cfg(test)]
 pub(crate) async fn run(
@@ -29,7 +140,7 @@ pub(crate) async fn run_with_profile(
         let capability = client.send("areal/capabilities", json!({}))?;
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
-                let event = client.rx.recv().await.context("connection closed")?;
+                let event = client.recv().await?;
                 if event["id"] == capability {
                     anyhow::ensure!(
                         event["result"]["features"]["automaticSessionName"] == true,
@@ -57,10 +168,15 @@ pub(crate) async fn run_with_profile(
     let mut configure_id = None;
     let mut config_revision = None;
     let mut target_turn = None;
-    let mut interaction_required = false;
+    let mut interactions = HeadlessInteractions::default();
     loop {
         // Core owns the configured Turn and stream deadlines, including long tasks.
-        let event = client.rx.recv().await.context("connection closed")?;
+        let event = match client.recv().await {
+            Err(error) if start_id.is_some() => {
+                bail!("{error}; turn outcome unknown; inspect the session before retrying")
+            }
+            other => other?,
+        };
         if let Some(error) = event.get("error") {
             bail!("{}", error["message"]);
         }
@@ -126,15 +242,13 @@ pub(crate) async fn run_with_profile(
                     .to_owned(),
             );
         }
-        if event["method"] == "areal/interaction/requested" {
-            let request = &event["params"]["interaction"];
-            if request["threadId"].as_str() == target_thread.as_deref() && !interaction_required {
-                interaction_required = true;
-                client.send(
-                    "turn/interrupt",
-                    json!({"threadId":request["threadId"],"turnId":request["turnId"]}),
-                )?;
-            }
+        if start_id.is_some() {
+            interactions.receive(
+                client,
+                &event,
+                target_thread.as_deref(),
+                target_turn.as_deref(),
+            )?;
         }
         // resume 可以交付旧 Turn 的增量；只接受本次 start 响应确定的 Turn。
         let event_turn = event["params"]["turnId"]
@@ -164,13 +278,18 @@ pub(crate) async fn run_with_profile(
         }
         if event["method"] == "turn/completed" {
             println!();
-            if interaction_required {
-                bail!(
-                    "interaction required; turn interrupted. Use interactive TUI/Web or configure permissions before retrying"
-                );
-            }
-            if event["params"]["turn"]["status"] != "completed" {
-                bail!("turn ended: {}", event["params"]["turn"]);
+            let turn = &event["params"]["turn"];
+            if turn["status"] != "completed" {
+                let failure = turn_failure(turn);
+                if interactions.stop_requested_for.as_deref() == target_turn.as_deref()
+                    && turn["status"] == "interrupted"
+                {
+                    // 请求入队不等于 Core 因它停止；保留本次 Turn 的权威原因。
+                    bail!(
+                        "{failure}; an interaction required input and this client requested a stop. Use interactive TUI/Web if input is still needed."
+                    );
+                }
+                bail!("{failure}");
             }
             return Ok(());
         }
@@ -202,12 +321,16 @@ pub(crate) async fn goal_with_profile(
     let mut create = None;
     let mut get = None;
     let mut goal_id = None;
+    let mut active_turn = None;
+    let mut sequence = 0;
+    let mut interactions = HeadlessInteractions::default();
     loop {
-        let event = client
-            .rx
-            .recv()
-            .await
-            .context("connection closed; inspect the Goal before retrying")?;
+        let event = match client.recv().await {
+            Err(error) if create.is_some() => {
+                bail!("{error}; goal outcome unknown; inspect the Goal before retrying")
+            }
+            other => other?,
+        };
         if let Some(error) = event.get("error") {
             bail!("{}", error["message"]);
         }
@@ -221,25 +344,40 @@ pub(crate) async fn goal_with_profile(
             create = Some(client.send("areal/goal/create",json!({"threadId":id,"requestId":crate::goal_request_id(),"expectedRevision":thread["goals"]["revision"].as_u64().unwrap_or(0),"objective":objective,"tokenBudget":token_budget,"interactionMode":"headless"}))?);
             thread_id = Some(id);
         }
-        if create.is_some() && event["id"].as_u64() == create {
-            goal_id = event["result"]["goal"]["id"].as_str().map(str::to_owned);
-            get = Some(client.send("areal/goal/get", json!({"threadId":thread_id}))?);
+        let created = create.is_some() && event["id"].as_u64() == create;
+        if created {
+            goal_id = Some(
+                event["result"]["goal"]["id"]
+                    .as_str()
+                    .context("missing Goal id")?
+                    .to_owned(),
+            );
+            get = client.send_if_open("areal/goal/get", json!({"threadId":thread_id}))?;
         }
-        if event["method"] == "areal/interaction/requested" {
-            let request = &event["params"]["interaction"];
-            if request["threadId"].as_str() == thread_id.as_deref() {
-                eprintln!("Interaction required; interrupting. Resume with interactive TUI/Web.");
-                client.send(
-                    "turn/interrupt",
-                    json!({"threadId":request["threadId"],"turnId":request["turnId"]}),
-                )?;
-            }
-        }
-        let view = if get.is_some() && event["id"].as_u64() == get {
+        let fetched = get.is_some() && event["id"].as_u64() == get;
+        let view = if fetched || created {
             &event["result"]
         } else {
             &event["params"]
         };
+        let is_goal_view = (fetched || created || event["method"] == "areal/goal/updated")
+            && thread_id.is_some()
+            && view["threadId"].as_str() == thread_id.as_deref()
+            && goal_id.is_some()
+            && view["goal"]["id"].as_str() == goal_id.as_deref();
+        if is_goal_view {
+            let next = view["eventSequence"].as_u64().unwrap_or(0);
+            if next < sequence {
+                continue;
+            }
+            sequence = next;
+            active_turn = view["goal"]["activeTurnId"].as_str().map(str::to_owned);
+        }
+        if create.is_some()
+            && interactions.receive(client, &event, thread_id.as_deref(), active_turn.as_deref())?
+        {
+            eprintln!("Interaction required; interrupting. Resume with interactive TUI/Web.");
+        }
         if view["threadId"].as_str() != thread_id.as_deref() {
             continue;
         }
@@ -252,19 +390,30 @@ pub(crate) async fn goal_with_profile(
             print!("{}", safe_text(view["delta"].as_str().unwrap_or("")));
             std::io::stdout().flush()?;
         }
-        if goal_id.is_some()
-            && view["goal"]["id"].as_str() == goal_id.as_deref()
+        if is_goal_view
             && view["goal"]["status"] != "active"
             && view["goal"]["activeTurnId"].is_null()
         {
-            println!("\nGoal: {}", view["goal"]);
-            anyhow::ensure!(
-                view["goal"]["status"] == "completed",
-                "goal stopped: {} ({})",
-                view["goal"]["status"],
-                view["goal"]["reason"]
+            if view["goal"]["status"] == "completed" {
+                println!("\nGoal: {}", view["goal"]);
+                return Ok(());
+            }
+            let status = known(
+                &view["goal"]["status"],
+                &["paused", "blocked", "budgetLimited", "failed"],
             );
-            return Ok(());
+            let reason = known(
+                &view["goal"]["reason"],
+                &[
+                    "user",
+                    "usageUnknown",
+                    "progressUnreported",
+                    "goalBudget",
+                    "GOAL_TOKEN_BUDGET",
+                    "GOAL_TIME_BUDGET",
+                ],
+            );
+            bail!("goal stopped: {status}; reason={reason}");
         }
     }
 }
@@ -280,7 +429,7 @@ mod tests {
     async fn naming_opt_out_rejects_old_core_before_creating_a_thread() {
         let (tx, mut requests) = mpsc::channel(8);
         let (events, rx) = mpsc::channel(8);
-        let mut client = Client { tx, rx, next: 1 };
+        let mut client = Client::for_test(tx, rx);
         let task = tokio::spawn(async move {
             run_with_profile(&mut client, None, vec![Input::text("fixture")], None, true).await
         });
@@ -305,7 +454,7 @@ mod tests {
         for resume in [false, true] {
             let (tx, mut requests) = mpsc::channel(8);
             let (events, rx) = mpsc::channel(8);
-            let mut client = Client { tx, rx, next: 1 };
+            let mut client = Client::for_test(tx, rx);
             let task = tokio::spawn(async move {
                 run_with_profile(
                     &mut client,
@@ -376,7 +525,7 @@ mod tests {
     async fn naming_opt_out_keeps_configuration_conflicts_terminal() {
         let (tx, mut requests) = mpsc::channel(8);
         let (events, rx) = mpsc::channel(8);
-        let mut client = Client { tx, rx, next: 1 };
+        let mut client = Client::for_test(tx, rx);
         let task = tokio::spawn(async move {
             run_with_profile(
                 &mut client,
@@ -414,10 +563,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn headless_interrupts_when_approval_requires_a_human() {
+    async fn headless_requests_a_stop_for_approval_but_reports_the_actual_terminal_cause() {
         let (tx, mut requests) = mpsc::channel(8);
         let (events, rx) = mpsc::channel(8);
-        let mut client = Client { tx, rx, next: 1 };
+        let mut client = Client::for_test(tx, rx);
         let task =
             tokio::spawn(async move { run(&mut client, None, vec![Input::text("fixture")]).await });
         let create = requests.recv().await.unwrap();
@@ -443,24 +592,22 @@ mod tests {
         events
             .send(notification(
                 "turn/completed",
-                json!({"threadId":"thread","turn":{"id":"turn","status":"interrupted"}}),
+                json!({"threadId":"thread","turn":{"id":"turn","status":"interrupted","error":{
+                    "outcome":{"code":"HARNESS_INTERRUPTED","class":"interrupted","source":"core",
+                    "details":{"reason":"core_shutdown_observed"}}}}}),
             ))
             .await
             .unwrap();
-        assert!(
-            task.await
-                .unwrap()
-                .unwrap_err()
-                .to_string()
-                .contains("interaction required")
-        );
+        let error = task.await.unwrap().unwrap_err().to_string();
+        assert!(error.contains("outcome=HARNESS_INTERRUPTED; reason=core_shutdown_observed"));
+        assert!(error.contains("this client requested a stop"));
     }
 
     #[tokio::test(start_paused = true)]
     async fn headless_waits_for_core_beyond_six_minutes() {
         let (tx, mut requests) = mpsc::channel(8);
         let (events, rx) = mpsc::channel(8);
-        let mut client = Client { tx, rx, next: 1 };
+        let mut client = Client::for_test(tx, rx);
         let run = tokio::spawn(async move {
             run(
                 &mut client,
@@ -510,7 +657,7 @@ mod tests {
     async fn headless_resume_waits_for_its_own_turn_completion() {
         let (tx, mut requests) = mpsc::channel(8);
         let (events, rx) = mpsc::channel(8);
-        let mut client = Client { tx, rx, next: 1 };
+        let mut client = Client::for_test(tx, rx);
         let run = tokio::spawn(async move {
             run(
                 &mut client,
@@ -547,6 +694,138 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(result.unwrap_err().to_string().contains("new-turn"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("turn ended: failed")
+        );
+    }
+}
+
+#[cfg(test)]
+mod interaction_identity_tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    async fn early_interactions(goal: bool, own: bool) {
+        let (tx, mut requests) = mpsc::channel(16);
+        let (events, rx) = mpsc::channel(16);
+        let mut client = Client::for_test(tx, rx);
+        let peer = tokio::spawn(async move {
+            let observe = requests.recv().await.unwrap();
+            events
+                .send(json!({"id":observe["id"],"result":{"thread":{"id":"shared"}}}))
+                .await
+                .unwrap();
+            let start = requests.recv().await.unwrap();
+            let method = if goal {
+                "areal/goal/create"
+            } else {
+                "areal/turn/start"
+            };
+            assert_eq!(start["method"], method);
+            let pending = |id| json!({"threadId":"shared","turnId":id,"status":"pending"});
+            for &id in if own {
+                &["other", "own"][..]
+            } else {
+                &["other"][..]
+            } {
+                events.send(json!({"method":"areal/interaction/requested","params":{"interaction":pending(id)}})).await.unwrap();
+            }
+            let view = |seq, turn: Option<&str>, status| json!({"threadId":"shared","eventSequence":seq,"goal":{"id":"g","activeTurnId":turn,"status":status}});
+            let result = if goal {
+                view(2, Some("own"), "active")
+            } else {
+                json!({"turn":{"id":"own"}})
+            };
+            events
+                .send(json!({"id":start["id"],"result":result}))
+                .await
+                .unwrap();
+            if goal {
+                let get = requests.recv().await.unwrap();
+                assert_eq!(get["method"], "areal/goal/get");
+                // 旧快照里的活动 Turn 不得覆盖该 Goal 较新的所有者。
+                events
+                    .send(json!({"id":get["id"],"result":view(1,Some("other"),"active")}))
+                    .await
+                    .unwrap();
+            }
+            let lookup = requests.recv().await.unwrap();
+            assert_eq!(
+                lookup["method"], "areal/interaction/list",
+                "cannot interrupt before binding the submitted operation"
+            );
+            let mut list = vec![pending("other")];
+            if own {
+                list.push(pending("own"));
+            }
+            events
+                .send(json!({"id":lookup["id"],"result":{"revision":1,"data":list}}))
+                .await
+                .unwrap();
+            if own {
+                let stop = requests.recv().await.unwrap();
+                assert_eq!(stop["method"], "turn/interrupt");
+                assert_eq!(stop["params"], json!({"threadId":"shared","turnId":"own"}));
+            }
+            let terminal = if goal {
+                json!({"method":"areal/goal/updated","params":view(3,None,"completed")})
+            } else {
+                json!({"method":"turn/completed","params":{"threadId":"shared","turn":{"id":"own","status":"completed"}}})
+            };
+            events.send(terminal).await.unwrap();
+            assert!(requests.recv().await.is_none());
+        });
+        let result = if goal {
+            goal_with_profile(
+                &mut client,
+                Some("shared".into()),
+                "fixture".into(),
+                None,
+                None,
+            )
+            .await
+        } else {
+            run(
+                &mut client,
+                Some("shared".into()),
+                vec![Input::text("fixture")],
+            )
+            .await
+        };
+        drop(client);
+        peer.await.unwrap();
+        result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn resumed_turn_checks_pending_owner_before_interrupting_early_approvals() {
+        for own in [false, true] {
+            early_interactions(false, own).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn resumed_goal_never_interrupts_another_turn_of_the_thread() {
+        for own in [false, true] {
+            early_interactions(true, own).await;
+        }
+    }
+
+    #[test]
+    fn failed_turn_reports_classified_cause_without_projecting_turn_contents() {
+        let turn = json!({"id":"private-id","status":"interrupted","items":[{"text":"private prompt and model output"}],
+            "error":{"message":"private path","outcome":{"code":"HARNESS_INTERRUPTED","details":{"reason":"core_shutdown_observed","other":"private detail"}}}});
+        assert_eq!(
+            turn_failure(&turn),
+            "turn ended: interrupted; outcome=HARNESS_INTERRUPTED; reason=core_shutdown_observed"
+        );
+        let turn = json!({"status":"failed","error":{"outcome":{"code":"PRIVATE_TOKEN","details":{"reason":"private data","httpStatus":429}}}});
+        assert_eq!(
+            turn_failure(&turn),
+            "turn ended: failed; outcome=unknown; HTTP 429"
+        );
     }
 }

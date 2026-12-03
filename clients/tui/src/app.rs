@@ -392,7 +392,7 @@ impl App {
         };
         self.queue(method, params, Purpose::Create(self.generation))
     }
-    pub fn flush(&mut self, client: &mut Client) -> Result<()> {
+    pub fn flush(&mut self, client: &mut Client) {
         for _ in 0..8 {
             if self.pending.len() >= 64 || client.tx.capacity() == 0 {
                 break;
@@ -407,10 +407,13 @@ impl App {
                 self.outbox.push_back(deferred);
                 continue;
             }
-            let id = client.send(&request.method, request.params.clone())?;
+            // 已关闭的连接可能还有排队的终态；下一次 recv 会在投影完成后交付首因。
+            let Some(id) = client.enqueue_if_available(&request.method, request.params.clone())
+            else {
+                break;
+            };
             self.pending.insert(id, self.outbox.pop_front().unwrap());
         }
-        Ok(())
     }
     pub fn disconnect(&mut self, reason: &str) {
         self.connected = false;

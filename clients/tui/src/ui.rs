@@ -669,7 +669,11 @@ fn agent_detail(frame: &mut Frame, area: Rect, app: &App, p: Palette) {
             if let Some(error) = &turn.error {
                 lines.push(Line::styled(
                     safe_text(&error.message),
-                    p.style(Role::Error),
+                    p.style(if turn.status == areal_protocol::TurnStatus::Interrupted {
+                        Role::Warning
+                    } else {
+                        Role::Error
+                    }),
                 ));
             }
         }

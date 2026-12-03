@@ -91,3 +91,130 @@ async fn terminal_codes_survive_events_storage_and_restart_without_completion_re
         restored.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn provider_error_named_cancelled_is_not_a_local_interrupt() {
+    struct PartialFailure;
+    #[async_trait]
+    impl Model for PartialFailure {
+        fn name(&self) -> &str {
+            "cancel-text-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            Ok(Box::pin(futures_util::stream::iter([
+                Ok("confirmed prefix".into()),
+                Err(anyhow::Error::new(ModelFailure::InvalidToolArguments).context("cancelled")),
+            ])))
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        root.path(),
+        Arc::new(PartialFailure),
+        Limits {
+            watchdog_disable: true,
+            max_completion_retries: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("test")])
+        .await
+        .unwrap();
+    let thread = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &thread.turns[0];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert!(turn.interruption.is_none());
+    let error = turn.error.as_ref().unwrap();
+    assert_eq!(error.message, "cancelled");
+    assert_eq!(
+        error.outcome.as_ref().unwrap().details.as_ref().unwrap()["reason"],
+        "invalid_tool_arguments"
+    );
+    assert!(turn.items.iter().any(
+        |i| matches!(i, areal_protocol::Item::AgentMessage{text,..} if text == "confirmed prefix")
+    ));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn admitted_stop_keeps_a_structured_error_received_during_header_or_stream_drain() {
+    #[derive(Default)]
+    struct Fixture {
+        in_stream: bool,
+        waiting: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+    #[async_trait]
+    impl Model for Fixture {
+        fn name(&self) -> &str {
+            "failure-during-stop"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            let waiting = self.waiting.clone();
+            let release = self.release.clone();
+            let failure = async move {
+                waiting.notify_one();
+                release.notified().await;
+                anyhow::Error::new(ModelFailure::ResponseTimeout)
+            };
+            if self.in_stream {
+                Ok(Box::pin(futures_util::stream::once(async move {
+                    Err(failure.await)
+                })))
+            } else {
+                Err(failure.await)
+            }
+        }
+    }
+    for in_stream in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let model = Arc::new(Fixture {
+            in_stream,
+            ..Default::default()
+        });
+        let engine = Engine::open(
+            root.path(),
+            model.clone(),
+            Limits {
+                watchdog_disable: true,
+                max_completion_retries: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let turn = engine
+            .start(&thread.id, vec![Input::text("audit")])
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), model.waiting.notified())
+            .await
+            .unwrap();
+        engine.interrupt(&thread.id, &turn.id).await.unwrap();
+        model.release.notify_one();
+        let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = &ended.turns[0];
+        assert_eq!(turn.status, TurnStatus::Failed, "in_stream={in_stream}");
+        let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert_eq!(outcome.code, "LLM_RESPONSE_TIMEOUT");
+        assert!(
+            turn.trace
+                .activities
+                .iter()
+                .any(|activity| activity.kind == "model"
+                    && activity.status == "failed"
+                    && activity.error.as_deref() == Some("LLM_RESPONSE_TIMEOUT"))
+        );
+        assert_eq!(outcome.details.as_ref().unwrap()["stopRequested"], true);
+        engine.shutdown().await;
+    }
+}

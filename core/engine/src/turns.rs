@@ -75,7 +75,7 @@ impl Engine {
                 "session requires restart after a write failure".into(),
             ));
         }
-        if state.thread.turns.iter().flat_map(|turn| &turn.items).any(|item| matches!(item, Item::DynamicToolCall {execution,..} if (execution.outcome == areal_protocol::ToolOutcome::Unknown || execution.hooks.iter().any(|hook| hook.outcome == areal_protocol::ToolOutcome::Unknown)) && execution.inspection.is_none())) {
+        if state.thread.turns.iter().flat_map(|turn| &turn.items).any(|item| matches!(item, Item::DynamicToolCall {execution,..} if outcome::tool_outcome_unknown(execution) && execution.inspection.is_none())) {
             return Err(Error::Invalid("an UNKNOWN tool result requires operator inspection and areal/tool/acknowledge before a new turn".into()));
         }
         if state.thread.desktop.as_ref().is_some_and(|d| {
@@ -327,11 +327,17 @@ impl Engine {
             _admission: admission,
             id: turn.id.clone(),
             cancel: cancel.clone(),
+            stop_request: None,
+            admitted_stop: false,
+            parent_cancel: None,
             steer: tx,
             children: Vec::new(),
             model_children: Vec::new(),
             open_items: HashSet::new(),
             sealed: false,
+            final_answer_accepted: false,
+            #[cfg(test)]
+            model_admission_gate: None,
             scope: None,
             base_scope: None,
             navigation_scopes: BTreeMap::new(),
@@ -500,6 +506,27 @@ impl Engine {
         turn_id: &str,
         admission_guard: Option<areal_protocol::desktop::TurnInterruptAdmissionGuard>,
     ) -> Result<()> {
+        self.interrupt_with_request(
+            thread_id,
+            turn_id,
+            admission_guard,
+            outcome::StopRequest::Requested,
+        )
+        .await
+    }
+
+    pub(crate) async fn interrupt_managed(&self, thread_id: &str, turn_id: &str) -> Result<()> {
+        self.interrupt_with_request(thread_id, turn_id, None, outcome::StopRequest::Managed)
+            .await
+    }
+
+    async fn interrupt_with_request(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        admission_guard: Option<areal_protocol::desktop::TurnInterruptAdmissionGuard>,
+        request: outcome::StopRequest,
+    ) -> Result<()> {
         let cell = self.cell(thread_id).await?;
         let mut state = cell.state.lock().await;
         // Thread → Tasks 锁持续到队列持久化和取消完成，防止所有权在校验后改变。
@@ -515,6 +542,32 @@ impl Engine {
                 return Err(Error::Conflict);
             }
             Some(self.ordinary_admission(&state.thread).await?)
+        } else if state.active.is_none() {
+            if !state
+                .thread
+                .turns
+                .iter()
+                .any(|t| t.id == turn_id && t.status != TurnStatus::InProgress)
+            {
+                return Err(Error::Conflict);
+            }
+            // 未带 guard 的公开停止可暂停空闲普通会话的队列，但不是历史 Turn 或新所有者的取消。
+            if request != outcome::StopRequest::Requested
+                || state.thread.goals.goal.as_ref().is_some_and(|g| {
+                    g.status != areal_protocol::goals::GoalStatus::Completed
+                        || g.settling
+                        || g.active_turn_id.is_some()
+                })
+                || state.thread.is_side()
+                || state.thread.desktop.as_ref().is_none_or(|d| d.queue.paused)
+            {
+                return Ok(());
+            }
+            let (owner, guard) = self.ownership_and_lock(&state.thread, None).await;
+            if owner != areal_protocol::desktop::ThreadOwnership::Ordinary {
+                return Ok(());
+            }
+            Some(guard)
         } else {
             None
         };
@@ -522,15 +575,32 @@ impl Engine {
             if active.id != turn_id {
                 return Err(Error::Conflict);
             }
-        } else if !state.thread.turns.iter().any(|t| t.id == turn_id) {
-            return Err(Error::Conflict);
+            // Agent 受管停止会先封闭整棵子树的准入；sealed 本身不等于取消或自然完成。
+            if active.final_answer_accepted || active.cancel.is_cancelled() {
+                return Ok(());
+            }
         }
-        if state.thread.goals.goal.is_some() {
+        if state.active.is_some()
+            && state
+                .thread
+                .turns
+                .last()
+                .and_then(|turn| turn.goal.as_ref())
+                .zip(state.thread.goals.goal.as_ref())
+                .is_some_and(|(owner, goal)| owner.goal_id == goal.id)
+        {
             let mut candidate = state.thread.clone();
             let goal = candidate.goals.goal.as_mut().unwrap();
             if goal.status == areal_protocol::goals::GoalStatus::Active {
                 goal.status = areal_protocol::goals::GoalStatus::Paused;
-                goal.reason = Some("user".into());
+                goal.reason = Some(
+                    if request == outcome::StopRequest::Requested {
+                        "user"
+                    } else {
+                        "managedStop"
+                    }
+                    .into(),
+                );
                 goal.settling = state.active.is_some();
                 goal.report_turn_id = None;
                 candidate.goals.revision += 1;
@@ -558,7 +628,11 @@ impl Engine {
             }
         } else if state.thread.desktop.is_some() {
             let mut candidate = state.thread.clone();
-            if state.active.is_some()
+            if request == outcome::StopRequest::Requested
+                && state
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| !a.sealed && !a.cancel.is_cancelled())
                 && !state.thread.is_read_only_side()
                 && state.thread.parent_thread_id.is_none()
                 && state.thread.goal_owner.is_none()
@@ -573,8 +647,8 @@ impl Engine {
             queue.pause_reason = Some("stopped".into());
             queue.revision += 1;
             if let Err(error) = self.persist(&candidate).await {
-                if let Some(active) = &state.active {
-                    active.cancel.cancel();
+                if let Some(active) = &mut state.active {
+                    active.request_stop(outcome::StopRequest::PersistenceFailed);
                 }
                 return Err(error);
             }
@@ -584,13 +658,8 @@ impl Engine {
                 json!({"threadId":thread_id,"queue":state.thread.desktop.as_ref().unwrap().queue}),
             );
         }
-        if let Some(active) = &state.active {
-            if active.id != turn_id {
-                return Err(Error::Conflict);
-            }
-            active.cancel.cancel();
-        } else if !state.thread.turns.iter().any(|t| t.id == turn_id) {
-            return Err(Error::Conflict);
+        if let Some(active) = &mut state.active {
+            active.request_stop(request);
         }
         Ok(())
     }
@@ -740,13 +809,24 @@ impl Engine {
                 None => std::future::pending::<()>().await,
             }
         };
+        let parent_cancel = cell
+            .state
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .unwrap()
+            .parent_cancel
+            .clone();
+        let mut core_shutdown_observed = false;
+        let mut parent_cancelled = false;
         let mut result = {
             let generation = std::panic::AssertUnwindSafe(async {
                 if !pending.is_empty() {
                     let turn_id = cell.state.lock().await.active.as_ref().unwrap().id.clone();
                     self.prepare_turn_plugins(cell.clone(), turn_id, pending).await?;
                 }
-                anyhow::ensure!(!cancel.is_cancelled(), "cancelled before turn preparation completed");
+                anyhow::ensure!(!cancel.is_cancelled(), outcome::TurnCancelled);
                 // 继承分析者的已冻结插件 hooks 可能在首个工具之前产生副作用，沿用整轮作者租约。
                 let writer_hooks = {
                     let state = cell.state.lock().await;
@@ -754,7 +834,7 @@ impl Engine {
                         && state.active.as_ref().is_some_and(|active| !active.hooks.is_empty())
                 };
                 if writer_hooks {
-                    let guard=tokio::select! {biased; _=cancel.cancelled()=>anyhow::bail!("cancelled before writer admission"), guard=self.workspace_gate.clone().write_owned()=>guard};
+                    let guard=tokio::select! {biased; _=cancel.cancelled()=>anyhow::bail!(outcome::TurnCancelled), guard=self.workspace_gate.clone().write_owned()=>guard};
                     self.ensure_workspace_processes_settled().await?;
                     cell.state.lock().await.active.as_mut().unwrap().workspace_exclusive=true;
                     cell.state.lock().await.active.as_mut().unwrap().workspace_lease_pinned=true;
@@ -778,22 +858,30 @@ impl Engine {
             let result = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
+                    core_shutdown_observed = self.shutdown.is_cancelled();
+                    parent_cancelled = parent_cancel.as_ref().is_some_and(CancellationToken::is_cancelled);
                     // 不能先丢弃 generate，否则内部流收尾永远无法执行。
                     // 收尾仍受原 Goal/worker 截止时间约束，过时工具不会执行。
                     let started = tokio::time::Instant::now();
                     let deadline = worker_deadline.into_iter().chain(side_deadline).chain(goal_budget.as_ref().and_then(|b| b.deadline())).min();
                     let mut end = deadline.unwrap_or(started + Duration::from_secs(60));
-                    loop {
+                    let settled = loop {
                         // 重复取消不得延长期限；force 升级最多在 50ms 后缩短收尾。
                         let grace = Duration::from_millis(cell.cancel_grace_ms.load(Ordering::Acquire) as u64);
                         end = end.min(started + grace);
-                        if tokio::time::Instant::now() >= end { break; }
+                        if tokio::time::Instant::now() >= end { break None; }
                         tokio::select! {
-                            _ = &mut generation => break,
+                            result = &mut generation => break Some(result),
                             _ = tokio::time::sleep_until(end.min(tokio::time::Instant::now() + Duration::from_millis(50))) => {}
                         }
+                    };
+                    // 停止已被观察到；仍保留生成器在收尾时交付的权威错误。
+                    match settled {
+                        Some(Ok(Err(error))) if error.is::<outcome::TerminalFailure>()
+                            || model::terminal_outcome(&error).is_some() => Err(error),
+                        Some(Err(_)) => Err(outcome::turn_panic()),
+                        _ => Err(outcome::TurnCancelled.into()),
                     }
-                    Err(anyhow::anyhow!("cancelled"))
                 },
                 _ = goal_expired => Err(crate::outcome::TerminalFailure::new(
                     "GOAL_TIME_BUDGET",
@@ -807,12 +895,32 @@ impl Engine {
                     "Side Turn deadline exceeded",
                     crate::outcome::outcome("AGENT_RUN_TIMEOUT", "agent", "core_side_budget", json!({"sideDeadlineReached":true})),
                 ).into()),
-                result = &mut generation =>
-                    result.unwrap_or_else(|_| Err(anyhow::anyhow!("model task panicked"))),
+                result = &mut generation => {
+                    let result = result.unwrap_or_else(|_| Err(outcome::turn_panic()));
+                    if result.as_ref().is_err_and(|e| e.is::<outcome::TurnCancelled>()) {
+                        core_shutdown_observed = self.shutdown.is_cancelled();
+                        parent_cancelled = parent_cancel.as_ref().is_some_and(CancellationToken::is_cancelled);
+                    }
+                    result
+                },
             };
             // 在清理及账本刷新之前释放生成 future，包括内部计量 guard。
             result
         };
+        // 过期的生成 future 可能正在持会话锁；释放它后再核对已接纳的最终回答。
+        if result
+            .as_ref()
+            .is_err_and(|e| e.is::<outcome::TurnCancelled>())
+            && cell
+                .state
+                .lock()
+                .await
+                .active
+                .as_ref()
+                .is_some_and(|a| a.final_answer_accepted)
+        {
+            result = Ok(());
+        }
         if cancel.is_cancelled() && cell.state.lock().await.thread.parent_thread_id.is_none() {
             let _ = self
                 .plugin_hook_event(
@@ -826,9 +934,7 @@ impl Engine {
         // 关闭子任务准入并传播取消，再等待子树；整个过程不持有父会话锁。
         let (children, tools) = {
             let mut state = cell.state.lock().await;
-            if cancel.is_cancelled() {
-                result = Err(anyhow::anyhow!("cancelled"));
-            }
+            // 本处取消 token 是为了收回子任务，不能据此覆盖已经观察到的生成结果。
             let children = state.active.as_ref().unwrap().children.clone();
             state.active.as_mut().unwrap().sealed = true;
             cancel.cancel();
@@ -848,11 +954,13 @@ impl Engine {
         hook_tasks.close();
         hook_tasks.wait().await;
         let mut cleanup_failed = false;
+        use outcome::SettlementIssue;
+        let mut settlement_issues = outcome::SettlementIssues::default();
         let mut dependency_failed = false;
         let active_id = cell.state.lock().await.active.as_ref().unwrap().id.clone();
-        if let Err(error) = self.close_managed(&cell, Some(&active_id)).await {
+        if self.close_managed(&cell, Some(&active_id)).await.is_err() {
             cleanup_failed = true;
-            result = Err(anyhow::anyhow!("managed process cleanup failed: {error}"));
+            settlement_issues.observe(SettlementIssue::ManagedProcess);
         }
         for service in [self.workgroups.get(), self.automatic_workgroups.get()]
             .into_iter()
@@ -873,7 +981,7 @@ impl Engine {
                 }
                 _ => {
                     cleanup_failed = true;
-                    result = Err(anyhow::anyhow!("workgroup cleanup could not be confirmed"));
+                    settlement_issues.observe(SettlementIssue::Workgroup);
                 }
             }
         }
@@ -887,10 +995,10 @@ impl Engine {
             .scope
             .clone();
         if let (Some(runtime), Some(scope)) = (&self.runtime, scope)
-            && let Err(error) = runtime.client.close_scope(&scope).await
+            && runtime.client.close_scope(&scope).await.is_err()
         {
             cleanup_failed = true;
-            result = Err(anyhow::anyhow!("Runtime scope cleanup failed: {error}"));
+            settlement_issues.observe(SettlementIssue::Scope);
         }
         // 清理完成不等于观察到退出码。Runtime 尚存活时查询原句柄，随同 Turn
         // 持久化终态，避免 CLI 退出后调用方只能反复读取旧的 running 工具结果。
@@ -945,13 +1053,8 @@ impl Engine {
                 receipt.error = Some("Original Runtime is unavailable".into());
             }
             // UNKNOWN 阻止成功或普通取消结算，但不能覆盖已经确定的模型、预算或清理错误。
-            if matches!(receipt.state, areal_protocol::ProcessReceiptState::Unknown)
-                && (result.is_ok() || result.as_ref().unwrap_err().to_string() == "cancelled")
-            {
-                result = Err(anyhow::anyhow!(
-                    "turn stopped with an UNKNOWN process outcome: {}",
-                    receipt.process_id
-                ));
+            if matches!(receipt.state, areal_protocol::ProcessReceiptState::Unknown) {
+                settlement_issues.observe(SettlementIssue::ProcessUnknown);
             }
             process_receipts.push(receipt);
         }
@@ -965,9 +1068,7 @@ impl Engine {
                 }
                 _ => {
                     cleanup_failed = true;
-                    result = Err(anyhow::anyhow!(
-                        "child task cleanup or durable state could not be confirmed"
-                    ));
+                    settlement_issues.observe(SettlementIssue::Child);
                 }
             }
         }
@@ -983,9 +1084,9 @@ impl Engine {
         };
         if let Some(budget) = &budget {
             budget.end();
-            if let Err(error) = budget.flush().await {
+            if budget.flush().await.is_err() {
                 cleanup_failed = true;
-                result = Err(anyhow::anyhow!("goal ledger persistence failed: {error}"));
+                settlement_issues.observe(SettlementIssue::GoalLedger);
             }
         }
         let mut state = cell.state.lock().await;
@@ -997,9 +1098,20 @@ impl Engine {
                     })
             })
         {
-            result = Err(anyhow::anyhow!(
-                "GOAL_DEPENDENCY_FAILED: completion requires successful child tasks"
-            ));
+            settlement_issues.observe(SettlementIssue::GoalDependency);
+        }
+        if let Some(desktop) = &mut state.thread.desktop {
+            for run in desktop.hook_runs.iter_mut().filter(|r| {
+                r.turn_id.as_deref() == Some(active_id.as_str()) && r.inspection.is_none()
+            }) {
+                // 同步 hook 已 join；会话异步 hook 可以在本轮之后交付，但已确认的 UNKNOWN 仍属原轮。
+                if run.outcome == "running" && !run.asynchronous {
+                    run.outcome = "unknown".into();
+                }
+                if run.outcome == "unknown" {
+                    settlement_issues.observe(SettlementIssue::HookUnknown);
+                }
+            }
         }
         state.poisoned |= cleanup_failed;
         let thread_id = state.thread.id.clone();
@@ -1020,6 +1132,10 @@ impl Engine {
             .lock()
             .unwrap()
             .clone();
+        let active = state.active.as_ref().unwrap();
+        let stop_request = active.stop_request;
+        let admitted_stop =
+            (active.admitted_stop || stop_request.is_some()).then_some(active.admitted_stop);
         let turn = state.thread.turns.last_mut().unwrap();
         turn.process_receipts = process_receipts;
         if generation.measured_requests + generation.unmeasured_requests > 0 {
@@ -1054,39 +1170,30 @@ impl Engine {
                         json!({"type":"inputText","text":"UNKNOWN: result was not durably confirmed; inspect before retrying"}),
                     ]);
                 }
-                if (execution.outcome == areal_protocol::ToolOutcome::Unknown
-                    || execution
-                        .hooks
-                        .iter()
-                        .any(|hook| hook.outcome == areal_protocol::ToolOutcome::Unknown))
-                    && (result.is_ok() || result.as_ref().unwrap_err().to_string() == "cancelled")
-                {
-                    result = Err(anyhow::anyhow!(
-                        "turn stopped with an UNKNOWN tool outcome; inspect the workspace before continuing"
-                    ));
+                if outcome::tool_outcome_unknown(execution) {
+                    settlement_issues.observe(SettlementIssue::ToolUnknown);
                 }
             }
         }
+        settlement_issues.apply(&mut result);
         match result {
             Ok(()) => turn.status = TurnStatus::Completed,
-            Err(error) if error.to_string() == "cancelled" => turn.status = TurnStatus::Interrupted,
+            Err(error) if error.is::<outcome::TurnCancelled>() => {
+                turn.status = TurnStatus::Interrupted;
+                turn.error = Some(outcome::interruption(
+                    stop_request,
+                    core_shutdown_observed,
+                    parent_cancelled,
+                ));
+            }
             Err(error) => {
                 turn.status = TurnStatus::Failed;
                 turn.error = Some(crate::outcome::turn_error(&error));
             }
         }
-        let status = match turn.status {
-            TurnStatus::Completed => "completed",
-            TurnStatus::Interrupted => "interrupted",
-            TurnStatus::Failed => "failed",
-            TurnStatus::InProgress => "in_progress",
-        };
-        tracing::Span::current().record("areal.turn.status", status);
-        if turn.status != TurnStatus::Completed {
-            tracing::Span::current().record("otel.status_code", "ERROR");
-            tracing::Span::current().record("error.type", status);
-        }
-        tracing::info!(areal.turn.status = status, "agent turn settled");
+        // stopRequested 是已知准入事实，不替代模型、工具或清理的主终态。
+        settlement_issues.attach(turn.error.as_mut());
+        outcome::attach_admitted_stop(turn.error.as_mut(), admitted_stop);
         // 中断时仍提交已送达的文本前缀，不重放模型请求。
         for item in turn.items.iter().filter(|i| open_items.contains(i.id())) {
             emit_item(&cell, "item/completed", &thread_id, &turn.id, item);
@@ -1125,7 +1232,7 @@ impl Engine {
         } else {
             ThreadStatus::Idle
         };
-        if let Err(error) = self.persist(&state.thread).await {
+        if self.persist(&state.thread).await.is_err() {
             state.poisoned = true;
             state.thread.status = ThreadStatus::SystemError;
             if let Some(goal) = &mut state.thread.goals.goal {
@@ -1133,12 +1240,30 @@ impl Engine {
                 goal.reason = Some("storageFailure".into());
             }
             let turn = state.thread.turns.last_mut().unwrap();
+            let prior_outcome = turn
+                .error
+                .as_ref()
+                .and_then(|error| error.outcome.as_ref())
+                .map(|o| json!({"code":o.code, "source":o.source}));
             turn.status = TurnStatus::Failed;
             turn.error = Some(crate::outcome::infrastructure(
-                error.to_string(),
+                "Core could not persist the terminal turn",
                 "core_store",
                 "persist_failed",
             ));
+            settlement_issues.attach(turn.error.as_mut());
+            outcome::attach_admitted_stop(turn.error.as_mut(), admitted_stop);
+            if let Some(prior) = prior_outcome {
+                turn.error
+                    .as_mut()
+                    .unwrap()
+                    .outcome
+                    .as_mut()
+                    .unwrap()
+                    .details
+                    .as_mut()
+                    .unwrap()["priorOutcome"] = prior;
+            }
         }
         // 副作用与清理均已结束；必须先释放写租约，再发布资源已结算的观察结果。
         drop(workspace_guard);
@@ -1158,9 +1283,51 @@ impl Engine {
                 TurnStatus::Failed => "failed",
                 TurnStatus::InProgress => "in_progress",
             };
+            // 以持久化尝试后的最终状态记账，避免存储失败却先输出成功或中断。
+            let cause = turn.error.as_ref().and_then(|error| error.outcome.as_ref());
+            let details = cause.and_then(|outcome| outcome.details.as_ref());
+            let reason = details.and_then(|d| areal_protocol::diagnostic_turn_reason(&d["reason"]));
+            let shutdown = details.and_then(|d| d["coreShutdownObserved"].as_bool());
+            let stop_requested = details.and_then(|d| d["stopRequested"].as_bool());
+            let issues = details
+                .and_then(|d| d["settlementIssues"].as_array())
+                .map(|issues| {
+                    issues
+                        .iter()
+                        .filter_map(areal_protocol::diagnostic_turn_reason)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .filter(|labels| !labels.is_empty());
+            let interruption = turn.interruption.as_ref().map(|value| match value {
+                areal_protocol::TurnInterruption::UserPause => "userPause",
+                areal_protocol::TurnInterruption::CoreRecovery => "coreRecovery",
+            });
+            tracing::Span::current().record("areal.turn.status", status);
+            if turn.status == TurnStatus::Failed {
+                tracing::Span::current().record("otel.status_code", "ERROR");
+                tracing::Span::current()
+                    .record("error.type", cause.map_or(status, |c| c.code.as_str()));
+            }
+            tracing::info!(
+                areal.thread.id = %thread_id, areal.turn.id = %turn.id,
+                areal.turn.status = status, outcome_code = cause.map(|c| c.code.as_str()),
+                outcome_class = cause.map(|c| c.class.as_str()), outcome_source = cause.map(|c| c.source.as_str()),
+                outcome_reason = reason, core_shutdown_observed = shutdown, stop_requested,
+                settlement_issues = issues.as_deref(),
+                "agent turn settled"
+            );
             tracing::event!(target: trajectory::TARGET, tracing::Level::INFO, {
                 "event.name" = "areal.turn.completed",
                 areal.turn.status = status,
+                areal.turn.outcome.code = cause.map(|c| c.code.as_str()),
+                areal.turn.outcome.class = cause.map(|c| c.class.as_str()),
+                areal.turn.outcome.source = cause.map(|c| c.source.as_str()),
+                areal.turn.outcome.reason = reason,
+                areal.turn.interruption = interruption,
+                areal.turn.core_shutdown_observed = shutdown,
+                areal.turn.stop_requested = stop_requested,
+                areal.turn.settlement_issues = issues.as_deref(),
                 areal.turn.started_at_ms = turn.started_at.map(|t| t.saturating_mul(1000)),
                 areal.turn.completed_at_ms = turn.completed_at.map(|t| t.saturating_mul(1000)),
                 areal.duration_ms = turn.duration_ms,

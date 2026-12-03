@@ -293,7 +293,7 @@ impl Engine {
                         return Err(Error::Conflict);
                     }
                     active.sealed = true;
-                    active.cancel.cancel();
+                    active.request_stop(crate::outcome::StopRequest::TaskWorker);
                 }
             }
             ExecutionRef::Workgroup {

@@ -56,7 +56,7 @@ impl Engine {
                 call,
                 *remaining,
                 None,
-                Some(invocation.call.id.clone()),
+                ToolOrigin::Nested(invocation.call.id.clone()),
             )
             .await
             .map_err(|e| rt::Error::new(rt::ErrorCode::Unavailable, e.to_string()))?;

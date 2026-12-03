@@ -19,6 +19,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+tokio-tungstenite.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
@@ -31,6 +32,5 @@ areal-runtime = { path = "../../runtime/daemon" }
 areal-runtime-client.workspace = true
 areal-runtime-supervisor.workspace = true
 tempfile.workspace = true
-tokio-tungstenite.workspace = true
 reqwest.workspace = true
 jsonschema.workspace = true

@@ -294,7 +294,10 @@ try {
     assert.ok((await readFile(join(directory, "catalog", name))).length > 0);
   }
   const recovered = JSON.parse(await readFile(join(directory, `${id}.json`), "utf8"));
-  assert.equal(recovered.thread.turns.at(-1).status, "interrupted");
+  const recoveredTurn = recovered.thread.turns.at(-1);
+  assert.equal(recoveredTurn.status, "interrupted");
+  assert.equal(recoveredTurn.error?.outcome?.source, "core_recovery");
+  assert.equal(recoveredTurn.error?.outcome?.details?.reason, "unfinished_turn_on_recovery");
   const resumed = await prompt(server.endpoint, "after-restart", id).done;
   assert.equal(resumed.code, 0, resumed.stderr);
   const persisted = JSON.parse(await readFile(join(directory, `${id}.json`), "utf8"));

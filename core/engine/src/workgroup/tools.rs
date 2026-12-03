@@ -255,7 +255,7 @@ impl Engine {
             }
             "workgroup_wait" => {
                 let p: Wait = serde_json::from_value(args.clone())?;
-                tokio::select! { biased; _=cancel.cancelled()=>anyhow::bail!("cancelled"),
+                tokio::select! { biased; _=cancel.cancelled()=>anyhow::bail!(crate::outcome::TurnCancelled),
                 value=service.wait(&p.id,Some(owner),p.after_revision,Duration::from_millis(p.timeout_ms))=>value? }
             }
             "workgroup_revise" => {

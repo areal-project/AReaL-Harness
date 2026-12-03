@@ -10,7 +10,14 @@ use axum::{
     routing::post,
 };
 use serde_json::{Value, json};
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::{Mutex, mpsc};
 
 #[tokio::test]
@@ -98,12 +105,21 @@ async fn event(events: &mut tokio::sync::broadcast::Receiver<Value>, method: &st
 
 #[tokio::test]
 async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt() {
-    for (protocol, interrupt) in [
-        (ModelProtocol::ChatCompletions, false),
-        (ModelProtocol::ChatCompletions, true),
-        (ModelProtocol::Responses, false),
-        (ModelProtocol::Responses, true),
-    ] {
+    use axum::response::IntoResponse;
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Ending {
+        Completed,
+        Stop,
+        StopThenEof,
+        StopThenProviderError,
+    }
+    use Ending::*;
+    for (protocol, ending) in [ModelProtocol::ChatCompletions, ModelProtocol::Responses]
+        .into_iter()
+        .flat_map(|protocol| {
+            [Completed, Stop, StopThenEof, StopThenProviderError].map(|ending| (protocol, ending))
+        })
+    {
         let responses = protocol == ModelProtocol::Responses;
         let (method, field, parts) = if responses {
             ("item/reasoning/summaryTextDelta", "summaryIndex", "summary")
@@ -112,12 +128,17 @@ async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt
         };
         let (sender, receiver) = mpsc::channel::<Value>(8);
         let receiver = Arc::new(Mutex::new(Some(receiver)));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let received = requests.clone();
         let app = Router::new().route(
             "/",
             post(move || {
                 let receiver = receiver.clone();
+                received.fetch_add(1, Ordering::SeqCst);
                 async move {
-                    let receiver = receiver.lock().await.take().unwrap();
+                    let Some(receiver) = receiver.lock().await.take() else {
+                        return axum::http::StatusCode::BAD_REQUEST.into_response();
+                    };
                     Sse::new(futures_util::stream::unfold(
                         receiver,
                         |mut receiver| async {
@@ -129,6 +150,7 @@ async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt
                             })
                         },
                     ))
+                    .into_response()
                 }
             }),
         );
@@ -146,6 +168,10 @@ async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt
         let data = tempfile::tempdir().unwrap();
         let engine = Engine::open(data.path(), model.clone(), Limits::default()).unwrap();
         let thread = engine.create("/workspace".into()).await.unwrap();
+        // 成功 Turn 另可合法发起自动命名请求；这里只数本 Turn 的求解 HTTP。
+        engine.configure_thread(serde_json::from_value(json!({
+            "threadId":thread.id,"expectedRevision":1,"options":{"automaticSessionName":false}
+        })).unwrap()).await.unwrap();
         let mut events = engine.subscribe(&thread.id).await.unwrap();
         let turn = engine
             .start(&thread.id, vec![Input::text("Inspect")])
@@ -188,8 +214,18 @@ async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt
                 .iter()
                 .any(|i| matches!(i, Item::AgentMessage {text,..} if !text.is_empty()))
         );
-        if interrupt {
+        if ending != Completed {
             engine.interrupt(&thread.id, &turn.id).await.unwrap();
+            if ending == StopThenProviderError {
+                let cause =
+                    json!({"code":"context_length_exceeded","message":"fixture context limit"});
+                let error = if responses {
+                    json!({"type":"response.failed","response":{"status":"failed","error":cause}})
+                } else {
+                    json!({"error":cause})
+                };
+                sender.send(error).await.unwrap();
+            }
         } else {
             if responses {
                 sender
@@ -201,19 +237,41 @@ async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt
                 sender.send(json!({"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]})).await.unwrap();
             }
         }
-        drop(sender);
+        // 单独验证保持连接的停止，与停止后确实读到的裸 EOF 或供应商拒绝。
+        let held = (ending == Stop).then_some(sender);
         let finished = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
             .await
             .unwrap()
             .unwrap();
+        drop(held);
+        let ended = &finished.turns[0];
         assert_eq!(
-            finished.turns[0].status,
-            if interrupt {
-                TurnStatus::Interrupted
-            } else {
-                TurnStatus::Completed
-            }
+            ended.status,
+            match ending {
+                Completed => TurnStatus::Completed,
+                Stop => TurnStatus::Interrupted,
+                StopThenEof | StopThenProviderError => TurnStatus::Failed,
+            },
+            "{protocol:?} {ending:?}: {:?}",
+            ended.error
         );
+        if ending != Completed {
+            let outcome = ended.error.as_ref().unwrap().outcome.as_ref().unwrap();
+            let details = outcome.details.as_ref().unwrap();
+            assert_eq!(details["stopRequested"], true);
+            match ending {
+                Stop => assert_eq!(details["reason"], "stop_requested"),
+                StopThenEof => {
+                    assert_eq!(outcome.source, "core_model");
+                    assert_eq!(details["reason"], "incomplete_stream");
+                }
+                StopThenProviderError => {
+                    assert_eq!(outcome.source, "provider_stream");
+                    assert_eq!(outcome.code, "LLM_CONTEXT_WINDOW_EXCEEDED");
+                }
+                Completed => unreachable!(),
+            }
+        }
         let completed = loop {
             let completed = event(&mut events, "item/completed").await;
             if completed["params"]["item"]["id"] == reasoning_id {
@@ -223,6 +281,11 @@ async fn http_reasoning_arrives_before_body_and_survives_completion_or_interrupt
         assert_eq!(completed["params"]["item"]["id"], reasoning_id);
         assert_eq!(completed["params"]["item"][parts], json!(["检查依赖🙂"]));
         engine.shutdown().await;
+        assert_eq!(
+            requests.load(Ordering::SeqCst),
+            1,
+            "{protocol:?} {ending:?}"
+        );
         drop(engine);
         let reopened = Engine::open(data.path(), model, Limits::default()).unwrap();
         let saved = reopened.read(&thread.id, true).await.unwrap();

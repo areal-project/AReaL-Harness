@@ -895,6 +895,501 @@ impl Model for PendingModel {
     }
 }
 
+#[derive(Default)]
+struct GatedUsageModel {
+    entered: tokio::sync::Notify,
+    release: Arc<tokio::sync::Notify>,
+}
+#[async_trait::async_trait]
+impl Model for GatedUsageModel {
+    fn name(&self) -> &str {
+        "gated-receipt"
+    }
+    async fn stream(&self, _: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+        use futures_util::StreamExt;
+        let release = self.release.clone();
+        self.entered.notify_one();
+        Ok(Box::pin(
+            futures_util::stream::once(async move {
+                release.notified().await;
+                Ok(model::ModelEvent::Usage(Default::default()))
+            })
+            .chain(futures_util::stream::iter([Ok(model::ModelEvent::text(
+                "complete",
+            ))])),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn persisted_goal_pause_during_shutdown_is_admitted_but_does_not_claim_first_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(GatedUsageModel::default());
+    let engine = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
+    let thread = engine.create("/fixture".into()).await.unwrap();
+    let goal = engine.goal_create("owner".into(), serde_json::from_value(json!({
+        "threadId":thread.id, "requestId":"create-goal", "expectedRevision":0, "objective":"Inspect receipts"
+    })).unwrap()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), model.entered.notified())
+        .await
+        .unwrap();
+    let cell = engine.cell(&thread.id).await.unwrap();
+    cell.cancel_grace_ms.store(60_000, Ordering::Release);
+    let request = serde_json::from_value(json!({
+        "threadId":thread.id, "goalId":goal["goal"]["id"], "requestId":"pause-goal", "expectedRevision":goal["revision"]
+    })).unwrap();
+    let hold = engine.store.pause_writes().await;
+    let owner = engine.clone();
+    let pause = tokio::spawn(async move {
+        owner
+            .goal_control("owner".into(), "pause".into(), request, None)
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), engine.store.wait_for_paused_write())
+        .await
+        .unwrap();
+    // Core 关闭先传播，其后持久化成功的 Goal pause 仍有其独立准入回执。
+    engine.shutdown.cancel();
+    drop(hold);
+    let receipt = tokio::time::timeout(Duration::from_secs(5), pause)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["goal"]["status"], "paused");
+    assert_eq!(
+        agents::snapshot(&*cell.state.lock().await, 0, 512).unwrap()["stopRequested"],
+        true
+    );
+    model.release.notify_one();
+    let settled = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &settled.turns[0];
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    let details = turn
+        .error
+        .as_ref()
+        .unwrap()
+        .outcome
+        .as_ref()
+        .unwrap()
+        .details
+        .as_ref()
+        .unwrap();
+    assert_eq!(details["reason"], "core_shutdown_observed");
+    assert_eq!(details["stopRequested"], true);
+    assert_eq!(details["coreShutdownObserved"], true);
+    assert_eq!(
+        agents::snapshot(&*cell.state.lock().await, 0, 512).unwrap()["stopRequested"],
+        true
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn standalone_hook_uncertainty_is_bound_to_its_turn_and_async_ownership() {
+    for (outcome, asynchronous, same_turn, stop, expected) in [
+        ("unknown", false, true, false, "unknown_hook_outcome"),
+        ("running", false, true, true, "unknown_hook_outcome"),
+        ("running", true, true, true, "stop_requested"),
+        ("unknown", false, false, true, "stop_requested"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(GatedUsageModel::default());
+        let engine = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let turn = engine
+            .start(&thread.id, vec![Input::text("inspect")])
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), model.entered.notified())
+            .await
+            .unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        {
+            let mut state = cell.state.lock().await;
+            state.thread.desktop.get_or_insert_with(Default::default).hook_runs.push(serde_json::from_value(json!({
+                "id":"invocation","pluginId":"fixture","packageDigest":"p","definitionDigest":"d","event":"Stop",
+                "turnId":if same_turn { turn.id.as_str() }else{"earlier-turn"}, "outcome":outcome, "asynchronous":asynchronous, "delivered":false,
+                "output":{},"inspection":null
+            })).unwrap());
+            engine.persist(&state.thread).await.unwrap();
+        }
+        if stop {
+            engine.interrupt(&thread.id, &turn.id).await.unwrap();
+        }
+        model.release.notify_one();
+        let settled = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let terminal = &settled.turns[0];
+        let cause = terminal.error.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert_eq!(
+            cause.details.as_ref().unwrap()["reason"],
+            expected,
+            "{outcome}/{asynchronous}/{same_turn}"
+        );
+        assert_eq!(
+            terminal.status,
+            if expected == "unknown_hook_outcome" {
+                TurnStatus::Failed
+            } else {
+                TurnStatus::Interrupted
+            }
+        );
+        let final_hook = &settled.desktop.as_ref().unwrap().hook_runs[0];
+        assert_eq!(
+            final_hook.outcome,
+            if !asynchronous && same_turn {
+                "unknown"
+            } else {
+                outcome
+            }
+        );
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn execution_receipt_preserves_registered_cancel_and_omits_unrecorded_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let mut parent = engine.create("/fixture".into()).await.unwrap();
+    let mut child = engine.create("/fixture".into()).await.unwrap();
+    for (turn_id, status, registered) in
+        [("old", "interrupted", false), ("done", "completed", true)]
+    {
+        child.turns.push(
+            serde_json::from_value(json!({"id":turn_id,"status":status,"items":[],"error":null}))
+                .unwrap(),
+        );
+        parent.desktop.get_or_insert_with(Default::default).executions.push(serde_json::from_value(json!({
+            "executionId":turn_id, "requestId":turn_id, "requestHash":"fixture",
+            "owner":{"kind":"turn","threadId":parent.id,"turnId":"owner-turn"},
+            "title":"receipt", "delivery":"report", "strategy":"sharedReadOnly", "reason":"test",
+            "execution":{"kind":"thread","threadId":child.id,"turnId":turn_id},"error":null,"cancelRequested":registered
+        })).unwrap());
+    }
+    engine.persist(&child).await.unwrap();
+    engine.persist(&parent).await.unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let read = engine.execution_read(&parent.id, "old").await.unwrap();
+    assert!(read.get("stopRequested").is_none());
+    let list = engine.execution_list(&parent.id, 0, 2).await.unwrap();
+    assert!(list["data"][0].get("stopRequested").is_none());
+    assert_eq!(list["data"][1]["stopRequested"], true);
+    assert_eq!(
+        engine.execution_wait(&parent.id, "done", 0).await.unwrap()["stopRequested"],
+        true
+    );
+    // 已终结的子轮没有新的 token；新登记的 execution 取消仍可从历史和分页重读。
+    assert_eq!(
+        engine
+            .execution_cancel(&parent.id, "old", true)
+            .await
+            .unwrap()["stopRequested"],
+        true
+    );
+    assert_eq!(
+        engine.execution_read(&parent.id, "old").await.unwrap()["stopRequested"],
+        true
+    );
+    let cell = engine.cell(&child.id).await.unwrap();
+    assert!(
+        agents::snapshot_turn(&*cell.state.lock().await, "old", 0, 512)
+            .unwrap()
+            .get("stopRequested")
+            .is_none()
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn managed_turn_stop_preserves_its_origin_without_claiming_user_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let accepted = engine.start_durable("owner".into(), serde_json::from_value(json!({
+        "requestId":"managed-owner-test","threadId":thread.id,"input":[{"type":"text","text":"wait"}]
+    })).unwrap(), false).await.unwrap();
+    let turn_id = accepted["turn"]["id"].as_str().unwrap();
+    engine.interrupt_managed(&thread.id, turn_id).await.unwrap();
+    // 迟到的重复 RPC 不能把受管停止冒称为主动暂停，即使终态仍在结算。
+    engine.interrupt(&thread.id, turn_id).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &ended.turns[0];
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    assert!(turn.interruption.is_none());
+    let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "managed_stop_requested"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn observed_model_error_survives_a_racing_turn_cancellation() {
+    struct FailsDuringCancel(
+        std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<CancellationToken>>>,
+    );
+    #[async_trait::async_trait]
+    impl Model for FailsDuringCancel {
+        fn name(&self) -> &str {
+            "race-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            use futures_util::StreamExt;
+            let stopped = self.0.lock().unwrap().take().unwrap();
+            Ok(Box::pin(
+                futures_util::stream::iter([Ok("received prefix".into())]).chain(
+                    futures_util::stream::once(async move {
+                        // 同一次 poll 中先触发取消、再交付真实错误，确保不是延时碰运气。
+                        stopped.await.unwrap().cancel();
+                        Err(anyhow::Error::new(model::ModelFailure::ResponseTimeout))
+                    }),
+                ),
+            ))
+        }
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(FailsDuringCancel(std::sync::Mutex::new(Some(rx))));
+    let engine = Engine::open(
+        dir.path(),
+        model,
+        Limits {
+            watchdog_disable: true,
+            max_completion_retries: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("race")])
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while events.recv().await.unwrap()["method"] != "item/agentMessage/delta" {}
+    })
+    .await
+    .unwrap();
+    let cell = engine.raw_cell(&thread.id).await.unwrap();
+    let cancel = cell
+        .state
+        .lock()
+        .await
+        .active
+        .as_ref()
+        .unwrap()
+        .cancel
+        .clone();
+    tx.send(cancel).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &ended.turns[0];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(
+        turn.error.as_ref().unwrap().outcome.as_ref().unwrap().code,
+        "LLM_RESPONSE_TIMEOUT"
+    );
+    assert!(
+        turn.items
+            .iter()
+            .any(|item| matches!(item, Item::AgentMessage{text,..} if text == "received prefix"))
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_completion() {
+    use crate::trajectory::test_support::{Capture, capture};
+    use tracing_subscriber::prelude::*;
+    struct Fixture {
+        calls: AtomicUsize,
+        first: tokio::sync::Notify,
+    }
+    #[async_trait::async_trait]
+    impl Model for Fixture {
+        fn name(&self) -> &str {
+            "final-admission"
+        }
+        async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            let content = if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.first.notified().await;
+                "first"
+            } else {
+                assert!(
+                    messages
+                        .iter()
+                        .any(|msg| msg.role == "user" && msg.text_content().contains("correction"))
+                );
+                "corrected"
+            };
+            let used = if content == "first" { 3 } else { 7 };
+            Ok(Box::pin(futures_util::stream::iter([
+                Ok(content.into()),
+                Ok(model::ModelEvent::Usage(areal_protocol::ModelUsage {
+                    input_tokens: used + 4,
+                    cached_input_tokens: 1,
+                    output_tokens: used,
+                })),
+            ])))
+        }
+    }
+    for (operation, already_final) in [
+        ("steer", false),
+        ("stop", false),
+        ("stop", true),
+        ("shutdown", true),
+    ] {
+        let events = Capture::default();
+        let _subscriber = capture(tracing_subscriber::registry().with(events.clone()));
+        let root = tempfile::tempdir().unwrap();
+        let model = Arc::new(Fixture {
+            calls: AtomicUsize::new(0),
+            first: Default::default(),
+        });
+        let engine = Engine::open(root.path(), model.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let accepted = engine.start_durable("owner".into(), serde_json::from_value(json!({
+            "requestId":"first","threadId":thread.id,"input":[{"type":"text","text":"start"}]
+        })).unwrap(), false).await.unwrap();
+        let turn_id = accepted["turn"]["id"].as_str().unwrap();
+        let cell = engine.raw_cell(&thread.id).await.unwrap();
+        let (hit, entered) = tokio::sync::oneshot::channel();
+        let (go, resume) = tokio::sync::oneshot::channel();
+        cell.state
+            .lock()
+            .await
+            .active
+            .as_mut()
+            .unwrap()
+            .model_admission_gate = Some((ModelAdmissionPoint::Final(already_final), hit, resume));
+        model.first.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        let before = engine.queue(&thread.id).await.unwrap();
+        match operation {
+            "steer" => engine
+                .steer(&thread.id, turn_id, vec![Input::text("correction")])
+                .await
+                .unwrap(),
+            "stop" => engine.interrupt(&thread.id, turn_id).await.unwrap(),
+            _ => engine.shutdown.cancel(),
+        }
+        go.send(()).unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = &ended.turns[0];
+        let usage = turn.usage.as_ref().unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.cached_input_tokens,
+                usage.output_tokens
+            ),
+            if operation == "steer" {
+                (18, 2, 10)
+            } else {
+                (7, 1, 3)
+            }
+        );
+        {
+            let records = events.0.lock().unwrap();
+            let requests: Vec<_> = records
+                .iter()
+                .filter(|e| {
+                    e.get("event.name")
+                        .is_some_and(|n| n == "gen_ai.client.inference.operation.details")
+                        && e.get("areal.turn.id").is_some_and(|t| t == turn_id)
+                })
+                .collect();
+            let expected: &[(&str, bool, &str)] = if operation == "steer" {
+                &[("first", false, "3"), ("corrected", true, "7")]
+            } else {
+                &[("first", already_final, "3")]
+            };
+            assert_eq!(
+                requests.len(),
+                expected.len(),
+                "{operation}/{already_final}"
+            );
+            for (request, &(answer, accepted, used)) in requests.iter().zip(expected) {
+                let output: Value =
+                    serde_json::from_str(&request["gen_ai.output.messages"]).unwrap();
+                assert_eq!(output[0]["parts"][0]["content"], answer);
+                assert_eq!(
+                    request["areal.model.response.accepted"],
+                    accepted.to_string(),
+                    "{operation}/{already_final}/{answer}"
+                );
+                assert_eq!(request["gen_ai.usage.output_tokens"], used);
+                if !accepted {
+                    assert_eq!(
+                        request["error.type"],
+                        if operation == "steer" {
+                            "completion_steered"
+                        } else {
+                            "cancelled"
+                        }
+                    );
+                }
+            }
+        }
+        if operation == "stop" && !already_final {
+            assert_eq!(turn.status, TurnStatus::Interrupted);
+        } else {
+            assert_eq!(turn.status, TurnStatus::Completed);
+            let finals: Vec<_> = turn
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::AgentMessage {
+                        text,
+                        phase: Some(areal_protocol::AgentMessagePhase::FinalAnswer),
+                        ..
+                    } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                finals,
+                vec![if operation == "steer" {
+                    "corrected"
+                } else {
+                    "first"
+                }]
+            );
+            assert_eq!(
+                serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap(),
+                serde_json::to_value(before).unwrap()
+            );
+        }
+        assert_eq!(
+            model.calls.load(Ordering::SeqCst),
+            if operation == "steer" { 2 } else { 1 }
+        );
+        engine.shutdown().await;
+    }
+}
+
 #[tokio::test]
 async fn dropping_a_create_waiter_does_not_abandon_the_reserved_session() {
     let dir = tempfile::tempdir().unwrap();
@@ -1186,6 +1681,28 @@ async fn side_committed_store_fault_recovers_one_unexecuted_interrupted_turn() {
     .unwrap();
     let recovered = restored.read(&side_id, true).await.unwrap();
     assert_eq!(recovered.turns[0].status, TurnStatus::Interrupted);
+    let cause = recovered.turns[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .outcome
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (&*cause.code, &*cause.source),
+        ("HARNESS_INTERRUPTED", "core_recovery")
+    );
+    assert_eq!(
+        cause.details.as_ref().unwrap()["reason"],
+        "unfinished_turn_on_recovery"
+    );
+    let cell = restored.raw_cell(&side_id).await.unwrap();
+    let recovered_agent = crate::agents::snapshot(&*cell.state.lock().await, 0, 100).unwrap();
+    assert!(
+        recovered_agent.get("stopRequested").is_none(),
+        "recovery cannot prove a stop request"
+    );
+    assert!(recovered.turns[0].completed_at.is_none());
     assert_eq!(recovered.turns[0].items.len(), 1);
     let (replayed, turn) = restored.side_start("owner".into(), request).await.unwrap();
     assert_eq!(replayed.id, side_id);

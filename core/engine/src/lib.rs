@@ -231,6 +231,13 @@ struct TrustedPlugin {
     digest: String,
 }
 
+#[cfg(test)]
+#[derive(PartialEq, Eq)]
+enum ModelAdmissionPoint {
+    Final(bool),
+    Tool(String),
+}
+
 struct Active {
     tool_exposure: desktop::mcp_tools::ToolExposure,
     native_tool_exposure: desktop::mcp_tools::ToolExposure,
@@ -260,11 +267,22 @@ struct Active {
     _admission: OwnedSemaphorePermit,
     id: String,
     cancel: CancellationToken,
+    stop_request: Option<outcome::StopRequest>,
+    admitted_stop: bool,
+    parent_cancel: Option<CancellationToken>,
     steer: mpsc::Sender<bool>,
     children: Vec<String>,
     model_children: Vec<String>,
     open_items: HashSet<String>,
     sealed: bool,
+    final_answer_accepted: bool,
+    // 仅供测试在真实的模型结果准入点精确交错控制请求。
+    #[cfg(test)]
+    model_admission_gate: Option<(
+        ModelAdmissionPoint,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
     scope: Option<String>,
     base_scope: Option<String>,
     navigation_scopes: BTreeMap<String, String>,

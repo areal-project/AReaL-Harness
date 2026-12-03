@@ -51,6 +51,26 @@ impl RequestCapacity {
             .flatten()
     }
 
+    pub(super) fn check_dispatch(
+        audit: &mut audit::Audit,
+        stage: audit::DispatchStage,
+    ) -> Result<()> {
+        let cancelled = REQUEST_CAPACITIES
+            .try_with(|owners| {
+                owners
+                    .iter()
+                    .filter_map(|owner| owner.cancel.as_ref())
+                    .any(CancellationToken::is_cancelled)
+            })
+            .unwrap_or(false);
+        // 取消后仍会轮询在途请求以收取终态；该许可不能被用来发送尚未派发的新请求。
+        audit.record_dispatch(stage, cancelled);
+        if cancelled {
+            anyhow::bail!(crate::outcome::TurnCancelled);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn scope<T>(self: &Arc<Self>, future: impl Future<Output = T>) -> T {
         let mut owners = REQUEST_CAPACITIES
             .try_with(Clone::clone)

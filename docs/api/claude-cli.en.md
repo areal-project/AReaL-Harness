@@ -44,7 +44,7 @@ Input is `{type:"user",uuid?,session_id?,message:{role:"user",content:[{type:"te
 
 Approvals use control_request/can_use_tool and host control_response. updatedInput must match Core's effective arguments; question answers must come from the user. Missing bidirectional transport or EOF interrupts instead of inventing answers. Late, duplicate and unknown correlation IDs fail.
 
-Success uses subtype=success/result; failures use error_during_execution or error_max_turns/errors. Unknown usage/cost is omitted, not zero. Complete billing/API timing and Claude product metadata are unavailable, so strict full-SDK consumers remain unvalidated. Unconvertible media is not a successful projection.
+Success uses subtype=success/result; failures use error_during_execution or error_max_turns/errors. Only a Core outcome.code of `AGENT_MAX_TURNS_EXCEEDED` selects `error_max_turns`; similar text or a missing code retains the general failure subtype. A queued RPC that loses its reply reports unknown acceptance. A request submitted after disconnect is identified as not queued. Unknown usage/cost is omitted, not zero. Complete billing/API timing and Claude product metadata are unavailable, so strict full-SDK consumers remain unvalidated. Unconvertible media is not a successful projection.
 
 Success exits 0; other outcomes are nonzero. SIGINT/SIGTERM await Core interruption and cleanup. Accepted work completes without waiting for stdin EOF. Disconnections do not replay; consumer fallback/recovery requires separate validation. areal serve is an additional persistent-management entry point.
 

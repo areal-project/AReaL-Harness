@@ -1042,7 +1042,14 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     )
     .await;
     assert_eq!(legacy["result"], json!({}), "{legacy}");
-    assert!(engine.queue(id).await.unwrap().paused);
+    let paused = engine.queue(id).await.unwrap();
+    assert!(paused.paused);
+    assert_eq!(paused.pause_reason.as_deref(), Some("stopped"));
+    let history = engine.read(id, true).await.unwrap();
+    let original = history.turns.last().unwrap();
+    assert_eq!(original.id, turn.id);
+    assert_eq!(original.status, areal_protocol::TurnStatus::Completed);
+    assert!(original.interruption.is_none());
 
     socket.close(None).await.unwrap();
     drop(socket);

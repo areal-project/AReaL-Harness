@@ -40,10 +40,13 @@ impl Engine {
         cell: &Arc<Cell>,
         cancel: &CancellationToken,
         calls: Vec<ToolCall>,
-        tool_count: &mut usize,
-        steer: &mpsc::Receiver<bool>,
+        delivery: (
+            &mpsc::Receiver<bool>,
+            &mut crate::trajectory::PendingResponse,
+        ),
         budgets: (usize, usize),
     ) -> anyhow::Result<ParallelReadResult> {
+        let (steer, response) = delivery;
         let (tool_limit, remaining_output) = budgets;
         let width = self.parallel_read_width(cell).await;
         let finite = self.limits.max_output_bytes != 0;
@@ -57,11 +60,13 @@ impl Engine {
         loop {
             while !stopped && pending.len() < width {
                 if cancel.is_cancelled() {
-                    admission_error = Some(anyhow::anyhow!("cancelled"));
+                    response.settle(Some("cancelled"));
+                    admission_error = Some(crate::outcome::TurnCancelled.into());
                     stopped = true;
                     break;
                 }
                 if !steer.is_empty() {
+                    response.settle(Some("completion_steered"));
                     stopped = true;
                     break;
                 }
@@ -89,22 +94,31 @@ impl Engine {
                 };
                 let call = calls.next().unwrap();
                 let admission = async {
-                    self.reserve_agent_tool_call(cell)?;
-                    *tool_count += 1;
-                    cell.state.lock().await.active.as_mut().unwrap().tool_calls = *tool_count;
-                    anyhow::ensure!(
-                        tool_limit == 0 || *tool_count <= tool_limit,
-                        "turn tool-call limit exceeded"
-                    );
                     let (started, ready) = tokio::sync::oneshot::channel();
                     let result = self
-                        .start_tool(cell, cancel, call, reservation, Some(started), None)
+                        .start_tool(
+                            cell,
+                            cancel,
+                            call,
+                            reservation,
+                            Some(started),
+                            ToolOrigin::Model {
+                                steer,
+                                limit: tool_limit,
+                                response,
+                            },
+                        )
                         .await?;
                     Ok::<_, anyhow::Error>((result, ready))
                 }
                 .await;
                 let (result, ready) = match admission {
                     Ok(pair) => pair,
+                    Err(error) if error.is::<ResponseSteered>() => {
+                        response.settle(Some("completion_steered"));
+                        stopped = true;
+                        break;
+                    }
                     Err(error) => {
                         admission_error = Some(error);
                         stopped = true;

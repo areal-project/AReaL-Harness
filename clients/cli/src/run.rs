@@ -21,6 +21,17 @@ pub fn emit(value: &Value) -> Result<()> {
     out.flush()?;
     Ok(())
 }
+fn terminal_subtype(success: bool, error: &Value) -> &'static str {
+    if success {
+        return "success";
+    }
+    if error["outcome"]["code"] == "AGENT_MAX_TURNS_EXCEEDED" {
+        "error_max_turns"
+    } else {
+        "error_during_execution"
+    }
+}
+
 fn inspection_tool_names(inspection: &Value) -> Result<Vec<String>> {
     inspection["tools"]
         .as_array()
@@ -218,6 +229,16 @@ fn output_result(args: &Cli, result: &Value) -> Result<()> {
 }
 async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec<Value>)> {
     let mut rpc = recovery::connect(local).await?;
+    let result = execute_session(args, local, &mut rpc).await;
+    rpc.close().await;
+    result
+}
+
+async fn execute_session(
+    args: &Cli,
+    local: &local::Local,
+    rpc: &mut Rpc,
+) -> Result<(i32, Vec<Value>)> {
     let capabilities = rpc
         .call("areal/capabilities", json!({"apiVersion":"areal.core.v1"}))
         .await?;
@@ -517,14 +538,15 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                  }
                  event=async { if let Some(e)=recovered.pop_front() {Some((e,true))} else {rpc.events.recv().await.map(|e|(e,false))} }=>{
                   let Some((event,from_snapshot))=event else {
-                    ensure!(outstanding>0 && reconnects<3, "Core event stream disconnected; original turn result is UNKNOWN");
+                    let cause = rpc.disconnect_reason().await;
+                    ensure!(outstanding>0 && reconnects<3, "Core event stream disconnected ({cause}); original turn result is UNKNOWN");
                     reconnects+=1;
                     let (new_rpc, snapshot)=tokio::time::timeout(Duration::from_secs(10), recovery::observe(local,&session,bounded)).await
                         .context("Core observation timed out; original turn result is UNKNOWN")?
-                        .context("Core event stream disconnected; original turn result is UNKNOWN")?;
+                        .with_context(||format!("Core event stream disconnected ({cause}); original turn result is UNKNOWN"))?;
                     let baseline=recovery::recover(&new_rpc,snapshot,&session,recovery::Tracked{accepted:&accepted,queued:&queued,settled:&settled,anchors:&anchors},args.include_native_events,bounded).await
                         .context("Core receipts could not be reconciled; original turn result is UNKNOWN")?;
-                    rpc=new_rpc;accepted=baseline.known;active=baseline.active;recovered=baseline.events;
+                    *rpc=new_rpc;accepted=baseline.known;active=baseline.active;recovered=baseline.events;
                     if let Some(turn) = &active {interrupted_streams.insert(turn.clone());}
                     pending.retain(|id,old| baseline.open_interactions.get(id)==Some(old));
                     for (id,request) in baseline.open_interactions {if !pending.contains_key(&id){recovered.push_back(json!({"method":"areal/interaction/requested","params":{"interaction":request}}));}}
@@ -556,7 +578,7 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                    let receipt;
                    // 原始用户项仍在热尾首位，才证明完成通知含整轮；事件可能重复、被撤销或完全没送达。
                    let t=if !from_snapshot && (after_gap || !recovery::complete_hot(&p["turn"],anchors.get(turn))) {
-                       receipt=recovery::completed_turn(&rpc,&session,turn,&anchors,args.include_native_events,bounded).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
+                       receipt=recovery::completed_turn(rpc,&session,turn,&anchors,args.include_native_events,bounded).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
                    } else {&p["turn"]};settled.insert(turn.to_owned());anchors.remove(turn);
                    let items=t["items"].as_array().context("Core receipt has no turn items")?;
                    let rounds=items.iter().filter(|i|i["type"]=="agentMessage").count();
@@ -564,7 +586,7 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                    let success=t["status"]=="completed"&&!failed;failed|=!success;outstanding=outstanding.saturating_sub(1);
                    if active.as_deref()==Some(turn){active=None;}pending.retain(|_,request|request["turnId"]!=turn);
                    let text=turn_result_text(t);
-                   let subtype=if success{"success"}else if t["error"]["message"].as_str().is_some_and(|m|m.contains("MAX_MODEL_ROUNDS")){"error_max_turns"}else{"error_during_execution"};
+                   let subtype=terminal_subtype(success, &t["error"]);
                    let mut result=json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":started.get(turn).map(|v|v.elapsed().as_millis()),"num_turns":rounds,"stop_reason":null});
                    if success {result["result"]=json!(text);} else {result["errors"]=json!([t["error"]["message"].as_str().unwrap_or(if t["status"]=="interrupted"{"Turn interrupted"}else{"Turn failed or output could not be represented"})]);}
                    if !t["error"].is_null(){result["error"]=t["error"].clone();}
