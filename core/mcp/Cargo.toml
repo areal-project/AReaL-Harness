@@ -34,3 +34,6 @@ tracing-subscriber.workspace = true
 axum.workspace = true
 tempfile.workspace = true
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
+
+[lints]
+workspace = true

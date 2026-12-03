@@ -27,3 +27,6 @@ httpdate = "1.0.3"
 
 [dev-dependencies]
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

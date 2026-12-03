@@ -826,7 +826,9 @@ impl Host {
         .await;
         match restored {
             Ok(source) => {
-                if let Some(existing) = self.subscriptions.sources.borrow().get(id).cloned() {
+                // 先克隆并释放 RefCell 借用再 await，避免并发任务重入 borrow_mut 触发 panic。
+                let existing = self.subscriptions.sources.borrow().get(id).cloned();
+                if let Some(existing) = existing {
                     source.close().await;
                     return Ok(existing);
                 }

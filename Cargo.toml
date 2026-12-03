@@ -10,6 +10,12 @@ rust-version = "1.94"
 license = "Apache-2.0"
 repository = "https://github.com/areal-project/AReaL-Harness"
 
+[workspace.lints.clippy]
+# 禁止跨 .await 持有 std 同步锁或 RefCell 借用（见 core/host/src/subscription/host.rs:829 实发缺陷与多起死锁修复），
+# 由本地 make lint / pre-push 与 CI rust-lint（-D warnings）统一拦截。
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+
 [workspace.dependencies]
 anyhow = "1.0.103"
 async-trait = "0.1.89"
