@@ -254,17 +254,18 @@ pub(super) async fn listen(
             let connection=tokio::select! {_=owner.lifetime.cancelled()=>break, result=listener.accept()=>result};
             let (socket, _) = match connection {
                 Ok(pair) => pair,
-                Err(cause) => {
-                    if last_accept_error.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5)) {
+                Err(_) => {
+                    if last_accept_error
+                        .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5))
+                    {
                         last_accept_error = Some(std::time::Instant::now());
-                        let diag = crate::fault_events::record(
+                        crate::fault_events::record_and_log(
                             "listenerAcceptError",
                             "host.subscription_transport",
                             "listener",
                             "subscription-proxy",
                             false,
                         );
-                        eprintln!("areal-host: transient subscription transport accept error [{diag}]: {cause}");
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     continue;

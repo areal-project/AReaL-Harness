@@ -53,9 +53,15 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
     let pending = match pending(home) {
         Ok(Some(pending)) => pending,
         Ok(None) => return Ok(false),
-        Err(cause) => {
+        Err(_) => {
             // host/update.json 损坏时保守保留 restart_pending=true，不崩溃离线状态查询。
-            eprintln!("host.updates: corrupt update.json during restart_pending check: {cause}");
+            crate::fault_events::record_and_log(
+                "updatePointerCorrupt",
+                "host.updates",
+                "update",
+                "update.json",
+                true,
+            );
             return Ok(true);
         }
     };
@@ -65,10 +71,14 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
         .unwrap_or(&pending.prepare_request_id);
     let record: Operation = match storage::read(&wire::operation_path(home, id)) {
         Ok(record) => record,
-        Err(cause) => {
+        Err(_) => {
             // 更新回执缺失或损坏时保留 UNKNOWN，不静默清除待重启标志也不崩溃离线查询。
-            eprintln!(
-                "host.updates: missing or unreadable update receipt {id} during restart_pending: {cause}"
+            crate::fault_events::record_and_log(
+                "updateReceiptUnreadable",
+                "host.updates",
+                "update",
+                id,
+                true,
             );
             return Ok(true);
         }
@@ -76,23 +86,69 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
     needs_restart(&record.receipt, env!("CARGO_PKG_VERSION"))
 }
 
+pub(super) struct ProtectedUpdateRefs {
+    pub ids: BTreeSet<String>,
+    /// 仅当 `host/update.json` 与其引用的整条更新/停止证据链均可解析且完整时为 `true`；
+    /// 为 `false` 时 GC 必须暂停裁剪 `host/operations/`，绝不误删未知引用的回执。
+    pub complete: bool,
+}
+
 /// 收集当前 `host/update.json` 引用的全部受保护操作 ID（prepare、apply 及关联 stopRequestId），
-/// 确保 24h 过期操作裁剪绝不提前删除仍在使用的更新或关联停止回执。
-pub(super) fn protected_update_operation_ids(home: &Path) -> BTreeSet<String> {
+/// 并严格按所有者类型校验引用完整性，确保 24h 过期操作裁剪绝不提前删除仍在使用的更新或关联停止回执。
+pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs {
     let mut ids = BTreeSet::new();
-    let Ok(Some(pending)) = pending(home) else {
-        return ids;
+    let pending = match pending(home) {
+        Ok(Some(pending)) => pending,
+        Ok(None) => {
+            return ProtectedUpdateRefs {
+                ids,
+                complete: true,
+            };
+        }
+        Err(_) => {
+            crate::fault_events::record_and_log(
+                "updatePointerCorrupt",
+                "host.gc",
+                "update",
+                "update.json",
+                true,
+            );
+            return ProtectedUpdateRefs {
+                ids,
+                complete: false,
+            };
+        }
     };
     ids.insert(pending.prepare_request_id.clone());
+    let mut complete = true;
     if let Some(apply_id) = &pending.apply_request_id {
         ids.insert(apply_id.clone());
-        if let Ok(record) = storage::read::<Operation>(&wire::operation_path(home, apply_id))
-            && let Some(stop_id) = record.receipt["stopRequestId"].as_str()
-        {
-            ids.insert(stop_id.to_owned());
+        match storage::read::<Operation>(&wire::operation_path(home, apply_id)) {
+            Ok(record) => {
+                if let Some(stop_id) = record.receipt["stopRequestId"].as_str() {
+                    ids.insert(stop_id.to_owned());
+                } else if record.evidence["stopDispatch"] == "started" {
+                    // stop 已派发但 apply 回执缺少 stopRequestId，无法穷举受保护的停止回执。
+                    complete = false;
+                }
+            }
+            Err(_) => {
+                // apply 回执缺失或损坏时无法解析关联的 stopRequestId，必须暂停 operations GC。
+                complete = false;
+            }
         }
     }
-    ids
+    ProtectedUpdateRefs { ids, complete }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum UpdateStopReservation {
+    /// 无未决更新占用，允许新更新与新停止。
+    None,
+    /// 存在可读且磁盘落盘的关联 stop 回执：仅允许以该 stop ID 进入原回执核对路径，绝不可落入新建停止。
+    ExistingStop(String),
+    /// 更新指针或关联回执缺失/损坏（UNKNOWN）：严格冻结一切冲突更新与停止准入。
+    BlockedUnknown,
 }
 
 fn needs_restart(receipt: &Value, running: &str) -> Result<bool> {
@@ -407,7 +463,7 @@ impl Host {
                     json!({"restartPending":false,"targetVersion":null,"prepareRequestId":null,"operation":null}),
                 );
             }
-            Err(cause) => {
+            Err(_) => {
                 return Ok(json!({
                     "restartPending": true,
                     "targetVersion": null,
@@ -419,7 +475,7 @@ impl Host {
                         "hostId": self.identity.host_id,
                         "generation": self.identity.generation,
                         "state": "admissionUnknown",
-                        "message": format!("Update pointer host/update.json is unreadable; conflicting updates blocked until reconciled: {cause}"),
+                        "message": "Update pointer host/update.json is unreadable; conflicting updates blocked until reconciled.",
                     }
                 }));
             }
@@ -428,8 +484,8 @@ impl Host {
             .apply_request_id
             .as_ref()
             .unwrap_or(&pending.prepare_request_id);
-        let operation = match self.receipt(id) {
-            Ok(Some(record)) => record.receipt,
+        let record = match self.receipt(id) {
+            Ok(Some(record)) => record,
             Ok(None) | Err(_) => {
                 // 回执缺失或不可读时保留原 ID 与 admissionUnknown，不崩溃状态查询也不静默清除指针。
                 let action = if pending.apply_request_id.is_some() {
@@ -454,40 +510,71 @@ impl Host {
                 }));
             }
         };
+        let mut operation = record.receipt;
+        if pending.apply_request_id.is_some()
+            && !matches!(operation["state"].as_str(), Some("completed" | "blocked"))
+            && record.evidence["stopDispatch"] == "started"
+        {
+            let stop_evidence_missing = match operation["stopRequestId"].as_str() {
+                Some(stop_id) => !matches!(self.receipt(stop_id), Ok(Some(_))),
+                None => true,
+            };
+            if stop_evidence_missing {
+                // apply 已派发停止但关联 stop 回执缺失或损坏：对外明确投影 admissionUnknown。
+                operation["state"] = json!("admissionUnknown");
+                operation["message"] = json!(
+                    "Associated stop receipt for controlled update is missing or unreadable; reconcile before starting a new update or stop."
+                );
+                return Ok(json!({
+                    "restartPending": true,
+                    "targetVersion": operation["targetVersion"],
+                    "prepareRequestId": pending.prepare_request_id,
+                    "operation": operation,
+                }));
+            }
+        }
         Ok(
             json!({"restartPending":needs_restart(&operation, &self.identity.executable_version).unwrap_or(true),"targetVersion":operation["targetVersion"],"prepareRequestId":pending.prepare_request_id,"operation":operation}),
         )
     }
 
-    pub(super) fn reserved_update_stop(&self) -> Result<Option<String>> {
+    pub(super) fn reserved_update_stop(&self) -> Result<UpdateStopReservation> {
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
-            Ok(None) => return Ok(None),
+            Ok(None) => return Ok(UpdateStopReservation::None),
             Err(_) => {
-                // 指针文件损坏时保留占用保护，阻止冲突的新更新或停止写入。
-                return Ok(Some("corrupt-update-pointer".into()));
+                // 指针文件损坏时冻结冲突更新与停止，绝不放行任何 ID 进入新建停止。
+                return Ok(UpdateStopReservation::BlockedUnknown);
             }
         };
         let Some(id) = pending.apply_request_id else {
-            return Ok(None);
+            // prepare-only 指针仍须核验原 prepare 回执可读，防止回执缺失时新 prepare 静默覆盖旧指针。
+            return match self.receipt(&pending.prepare_request_id) {
+                Ok(Some(_)) => Ok(UpdateStopReservation::None),
+                Ok(None) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+            };
         };
         let record = match self.receipt(&id) {
             Ok(Some(record)) => record,
             Ok(None) | Err(_) => {
-                // 原 apply 回执缺失或损坏时保留 UNKNOWN 占用，阻止发起冲突新更新或停止。
-                return Ok(Some(id));
+                // 原 apply 回执缺失或损坏时严格冻结冲突更新/停止，绝不把 apply ID 放行给 stop_host_new()。
+                return Ok(UpdateStopReservation::BlockedUnknown);
             }
         };
         if matches!(
             record.receipt["state"].as_str(),
             Some("completed" | "blocked")
         ) {
-            return Ok(None);
+            return Ok(UpdateStopReservation::None);
         }
-        Ok(record.receipt["stopRequestId"]
-            .as_str()
-            .map(str::to_owned)
-            .or(Some(id)))
+        let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
+            return Ok(UpdateStopReservation::BlockedUnknown);
+        };
+        // 仅当关联 stop 回执本身可读且存在于磁盘时，才允许以该 stop ID 进入原回执核对路径。
+        match self.receipt(stop_id) {
+            Ok(Some(_)) => Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned())),
+            Ok(None) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+        }
     }
 
     pub(super) async fn update(&self, input: Request) -> Result<Value> {
@@ -530,7 +617,7 @@ impl Host {
         require_upgrade(&input.target_version, &self.identity.executable_version)
             .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
         ensure!(
-            self.reserved_update_stop()?.is_none(),
+            matches!(self.reserved_update_stop()?, UpdateStopReservation::None),
             wire::error(
                 "stopInProgress",
                 "reconcile original update before new intent"
@@ -801,10 +888,14 @@ impl Host {
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
             Ok(None) => return Ok(()),
-            Err(cause) => {
+            Err(_) => {
                 // 指针文件损坏时允许 Host 正常启动服务健康项目，同时保留损坏文件以阻断冲突更新。
-                eprintln!(
-                    "host.updates: unreadable host/update.json during startup; preserving pointer and blocking conflicting updates: {cause}"
+                crate::fault_events::record_and_log(
+                    "updatePointerCorrupt",
+                    "host.startup",
+                    "update",
+                    "update.json",
+                    true,
                 );
                 return Ok(());
             }
@@ -825,8 +916,12 @@ impl Host {
             Ok(Some(record)) => record,
             Ok(None) | Err(_) => {
                 // 回执缺失或不可读：绝不崩溃 Host 启动，也绝不清除 host/update.json，保留 UNKNOWN 阻止冲突更新/停止。
-                eprintln!(
-                    "host.updates: update receipt {id} missing or unreadable at startup; preserving UNKNOWN state in host/update.json"
+                crate::fault_events::record_and_log(
+                    "updateReceiptUnreadable",
+                    "host.startup",
+                    "update",
+                    &id,
+                    true,
                 );
                 return Ok(());
             }
@@ -845,20 +940,34 @@ impl Host {
             return Ok(());
         }
         let Ok(target) = serde_json::from_value::<Target>(record.evidence["target"].clone()) else {
-            eprintln!(
-                "host.updates: unreadable target metadata for {id}; preserving UNKNOWN state"
+            crate::fault_events::record_and_log(
+                "updateTargetUnreadable",
+                "host.startup",
+                "update",
+                &id,
+                true,
             );
             return Ok(());
         };
         let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
-            eprintln!("host.updates: missing stopRequestId for {id}; preserving UNKNOWN state");
+            crate::fault_events::record_and_log(
+                "updateStopIdMissing",
+                "host.startup",
+                "update",
+                &id,
+                true,
+            );
             return Ok(());
         };
         let stop = match self.receipt(stop_id) {
             Ok(stop) => stop,
-            Err(cause) => {
-                eprintln!(
-                    "host.updates: unreadable stop receipt {stop_id} for update {id}; preserving UNKNOWN state: {cause}"
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "updateStopReceiptUnreadable",
+                    "host.startup",
+                    "update",
+                    stop_id,
+                    true,
                 );
                 return Ok(());
             }
@@ -884,17 +993,14 @@ impl Host {
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
             Ok(None) => return Ok(()),
-            Err(cause) => {
+            Err(_) => {
                 // 损坏的 update.json 已在启动期保留为 UNKNOWN，关闭 Host 时不阻止正常退出，也不执行切换。
-                let diag = crate::fault_events::record(
+                crate::fault_events::record_and_log(
                     "updatePointerCorrupt",
                     "host.shutdown",
                     "update",
                     "update.json",
                     true,
-                );
-                eprintln!(
-                    "host.updates: unreadable host/update.json during shutdown [{diag}]; skipping exec_update: {cause}"
                 );
                 return Ok(());
             }
@@ -905,15 +1011,12 @@ impl Host {
         let mut record = match self.receipt(&id) {
             Ok(Some(record)) => record,
             Ok(None) | Err(_) => {
-                let diag = crate::fault_events::record(
+                crate::fault_events::record_and_log(
                     "updateReceiptUnreadable",
                     "host.shutdown",
                     "update",
                     &id,
                     true,
-                );
-                eprintln!(
-                    "host.updates: missing or unreadable update receipt {id} during shutdown [{diag}]; skipping exec_update"
                 );
                 return Ok(());
             }

@@ -471,8 +471,8 @@ impl Vault {
         self.run(json!({"slots":[account,transport]}), move |worker| {
             let mut account = worker.state_seed(&account, account_seed)?;
             let mut transport = worker.state_seed(&transport, transport_seed)?;
-            worker.recover(&mut account)?;
-            worker.recover(&mut transport)?;
+            worker.recover_for_write(&mut account)?;
+            worker.recover_for_write(&mut transport)?;
             ensure!(account.revision == account_revision && transport.revision == transport_revision
                 && transport.entry_id.as_deref() == Some(&transport_entry)
                 && worker.subscription_owner(&source)?.is_none(),
@@ -613,49 +613,131 @@ impl Vault {
             .join("host/vault-operations")
             .join(format!("{id}.json"))
     }
+    /// 按所有者 `SlotState` 严格扫描所有 `vault-slots/*.json` 中被引用的回执 ID；
+    /// 任一槽位文件损坏或结构不合法时返回 `complete = false`，通知 GC 暂停裁剪 `vault-operations/`。
+    pub(crate) fn protected_slot_operation_ids(
+        home: &Path,
+    ) -> Result<(std::collections::BTreeSet<String>, bool)> {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut complete = true;
+        let dir = home.join("host/vault-slots");
+        if !dir.exists() {
+            return Ok((ids, true));
+        }
+        for path in storage::json_records(&dir, false)? {
+            match storage::read::<SlotState>(&path) {
+                Ok(slot_state) => {
+                    if let Some(receipt) = &slot_state.receipt {
+                        if let Some(id) = receipt["requestId"].as_str() {
+                            ids.insert(id.to_owned());
+                        } else {
+                            complete = false;
+                        }
+                    }
+                }
+                Err(_) => {
+                    complete = false;
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record_and_log(
+                        "vaultSlotCorrupt",
+                        "host.gc",
+                        "vaultSlot",
+                        name,
+                        true,
+                    );
+                }
+            }
+        }
+        Ok((ids, complete))
+    }
+
     fn recover(&self, state: &mut SlotState) -> Result<()> {
+        let _ = self.recover_with_status(state)?;
+        Ok(())
+    }
+
+    fn recover_for_write(&self, state: &mut SlotState) -> Result<()> {
+        if self.recover_with_status(state)? {
+            return Err(error(
+                "operationPending",
+                "an earlier vault operation receipt is unreadable; inspect before mutating",
+            ));
+        }
+        Ok(())
+    }
+
+    fn recover_with_status(&self, state: &mut SlotState) -> Result<bool> {
         self.idle()?;
+        let mut unreadable_found = false;
         if let Some(receipt) = &state.receipt {
             let id = receipt["requestId"]
                 .as_str()
                 .ok_or_else(|| error("invalidRequest", "missing vault requestId"))?;
             wire::request_id(id)?;
             let path = self.operation_path(id);
-            if !path.exists() || storage::read::<Value>(&path)? != *receipt {
+            if !path.exists() || storage::read::<Value>(&path).ok().as_ref() != Some(receipt) {
                 self.save_operation(receipt)?;
             }
         }
         for path in storage::json_records(&self.home.join("host/vault-operations"), false)? {
-            let mut receipt: Value = match storage::read(&path) {
-                Ok(receipt) => receipt,
-                Err(cause) => {
-                    // 隔离单个损坏的 vault-operations 回执，保留原文件不删除，避免拖垮其余槽位恢复。
+            let mut receipt: Value = match storage::read::<Value>(&path) {
+                Ok(receipt) if receipt.is_object() && receipt["state"].is_string() => receipt,
+                _ => {
+                    // 保留损坏的 vault-operations 原件不删除：安全读取可继续，但写入路径必须保守冻结。
+                    unreadable_found = true;
                     let name = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown");
-                    let diag = crate::fault_events::record(
+                    crate::fault_events::record_and_log(
                         "vaultOperationCorrupt",
                         "host.vault",
                         "vaultOperation",
                         name,
                         true,
                     );
-                    eprintln!(
-                        "areal-host: isolating corrupt vault operation {name} [{diag}] during recover: {cause}"
-                    );
                     continue;
                 }
             };
-            if receipt["state"] != "acceptedPending"
-                || receipt["slot"] != serde_json::to_value(&state.slot)?
-            {
+            if receipt["state"] != "acceptedPending" {
                 continue;
             }
-            let id = receipt["entryId"]
-                .as_str()
-                .ok_or_else(|| error("invalidRequest", "missing pending vault entryId"))?
-                .to_owned();
+            if !receipt["slot"].is_object() {
+                unreadable_found = true;
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown");
+                crate::fault_events::record_and_log(
+                    "vaultOperationCorrupt",
+                    "host.vault",
+                    "vaultOperation",
+                    name,
+                    true,
+                );
+                continue;
+            }
+            if receipt["slot"] != serde_json::to_value(&state.slot)? {
+                continue;
+            }
+            let Some(id) = receipt["entryId"].as_str().map(str::to_owned) else {
+                unreadable_found = true;
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown");
+                crate::fault_events::record_and_log(
+                    "vaultOperationCorrupt",
+                    "host.vault",
+                    "vaultOperation",
+                    name,
+                    true,
+                );
+                continue;
+            };
             let value = self.read(&id)?;
             let failure = if receipt["previousRevision"] != state.revision {
                 Some(("revisionConflict", "vault revision changed before recovery"))
@@ -681,7 +763,7 @@ impl Vault {
             self.save_state(state)?;
             self.save_operation(&receipt)?;
         }
-        Ok(())
+        Ok(unreadable_found)
     }
     pub fn operation(&self, id: &str, migration: &Migration) -> Result<Option<Value>> {
         wire::request_id(id)?;
@@ -805,7 +887,7 @@ impl Vault {
         native_subscription: bool,
     ) -> Result<Value> {
         let mut state = self.state_seed(&input.slot, seed)?;
-        self.recover(&mut state)?;
+        self.recover_for_write(&mut state)?;
         if let Some(previous) = Self::operation_offline(&self.home, &input.request_id)? {
             if previous["slot"] != serde_json::to_value(&input.slot)?
                 || previous["previousRevision"] != input.expected_revision
@@ -1878,5 +1960,45 @@ mod tests {
                 .to_string()
                 .contains("requestConflict")
         );
+    }
+
+    #[test]
+    fn corrupt_vault_operation_allows_safe_reads_but_blocks_conflicting_replace() {
+        let f = Fixture::new();
+        let id1 = uuid::Uuid::new_v4().to_string();
+        let receipt = f.replace(&id1, 0, json!({"refreshToken": "v1"})).unwrap();
+        assert_eq!(receipt["revision"], 1);
+
+        // 写入一条不可读的 vault-operations 文件（可能是未恢复的 acceptedPending 写入）。
+        let bad = f
+            .migration
+            .vault
+            .home
+            .join("host/vault-operations/corrupt-pending.json");
+        std::fs::write(&bad, b"{corrupt-vault-op").unwrap();
+
+        // 安全读取仍可正常工作。
+        let read = f
+            .migration
+            .vault
+            .dispatch(
+                "vault.read",
+                json!({"slot": f.slot}),
+                "generation",
+                &f.migration,
+            )
+            .unwrap();
+        assert_eq!(read["revision"], 1);
+
+        // 新写入必须按 UNKNOWN 保守返回 operationPending，绝不越过不可读回执提交。
+        let id2 = uuid::Uuid::new_v4().to_string();
+        let err = f
+            .replace(&id2, 1, json!({"refreshToken": "v2"}))
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "operationPending"
+        );
+        assert_eq!(std::fs::read(&bad).unwrap(), b"{corrupt-vault-op");
     }
 }

@@ -86,8 +86,9 @@ impl State {
                 })
     }
     fn serialized_len(&self) -> usize {
+        // storage::write 会在 JSON 末尾追加一个 `\n`，裁剪预算需计入该字节，保证落盘体积严格小于 192 KiB。
         serde_json::to_vec(self)
-            .map(|v| v.len())
+            .map(|v| v.len().saturating_add(1))
             .unwrap_or(usize::MAX)
     }
     /// 按时间滚动裁剪最旧的 turns / skills / days，保证序列化后始终严格小于 192 KiB。

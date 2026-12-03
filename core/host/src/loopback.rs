@@ -317,6 +317,8 @@ pub(super) struct Listener {
     host: Rc<Host>,
     listener: Option<TcpListener>,
     connections: JoinSet<()>,
+    last_accept_error: Option<std::time::Instant>,
+    accept_backoff_until: Option<tokio::time::Instant>,
 }
 impl Drop for Listener {
     fn drop(&mut self) {
@@ -384,6 +386,8 @@ pub(super) async fn bind(host: Rc<Host>, enabled: bool) -> Result<Listener> {
         host,
         listener,
         connections: JoinSet::new(),
+        last_accept_error: None,
+        accept_backoff_until: None,
     })
 }
 impl Listener {
@@ -391,8 +395,19 @@ impl Listener {
         let Some(listener) = &self.listener else {
             return std::future::pending().await;
         };
-        let mut last_accept_error: Option<std::time::Instant> = None;
         loop {
+            if let Some(until) = self.accept_backoff_until {
+                if tokio::time::Instant::now() < until {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(until) => {
+                            self.accept_backoff_until = None;
+                        }
+                        _ = self.connections.join_next(), if !self.connections.is_empty() => {}
+                    }
+                    continue;
+                }
+                self.accept_backoff_until = None;
+            }
             tokio::select! {
                 accepted = listener.accept() => match accepted {
                     Ok((stream, peer)) => {
@@ -401,20 +416,20 @@ impl Listener {
                         let host = self.host.clone();
                         self.connections.spawn_local(async move { let _ = connection(host, stream).await; });
                     }
-                    Err(cause) => {
-                        // 瞬态 accept 错误（如 EMFILE/ECONNRESET）节流记录并短退避，避免击垮共享 Host。
-                        if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
-                            last_accept_error = Some(std::time::Instant::now());
-                            let diag = crate::fault_events::record(
+                    Err(_) => {
+                        // 瞬态 accept 错误（如 EMFILE/ECONNRESET）跨 select 轮次保持节流与退避，避免外层取消重置计时器。
+                        if self.last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                            self.last_accept_error = Some(std::time::Instant::now());
+                            crate::fault_events::record_and_log(
                                 "listenerAcceptError",
                                 "host.loopback",
                                 "listener",
                                 "loopback",
                                 false,
                             );
-                            eprintln!("areal-host: transient loopback accept error [{diag}]: {cause}");
                         }
-                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        self.accept_backoff_until =
+                            Some(tokio::time::Instant::now() + Duration::from_millis(50));
                     }
                 },
                 _ = self.connections.join_next(), if !self.connections.is_empty() => {}

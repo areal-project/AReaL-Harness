@@ -565,7 +565,12 @@ impl BotGatewayService {
         Ok(json!({ "status": status }))
     }
 
-    pub(crate) async fn auth(&self, is_register: bool, payload: Value) -> Result<Value> {
+    async fn auth_tracked(
+        &self,
+        is_register: bool,
+        payload: Value,
+        dispatched: Option<&AtomicBool>,
+    ) -> Result<Value> {
         let (start_epoch, base_url, api_token) = {
             let _guard = self.state_lock.lock().unwrap();
             let resolved = self.store.resolve()?;
@@ -578,6 +583,10 @@ impl BotGatewayService {
             "/api/v1/auth/login"
         };
 
+        // 仅在配置校验完成、即将向远端发送 HTTP 请求时标记已派发，避免本地配置失败误落为 submissionUnknown。
+        if let Some(flag) = dispatched {
+            flag.store(true, Ordering::Release);
+        }
         let resp = match self
             .http
             .request(
@@ -666,7 +675,12 @@ impl BotGatewayService {
         }))
     }
 
+    #[cfg(test)]
     pub(crate) async fn logout(&self) -> Result<Value> {
+        self.logout_tracked(None).await
+    }
+
+    async fn logout_tracked(&self, dispatched: Option<&AtomicBool>) -> Result<Value> {
         let (base_url, api_token, old_session, logout_epoch) = {
             let _guard = self.state_lock.lock().unwrap();
             let resolved = match self.store.resolve() {
@@ -684,6 +698,9 @@ impl BotGatewayService {
             let old = creds.session_token.take();
             let mut state = self.store.load_state()?;
             state.user = None;
+            if let Some(flag) = dispatched {
+                flag.store(true, Ordering::Release);
+            }
             self.store.commit(&state, &creds)?;
             (resolved.gateway_url, resolved.api_token, old, next_epoch)
         };
@@ -1186,17 +1203,11 @@ async fn dispatch_tracked(
             if let Some(tz) = opt_str(params, "timezone")?.filter(|s| !s.trim().is_empty()) {
                 payload["timezone"] = json!(tz.trim());
             }
-            if let Some(flag) = dispatched {
-                flag.store(true, Ordering::Release);
-            }
-            service.auth(operation == "register", payload).await
+            service
+                .auth_tracked(operation == "register", payload, dispatched)
+                .await
         }
-        "logout" => {
-            if let Some(flag) = dispatched {
-                flag.store(true, Ordering::Release);
-            }
-            service.logout().await
-        }
+        "logout" => service.logout_tracked(dispatched).await,
         "reconnectStream" => service.reconnect_stream(),
         "request" if method == "bots.read" => {
             let path = req_str(params, "path")?;

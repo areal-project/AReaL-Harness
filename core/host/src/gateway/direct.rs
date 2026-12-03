@@ -537,17 +537,16 @@ impl DirectOwner {
                             tokio::select! { _ = stop.cancelled() => {}, _ = connection => {} }
                         });
                     }
-                    Err(cause) => {
+                    Err(_) => {
                         if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                             last_accept_error = Some(std::time::Instant::now());
-                            let diag = crate::fault_events::record(
+                            crate::fault_events::record_and_log(
                                 "listenerAcceptError",
                                 "host.gateway.direct",
                                 "listener",
                                 "direct",
                                 false,
                             );
-                            eprintln!("areal-host: transient direct listener accept error [{diag}]: {cause}");
                         }
                         tokio::time::sleep(Duration::from_millis(50)).await;
                     }

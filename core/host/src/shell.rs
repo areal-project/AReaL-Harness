@@ -362,17 +362,13 @@ fn snapshot_with_isolation(
                     projects = staged;
                     navigation.push(entry);
                 }
-                Err(cause) => {
-                    let diag = crate::fault_events::record(
+                Err(_) => {
+                    crate::fault_events::record_and_log(
                         "navigationSourceCorrupt",
                         "host.shell",
                         "navigationSource",
                         &source.source_id,
                         true,
-                    );
-                    eprintln!(
-                        "areal-host: isolating corrupt navigation source {} [{diag}]: {cause}",
-                        source.source_id
                     );
                     navigation.push(SourceNavigation {
                         provider_revision: None,

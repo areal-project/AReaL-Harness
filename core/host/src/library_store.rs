@@ -58,15 +58,12 @@ pub(super) fn change(
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("library.json");
-                let diag = crate::fault_events::record(
+                crate::fault_events::record_and_log(
                     "libraryQuarantined",
                     "host.library_store",
                     "library",
                     name,
                     true,
-                );
-                eprintln!(
-                    "host.library_store: backed up corrupt library.json to {name} [{diag}] before applying repair"
                 );
                 repaired_from_corrupt = true;
                 default_library_state()

@@ -1,8 +1,8 @@
-//! Host 最小爆炸路径的结构化故障与隔离事件环形缓冲；仅记录白名单元数据，绝不落原始路径、正文或凭据。
+//! Host 最小爆炸路径的结构化故障与隔离事件环形缓冲；仅记录白名单元数据，绝不落原始路径、文件名、正文或凭据。
+use areal_local_service::storage;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
-    path::Path,
     sync::{Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -33,26 +33,63 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 将任意资源标识收缩为非路径、短长度的白名单标识，防止本机绝对路径或敏感正文进入诊断事件。
+fn is_fixed_allowlisted_resource(candidate: &str) -> bool {
+    matches!(
+        candidate,
+        "unknown"
+            | "update.json"
+            | "stop.json"
+            | "library.json"
+            | "gateway.json"
+            | "gateway-credentials.json"
+            | "analytics.json"
+            | "control.sock"
+            | "loopback"
+            | "direct"
+            | "subscription-proxy"
+            | "restore"
+            | "close"
+            | "credential-io"
+    )
+}
+
+fn is_opaque_identifier(candidate: &str) -> bool {
+    if uuid::Uuid::parse_str(candidate).is_ok() {
+        return true;
+    }
+    // 64 位小写 hex 摘要（不携带原始语义文本）
+    candidate.len() == 64
+        && candidate
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// 将资源标识严格归一化为固定白名单、不透明 UUID/SHA256，或短哈希摘要；
+/// 任何用户文件名、项目名或路径均绝不以明文进入诊断环或 stderr。
 pub(crate) fn safe_resource_id(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "unknown".into();
     }
-    let candidate = Path::new(trimmed)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(trimmed);
-    let sanitized: String = candidate
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ':'))
-        .take(96)
-        .collect();
-    if sanitized.is_empty() {
-        "unknown".into()
-    } else {
-        sanitized
+    if is_fixed_allowlisted_resource(trimmed) || is_opaque_identifier(trimmed) {
+        return trimmed.to_owned();
     }
+    let digest = storage::digest(trimmed.as_bytes());
+    format!("id:{}", &digest[..16])
+}
+
+/// 生成不含原始路径与反序列化正文的结构化故障日志行，供隔离分支统一输出到 stderr。
+pub(crate) fn format_diagnostic_line(
+    code: &str,
+    scope: &str,
+    resource_kind: &str,
+    resource_id: &str,
+    diagnostic_id: &str,
+) -> String {
+    let safe_res = safe_resource_id(resource_id);
+    format!(
+        "areal-host: fault code={code} scope={scope} kind={resource_kind} resource={safe_res} diag={diagnostic_id}"
+    )
 }
 
 pub(crate) fn record(
@@ -81,6 +118,21 @@ pub(crate) fn record(
     diagnostic_id
 }
 
+pub(crate) fn record_and_log(
+    code: &str,
+    scope: &str,
+    resource_kind: &str,
+    resource_id: &str,
+    quarantined: bool,
+) -> String {
+    let diag = record(code, scope, resource_kind, resource_id, quarantined);
+    eprintln!(
+        "{}",
+        format_diagnostic_line(code, scope, resource_kind, resource_id, &diag)
+    );
+    diag
+}
+
 #[allow(dead_code)]
 pub(crate) fn snapshot() -> Vec<FaultEvent> {
     ring()
@@ -94,17 +146,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn safe_resource_id_strips_parent_paths_and_unsafe_characters() {
-        assert_eq!(
-            safe_resource_id("/var/tmp/private-repo/host/projects/proj_1.json"),
-            "proj_1.json"
-        );
+    fn safe_resource_id_hashes_arbitrary_filenames_and_preserves_allowlisted_tokens() {
+        assert_eq!(safe_resource_id("update.json"), "update.json");
         assert_eq!(safe_resource_id("   "), "unknown");
+        let uuid = "11111111-2222-4333-8444-555555555555";
+        assert_eq!(safe_resource_id(uuid), uuid);
+
+        // 任意带业务/客户名的文件名绝不原样落入事件或日志行。
+        let private_name = "/var/tmp/private-repo/host/projects/secret-customer-acme.json";
+        let hashed = safe_resource_id(private_name);
+        assert!(hashed.starts_with("id:"));
+        assert!(!hashed.contains("secret"));
+        assert!(!hashed.contains("acme"));
+
         let id = record(
             "projectRegistrationCorrupt",
             "host.startup",
             "project",
-            "/var/tmp/secret/proj-a.json",
+            private_name,
             true,
         );
         let events = snapshot();
@@ -112,7 +171,18 @@ mod tests {
             .iter()
             .find(|event| event.diagnostic_id == id)
             .expect("recorded fault event");
-        assert_eq!(entry.resource_id, "proj-a.json");
+        assert_eq!(entry.resource_id, hashed);
         assert!(entry.quarantined);
+
+        let line = format_diagnostic_line(
+            "projectRegistrationCorrupt",
+            "host.startup",
+            "project",
+            private_name,
+            &id,
+        );
+        assert!(!line.contains("secret-customer-acme"));
+        assert!(!line.contains("/var/tmp"));
+        assert!(line.contains("code=projectRegistrationCorrupt"));
     }
 }

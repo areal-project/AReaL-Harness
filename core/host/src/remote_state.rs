@@ -508,20 +508,17 @@ impl RemoteState {
         for path in storage::json_records(&home.join("host/remote-operations"), false)? {
             let receipt: Value = match storage::read(&path) {
                 Ok(receipt) => receipt,
-                Err(cause) => {
+                Err(_) => {
                     let name = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown");
-                    let diag = crate::fault_events::record(
+                    crate::fault_events::record_and_log(
                         "remoteOperationCorrupt",
                         "host.remote",
                         "remoteOperation",
                         name,
                         true,
-                    );
-                    eprintln!(
-                        "host.remote: isolating corrupt remote operation {name} [{diag}] during selected_source: {cause}"
                     );
                     continue;
                 }
@@ -1135,21 +1132,18 @@ impl RemoteState {
         for path in storage::json_records(&self.home.join("host/remote-operations"), true)? {
             let mut receipt: Value = match storage::read(&path) {
                 Ok(receipt) => receipt,
-                Err(cause) => {
+                Err(_) => {
                     // 保留损坏的远程操作回执原件不删改，仅隔离跳过以免拖垮 Host 恢复。
                     let name = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown");
-                    let diag = crate::fault_events::record(
+                    crate::fault_events::record_and_log(
                         "remoteOperationCorrupt",
                         "host.remote",
                         "remoteOperation",
                         name,
                         true,
-                    );
-                    eprintln!(
-                        "host.remote: isolating corrupt remote operation {name} [{diag}] during recover: {cause}"
                     );
                     continue;
                 }

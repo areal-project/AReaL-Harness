@@ -324,27 +324,24 @@ impl Journal {
         for path in storage::json_records(&journal.root.join("records"), true)? {
             match read_large::<Record>(&path).and_then(|record| journal.recover(&record)) {
                 Ok(()) => {}
-                Err(cause) => {
+                Err(_) => {
                     // 单项目 journal 文件损坏时严禁删除或改名（避免 ensure_empty 初始化空日志重放），
                     // 仅记录损坏路径并在内存中冻结该项目写入，其余健康项目照常运行。
                     let name = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown");
-                    let diag = crate::fault_events::record(
+                    crate::fault_events::record_and_log(
                         "journalRecordCorrupt",
                         "host.journal",
                         "journalRecord",
                         name,
                         true,
                     );
-                    eprintln!(
-                        "host.journal: isolating corrupt project journal {name} [{diag}]: {cause}"
-                    );
                     journal
                         .corrupt_paths
                         .borrow_mut()
-                        .insert(path, cause.to_string());
+                        .insert(path, "corrupt journal record".into());
                 }
             }
         }
@@ -352,30 +349,34 @@ impl Journal {
             match storage::read::<Prepared>(&path) {
                 Ok(operation) => {
                     if operation.receipt["state"] == "prepared" {
-                        if let Err(cause) = journal.expire(operation) {
-                            eprintln!(
-                                "host.journal: failed to expire prepared journal op {}: {cause}",
-                                path.display()
+                        if journal.expire(operation).is_err() {
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            crate::fault_events::record_and_log(
+                                "journalOperationExpireFailed",
+                                "host.journal",
+                                "journalOperation",
+                                name,
+                                false,
                             );
                         }
                     } else if storage::past_retention(&path)? {
                         let _ = std::fs::remove_file(&path);
                     }
                 }
-                Err(cause) => {
+                Err(_) => {
                     let name = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown");
-                    let diag = crate::fault_events::record(
+                    crate::fault_events::record_and_log(
                         "journalOperationCorrupt",
                         "host.journal",
                         "journalOperation",
                         name,
                         true,
-                    );
-                    eprintln!(
-                        "host.journal: skipping corrupt journal operation {name} [{diag}]: {cause}"
                     );
                 }
             }

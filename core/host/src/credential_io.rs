@@ -40,6 +40,8 @@ pub(crate) enum Request {
     Hold,
     #[cfg(test)]
     Hang,
+    #[cfg(test)]
+    ReplyThenHang,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,9 +292,36 @@ pub(crate) fn execute_with_cancel(
         } => DEFAULT_READ_TIMEOUT,
         Request::Write { .. } => DEFAULT_WRITE_TIMEOUT,
         #[cfg(test)]
-        Request::Hold | Request::Hang => DEFAULT_READ_TIMEOUT,
+        Request::Hold | Request::Hang | Request::ReplyThenHang => DEFAULT_READ_TIMEOUT,
     };
     execute_with_options(owner, authority, request, timeout, cancel)
+}
+
+/// 将子进程退出回收纳入同一截止时间与取消信号，只有真正拿到内核 `ExitStatus`（退出证明）才允许返回。
+fn reap_helper_with_deadline(
+    child: &mut Child,
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+    force_kill_immediately: bool,
+) -> Result<(std::process::ExitStatus, bool)> {
+    if !force_kill_immediately {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok((status, false));
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    match child.kill() {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {}
+        Err(err) => return Err(err.into()),
+    }
+    let status = child.wait()?;
+    Ok((status, true))
 }
 
 pub(crate) fn execute_with_options(
@@ -339,8 +368,38 @@ pub(crate) fn execute_with_options(
     drop(channel);
     match response {
         Ok(Some(reply)) => {
-            // 正常收到回包后仍等待子进程彻底退出，确认无残留写者。
-            let exited = child.wait()?;
+            // 回复到达后仍按同一 deadline/cancel 等待退出证明；若子进程在回包后挂死则强杀并 wait() 回收。
+            let (exited, killed) = reap_helper_with_deadline(&mut child, deadline, cancel, false)
+                .map_err(|_| {
+                error(
+                    "storageLocked",
+                    "credential helper exit could not be verified",
+                )
+            })?;
+            if killed {
+                crate::fault_events::record_and_log(
+                    if is_write {
+                        "credentialWriteExitTimeout"
+                    } else {
+                        "credentialReadExitTimeout"
+                    },
+                    "host.credential_io",
+                    "helper",
+                    "credential-io",
+                    false,
+                );
+                return if is_write {
+                    Err(error(
+                        "outcomeUnknown",
+                        "credential write helper hung after replying and was terminated; inspect original operation receipt",
+                    ))
+                } else {
+                    Err(error(
+                        "storageTimeout",
+                        "credential helper hung after replying and was terminated",
+                    ))
+                };
+            }
             ensure!(
                 exited.success(),
                 error("storageLocked", "credential helper exited without a result")
@@ -348,10 +407,15 @@ pub(crate) fn execute_with_options(
             reply_value(reply)
         }
         Ok(None) => {
-            // 超时或关机取消：先强杀自己拉起的 helper 并 wait() 拿到退出证明，再返回并释放准入/锁。
-            let _ = child.kill();
-            let _ = child.wait();
-            let diag = crate::fault_events::record(
+            // 超时或关机取消：先强杀自己拉起的 helper 并校验 wait() 退出证明，再返回并释放准入/锁。
+            let (_status, _) = reap_helper_with_deadline(&mut child, deadline, cancel, true)
+                .map_err(|_| {
+                    error(
+                        "storageLocked",
+                        "credential helper exit could not be verified after timeout",
+                    )
+                })?;
+            crate::fault_events::record_and_log(
                 if is_write {
                     "credentialWriteTimeout"
                 } else {
@@ -361,9 +425,6 @@ pub(crate) fn execute_with_options(
                 "helper",
                 "credential-io",
                 false,
-            );
-            eprintln!(
-                "areal-host: credential helper timed out or cancelled [{diag}]; child reaped"
             );
             if is_write {
                 // 写入可能已在钥匙串生效：保留 UNKNOWN，绝不伪装为未写入。
@@ -379,9 +440,14 @@ pub(crate) fn execute_with_options(
             }
         }
         Err(_) => {
-            // 连接异常中断也要强制回收子进程后再返回，确保继承的 host.lock 已释放。
-            let _ = child.kill();
-            let _ = child.wait();
+            // 连接异常中断也要强制回收子进程并取得退出证明后再返回，确保继承的 host.lock 已释放。
+            let (_status, _) = reap_helper_with_deadline(&mut child, deadline, cancel, true)
+                .map_err(|_| {
+                    error(
+                        "storageLocked",
+                        "credential helper exit could not be verified after channel error",
+                    )
+                })?;
             if is_write {
                 Err(error(
                     "outcomeUnknown",
@@ -751,7 +817,7 @@ where
             "credential entry has no Host admission evidence"
         ),
         #[cfg(test)]
-        Request::Hold | Request::Hang => {}
+        Request::Hold | Request::Hang | Request::ReplyThenHang => {}
     }
     let request = invocation.request;
     let response = match request {
@@ -794,6 +860,20 @@ where
         Request::Hang => loop {
             std::thread::sleep(Duration::from_secs(60));
         },
+        #[cfg(test)]
+        Request::ReplyThenHang => {
+            send(
+                channel,
+                &Reply {
+                    status: 0,
+                    value: None,
+                    diagnostic: None,
+                },
+            )?;
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        }
     };
     send(channel, &response)
 }
@@ -1238,6 +1318,49 @@ mod tests {
             "cancel should reap helper promptly instead of waiting full timeout"
         );
         let _ = root;
+    }
+
+    #[test]
+    fn execute_with_options_reaps_helper_that_hangs_after_replying() {
+        let Fixture {
+            root,
+            owner,
+            authority,
+        } = Fixture::new();
+        let path = root.path().join("host.lock");
+        let started = Instant::now();
+        let err = execute_with_options(
+            Some(&owner),
+            Some(&authority),
+            Request::ReplyThenHang,
+            Duration::from_millis(250),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "storageTimeout"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "post-reply hang must be terminated under the same deadline"
+        );
+        drop(owner);
+        let contender = areal_local_service::storage::open_private(&path, false).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match contender.try_lock_exclusive() {
+                Ok(()) => break,
+                Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "post-reply hung helper retained host.lock"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(cause) => panic!("lock probe failed: {cause}"),
+            }
+        }
     }
 
     #[test]

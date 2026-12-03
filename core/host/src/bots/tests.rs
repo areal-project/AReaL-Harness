@@ -1303,3 +1303,35 @@ async fn logout_and_configure_recover_from_corrupt_bot_config() {
         b"{broken-gateway"
     );
 }
+
+#[tokio::test]
+async fn pre_dispatch_auth_config_failure_allows_same_command_id_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let store = GatewayConfigStore::with_gateway_urls(root.path(), None, None);
+    let service = BotGatewayService::load(store).unwrap();
+    let params = json!({
+        "operation": "login",
+        "username": "alice",
+        "password": "secret123"
+    });
+    // 网关未配置：在发送任何 HTTP 请求前失败，绝不可把 cmd-login-retry 落成 submissionUnknown。
+    let first_err = service
+        .execute_command_with_id("cmd-login-retry", &params)
+        .await
+        .unwrap_err();
+    assert!(first_err.to_string().contains("BOT_GATEWAY_NOT_CONFIGURED"));
+    assert!(service.settled_command("cmd-login-retry").is_none());
+
+    // 启动模拟网关并配置地址后，使用同一 commandId 重试必须正常派发并成功。
+    let (base_url, server_task) = start_mock_gateway(MockGatewayState::new(None)).await;
+    service
+        .configure_gateway(Some(Some(base_url)), None, false)
+        .unwrap();
+    let retried = service
+        .execute_command_with_id("cmd-login-retry", &params)
+        .await
+        .unwrap();
+    assert_eq!(retried["commandId"], "cmd-login-retry");
+    assert_eq!(retried["receipt"]["ok"], true);
+    server_task.abort();
+}
