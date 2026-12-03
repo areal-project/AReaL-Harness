@@ -177,7 +177,7 @@ use crate::{Client, ProjectSource};
 
 #[tokio::test(flavor = "current_thread")]
 async fn concurrent_activity_observations_do_not_make_an_idle_project_unknown() {
-    tokio::task::LocalSet::new().run_until(async {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let host = schedules::tests::fixture(root.path());
         let registration = host.slots.borrow()["project"].registration.clone();
@@ -242,7 +242,8 @@ async fn concurrent_activity_observations_do_not_make_an_idle_project_unknown() 
         let _changing = gate.write().await;
         assert!(!host.activity().await.complete, "a lasting lifecycle change must remain unknown");
         server.abort();
-    }).await;
+    }))
+    .await;
 }
 
 #[tokio::test(flavor = "current_thread")]

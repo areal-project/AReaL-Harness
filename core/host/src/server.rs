@@ -447,6 +447,14 @@ pub(crate) async fn run_local_mode(
     managed: bool,
     wait_for_lock: bool,
 ) -> Result<HostExit> {
+    // 将 Host 主循环状态机移至堆上，避免 LocalSet/CLI 入口在 Linux 2 MiB 调试栈上展开超限帧。
+    Box::pin(run_local_mode_inner(options, managed, wait_for_lock)).await
+}
+async fn run_local_mode_inner(
+    options: RunOptions,
+    managed: bool,
+    wait_for_lock: bool,
+) -> Result<HostExit> {
     let home = storage::prepare_host_home(&options.home)?;
     let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await? else {
         return Ok(HostExit::AlreadyRunning);
@@ -1644,6 +1652,10 @@ impl Host {
         self.dispatch(method, params).await
     }
     async fn dispatch(&self, method: &str, params: Value) -> Result<Value> {
+        // 将大分支分发状态机移至堆上，避免每个调用方内联几十 KiB 的异步帧。
+        Box::pin(self.dispatch_inner(method, params)).await
+    }
+    async fn dispatch_inner(&self, method: &str, params: Value) -> Result<Value> {
         match method {
             "providers.revealKey" => {
                 provider_config::reveal_key(self, serde_json::from_value(params)?).await
