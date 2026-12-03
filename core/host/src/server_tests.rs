@@ -2844,47 +2844,58 @@ async fn diagnostics_collect_requires_local_manage_and_health_summary_is_scope_i
         .await;
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn startup_isolates_fifo_project_registration_without_blocking_healthy_project() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let home = root.path().canonicalize().unwrap().join("home");
-            let workspace = root.path().join("workspace");
-            std::fs::create_dir(&workspace).unwrap();
-            storage::private_dir(&home.join("host/projects")).unwrap();
+#[test]
+fn startup_isolates_fifo_project_registration_without_blocking_healthy_project() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    storage::private_dir(&home.join("host/projects")).unwrap();
 
-            // 在 host/projects 中同时放置一个健康项目与一个无写端的 FIFO .json 文件；
-            // Host 启动扫描绝不能在 open(FIFO) 阶段阻塞，健康项目必须正常上线并可查询。
-            let registration = ProjectRegistration {
-                project_id: "healthy-proj".into(),
-                workspace: workspace.canonicalize().unwrap(),
-                data_dir: home.join("data"),
-                source: ProjectSource::Cli,
-                default_binding: false,
-            };
-            storage::write(&home.join("host/projects/healthy-proj.json"), &registration).unwrap();
-            let fifo_path = home.join("host/projects/aaa-blocking-fifo.json");
-            let c_fifo = std::ffi::CString::new(fifo_path.as_os_str().as_encoded_bytes()).unwrap();
-            assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    // 在 host/projects 中同时放置一个健康项目与一个无写端的 FIFO .json 文件；
+    // Host 启动扫描绝不能在 open(FIFO) 阶段阻塞，健康项目必须正常上线并可查询。
+    let registration = ProjectRegistration {
+        project_id: "healthy-proj".into(),
+        workspace: workspace.canonicalize().unwrap(),
+        data_dir: home.join("data"),
+        source: ProjectSource::Cli,
+        default_binding: false,
+    };
+    storage::write(&home.join("host/projects/healthy-proj.json"), &registration).unwrap();
+    let fifo_path = home.join("host/projects/aaa-blocking-fifo.json");
+    let c_fifo = std::ffi::CString::new(fifo_path.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
 
+    // 将被测 current_thread 执行器放到独立 OS 线程，主测试线程用独立通道限时等待，
+    // 防止同步 open(FIFO) 回归阻塞时连超时定时器也无法被轮询。
+    let (tx, rx) = std::sync::mpsc::channel();
+    let home_worker = home.clone();
+    let handle = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listed = rt.block_on(tokio::task::LocalSet::new().run_until(async move {
             let task = tokio::task::spawn_local(run_local(RunOptions {
-                home: home.clone(),
+                home: home_worker.clone(),
                 bin_dir: std::env::current_exe().unwrap().parent().unwrap().into(),
             }));
-            let client = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    if let Ok(client) = Client::connect_at(home.clone()).await {
-                        return client;
-                    }
-                    tokio::task::yield_now().await;
+            let client = loop {
+                if let Ok(client) = Client::connect_at(home_worker.clone()).await {
+                    break client;
                 }
-            })
-            .await
-            .expect("Host startup must not block on FIFO project registration");
-
-            assert_eq!(client.list().await.unwrap(), vec![registration]);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            let list = client.list().await.unwrap();
             task.abort();
-        })
-        .await;
+            list
+        }));
+        let _ = tx.send(listed);
+    });
+
+    let listed = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Host startup blocked beyond 5s on FIFO project registration");
+    handle.join().unwrap();
+    assert_eq!(listed, vec![registration]);
 }

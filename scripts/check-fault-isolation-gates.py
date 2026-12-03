@@ -176,12 +176,52 @@ def _starts_with_rust_item_or_stmt(source: str, idx: int) -> bool:
     return ident in _RUST_ITEM_KEYWORDS
 
 
+def _match_rust_generic_angles(source: str, lt_pos: int) -> int | None:
+    """If `source[lt_pos]` opens a balanced generic `<...>` (e.g. `Option<A, B>`, `foo::<T, U>`),
+    return the index immediately after its closing `>`. Returns None for comparison operators like `a < b`."""
+    n = len(source)
+    if lt_pos <= 0 or not (source[lt_pos - 1].isalnum() or source[lt_pos - 1] in "_:"):
+        return None
+    depth = 1
+    paren_depth = 0
+    bracket_depth = 0
+    j = lt_pos + 1
+    while j < n and depth > 0:
+        nc = _advance_rust_non_code(source, j)
+        if nc is not None:
+            j = nc
+            continue
+        ch = source[j]
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        elif ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            if paren_depth == 0:
+                return None
+            paren_depth -= 1
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            if bracket_depth == 0:
+                return None
+            bracket_depth -= 1
+        elif ch in ("{", "}", ";"):
+            return None
+        j += 1
+    return None
+
+
 def strip_rust_test_items(source: str) -> str:
     """Remove only items/fields directly annotated with `#[cfg(test)]`, keeping all production code after them.
 
     Uses a Rust-aware scanner for comments, strings, raw strings, and char literals so `{`/`}` inside
     string fixtures (e.g. `const BAD_JSON: &str = "{";`) never corrupt brace matching, and handles
-    comma-delimited struct fields / field initializers (e.g. `#[cfg(test)] last_prepared_inputs: ...`).
+    comma-delimited struct fields / field initializers (including block values `{ 1 }` and `<` comparisons).
     Preserves line numbers by keeping newlines intact.
     """
     n = len(source)
@@ -225,7 +265,6 @@ def strip_rust_test_items(source: str) -> str:
             brace_depth = 0
             paren_depth = 0
             bracket_depth = 0
-            angle_depth = 0
             seen_brace = False
             while j < n:
                 nc = _advance_rust_non_code(source, j)
@@ -237,8 +276,8 @@ def strip_rust_test_items(source: str) -> str:
                     brace_depth += 1
                     seen_brace = True
                 elif ch == "}":
-                    if brace_depth == 0 and not seen_brace and not is_item_or_stmt:
-                        # Reached enclosing struct/block `}` without trailing comma: stop BEFORE `}`
+                    if brace_depth == 0 and not is_item_or_stmt:
+                        # Reached enclosing struct/block `}` (even if field value itself contained `{ ... }`): stop BEFORE `}`
                         break
                     brace_depth -= 1
                     if seen_brace and brace_depth <= 0 and is_item_or_stmt:
@@ -263,23 +302,16 @@ def strip_rust_test_items(source: str) -> str:
                     and paren_depth == 0
                     and bracket_depth == 0
                 ):
-                    angle_depth += 1
-                elif (
-                    not is_item_or_stmt
-                    and ch == ">"
-                    and angle_depth > 0
-                    and brace_depth == 0
-                    and paren_depth == 0
-                    and bracket_depth == 0
-                ):
-                    angle_depth -= 1
+                    generic_end = _match_rust_generic_angles(source, j)
+                    if generic_end is not None:
+                        j = generic_end
+                        continue
                 elif (
                     not is_item_or_stmt
                     and ch == ","
                     and brace_depth == 0
                     and paren_depth == 0
                     and bracket_depth == 0
-                    and angle_depth == 0
                 ):
                     j += 1
                     break
@@ -481,14 +513,16 @@ def self_test() -> None:
             encoding="utf-8",
         )
         (root / "core/host/src/gateway").mkdir(parents=True)
-        # Production code AFTER early `#[cfg(test)] mod ...;`, `#[cfg(test)]` struct fields, and field initializers must STILL be checked!
+        # Production code AFTER early `#[cfg(test)] mod ...;`, `#[cfg(test)]` struct fields, block field values,
+        # and comparison `<` inside field initializers must ALL still be checked!
         server_fixture = (
             '#[cfg(test)]\n#[path = "vault_liveness_tests.rs"]\nmod vault_liveness_tests;\n'
-            "struct Slot {\n    x: u8,\n    #[cfg(test)]\n    last_prepared_inputs: Option<Vec<u8>>,\n}\n"
+            "struct Slot {\n    x: u8,\n    #[cfg(test)]\n    last_prepared_inputs: Option<Result<Vec<u8>, String>>,\n}\n"
             "struct Host { ok: bool }\n"
             "impl Slot {\n    fn new() -> Self {\n        Self {\n            x: 0,\n            #[cfg(test)]\n            last_prepared_inputs: None,\n        }\n    }\n}\n"
             "struct ConnectionGuard;\n"
-            "fn prod_main_loop() { credential_io::execute(); }\n"
+            "fn block_field_after() {\n    let _x = S { #[cfg(test)] marker: { 1 } };\n    credential_io::execute();\n}\n"
+            "fn cmp_field_after(a: i32, b: i32) {\n    let _y = S { #[cfg(test)] flag: a < b, prod: credential_io::execute(), };\n}\n"
         )
         stripped_server = strip_rust_test_items(server_fixture)
         if (
@@ -522,6 +556,12 @@ def self_test() -> None:
         missing = expected - tags
         if missing:
             raise AssertionError(f"Self-test missed expected rules: {sorted(missing)}; got {found}")
+        # Verify BOTH `credential_io::execute()` calls after block-valued and `<`-comparison #[cfg(test)] fields were caught!
+        sync_cred_hits = [v for v in found if v.startswith("[rust-sync-credential-io]")]
+        if len(sync_cred_hits) != 2:
+            raise AssertionError(
+                f"Expected 2 rust-sync-credential-io violations (block field + cmp `<` field), got: {sync_cred_hits}"
+            )
         # Verify test-only code inside `#[cfg(test)] mod unit_tests` was NOT flagged (only 1 read_dir violation).
         read_dir_hits = [v for v in found if v.startswith("[rust-raw-read-dir]")]
         if len(read_dir_hits) != 1:

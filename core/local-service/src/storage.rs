@@ -852,13 +852,20 @@ mod tests {
         let fifo = root.path().join("no-writer.json");
         let c_fifo = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
-        let started = std::time::Instant::now();
-        assert!(read::<serde_json::Value>(&fifo).is_err());
-        assert!(read_bytes(&fifo).is_err());
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "FIFO open must not block"
-        );
+        // 在独立 OS 线程上执行读取、由主测试线程独立计时，确保若 open() 回归阻塞可在 2s 内明确失败而非永久挂起。
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fifo_worker = fifo.clone();
+        let handle = std::thread::spawn(move || {
+            let r1 = read::<serde_json::Value>(&fifo_worker).is_err();
+            let r2 = read_bytes(&fifo_worker).is_err();
+            let _ = tx.send((r1, r2));
+        });
+        let (read_err, bytes_err) = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("FIFO open blocked beyond 2s timeout");
+        handle.join().unwrap();
+        assert!(read_err);
+        assert!(bytes_err);
     }
 
     #[test]
