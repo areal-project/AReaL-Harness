@@ -1,0 +1,25 @@
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_ce86bce3c70060::t_7add06e2d4dbba 48-49,76-77,80-81,84-85,100
+clients/gui/scripts/execution-trace-ui-smoke.mjs
+  s_ce86bce3c70060::t_49fd351d623526 98
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_ce86bce3c70060::t_6df4277812ff28 305
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_ce86bce3c70060::t_93077de6cf47bd 491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "99a8674f8672d5a5d13758810c140e338b3d4510",
+  "prompts": {},
+  "sessions": {
+    "s_ce86bce3c70060": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23aa6-723b-7792-ba55-1dc012d5e563",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
