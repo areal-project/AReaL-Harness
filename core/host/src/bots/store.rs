@@ -146,6 +146,30 @@ impl GatewayConfigStore {
         storage::write(&self.credentials_path(), creds)
     }
 
+    /// 显式修复/登出路径专用：若本地 Bot 配置或凭据文件损坏，先原子备份为 `*.corrupt.<ms>.bak` 再重建干净状态。
+    pub(crate) fn quarantine_corrupt_files(&self) {
+        for (path, kind) in [
+            (self.state_path(), "botGatewayState"),
+            (self.credentials_path(), "botGatewayCredentials"),
+        ] {
+            if !path.exists() {
+                continue;
+            }
+            let corrupt = if kind == "botGatewayState" {
+                storage::read_optional::<GatewayState>(&path).is_err()
+            } else {
+                storage::read_optional::<GatewayCredentials>(&path).is_err()
+            };
+            if corrupt && let Ok(Some(backup)) = storage::quarantine_corrupt_config(&path) {
+                let name = backup
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown");
+                crate::fault_events::record("botConfigQuarantined", "host.bots", kind, name, true);
+            }
+        }
+    }
+
     /// 返回与 `target_url` 规范化地址匹配的凭据；若磁盘凭据绑定了不同源（或目标为空），
     /// 返回绑定到 `target_url` 的空白凭据与 `matched = false`，避免升级默认网关或同址保存时复用旧源凭据。
     pub(crate) fn credentials_for_target(

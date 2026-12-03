@@ -285,9 +285,31 @@ impl Vault {
         .await?
     }
     pub(crate) async fn close(&self) {
+        // 先停止新准入并向在途 credential_io helper 发出取消信号，再等待全部在途任务完成退出证明，
+        // 绝不提前释放 owner（host.lock）。
         self.closing.store(true, Ordering::Release);
+        let mut logged_slow = false;
         while !self.flight.lock().unwrap().is_empty() {
-            self.idle_notice.notified().await;
+            if tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                self.idle_notice.notified(),
+            )
+            .await
+            .is_err()
+                && !logged_slow
+            {
+                logged_slow = true;
+                let diag = crate::fault_events::record(
+                    "vaultCloseSlowDrain",
+                    "host.vault",
+                    "vault",
+                    "close",
+                    false,
+                );
+                eprintln!(
+                    "areal-host: waiting for in-flight credential helper exit proof during shutdown [{diag}]"
+                );
+            }
         }
         self.owner.lock().unwrap().take();
         self.provider_reads.lock().unwrap().clear();
@@ -466,7 +488,23 @@ impl Vault {
     ) -> Result<std::collections::BTreeSet<String>> {
         let mut references = std::collections::BTreeSet::new();
         for path in storage::json_records(&self.home.join("host/vault-slots"), false)? {
-            let state: SlotState = storage::read(&path)?;
+            let state: SlotState = match storage::read(&path) {
+                Ok(state) => state,
+                Err(_) => {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record(
+                        "vaultSlotCorrupt",
+                        "host.vault",
+                        "vaultSlot",
+                        name,
+                        true,
+                    );
+                    continue;
+                }
+            };
             if let Slot::ProviderCredential {
                 source_id,
                 reference,
@@ -490,7 +528,10 @@ impl Vault {
             return Ok(receipt);
         }
         for path in storage::json_records(&home.join("host/vault-slots"), false)? {
-            let state: SlotState = storage::read(&path)?;
+            let state: SlotState = match storage::read(&path) {
+                Ok(state) => state,
+                Err(_) => continue,
+            };
             if let Some(committed) = state.receipt.filter(|value| value["requestId"] == id) {
                 return Ok(Some(committed));
             }
@@ -585,7 +626,27 @@ impl Vault {
             }
         }
         for path in storage::json_records(&self.home.join("host/vault-operations"), false)? {
-            let mut receipt: Value = storage::read(&path)?;
+            let mut receipt: Value = match storage::read(&path) {
+                Ok(receipt) => receipt,
+                Err(cause) => {
+                    // 隔离单个损坏的 vault-operations 回执，保留原文件不删除，避免拖垮其余槽位恢复。
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    let diag = crate::fault_events::record(
+                        "vaultOperationCorrupt",
+                        "host.vault",
+                        "vaultOperation",
+                        name,
+                        true,
+                    );
+                    eprintln!(
+                        "areal-host: isolating corrupt vault operation {name} [{diag}] during recover: {cause}"
+                    );
+                    continue;
+                }
+            };
             if receipt["state"] != "acceptedPending"
                 || receipt["slot"] != serde_json::to_value(&state.slot)?
             {
@@ -987,13 +1048,14 @@ impl Vault {
         {
             let owner = self.owner.lock().unwrap().clone();
             let authority = self.authority.lock().unwrap().clone();
-            crate::credential_io::execute(
+            crate::credential_io::execute_with_cancel(
                 owner.as_deref(),
                 authority.as_ref(),
                 crate::credential_io::Request::Write {
                     entry: entry.to_owned(),
                     value: value.clone(),
                 },
+                Some(&self.closing),
             )?;
         }
         #[cfg(not(target_os = "macos"))]
@@ -1036,13 +1098,14 @@ impl Vault {
         {
             let owner = self.owner.lock().unwrap().clone();
             let authority = self.authority.lock().unwrap().clone();
-            crate::credential_io::execute(
+            crate::credential_io::execute_with_cancel(
                 owner.as_deref(),
                 authority.as_ref(),
                 crate::credential_io::Request::Read {
                     entry: entry.to_owned(),
                     interaction_allowed: self.interaction_allowed,
                 },
+                Some(&self.closing),
             )
         }
         #[cfg(not(target_os = "macos"))]

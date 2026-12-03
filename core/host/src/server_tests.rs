@@ -1937,3 +1937,215 @@ async fn reconcile_preserves_settled_blocked_and_closes_not_started_crash_window
         })
         .await;
 }
+
+fn backdate_past_retention(path: &std::path::Path) {
+    use std::ffi::CString;
+    let cpath = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    let old = libc::timeval {
+        tv_sec: 1_600_000_000,
+        tv_usec: 0,
+    };
+    let times = [old, old];
+    assert_eq!(unsafe { libc::utimes(cpath.as_ptr(), times.as_ptr()) }, 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_on_missing_receipt()
+{
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    storage::private_dir(&host.home.join("host/operations")).unwrap();
+
+    // 场景 A：已完成更新的回执超过 24h 保留期；先 settle_update_start 清理指针，再 prune 回收过期回执。
+    let completed_id = uuid::Uuid::new_v4().to_string();
+    let completed_op = wire::operation_path(&host.home, &completed_id);
+    storage::write(
+        &completed_op,
+        &Operation {
+            digest: "d1".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": completed_id,
+                "method": "host.update.apply",
+                "state": "completed"
+            }),
+            evidence: json!({"stopDispatch": "started"}),
+        },
+    )
+    .unwrap();
+    backdate_past_retention(&completed_op);
+    let pointer = host.home.join("host/update.json");
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": uuid::Uuid::new_v4().to_string(),
+            "applyRequestId": completed_id
+        }),
+    )
+    .unwrap();
+    host.settle_update_start().unwrap();
+    assert!(
+        !pointer.exists(),
+        "completed update pointer should be cleared"
+    );
+    prune_expired_operations(&host.home, None).unwrap();
+    assert!(
+        !completed_op.exists(),
+        "expired settled op should be pruned after pointer cleared"
+    );
+
+    // 场景 B：停止已派发但原更新回执缺失；Host 启动不崩溃，保留 update.json 与 UNKNOWN，并阻断冲突更新/停止。
+    let missing_apply = uuid::Uuid::new_v4().to_string();
+    let surviving_prepare = uuid::Uuid::new_v4().to_string();
+    let surviving_prepare_op = wire::operation_path(&host.home, &surviving_prepare);
+    storage::write(
+        &surviving_prepare_op,
+        &Operation {
+            digest: "d2".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": surviving_prepare,
+                "method": "host.update.prepare",
+                "state": "completed"
+            }),
+            evidence: json!({}),
+        },
+    )
+    .unwrap();
+    backdate_past_retention(&surviving_prepare_op);
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": missing_apply
+        }),
+    )
+    .unwrap();
+    host.settle_update_start().unwrap();
+    assert!(
+        pointer.exists(),
+        "missing receipt must preserve host/update.json"
+    );
+    prune_expired_operations(&host.home, None).unwrap();
+    assert!(
+        surviving_prepare_op.exists(),
+        "protected prepare receipt referenced by preserved update.json must not be pruned"
+    );
+    assert!(updates::restart_pending(&host.home).unwrap());
+    let status = host.update_status().unwrap();
+    assert_eq!(status["operation"]["state"], "admissionUnknown");
+    assert_eq!(
+        host.reserved_update_stop().unwrap().as_deref(),
+        Some(missing_apply.as_str())
+    );
+    // 关机路径面对残留 UNKNOWN 指针也必须优雅退出而非报错。
+    host.exec_update(false).unwrap();
+}
+
+#[test]
+fn cross_directory_gc_protects_vault_operation_referenced_by_pending_subscription_handoff() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    storage::private_dir(&home.join("host/operations")).unwrap();
+    storage::private_dir(&home.join("host/vault-operations")).unwrap();
+    storage::private_dir(&home.join("host/subscription-operations")).unwrap();
+
+    let protected_vault_id = uuid::Uuid::new_v4().to_string();
+    let unprotected_vault_id = uuid::Uuid::new_v4().to_string();
+    let protected_path = home
+        .join("host/vault-operations")
+        .join(format!("{protected_vault_id}.json"));
+    let unprotected_path = home
+        .join("host/vault-operations")
+        .join(format!("{unprotected_vault_id}.json"));
+
+    storage::write(
+        &protected_path,
+        &json!({"requestId": protected_vault_id, "state": "completed"}),
+    )
+    .unwrap();
+    storage::write(
+        &unprotected_path,
+        &json!({"requestId": unprotected_vault_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&protected_path);
+    backdate_past_retention(&unprotected_path);
+
+    let sub_op_id = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &home
+            .join("host/subscription-operations")
+            .join(format!("{sub_op_id}.json")),
+        &json!({
+            "receipt": {"requestId": sub_op_id, "method": "subscription.handoff", "state": "acceptedPending"},
+            "context": {"transportRequestId": protected_vault_id}
+        }),
+    )
+    .unwrap();
+
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        protected_path.exists(),
+        "vault receipt referenced by pending subscription handoff must never be pruned"
+    );
+    assert!(
+        !unprotected_path.exists(),
+        "unreferenced expired settled vault receipt should be pruned"
+    );
+
+    // 若 subscription-operations 目录存在损坏文件，必须保守跳过 vault-operations 裁剪。
+    let another_old_id = uuid::Uuid::new_v4().to_string();
+    let another_old_path = home
+        .join("host/vault-operations")
+        .join(format!("{another_old_id}.json"));
+    storage::write(
+        &another_old_path,
+        &json!({"requestId": another_old_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&another_old_path);
+    std::fs::write(
+        home.join("host/subscription-operations/corrupt.json"),
+        b"{broken",
+    )
+    .unwrap();
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        another_old_path.exists(),
+        "corrupt subscription operation must pause vault-operations GC conservatively"
+    );
+}
+
+#[test]
+fn library_store_change_quarantines_corrupt_library_and_saves_repaired_setting() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    let core_home = host.home.join("workbench/native");
+    storage::private_dir(&core_home).unwrap();
+    let library_path = core_home.join("library.json");
+    std::fs::write(&library_path, b"{corrupt-library-json").unwrap();
+
+    let updated = library_store::change(&host, "host", |doc| {
+        doc["settings"] = json!({"httpProxyCaCertPath": ""});
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(updated["settings"]["httpProxyCaCertPath"], "");
+    let backups: Vec<_> = std::fs::read_dir(&core_home)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("library.json.corrupt.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        std::fs::read(backups[0].path()).unwrap(),
+        b"{corrupt-library-json"
+    );
+    let saved: Value = storage::read(&library_path).unwrap();
+    assert_eq!(saved["settings"]["httpProxyCaCertPath"], "");
+}

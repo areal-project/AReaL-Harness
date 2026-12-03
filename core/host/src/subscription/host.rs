@@ -743,12 +743,55 @@ impl Host {
         let directory = self.home.join("host/subscription-owners");
         let mut owners = BTreeMap::new();
         if directory.exists() {
-            for entry in std::fs::read_dir(directory)? {
-                let marker: Value = storage::read(&entry?.path())?;
-                let id = marker["sourceId"]
-                    .as_str()
-                    .context("invalid subscription owner source")?;
-                wire::request_id(id)?;
+            for path in storage::json_records(&directory, false)? {
+                let marker: Value = match storage::read(&path) {
+                    Ok(marker) => marker,
+                    Err(cause) => {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("unknown");
+                        let diag = crate::fault_events::record(
+                            "subscriptionOwnerCorrupt",
+                            "host.subscriptions",
+                            "subscriptionOwner",
+                            name,
+                            true,
+                        );
+                        eprintln!(
+                            "areal-host: isolating corrupt subscription owner {name} [{diag}]: {cause}"
+                        );
+                        continue;
+                    }
+                };
+                let Some(id) = marker["sourceId"].as_str() else {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record(
+                        "subscriptionOwnerCorrupt",
+                        "host.subscriptions",
+                        "subscriptionOwner",
+                        name,
+                        true,
+                    );
+                    continue;
+                };
+                if wire::request_id(id).is_err() {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    crate::fault_events::record(
+                        "subscriptionOwnerCorrupt",
+                        "host.subscriptions",
+                        "subscriptionOwner",
+                        name,
+                        true,
+                    );
+                    continue;
+                }
                 if let Some(request) = marker["requestId"].as_str() {
                     owners.insert(request.to_owned(), id.to_owned());
                 }
@@ -801,9 +844,28 @@ impl Host {
         if !directory.exists() {
             return Ok(());
         }
-        for entry in std::fs::read_dir(directory)? {
-            let path = entry?.path();
-            let mut record: Value = storage::read(&path)?;
+        for path in storage::json_records(&directory, false)? {
+            let mut record: Value = match storage::read(&path) {
+                Ok(record) => record,
+                Err(cause) => {
+                    // 保留损坏的订阅操作回执原件不删除，仅隔离跳过，防止拖垮 Host 启动。
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    let diag = crate::fault_events::record(
+                        "subscriptionOperationCorrupt",
+                        "host.subscriptions",
+                        "subscriptionOperation",
+                        name,
+                        true,
+                    );
+                    eprintln!(
+                        "areal-host: isolating corrupt subscription operation {name} [{diag}]: {cause}"
+                    );
+                    continue;
+                }
+            };
             if record["receipt"]["state"] != "acceptedPending"
                 && !(record["receipt"]["method"] == "subscription.handoff"
                     && record["receipt"]["error"]["code"] == "outcomeUnknown")
@@ -934,6 +996,15 @@ impl Host {
         project: &str,
         source: &Rc<SourceSubscription>,
     ) -> Result<()> {
+        // 先检查项目连接身份并在无锁状态下异步读取快照，避免每 250ms 在事件循环上同步阻塞钥匙串。
+        let initial_identity = self.schedules.connections.shared_identity(self, project)?;
+        let epoch = source.account_epoch();
+        let snapshot = source.snapshot_async().await?;
+        if !matches!(snapshot["state"].as_str(), Some("ready" | "signed_out"))
+            || !snapshot["modelError"].is_null()
+        {
+            return Ok(());
+        }
         let Some(gate) = self
             .slots
             .borrow()
@@ -943,12 +1014,18 @@ impl Host {
             return Ok(());
         };
         let _lock = gate.write().await;
+        // 持锁后复核连接身份与账号代际，若异步读取期间发生重连或切号则放弃本轮写入。
+        if source.account_epoch() != epoch {
+            return Ok(());
+        }
         let (service, generation, connection) =
             self.schedules.connections.shared_identity(self, project)?;
-        let epoch = source.account_epoch();
-        let snapshot = source.snapshot()?;
-        if !matches!(snapshot["state"].as_str(), Some("ready" | "signed_out"))
-            || !snapshot["modelError"].is_null()
+        if (service.as_str(), generation.as_str(), connection.as_str())
+            != (
+                initial_identity.0.as_str(),
+                initial_identity.1.as_str(),
+                initial_identity.2.as_str(),
+            )
         {
             return Ok(());
         }

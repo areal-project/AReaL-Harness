@@ -589,6 +589,8 @@ fn asset_root(host: &Host) -> Result<PathBuf> {
 async fn run_direct(host: Rc<Host>) {
     let mut running: Option<DirectRunning> = None;
     let mut attempted = None;
+    let mut failure_backoff = Duration::from_secs(1);
+    let mut retry_at: Option<std::time::Instant> = None;
     loop {
         let snapshot = if host.remote.native_owner().ok().flatten().is_some() {
             host.remote.snapshot_async(&host.migration).await.ok()
@@ -600,6 +602,10 @@ async fn run_direct(host: Rc<Host>) {
             .filter(|snapshot| snapshot["config"]["directEnabled"] == true);
         let transport =
             desired.map(|snapshot| transport_key(&snapshot["config"], TransportKind::Direct));
+        if attempted != transport {
+            failure_backoff = Duration::from_secs(1);
+            retry_at = None;
+        }
         if running
             .as_ref()
             .is_some_and(|running| Some(&running.transport) != transport.as_ref())
@@ -618,9 +624,13 @@ async fn run_direct(host: Rc<Host>) {
         {
             running = Some(prepared);
             attempted = transport.clone();
+            failure_backoff = Duration::from_secs(1);
+            retry_at = None;
         }
-        if running.is_none() && attempted != transport {
+        let backoff_due = retry_at.is_some_and(|at| std::time::Instant::now() >= at);
+        if running.is_none() && (attempted != transport || backoff_due) {
             attempted = transport.clone();
+            retry_at = None;
             if let Some(snapshot) = desired {
                 let next = match asset_root(&host) {
                     Ok(root) => prepare_direct(host.clone(), &snapshot["config"], &root).await,
@@ -629,10 +639,13 @@ async fn run_direct(host: Rc<Host>) {
                 match next {
                     Ok(next) => {
                         running = Some(next);
+                        failure_backoff = Duration::from_secs(1);
                         host.gateway.direct_error.borrow_mut().clear();
                     }
                     Err(_) => {
                         *host.gateway.direct_error.borrow_mut() = "本机入口暂不可用".into();
+                        retry_at = Some(std::time::Instant::now() + failure_backoff);
+                        failure_backoff = (failure_backoff * 2).min(Duration::from_secs(30));
                         host.changed();
                     }
                 }
@@ -648,7 +661,14 @@ async fn run_direct(host: Rc<Host>) {
         }
         tokio::select! {
             event = async { match &mut running { Some(current) => current.events.recv().await, None => std::future::pending().await } } => {
-                let Some(crate::gateway::direct::DirectEvent::Channel {stream,close}) = event else { running=None; *host.gateway.direct.borrow_mut()=None;host.changed();continue; };
+                let Some(crate::gateway::direct::DirectEvent::Channel {stream,close}) = event else {
+                    running = None;
+                    *host.gateway.direct.borrow_mut() = None;
+                    retry_at = Some(std::time::Instant::now() + failure_backoff);
+                    failure_backoff = (failure_backoff * 2).min(Duration::from_secs(30));
+                    host.changed();
+                    continue;
+                };
                 let current = running.as_mut().unwrap();
                 let admission = Admission { generation:host.gateway.generation.borrow().clone(),kind:TransportKind::Direct,transport:current.transport.clone(),close };
                 let host=host.clone();let identity=current.identity.clone();
@@ -1177,6 +1197,8 @@ async fn maybe_migrate_local_relay(
 
 async fn run_local_relay(host: Rc<Host>) {
     let mut last_migration_attempt: Option<std::time::Instant> = None;
+    let mut start_backoff = Duration::from_secs(2);
+    let mut next_start_at: Option<std::time::Instant> = None;
     loop {
         let previous = host.gateway.local_relay.routing_state();
         let _ = host.gateway.local_relay.poll().await;
@@ -1212,23 +1234,42 @@ async fn run_local_relay(host: Rc<Host>) {
             }
             if !migrated {
                 if snapshot["config"]["relayLocal"]["enabled"] == true {
-                    match host.local_relay_source(snapshot["sourceId"].as_str().unwrap_or_default())
-                    {
-                        Ok(legacy_home) => {
-                            let _ = host
-                                .gateway
-                                .local_relay
-                                .start(
-                                    &host.home,
-                                    &host.bin,
-                                    &snapshot["config"],
-                                    legacy_home.as_deref(),
-                                )
-                                .await;
+                    let due = next_start_at.is_none_or(|at| std::time::Instant::now() >= at);
+                    if due {
+                        match host
+                            .local_relay_source(snapshot["sourceId"].as_str().unwrap_or_default())
+                        {
+                            Ok(legacy_home) => {
+                                match host
+                                    .gateway
+                                    .local_relay
+                                    .start(
+                                        &host.home,
+                                        &host.bin,
+                                        &snapshot["config"],
+                                        legacy_home.as_deref(),
+                                    )
+                                    .await
+                                {
+                                    Ok(()) => {
+                                        start_backoff = Duration::from_secs(2);
+                                        next_start_at = None;
+                                    }
+                                    Err(_) => {
+                                        // 指数退避，防止 Node Relay 异常时以固定 2s 周期高频重启。
+                                        next_start_at =
+                                            Some(std::time::Instant::now() + start_backoff);
+                                        start_backoff =
+                                            (start_backoff * 2).min(Duration::from_secs(30));
+                                    }
+                                }
+                            }
+                            Err(_) => host.gateway.local_relay.block_source().await,
                         }
-                        Err(_) => host.gateway.local_relay.block_source().await,
                     }
                 } else {
+                    start_backoff = Duration::from_secs(2);
+                    next_start_at = None;
                     let _ = host.gateway.local_relay.stop().await;
                 }
             }

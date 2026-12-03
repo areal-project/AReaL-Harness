@@ -1220,3 +1220,86 @@ async fn default_gateway_upgrade_never_rebinds_old_origin_credentials_on_login_o
 
     server_task.abort();
 }
+
+#[tokio::test]
+async fn streaming_bounded_body_rejects_oversized_response_before_buffering() {
+    let app = Router::new().route(
+        "/huge",
+        get(|| async {
+            let stream = futures_util::stream::iter(
+                (0..32).map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![b'a'; 1024]))),
+            );
+            (StatusCode::OK, axum::body::Body::from_stream(stream))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let resp = reqwest::Client::new()
+        .get(format!("http://{addr}/huge"))
+        .send()
+        .await
+        .unwrap();
+    let err = super::client::read_bounded_body(resp, 4096)
+        .await
+        .unwrap_err();
+    assert!(err.0.contains("超过上限"));
+    task.abort();
+}
+
+#[test]
+fn command_admission_guard_cancels_pre_dispatch_and_marks_post_dispatch_unknown() {
+    let ledger = Arc::new(Mutex::new(super::CommandLedger::default()));
+    // 未派发前 drop：自动解除 InFlight，允许重新提交同一 commandId。
+    assert!(ledger.lock().unwrap().admit("cmd-pre").unwrap().is_none());
+    {
+        let _guard = super::CommandAdmissionGuard::new(ledger.clone(), "cmd-pre".into());
+    }
+    assert!(ledger.lock().unwrap().admit("cmd-pre").unwrap().is_none());
+    ledger.lock().unwrap().cancel_before_side_effect("cmd-pre");
+
+    // 已进入派发阶段后 drop：必须落定 submissionUnknown，防止重试盲目重放。
+    assert!(ledger.lock().unwrap().admit("cmd-post").unwrap().is_none());
+    {
+        let guard = super::CommandAdmissionGuard::new(ledger.clone(), "cmd-post".into());
+        guard.dispatched.store(true, Ordering::Release);
+    }
+    let replay = ledger
+        .lock()
+        .unwrap()
+        .admit("cmd-post")
+        .unwrap()
+        .expect("post-dispatch dropped command must be settled as UNKNOWN");
+    assert_eq!(replay["receipt"]["submissionUnknown"], true);
+    assert_eq!(replay["receipt"]["code"], "command_interrupted");
+}
+
+#[tokio::test]
+async fn logout_and_configure_recover_from_corrupt_bot_config() {
+    let root = tempfile::tempdir().unwrap();
+    let bots_dir = root.path().join("bots");
+    areal_local_service::storage::private_dir(&bots_dir).unwrap();
+    std::fs::write(bots_dir.join("gateway.json"), b"{broken-gateway").unwrap();
+
+    let store = GatewayConfigStore::with_gateway_urls(root.path(), None, None);
+    let service = BotGatewayService::load(store).unwrap();
+    let out = service.logout().await.unwrap();
+    assert_eq!(out["ok"], true);
+    let backups: Vec<_> = std::fs::read_dir(&bots_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("gateway.json.corrupt.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        std::fs::read(backups[0].path()).unwrap(),
+        b"{broken-gateway"
+    );
+}

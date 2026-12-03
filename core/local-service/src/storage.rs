@@ -47,16 +47,18 @@ pub fn prepare_host_home(path: &Path) -> Result<PathBuf> {
         "Host home must be owned by the current user"
     );
     let mode = meta.permissions().mode() & 0o7777;
-    if mode == 0o755 {
+    // 同 UID 且不含全局可写位（o+w）或特殊权限位（setuid/setgid/sticky）的目录，
+    // 例如常见 umask 002 产生的 0775 或 0755/0750，安全收窄至 0700；仍拒绝他用户或 o+w 目录。
+    if mode & 0o7002 == 0 && mode & 0o077 != 0 {
         directory.set_permissions(std::fs::Permissions::from_mode(0o700))?;
         eprintln!(
-            "Restricted legacy Host home permissions to 700: {}",
+            "Restricted Host home permissions ({mode:04o}) to 0700: {}",
             path.display()
         );
     } else {
         ensure!(
             mode & 0o7077 == 0,
-            "Host home must be private or legacy mode 755"
+            "Host home must be private (mode 0700) without world-writable or special bits"
         );
     }
     let after = directory.metadata()?;
@@ -346,31 +348,107 @@ pub fn read_optional<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmittedStopCheck {
+    Found,
+    NotFound,
+    Unknown(String),
+}
+
+/// 核对服务目录是否存在原代际的已受理停止回执：
+/// 任一停止回执文件损坏或不可读时绝不返回 `NotFound`，必须返回 `Unknown` 阻断自动换代重启。
+pub fn check_admitted_stop_receipt(
+    directory: &Path,
+    identity: &areal_protocol::service::Identity,
+) -> AdmittedStopCheck {
+    let operations = directory.join("operations");
+    if !operations.exists() {
+        return AdmittedStopCheck::NotFound;
+    }
+    if let Err(error) = private_dir(&operations) {
+        return AdmittedStopCheck::Unknown(format!("operations directory invalid: {error}"));
+    }
+    let records = match json_records(&operations, false) {
+        Ok(records) => records,
+        Err(error) => {
+            return AdmittedStopCheck::Unknown(format!("operations directory unreadable: {error}"));
+        }
+    };
+    let mut first_unknown: Option<String> = None;
+    for path in records {
+        let receipt: StopReceipt = match read(&path) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                first_unknown.get_or_insert_with(|| {
+                    format!("unreadable stop receipt {}: {error}", path.display())
+                });
+                continue;
+            }
+        };
+        if receipt.operation.generation != identity.generation {
+            continue;
+        }
+        if receipt.service.identity != *identity
+            || receipt.operation.service_id != identity.service_id
+            || receipt.operation.version != areal_protocol::service::VERSION
+        {
+            first_unknown.get_or_insert_with(|| {
+                format!(
+                    "invalid original-generation stop receipt {}",
+                    path.display()
+                )
+            });
+            continue;
+        }
+        if receipt.operation.state != areal_protocol::service::StopOperationState::Blocked {
+            return AdmittedStopCheck::Found;
+        }
+    }
+    match first_unknown {
+        Some(reason) => AdmittedStopCheck::Unknown(reason),
+        None => AdmittedStopCheck::NotFound,
+    }
+}
+
 pub fn has_admitted_stop_receipt(
     directory: &Path,
     identity: &areal_protocol::service::Identity,
 ) -> Result<bool> {
-    let operations = directory.join("operations");
-    if !operations.exists() {
-        return Ok(false);
+    match check_admitted_stop_receipt(directory, identity) {
+        AdmittedStopCheck::Found => Ok(true),
+        AdmittedStopCheck::NotFound => Ok(false),
+        AdmittedStopCheck::Unknown(reason) => anyhow::bail!("stopReceiptUnreadable: {reason}"),
     }
-    private_dir(&operations)?;
-    for path in json_records(&operations, false)? {
-        let receipt: StopReceipt = read(&path)?;
-        if receipt.operation.generation != identity.generation {
-            continue;
-        }
-        ensure!(
-            receipt.service.identity == *identity
-                && receipt.operation.service_id == identity.service_id
-                && receipt.operation.version == areal_protocol::service::VERSION,
-            "invalid original-generation stop receipt"
-        );
-        if receipt.operation.state != areal_protocol::service::StopOperationState::Blocked {
-            return Ok(true);
+}
+
+/// 将损坏的非回执配置文件原子归档为同目录 `*.corrupt.<ms>.bak`（0600），供显式修复路径保留原始字节。
+/// 严禁对 journal、stop 回执或操作回执调用此函数。
+pub fn quarantine_corrupt_config(path: &Path) -> Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && meta.uid() == unsafe { libc::geteuid() },
+                "refusing to quarantine non-owned or non-regular config file"
+            );
         }
     }
-    Ok(false)
+    let parent = path.parent().context("config path has no parent")?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("config path has no valid file name")?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let backup = parent.join(format!("{name}.corrupt.{stamp}.bak"));
+    std::fs::rename(path, &backup)?;
+    let _ = std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(Some(backup))
 }
 
 pub fn available(path: &Path) -> Result<bool> {
@@ -531,9 +609,16 @@ mod tests {
         let alias = root.path().join("alias");
         symlink(&home, &alias).unwrap();
         assert!(prepare_host_home(&alias).is_err());
-        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o775)).unwrap();
+        // 同 UID 且无 o+w 的 0775 / 0750 自动收窄至 0700；o+w (0777) 与特殊权限位继续拒绝。
+        for relaxed in [0o775, 0o750] {
+            std::fs::set_permissions(&home, std::fs::Permissions::from_mode(relaxed)).unwrap();
+            prepare_host_home(&home).unwrap();
+            assert_eq!(std::fs::metadata(&home).unwrap().mode() & 0o7777, 0o700);
+        }
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(prepare_host_home(&home).is_err());
-        assert_eq!(std::fs::metadata(&home).unwrap().mode() & 0o7777, 0o775);
+        assert_eq!(std::fs::metadata(&home).unwrap().mode() & 0o7777, 0o777);
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]
@@ -582,5 +667,41 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn corrupt_stop_receipt_returns_unknown_instead_of_false() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("svc");
+        private_dir(&dir.join("operations")).unwrap();
+        std::fs::write(dir.join("operations/stop-corrupt.json"), b"{not valid json").unwrap();
+        let identity = areal_protocol::service::Identity {
+            protocol_version: 1,
+            service_id: "svc-1".into(),
+            generation: "gen-1".into(),
+            workspace: root.path().to_path_buf(),
+            data_dir: dir.clone(),
+            config_fingerprint: "fp".into(),
+        };
+        assert!(matches!(
+            check_admitted_stop_receipt(&dir, &identity),
+            AdmittedStopCheck::Unknown(_)
+        ));
+        let err = has_admitted_stop_receipt(&dir, &identity).unwrap_err();
+        assert!(err.to_string().contains("stopReceiptUnreadable"));
+    }
+
+    #[test]
+    fn quarantine_corrupt_config_preserves_bytes_as_private_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("library.json");
+        std::fs::write(&config, b"{broken-json").unwrap();
+        let backup = quarantine_corrupt_config(&config).unwrap().unwrap();
+        assert!(!config.exists());
+        assert_eq!(std::fs::read(&backup).unwrap(), b"{broken-json");
+        assert_eq!(std::fs::metadata(&backup).unwrap().mode() & 0o777, 0o600);
+        let link = root.path().join("link.json");
+        symlink(&backup, &link).unwrap();
+        assert!(quarantine_corrupt_config(&link).is_err());
     }
 }

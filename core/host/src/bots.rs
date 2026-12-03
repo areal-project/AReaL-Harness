@@ -20,7 +20,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -124,6 +124,78 @@ struct InFlightCommandGuard(Arc<AtomicUsize>);
 impl Drop for InFlightCommandGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// 命令准入 RAII 守卫：若异步任务被取消或异常提前 drop，
+/// 未派发前自动释放 `InFlight` 槽位；一旦进入远端派发阶段则强制落定 `UNKNOWN`，杜绝永久卡死或盲目重放。
+struct CommandAdmissionGuard {
+    ledger: Arc<Mutex<CommandLedger>>,
+    command_id: String,
+    dispatched: Arc<AtomicBool>,
+    settled: bool,
+}
+
+impl CommandAdmissionGuard {
+    fn new(ledger: Arc<Mutex<CommandLedger>>, command_id: String) -> Self {
+        Self {
+            ledger,
+            command_id,
+            dispatched: Arc::new(AtomicBool::new(false)),
+            settled: false,
+        }
+    }
+
+    fn settle(mut self, envelope: Value) {
+        self.settled = true;
+        self.ledger
+            .lock()
+            .unwrap()
+            .settle(&self.command_id, envelope);
+    }
+
+    fn finish_error(mut self) {
+        self.settled = true;
+        if self.dispatched.load(Ordering::Acquire) {
+            let envelope = command_envelope(
+                &self.command_id,
+                unknown_transport_receipt(
+                    "命令等待远端响应期间发生异常，结果未知，请核对当前状态".into(),
+                    Some("command_interrupted"),
+                ),
+            );
+            self.ledger
+                .lock()
+                .unwrap()
+                .settle(&self.command_id, envelope);
+        } else {
+            self.ledger
+                .lock()
+                .unwrap()
+                .cancel_before_side_effect(&self.command_id);
+        }
+    }
+}
+
+impl Drop for CommandAdmissionGuard {
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        if let Ok(mut ledger) = self.ledger.lock() {
+            if self.dispatched.load(Ordering::Acquire) {
+                let envelope = command_envelope(
+                    &self.command_id,
+                    unknown_transport_receipt(
+                        "命令在等待远端响应前被中断，结果未知，请核对当前状态".into(),
+                        Some("command_interrupted"),
+                    ),
+                );
+                ledger.settle(&self.command_id, envelope);
+            } else {
+                ledger.cancel_before_side_effect(&self.command_id);
+            }
+        }
     }
 }
 
@@ -336,7 +408,32 @@ impl BotGatewayService {
 
     pub(crate) fn status(&self) -> Result<Value> {
         self.ensure_stream_synced();
-        let resolved = self.store.resolve()?;
+        let resolved = match self.store.resolve() {
+            Ok(resolved) => resolved,
+            Err(_) => {
+                // 配置文件损坏时不在只读查询里删除原文件，而是返回可定位的降级状态以便用户触发保存修复或退出登录。
+                crate::fault_events::record(
+                    "botConfigCorrupt",
+                    "host.bots",
+                    "botConfig",
+                    "gateway.json",
+                    true,
+                );
+                return Ok(json!({
+                    "gatewayUrl": "",
+                    "gatewayUrlSource": "unconfigured",
+                    "hasApiToken": false,
+                    "signedIn": false,
+                    "user": Value::Null,
+                    "configCorrupt": true,
+                    "streamState": {
+                        "phase": "error",
+                        "error": "本地 Bot 配置已损坏，请重新保存配置或退出登录以修复"
+                    },
+                    "authEpoch": self.current_epoch(),
+                }));
+            }
+        };
         let signed_in = resolved.gateway_url.is_some() && resolved.session_token.is_some();
         Ok(json!({
             "gatewayUrl": resolved.gateway_url.unwrap_or_default(),
@@ -393,7 +490,14 @@ impl BotGatewayService {
     ) -> Result<Value> {
         let (server_changed, token_changed, auth_epoch) = {
             let _guard = self.state_lock.lock().unwrap();
-            let prev_resolved = self.store.resolve()?;
+            let prev_resolved = match self.store.resolve() {
+                Ok(resolved) => resolved,
+                Err(_) => {
+                    // 本地 Bot 配置损坏时在显式保存修复路径上先原子备份损坏文件，允许用户重新保存恢复。
+                    self.store.quarantine_corrupt_files();
+                    self.store.resolve()?
+                }
+            };
             let mut state = self.store.load_state()?;
 
             if let Some(url_opt) = gateway_url {
@@ -565,7 +669,14 @@ impl BotGatewayService {
     pub(crate) async fn logout(&self) -> Result<Value> {
         let (base_url, api_token, old_session, logout_epoch) = {
             let _guard = self.state_lock.lock().unwrap();
-            let resolved = self.store.resolve()?;
+            let resolved = match self.store.resolve() {
+                Ok(resolved) => resolved,
+                Err(_) => {
+                    // 即使本地 Bot 配置文件损坏也允许显式退出登录：先原子备份损坏文件再清空状态。
+                    self.store.quarantine_corrupt_files();
+                    self.store.resolve()?
+                }
+            };
             let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
             let (mut creds, _) = self
                 .store
@@ -680,12 +791,13 @@ impl BotGatewayService {
         }
     }
 
-    pub(crate) async fn proxy_command(
+    async fn proxy_command_tracked(
         &self,
         method_str: &str,
         raw_path: &str,
         body: Option<&Value>,
         expected_auth_epoch: Option<u64>,
+        dispatched: Option<&AtomicBool>,
     ) -> Result<Value> {
         let method = match method_str {
             "POST" => Method::POST,
@@ -727,6 +839,9 @@ impl BotGatewayService {
                 "body": Value::Null,
             }));
         };
+        if let Some(flag) = dispatched {
+            flag.store(true, Ordering::Release);
+        }
         match self
             .http
             .request(
@@ -820,20 +935,17 @@ impl BotGatewayService {
         }
         self.in_flight_commands.fetch_add(1, Ordering::AcqRel);
         let _in_flight = InFlightCommandGuard(self.in_flight_commands.clone());
-        match dispatch(self, "bots.command", params).await {
+        let admission =
+            CommandAdmissionGuard::new(self.command_ledger.clone(), command_id.to_owned());
+        let dispatched = admission.dispatched.clone();
+        match dispatch_tracked(self, "bots.command", params, Some(&dispatched)).await {
             Ok(receipt) => {
                 let envelope = command_envelope(command_id, receipt);
-                self.command_ledger
-                    .lock()
-                    .unwrap()
-                    .settle(command_id, envelope.clone());
+                admission.settle(envelope.clone());
                 Ok(envelope)
             }
             Err(err) => {
-                self.command_ledger
-                    .lock()
-                    .unwrap()
-                    .cancel_before_side_effect(command_id);
+                admission.finish_error();
                 Err(err)
             }
         }
@@ -1012,6 +1124,15 @@ pub(crate) async fn dispatch(
     method: &str,
     params: &Value,
 ) -> Result<Value> {
+    dispatch_tracked(service, method, params, None).await
+}
+
+async fn dispatch_tracked(
+    service: &BotGatewayService,
+    method: &str,
+    params: &Value,
+    dispatched: Option<&AtomicBool>,
+) -> Result<Value> {
     let obj = params.as_object().context("INVALID_PARAMS")?;
     let operation = obj
         .get("operation")
@@ -1065,9 +1186,17 @@ pub(crate) async fn dispatch(
             if let Some(tz) = opt_str(params, "timezone")?.filter(|s| !s.trim().is_empty()) {
                 payload["timezone"] = json!(tz.trim());
             }
+            if let Some(flag) = dispatched {
+                flag.store(true, Ordering::Release);
+            }
             service.auth(operation == "register", payload).await
         }
-        "logout" => service.logout().await,
+        "logout" => {
+            if let Some(flag) = dispatched {
+                flag.store(true, Ordering::Release);
+            }
+            service.logout().await
+        }
         "reconnectStream" => service.reconnect_stream(),
         "request" if method == "bots.read" => {
             let path = req_str(params, "path")?;
@@ -1086,7 +1215,7 @@ pub(crate) async fn dispatch(
                 Some(v) => Some(v.as_u64().context("INVALID_PARAMS")?),
             };
             service
-                .proxy_command(http_method, path, body, expected_auth_epoch)
+                .proxy_command_tracked(http_method, path, body, expected_auth_epoch, dispatched)
                 .await
         }
         _ => anyhow::bail!("INVALID_PARAMS"),

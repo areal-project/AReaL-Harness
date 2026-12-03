@@ -236,6 +236,8 @@ pub(crate) struct Journal {
     records: RefCell<BTreeMap<String, (RecordStamp, Record)>>,
     /// 只读诊断投影缓存（供 pending_read 复用）；不触发恢复或旧行清理，与 records 独立失效。
     pending_cache: RefCell<BTreeMap<String, (RecordStamp, Vec<Value>)>>,
+    /// 损坏的单个项目日志文件集合（按路径冻结对应项目写入，保留原文件不删不改名，不拖垮其余健康项目）。
+    corrupt_paths: RefCell<BTreeMap<PathBuf, String>>,
 }
 
 #[derive(Deserialize)]
@@ -276,6 +278,7 @@ impl Journal {
             reads: RefCell::new(BTreeMap::new()),
             records: RefCell::new(BTreeMap::new()),
             pending_cache: RefCell::new(BTreeMap::new()),
+            corrupt_paths: RefCell::new(BTreeMap::new()),
         };
         let Some(operation) = journal.prepared(id)? else {
             let directory = journal.root.join("records");
@@ -316,17 +319,65 @@ impl Journal {
             reads: RefCell::new(BTreeMap::new()),
             records: RefCell::new(BTreeMap::new()),
             pending_cache: RefCell::new(BTreeMap::new()),
+            corrupt_paths: RefCell::new(BTreeMap::new()),
         };
         for path in storage::json_records(&journal.root.join("records"), true)? {
-            let record: Record = read_large(&path)?;
-            journal.recover(&record)?;
+            match read_large::<Record>(&path).and_then(|record| journal.recover(&record)) {
+                Ok(()) => {}
+                Err(cause) => {
+                    // 单项目 journal 文件损坏时严禁删除或改名（避免 ensure_empty 初始化空日志重放），
+                    // 仅记录损坏路径并在内存中冻结该项目写入，其余健康项目照常运行。
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    let diag = crate::fault_events::record(
+                        "journalRecordCorrupt",
+                        "host.journal",
+                        "journalRecord",
+                        name,
+                        true,
+                    );
+                    eprintln!(
+                        "host.journal: isolating corrupt project journal {name} [{diag}]: {cause}"
+                    );
+                    journal
+                        .corrupt_paths
+                        .borrow_mut()
+                        .insert(path, cause.to_string());
+                }
+            }
         }
         for path in storage::json_records(&journal.root.join("operations"), true)? {
-            let operation: Prepared = storage::read(&path)?;
-            if operation.receipt["state"] == "prepared" {
-                journal.expire(operation)?;
-            } else if storage::past_retention(&path)? {
-                std::fs::remove_file(&path)?;
+            match storage::read::<Prepared>(&path) {
+                Ok(operation) => {
+                    if operation.receipt["state"] == "prepared" {
+                        if let Err(cause) = journal.expire(operation) {
+                            eprintln!(
+                                "host.journal: failed to expire prepared journal op {}: {cause}",
+                                path.display()
+                            );
+                        }
+                    } else if storage::past_retention(&path)? {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+                Err(cause) => {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    let diag = crate::fault_events::record(
+                        "journalOperationCorrupt",
+                        "host.journal",
+                        "journalOperation",
+                        name,
+                        true,
+                    );
+                    eprintln!(
+                        "host.journal: skipping corrupt journal operation {name} [{diag}]: {cause}"
+                    );
+                }
             }
         }
         Ok(journal)
@@ -339,10 +390,26 @@ impl Journal {
         self.initialize(project_id, serde_json::to_value(&snapshot)?)
     }
 
+    fn assert_not_corrupt(&self, path: &Path) -> Result<()> {
+        let reason = self.corrupt_paths.borrow().get(path).cloned();
+        if let Some(reason) = reason {
+            if std::fs::symlink_metadata(path).is_err() {
+                self.corrupt_paths.borrow_mut().remove(path);
+                return Ok(());
+            }
+            return Err(error(
+                "journalCorrupt",
+                format!("project commit journal is corrupt and frozen: {reason}"),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn initialize(&self, project_id: &str, snapshot: Value) -> Result<()> {
         let snapshot = Snapshot::parse(snapshot)?;
         let digest = storage::digest(&serde_json::to_vec(&snapshot)?);
         let path = self.record_path(project_id)?;
+        self.assert_not_corrupt(&path)?;
         if path.exists() {
             let record = self.load(project_id)?;
             ensure!(
@@ -365,7 +432,9 @@ impl Journal {
     }
 
     fn ensure_empty(&self, project_id: &str) -> Result<()> {
-        match std::fs::symlink_metadata(self.record_path(project_id)?) {
+        let path = self.record_path(project_id)?;
+        self.assert_not_corrupt(&path)?;
+        match std::fs::symlink_metadata(&path) {
             Ok(_) => self.with_record(project_id, |_| ()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.initialize(project_id, json!({"version":1,"pending":[],"outcomes":{}}))
@@ -776,7 +845,22 @@ impl Journal {
         Ok(())
     }
     fn load_from_disk(&self, project_id: &str, path: &Path) -> Result<(RecordStamp, Record)> {
-        let (opened_stamp, mut record): (RecordStamp, Record) = read_large_with_stamp(path)?;
+        self.assert_not_corrupt(path)?;
+        let (opened_stamp, mut record): (RecordStamp, Record) = match read_large_with_stamp(path) {
+            Ok(loaded) => loaded,
+            Err(cause) => {
+                if path.exists() {
+                    self.corrupt_paths
+                        .borrow_mut()
+                        .insert(path.to_path_buf(), cause.to_string());
+                    return Err(error(
+                        "journalCorrupt",
+                        format!("project commit journal is corrupt and frozen: {cause}"),
+                    ));
+                }
+                return Err(cause);
+            }
+        };
         ensure!(
             record.project_id == project_id,
             "journal project identity mismatch"
@@ -1533,7 +1617,10 @@ mod tests {
         std::fs::write(&corrupt, b"{\"projectId\":").unwrap();
         std::fs::set_permissions(&corrupt, std::fs::Permissions::from_mode(0o600)).unwrap();
         drop(journal);
-        assert!(Journal::new(root.path()).is_err());
+        // 隔离单个损坏的 journal operation 文件，保留原文件不删除，且不阻断 Host 启动与其他健康项目。
+        let reopened = Journal::new(root.path()).unwrap();
+        assert_eq!(std::fs::read(&corrupt).unwrap(), b"{\"projectId\":");
+        reopened.ensure_empty("healthy-after-corrupt-op").unwrap();
     }
 
     #[test]
@@ -2026,4 +2113,50 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
         )
         .unwrap();
     assert_eq!(retried, committed);
+}
+
+#[cfg(test)]
+#[test]
+fn corrupt_project_journal_freezes_only_corrupt_project_without_deleting_file() {
+    let root = tempfile::tempdir().unwrap();
+    let records_dir = root.path().join("host/journals/records");
+    storage::private_dir(&records_dir).unwrap();
+    let bad_path = records_dir.join(format!("{}.json", storage::digest(b"proj-corrupt")));
+    std::fs::write(&bad_path, b"{corrupt-journal-bytes").unwrap();
+    std::fs::set_permissions(&bad_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Journal::new 必须成功隔离损坏项目，绝不崩溃整个 Host，也绝不删除或搬走原文件。
+    let journal = Journal::new(root.path()).unwrap();
+    assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
+
+    let corrupt_err = journal.native_snapshot("proj-corrupt").unwrap_err();
+    assert_eq!(
+        corrupt_err
+            .downcast_ref::<crate::wire::Error>()
+            .unwrap()
+            .code,
+        "journalCorrupt"
+    );
+    let init_err = journal
+        .initialize(
+            "proj-corrupt",
+            json!({"version":1,"pending":[],"outcomes":{}}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        init_err.downcast_ref::<crate::wire::Error>().unwrap().code,
+        "journalCorrupt"
+    );
+    assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
+
+    // 同一 Host 内其他健康项目仍可正常初始化与写入。
+    journal
+        .initialize(
+            "proj-healthy",
+            json!({"version":1,"pending":[],"outcomes":{}}),
+        )
+        .unwrap();
+    let (rev, snap) = journal.native_snapshot("proj-healthy").unwrap();
+    assert_eq!(rev, 0);
+    assert_eq!(snap["version"], 1);
 }

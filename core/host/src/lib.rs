@@ -7,6 +7,7 @@ mod client;
 mod credential_io;
 #[cfg(target_os = "macos")]
 pub use credential_io::run as run_credential_io;
+mod fault_events;
 mod gateway;
 mod history_snapshot;
 mod journal;

@@ -391,15 +391,32 @@ impl Listener {
         let Some(listener) = &self.listener else {
             return std::future::pending().await;
         };
+        let mut last_accept_error: Option<std::time::Instant> = None;
         loop {
             tokio::select! {
-                accepted = listener.accept() => {
-                    let (stream, peer) = accepted?;
-                    while self.connections.try_join_next().is_some() {}
-                    if !peer.ip().is_loopback() || self.connections.len() >= MAX_CONNECTIONS { continue; }
-                    let host = self.host.clone();
-                    self.connections.spawn_local(async move { let _ = connection(host, stream).await; });
-                }
+                accepted = listener.accept() => match accepted {
+                    Ok((stream, peer)) => {
+                        while self.connections.try_join_next().is_some() {}
+                        if !peer.ip().is_loopback() || self.connections.len() >= MAX_CONNECTIONS { continue; }
+                        let host = self.host.clone();
+                        self.connections.spawn_local(async move { let _ = connection(host, stream).await; });
+                    }
+                    Err(cause) => {
+                        // 瞬态 accept 错误（如 EMFILE/ECONNRESET）节流记录并短退避，避免击垮共享 Host。
+                        if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                            last_accept_error = Some(std::time::Instant::now());
+                            let diag = crate::fault_events::record(
+                                "listenerAcceptError",
+                                "host.loopback",
+                                "listener",
+                                "loopback",
+                                false,
+                            );
+                            eprintln!("areal-host: transient loopback accept error [{diag}]: {cause}");
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                },
                 _ = self.connections.join_next(), if !self.connections.is_empty() => {}
             }
         }

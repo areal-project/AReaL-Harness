@@ -301,10 +301,11 @@ async fn serve(
     let mut requests = tokio::task::JoinSet::new();
     let mut log_tick = tokio::time::interval(Duration::from_secs(1));
     let mut rotation = rotation::Rotation::default();
+    let mut last_accept_error: Option<std::time::Instant> = None;
     let outcome = loop {
         tokio::select! {
             _ = log_tick.tick() => {
-                retention::bound_log(&log_file);
+                retention::bound_log_async(log_file.clone()).await;
                 let mut service = service.lock().await;
                 let stopping = stopping.lock().await;
                 if !stopping.stopping && !shutdown.is_cancelled()
@@ -315,13 +316,21 @@ async fn serve(
             },
             _ = shutdown.cancelled() => break Ok(()),
             result = child.wait() => break Err(anyhow::anyhow!("Core/Runtime launcher exited: {:?}", result?)),
-            incoming = listener.accept() => {
-                let (socket, _) = incoming?;
-                if requests.len() >= 32 { drop(socket); continue; }
-                let service = service.clone();
-                let stopping = stopping.clone();
-                let shutdown = shutdown.clone();
-                requests.spawn(async move { let _ = control(socket, &service, stopping, shutdown).await; });
+            incoming = listener.accept() => match incoming {
+                Ok((socket, _)) => {
+                    if requests.len() >= 32 { drop(socket); continue; }
+                    let service = service.clone();
+                    let stopping = stopping.clone();
+                    let shutdown = shutdown.clone();
+                    requests.spawn(async move { let _ = control(socket, &service, stopping, shutdown).await; });
+                }
+                Err(cause) => {
+                    if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                        last_accept_error = Some(std::time::Instant::now());
+                        eprintln!("areal-service-host: transient control accept error: {cause}");
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
             },
             _ = requests.join_next(), if !requests.is_empty() => {}
         }
