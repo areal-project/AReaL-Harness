@@ -38,9 +38,24 @@ const INTERNAL_STATE =
 // R-COPY-002 错误对象的原始文字只能经 renderer/src/errors/errorCopy.ts 进“查看详情”。
 const RAW_ERROR =
   /\b\w*(?:[eE]rror|[cC]ause|[fF]ailure)\??\.message\b|\b(?:err|e)\.message\b|\bString\(\s*(?:\w*[eE]rror|\w*[cC]ause|err|e|reason)\s*\)|\bJSON\.stringify\(\s*[\w.?]*(?:[eE]rror|[cC]ause)\b/g;
-// Host 源码里作为错误抛出或返回的码。
+// Host 源码里作为错误抛出或返回的码（含结构化 helper 与常量表）。
 const HOST_CODE =
-  /(?:bail!|anyhow!|\.context)\(\s*"([A-Z][A-Z0-9_]{3,})"|\bensure!\([^;]*?,\s*"([A-Z][A-Z0-9_]{3,})"\s*,?\s*\)|"code"\s*:\s*"([A-Z][A-Z0-9_]{3,})"/g;
+  /(?:bail!|anyhow!|\.context)\(\s*"([A-Z][A-Z0-9_]{3,})"|\bensure!\([^;]*?,\s*"([A-Z][A-Z0-9_]{3,})"\s*,?\s*\)|"code"\s*:\s*"([A-Z][A-Z0-9_]{3,})"|\b(?:[a-z0-9_]+::)?(?:route_)?failure\(\s*"([A-Z][A-Z0-9_]{3,})"\s*,/g;
+const HOST_CODE_SLICE =
+  /\bconst\s+[A-Z0-9_]*CODES[A-Z0-9_]*\s*:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\]/g;
+
+export function extractHostErrorCodes(source) {
+  const prod = source.split("#[cfg(test)]")[0];
+  const codes = new Set();
+  for (const match of prod.matchAll(HOST_CODE)) {
+    const found = match[1] ?? match[2] ?? match[3] ?? match[4];
+    if (found) codes.add(found);
+  }
+  for (const slice of prod.matchAll(HOST_CODE_SLICE)) {
+    for (const item of slice[1].matchAll(/"([A-Z][A-Z0-9_]{3,})"/g)) codes.add(item[1]);
+  }
+  return codes;
+}
 // 显而易见的交互提示（AI slop）：禁止在表格或滚动容器下渲染“横向滚动查看其余列”等冗余教学文案。
 const REDUNDANT_SCROLL_HINT =
   /^(?:横向|左右|上下)?(?:滚动|滑动)查看(?:其余|更多)|^scroll\s+horizontally\s+(?:for|to\s+see)\s+more/i;
@@ -125,8 +140,7 @@ export async function collectUiHonesty() {
   for (const path of await files(resolve(root, "../../core/host/src"), (p) => p.endsWith(".rs")))
     if (!/_tests?\.rs$|\/tests?\//.test(path)) {
       const source = (await readFile(path, "utf8")).split("#[cfg(test)]")[0];
-      for (const match of source.matchAll(HOST_CODE))
-        hostCodes.add(match[1] ?? match[2] ?? match[3]);
+      for (const extracted of extractHostErrorCodes(source)) hostCodes.add(extracted);
       for (const match of code(source).matchAll(/["'`]([^"'`\n]*\p{Script=Han}[^"'`\n]*)["'`]/gu))
         copy.add(match[1]);
     }

@@ -6,11 +6,12 @@
 
 - `make build`：产出 `target/debug/areal`、`areal-runtime` 等。冒烟和后台都依赖它。
 - `pnpm --dir clients/gui install --frozen-lockfile`：准备 Host 契约与客户端测试依赖。
+- Workspace `Cargo.toml` 位于仓库根目录，直接从根目录执行 `cargo`（不要传 `--manifest-path core/Cargo.toml`）。
 - macOS 若 `TMPDIR` 过长导致构建缓存或测试 Unix socket 超过 `SUN_LEN`（104 字节），前缀 `TMPDIR=/tmp` 运行 `cargo`。
 
 ## 由小到大
 
-1. 单元测试，改什么跑什么；红绿迭代阶段先只跑单条精确用例（`-- --exact`），通过后再跑跨 crate 套件：
+1. 单元测试，改什么跑什么；多文件 Rust 改动先跑一次 `cargo check -p <crate> --tests` 排清签名与可见性，红绿迭代阶段先只跑单条精确用例（`-- --exact`），通过后再跑跨 crate 套件：
    - `cargo test -p areal-host --lib <名字片段>`
    - `cargo test -p areal-app-server --test <名字>`、`make test-core`、`make test-protocol`
    - 静态告警：`cargo clippy -p <crate> --tests -- -D warnings`
