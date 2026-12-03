@@ -283,7 +283,7 @@ fn apply_patches(
         if first.is_none() || first != text.rfind(&patch.old_text) {
             // 给出失败项和原因，避免模型把原子回滚误判为部分成功后重复编辑。
             let reason = if first.is_none() {
-                "was not found"
+                patch_mismatch_reason(&text, &patch.old_text)
             } else {
                 "matched more than once; include surrounding context"
             };
@@ -370,4 +370,51 @@ fn replace(parent: &File, name: &str, bytes: &[u8], expectation: &ExpectedFile) 
     })();
     let _ = fs::unlinkat(parent, temporary.as_str(), AtFlags::empty());
     result
+}
+
+/// 保持精确字节匹配不放宽，仅在未找到时补充行尾或尾随空白差异的排障提示。
+fn patch_mismatch_reason(text: &str, old_text: &str) -> &'static str {
+    let normalize_lf = |s: &str| s.replace("\r\n", "\n");
+    let lf_text = normalize_lf(text);
+    let lf_old = normalize_lf(old_text);
+    if lf_text.contains(&lf_old) {
+        return "was not found (line endings differ: CRLF vs LF)";
+    }
+    let trim_trailing_ws = |s: &str| {
+        s.split('\n')
+            .map(|line| line.trim_end_matches([' ', '\t']))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if trim_trailing_ws(&lf_text).contains(&trim_trailing_ws(&lf_old)) {
+        return "was not found (trailing horizontal whitespace differs)";
+    }
+    "was not found"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_mismatch_diagnostics_report_crlf_and_trailing_whitespace_without_relaxing_match() {
+        assert_eq!(
+            patch_mismatch_reason(
+                "fn a() {\r\n    return 1;\r\n}\r\n",
+                "fn a() {\n    return 1;\n}"
+            ),
+            "was not found (line endings differ: CRLF vs LF)"
+        );
+        assert_eq!(
+            patch_mismatch_reason(
+                "fn a() {   \n    return 1;\t\n}\n",
+                "fn a() {\n    return 1;\n}"
+            ),
+            "was not found (trailing horizontal whitespace differs)"
+        );
+        assert_eq!(
+            patch_mismatch_reason("fn a() {}\n", "fn b() {}"),
+            "was not found"
+        );
+    }
 }

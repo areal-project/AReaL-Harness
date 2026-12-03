@@ -49,7 +49,8 @@ impl Engine {
     }
 
     pub async fn recover_desktop_default_models(&self) -> Result<()> {
-        for cell in self.threads.read().await.values() {
+        let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
+        for cell in cells {
             let mut state = cell.state.lock().await;
             let Some(desktop) = &state.thread.desktop else {
                 continue;
@@ -124,7 +125,8 @@ impl Engine {
             }
             *previous = status.clone();
         }
-        for cell in self.threads.read().await.values() {
+        let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
+        for cell in cells {
             cell.emit(
                 "areal/server/configurationChanged",
                 json!({"threadId":cell.id,"configuration":status}),

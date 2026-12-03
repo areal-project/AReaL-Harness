@@ -122,6 +122,18 @@ pub(crate) fn side_file_tool(name: &str, backend: &registry::Backend) -> bool {
     matches!(name, "fs_read" | "fs_list" | "fs_stat" | "search_files")
         && matches!(backend, registry::Backend::Builtin)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AutoFileVersion {
+    Valid {
+        alias: String,
+        hash: String,
+        settled_seq: u64,
+    },
+    Conflicted {
+        settled_seq: u64,
+    },
+}
+
 #[derive(Default)]
 pub(crate) struct Handles {
     processes: BTreeMap<String, String>,
@@ -133,6 +145,10 @@ pub(crate) struct Handles {
     cursors: BTreeMap<String, (String, String)>,
     versions: BTreeMap<String, (String, String)>,
     version_order: std::collections::VecDeque<String>,
+    // 记录按因果序而非完成序演进的自动版本，重叠读取若观察到不同摘要则标记冲突。
+    auto_versions: BTreeMap<String, AutoFileVersion>,
+    version_seq: u64,
+    cleared_version_seq: u64,
     process_snapshots: BTreeMap<String, Value>,
     verification: BTreeMap<String, String>,
     pub(crate) pending_verifications: HashSet<String>,
@@ -146,9 +162,16 @@ fn short_handle(kind: char) -> String {
 }
 
 impl Handles {
+    pub(crate) fn snapshot_version_seq(&self) -> u64 {
+        self.version_seq
+    }
+
     pub(crate) fn clear_file_versions(&mut self) {
         self.versions.clear();
         self.version_order.clear();
+        self.auto_versions.clear();
+        self.version_seq = self.version_seq.saturating_add(1);
+        self.cleared_version_seq = self.version_seq;
     }
 
     fn resolve(&self, name: &str, args: &mut Value, runtime: &RuntimeConfig) -> anyhow::Result<()> {
@@ -199,27 +222,43 @@ impl Handles {
             && args.get("expectedSha256").is_none()
         {
             let path = args["path"].as_str().context("path required")?;
-            let observed = self
-                .version_order
-                .iter()
-                .rev()
-                .filter_map(|id| self.versions.get(id))
-                .find(|(known_path, _)| known_path == path);
-            if let Some((_, hash)) = observed {
-                args["expectedSha256"] = json!(hash);
-            } else if name == "fs_write" {
-                // No known version only authorizes creation, never overwrite.
-                args["expectedSha256"] = Value::Null;
-            } else {
-                anyhow::bail!(
-                    "read_file this path before editing; its observed version is managed automatically. After a conflict, read again. Example: read_file({{\"path\":\"src/code.py\"}}), then fs_apply_patches({{\"path\":\"src/code.py\",\"patches\":[{{\"oldText\":\"old\",\"newText\":\"new\"}}]}})"
-                );
+            match self.auto_versions.get(path) {
+                Some(AutoFileVersion::Valid { hash, .. }) => {
+                    args["expectedSha256"] = json!(hash);
+                }
+                Some(AutoFileVersion::Conflicted { .. }) => {
+                    anyhow::bail!(
+                        "concurrent reads observed conflicting versions of {path}; read_file it again or supply an explicit fileVersion before editing"
+                    );
+                }
+                None if name == "fs_write" => {
+                    // No known version only authorizes creation, never overwrite.
+                    args["expectedSha256"] = Value::Null;
+                }
+                None => {
+                    anyhow::bail!(
+                        "read_file this path before editing; its observed version is managed automatically. After a conflict, read again. Example: read_file({{\"path\":\"src/code.py\"}}), then fs_apply_patches({{\"path\":\"src/code.py\",\"patches\":[{{\"oldText\":\"old\",\"newText\":\"new\"}}]}})"
+                    );
+                }
             }
         }
         Ok(())
     }
 
+    #[cfg(test)]
     fn expose(&mut self, name: &str, args: &Value, value: &mut Value, runtime: &RuntimeConfig) {
+        let started_after = self.version_seq;
+        self.expose_causal(name, args, value, runtime, started_after);
+    }
+
+    fn expose_causal(
+        &mut self,
+        name: &str,
+        args: &Value,
+        value: &mut Value,
+        runtime: &RuntimeConfig,
+        started_after: u64,
+    ) {
         if name == "environment_info" && value["fingerprint"].is_string() {
             if self.environment_facts.len() >= 4 {
                 self.environment_facts.clear();
@@ -274,11 +313,78 @@ impl Handles {
                 .and_then(|s| resource_uri(s, runtime).ok())
         {
             let alias = short_handle('v');
-            self.versions.insert(alias.clone(), (path.clone(), hash));
+            self.versions
+                .insert(alias.clone(), (path.clone(), hash.clone()));
             self.version_order.push_back(alias.clone());
             while self.version_order.len() > 128 {
-                self.versions
-                    .remove(&self.version_order.pop_front().unwrap());
+                let evicted = self.version_order.pop_front().unwrap();
+                if let Some((evicted_path, _)) = self.versions.remove(&evicted)
+                    && matches!(
+                        self.auto_versions.get(&evicted_path),
+                        Some(AutoFileVersion::Valid { alias: current, .. }) if current == &evicted
+                    )
+                {
+                    self.auto_versions.remove(&evicted_path);
+                }
+            }
+            self.version_seq = self.version_seq.saturating_add(1);
+            let settled_seq = self.version_seq;
+            if started_after >= self.cleared_version_seq {
+                let next = match self.auto_versions.get(&path) {
+                    None => AutoFileVersion::Valid {
+                        alias: alias.clone(),
+                        hash,
+                        settled_seq,
+                    },
+                    Some(AutoFileVersion::Valid {
+                        hash: prev_hash,
+                        settled_seq: prev_seq,
+                        ..
+                    }) => {
+                        if started_after >= *prev_seq || prev_hash == &hash {
+                            AutoFileVersion::Valid {
+                                alias: alias.clone(),
+                                hash,
+                                settled_seq: (*prev_seq).max(settled_seq),
+                            }
+                        } else {
+                            AutoFileVersion::Conflicted {
+                                settled_seq: (*prev_seq).max(settled_seq),
+                            }
+                        }
+                    }
+                    Some(AutoFileVersion::Conflicted {
+                        settled_seq: prev_seq,
+                    }) => {
+                        if started_after >= *prev_seq {
+                            AutoFileVersion::Valid {
+                                alias: alias.clone(),
+                                hash,
+                                settled_seq,
+                            }
+                        } else {
+                            AutoFileVersion::Conflicted {
+                                settled_seq: (*prev_seq).max(settled_seq),
+                            }
+                        }
+                    }
+                };
+                self.auto_versions.insert(path.clone(), next);
+                while self.auto_versions.len() > 256 {
+                    let Some(oldest) = self
+                        .auto_versions
+                        .iter()
+                        .filter(|(k, _)| *k != &path)
+                        .min_by_key(|(_, entry)| match entry {
+                            AutoFileVersion::Valid { settled_seq, .. } => (0u8, *settled_seq),
+                            AutoFileVersion::Conflicted { settled_seq } => (1u8, *settled_seq),
+                        })
+                        .map(|(k, _)| k.clone())
+                    else {
+                        break;
+                    };
+                    self.auto_versions.remove(&oldest);
+                }
             }
             value["path"] = json!(path);
             value["fileVersion"] = json!(alias);
@@ -348,6 +454,12 @@ impl Handles {
         let mut paths = HashSet::new();
         let files = self.version_order.iter().rev().filter_map(|id| {
             let (path, _) = self.versions.get(id)?;
+            if matches!(
+                self.auto_versions.get(path),
+                Some(AutoFileVersion::Conflicted { .. })
+            ) {
+                return None;
+            }
             paths
                 .insert(path)
                 .then(|| json!({"path":path,"fileVersion":id}))
@@ -844,10 +956,19 @@ impl Engine {
         call: ToolCall,
         remaining: usize,
     ) -> anyhow::Result<usize> {
-        self.start_tool(cell, cancel, call, remaining, None, None)
+        let settled = self
+            .start_tool(cell, cancel, call, remaining, None, None, None)
             .await?
-            .await?
+            .await?;
+        match settled {
+            Ok(bytes) => Ok(bytes),
+            Err(error) => match error.downcast::<composition::SettledStop>() {
+                Ok(stop) => Err(stop.error.into()),
+                Err(error) => Err(error),
+            },
+        }
     }
+    #[allow(clippy::too_many_arguments)]
     async fn start_tool(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -856,6 +977,7 @@ impl Engine {
         remaining: usize,
         started: Option<tokio::sync::oneshot::Sender<()>>,
         parent_call_id: Option<String>,
+        version_baseline: Option<u64>,
     ) -> anyhow::Result<tokio::sync::oneshot::Receiver<anyhow::Result<usize>>> {
         anyhow::ensure!(
             remaining >= self.tool_output_budget(cell, &call).await,
@@ -872,6 +994,8 @@ impl Engine {
                 !active.sealed && !cancel.is_cancelled(),
                 admission::not_sent("cancelled before tool task admission")
             );
+            let version_baseline =
+                version_baseline.unwrap_or_else(|| active.handles.snapshot_version_seq());
             active.tools.spawn(
                 async move {
                     let result = std::panic::AssertUnwindSafe(engine.tool_owned(
@@ -881,6 +1005,7 @@ impl Engine {
                         started,
                         remaining,
                         parent_call_id,
+                        version_baseline,
                     ))
                     .catch_unwind()
                     .await
@@ -896,6 +1021,7 @@ impl Engine {
         }
         Ok(received)
     }
+    #[allow(clippy::too_many_arguments)]
     async fn tool_owned(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -904,6 +1030,7 @@ impl Engine {
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
         parent_call_id: Option<String>,
+        version_baseline: u64,
     ) -> anyhow::Result<usize> {
         let (session_id, turn_id, turn_number) = {
             let state = cell.state.lock().await;
@@ -955,7 +1082,16 @@ impl Engine {
         let span = operation.span.clone();
         let result = async {
             tracing::event!(target: trajectory::TARGET, tracing::Level::INFO, { "event.name" = "areal.tool.call" });
-            self.tool_inner(cell, cancel, call, ready, remaining_output, parent_call_id).await
+            self.tool_inner(
+                cell,
+                cancel,
+                call,
+                ready,
+                remaining_output,
+                parent_call_id,
+                version_baseline,
+            )
+            .await
         }
         .instrument(span)
         .await;
@@ -969,6 +1105,7 @@ impl Engine {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn tool_inner(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -977,6 +1114,7 @@ impl Engine {
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
         parent_call_id: Option<String>,
+        version_baseline: u64,
     ) -> anyhow::Result<usize> {
         let blocked_by_workspace_conflict = cell
             .state
@@ -1361,19 +1499,41 @@ impl Engine {
             if call.name == "environment_info" && success {
                 result["sourceItemId"] = json!(item_id);
             }
-            cell.state
-                .lock()
-                .await
-                .active
-                .as_mut()
-                .unwrap()
-                .handles
-                .expose(
+            {
+                let mut state = cell.state.lock().await;
+                let fallback_args;
+                let effective_args = state
+                    .thread
+                    .turns
+                    .last()
+                    .and_then(|turn| {
+                        turn.items.iter().find_map(|item| match item {
+                            Item::DynamicToolCall { id, execution, .. } if id == &item_id => {
+                                execution
+                                    .model_arguments
+                                    .as_ref()
+                                    .or(execution.effective_arguments.as_ref())
+                            }
+                            _ => None,
+                        })
+                    })
+                    .cloned();
+                let effective_args = match &effective_args {
+                    Some(args) => args,
+                    None => {
+                        fallback_args =
+                            serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+                        &fallback_args
+                    }
+                };
+                state.active.as_mut().unwrap().handles.expose_causal(
                     &call.name,
-                    &serde_json::from_str(&call.arguments).unwrap_or(Value::Null),
+                    effective_args,
                     &mut result,
                     runtime,
+                    version_baseline,
                 );
+            }
         }
         // 原生结果附带本轮真实已用时间；不插入额外用户消息或改变回执版本。
         // 协调回执不装饰该字段，避免把动态计时误判为新的交接结论。

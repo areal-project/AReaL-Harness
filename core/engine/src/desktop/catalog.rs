@@ -494,7 +494,14 @@ impl Engine {
         context_window: Option<&areal_protocol::context::ContextWindow>,
     ) -> Result<Arc<dyn Model>> {
         let mut factory = model::HttpModelFactory::default();
-        self.provider_model_with_factory(provider, name, parameters, context_window, &mut factory)
+        self.provider_model_inner(
+            provider,
+            name,
+            parameters,
+            context_window,
+            &mut factory,
+            true,
+        )
     }
     pub(super) fn provider_model_with_factory(
         &self,
@@ -503,6 +510,17 @@ impl Engine {
         parameters: &ModelParameters,
         context_window: Option<&areal_protocol::context::ContextWindow>,
         factory: &mut model::HttpModelFactory,
+    ) -> Result<Arc<dyn Model>> {
+        self.provider_model_inner(provider, name, parameters, context_window, factory, false)
+    }
+    fn provider_model_inner(
+        &self,
+        provider: &Provider,
+        name: &str,
+        parameters: &ModelParameters,
+        context_window: Option<&areal_protocol::context::ContextWindow>,
+        factory: &mut model::HttpModelFactory,
+        cache: bool,
     ) -> Result<Arc<dyn Model>> {
         let protocol = match provider.protocol.as_str() {
             "chatCompletions" => model::ModelProtocol::ChatCompletions,
@@ -541,41 +559,78 @@ impl Engine {
                 })
             })
             .transpose()?;
-        let model = factory
-            .build(provider.endpoint.clone(), name.into(), credential, protocol)
-            .map_err(invalid)?
-            .with_presentation_provider(provider.id.clone())
-            .with_audit_directory(self.store.root().join("model-requests"))
-            .with_options(model::ModelOptions {
-                responses_prompt_cache: protocol == model::ModelProtocol::Responses
-                    && self
-                        .desktop
-                        .configured_models
-                        .read()
-                        .unwrap()
-                        .responses_prompt_cache,
-                history_thinking: self
-                    .desktop
-                    .configured_models
-                    .read()
-                    .unwrap()
-                    .history_thinking,
-                capabilities: provider.model_capabilities.get(name).cloned(),
-                context_window: Some(context_window.cloned().unwrap_or_else(|| {
-                    self.provider_context_window(provider, name, parameters.context_window_tokens)
-                })),
-                context_window_tokens: parameters.context_window_tokens,
-                reasoning_effort: parameters.reasoning_effort.clone(),
-                service_tier: parameters.service_tier.clone(),
-                reasoning_summary: parameters.reasoning_summary.clone(),
-                max_output_tokens: parameters.max_output_tokens,
-                max_retries: 0,
-                ..Default::default()
-            })
-            .map_err(invalid)?
-            .with_temperature(parameters.temperature)
-            .map_err(invalid)?;
-        Ok(self.model.share_capacity(Arc::new(model)))
+        let (responses_prompt_cache, history_thinking) = {
+            let configured = self.desktop.configured_models.read().unwrap();
+            (
+                protocol == model::ModelProtocol::Responses && configured.responses_prompt_cache,
+                configured.history_thinking,
+            )
+        };
+        let capabilities = provider.model_capabilities.get(name).cloned();
+        let resolved_window = context_window.cloned().unwrap_or_else(|| {
+            self.provider_context_window(provider, name, parameters.context_window_tokens)
+        });
+        let audit_directory = self.store.root().join("model-requests");
+        let cache_key = if cache {
+            // 按生效配置和凭据摘要复用 HttpModel，保持连接池、HTTP 亲和路由与 WebSocket 池不断开。
+            Some(crate::desktop::digest(&(
+                &provider.id,
+                &provider.endpoint,
+                &provider.protocol,
+                name,
+                &credential,
+                responses_prompt_cache,
+                history_thinking,
+                &capabilities,
+                &resolved_window,
+                parameters,
+                &audit_directory,
+            ))?)
+        } else {
+            None
+        };
+        if let Some(key) = &cache_key
+            && let Some(cached) = self
+                .desktop
+                .provider_models
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+        {
+            return Ok(self.model.share_capacity(cached));
+        }
+        let model = Arc::new(
+            factory
+                .build(provider.endpoint.clone(), name.into(), credential, protocol)
+                .map_err(invalid)?
+                .with_presentation_provider(provider.id.clone())
+                .with_audit_directory(audit_directory)
+                .with_options(model::ModelOptions {
+                    responses_prompt_cache,
+                    history_thinking,
+                    capabilities,
+                    context_window: Some(resolved_window),
+                    context_window_tokens: parameters.context_window_tokens,
+                    reasoning_effort: parameters.reasoning_effort.clone(),
+                    service_tier: parameters.service_tier.clone(),
+                    reasoning_summary: parameters.reasoning_summary.clone(),
+                    max_output_tokens: parameters.max_output_tokens,
+                    max_retries: 0,
+                    ..Default::default()
+                })
+                .map_err(invalid)?
+                .with_temperature(parameters.temperature)
+                .map_err(invalid)?,
+        );
+        if let Some(key) = cache_key {
+            let mut entries = self.desktop.provider_models.lock().unwrap();
+            if entries.len() >= 32 {
+                entries.clear();
+            }
+            entries.insert(key, model.clone());
+        }
+        Ok(self.model.share_capacity(model))
     }
     pub(crate) fn configured_model(
         &self,

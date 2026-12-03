@@ -61,15 +61,15 @@ impl Engine {
         model: Arc<dyn Model>,
     ) -> Result<()> {
         {
-            let threads = self.threads.read().await;
-            if threads
+            // 统一按 cell.state -> threads 的锁序检查存活身份，避免与子会话创建的写锁形成环路。
+            let mut state = cell.state.lock().await;
+            if self
+                .threads
+                .read()
+                .await
                 .get(&cell.id)
                 .is_none_or(|live| !Arc::ptr_eq(live, cell))
-            {
-                return Ok(());
-            }
-            let mut state = cell.state.lock().await;
-            if self.shutdown.is_cancelled()
+                || self.shutdown.is_cancelled()
                 || state.poisoned
                 || state.thread.name.is_some()
                 || state.thread.name_attempt_turn_id.is_some()
@@ -154,15 +154,14 @@ impl Engine {
             result = tokio::time::timeout(Duration::from_secs(20), request) => result.map_err(invalid)??,
         };
         // 重新读当前对象，只合并名称；不能用推理前快照覆盖并行 Turn、归档或清空。
-        let threads = self.threads.read().await;
-        if threads
+        let mut state = cell.state.lock().await;
+        if self
+            .threads
+            .read()
+            .await
             .get(&cell.id)
             .is_none_or(|live| !Arc::ptr_eq(live, cell))
-        {
-            return Ok(());
-        }
-        let mut state = cell.state.lock().await;
-        if self.shutdown.is_cancelled()
+            || self.shutdown.is_cancelled()
             || state.poisoned
             || state.thread.name.is_some()
             || state.thread.name_attempt_turn_id.as_deref() != Some(turn.id.as_str())
@@ -413,6 +412,44 @@ mod tests {
             serde_json::to_value(turn).unwrap()
         );
         drop(state);
+        e.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn session_naming_does_not_invert_parent_state_and_threads_write_lock_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = model(ModelEvent::text("规范锁序标题"), false);
+        let e = Engine::open(dir.path(), m.clone(), Limits::default()).unwrap();
+        let (cell, turn) = source(&e).await;
+        let other = e.create("/workspace".into()).await.unwrap();
+        let parent_guard = cell.state.lock().await;
+        let naming = {
+            let (e, cell, turn, m) = (e.clone(), cell.clone(), turn.clone(), m.clone());
+            tokio::spawn(async move { e.generate_session_name(&cell, &turn, m).await })
+        };
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        // 模拟 spawn_child_with_policy 持有 parent.state 请求 threads.write()，同时无关会话读取目录。
+        let writer = tokio::time::timeout(Duration::from_secs(2), e.threads.write())
+            .await
+            .expect("threads.write() must not deadlock behind session naming");
+        drop(writer);
+        let lookup = tokio::time::timeout(Duration::from_secs(2), e.cell(&other.id))
+            .await
+            .expect("unrelated cell lookup must not block")
+            .unwrap();
+        assert_eq!(lookup.id, other.id);
+        drop(parent_guard);
+        tokio::time::timeout(Duration::from_secs(2), naming)
+            .await
+            .expect("session naming must complete after parent.state releases")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cell.state.lock().await.thread.name.as_deref(),
+            Some("规范锁序标题")
+        );
         e.shutdown().await;
     }
 }

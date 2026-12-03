@@ -158,6 +158,13 @@ impl Engine {
         owner: &mut ReadOwner<'_>,
     ) -> anyhow::Result<ParallelReadResult> {
         let finite = self.limits.max_output_bytes != 0;
+        let version_baseline = cell
+            .state
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .map(|active| active.handles.snapshot_version_seq());
         let mut available = remaining;
         let mut pending = FuturesUnordered::new();
         let mut repeat_keys = BTreeMap::new();
@@ -247,11 +254,26 @@ impl Engine {
                                 *limit == 0 || **tool_count <= *limit,
                                 "turn tool-call limit exceeded"
                             );
-                            self.start_tool(cell, cancel, call, reservation, Some(started), None)
-                                .await
+                            self.start_tool(
+                                cell,
+                                cancel,
+                                call,
+                                reservation,
+                                Some(started),
+                                None,
+                                version_baseline,
+                            )
+                            .await
                         }
                         ReadOwner::Program { invocation, .. } => Ok(self
-                            .start_nested_tool(invocation, cancel, call, reservation, Some(started))
+                            .start_nested_tool(
+                                invocation,
+                                cancel,
+                                call,
+                                reservation,
+                                Some(started),
+                                version_baseline,
+                            )
                             .await?),
                     }
                 }
@@ -290,10 +312,7 @@ impl Engine {
             };
             repeat_keys.remove(&id);
             let (size, result) = match owner {
-                ReadOwner::Model { .. } => match raw.map_err(anyhow::Error::from).and_then(|r| r) {
-                    Ok(size) => (size, Ok(())),
-                    Err(e) => (0, Err(e)),
-                },
+                ReadOwner::Model { .. } => unpack_model_read(raw),
                 ReadOwner::Program {
                     invocation,
                     results,
@@ -363,5 +382,57 @@ impl Engine {
             return Err(batch_error(rt::ErrorCode::ScopeClosed, "cancelled"));
         }
         Ok(ParallelReadResult { bytes, unexecuted })
+    }
+}
+
+fn unpack_model_read(
+    raw: std::result::Result<anyhow::Result<usize>, tokio::sync::oneshot::error::RecvError>,
+) -> (usize, anyhow::Result<()>) {
+    match raw {
+        Ok(Ok(size)) => (size, Ok(())),
+        Ok(Err(e)) => match e.downcast::<composition::SettledStop>() {
+            // 已持久化的停止回执同样计入本窗口输出预算，并向 uncertain() 暴露真实错误码。
+            Ok(stop) => (stop.bytes, Err(stop.error.into())),
+            Err(e) => (0, Err(e)),
+        },
+        Err(e) => (0, Err(e.into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settled_stop_accounts_bytes_and_preserves_unknown_priority_over_known_failure() {
+        let known_stop: anyhow::Error = composition::SettledStop {
+            bytes: 640,
+            error: rt::Error::new(rt::ErrorCode::InvalidArgument, "known post-hook failure"),
+        }
+        .into();
+        let unknown_stop: anyhow::Error = composition::SettledStop {
+            bytes: 320,
+            error: rt::Error::new(rt::ErrorCode::Unavailable, "outcome is UNKNOWN"),
+        }
+        .into();
+        let (known_bytes, known_res) = unpack_model_read(Ok(Err(known_stop)));
+        let (unknown_bytes, unknown_res) = unpack_model_read(Ok(Err(unknown_stop)));
+        assert_eq!(known_bytes, 640);
+        assert_eq!(unknown_bytes, 320);
+        let known_err = known_res.unwrap_err();
+        let unknown_err = unknown_res.unwrap_err();
+        assert!(!uncertain(&known_err));
+        assert!(uncertain(&unknown_err));
+        let mut selected = Some(known_err);
+        if selected
+            .as_ref()
+            .is_none_or(|old| !uncertain(old) && uncertain(&unknown_err))
+        {
+            selected = Some(unknown_err);
+        }
+        assert_eq!(
+            selected.unwrap().downcast_ref::<rt::Error>().unwrap().code,
+            rt::ErrorCode::Unavailable
+        );
     }
 }

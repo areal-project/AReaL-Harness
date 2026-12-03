@@ -125,9 +125,9 @@ impl Engine {
             let owner = engine.clone();
             engine.tasks.spawn(async move {
                 let text = owner.infer_prompt_prediction(&source, messages).await;
-                let threads = owner.threads.read().await;
-                if threads.get(&cell.id).is_none_or(|live| !Arc::ptr_eq(live, &cell)) { return; }
+                // 保持 cell.state -> threads 锁序，不跨单会话状态锁与落盘持有全局目录读锁。
                 let mut state = cell.state.lock().await;
+                if owner.threads.read().await.get(&cell.id).is_none_or(|live| !Arc::ptr_eq(live, &cell)) { return; }
                 if source.cancel.is_cancelled() || !matches_source(&state, &source)
                     || !matches!(&state.thread.desktop.as_ref().unwrap().prompt_prediction,
                         Some(PromptPrediction::Pending { source_turn_id, configuration_revision })

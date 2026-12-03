@@ -52,6 +52,7 @@ pub(crate) struct Desktop {
     model_revision: std::sync::atomic::AtomicU64,
     creation: Mutex<()>,
     credentials: std::sync::RwLock<BTreeMap<String, String>>,
+    provider_models: std::sync::Mutex<BTreeMap<String, Arc<model::HttpModel>>>,
 }
 impl Desktop {
     pub fn open(root: &Path) -> anyhow::Result<Self> {
@@ -73,6 +74,7 @@ impl Desktop {
             model_revision: std::sync::atomic::AtomicU64::new(0),
             creation: Mutex::new(()),
             credentials: std::sync::RwLock::new(BTreeMap::new()),
+            provider_models: Default::default(),
         })
     }
 }

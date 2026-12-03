@@ -140,6 +140,8 @@ impl StreamError {
                 name @ ("rate_limit_exceeded"
                 | "rate_limit_error"
                 | "insufficient_quota"
+                | "billing_hard_limit_reached"
+                | "quota_exceeded"
                 | "budget_exhausted"
                 | "context_length_exceeded"
                 | "invalid_request_error"
@@ -215,7 +217,6 @@ async fn http_failure(mut response: reqwest::Response) -> anyhow::Error {
         .map(str::to_owned);
     match status {
         reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
-        reqwest::StatusCode::TOO_MANY_REQUESTS => return ModelFailure::RateLimited.into(),
         status if status.is_server_error() => return ModelFailure::Unavailable.into(),
         _ => {}
     }
@@ -239,6 +240,11 @@ async fn http_failure(mut response: reqwest::Response) -> anyhow::Error {
     .await
     .ok()
     .flatten();
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        && !detail.as_ref().is_some_and(permanent_quota_exhausted)
+    {
+        return ModelFailure::RateLimited.into();
+    }
     let guidance = match detail
         .as_ref()
         .filter(|detail| unsupported_parameter(detail))
@@ -261,6 +267,22 @@ async fn http_failure(mut response: reqwest::Response) -> anyhow::Error {
     .into()
 }
 
+fn permanent_quota_exhausted(detail: &StreamError) -> bool {
+    [&detail.code, &detail.error_type, &detail.reason]
+        .into_iter()
+        .any(|v| {
+            matches!(
+                v.as_deref(),
+                Some(
+                    "insufficient_quota"
+                        | "billing_hard_limit_reached"
+                        | "quota_exceeded"
+                        | "budget_exhausted"
+                )
+            )
+        })
+}
+
 fn unsupported_parameter(detail: &StreamError) -> bool {
     matches!(detail.parameter, Some("reasoning.effort" | "service_tier"))
         && matches!(
@@ -278,7 +300,7 @@ fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOut
         ("LLM_CONTEXT_WINDOW_EXCEEDED", "agent")
     } else if has("max_tokens") || has("max_output_tokens") {
         ("LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED", "agent")
-    } else if has("budget_exhausted") {
+    } else if permanent_quota_exhausted(detail) {
         ("MODEL_SHARED_BUDGET_EXHAUSTED", "agent")
     } else {
         ("LLM_RESPONSE_FAILED", "infrastructure")
@@ -1440,7 +1462,9 @@ impl Model for HttpModel {
             };
             body["parallel_tool_calls"] = json!(true);
         }
-        if (purpose != RequestPurpose::Solve || limits.max_calls == 0)
+        // 仅在请求确实携带 tools 定义时才附带 tool_choice，避免严格网关对无工具请求返回 HTTP 400。
+        if body.get("tools").is_some()
+            && (purpose != RequestPurpose::Solve || limits.max_calls == 0)
             && self
                 .options
                 .capabilities
@@ -1448,7 +1472,7 @@ impl Model for HttpModel {
                 .is_none_or(|capabilities| capabilities.tools)
         {
             body["tool_choice"] = json!("none");
-        } else if limits.require_call {
+        } else if body.get("tools").is_some() && limits.require_call {
             body["tool_choice"] = json!("required");
             body["parallel_tool_calls"] = json!(false);
         }
@@ -2217,6 +2241,12 @@ mod outcome_tests {
                 String::new(),
                 "LLM_RESPONSE_TIMEOUT",
                 Some("response_timeout"),
+            ),
+            (
+                429,
+                json!({"error":{"code":"insufficient_quota","message":"secret"}}).to_string(),
+                "MODEL_SHARED_BUDGET_EXHAUSTED",
+                None,
             ),
         ] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

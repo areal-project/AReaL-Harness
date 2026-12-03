@@ -77,7 +77,8 @@ impl Engine {
             *self.configuration_status.write().unwrap() = prepared.status.clone();
         }
         self.emit_model_catalog_changed();
-        for cell in self.threads.read().await.values() {
+        let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
+        for cell in cells {
             cell.emit(
                 "areal/server/configurationChanged",
                 json!({"threadId":cell.id,"configuration":prepared.status}),

@@ -1503,7 +1503,9 @@ impl Engine {
                         let Some(event) = event else { break; };
                         let event = event?;
                         self.trace_content(cell, &mut summary_trace, &event).await?;
-                        response_deadline.observe_event();
+                        if !matches!(event, ModelEvent::Activity) {
+                            response_deadline.observe_event();
+                        }
                         request.observe(&event);
                         match event {
                             ModelEvent::TextDelta(text) => {

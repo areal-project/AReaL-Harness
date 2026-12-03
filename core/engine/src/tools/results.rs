@@ -365,18 +365,20 @@ impl Engine {
         if program {
             // 解释器选择输出与强制回执各有独立上限，父子文本都计入同一总预算。
             // 不能用普通头尾截断删除中间子调用的 UNKNOWN 或未完成进程事实。
-            if let Some(reference) = &reference
+            let preview_applied = if let Some(reference) = &reference
                 && let Some(preview) = program_preview(&value, reference)
             {
                 value = preview;
                 kind = "native-program-preview-v2";
                 reason = "archivedSelectedOutput";
+                true
             } else {
                 kind = "native-program-selected-v1";
                 reason = "boundedSelectedOutputAndReceipts";
-            }
-            // 只有最终模型投影完整保留的选定观察才能登记；被预览截掉的正文不算已见。
-            if let Some(parts) = value["contentItems"].as_array() {
+                false
+            };
+            // 只有未触发整体预览截断且最终完整展示的选定观察才登记为已见。
+            if !preview_applied && let Some(parts) = value["contentItems"].as_array() {
                 let mut state = cell.state.lock().await;
                 if let Some(active) = state.active.as_mut() {
                     for (key, text) in observed_selections {
@@ -484,6 +486,50 @@ fn verification_view(value: &mut Value) {
     }
 }
 
+fn shorten_program_text(text: &str, budget: usize) -> String {
+    if text.len() <= budget {
+        return text.to_owned();
+    }
+    if let Ok(mut parsed) = serde_json::from_str::<Value>(text)
+        && parsed.get("itemId").is_some()
+        && parsed["data"].is_object()
+    {
+        for step in [budget.saturating_sub(128), budget / 2, 256, 64, 0] {
+            let mut candidate = parsed.clone();
+            if let Some(data) = candidate["data"].as_object_mut() {
+                for (field, tail_heavy) in [
+                    ("stdout", true),
+                    ("stderr", true),
+                    ("source", false),
+                    ("text", false),
+                ] {
+                    if let Some(body) = data.get(field).and_then(Value::as_str).map(str::to_owned)
+                        && body.len() > step
+                    {
+                        let head_cap = if tail_heavy { step / 4 } else { step * 3 / 4 };
+                        let tail_cap = step.saturating_sub(head_cap);
+                        let head = super::prefix(&body, head_cap);
+                        let tail = super::suffix(&body, tail_cap);
+                        data.insert(
+                            field.into(),
+                            json!(format!("{head}\n[preview shortened]\n{tail}")),
+                        );
+                    }
+                }
+            }
+            let encoded = candidate.to_string();
+            if encoded.len() <= budget {
+                return encoded;
+            }
+            parsed = candidate;
+        }
+    }
+    let inner = budget.saturating_sub(24);
+    let head = super::prefix(text, inner * 3 / 4);
+    let tail = super::suffix(text, inner.saturating_sub(inner * 3 / 4));
+    format!("{head}\n[preview shortened]\n{tail}")
+}
+
 fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
     let parts = raw["contentItems"].as_array()?;
     let selected_bytes: usize = parts
@@ -495,35 +541,43 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
     if selected_bytes <= MAX_RESULT {
         return None;
     }
-    let mut remaining = MAX_RESULT;
-    let mut preview = Vec::new();
-    for (index, part) in parts.iter().enumerate() {
-        // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
-        let Some(text) = part["text"].as_str().filter(|_| index > 0) else {
-            preview.push(part.clone());
-            continue;
-        };
-        if remaining == 0 {
-            continue;
-        }
-        let mut selected = part.clone();
-        if text.len() > remaining {
-            let head = super::prefix(text, remaining * 3 / 4);
-            let tail = super::suffix(text, remaining / 4);
-            selected["text"] = json!(format!("{head}\n[preview shortened]\n{tail}"));
-            remaining = 0;
-        } else {
-            remaining -= text.len();
-        }
-        preview.push(selected);
-    }
-    preview.push(json!({"type":"inputText","text":json!({
+    let demands: Vec<usize> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, part)| {
+            (index > 0)
+                .then(|| part["text"].as_str().map(str::len))
+                .flatten()
+        })
+        .collect();
+    let footer = json!({"type":"inputText","text":json!({
         "selectedOutputTruncated":true,"selectedOutputBytes":selected_bytes,"rawResult":reference,
         "note":"Execution completed as recorded above. Full selected output is saved; use read_tool_result with this resultId if needed. Do not repeat completed effects to recover output."
-    }).to_string()}));
-    let mut value = raw.clone();
-    value["contentItems"] = json!(preview);
-    Some(value)
+    }).to_string()});
+    // 按注水法公平分配各观察配额，避免首项吃光预算后丢弃末尾证据或 collect 终态。
+    for total in [MAX_RESULT, MAX_RESULT * 3 / 4, MAX_RESULT / 2, 4096, 1024] {
+        let budgets = output::fair_budgets(total, &demands);
+        let mut budget_iter = budgets.into_iter();
+        let mut preview = Vec::with_capacity(parts.len() + 1);
+        for (index, part) in parts.iter().enumerate() {
+            // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
+            let Some(text) = part["text"].as_str().filter(|_| index > 0) else {
+                preview.push(part.clone());
+                continue;
+            };
+            let budget = budget_iter.next().unwrap_or(0);
+            let mut selected = part.clone();
+            selected["text"] = json!(shorten_program_text(text, budget));
+            preview.push(selected);
+        }
+        preview.push(footer.clone());
+        let mut value = raw.clone();
+        value["contentItems"] = json!(preview);
+        if value.to_string().len() <= 19_500 || total == 1024 {
+            return Some(value);
+        }
+    }
+    None
 }
 
 fn coordination_handoff_preview(value: &Value) -> Option<Value> {
@@ -870,6 +924,7 @@ mod tests {
             .unwrap();
         assert_eq!(prepared.value["contentItems"][0], raw["contentItems"][0]);
         assert_eq!(prepared.value["contentItems"][2], raw["contentItems"][2]);
+        assert_eq!(prepared.value["contentItems"][3], raw["contentItems"][3]);
         assert!(prepared.value.to_string().len() < 20000);
         assert!(
             prepared

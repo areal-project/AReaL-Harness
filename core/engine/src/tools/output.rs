@@ -119,6 +119,41 @@ fn successful_progress(kind: &str, line: &str) -> bool {
     }
 }
 
+/// 按注水法在多项之间公平切分配额，短项剩余额度自动借给长项。
+pub(crate) fn fair_budgets(total: usize, demands: &[usize]) -> Vec<usize> {
+    let mut budgets = vec![0; demands.len()];
+    let mut remaining = total;
+    let mut active: Vec<usize> = (0..demands.len()).filter(|&i| demands[i] > 0).collect();
+    while !active.is_empty() && remaining > 0 {
+        let share = remaining / active.len();
+        if share == 0 {
+            for &i in active.iter().take(remaining) {
+                budgets[i] += 1;
+            }
+            break;
+        }
+        let mut satisfied = false;
+        active.retain(|&i| {
+            let needed = demands[i] - budgets[i];
+            if needed <= share {
+                budgets[i] = demands[i];
+                remaining -= needed;
+                satisfied = true;
+                false
+            } else {
+                true
+            }
+        });
+        if !satisfied {
+            for (pos, &i) in active.iter().enumerate() {
+                budgets[i] += share + usize::from(pos < remaining % active.len());
+            }
+            break;
+        }
+    }
+    budgets
+}
+
 /// 只缩短正文；退出事实、失败、游标及原文引用始终保留为结构化字段。
 pub(super) fn bounded_preview(
     raw: &serde_json::Value,
@@ -127,27 +162,27 @@ pub(super) fn bounded_preview(
     use serde_json::json;
     raw.get("processId")?;
     let verification_tail = raw["verification"]["outputTail"].as_str();
-    let raw_bytes = raw["stdout"].as_str().unwrap_or("").len()
-        + raw["stderr"].as_str().unwrap_or("").len()
-        + verification_tail.map_or(0, str::len);
-    let mut value = raw.clone();
+    let stdout_raw = raw["stdout"].as_str().unwrap_or("");
+    let stderr_raw = raw["stderr"].as_str().unwrap_or("");
+    let raw_bytes = stdout_raw.len() + stderr_raw.len() + verification_tail.map_or(0, str::len);
     for limit in [max_bytes, max_bytes / 2, 2048, 1024, 512, 128, 0] {
+        let mut value = raw.clone();
         let mut displayed = 0;
-        for key in ["stdout", "stderr"] {
-            let text = raw[key].as_str().unwrap_or("");
-            let budget = limit / 2;
+        let budgets = fair_budgets(limit, &[stdout_raw.len(), stderr_raw.len()]);
+        for ((key, text), budget) in [("stdout", stdout_raw), ("stderr", stderr_raw)]
+            .into_iter()
+            .zip(budgets)
+        {
             let view = if text.len() <= budget {
+                displayed += text.len();
                 text.to_owned()
             } else {
                 let head = super::prefix(text, budget / 4);
-                let tail = super::suffix(text, budget * 3 / 4);
+                let tail = super::suffix(text, budget.saturating_sub(budget / 4));
                 displayed += head.len() + tail.len();
                 value[format!("{key}OmittedBytes")] = json!(text.len() - head.len() - tail.len());
                 format!("{head}\n[body omitted; retrieve rawResult for this interval]\n{tail}")
             };
-            if text.len() <= budget {
-                displayed += text.len();
-            }
             value[key] = json!(view);
         }
         if let Some(text) = verification_tail {
@@ -272,5 +307,25 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn bounded_preview_borrows_idle_stderr_quota_before_truncating_stdout() {
+        let stdout = format!("{}PASS summary\n", "line_output_123\n".repeat(450));
+        assert!(stdout.len() > 4096 && stdout.len() < 8000);
+        let raw = json!({
+            "processId": "p",
+            "state": "exited",
+            "exitCode": 0,
+            "outputReadComplete": true,
+            "stdout": stdout,
+            "stderr": "warn\n",
+            "rawResult": {"resultId": "saved"}
+        });
+        let view = bounded_preview(&raw, 8192).unwrap();
+        assert_eq!(view["stdout"], stdout);
+        assert_eq!(view["stderr"], "warn\n");
+        assert!(view.get("stdoutOmittedBytes").is_none());
+        assert_eq!(view["displayOmittedBytes"], 0);
     }
 }

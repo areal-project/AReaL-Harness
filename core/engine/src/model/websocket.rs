@@ -133,9 +133,17 @@ impl HttpModel {
             None
         };
         // 不同网关对无 previous_response_id 的同连接请求有隐式追加行为。
-        // 不能续接时必须关闭旧连接，用新连接发送完整输入，避免历史重复。
-        let cached = cached.and_then(|cached| {
-            continuation(&cached.request, &cached.output, &body).map(|delta| (cached, delta))
+        // 不能续接或对端已在空闲期关闭连接时，丢弃旧连接并用新连接发送完整输入。
+        let cached = cached.and_then(|mut cached| {
+            let delta = continuation(&cached.request, &cached.output, &body)?;
+            use futures_util::FutureExt;
+            if let Some(event) = cached.socket.next().now_or_never() {
+                match event {
+                    Some(Ok(WsMessage::Ping(_))) | Some(Ok(WsMessage::Pong(_))) => {}
+                    _ => return None,
+                }
+            }
+            Some((cached, delta))
         });
         let mut wire = body.clone();
         wire.as_object_mut().unwrap().remove("stream");

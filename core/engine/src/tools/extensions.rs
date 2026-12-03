@@ -163,12 +163,16 @@ impl Invocation<'_> {
                     &arguments,
                     self.cancel,
                 )
-                .await?;
+                .await
+                .map_err(|error| {
+                    if error.code == rt::ErrorCode::ScopeClosed {
+                        admission::not_sent("tool cancelled before approval completed")
+                    } else {
+                        error
+                    }
+                })?;
             if self.cancel.is_cancelled() {
-                return Err(rt::Error::new(
-                    rt::ErrorCode::ScopeClosed,
-                    "cancelled before dispatch",
-                ));
+                return Err(admission::not_sent("cancelled before dispatch"));
             }
             // Core 编排负责收齐已准入叶子；取消不能在外层丢弃解释器与结算 future。
             let _owner = self.admit_execution(admission::Stage::Tool).await?;
@@ -1097,7 +1101,40 @@ impl Invocation<'_> {
         args: &Value,
         result: Option<&Value>,
     ) -> rt::Result<HookResponse> {
-        self.engine.approval(self.cell, &self.call.id, &format!("hook:{}",hook.name), &json!({"argv":hook.argv,"event":hook.event,"tool":self.call.name,"arguments":args}),self.cancel).await?;
+        let pre_without_prior_hook = hook.event == HookEvent::PreToolUse
+            && self
+                .cell
+                .state
+                .lock()
+                .await
+                .thread
+                .turns
+                .last()
+                .is_some_and(|turn| {
+                    turn.items.iter().any(|item| {
+                        matches!(
+                            item,
+                            Item::DynamicToolCall { id, execution, .. }
+                                if id == self.item_id && execution.hooks.is_empty()
+                        )
+                    })
+                });
+        self.engine
+            .approval(
+                self.cell,
+                &self.call.id,
+                &format!("hook:{}", hook.name),
+                &json!({"argv":hook.argv,"event":hook.event,"tool":self.call.name,"arguments":args}),
+                self.cancel,
+            )
+            .await
+            .map_err(|error| {
+                if pre_without_prior_hook && error.code == rt::ErrorCode::ScopeClosed {
+                    admission::not_sent("tool cancelled before hook approval completed")
+                } else {
+                    error
+                }
+            })?;
         let _resources = self.admit_execution(admission::Stage::Hook).await?;
         let runtime = self.engine.runtime.as_ref().expect("hooks require Runtime");
         let operation = runtime.client.operation_id();

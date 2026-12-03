@@ -198,22 +198,24 @@ async fn runtime(data: &Path) -> Runtime {
             let method = request["method"].as_str().unwrap();
             if method == "fs.execute" {
                 // 每个并发请求都必须已经有独立的持久化意图，不能只核对最后一项。
-                let journaled = std::fs::read_dir(&data).unwrap().any(|entry| {
-                    let path = entry.unwrap().path();
-                    if path.extension().is_none_or(|extension| extension != "json") {
-                        return false;
-                    }
-                    let record: Value =
-                        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-                    record["thread"]["turns"][0]["items"]
-                        .as_array()
-                        .is_some_and(|items| {
-                            items.iter().any(|item| {
-                                item["execution"]["operationId"] == request["params"]["operationId"]
-                                    && item["execution"]["outcome"] == "running"
+                let journaled = request["params"]["command"]["kind"] == "readForHistory"
+                    || std::fs::read_dir(&data).unwrap().any(|entry| {
+                        let path = entry.unwrap().path();
+                        if path.extension().is_none_or(|extension| extension != "json") {
+                            return false;
+                        }
+                        let record: Value =
+                            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                        record["thread"]["turns"][0]["items"]
+                            .as_array()
+                            .is_some_and(|items| {
+                                items.iter().any(|item| {
+                                    item["execution"]["operationId"]
+                                        == request["params"]["operationId"]
+                                        && item["execution"]["outcome"] == "running"
+                                })
                             })
-                        })
-                });
+                    });
                 assert!(journaled, "Runtime submission preceded its durable intent");
                 let (release, ready) = oneshot::channel();
                 pending.fetch_add(1, Ordering::SeqCst);
@@ -1555,5 +1557,95 @@ async fn program_batch_serializes_when_only_one_output_reservation_fits() {
     second.succeed();
     let done = bounded(engine.wait(&thread)).await.unwrap();
     assert!(done.turns[0].items.iter().any(|item|matches!(item,Item::DynamicToolCall{tool,success:Some(true),..} if tool=="tool_program")));
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn concurrent_same_file_reads_with_conflicting_hashes_reject_implicit_edit_until_reread() {
+    use sha2::{Digest, Sha256};
+    let hash_v1 = format!("{:x}", Sha256::digest(b"old_v1\n"));
+    let hash_v2 = format!("{:x}", Sha256::digest(b"old_v2\n"));
+    let hash_v3 = format!("{:x}", Sha256::digest(b"new_v2\n"));
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = program_policy();
+    policy.policy.parallel_read_calls = 4;
+    let script = r#"
+        const batch = readBatch([
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 16 } },
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 32 } },
+        ]);
+        const blocked = await tools.fs_apply_patches({
+            path: "shared.py",
+            patches: [{ oldText: "old_v2", newText: "new_v2" }],
+        });
+        const refreshed = await tools.fs_read({ path: "shared.py", maxBytes: 32 });
+        const applied = await tools.fs_apply_patches({
+            path: "shared.py",
+            patches: [{ oldText: "old_v2", newText: "new_v2" }],
+        });
+        text({ batchHashes: batch.map(r => r.data.sha256), blocked, refreshed: refreshed.data.sha256, applied: applied.success });
+    "#;
+    let (engine, _, mut runtime, thread, _) =
+        open(dir.path(), vec![program(script)], Limits::default(), policy).await;
+    let first = runtime.next().await;
+    let second = runtime.next().await;
+    assert_eq!(first.request["params"]["command"]["maxBytes"], 16);
+    assert_eq!(second.request["params"]["command"]["maxBytes"], 32);
+    // 第二次读取先带着外部新版本结算，第一次读取后带着旧版本乱序结算。
+    second
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    first
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v1,"size":7,"dataBase64":STANDARD.encode("old_v1\n")}}))
+        .unwrap();
+    // 歧义未消除前，隐式编辑必须在 Core 侧直接拦截，不得把旧哈希或混合观察发往 Runtime。
+    let refreshed = runtime.next().await;
+    assert_eq!(
+        refreshed.request["params"]["command"]["kind"], "read",
+        "ambiguous implicit fs_apply_patches must not reach Runtime before a fresh read"
+    );
+    refreshed
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let capture = runtime.next().await;
+    assert_eq!(
+        capture.request["params"]["command"]["kind"],
+        "readForHistory"
+    );
+    capture
+        .release
+        .send(json!({"result":{"sha256":hash_v2,"size":7,"offset":0,"nextOffset":7,"eof":true,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let patch = runtime.next().await;
+    assert_eq!(patch.request["params"]["command"]["kind"], "applyPatches");
+    assert_eq!(
+        patch.request["params"]["command"]["expectedSha256"],
+        hash_v2
+    );
+    patch
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v3,"size":7}}))
+        .unwrap();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    let blocked_child = done.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                tool,
+                success: Some(false),
+                content_items: Some(content),
+                ..
+            } if tool == "fs_apply_patches" => content[0]["text"].as_str(),
+            _ => None,
+        })
+        .expect("expected rejected implicit fs_apply_patches child");
+    assert!(
+        blocked_child.contains("concurrent reads observed conflicting versions"),
+        "{blocked_child}"
+    );
     close(engine, runtime).await;
 }

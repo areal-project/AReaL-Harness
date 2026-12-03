@@ -228,18 +228,18 @@ impl ChatDecoder {
                 output.push(ModelEvent::Usage(increment));
             }
         }
-        for (choice_position, choice) in event["choices"]
-            .as_array()
-            .context("missing stream choices")?
-            .iter()
-            .enumerate()
-        {
+        let choices = match event.get("choices") {
+            Some(Value::Array(choices)) => choices.as_slice(),
+            None | Some(Value::Null) if event.get("usage").is_some() => &[],
+            _ => bail!("missing stream choices"),
+        };
+        for (choice_position, choice) in choices.iter().enumerate() {
             if choice["index"].as_u64() != Some(0) {
                 bail!("unexpected model choice index");
             }
             let delta = &choice["delta"];
             if self.finished {
-                for field in ["content", "refusal", "reasoning_content"] {
+                for field in ["content", "refusal", "reasoning_content", "reasoning"] {
                     anyhow::ensure!(
                         delta[field].is_null() || delta[field].is_string(),
                         "invalid {field} after completion"
@@ -249,6 +249,7 @@ impl ChatDecoder {
             if let Some(reasoning) = delta["reasoning_content"]
                 .as_str()
                 .filter(|s| !s.is_empty())
+                .or_else(|| delta["reasoning"].as_str().filter(|s| !s.is_empty()))
             {
                 anyhow::ensure!(!self.finished, "reasoning after completion");
                 anyhow::ensure!(
@@ -285,6 +286,17 @@ impl ChatDecoder {
                         }
                     }
                     let existing = self.calls.get(&index);
+                    // 兼容后续参数增量帧重复携带完整 id / function.name 的网关实现。
+                    if let Some(call) = existing
+                        && (!call.arguments.is_empty() || !parts[2].is_empty())
+                    {
+                        if !call.id.is_empty() && parts[0] == call.id {
+                            parts[0] = "";
+                        }
+                        if !call.name.is_empty() && parts[1] == call.name {
+                            parts[1] = "";
+                        }
+                    }
                     let lengths = existing.map_or([0; 3], |call| {
                         [call.id.len(), call.name.len(), call.arguments.len()]
                     });
@@ -422,7 +434,7 @@ impl ResponsesDecoder {
             Some("reasoning") => (
                 "reasoning",
                 item["id"].as_str().context("reasoning item missing ID")?,
-                256 * 1024,
+                MAX_SSE_BYTES,
             ),
             Some("function_call") => (
                 "function_call",
@@ -559,6 +571,17 @@ impl ResponsesDecoder {
                 }
             }
         }
+        let mut normalized_reasoning;
+        let item = if kind == "reasoning" && item.get("summary") == Some(&Value::Null) {
+            normalized_reasoning = item.clone();
+            if let Some(obj) = normalized_reasoning.as_object_mut() {
+                obj.insert("summary".into(), json!([]));
+            }
+            &normalized_reasoning
+        } else {
+            item
+        };
+        let bytes = response_output::json_bytes(item)?;
         let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
         if let Some(i) = pos {
             self.contexts
@@ -908,7 +931,8 @@ impl UsageDetails {
         let cached = value
             .get("input_tokens_details")
             .or_else(|| value.get("prompt_tokens_details"))
-            .and_then(|v| v["cached_tokens"].as_u64());
+            .and_then(|v| v["cached_tokens"].as_u64())
+            .or_else(|| value.get("prompt_cache_hit_tokens").and_then(Value::as_u64));
         let cache_write = value
             .get("input_tokens_details")
             .or_else(|| value.get("prompt_tokens_details"))
@@ -949,6 +973,7 @@ fn parse_usage(value: Option<&Value>) -> Option<ModelUsage> {
             .or_else(|| value.get("prompt_tokens_details"))
             .and_then(|v| v.get("cached_tokens"))
             .and_then(Value::as_u64)
+            .or_else(|| value.get("prompt_cache_hit_tokens").and_then(Value::as_u64))
             .unwrap_or(0),
         output_tokens: value
             .get("output_tokens")
@@ -2176,5 +2201,67 @@ mod cache_diagnostic_tests {
         details.observe(&json!({"input_tokens_details":{"cached_tokens":16}}));
         assert_eq!(details.cache_write, None);
         assert_eq!(details.cached, Some(48));
+    }
+
+    #[test]
+    fn gateway_variants_preserve_tool_identity_cache_metrics_and_normalized_reasoning() {
+        let mut chat = Decoder::Chat(ChatDecoder::new(ToolCallLimits::default()));
+        let wire = [
+            json!({"choices":[{"index":0,"delta":{"reasoning":"step 1"}}]}),
+            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"fs_read","arguments":"{\"path\":"}}]}}]}),
+            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"fs_read","arguments":"\"a.py\"}"}}]},"finish_reason":"tool_calls"}]}),
+            json!({"usage":{"prompt_tokens":120,"completion_tokens":15,"prompt_cache_hit_tokens":96}}),
+        ]
+        .map(|f| format!("data: {f}\n\n"))
+        .join("")
+            + "data: [DONE]\n\n";
+        let events = chat.feed(wire.as_bytes()).unwrap();
+        assert!(
+            events.iter().any(
+                |e| matches!(e, ModelEvent::ReasoningDelta { delta, .. } if delta == "step 1")
+            )
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::Usage(u) if u.cached_input_tokens == 96))
+        );
+        let call = events
+            .iter()
+            .find_map(|e| match e {
+                ModelEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(call.id, "call_1");
+        assert_eq!(call.name, "fs_read");
+        assert_eq!(call.arguments, "{\"path\":\"a.py\"}");
+
+        let mut responses = Decoder::Responses(ResponsesDecoder::new(ToolCallLimits::default()));
+        let large_encrypted = "e".repeat(300 * 1024);
+        let resp_wire = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_large_1",
+                    "status": "completed",
+                    "output": [
+                        {"type": "reasoning", "id": "rs_large", "summary": null, "encrypted_content": large_encrypted},
+                        {"type": "message", "id": "msg_1", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}
+                    ],
+                    "usage": {"input_tokens": 10, "output_tokens": 2}
+                }
+            })
+        );
+        let resp_events = responses.feed(resp_wire.as_bytes()).unwrap();
+        let ctx = resp_events
+            .iter()
+            .find_map(|e| match e {
+                ModelEvent::ProviderContext(ctx) => Some(ctx),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(ctx["items"][0]["summary"], json!([]));
     }
 }
