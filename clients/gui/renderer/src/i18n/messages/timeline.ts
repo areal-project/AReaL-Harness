@@ -93,7 +93,7 @@ export const timelineMessages = {
     en: "The process outcome is unknown. Check the process and its effects before continuing.",
   },
   "chat.timeline.interruption.hookUnknown": {
-    "zh-CN": "无法确认扩展钩子的执行结果。请先检查它可能产生的更改，再决定是否继续。",
+    "zh-CN": "扩展钩子的结果未确认。继续前请检查它可能产生的更改。",
     en: "The hook outcome is unknown. Check the changes it may have made before continuing.",
   },
   "chat.timeline.interruption.cleanup": {
