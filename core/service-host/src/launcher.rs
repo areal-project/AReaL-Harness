@@ -479,6 +479,10 @@ pub(super) fn write_stderr_bytes(bytes: Vec<u8>) {
         .write_bounded(bytes, STDERR_WRITE_TIMEOUT);
 }
 
+pub fn write_stderr_line(text: &str) {
+    write_stderr_bytes(format!("{text}\n").into_bytes());
+}
+
 fn write_stderr(args: std::fmt::Arguments<'_>) {
     write_stderr_bytes(format!("{args}\n").into_bytes());
 }
@@ -858,6 +862,10 @@ async fn launch(
         .stdin(Stdio::from(request_read))
         .stdout(Stdio::from(response_write))
         .stderr(stderr(diagnostic)?);
+    // 在启动受管子进程前注册终止信号，确保启动期任意时刻（含写 PID 背压等待窗口）收到 SIGTERM/SIGINT
+    // 都进入统一回收与清理回执路径，而不按默认信号行为直接退出。
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut core_command = TrustedCommand::supervised(binary, &[supervisor_fd])?;
     let mut runtime_child = runtime_command.spawn().await.context("start Runtime")?;
     drop(runtime_command);
@@ -931,6 +939,8 @@ async fn launch(
                 lifecycle,
                 &mut core_child,
                 &mut runtime_child,
+                &mut terminate,
+                &mut interrupt,
             )
             .await;
             let core_status = finish(&mut core_child, 15, true).await;
@@ -1009,6 +1019,23 @@ async fn check_system_python() -> Result<()> {
     Ok(())
 }
 
+async fn poll_launcher_signal(
+    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut tokio::signal::unix::Signal,
+    current: &mut Option<i32>,
+) {
+    if current.is_some() {
+        return;
+    }
+    tokio::select! {
+        biased;
+        _ = terminate.recv() => *current = Some(libc::SIGTERM),
+        _ = interrupt.recv() => *current = Some(libc::SIGINT),
+        _ = std::future::ready(()) => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn supervise(
     args: &Args,
     binary: &Path,
@@ -1017,14 +1044,16 @@ async fn supervise(
     lifecycle: &mut Lifecycle<'_>,
     core: &mut Child,
     runtime: &mut Child,
+    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut tokio::signal::unix::Signal,
 ) -> Result<()> {
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut launcher_signal = None;
     let deadline = Instant::now() + Duration::from_secs_f64(args.startup_timeout);
     let mut last_log_cleanup = Instant::now();
     let log = lifecycle.log;
     loop {
+        // 先非阻塞收割已在启动阶段缓冲的终止信号，避免在 ready 已出现时误判为正常进入 running。
+        poll_launcher_signal(terminate, interrupt, &mut launcher_signal).await;
         let ready = ready.exists() && metadata.exists();
         let owner_lost = !owner_alive(args.parent_pid);
         if ready && launcher_signal.is_none() && !owner_lost {
@@ -1112,6 +1141,7 @@ async fn supervise(
         None
     };
     loop {
+        poll_launcher_signal(terminate, interrupt, &mut launcher_signal).await;
         let tui_status = match tui.as_mut() {
             Some(child) => child.try_wait(),
             None => Ok(None),

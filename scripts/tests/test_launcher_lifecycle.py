@@ -398,6 +398,25 @@ sys.stdin.read()
 
     def test_full_stderr_pipe_does_not_block_owned_shutdown(self):
         ready = self.root / "service-ready-full-stderr.json"
+        # Core 立即发布就绪文件，刻意撞上 launcher 写 PID 的 100ms 背压窗口，验证信号在子进程启动前已注册。
+        self.fixture(
+            "app-server",
+            """
+def publish(path, text):
+    target = Path(path)
+    pending = target.with_suffix('.pending')
+    pending.write_text(text)
+    pending.replace(target)
+
+args = sys.argv[1:]
+if '--ready-file' in args:
+    publish(args[args.index('--ready-file') + 1], 'ws://127.0.0.1:12345')
+if '--ready-metadata-file' in args:
+    publish(args[args.index('--ready-metadata-file') + 1], json.dumps({'authFile': '/fixture/auth.json', 'endpoint': 'ws://127.0.0.1:12345'}))
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True: time.sleep(0.02)
+""",
+        )
         read_fd, write_fd = os.pipe()
         self.addCleanup(lambda: os.close(read_fd))
         try:
@@ -425,6 +444,54 @@ sys.stdin.read()
         self.wait_for(ready, child)
         child.terminate()
         self.assertEqual(child.wait(timeout=10), 0)
+        self.assertFalse(ready.exists())
+        self.assert_reaped()
+
+    def test_full_stderr_pipe_does_not_block_abnormal_exit(self):
+        ready = self.root / "service-ready-abnormal-full-stderr.json"
+        self.fixture(
+            "app-server",
+            """
+def publish(path, text):
+    target = Path(path)
+    pending = target.with_suffix('.pending')
+    pending.write_text(text)
+    pending.replace(target)
+
+args = sys.argv[1:]
+if '--ready-file' in args:
+    publish(args[args.index('--ready-file') + 1], 'ws://127.0.0.1:12345')
+if '--ready-metadata-file' in args:
+    publish(args[args.index('--ready-metadata-file') + 1], json.dumps({'authFile': '/fixture/auth.json', 'endpoint': 'ws://127.0.0.1:12345'}))
+time.sleep(0.05)
+sys.exit(1)
+""",
+        )
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(lambda: os.close(read_fd))
+        try:
+            os.set_blocking(write_fd, False)
+            chunk = b"x" * 4096
+            while True:
+                try:
+                    os.write(write_fd, chunk)
+                except BlockingIOError:
+                    break
+            os.set_blocking(write_fd, True)
+            child = subprocess.Popen(
+                [
+                    *self.command[: self.command.index("--tui")],
+                    "--ready-metadata-file",
+                    str(ready),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=write_fd,
+            )
+            self.children.append(child)
+        finally:
+            os.close(write_fd)
+        self.assertEqual(child.wait(timeout=10), 1)
+        self.assertFalse(ready.exists())
         self.assert_reaped()
 
     def test_startup_cancellation_reaps_writer_before_removing_ready_directory(self):

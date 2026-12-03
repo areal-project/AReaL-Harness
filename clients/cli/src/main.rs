@@ -271,7 +271,13 @@ async fn main() {
             service_result(service::web(json).await);
             return;
         }
-        Some(Command::Serve { args }) => areal_service_host::launcher::run(args).await,
+        Some(Command::Serve { args }) => {
+            if let Err(error) = areal_service_host::launcher::run(args).await {
+                areal_service_host::launcher::write_stderr_line(&format!("AReaL: {error:#}"));
+                std::process::exit(1);
+            }
+            return;
+        }
         Some(Command::AppServer(args)) => areal_server::run(*args).await,
         Some(Command::Config(args)) => areal_server::diagnose(*args).await,
         Some(Command::Doctor(options)) => doctor::run(options).await,
@@ -288,7 +294,13 @@ async fn main() {
             areal_server::workgroup::run(command, runtime_bin).await
         }
         Some(Command::ServiceHost) => areal_service_host::run().await,
-        Some(Command::Launcher { args }) => areal_service_host::launcher::run(args).await,
+        Some(Command::Launcher { args }) => {
+            if let Err(error) = areal_service_host::launcher::run(args).await {
+                areal_service_host::launcher::write_stderr_line(&format!("AReaL: {error:#}"));
+                std::process::exit(1);
+            }
+            return;
+        }
     };
     if let Err(error) = result {
         eprintln!("AReaL: {error:#}");
