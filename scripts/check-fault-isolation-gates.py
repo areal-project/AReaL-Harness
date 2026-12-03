@@ -106,11 +106,82 @@ def _advance_rust_non_code(source: str, idx: int) -> int | None:
     return None
 
 
+_RUST_ITEM_KEYWORDS = {
+    "fn",
+    "async",
+    "const",
+    "static",
+    "mod",
+    "struct",
+    "enum",
+    "trait",
+    "impl",
+    "type",
+    "use",
+    "extern",
+    "unsafe",
+    "if",
+    "for",
+    "while",
+    "loop",
+    "match",
+    "let",
+    "macro_rules",
+}
+
+
+def _starts_with_rust_item_or_stmt(source: str, idx: int) -> bool:
+    """Return True if `source[idx:]` begins a Rust item/statement (ended by `;` or `{...}`),
+    and False for struct field declarations/initializers, enum variants, or comma-delimited entries."""
+    n = len(source)
+    j = idx
+
+    def skip_ws_and_comments(pos: int) -> int:
+        while pos < n:
+            if source[pos].isspace():
+                pos += 1
+                continue
+            nc = _advance_rust_non_code(source, pos)
+            if nc is not None and source[pos] == "/":
+                pos = nc
+                continue
+            break
+        return pos
+
+    def read_ident(pos: int) -> tuple[str, int]:
+        start = pos
+        while pos < n and (source[pos].isalnum() or source[pos] == "_"):
+            pos += 1
+        return source[start:pos], pos
+
+    j = skip_ws_and_comments(j)
+    ident, next_j = read_ident(j)
+    if ident == "pub":
+        j = skip_ws_and_comments(next_j)
+        if j < n and source[j] == "(":
+            depth = 1
+            j += 1
+            while j < n and depth > 0:
+                nc = _advance_rust_non_code(source, j)
+                if nc is not None:
+                    j = nc
+                    continue
+                if source[j] == "(":
+                    depth += 1
+                elif source[j] == ")":
+                    depth -= 1
+                j += 1
+            j = skip_ws_and_comments(j)
+        ident, next_j = read_ident(j)
+    return ident in _RUST_ITEM_KEYWORDS
+
+
 def strip_rust_test_items(source: str) -> str:
-    """Remove only items directly annotated with `#[cfg(test)]`, keeping all production code after them.
+    """Remove only items/fields directly annotated with `#[cfg(test)]`, keeping all production code after them.
 
     Uses a Rust-aware scanner for comments, strings, raw strings, and char literals so `{`/`}` inside
-    string fixtures (e.g. `const BAD_JSON: &str = "{";`) never corrupt brace matching.
+    string fixtures (e.g. `const BAD_JSON: &str = "{";`) never corrupt brace matching, and handles
+    comma-delimited struct fields / field initializers (e.g. `#[cfg(test)] last_prepared_inputs: ...`).
     Preserves line numbers by keeping newlines intact.
     """
     n = len(source)
@@ -149,8 +220,12 @@ def strip_rust_test_items(source: str) -> str:
                         j += 1
                     continue
                 break
-            # Scan attached item up to top-level `;` or balanced `{ ... }`
+            is_item_or_stmt = _starts_with_rust_item_or_stmt(source, j)
+            # Scan attached item up to top-level `;`, balanced `{ ... }`, or (for fields/entries) `,` / closing delimiter
             brace_depth = 0
+            paren_depth = 0
+            bracket_depth = 0
+            angle_depth = 0
             seen_brace = False
             while j < n:
                 nc = _advance_rust_non_code(source, j)
@@ -162,11 +237,59 @@ def strip_rust_test_items(source: str) -> str:
                     brace_depth += 1
                     seen_brace = True
                 elif ch == "}":
+                    if brace_depth == 0 and not seen_brace and not is_item_or_stmt:
+                        # Reached enclosing struct/block `}` without trailing comma: stop BEFORE `}`
+                        break
                     brace_depth -= 1
-                    if seen_brace and brace_depth <= 0:
+                    if seen_brace and brace_depth <= 0 and is_item_or_stmt:
                         j += 1
                         break
-                elif ch == ";" and not seen_brace:
+                elif ch == "(":
+                    paren_depth += 1
+                elif ch == ")":
+                    if paren_depth == 0 and not is_item_or_stmt:
+                        break
+                    paren_depth = max(0, paren_depth - 1)
+                elif ch == "[":
+                    bracket_depth += 1
+                elif ch == "]":
+                    if bracket_depth == 0 and not is_item_or_stmt:
+                        break
+                    bracket_depth = max(0, bracket_depth - 1)
+                elif (
+                    not is_item_or_stmt
+                    and ch == "<"
+                    and brace_depth == 0
+                    and paren_depth == 0
+                    and bracket_depth == 0
+                ):
+                    angle_depth += 1
+                elif (
+                    not is_item_or_stmt
+                    and ch == ">"
+                    and angle_depth > 0
+                    and brace_depth == 0
+                    and paren_depth == 0
+                    and bracket_depth == 0
+                ):
+                    angle_depth -= 1
+                elif (
+                    not is_item_or_stmt
+                    and ch == ","
+                    and brace_depth == 0
+                    and paren_depth == 0
+                    and bracket_depth == 0
+                    and angle_depth == 0
+                ):
+                    j += 1
+                    break
+                elif (
+                    ch == ";"
+                    and not seen_brace
+                    and brace_depth == 0
+                    and paren_depth == 0
+                    and bracket_depth == 0
+                ):
                     j += 1
                     break
                 j += 1
@@ -358,12 +481,24 @@ def self_test() -> None:
             encoding="utf-8",
         )
         (root / "core/host/src/gateway").mkdir(parents=True)
-        # Production code AFTER an early `#[cfg(test)] #[path = "..."] mod tests;` must STILL be checked!
-        (root / "core/host/src/server.rs").write_text(
+        # Production code AFTER early `#[cfg(test)] mod ...;`, `#[cfg(test)]` struct fields, and field initializers must STILL be checked!
+        server_fixture = (
             '#[cfg(test)]\n#[path = "vault_liveness_tests.rs"]\nmod vault_liveness_tests;\n'
-            "fn prod_main_loop() { credential_io::execute(); }\n",
-            encoding="utf-8",
+            "struct Slot {\n    x: u8,\n    #[cfg(test)]\n    last_prepared_inputs: Option<Vec<u8>>,\n}\n"
+            "struct Host { ok: bool }\n"
+            "impl Slot {\n    fn new() -> Self {\n        Self {\n            x: 0,\n            #[cfg(test)]\n            last_prepared_inputs: None,\n        }\n    }\n}\n"
+            "struct ConnectionGuard;\n"
+            "fn prod_main_loop() { credential_io::execute(); }\n"
         )
+        stripped_server = strip_rust_test_items(server_fixture)
+        if (
+            "struct Host { ok: bool }" not in stripped_server
+            or "struct ConnectionGuard;" not in stripped_server
+        ):
+            raise AssertionError(
+                f"strip_rust_test_items swallowed production structs after #[cfg(test)] field: {stripped_server!r}"
+            )
+        (root / "core/host/src/server.rs").write_text(server_fixture, encoding="utf-8")
         (root / "core/host/src/gateway/session.rs").write_text(
             '#[cfg(test)]\nmod brace_in_string_tests {\n    const BAD_JSON: &str = "{";\n    const RAW: &str = r#"{"unclosed"#;\n    const CH: char = \'{\';\n}\n'
             "fn prod_session_loop() { vault.idle(); }\n",

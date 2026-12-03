@@ -2843,3 +2843,48 @@ async fn diagnostics_collect_requires_local_manage_and_health_summary_is_scope_i
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn startup_isolates_fifo_project_registration_without_blocking_healthy_project() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap().join("home");
+            let workspace = root.path().join("workspace");
+            std::fs::create_dir(&workspace).unwrap();
+            storage::private_dir(&home.join("host/projects")).unwrap();
+
+            // 在 host/projects 中同时放置一个健康项目与一个无写端的 FIFO .json 文件；
+            // Host 启动扫描绝不能在 open(FIFO) 阶段阻塞，健康项目必须正常上线并可查询。
+            let registration = ProjectRegistration {
+                project_id: "healthy-proj".into(),
+                workspace: workspace.canonicalize().unwrap(),
+                data_dir: home.join("data"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            storage::write(&home.join("host/projects/healthy-proj.json"), &registration).unwrap();
+            let fifo_path = home.join("host/projects/aaa-blocking-fifo.json");
+            let c_fifo = std::ffi::CString::new(fifo_path.as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+            let task = tokio::task::spawn_local(run_local(RunOptions {
+                home: home.clone(),
+                bin_dir: std::env::current_exe().unwrap().parent().unwrap().into(),
+            }));
+            let client = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Ok(client) = Client::connect_at(home.clone()).await {
+                        return client;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("Host startup must not block on FIFO project registration");
+
+            assert_eq!(client.list().await.unwrap(), vec![registration]);
+            task.abort();
+        })
+        .await;
+}

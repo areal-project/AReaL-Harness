@@ -227,9 +227,11 @@ fn validate(file: &File) -> Result<()> {
 }
 
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    // 必须使用 O_NONBLOCK | O_NOFOLLOW 打开：若目录内存在无写端的 FIFO，绝不在 open() 阶段永久阻塞主线程，
+    // 紧接着由 validate() 拒绝非普通文件。
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)?;
     validate(&file)?;
     ensure!(
@@ -281,7 +283,7 @@ pub fn write_bytes_returning_metadata(
 pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut file = match OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)
     {
         Ok(file) => file,
@@ -495,13 +497,22 @@ pub fn check_admitted_stop_receipt(
                 continue;
             }
         };
+        // 先校验回执内部身份一致性，防止仅 operation.generation 损坏但 service.identity 仍指向当前服务的回执
+        // 被误判为“其他代际”而跳过并放行恢复。
+        if receipt.operation.version != areal_protocol::service::VERSION
+            || receipt.operation.request_id.is_empty()
+            || receipt.operation.service_id != receipt.service.identity.service_id
+            || receipt.operation.generation != receipt.service.identity.generation
+        {
+            first_unknown.get_or_insert_with(|| {
+                format!("inconsistent stop receipt identity {}", path.display())
+            });
+            continue;
+        }
         if receipt.operation.generation != identity.generation {
             continue;
         }
-        if receipt.service.identity != *identity
-            || receipt.operation.service_id != identity.service_id
-            || receipt.operation.version != areal_protocol::service::VERSION
-        {
+        if receipt.service.identity != *identity {
             first_unknown.get_or_insert_with(|| {
                 format!(
                     "invalid original-generation stop receipt {}",
@@ -799,6 +810,55 @@ mod tests {
         ));
         let err = has_admitted_stop_receipt(&dir, &identity).unwrap_err();
         assert!(err.to_string().contains("stopReceiptUnreadable"));
+
+        // P1 回归：合法 JSON 停止回执内部代际冲突（service.identity 指向当前服务 gen-1，但 operation.generation
+        // 被损坏为 other-gen）绝不能跳过返回 NotFound，必须返回 Unknown。
+        std::fs::remove_file(dir.join("operations/stop-corrupt.json")).unwrap();
+        let conflicting = StopReceipt {
+            operation: areal_protocol::service::StopOperation {
+                version: areal_protocol::service::VERSION,
+                request_id: "req-conflict-1".into(),
+                service_id: identity.service_id.clone(),
+                generation: "other-gen".into(),
+                cancel: false,
+                state: areal_protocol::service::StopOperationState::Completed,
+                message: None,
+                lifecycle: None,
+            },
+            service: areal_protocol::service::Service {
+                identity: identity.clone(),
+                owner: None,
+                endpoint: "http://127.0.0.1:1".into(),
+                web_url: "http://127.0.0.1:1".into(),
+                auth_file: dir.join("auth.json"),
+                log_file: dir.join("service.log"),
+                host_pid: 1,
+                core_pid: 2,
+                state: areal_protocol::service::State::Stopped,
+            },
+            cleanup_confirmed: true,
+        };
+        write_stop_receipt(&dir, &conflicting).unwrap();
+        assert!(matches!(
+            check_admitted_stop_receipt(&dir, &identity),
+            AdmittedStopCheck::Unknown(_)
+        ));
+        assert!(has_admitted_stop_receipt(&dir, &identity).is_err());
+    }
+
+    #[test]
+    fn read_and_read_bytes_reject_fifo_without_blocking() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join("no-writer.json");
+        let c_fifo = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let started = std::time::Instant::now();
+        assert!(read::<serde_json::Value>(&fifo).is_err());
+        assert!(read_bytes(&fifo).is_err());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "FIFO open must not block"
+        );
     }
 
     #[test]
