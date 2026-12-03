@@ -182,6 +182,7 @@ def _match_rust_generic_angles(source: str, lt_pos: int) -> int | None:
     n = len(source)
     if lt_pos <= 0 or not (source[lt_pos - 1].isalnum() or source[lt_pos - 1] in "_:"):
         return None
+    is_turbofish = lt_pos >= 2 and source[lt_pos - 2 : lt_pos] == "::"
     depth = 1
     paren_depth = 0
     bracket_depth = 0
@@ -200,11 +201,13 @@ def _match_rust_generic_angles(source: str, lt_pos: int) -> int | None:
                 after = j + 1
                 while after < n and source[after].isspace():
                     after += 1
-                # A real generic closing `>` in a type or turbofish is followed by a delimiter, `(`, or `::`
-                # — never by an RHS operand like `0` or `d` in `positive: a > 0`.
+                # A real generic closing `>` in a type or turbofish is followed by a delimiter, `(`, `::`,
+                # or (for explicit turbofish struct literals `Pair::<A, B> { ... }`) `{` — never an RHS operand like `0`.
+                allowed_after = (",", "}", ")", "]", ">", ";", "(") + (
+                    ("{",) if is_turbofish else ()
+                )
                 if after < n and not (
-                    source[after] in (",", "}", ")", "]", ">", ";", "(")
-                    or source.startswith("::", after)
+                    source[after] in allowed_after or source.startswith("::", after)
                 ):
                     return None
                 return j + 1
@@ -537,6 +540,7 @@ def self_test() -> None:
             "struct Host { ok: bool }\n"
             "impl Slot {\n    fn new() -> Self {\n        Self {\n            x: 0,\n            #[cfg(test)]\n            last_prepared_inputs: None,\n        }\n    }\n}\n"
             "struct ConnectionGuard;\n"
+            "fn turbofish_struct_literal_field_in_test() {\n    let _w = S {\n        #[cfg(test)]\n        fixture: Pair::<A, B> { value: credential_io::execute() },\n        prod: true,\n    };\n}\n"
             "fn block_field_after() {\n    let _x = S { #[cfg(test)] marker: { 1 } };\n    credential_io::execute();\n}\n"
             "fn cmp_field_after(a: i32, b: i32) {\n    let _y = S { #[cfg(test)] flag: a < b, prod: credential_io::execute(), };\n}\n"
             "fn tight_cmp_with_gt_after(a: i32, b: i32) {\n    let _z = S {\n        #[cfg(test)] flag: a<b,\n        prod: credential_io::execute(),\n        positive: a > 0\n    };\n}\n"
