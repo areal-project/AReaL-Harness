@@ -2,15 +2,26 @@
 
 use super::*;
 
+#[derive(Debug)]
+struct SseFrame {
+    event: Option<String>,
+    data: String,
+}
+
 #[derive(Default)]
 struct SseFrames {
     bytes: Vec<u8>,
+    event: Option<String>,
     data: Vec<String>,
     data_bytes: usize,
 }
 
 impl SseFrames {
-    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>> {
+    fn has_partial(&self) -> bool {
+        !self.bytes.is_empty() || !self.data.is_empty() || self.event.is_some()
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<SseFrame>> {
         self.bytes.extend_from_slice(bytes);
         if self.bytes.len() > MAX_SSE_BYTES {
             bail!("model SSE frame exceeds 24 MiB");
@@ -18,12 +29,28 @@ impl SseFrames {
         let mut output = Vec::new();
         while let Some(end) = self.bytes.iter().position(|b| *b == b'\n') {
             let line: Vec<_> = self.bytes.drain(..=end).collect();
-            let line = std::str::from_utf8(&line)?.trim_end_matches(['\r', '\n']);
+            let line = std::str::from_utf8(&line)
+                .map_err(|_| {
+                    anyhow::Error::new(ProviderProtocolError {
+                        message: "invalid SSE UTF-8",
+                        reason: "invalid_sse_utf8",
+                    })
+                })?
+                .trim_end_matches(['\r', '\n']);
             if line.is_empty() {
+                let event = self.event.take();
                 if !self.data.is_empty() {
-                    output.push(self.data.join("\n"));
+                    output.push(SseFrame {
+                        event,
+                        data: self.data.join("\n"),
+                    });
                     self.data.clear();
                     self.data_bytes = 0;
+                }
+            } else if let Some(ev) = line.strip_prefix("event:") {
+                let ev = ev.strip_prefix(' ').unwrap_or(ev).trim();
+                if ev.len() <= 256 {
+                    self.event = (!ev.is_empty()).then(|| ev.to_owned());
                 }
             } else if let Some(data) = line.strip_prefix("data:") {
                 let data = data.strip_prefix(' ').unwrap_or(data);
@@ -79,7 +106,7 @@ impl Decoder {
             // Called only on clean HTTP EOF, never on a transport error. A
             // finish reason is sufficient without [DONE], but a partial SSE
             // event (including a trailing usage/error event) is not success.
-            if !decoder.frames.bytes.is_empty() || !decoder.frames.data.is_empty() {
+            if decoder.frames.has_partial() {
                 return Err(if decoder.truncated {
                     ModelFailure::Truncated
                 } else {
@@ -175,15 +202,17 @@ impl ChatDecoder {
                 error
             }
         })?;
-        for data in frames {
+        for frame in frames {
             self.event_number = self.event_number.saturating_add(1);
-            let result = self.decode_event(&data, &mut output).map_err(|error| {
-                if self.truncated && !error.is::<FinalUsageError>() {
-                    anyhow::Error::new(ModelFailure::Truncated)
-                } else {
-                    error
-                }
-            });
+            let result = self
+                .decode_event(frame.event.as_deref(), &frame.data, &mut output)
+                .map_err(|error| {
+                    if self.truncated && !error.is::<FinalUsageError>() {
+                        anyhow::Error::new(ModelFailure::Truncated)
+                    } else {
+                        error
+                    }
+                });
             match result {
                 Ok(()) => {}
                 Err(error) if output.is_empty() => return Err(error),
@@ -196,15 +225,33 @@ impl ChatDecoder {
         Ok(output)
     }
 
-    fn decode_event(&mut self, data: &str, output: &mut Vec<ModelEvent>) -> Result<()> {
+    fn decode_event(
+        &mut self,
+        sse_event: Option<&str>,
+        data: &str,
+        output: &mut Vec<ModelEvent>,
+    ) -> Result<()> {
         if data == "[DONE]" {
             output.extend(self.complete()?);
             return Ok(());
         }
-        let event: Value = serde_json::from_str(data).context("invalid SSE JSON")?;
+        let event: Value = serde_json::from_str(data).map_err(|_| {
+            anyhow::Error::new(ProviderProtocolError {
+                message: "invalid SSE JSON",
+                reason: "invalid_sse_json",
+            })
+        })?;
         telemetry::response(&event, ModelProtocol::ChatCompletions);
-        if let Some(error) = event.get("error").filter(|v| !v.is_null()) {
-            return Err(StreamError::from_value(error, "error").into());
+        let top_level_error = event.get("choices").is_none()
+            && event.get("usage").is_none()
+            && (matches!(sse_event, Some("error"))
+                || sse_event.is_some_and(|ev| known_error_label(ev).is_some())
+                || event["type"]
+                    .as_str()
+                    .is_some_and(|t| t == "error" || known_error_label(t).is_some())
+                || event.get("code").is_some_and(|v| !v.is_null()));
+        if event.get("error").is_some_and(|v| !v.is_null()) || top_level_error {
+            return Err(StreamError::from_envelope(&event, sse_event, "error").into());
         }
         self.usage_details.observe_response_id(event.get("id"));
         if let Some(usage) = parse_usage(event.get("usage")) {
@@ -395,6 +442,8 @@ pub(super) struct ResponsesDecoder {
     retain_limit: Option<usize>,
     budget: ToolCallBudget,
     reasoning: std::collections::BTreeMap<(String, ReasoningKind, usize), String>,
+    confirmed_reasoning_parts: std::collections::BTreeSet<(String, ReasoningKind, usize)>,
+    added_reasoning: std::collections::BTreeMap<String, Value>,
     reasoning_bytes: usize,
     pending_error: Option<anyhow::Error>,
 }
@@ -468,11 +517,7 @@ impl ResponsesDecoder {
             _ => return Ok(()),
         };
         let pos = self.contexts.position((kind, id));
-        let bytes = response_output::json_bytes(item)?;
-        anyhow::ensure!(
-            bytes <= single_limit,
-            "{kind} context exceeds item byte limit"
-        );
+        let mut effective_item = std::borrow::Cow::Borrowed(item);
         if kind != "function_call" {
             anyhow::ensure!(!id.is_empty() && id.len() <= 256, "invalid {kind} item ID");
         }
@@ -499,6 +544,53 @@ impl ResponsesDecoder {
                         "invalid reasoning snapshot"
                     );
                 }
+                let staged_added = self.added_reasoning.remove(id);
+                if let Some(added) = &staged_added {
+                    anyhow::ensure!(
+                        added["encrypted_content"].is_null()
+                            || item["encrypted_content"].is_null()
+                            || added["encrypted_content"] == item["encrypted_content"],
+                        "conflicting encrypted reasoning snapshot"
+                    );
+                    for (field, rkind, part_type) in [
+                        ("summary", ReasoningKind::Summary, "summary_text"),
+                        ("content", ReasoningKind::Text, "reasoning_text"),
+                    ] {
+                        if let Some(added_parts) = added[field].as_array() {
+                            if let Some(item_parts) = item[field].as_array() {
+                                anyhow::ensure!(
+                                    item_parts.len() >= added_parts.len()
+                                        && added_parts
+                                            .iter()
+                                            .zip(item_parts)
+                                            .all(|(a, b)| a["type"] == b["type"]),
+                                    "conflicting reasoning snapshot"
+                                );
+                            }
+                            for (index, part) in added_parts.iter().enumerate() {
+                                if part["type"] == part_type {
+                                    self.reasoning_part(
+                                        id,
+                                        rkind,
+                                        index,
+                                        part["text"]
+                                            .as_str()
+                                            .context("reasoning text must be a string")?,
+                                        true,
+                                        output,
+                                    )?;
+                                } else {
+                                    anyhow::ensure!(
+                                        self.reasoning
+                                            .get(&(id.to_owned(), rkind, index))
+                                            .is_none_or(String::is_empty),
+                                        "conflicting reasoning snapshot"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some(i) = pos {
                     let old = self.contexts.raw(i);
                     anyhow::ensure!(
@@ -507,6 +599,14 @@ impl ResponsesDecoder {
                             || old["encrypted_content"] == item["encrypted_content"],
                         "conflicting encrypted reasoning snapshot"
                     );
+                    if let Some(added) = &staged_added {
+                        anyhow::ensure!(
+                            old["encrypted_content"].is_null()
+                                || added["encrypted_content"].is_null()
+                                || old["encrypted_content"] == added["encrypted_content"],
+                            "conflicting encrypted reasoning snapshot"
+                        );
+                    }
                     for field in ["summary", "content"] {
                         if let (Some(before), Some(after)) =
                             (old[field].as_array(), item[field].as_array())
@@ -522,7 +622,7 @@ impl ResponsesDecoder {
                         }
                     }
                 }
-                for (field, kind, part_type) in [
+                for (field, rkind, part_type) in [
                     ("summary", ReasoningKind::Summary, "summary_text"),
                     ("content", ReasoningKind::Text, "reasoning_text"),
                 ] {
@@ -531,8 +631,8 @@ impl ResponsesDecoder {
                             !self
                                 .reasoning
                                 .range(
-                                    (id.to_owned(), kind, parts.len())
-                                        ..=(id.to_owned(), kind, usize::MAX)
+                                    (id.to_owned(), rkind, parts.len())
+                                        ..=(id.to_owned(), rkind, usize::MAX)
                                 )
                                 .any(|(_, text)| !text.is_empty()),
                             "streamed reasoning part absent from completed snapshot"
@@ -541,7 +641,7 @@ impl ResponsesDecoder {
                             if part["type"] == part_type {
                                 self.reasoning_part(
                                     id,
-                                    kind,
+                                    rkind,
                                     index,
                                     part["text"]
                                         .as_str()
@@ -552,12 +652,49 @@ impl ResponsesDecoder {
                             } else {
                                 anyhow::ensure!(
                                     self.reasoning
-                                        .get(&(id.to_owned(), kind, index))
+                                        .get(&(id.to_owned(), rkind, index))
                                         .is_none_or(String::is_empty),
                                     "conflicting reasoning snapshot"
                                 );
                             }
                         }
+                    }
+                }
+                // 仅当 reasoning 项已被 output_item.done 或终态 output 确认且快照为 null/缺省时，按已确认 item ID 与 part 序号合并已有摘要与密文。
+                if item["encrypted_content"].is_null()
+                    && pos.is_none_or(|i| self.contexts.raw(i)["encrypted_content"].is_null())
+                    && let Some(cipher) = staged_added
+                        .as_ref()
+                        .and_then(|a| a.get("encrypted_content"))
+                        .filter(|v| !v.is_null())
+                {
+                    effective_item.to_mut()["encrypted_content"] = cipher.clone();
+                }
+                for (field, rkind, part_type) in [
+                    ("summary", ReasoningKind::Summary, "summary_text"),
+                    ("content", ReasoningKind::Text, "reasoning_text"),
+                ] {
+                    if item[field].is_null()
+                        && pos.is_none_or(|i| self.contexts.raw(i)[field].is_null())
+                        && let Some((_, _, last)) = self
+                            .confirmed_reasoning_parts
+                            .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
+                            .next_back()
+                            .cloned()
+                    {
+                        let rebuilt: Vec<Value> = (0..=last)
+                            .map(|idx| {
+                                json!({
+                                    "type": part_type,
+                                    "text": self
+                                        .reasoning
+                                        .get(&(id.to_owned(), rkind, idx))
+                                        .cloned()
+                                        .unwrap_or_default()
+                                })
+                            })
+                            .collect();
+                        effective_item.to_mut()[field] = Value::Array(rebuilt);
                     }
                 }
             }
@@ -594,14 +731,20 @@ impl ResponsesDecoder {
                 }
             }
         }
+        let item_ref = effective_item.as_ref();
+        let bytes = response_output::json_bytes(item_ref)?;
+        anyhow::ensure!(
+            bytes <= single_limit,
+            "{kind} context exceeds item byte limit"
+        );
         let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
         if let Some(i) = pos {
             self.contexts
-                .merge(i, item, output_index, limit, single_limit)
+                .merge(i, item_ref, output_index, limit, single_limit)
         } else {
             self.contexts.insert(
                 (kind, id),
-                item,
+                item_ref,
                 output_index,
                 bytes,
                 limit,
@@ -645,6 +788,66 @@ impl ResponsesDecoder {
         Ok(())
     }
 
+    fn stage_added_reasoning(&mut self, item: &Value) -> Result<()> {
+        if item["type"] != "reasoning" {
+            return Ok(());
+        }
+        for field in ["summary", "content"] {
+            anyhow::ensure!(
+                item[field].is_null() || item[field].is_array(),
+                "invalid reasoning snapshot"
+            );
+        }
+        let Some(id) = item["id"].as_str() else {
+            return Ok(());
+        };
+        anyhow::ensure!(
+            !id.is_empty() && id.len() <= 256,
+            "invalid reasoning item ID"
+        );
+        let bytes = response_output::json_bytes(item)?;
+        anyhow::ensure!(
+            bytes <= self.retain_limit.unwrap_or(MAX_SSE_BYTES),
+            "model response byte limit exceeded"
+        );
+        match self.added_reasoning.entry(id.to_owned()) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                self.shape.entry(id)?;
+                entry.insert(item.clone());
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let old = entry.get_mut();
+                anyhow::ensure!(
+                    old["encrypted_content"].is_null()
+                        || item["encrypted_content"].is_null()
+                        || old["encrypted_content"] == item["encrypted_content"],
+                    "conflicting encrypted reasoning snapshot"
+                );
+                if old["encrypted_content"].is_null() && !item["encrypted_content"].is_null() {
+                    old["encrypted_content"] = item["encrypted_content"].clone();
+                }
+                for field in ["summary", "content"] {
+                    if let Some(after) = item[field].as_array() {
+                        if let Some(before) = old[field].as_array() {
+                            anyhow::ensure!(
+                                after.len() >= before.len()
+                                    && before
+                                        .iter()
+                                        .zip(after)
+                                        .all(|(a, b)| a["type"] == b["type"]),
+                                "conflicting reasoning snapshot"
+                            );
+                        }
+                        if !after.is_empty() || old[field].is_null() {
+                            old[field] = item[field].clone();
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn reasoning_part(
         &mut self,
         item_id: &str,
@@ -659,6 +862,47 @@ impl ResponsesDecoder {
             "invalid reasoning item ID"
         );
         ResponseStructure::part_len(index)?;
+        // 若此前收到过同 item_id 的 output_item.added 非空片段，先在增量/完成帧前合入校验。
+        let (field, part_type) = match kind {
+            ReasoningKind::Summary => ("summary", "summary_text"),
+            ReasoningKind::Text => ("content", "reasoning_text"),
+        };
+        if let Some(added_parts) = self
+            .added_reasoning
+            .get_mut(item_id)
+            .and_then(|v| v.as_object_mut())
+            .and_then(|obj| obj.remove(field))
+            .and_then(|v| v.as_array().cloned())
+        {
+            for (added_idx, part) in added_parts.iter().enumerate() {
+                if part["type"] == part_type {
+                    let added_text = part["text"]
+                        .as_str()
+                        .context("reasoning text must be a string")?;
+                    if !added_text.is_empty() {
+                        self.reasoning_part_inner(
+                            item_id, kind, added_idx, added_text, true, output,
+                        )?;
+                    }
+                }
+            }
+        }
+        self.reasoning_part_inner(item_id, kind, index, text, snapshot, output)
+    }
+
+    fn reasoning_part_inner(
+        &mut self,
+        item_id: &str,
+        kind: ReasoningKind,
+        index: usize,
+        text: &str,
+        snapshot: bool,
+        output: &mut Vec<ModelEvent>,
+    ) -> Result<()> {
+        if snapshot || !text.is_empty() {
+            self.confirmed_reasoning_parts
+                .insert((item_id.to_owned(), kind, index));
+        }
         let key = (item_id.to_owned(), kind, index);
         let current = match self.reasoning.entry(key) {
             std::collections::btree_map::Entry::Vacant(entry) => {
@@ -704,8 +948,8 @@ impl ResponsesDecoder {
             return Err(error);
         }
         let mut output = Vec::new();
-        for data in self.frames.feed(bytes)? {
-            match self.decode_event(&data, &mut output) {
+        for frame in self.frames.feed(bytes)? {
+            match self.decode_event(frame.event.as_deref(), &frame.data, &mut output) {
                 Ok(()) => {}
                 Err(error) if output.is_empty() => return Err(error),
                 Err(error) => {
@@ -720,7 +964,12 @@ impl ResponsesDecoder {
         Ok(output)
     }
 
-    fn decode_event(&mut self, data: &str, output: &mut Vec<ModelEvent>) -> Result<()> {
+    fn decode_event(
+        &mut self,
+        sse_event: Option<&str>,
+        data: &str,
+        output: &mut Vec<ModelEvent>,
+    ) -> Result<()> {
         if data == "[DONE]" {
             self.done = self.finished;
             if !self.done {
@@ -728,13 +977,28 @@ impl ResponsesDecoder {
             }
             return Ok(());
         }
-        let event: Value = serde_json::from_str(data).context("invalid Responses SSE JSON")?;
+        let event: Value = serde_json::from_str(data).map_err(|_| {
+            anyhow::Error::new(ProviderProtocolError {
+                message: "invalid Responses SSE JSON",
+                reason: "invalid_sse_json",
+            })
+        })?;
         telemetry::response(&event, ModelProtocol::Responses);
-        // 网关可用 HTTP 200 返回不带事件 type 的错误封套，仍须保留其错误分类。
-        if event.get("type").is_none()
-            && let Some(error) = event.get("error").filter(|error| !error.is_null())
-        {
-            return Err(StreamError::from_value(error, "error").into());
+        // 网关可用 HTTP 200 返回不带 response.* 事件 type 或挂在 SSE event 头上的错误封套，先结算可能携带的 usage 再保留结构化分类。
+        let event_type = event["type"].as_str();
+        let non_response_error = !event_type
+            .is_some_and(|t| t == "error" || t.starts_with("response."))
+            && (event.get("error").is_some_and(|error| !error.is_null())
+                || matches!(sse_event, Some("error"))
+                || sse_event.is_some_and(|ev| known_error_label(ev).is_some())
+                || event_type.is_some_and(|t| known_error_label(t).is_some())
+                || (event_type.is_none() && event.get("code").is_some_and(|v| !v.is_null())));
+        if non_response_error {
+            if let Some(usage) = parse_usage(event["response"].get("usage")) {
+                self.usage_details.observe(&event["response"]["usage"]);
+                output.push(ModelEvent::Usage(usage));
+            }
+            return Err(StreamError::from_envelope(&event, sse_event, "error").into());
         }
 
         self.usage_details
@@ -799,6 +1063,7 @@ impl ResponsesDecoder {
             }
             "response.output_item.added" => {
                 self.progress |= item_has_output(&event["item"]);
+                self.stage_added_reasoning(&event["item"])?;
                 self.visible.output_item(
                     &event["item"],
                     event["output_index"].as_u64(),
@@ -895,18 +1160,12 @@ impl ResponsesDecoder {
                     self.usage_details.observe(&event["response"]["usage"]);
                     output.push(ModelEvent::Usage(usage));
                 }
-                let value = event
-                    .get("error")
-                    .filter(|v| !v.is_null())
-                    .or_else(|| event["response"].get("error").filter(|v| !v.is_null()))
-                    .or_else(|| event["response"].get("incomplete_details"))
-                    .unwrap_or(&event);
                 let kind = match event["type"].as_str() {
                     Some("response.failed") => "response.failed",
                     Some("response.incomplete") => "response.incomplete",
                     _ => "error",
                 };
-                let error = anyhow::Error::new(StreamError::from_value(value, kind));
+                let error = anyhow::Error::new(StreamError::from_envelope(&event, sse_event, kind));
                 return Err(
                     if kind != "error" && parse_usage(event["response"].get("usage")).is_some() {
                         error.context(FinalUsageError)

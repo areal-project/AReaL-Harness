@@ -309,8 +309,12 @@ impl HttpModel {
                             text.len() <= MAX_SSE_BYTES,
                             "WebSocket frame exceeds budget"
                         );
-                        let event: Value = serde_json::from_str(&text)
-                            .context("invalid Responses WebSocket JSON")?;
+                        let event: Value = serde_json::from_str(&text).map_err(|_| {
+                            anyhow::Error::new(super::ProviderProtocolError {
+                                message: "invalid Responses WebSocket JSON",
+                                reason: "invalid_websocket_json",
+                            })
+                        })?;
                         let is_complete = event["type"] == "response.completed";
                         // 续接只信终态完整 output；逐项缓存一份随即被替换的副本会反复扫描历史。
                         let events = state.decoder.feed(format!("data: {text}\n\n").as_bytes());

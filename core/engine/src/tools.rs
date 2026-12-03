@@ -552,7 +552,7 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         ),
         tool(
             "search_files",
-            "Search a workspace path using ripgrep regex; returns file names, line numbers and nearby lines. Respects gitignore; no symlink following. Correct invalid regex before repeating this read. Narrow path/pattern when limited; no matches is conclusive only when limited=false.",
+            "Search a workspace path using ripgrep regex; returns file names, line numbers and nearby lines. Respects gitignore; no symlink following. Correct invalid regex before repeating this read. limited=true means the scope scan stopped early; narrow path/pattern when limited, and treat empty matches as conclusive only when limited=false. Long lines omit inline text (text=null, lineBytes, textOmitted=true) while preserving coordinates and continuing the scan; inspect those lines with read_file.",
             json!({"path":path,"pattern":{"type":"string","description":"Ripgrep regex. In tool_program pass it through input to avoid a second string-escaping layer; see its regex example."},"glob":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"limit":{"type":"integer","minimum":1,"maximum":100}}),
             &["pattern"],
         ),

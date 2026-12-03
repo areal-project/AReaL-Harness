@@ -1940,3 +1940,767 @@ async fn finite_parallel_read_fallback_retains_escaped_receipt_and_hands_off_lik
         close(engine, rt).await;
     }
 }
+
+#[tokio::test]
+async fn program_machine_results_remain_identical_across_result_view_modes_while_model_preview_projects()
+ {
+    use areal_engine::tools::ResultViewMode;
+    use areal_runtime_protocol::FileCommand;
+
+    struct ProgramAndReadbackModel {
+        code: String,
+        rounds: AtomicUsize,
+        program_projection: Mutex<Option<Value>>,
+        recovered_snapshot: Mutex<String>,
+    }
+
+    #[async_trait]
+    impl Model for ProgramAndReadbackModel {
+        fn name(&self) -> &str {
+            "program-result-views-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+            let round = self.rounds.fetch_add(1, Ordering::SeqCst);
+            if round == 0 {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: "prog-call".into(),
+                        name: "tool_program".into(),
+                        arguments: json!({"code": self.code}).to_string(),
+                    }),
+                )])));
+            }
+            let tool_msg = messages.iter().rfind(|m| m.role == "tool").unwrap();
+            if round == 1 {
+                let projected_text = tool_msg.text_content();
+                *self.program_projection.lock().await = Some(json!(projected_text));
+                // 当选定转发给模型的搜索结果含 rawResult.resultId 时，分页回读完整原始快照验证可恢复性。
+                for line in projected_text.lines() {
+                    if let Ok(val) = serde_json::from_str::<Value>(line)
+                        && let Some(result_id) = val["data"]["rawResult"]["resultId"].as_str()
+                    {
+                        return Ok(Box::pin(futures_util::stream::iter([Ok(
+                            ModelEvent::ToolCall(ToolCall {
+                                id: "readback-0".into(),
+                                name: "read_tool_result".into(),
+                                arguments: json!({"resultId": result_id, "maxBytes": 8192})
+                                    .to_string(),
+                            }),
+                        )])));
+                    }
+                }
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::text("done"),
+                )])));
+            }
+            let page: Value = serde_json::from_str(&tool_msg.text_content())?;
+            self.recovered_snapshot
+                .lock()
+                .await
+                .push_str(page["text"].as_str().unwrap());
+            if page["eof"] != true {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: format!("readback-{round}"),
+                        name: "read_tool_result".into(),
+                        arguments: json!({
+                            "resultId": page["nextCursor"].as_str().unwrap().split(':').next().unwrap(),
+                            "after": page["nextCursor"],
+                            "maxBytes": 8192
+                        })
+                        .to_string(),
+                    }),
+                )])));
+            }
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+
+    let script = r#"
+        const s = await tools.search_files({ path: "src/components", pattern: "target_item_", context: 0 });
+        const batch = readBatch([
+            { tool: "search_files", args: { path: "src/components", pattern: "target_item_", context: 0 } },
+            { tool: "read_file", args: { path: "src/sample.ts", offset: 1, limit: 50 } },
+        ]);
+        const cmd = await tools.run_command({ argv: ["pytest", "-q"] });
+        const matches = s.data.matches ?? [];
+        const batchMatches = batch[0].data.matches ?? [];
+        const fileLines = batch[1].data.lines ?? [];
+        const summary = {
+            matchCount: matches.length,
+            batchMatchCount: batchMatches.length,
+            lineNumbers: matches.map(m => m.line),
+            firstMatchText: matches[0]?.text ?? null,
+            lastMatchText: matches.at(-1)?.text ?? null,
+            fileLineCount: fileLines.length,
+            firstFileLine: fileLines[0]?.text ?? null,
+            lastFileLine: fileLines.at(-1)?.text ?? null,
+            stdoutType: typeof cmd.data.stdout,
+            stdoutLineCount: typeof cmd.data.stdout === "string" ? cmd.data.stdout.trim().split("\n").length : 0,
+        };
+        text({ computed: summary });
+        text(s);
+    "#;
+
+    let mut summaries = Vec::new();
+    for mode in [ResultViewMode::Observe, ResultViewMode::On] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let scratch = dir.path().join("scratch");
+        std::fs::create_dir_all(repo.join("src/components/deep/nested/module")).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let file_body: String = (1..=40)
+            .map(|line| format!("export const target_item_{line:02} = 'value_{line:02}';\n"))
+            .collect();
+        std::fs::write(
+            repo.join("src/components/deep/nested/module/targets.ts"),
+            &file_body,
+        )
+        .unwrap();
+        std::fs::write(repo.join("src/sample.ts"), &file_body).unwrap();
+
+        let (pipe, peer) = tokio::io::duplex(512 * 1024);
+        let (read, write) = tokio::io::split(pipe);
+        let (peer_read, mut peer_write) = tokio::io::split(peer);
+        let repo_root = repo.clone();
+        let rt_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(peer_read).lines();
+            let epoch = uuid::Uuid::new_v4().to_string();
+            let root_scope = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
+            let mut outputs = std::collections::HashMap::<String, Vec<u8>>::new();
+            while let Some(line) = lines.next_line().await.unwrap() {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let method = req["method"].as_str().unwrap();
+                let result = match method {
+                    "connection.open" => json!({
+                        "protocolVersion": "areal.runtime.v0",
+                        "runtimeEpoch": epoch,
+                        "connectionId": "fixture",
+                        "rootScopeId": root_scope,
+                        "capabilities": {
+                            "methods": ["scope.check", "fs.execute", "process.start", "output.read"],
+                            "builtinTools": {
+                                "searchFiles": {"path": "/virtual/areal-runtime-fs", "version": 1}
+                            }
+                        }
+                    }),
+                    "scope.check" => json!({"available": true}),
+                    "scope.create" | "scope.get" | "scope.revoke" | "scope.waitClosed" => json!({
+                        "scopeId": req["params"]["scopeId"].as_str().unwrap_or(&root_scope),
+                        "parentScopeId": null,
+                        "state": if method == "scope.waitClosed" { "closed" } else { "active" },
+                        "owner": {"taskId": "fixture"},
+                        "readRoots": ["workspace://repo"],
+                        "writeRoots": ["workspace://repo"],
+                        "network": "deny",
+                        "limits": {"wallTimeMs": 30000, "outputBytes": 8388608, "maxProcesses": 8},
+                        "activeProcesses": 0,
+                        "outputBytes": 0,
+                        "cleanupError": null
+                    }),
+                    "fs.execute" => {
+                        let mut cmd: FileCommand =
+                            serde_json::from_value(req["params"]["command"].clone()).unwrap();
+                        let rel = cmd
+                            .path()
+                            .strip_prefix("workspace://repo/")
+                            .unwrap_or("")
+                            .to_owned();
+                        *cmd.path_mut() = rel;
+                        areal_runtime_fs::execute(areal_runtime_protocol::FileHelperRequest {
+                            root: repo_root.to_string_lossy().into_owned(),
+                            command: cmd,
+                        })
+                        .unwrap()
+                    }
+                    "process.start" => {
+                        let pid = format!("{epoch}:process:{}", uuid::Uuid::new_v4());
+                        let argv: Vec<String> =
+                            serde_json::from_value(req["params"]["argv"].clone()).unwrap();
+                        let stdout_bytes = if argv.get(1).map(String::as_str) == Some("--search") {
+                            let val = areal_runtime_fs::search::execute(
+                                serde_json::from_str(&argv[2]).unwrap(),
+                            )
+                            .unwrap();
+                            serde_json::to_vec(&json!({"result": val})).unwrap()
+                        } else if argv.first().map(String::as_str) == Some("pytest") {
+                            "FAILED tests/test_alpha.py::test_case - AssertionError\n"
+                                .repeat(40)
+                                .into_bytes()
+                        } else {
+                            tokio::process::Command::new(&argv[0])
+                                .args(&argv[1..])
+                                .current_dir(&repo_root)
+                                .output()
+                                .await
+                                .unwrap()
+                                .stdout
+                        };
+                        outputs.insert(pid.clone(), stdout_bytes);
+                        json!({"processId": pid, "scopeId": root_scope})
+                    }
+                    "output.read" => {
+                        let pid = req["params"]["processId"].as_str().unwrap();
+                        let data = outputs.get(pid).cloned().unwrap_or_default();
+                        let already_read = req["params"]["after"].is_string();
+                        let chunks = if already_read || data.is_empty() {
+                            vec![]
+                        } else {
+                            vec![json!({
+                                "stream": "stdout",
+                                "cursor": format!("{pid}:0/{}", data.len()),
+                                "dataBase64": STANDARD.encode(&data)
+                            })]
+                        };
+                        json!({
+                            "processId": pid,
+                            "chunks": chunks,
+                            "nextCursor": format!("{pid}:0/{}", data.len()),
+                            "gap": false,
+                            "truncated": false,
+                            "closed": true
+                        })
+                    }
+                    "process.get" | "process.wait" => {
+                        let pid = req["params"]["processId"].as_str().unwrap();
+                        json!({
+                            "processId": pid,
+                            "scopeId": root_scope,
+                            "state": "exited",
+                            "exitCode": 0,
+                            "signal": null,
+                            "sandboxDenied": false,
+                            "stopReason": null,
+                            "cleanupError": null,
+                            "cleanupConfirmed": true
+                        })
+                    }
+                    "connection.close" => json!({"closed": true}),
+                    other => panic!("unexpected runtime method {other}"),
+                };
+                let resp = json!({"id": req["id"], "result": result});
+                peer_write
+                    .write_all(format!("{resp}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = Client::connect(read, write).await.unwrap();
+        let model = Arc::new(ProgramAndReadbackModel {
+            code: script.into(),
+            rounds: AtomicUsize::new(0),
+            program_projection: Mutex::new(None),
+            recovered_snapshot: Mutex::new(String::new()),
+        });
+        let mut ext = program_policy();
+        ext.policy.parallel_read_calls = 4;
+        ext.policy.result_views.mode = mode;
+        let engine = Engine::open_with_extensions(
+            &dir.path().join("core"),
+            model.clone(),
+            Limits::default(),
+            Some(RuntimeConfig {
+                client: client.clone(),
+                workspace: repo.clone(),
+                writable: true,
+                command_scope: None,
+                command_scratch: Some(scratch),
+            }),
+            ext,
+        )
+        .unwrap();
+        let thread = engine.create(repo.display().to_string()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("compute search and lines")])
+            .await
+            .unwrap();
+        let done = bounded(engine.wait(&thread.id)).await.unwrap();
+        assert_eq!(done.turns[0].status, TurnStatus::Completed);
+
+        let prog_item = done.turns[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::DynamicToolCall {
+                    tool,
+                    success: Some(true),
+                    content_items: Some(parts),
+                    ..
+                } if tool == "tool_program" => Some(parts.clone()),
+                _ => None,
+            })
+            .expect("expected succeeded tool_program item");
+        let computed_part: Value =
+            serde_json::from_str(prog_item[1]["text"].as_str().unwrap()).unwrap();
+        let computed = computed_part["computed"].clone();
+        assert_eq!(
+            computed["matchCount"], 40,
+            "mode={mode:?}: script observed matchCount={} instead of 40",
+            computed["matchCount"]
+        );
+        assert_eq!(computed["batchMatchCount"], 40, "mode={mode:?}");
+        assert_eq!(
+            computed["lineNumbers"],
+            json!((1..=40).collect::<Vec<i32>>()),
+            "mode={mode:?}"
+        );
+        assert_eq!(
+            computed["firstMatchText"],
+            "export const target_item_01 = 'value_01';\n"
+        );
+        assert_eq!(
+            computed["lastMatchText"],
+            "export const target_item_40 = 'value_40';\n"
+        );
+        assert_eq!(
+            computed["fileLineCount"], 40,
+            "mode={mode:?}: read_file inside program lost machine lines array"
+        );
+        assert_eq!(
+            computed["stdoutType"], "string",
+            "mode={mode:?}: run_command inside program lost stdout string"
+        );
+        assert_eq!(computed["stdoutLineCount"], 40, "mode={mode:?}");
+
+        let forwarded: Value =
+            serde_json::from_str(prog_item[2]["text"].as_str().unwrap()).unwrap();
+        if mode == ResultViewMode::On {
+            assert!(
+                forwarded["data"]["matchGroups"].is_array(),
+                "model-facing text(nativeResult) should project matchGroups under On mode: {forwarded}"
+            );
+            let snapshot_str = model.recovered_snapshot.lock().await.clone();
+            let snapshot_val: Value = serde_json::from_str(&snapshot_str).unwrap();
+            let raw_forwarded: Value =
+                serde_json::from_str(snapshot_val["contentItems"][2]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(
+                raw_forwarded["data"]["matches"].as_array().unwrap().len(),
+                40
+            );
+        } else {
+            assert_eq!(forwarded["data"]["matches"].as_array().unwrap().len(), 40);
+        }
+        summaries.push(computed);
+        engine.shutdown().await;
+        drop(client);
+        rt_task.abort();
+    }
+    assert_eq!(
+        summaries[0], summaries[1],
+        "script computation diverged between Observe and On modes"
+    );
+}
+
+#[tokio::test]
+async fn six_hundred_short_program_text_segments_keep_intact_head_tail_markers_and_no_snapshot_never_drops_body()
+ {
+    use areal_engine::tools::DynamicToolHost;
+    use areal_protocol::{
+        DynamicToolResponse,
+        desktop::{ClientOptions, ThreadStart},
+    };
+
+    struct NoDynamicTools;
+    #[async_trait]
+    impl DynamicToolHost for NoDynamicTools {
+        fn id(&self) -> &str {
+            "no-dynamic-tools"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<DynamicToolResponse> {
+            unreachable!()
+        }
+    }
+
+    let script = r#"
+        for (let i = 0; i < 600; i++) {
+            const tag = String(i).padStart(4, "0");
+            text(`marker-${tag}:verified-payload-${tag}`);
+        }
+    "#;
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, model, rt, thread_id, _) = open(
+        dir.path(),
+        vec![program(script)],
+        Limits::default(),
+        program_policy(),
+    )
+    .await;
+    let done = bounded(engine.wait(&thread_id)).await.unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Completed);
+
+    let (prog_item_id, prog_parts, prog_snapshot) = done.turns[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::DynamicToolCall {
+                id,
+                tool,
+                content_items: Some(parts),
+                execution,
+                ..
+            } if tool == "tool_program" => {
+                Some((id.clone(), parts.clone(), execution.result_snapshot.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let encoded_bytes = serde_json::to_vec(&json!({"contentItems": prog_parts}))
+        .unwrap()
+        .len();
+    assert!(
+        encoded_bytes <= 19_500,
+        "projected tool_program content exceeded target budget: {encoded_bytes}"
+    );
+    let received = model.received.lock().await.clone();
+    let tool_msg = received.iter().rfind(|m| m.role == "tool").unwrap();
+    let combined = tool_msg.text_content();
+    let shortened_shells = combined.matches("[preview shortened]").count();
+    assert_eq!(
+        shortened_shells, 0,
+        "600 short text() segments produced {shortened_shells} [preview shortened] placeholders instead of intact head/tail segments"
+    );
+    assert!(
+        combined.contains("marker-0000:verified-payload-0000")
+            && combined.contains("marker-0001:verified-payload-0001"),
+        "head markers missing from model preview: {combined}"
+    );
+    assert!(
+        combined.contains("marker-0598:verified-payload-0598")
+            && combined.contains("marker-0599:verified-payload-0599"),
+        "tail markers missing from model preview: {combined}"
+    );
+    let footer_text = prog_parts.last().unwrap()["text"].as_str().unwrap();
+    let footer: Value = serde_json::from_str(footer_text).unwrap();
+    assert_eq!(footer["selectedOutputTruncated"], true);
+    let omitted = footer["omittedItems"].as_u64().unwrap() as usize;
+    assert!(
+        omitted > 0 && omitted < 600,
+        "unexpected omittedItems={omitted}"
+    );
+    let result_id = footer["rawResult"]["resultId"].as_str().unwrap().to_owned();
+    assert!(prog_snapshot.is_some());
+    assert_eq!(prog_item_id, result_id);
+
+    // 对照：当 allowlist 禁用 read_tool_result（无可用快照）时，绝不能静默裁掉唯一正文。
+    let dir_no_snap = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir_no_snap.path().join("repo")).unwrap();
+    struct AllowlistProgramModel(String, AtomicUsize, Mutex<String>);
+    #[async_trait]
+    impl Model for AllowlistProgramModel {
+        fn name(&self) -> &str {
+            "allowlist-program-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+            if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: "no-snap-prog".into(),
+                        name: "tool_program".into(),
+                        arguments: json!({"code": self.0}).to_string(),
+                    }),
+                )])));
+            }
+            *self.2.lock().await = messages
+                .iter()
+                .rfind(|m| m.role == "tool")
+                .unwrap()
+                .text_content();
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+    let rt2 = runtime(dir_no_snap.path()).await;
+    let m2 = Arc::new(AllowlistProgramModel(
+        script.into(),
+        AtomicUsize::new(0),
+        Mutex::new(String::new()),
+    ));
+    let engine2 = Engine::open_with_extensions(
+        dir_no_snap.path(),
+        m2.clone(),
+        Limits::default(),
+        Some(RuntimeConfig {
+            client: rt2.client.clone(),
+            workspace: dir_no_snap.path().join("repo"),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        }),
+        program_policy(),
+    )
+    .unwrap();
+    let t2 = engine2
+        .create_configured(
+            "owner".into(),
+            ThreadStart {
+                first_input: None,
+                prepare_task_directory: None,
+                creation_admission: None,
+                request_id: "allowlist-no-snap".into(),
+                cwd: Some(dir_no_snap.path().join("repo").display().to_string()),
+                options: Some(ClientOptions {
+                    tool_allowlist: Some(vec!["tool_program".into(), "fs_stat".into()]),
+                    ..ClientOptions::default()
+                }),
+                admission_guard: None,
+                agent_profile: None,
+                model: None,
+                parameters: Default::default(),
+                dynamic_tools: vec![],
+            },
+            Arc::new(NoDynamicTools),
+        )
+        .await
+        .unwrap();
+    engine2
+        .start(&t2.id, vec![Input::text("no snapshot run")])
+        .await
+        .unwrap();
+    let done2 = bounded(engine2.wait(&t2.id)).await.unwrap();
+    assert_eq!(done2.turns[0].status, TurnStatus::Completed);
+    let body2 = m2.2.lock().await.clone();
+    for probe in [0, 1, 299, 300, 598, 599] {
+        let expected = format!("marker-{probe:04}:verified-payload-{probe:04}");
+        assert!(
+            body2.contains(&expected),
+            "missing {expected} when snapshot retrieval is disabled"
+        );
+    }
+    close(engine, rt).await;
+    close(engine2, rt2).await;
+}
+
+#[tokio::test]
+async fn five_subtasks_parallel_reads_settle_all_children_and_verify_twenty_runtime_reads() {
+    struct FiveChildrenModel {
+        fail_before_reads: bool,
+    }
+    #[async_trait]
+    impl Model for FiveChildrenModel {
+        fn name(&self) -> &str {
+            "five-children-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(
+            &self,
+            messages: Vec<Message>,
+            definitions: Vec<Value>,
+        ) -> anyhow::Result<ModelStream> {
+            let can_spawn = definitions
+                .iter()
+                .any(|d| d["function"]["name"] == "agent_spawn");
+            let tool_msgs: Vec<_> = messages.iter().filter(|m| m.role == "tool").collect();
+            if can_spawn {
+                if tool_msgs.is_empty() {
+                    let spawns = (0..5).map(|i| {
+                        Ok(ModelEvent::ToolCall(ToolCall {
+                            id: format!("spawn-{i}"),
+                            name: "agent_spawn".into(),
+                            arguments: json!({
+                                "prompt": format!("subtask-{i}"),
+                                "intent": "inspect",
+                                "delivery": "report"
+                            })
+                            .to_string(),
+                        }))
+                    });
+                    return Ok(Box::pin(futures_util::stream::iter(spawns)));
+                }
+                let last: Value = serde_json::from_str(&tool_msgs.last().unwrap().text_content())?;
+                if last.get("allSettled") != Some(&json!(true)) {
+                    let ids: Vec<String> = messages
+                        .iter()
+                        .filter(|m| m.role == "tool")
+                        .filter_map(|m| serde_json::from_str::<Value>(&m.text_content()).ok())
+                        .filter_map(|v| v["executionId"].as_str().map(str::to_owned))
+                        .collect();
+                    return Ok(Box::pin(futures_util::stream::iter([Ok(
+                        ModelEvent::ToolCall(ToolCall {
+                            id: format!("wait-{}", tool_msgs.len()),
+                            name: "agent_wait_any".into(),
+                            arguments: json!({"executionIds": ids, "timeoutMs": 5000}).to_string(),
+                        }),
+                    )])));
+                }
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::text("all five children verified"),
+                )])));
+            }
+            if tool_msgs.is_empty() {
+                let code = if self.fail_before_reads {
+                    "throw new Error('aborted before reads');"
+                } else {
+                    r#"
+                        const rows = readBatch([
+                            { tool: "fs_list", args: { path: "d0" } },
+                            { tool: "fs_list", args: { path: "d1" } },
+                            { tool: "fs_list", args: { path: "d2" } },
+                            { tool: "fs_list", args: { path: "d3" } },
+                        ]);
+                        text({ count: rows.length });
+                    "#
+                };
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: "child-prog".into(),
+                        name: "tool_program".into(),
+                        arguments: json!({"code": code}).to_string(),
+                    }),
+                )])));
+            }
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("child report complete"),
+            )])))
+        }
+    }
+
+    for fail_before_reads in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let scratch = dir.path().join("scratch");
+        for i in 0..4 {
+            std::fs::create_dir_all(repo.join(format!("d{i}"))).unwrap();
+        }
+        std::fs::create_dir_all(&scratch).unwrap();
+        let fs_reads = Arc::new(AtomicUsize::new(0));
+        let fs_reads_seen = fs_reads.clone();
+        let (pipe, peer) = tokio::io::duplex(512 * 1024);
+        let (read, write) = tokio::io::split(pipe);
+        let (peer_read, mut peer_write) = tokio::io::split(peer);
+        let rt_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(peer_read).lines();
+            let epoch = uuid::Uuid::new_v4().to_string();
+            let root_scope = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
+            while let Some(line) = lines.next_line().await.unwrap() {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let method = req["method"].as_str().unwrap();
+                let result = match method {
+                    "connection.open" => json!({
+                        "protocolVersion": "areal.runtime.v0",
+                        "runtimeEpoch": epoch,
+                        "connectionId": "fixture",
+                        "rootScopeId": root_scope,
+                        "capabilities": {"methods": ["scope.check", "fs.execute"]}
+                    }),
+                    "scope.check" => json!({"available": true}),
+                    "scope.create" | "scope.get" | "scope.revoke" | "scope.waitClosed" => {
+                        let sid = req["params"]["scopeId"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("{epoch}:scope:{}", uuid::Uuid::new_v4()));
+                        json!({
+                            "scopeId": sid,
+                            "parentScopeId": req["params"]["parentScopeId"],
+                            "state": if method == "scope.waitClosed" { "closed" } else { "active" },
+                            "owner": {"taskId": "fixture"},
+                            "readRoots": ["workspace://repo"],
+                            "writeRoots": ["workspace://repo"],
+                            "network": "deny",
+                            "limits": {"wallTimeMs": 30000, "outputBytes": 8388608, "maxProcesses": 8},
+                            "activeProcesses": 0,
+                            "outputBytes": 0,
+                            "cleanupError": null
+                        })
+                    }
+                    "fs.execute" => {
+                        fs_reads_seen.fetch_add(1, Ordering::SeqCst);
+                        json!({"entries": [], "truncated": false})
+                    }
+                    other => panic!("unexpected runtime method {other}"),
+                };
+                let resp = json!({"id": req["id"], "result": result});
+                peer_write
+                    .write_all(format!("{resp}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = Client::connect(read, write).await.unwrap();
+        let mut ext = program_policy();
+        ext.policy.parallel_read_calls = 4;
+        let engine = Engine::open_with_extensions(
+            &dir.path().join("core"),
+            Arc::new(FiveChildrenModel { fail_before_reads }),
+            Limits {
+                max_children_per_turn: 5,
+                max_active_turns: 8,
+                model_concurrency: 8,
+                ..Limits::default()
+            },
+            Some(RuntimeConfig {
+                client: client.clone(),
+                workspace: repo.clone(),
+                writable: true,
+                command_scope: None,
+                command_scratch: Some(scratch),
+            }),
+            ext,
+        )
+        .unwrap();
+        let parent = engine.create(repo.display().to_string()).await.unwrap();
+        engine
+            .start(&parent.id, vec![Input::text("fan out five readers")])
+            .await
+            .unwrap();
+        let done = bounded(engine.wait(&parent.id)).await.unwrap();
+        assert_eq!(done.turns[0].status, TurnStatus::Completed);
+
+        let (all_threads, _) = engine.list(None, 20, None).await.unwrap();
+        let children: Vec<_> = all_threads
+            .into_iter()
+            .filter(|t| t.parent_thread_id.as_deref() == Some(&parent.id))
+            .collect();
+        assert_eq!(children.len(), 5);
+        let mut succeeded_leaf_reads = 0usize;
+        for summary in &children {
+            let child = bounded(engine.wait(&summary.id)).await.unwrap();
+            assert_eq!(child.turns[0].status, TurnStatus::Completed);
+            succeeded_leaf_reads += child.turns[0]
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item,
+                        Item::DynamicToolCall {
+                            tool,
+                            success: Some(true),
+                            execution,
+                            ..
+                        } if tool == "fs_list" && execution.outcome == ToolOutcome::Succeeded
+                    )
+                })
+                .count();
+        }
+        if fail_before_reads {
+            assert_eq!(fs_reads.load(Ordering::SeqCst), 0);
+            assert_eq!(succeeded_leaf_reads, 0);
+        } else {
+            assert_eq!(fs_reads.load(Ordering::SeqCst), 20);
+            assert_eq!(succeeded_leaf_reads, 20);
+        }
+        engine.shutdown().await;
+        drop(client);
+        rt_task.abort();
+    }
+}

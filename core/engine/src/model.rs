@@ -92,6 +92,123 @@ pub enum ModelFailure {
 #[error("provider terminal response includes final usage")]
 pub(crate) struct FinalUsageError;
 
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(super) struct ProviderProtocolError {
+    pub(super) message: &'static str,
+    pub(super) reason: &'static str,
+}
+
+pub(super) fn is_transient_error_label(label: &str) -> bool {
+    matches!(
+        label,
+        "rate_limit_exceeded"
+            | "rate_limit_error"
+            | "too_many_requests"
+            | "server_error"
+            | "server_is_overloaded"
+            | "service_unavailable_error"
+            | "service_unavailable"
+            | "temporarily_unavailable"
+            | "api_error"
+            | "overloaded_error"
+            | "overloaded"
+            | "bad_gateway"
+            | "gateway_timeout"
+            | "upstream_timeout"
+            | "upstream_unavailable"
+    )
+}
+
+pub(super) fn is_permanent_error_label(label: &str) -> bool {
+    matches!(
+        label,
+        "insufficient_quota"
+            | "billing_hard_limit_reached"
+            | "quota_exceeded"
+            | "budget_exhausted"
+            | "billing_not_active"
+            | "context_length_exceeded"
+            | "invalid_request_error"
+            | "invalid_request"
+            | "bad_request"
+            | "invalid_argument"
+            | "unsupported_parameter"
+            | "unsupported_value"
+            | "invalid_api_key"
+            | "authentication_error"
+            | "unauthorized"
+            | "unauthenticated"
+            | "forbidden"
+            | "permission_error"
+            | "permission_denied"
+            | "access_denied"
+            | "account_deactivated"
+            | "organization_suspended"
+            | "not_found_error"
+            | "model_not_found"
+            | "content_policy_violation"
+            | "content_filter"
+            | "max_tokens"
+            | "max_output_tokens"
+            | "invalid_messages"
+            | "validation_error"
+            | "previous_response_not_found"
+    )
+}
+
+pub(super) fn known_error_label(label: &str) -> Option<&'static str> {
+    match label {
+        "rate_limit_exceeded" => Some("rate_limit_exceeded"),
+        "rate_limit_error" => Some("rate_limit_error"),
+        "too_many_requests" => Some("too_many_requests"),
+        "server_error" => Some("server_error"),
+        "server_is_overloaded" => Some("server_is_overloaded"),
+        "service_unavailable_error" => Some("service_unavailable_error"),
+        "service_unavailable" => Some("service_unavailable"),
+        "temporarily_unavailable" => Some("temporarily_unavailable"),
+        "api_error" => Some("api_error"),
+        "overloaded_error" => Some("overloaded_error"),
+        "overloaded" => Some("overloaded"),
+        "bad_gateway" => Some("bad_gateway"),
+        "gateway_timeout" => Some("gateway_timeout"),
+        "upstream_timeout" => Some("upstream_timeout"),
+        "upstream_unavailable" => Some("upstream_unavailable"),
+        "insufficient_quota" => Some("insufficient_quota"),
+        "billing_hard_limit_reached" => Some("billing_hard_limit_reached"),
+        "quota_exceeded" => Some("quota_exceeded"),
+        "budget_exhausted" => Some("budget_exhausted"),
+        "billing_not_active" => Some("billing_not_active"),
+        "context_length_exceeded" => Some("context_length_exceeded"),
+        "invalid_request_error" => Some("invalid_request_error"),
+        "invalid_request" => Some("invalid_request"),
+        "bad_request" => Some("bad_request"),
+        "invalid_argument" => Some("invalid_argument"),
+        "unsupported_parameter" => Some("unsupported_parameter"),
+        "unsupported_value" => Some("unsupported_value"),
+        "invalid_api_key" => Some("invalid_api_key"),
+        "authentication_error" => Some("authentication_error"),
+        "unauthorized" => Some("unauthorized"),
+        "unauthenticated" => Some("unauthenticated"),
+        "forbidden" => Some("forbidden"),
+        "permission_error" => Some("permission_error"),
+        "permission_denied" => Some("permission_denied"),
+        "access_denied" => Some("access_denied"),
+        "account_deactivated" => Some("account_deactivated"),
+        "organization_suspended" => Some("organization_suspended"),
+        "not_found_error" => Some("not_found_error"),
+        "model_not_found" => Some("model_not_found"),
+        "content_policy_violation" => Some("content_policy_violation"),
+        "content_filter" => Some("content_filter"),
+        "max_tokens" => Some("max_tokens"),
+        "max_output_tokens" => Some("max_output_tokens"),
+        "invalid_messages" => Some("invalid_messages"),
+        "validation_error" => Some("validation_error"),
+        "previous_response_not_found" => Some("previous_response_not_found"),
+        _ => None,
+    }
+}
+
 /// Bounded protocol metadata only. Provider messages and response bodies may
 /// contain prompts or credentials and are never copied into this diagnostic.
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -107,6 +224,12 @@ struct StreamError {
     error_shape: &'static str,
     parameter: Option<&'static str>,
     message_summary: Option<&'static str>,
+    #[serde(skip)]
+    has_permanent: bool,
+    #[serde(skip)]
+    has_transient: bool,
+    #[serde(skip)]
+    has_unrecognized: bool,
     #[serde(skip)]
     private_detail: PrivateErrorDetail,
 }
@@ -133,60 +256,145 @@ fn private_error_detail(value: &Value) -> Value {
 }
 
 impl StreamError {
+    #[cfg(test)]
     fn from_value(value: &Value, event_type: &'static str) -> Self {
+        Self::from_envelope(value, None, event_type)
+    }
+
+    fn from_envelope(envelope: &Value, sse_event: Option<&str>, event_type: &'static str) -> Self {
         fn label(value: &Value) -> Option<String> {
             // 只接受已知协议类别，避免看似标识符的凭据进入错误与审计。
-            match value.as_str()? {
-                name @ ("rate_limit_exceeded"
-                | "rate_limit_error"
-                | "insufficient_quota"
-                | "billing_hard_limit_reached"
-                | "quota_exceeded"
-                | "budget_exhausted"
-                | "context_length_exceeded"
-                | "invalid_request_error"
-                | "unsupported_parameter"
-                | "unsupported_value"
-                | "invalid_api_key"
-                | "authentication_error"
-                | "permission_error"
-                | "not_found_error"
-                | "model_not_found"
-                | "server_error"
-                | "server_is_overloaded"
-                | "service_unavailable_error"
-                | "api_error"
-                | "overloaded_error"
-                | "content_policy_violation"
-                | "content_filter"
-                | "max_tokens"
-                | "max_output_tokens"
-                | "invalid_messages"
-                | "validation_error") => Some(name.to_owned()),
-                _ => None,
+            known_error_label(value.as_str()?).map(str::to_owned)
+        }
+        let primary = envelope
+            .get("error")
+            .filter(|v| !v.is_null())
+            .or_else(|| envelope["response"].get("error").filter(|v| !v.is_null()))
+            .or_else(|| {
+                envelope["response"]
+                    .get("incomplete_details")
+                    .filter(|v| !v.is_null())
+            })
+            .unwrap_or(envelope);
+
+        let mut has_permanent = false;
+        let mut has_transient = false;
+        let mut has_unrecognized = false;
+        let mut observe = |raw: Option<&str>, ignore_wrapper: bool| {
+            let Some(token) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+                return;
+            };
+            if ignore_wrapper
+                && matches!(
+                    token,
+                    "error" | "response.failed" | "response.incomplete" | "http_error"
+                )
+            {
+                return;
+            }
+            if is_permanent_error_label(token) {
+                has_permanent = true;
+            } else if is_transient_error_label(token) {
+                has_transient = true;
+            } else {
+                has_unrecognized = true;
+            }
+        };
+
+        observe(sse_event, true);
+        if let Some(s) = envelope.as_str() {
+            observe(Some(s), false);
+        }
+        observe(envelope["code"].as_str(), false);
+        observe(envelope["type"].as_str(), true);
+        observe(envelope["reason"].as_str(), false);
+        for nested in [
+            envelope.get("error"),
+            envelope["response"].get("error"),
+            envelope["response"].get("incomplete_details"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(s) = nested.as_str() {
+                observe(Some(s), false);
+            } else if nested.is_object() {
+                observe(nested["code"].as_str(), false);
+                observe(nested["type"].as_str(), true);
+                observe(nested["reason"].as_str(), false);
             }
         }
-        let private_detail = private_error_detail(value);
+
+        let pick_label = |field: &str, ignore_wrapper: bool| -> Option<String> {
+            for candidate in [
+                primary.get(field),
+                envelope.get(field),
+                envelope["response"]["error"].get(field),
+                envelope["response"]["incomplete_details"].get(field),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if ignore_wrapper
+                    && candidate.as_str().is_some_and(|s| {
+                        matches!(s, "error" | "response.failed" | "response.incomplete")
+                    })
+                {
+                    continue;
+                }
+                if let Some(found) = label(candidate) {
+                    return Some(found);
+                }
+            }
+            if field == "type"
+                && let Some(ev) = sse_event
+                && ev != "error"
+                && let Some(found) = known_error_label(ev)
+            {
+                return Some(found.to_owned());
+            }
+            if field == "code"
+                && let Some(s) = primary.as_str()
+                && let Some(found) = known_error_label(s)
+            {
+                return Some(found.to_owned());
+            }
+            None
+        };
+
+        let param_str = primary["param"]
+            .as_str()
+            .or_else(|| envelope["param"].as_str())
+            .or_else(|| envelope["response"]["error"]["param"].as_str());
+        let msg_str = primary["message"]
+            .as_str()
+            .or_else(|| envelope["message"].as_str())
+            .or_else(|| envelope["response"]["error"]["message"].as_str());
+
+        let private_detail = private_error_detail(envelope);
         Self {
             event_type,
-            code: label(&value["code"]),
-            error_type: label(&value["type"]),
-            reason: label(&value["reason"]),
-            error_shape: match value {
+            code: pick_label("code", false),
+            error_type: pick_label("type", true),
+            reason: pick_label("reason", false),
+            error_shape: match primary {
                 Value::Object(_) => "object",
                 Value::String(_) => "string",
                 _ => "other",
             },
-            parameter: match value["param"].as_str() {
+            parameter: match param_str {
                 Some("reasoning.effort" | "reasoning_effort") => Some("reasoning.effort"),
                 Some("service_tier") => Some("service_tier"),
                 _ => None,
             },
-            message_summary: match value["message"].as_str() {
+            message_summary: match msg_str {
                 Some("upstream stream request failed") => Some("upstream stream request failed"),
                 Some("Unsupported service_tier: fast") => Some("Unsupported service_tier: fast"),
                 _ => None,
             },
+            has_permanent,
+            has_transient,
+            has_unrecognized,
             private_detail: PrivateErrorDetail(private_detail),
         }
     }
@@ -235,20 +443,12 @@ async fn http_failure(
 ) -> anyhow::Error {
     let status = response.status();
     let request_id = correlation_id(response.headers(), "x-request-id");
-    match status {
-        reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
-        status if status.is_server_error() => return ModelFailure::Unavailable.into(),
-        _ => {}
-    }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     let detail = tokio::time::timeout_at(
         outer_deadline.map_or(deadline, |d| d.min(deadline)),
         async {
-            let _reader = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                capacity::rejected_reader().await
-            } else {
-                None
-            };
+            // 非 2xx 响应体排空统一走独立的 16 路读取名额，立即归还主推理并发许可。
+            let _reader = capacity::rejected_reader().await;
             let mut bytes = Vec::new();
             loop {
                 match response.chunk().await {
@@ -260,19 +460,20 @@ async fn http_failure(
                 }
             }
             let value: Value = serde_json::from_slice(&bytes).ok()?;
-            Some(StreamError::from_value(
-                value.get("error").unwrap_or(&value),
-                "http_error",
-            ))
+            Some(StreamError::from_envelope(&value, None, "http_error"))
         },
     )
     .await
     .ok()
     .flatten();
-    if status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        && !detail.as_ref().is_some_and(permanent_quota_exhausted)
-    {
-        return ModelFailure::RateLimited.into();
+    let permanent = detail.as_ref().is_some_and(|d| d.has_permanent);
+    if !permanent {
+        match status {
+            reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
+            reqwest::StatusCode::TOO_MANY_REQUESTS => return ModelFailure::RateLimited.into(),
+            status if status.is_server_error() => return ModelFailure::Unavailable.into(),
+            _ => {}
+        }
     }
     let guidance = match detail
         .as_ref()
@@ -294,22 +495,6 @@ async fn http_failure(
         guidance,
     }
     .into()
-}
-
-fn permanent_quota_exhausted(detail: &StreamError) -> bool {
-    [&detail.code, &detail.error_type, &detail.reason]
-        .into_iter()
-        .any(|v| {
-            matches!(
-                v.as_deref(),
-                Some(
-                    "insufficient_quota"
-                        | "billing_hard_limit_reached"
-                        | "quota_exceeded"
-                        | "budget_exhausted"
-                )
-            )
-        })
 }
 
 fn unsupported_parameter(detail: &StreamError) -> bool {
@@ -375,6 +560,14 @@ pub(crate) fn terminal_outcome(error: &anyhow::Error) -> Option<areal_protocol::
     if let Some(detail) = error.downcast_ref::<StreamError>() {
         return Some(stream_outcome(detail, "provider_stream"));
     }
+    if let Some(detail) = error.downcast_ref::<ProviderProtocolError>() {
+        return Some(outcome(
+            "LLM_RESPONSE_FAILED",
+            "infrastructure",
+            "provider_stream",
+            json!({"reason": detail.reason}),
+        ));
+    }
     if let Some(detail) = tool_error_detail(error) {
         let class = if error.downcast_ref::<ToolCallBudgetError>().is_some() {
             "agent"
@@ -423,25 +616,8 @@ pub(crate) fn is_network_error(error: &anyhow::Error) -> bool {
         );
     }
     if let Some(detail) = error.downcast_ref::<StreamError>() {
-        let labels: Vec<_> = [&detail.code, &detail.error_type, &detail.reason]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-        // 额度、鉴权、参数和长度错误优先于笼统的 server_error，避免永久错误无限循环。
-        let transient = |label: &&str| {
-            matches!(
-                *label,
-                "rate_limit_exceeded"
-                    | "rate_limit_error"
-                    | "server_error"
-                    | "server_is_overloaded"
-                    | "service_unavailable_error"
-                    | "api_error"
-                    | "overloaded_error"
-            )
-        };
-        return !labels.is_empty() && labels.iter().all(transient);
+        // 明确永久错误或未识别结构码优先阻断，仅当所有结构标签均为已知暂态且无永久/未知码时才允许重试。
+        return !detail.has_permanent && !detail.has_unrecognized && detail.has_transient;
     }
     false
 }

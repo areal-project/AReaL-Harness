@@ -164,14 +164,15 @@ pub(super) fn bounded_preview(
     let verification_tail = raw["verification"]["outputTail"].as_str();
     let stdout_raw = raw["stdout"].as_str().unwrap_or("");
     let stderr_raw = raw["stderr"].as_str().unwrap_or("");
-    let raw_bytes = stdout_raw.len() + stderr_raw.len() + verification_tail.map_or(0, str::len);
+    let tail_raw = verification_tail.unwrap_or("");
+    let raw_bytes = stdout_raw.len() + stderr_raw.len() + tail_raw.len();
     for limit in [max_bytes, max_bytes / 2, 2048, 1024, 512, 128, 0] {
         let mut value = raw.clone();
         let mut displayed = 0;
-        let budgets = fair_budgets(limit, &[stdout_raw.len(), stderr_raw.len()]);
+        let budgets = fair_budgets(limit, &[stdout_raw.len(), stderr_raw.len(), tail_raw.len()]);
         for ((key, text), budget) in [("stdout", stdout_raw), ("stderr", stderr_raw)]
             .into_iter()
-            .zip(budgets)
+            .zip(budgets.iter().copied())
         {
             let view = if text.len() <= budget {
                 displayed += text.len();
@@ -186,11 +187,16 @@ pub(super) fn bounded_preview(
             value[key] = json!(view);
         }
         if let Some(text) = verification_tail {
-            // 转义密集的验证日志也必须保持结构化终态；缩短尾部时保留原文引用及遗漏量。
-            let view = super::suffix(text, limit / 2);
+            // 转义密集的验证日志也必须保持结构化终态；与 stdout/stderr 共用公平配额并在缩短时记录遗漏量。
+            let view = super::suffix(text, budgets[2]);
             displayed += view.len();
             value["verification"]["outputTail"] = json!(view);
-            value["verification"]["outputTailDisplayOmittedBytes"] = json!(text.len() - view.len());
+            if text.len() > view.len() {
+                value["verification"]["outputTailDisplayOmittedBytes"] =
+                    json!(text.len() - view.len());
+            } else if let Some(obj) = value["verification"].as_object_mut() {
+                obj.remove("outputTailDisplayOmittedBytes");
+            }
         }
         // 二进制证据留在快照或 Runtime 原文中，不能把 base64 再带进模型预览。
         value.as_object_mut()?.remove("stdoutBase64");
@@ -327,5 +333,75 @@ mod tests {
         assert_eq!(view["stderr"], "warn\n");
         assert!(view.get("stdoutOmittedBytes").is_none());
         assert_eq!(view["displayOmittedBytes"], 0);
+    }
+
+    #[test]
+    fn bounded_preview_allocates_full_quota_to_single_verification_tail_and_shares_mixed_streams_fairly()
+     {
+        let tail_8k = format!("{}{}", "v".repeat(8176), "PASS_FINAL_8192\n");
+        assert_eq!(tail_8k.len(), 8192);
+        let single_verify = json!({
+            "processId": "p-verify-only",
+            "state": "exited",
+            "exitCode": 0,
+            "outputReadComplete": true,
+            "stdout": "",
+            "stderr": "",
+            "verification": {
+                "exitCode": 0,
+                "outputTail": tail_8k,
+                "outputTailStartByte": 0,
+                "outputTailTruncated": false,
+                "logPath": "scratch/verification/only.log"
+            },
+            "rawResult": {"resultId": "saved-verify"}
+        });
+        let only_view = bounded_preview(&single_verify, 8192).unwrap();
+        let shown_only = only_view["verification"]["outputTail"].as_str().unwrap();
+        assert_eq!(
+            shown_only.len(),
+            8192,
+            "8192 B quota with only verification.outputTail showed {} B instead of 8192 B",
+            shown_only.len()
+        );
+        assert_eq!(shown_only, tail_8k);
+        assert!(
+            only_view["verification"]
+                .get("outputTailDisplayOmittedBytes")
+                .is_none()
+        );
+        assert_eq!(only_view["displayOmittedBytes"], 0);
+
+        let mixed = json!({
+            "processId": "p-mixed",
+            "state": "exited",
+            "exitCode": 1,
+            "outputReadComplete": true,
+            "stdout": "s".repeat(10_000),
+            "stderr": "e".repeat(1_000),
+            "verification": {
+                "exitCode": 1,
+                "outputTail": format!("{}FAIL_TAIL", "t".repeat(9_991)),
+                "outputTailStartByte": 100,
+                "outputTailTruncated": true,
+                "logPath": "scratch/verification/mixed.log"
+            },
+            "rawResult": {"resultId": "saved-mixed"}
+        });
+        let mixed_view = bounded_preview(&mixed, 8192).unwrap();
+        let stderr_shown = mixed_view["stderr"].as_str().unwrap().len();
+        let tail_shown = mixed_view["verification"]["outputTail"].as_str().unwrap();
+        let stdout_omitted = mixed_view["stdoutOmittedBytes"].as_u64().unwrap() as usize;
+        let stdout_shown = 10_000 - stdout_omitted;
+        assert_eq!(stderr_shown, 1_000);
+        assert_eq!(stdout_shown, 3_596);
+        assert_eq!(tail_shown.len(), 3_596);
+        assert!(tail_shown.ends_with("FAIL_TAIL"));
+        assert_eq!(stdout_shown + stderr_shown + tail_shown.len(), 8_192);
+        assert_eq!(
+            mixed_view["verification"]["outputTailDisplayOmittedBytes"],
+            10_000 - 3_596
+        );
+        assert!(mixed_view.to_string().len() <= super::super::MAX_RESULT);
     }
 }

@@ -101,52 +101,8 @@ impl Engine {
         let coordination = matches!(projection, ProjectionKind::Coordination);
         let program = matches!(projection, ProjectionKind::Program);
         let started = std::time::Instant::now();
-        let bytes = serde_json::to_vec(raw)?;
         let policy = &self.extensions.policy.result_views;
-        // 无损行格式在首次记录时确定，历史回放不重写旧 provider 上下文。
-        let mut baseline = if coordination && name.starts_with("agent_") {
-            crate::agents::model_execution_view(raw.clone())
-        } else if name == "read_file" && policy.file_lines {
-            crate::history::compact_file_text(&raw.to_string())
-                .and_then(|v| serde_json::from_str(&v).ok())
-                .unwrap_or_else(|| raw.clone())
-        } else {
-            raw.clone()
-        };
-        if raw.get("mcpResult").is_some() {
-            crate::desktop::mcp_interactions::strip_meta(&mut baseline);
-        }
-        let mut selected_observations = Vec::new();
-        if program && let Some(parts) = baseline["contentItems"].as_array_mut() {
-            for (index, part) in parts.iter_mut().enumerate() {
-                if let Some(key) = part
-                    .as_object_mut()
-                    .and_then(|p| p.remove("nativeObservationKey"))
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    && policy.repeated_observations
-                {
-                    selected_observations.push((index, key));
-                }
-            }
-        }
-        let file_compacted = name == "read_file" && baseline != *raw;
-        let identity_compacted = coordination && baseline != *raw;
-        if let Some(argv) = argv {
-            apply_output_view(&mut baseline, argv);
-        }
-        let before_verification = baseline.clone();
-        verification_view(&mut baseline);
-        let verification_only = before_verification == *raw && baseline != before_verification;
-        let candidate = if policy.mode == ResultViewMode::Off {
-            None
-        } else if name == "search_files" && policy.search_groups {
-            search_groups(raw)
-        } else if argv.is_some_and(|v| output::classify(v).is_some()) && policy.repeat_lines {
-            repeat_lines(raw)
-        } else {
-            None
-        };
-        // 程序子调用的数据由 JavaScript 消费，未必展示给模型，不能登记为已见观察。
+        // 程序子调用返回给解释器的必须是稳定机器结果；展示压缩仅作用于面向模型的顶层或选定转发输出。
         let program_child = {
             let state = cell.state.lock().await;
             state.thread.turns.last().is_some_and(|turn| {
@@ -157,10 +113,106 @@ impl Engine {
                 })
             })
         };
+        struct SelectedNativePart {
+            index: usize,
+            tool: Option<String>,
+            argv: Option<Vec<String>>,
+            observation_key: Option<String>,
+        }
+        let mut selected_parts = Vec::new();
+        let clean_raw = if program {
+            let mut cleaned = raw.clone();
+            if let Some(parts) = cleaned["contentItems"].as_array_mut() {
+                for (index, part) in parts.iter_mut().enumerate() {
+                    let Some(obj) = part.as_object_mut() else {
+                        continue;
+                    };
+                    let tool = obj
+                        .remove("nativeTool")
+                        .and_then(|v| v.as_str().map(str::to_owned));
+                    let argv = obj
+                        .remove("nativeArgv")
+                        .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+                    let key = obj
+                        .remove("nativeObservationKey")
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .filter(|_| policy.repeated_observations);
+                    if tool.is_some() || argv.is_some() || key.is_some() {
+                        selected_parts.push(SelectedNativePart {
+                            index,
+                            tool,
+                            argv,
+                            observation_key: key,
+                        });
+                    }
+                }
+            }
+            std::borrow::Cow::Owned(cleaned)
+        } else {
+            std::borrow::Cow::Borrowed(raw)
+        };
+        let raw = clean_raw.as_ref();
+        let bytes = serde_json::to_vec(raw)?;
+        // 无损行格式在首次记录时确定，历史回放不重写旧 provider 上下文。
+        let mut baseline = if coordination && name.starts_with("agent_") {
+            crate::agents::model_execution_view(raw.clone())
+        } else if name == "read_file" && policy.file_lines && !program_child {
+            crate::history::compact_file_text(&raw.to_string())
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_else(|| raw.clone())
+        } else {
+            raw.clone()
+        };
+        if raw.get("mcpResult").is_some() {
+            crate::desktop::mcp_interactions::strip_meta(&mut baseline);
+        }
+        let file_compacted = name == "read_file" && !program_child && baseline != *raw;
+        let identity_compacted = coordination && baseline != *raw;
+        if let Some(argv) = argv {
+            apply_output_view(&mut baseline, argv);
+        }
+        let before_verification = baseline.clone();
+        verification_view(&mut baseline);
+        let verification_only = before_verification == *raw && baseline != before_verification;
+        let candidate = if policy.mode == ResultViewMode::Off || program_child {
+            None
+        } else if name == "search_files" && policy.search_groups {
+            search_groups(raw)
+        } else if argv.is_some_and(|v| output::classify(v).is_some()) && policy.repeat_lines {
+            repeat_lines(raw)
+        } else {
+            None
+        };
         let observation_key = (policy.repeated_observations && !program_child)
             .then(|| observation_key(name, raw))
             .flatten();
+        let selected_view_needs_snapshot = selected_parts.iter().any(|meta| {
+            if meta.observation_key.is_some() {
+                return true;
+            }
+            let Some(selected) = baseline["contentItems"][meta.index]["text"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            else {
+                return false;
+            };
+            let data = &selected["data"];
+            (meta.tool.as_deref() == Some("read_file")
+                && policy.file_lines
+                && crate::history::compact_file_text(&data.to_string()).is_some())
+                || (policy.mode != ResultViewMode::Off
+                    && ((meta.tool.as_deref() == Some("search_files")
+                        && policy.search_groups
+                        && search_groups(data).is_some())
+                        || (meta
+                            .argv
+                            .as_deref()
+                            .is_some_and(|v| output::classify(v).is_some())
+                            && policy.repeat_lines
+                            && repeat_lines(data).is_some())))
+        });
         let projection_snapshot = observation_key.is_some()
+            || selected_view_needs_snapshot
             || raw.get("mcpResult").is_some()
             || bytes.len() > MAX_RESULT
             || baseline != *raw
@@ -215,13 +267,6 @@ impl Engine {
         // 折叠必须有持久原文；写入失败只退回有界原文，不重跑原来的操作。
         if snapshot.is_none() && value != *raw && raw.get("mcpResult").is_none() {
             value = raw.clone();
-        }
-        if program && let Some(parts) = value["contentItems"].as_array_mut() {
-            for part in parts {
-                if let Some(object) = part.as_object_mut() {
-                    object.remove("nativeObservationKey");
-                }
-            }
         }
         // 观察候选需要留存原文，但未变且未超限的结果无需增加模型侧回取包装。
         // 候选随后与实际发送的基线比较，不能靠先扩大基线满足净节省门槛。
@@ -302,26 +347,73 @@ impl Engine {
         }
         let mut observed_selections = Vec::new();
         if let Some(reference) = &reference
-            && !selected_observations.is_empty()
+            && !selected_parts.is_empty()
         {
             let state = cell.state.lock().await;
-            if let Some(active) = &state.active {
-                for (index, key) in selected_observations {
-                    let part = &mut value["contentItems"][index];
-                    if let Some(previous) = active
-                        .observation_results
-                        .get(&key)
-                        .filter(|p| *p != item_id)
-                        && let Some(mut selected) = part["text"]
-                            .as_str()
-                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            let active = state.active.as_ref();
+            for meta in selected_parts {
+                let part = &mut value["contentItems"][meta.index];
+                if let Some(mut selected) = part["text"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                {
+                    let mut changed = false;
+                    if let Some(key) = &meta.observation_key
+                        && let Some(previous) = active
+                            .and_then(|a| a.observation_results.get(key))
+                            .filter(|p| *p != item_id)
                     {
                         let proposed = repeated_observation(&selected["data"], previous, reference);
                         if worthwhile(&selected["data"].to_string(), &proposed.to_string()) {
                             selected["data"] = proposed;
-                            part["text"] = json!(selected.to_string());
+                            changed = true;
                         }
                     }
+                    if !changed
+                        && meta.tool.as_deref() == Some("read_file")
+                        && policy.file_lines
+                        && let Some(mut file_view) =
+                            crate::history::compact_file_text(&selected["data"].to_string())
+                                .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+                    {
+                        file_view["rawResult"] = reference.clone();
+                        if file_view.to_string().len() + 128 < selected["data"].to_string().len() {
+                            selected["data"] = file_view;
+                            changed = true;
+                        }
+                    }
+                    if !changed && policy.mode != ResultViewMode::Off {
+                        let view_candidate = if meta.tool.as_deref() == Some("search_files")
+                            && policy.search_groups
+                        {
+                            search_groups(&selected["data"])
+                        } else if meta
+                            .argv
+                            .as_deref()
+                            .is_some_and(|v| output::classify(v).is_some())
+                            && policy.repeat_lines
+                        {
+                            repeat_lines(&selected["data"])
+                        } else {
+                            None
+                        };
+                        if let Some((_, mut proposed)) = view_candidate {
+                            proposed["rawResult"] = reference.clone();
+                            if worthwhile(&selected["data"].to_string(), &proposed.to_string())
+                                && policy.mode == ResultViewMode::On
+                            {
+                                selected["data"] = proposed;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        part["text"] = json!(selected.to_string());
+                    }
+                }
+                if let Some(key) = meta.observation_key
+                    && active.is_some()
+                {
                     observed_selections.push((key, part["text"].clone()));
                 }
             }
@@ -340,6 +432,9 @@ impl Engine {
             && (value.to_string().len() > MAX_RESULT
                 || value["stdout"].as_str().map_or(0, str::len)
                     + value["stderr"].as_str().map_or(0, str::len)
+                    + value["verification"]["outputTail"]
+                        .as_str()
+                        .map_or(0, str::len)
                     > raw["outputPageBytes"].as_u64().unwrap_or(8192) as usize)
         {
             // 已收集区间先保存，再缩短显示。保存失败仍可从 Runtime 原游标回取，不重放进程。
@@ -486,6 +581,8 @@ fn verification_view(value: &mut Value) {
     }
 }
 
+const MIN_SHORTENED_PROGRAM_TEXT: usize = 96;
+
 fn shorten_program_text(text: &str, budget: usize) -> String {
     if text.len() <= budget {
         return text.to_owned();
@@ -494,7 +591,7 @@ fn shorten_program_text(text: &str, budget: usize) -> String {
         && parsed.get("itemId").is_some()
         && parsed["data"].is_object()
     {
-        for step in [budget.saturating_sub(128), budget / 2, 256, 64, 0] {
+        for step in [budget.saturating_sub(128), budget / 2, 256, 64] {
             let mut candidate = parsed.clone();
             if let Some(data) = candidate["data"].as_object_mut() {
                 for (field, tail_heavy) in [
@@ -527,7 +624,12 @@ fn shorten_program_text(text: &str, budget: usize) -> String {
     let inner = budget.saturating_sub(24);
     let head = super::prefix(text, inner * 3 / 4);
     let tail = super::suffix(text, inner.saturating_sub(inner * 3 / 4));
-    format!("{head}\n[preview shortened]\n{tail}")
+    let candidate = format!("{head}\n[preview shortened]\n{tail}");
+    if candidate.len() < text.len() && (!head.is_empty() || !tail.is_empty()) {
+        candidate
+    } else {
+        text.to_owned()
+    }
 }
 
 fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
@@ -574,40 +676,119 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
     let mandatory_len = mandatory_only.to_string().len();
     let target_limit = 19_500usize.max(mandatory_len);
     let available = 19_500usize.saturating_sub(mandatory_len);
-    // 每条可选 inputText 段至少需要约 56 字节 JSON 结构与最小摘要；超出容量的中间段合并计入 omittedItems，优先保留首尾观察。
-    let max_kept = (available / 64).min(optional_indices.len());
-    for cap_items in [max_kept, max_kept / 2, 16.min(max_kept), 4.min(max_kept), 0] {
-        let kept_set: std::collections::HashSet<usize> = if cap_items >= optional_indices.len() {
-            optional_indices.iter().copied().collect()
-        } else if cap_items == 0 {
-            std::collections::HashSet::new()
+    // 交替累加首尾段最小有效字节：短段必须完整保留正文，长段至少保证有意义的首尾正文配额，中间段合并进一条省略说明与 omittedItems。
+    let n_opt = optional_indices.len();
+    let mut max_viable = 0usize;
+    let mut used_min = 0usize;
+    let viable_budget = available.saturating_sub(140);
+    for step in 0..n_opt {
+        let pos = if step % 2 == 0 {
+            step / 2
         } else {
-            let head_n = cap_items.div_ceil(2);
-            let tail_n = cap_items - head_n;
+            n_opt - 1 - step / 2
+        };
+        let demand = parts[optional_indices[pos]]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .len();
+        let min_item = 36usize.saturating_add(demand.min(MIN_SHORTENED_PROGRAM_TEXT));
+        if used_min.saturating_add(min_item) > viable_budget {
+            break;
+        }
+        used_min += min_item;
+        max_viable += 1;
+    }
+    if max_viable == 0 && n_opt > 0 && available >= 96 {
+        max_viable = 1;
+    }
+    let mut candidate_caps = Vec::new();
+    for cap in [
+        max_viable,
+        max_viable * 7 / 8,
+        max_viable * 3 / 4,
+        max_viable / 2,
+        64.min(max_viable),
+        32.min(max_viable),
+        16.min(max_viable),
+        8.min(max_viable),
+        4.min(max_viable),
+        2.min(max_viable),
+        1.min(max_viable),
+        0,
+    ] {
+        if candidate_caps.last() != Some(&cap) {
+            candidate_caps.push(cap);
+        }
+    }
+    for cap_items in candidate_caps {
+        if cap_items == 0 {
+            if mandatory_only.to_string().len() <= target_limit {
+                return Some(mandatory_only);
+            }
+            continue;
+        }
+        let (head_n, tail_n) = if cap_items >= n_opt {
+            (n_opt, 0)
+        } else {
+            let h = cap_items.div_ceil(2);
+            (h, cap_items - h)
+        };
+        let last_head_index = (head_n > 0).then(|| optional_indices[head_n - 1]);
+        let kept_set: std::collections::HashSet<usize> = if cap_items >= n_opt {
+            optional_indices.iter().copied().collect()
+        } else {
             optional_indices[..head_n]
                 .iter()
-                .chain(&optional_indices[optional_indices.len() - tail_n..])
+                .chain(&optional_indices[n_opt - tail_n..])
                 .copied()
                 .collect()
         };
-        let omitted = optional_indices.len().saturating_sub(kept_set.len());
+        let omitted = n_opt.saturating_sub(kept_set.len());
+        let middle_note = (omitted > 0 && head_n > 0 && tail_n > 0).then(|| {
+            json!({
+                "type": "inputText",
+                "text": format!("[... {omitted} middle text items omitted; use read_tool_result with resultId in footer for full output ...]")
+            })
+        });
+        let middle_cost = middle_note.as_ref().map_or(0, |v| v.to_string().len() + 2);
         let kept_demands: Vec<usize> = optional_indices
             .iter()
             .filter(|idx| kept_set.contains(idx))
             .map(|&idx| parts[idx]["text"].as_str().unwrap_or_default().len())
             .collect();
-        let wrapper_cost = kept_demands.len().saturating_mul(48);
+        let wrapper_cost = kept_demands
+            .len()
+            .saturating_mul(38)
+            .saturating_add(middle_cost);
         let text_pool = available.saturating_sub(wrapper_cost);
-        for total in [
-            text_pool,
-            text_pool * 3 / 4,
-            text_pool / 2,
-            1024.min(text_pool),
-            0,
-        ] {
+        let totals: &[usize] = if cap_items == 1 {
+            &[
+                text_pool,
+                text_pool * 3 / 4,
+                text_pool / 2,
+                256.min(text_pool),
+                96.min(text_pool),
+            ]
+        } else {
+            &[
+                text_pool,
+                text_pool * 7 / 8,
+                text_pool * 3 / 4,
+                text_pool / 2,
+            ]
+        };
+        for &total in totals {
             let budgets = output::fair_budgets(total, &kept_demands);
+            // 超过 1 段时禁止把已选段的配额压低到无法保留有效正文的空壳占位符；宁可减少保留段数合并入 omittedItems。
+            if cap_items > 1
+                && kept_demands.iter().zip(&budgets).any(|(&demand, &budget)| {
+                    demand > budget && budget < MIN_SHORTENED_PROGRAM_TEXT
+                })
+            {
+                continue;
+            }
             let mut budget_iter = budgets.into_iter();
-            let mut preview = Vec::with_capacity(kept_set.len() + 4);
+            let mut preview = Vec::with_capacity(kept_set.len() + 5);
             for (index, part) in parts.iter().enumerate() {
                 // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
                 if index == 0 || !part["text"].is_string() {
@@ -622,6 +803,11 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
                 let mut selected = part.clone();
                 selected["text"] = json!(shorten_program_text(text, budget));
                 preview.push(selected);
+                if Some(index) == last_head_index
+                    && let Some(note) = &middle_note
+                {
+                    preview.push(note.clone());
+                }
             }
             preview.push(make_footer(omitted));
             let mut value = raw.clone();
