@@ -38,9 +38,41 @@ const INTERNAL_STATE =
 // R-COPY-002 错误对象的原始文字只能经 renderer/src/errors/errorCopy.ts 进“查看详情”。
 const RAW_ERROR =
   /\b\w*(?:[eE]rror|[cC]ause|[fF]ailure)\??\.message\b|\b(?:err|e)\.message\b|\bString\(\s*(?:\w*[eE]rror|\w*[cC]ause|err|e|reason)\s*\)|\bJSON\.stringify\(\s*[\w.?]*(?:[eE]rror|[cC]ause)\b/g;
-// Host 源码里作为错误抛出或返回的码。
+const RAW_ERROR_OK = /\braw-error-ok\s*:\s*\S/;
+// Host 源码里作为错误抛出或返回的码（含 wire::error、结构化 failure helper 与 CODES 常量表）。
 const HOST_CODE =
-  /(?:bail!|anyhow!|\.context)\(\s*"([A-Z][A-Z0-9_]{3,})"|\bensure!\([^;]*?,\s*"([A-Z][A-Z0-9_]{3,})"\s*,?\s*\)|"code"\s*:\s*"([A-Z][A-Z0-9_]{3,})"/g;
+  /(?:bail!|anyhow!|\.context)\(\s*"([A-Z][A-Z0-9_]{3,})"|\bensure!\([^;]*?,\s*"([A-Z][A-Z0-9_]{3,})"\s*,?\s*\)|"code"\s*:\s*"([A-Z][A-Z0-9_]{3,})"|\b(?:[a-z0-9_]+::)?(?:route_)?failure\(\s*"([A-Z][A-Z0-9_]{3,})"\s*,|\b(?:crate::)?wire::error\(\s*"([A-Z][A-Z0-9_]{3,})"\s*,/g;
+const HOST_CODE_SLICE =
+  /\bconst\s+[A-Z0-9_]*CODES[A-Z0-9_]*\s*:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\]/g;
+
+export function extractHostErrorCodes(source) {
+  const prod = source.split("#[cfg(test)]")[0];
+  const codes = new Set();
+  for (const match of prod.matchAll(HOST_CODE)) {
+    const found = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5];
+    if (found) codes.add(found);
+  }
+  for (const slice of prod.matchAll(HOST_CODE_SLICE)) {
+    for (const item of slice[1].matchAll(/"([A-Z][A-Z0-9_]{3,})"/g)) codes.add(item[1]);
+  }
+  return codes;
+}
+
+export function collectRawErrorFindings(rawSource) {
+  const lines = rawSource.split("\n");
+  const hits = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*(?:\/\/|\*|\/\*)/.test(line)) continue;
+    const prev = i > 0 ? lines[i - 1] : "";
+    const approved =
+      RAW_ERROR_OK.test(line) || (/^\s*(?:\/\/|\/\*)/.test(prev) && RAW_ERROR_OK.test(prev));
+    if (approved) continue;
+    const stripped = line.replace(/\/\/.*$/, "");
+    for (const match of stripped.matchAll(RAW_ERROR)) hits.push(match[0]);
+  }
+  return hits;
+}
 // 显而易见的交互提示（AI slop）：禁止在表格或滚动容器下渲染“横向滚动查看其余列”等冗余教学文案。
 const REDUNDANT_SCROLL_HINT =
   /^(?:横向|左右|上下)?(?:滚动|滑动)查看(?:其余|更多)|^scroll\s+horizontally\s+(?:for|to\s+see)\s+more/i;
@@ -100,7 +132,8 @@ export async function collectUiHonesty() {
     (p) => /\.tsx?$/.test(p) && !/\.test\.|\/i18n\//.test(p),
   )) {
     const file = relative(root, path);
-    const source = code(await readFile(path, "utf8"));
+    const rawSource = await readFile(path, "utf8");
+    const source = code(rawSource);
     for (const match of source.matchAll(/["'`]([^"'`\n]*\p{Script=Han}[^"'`\n]*)["'`]/gu)) {
       copy.add(match[1]);
       if (REDUNDANT_SCROLL_HINT.test(match[1].trim()))
@@ -110,10 +143,9 @@ export async function collectUiHonesty() {
     for (const [, id] of source.matchAll(ID_COMPARE)) add(file, "cjk-identifier", id);
     for (const match of source.matchAll(LOCALE_DATE)) add(file, "unlocalized-date", match[0]);
     if (!file.startsWith("renderer/src/errors/"))
-      for (const line of source.split("\n"))
-        // 不上屏的读取（匹配、转封装、详情）在行尾写明 raw-error-ok 和原因。
-        if (!line.includes("raw-error-ok"))
-          for (const match of line.matchAll(RAW_ERROR)) add(file, "raw-error-text", match[0]);
+      // 不上屏的读取（匹配、转封装、详情）在行尾或紧邻上一行注释写明 raw-error-ok: <原因>。
+      for (const snippet of collectRawErrorFindings(rawSource))
+        add(file, "raw-error-text", snippet);
     if (/\/(?:views|settings)\/[^/]+\.tsx$/.test(path))
       for (const match of source.matchAll(INTERNAL_STATE))
         add(file, "internal-state-in-view", match[0]);
@@ -125,8 +157,7 @@ export async function collectUiHonesty() {
   for (const path of await files(resolve(root, "../../core/host/src"), (p) => p.endsWith(".rs")))
     if (!/_tests?\.rs$|\/tests?\//.test(path)) {
       const source = (await readFile(path, "utf8")).split("#[cfg(test)]")[0];
-      for (const match of source.matchAll(HOST_CODE))
-        hostCodes.add(match[1] ?? match[2] ?? match[3]);
+      for (const extracted of extractHostErrorCodes(source)) hostCodes.add(extracted);
       for (const match of code(source).matchAll(/["'`]([^"'`\n]*\p{Script=Han}[^"'`\n]*)["'`]/gu))
         copy.add(match[1]);
     }

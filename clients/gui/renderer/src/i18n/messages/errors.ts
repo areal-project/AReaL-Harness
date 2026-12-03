@@ -93,6 +93,10 @@ export const errorMessages = {
     "zh-CN": "历史仍可读取，请修复会话的执行配置后再发送。",
     en: "History is still readable. Repair this conversation's execution configuration before sending.",
   },
+  "errors.ENVIRONMENT_PROFILE_REQUIRED": {
+    "zh-CN": "运行环境脚本前，请在项目设置中配置授权的执行配置。",
+    en: "Configure an authorized execution profile in project settings before running environment scripts.",
+  },
   "errors.PROVIDER_CREDENTIAL_REQUIRED": {
     "zh-CN": "请填写 API Key，或保留已配置的凭据环境变量。",
     en: "Enter an API key or keep the configured credential environment variable.",
