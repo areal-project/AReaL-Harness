@@ -8,8 +8,12 @@ import { App } from "./App.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
+import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
+import { installGlobalRendererErrorCapture } from "./resilience/rendererErrorBuffer.js";
 import type { PlatformServices } from "./services.js";
 import { pairedTransport, type PairedConnection } from "./paired-transport.js";
+
+installGlobalRendererErrorCapture();
 
 const pairedServices = new WeakMap<
   PairedConnection,
@@ -78,18 +82,22 @@ export function SharedPairedWorkbench({
     };
   }, [client, hostId, services]);
   return (
-    <TooltipProvider>
-      {services.reads && <HostReadStatus reads={services.reads} />}
-      <App key={viewKey ?? 0} services={services} />
-    </TooltipProvider>
+    <ErrorBoundary level="root" scope="paired.workbench" resetKey={viewKey ?? 0}>
+      <TooltipProvider>
+        {services.reads && <HostReadStatus reads={services.reads} />}
+        <App key={viewKey ?? 0} services={services} />
+      </TooltipProvider>
+    </ErrorBoundary>
   );
 }
 
 /** 给非 React 的旧页面（远程网页）挂载共享界面。 */
 export function mountSharedPairedWorkbench(element: HTMLElement, client: PairedConnection) {
   createRoot(element).render(
-    <ApplicationIntlProvider>
-      <SharedPairedWorkbench client={client} />
-    </ApplicationIntlProvider>,
+    <ErrorBoundary level="root" scope="paired.remoteWebRoot">
+      <ApplicationIntlProvider>
+        <SharedPairedWorkbench client={client} />
+      </ApplicationIntlProvider>
+    </ErrorBoundary>,
   );
 }

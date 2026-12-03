@@ -7,6 +7,7 @@ import {
 import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
 import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
 import type { PlatformServices, Snapshot, Data } from "./services.js";
+import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
 import {
   readCommandResult,
   readFields,
@@ -129,7 +130,13 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
     let value: Snapshot;
     try {
       value = readSnapshot(raw);
-    } catch {
+    } catch (cause) {
+      recordRendererError({
+        source: "session-observation",
+        scope: "desktopServices.onNativeState",
+        cause,
+        errorCode: "NATIVE_STATE_INVALID",
+      });
       return;
     }
     latest = value;

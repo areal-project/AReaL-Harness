@@ -132,7 +132,7 @@ async function prepareUpgrade(options) {
         process.env.AREAL_HARNESS_SERVICE_HOME)) ||
     (!options.app.isPackaged && !test)
   ) {
-    if (options.startupError) throw options.startupError;
+    // 启动设置读取失败由主窗口以降级态展示并引导修复，不再于升级预检阶段直接阻断启动。
     return false;
   }
   const source = [
@@ -150,7 +150,6 @@ async function prepareUpgrade(options) {
     status = { kind: "blocked" };
   }
   if (status?.kind === "normal") {
-    if (options.startupError) throw options.startupError;
     return false;
   }
   if (!["upgradeRequired", "blocked"].includes(status?.kind))
@@ -167,7 +166,6 @@ async function prepareUpgrade(options) {
     cancelId: 1,
   });
   if (choice.response !== 0) {
-    if (options.startupError) throw options.startupError;
     return false;
   }
   // 相同来源反复启动必须查询同一准备事务，不能因响应丢失创建第二空间。

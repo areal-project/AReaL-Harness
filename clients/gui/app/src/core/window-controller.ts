@@ -53,6 +53,9 @@ export function createWindowController(options: WindowControllerOptions) {
   let preloadActiveFrame: WebFrameMain | null = null;
   let rendererResponsive = true;
   let focusRequested = false;
+  let navigationGeneration = 0;
+  let startupFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  let rendererCrashTimestamps: number[] = [];
   let startupShowTrace: ReturnType<typeof startupTrace> | undefined;
   let startupPaintTrace: ReturnType<typeof startupTrace> | undefined;
   let startupPresentTrace: ReturnType<typeof startupTrace> | undefined;
@@ -103,7 +106,62 @@ export function createWindowController(options: WindowControllerOptions) {
     return preloadActiveFrame !== null && preloadActiveFrame === owner.mainFrame;
   }
 
+  function clearStartupFallbackTimer() {
+    if (startupFallbackTimer !== undefined) {
+      clearTimeout(startupFallbackTimer);
+      startupFallbackTimer = undefined;
+    }
+  }
+
+  function buildOfflineRecoveryDataUrl(reason: string): string {
+    const safeReason = reason.replace(/[<>&"']/g, "");
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>AReaL Harness 恢复页</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#1b1b1c;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px}main{max-width:440px;width:100%;background:#242426;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:18px}h1{margin:0;font-size:16px}p{margin:10px 0 0;font-size:13px;line-height:1.5;color:#cbd5e1}code{font-size:11px;color:#94a3b8}.actions{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}button{padding:7px 12px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:#3b82f6;color:#fff;font-size:12px;cursor:pointer}button.secondary{background:transparent;color:#f4f4f5}</style></head><body><main role="alert"><h1>界面未能在预期时间内就绪</h1><p>已强制打开离线恢复页，避免应用停留在后台不可见状态。你可以重新加载，或以安全模式跳过上次会话（历史与草稿均保留）。</p><p><code>原因：${safeReason}</code></p><div class="actions"><button id="reload">重新加载</button><button id="safe" class="secondary">安全模式打开</button></div></main><script>document.getElementById("reload").onclick=()=>location.replace(${JSON.stringify(rendererUrl)});document.getElementById("safe").onclick=()=>{const u=new URL(${JSON.stringify(rendererUrl)});u.searchParams.set("safeMode","1");location.replace(u.toString());};</script></body></html>`;
+    return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+  }
+
+  function presentRecoveryIfCurrent(
+    owner: BrowserWindow,
+    expectedGeneration: number,
+    reason: string,
+  ) {
+    if (
+      window !== owner ||
+      owner.isDestroyed() ||
+      navigationGeneration !== expectedGeneration ||
+      options.isQuitting() ||
+      windowClosePromise ||
+      startupPresentation === "presented" ||
+      isRendererAlive()
+    ) {
+      return;
+    }
+    clearStartupFallbackTimer();
+    options.diagnostics.record({
+      type: "operation",
+      name: "startup-fallback",
+      outcome: "failed",
+      code: reason,
+    });
+    const showWhenReady = () => {
+      if (window !== owner || owner.isDestroyed() || options.isQuitting() || windowClosePromise)
+        return;
+      if (startupPresentation === "presented") return;
+      startupPresentation = "presented";
+      browserWindowClosed = false;
+      owner.show();
+      if (focusRequested) {
+        focusRequested = false;
+        owner.focus();
+      }
+    };
+    owner.webContents.once("did-finish-load", showWhenReady);
+    void owner.loadURL(buildOfflineRecoveryDataUrl(reason)).catch(() => {
+      showWhenReady();
+    });
+  }
+
   function markPresentReady() {
+    clearStartupFallbackTimer();
     startupReady = true;
     startupPresentTrace?.finish("ok");
     presentStartup();
@@ -253,7 +311,14 @@ export function createWindowController(options: WindowControllerOptions) {
         },
       }));
       // Native recovery dialogs may reveal their parent before the normal gate.
+      const generation = ++navigationGeneration;
+      clearStartupFallbackTimer();
+      startupFallbackTimer = setTimeout(() => {
+        presentRecoveryIfCurrent(createdWindow, generation, "STARTUP_PRESENT_TIMEOUT");
+      }, 5_000);
+      startupFallbackTimer.unref?.();
       createdWindow.once("show", () => {
+        clearStartupFallbackTimer();
         startupPresentation = "presented";
         showTrace.finish("ok");
       });
@@ -297,6 +362,7 @@ export function createWindowController(options: WindowControllerOptions) {
             trustedRendererUrl(currentFrame?.url);
           if (!committedFrameAlive) {
             resetRendererState(owner);
+            presentRecoveryIfCurrent(createdWindow, generation, "DID_FAIL_LOAD");
           }
           options.onDidFailLoad?.();
         },
@@ -304,13 +370,49 @@ export function createWindowController(options: WindowControllerOptions) {
       owner.on("preload-error", (_event, _failedPreloadPath, error) => {
         preloadFailedFrame = owner.mainFrame;
         console.error("Desktop preload failed to load", error);
+        options.diagnostics.record({
+          type: "operation",
+          name: "preload",
+          outcome: "failed",
+          code: "PRELOAD_ERROR",
+        });
+        presentRecoveryIfCurrent(createdWindow, generation, "PRELOAD_ERROR");
       });
       owner.on("console-message", (_event, _level, message) => {
         if (typeof message === "string" && message.startsWith("[startup-renderer] "))
           process.stderr.write(`${message}\n`);
       });
-      owner.on("destroyed", () => resetRendererState(owner));
-      owner.on("render-process-gone", () => resetRendererState(owner));
+      owner.on("destroyed", () => {
+        clearStartupFallbackTimer();
+        resetRendererState(owner);
+      });
+      owner.on("render-process-gone", (_event, details) => {
+        resetRendererState(owner);
+        options.diagnostics.record({
+          type: "renderer-gone",
+          reason: details?.reason,
+          exitCode: details?.exitCode,
+        });
+        if (window !== createdWindow || createdWindow.isDestroyed() || options.isQuitting()) return;
+        const now = Date.now();
+        rendererCrashTimestamps = rendererCrashTimestamps.filter((ts) => now - ts <= 30_000);
+        rendererCrashTimestamps.push(now);
+        // 30 秒内首次崩溃带安全模式标记自动重载；连续 >=2 次停止自动重载，落入离线恢复页避免闪烁循环。
+        if (rendererCrashTimestamps.length === 1) {
+          const safeUrl = new URL(rendererUrl);
+          safeUrl.searchParams.set("safeMode", "1");
+          void createdWindow.loadURL(safeUrl.toString()).catch(() => {
+            presentRecoveryIfCurrent(
+              createdWindow,
+              navigationGeneration,
+              "RENDERER_GONE_RELOAD_FAILED",
+            );
+          });
+        } else {
+          startupPresentation = "requested";
+          presentRecoveryIfCurrent(createdWindow, navigationGeneration, "RENDERER_CRASH_LOOP");
+        }
+      });
       owner.setWindowOpenHandler(() => ({ action: "deny" }));
       owner.on("will-navigate", (event) => event.preventDefault());
       owner.on("will-prevent-unload", (event) => {
@@ -334,7 +436,15 @@ export function createWindowController(options: WindowControllerOptions) {
         const closingOwner = createdWindow;
         windowClosePromise = settleWindow(closingOwner)
           .then(async () => {
-            await options.onDisposePreview?.();
+            // 预览释放异常或挂起只记诊断，绝不锁死普通关窗动作。
+            await Promise.race([
+              Promise.resolve()
+                .then(() => options.onDisposePreview?.())
+                .catch((disposeError) => {
+                  console.error("Preview dispose failed during window close", disposeError);
+                }),
+              new Promise<void>((resolve) => setTimeout(resolve, 4_000)),
+            ]);
             if (!closingOwner.isDestroyed()) closingOwner.hide();
           })
           .catch((error) => {

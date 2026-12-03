@@ -511,11 +511,13 @@ class SharedCoreBackend {
     try {
       /** @type {unknown} */
       const control = JSON.parse(await readFile(this.controlPath, "utf8"));
-      if (control == null) throw new Error("后台操作引用损坏，请保留记录并检查原后台");
+      if (control == null || typeof control !== "object" || Array.isArray(control))
+        return { corruptControl: true };
       return record(control) && control.home === (await realpath(this.home)) ? control : null;
     } catch (error) {
       if (desktopError(error).code === "ENOENT") return null;
-      throw error;
+      // 控制文件损坏时不改名/不删除，保留原文件并返回损坏标记，阻止自动重启用户已显式停止的后台。
+      return { corruptControl: true };
     }
   }
   /** @param {{automatic?:boolean}} [options] @returns {Promise<void>} */
@@ -536,6 +538,18 @@ class SharedCoreBackend {
     this.connecting = (async () => {
       const control = await this.readControl();
       if (this.disposed) throw new Error("GUI 连接已关闭");
+      if (control && "corruptControl" in control && control.corruptControl === true) {
+        this.controlCorrupt = true;
+        this.connectionState = {
+          state: "unavailable",
+          recovery: "check",
+          message:
+            "后台控制记录（service-control.json）已损坏，已保留原文件并阻止自动启动；请检查后台状态或导出诊断后再显式恢复。",
+        };
+        this.onChange();
+        return;
+      }
+      this.controlCorrupt = false;
       this.loadReferences(control);
       if (automatic && this.controlState === "stopped") {
         this.connectionState = {

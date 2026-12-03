@@ -309,9 +309,80 @@ async function applyDesktopSessionNetworkPolicy(
     );
   });
 }
+/** 判断 URL 是否为本地 UI 或回环控制地址（网络策略降级时仅放行此类本地连接）。 @param {unknown} rawUrl */
+function isLocalSafeUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (["areal-ui:", "devtools:", "data:", "blob:", "about:"].includes(parsed.protocol))
+      return true;
+    if (["http:", "https:", "ws:", "wss:"].includes(parsed.protocol)) {
+      const host = parsed.hostname.toLowerCase();
+      return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 安全应用桌面网络与 CA 策略：
+ * - 策略未确认或 CA 证书缺失/无效时绝不抛错导致 `app.exit(1)`；
+ * - 强制阻断外部 HTTP/HTTPS 连接并关闭既有连接，仅放行本地 UI 与回环控制连接，
+ *   待用户在设置页修正后重新调用即可立即解除外连限制。
+ * @param {import('electron').Session} session
+ * @param {DesktopNetworkSettings} [settings]
+ * @param {{fallbackProxyMode?:'direct'|'auto_detect'|'pac_script'|'fixed_servers'|'system', onExternalBlockChange?: (blocked: boolean) => void}} [options]
+ * @returns {Promise<{ok:true}|{ok:false,code:'ca_cert_invalid'|'network_policy_failed',message:string}>}
+ */
+async function applyDesktopSessionNetworkPolicySafe(session, settings = {}, options = {}) {
+  /** @param {boolean} blocked */
+  const setBlocked = (blocked) => {
+    if (typeof options.onExternalBlockChange === "function") {
+      options.onExternalBlockChange(blocked);
+      return;
+    }
+    if (session?.webRequest?.onBeforeRequest) {
+      if (blocked) {
+        session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, respond) => {
+          respond({ cancel: !isLocalSafeUrl(details.url) });
+        });
+      } else {
+        session.webRequest.onBeforeRequest(null);
+      }
+    }
+  };
+  // 策略核验完成前先收紧外连，确保校验中途失败不会留下未受保护的放行窗口。
+  setBlocked(true);
+  try {
+    await applyDesktopSessionNetworkPolicy(session, settings, options);
+    setBlocked(false);
+    return { ok: true };
+  } catch (cause) {
+    setBlocked(true);
+    try {
+      await session.closeAllConnections?.();
+    } catch {
+      // 忽略关闭旧连接时的次级错误，继续保持外连阻断。
+    }
+    const caConfigured =
+      typeof settings?.httpProxyCaCertPath === "string" &&
+      settings.httpProxyCaCertPath.trim().length > 0;
+    const message = cause instanceof Error ? cause.message : String(cause);
+    return {
+      ok: false,
+      code: caConfigured ? "ca_cert_invalid" : "network_policy_failed",
+      message,
+    };
+  }
+}
+
 module.exports = {
   desktopTlsOptions,
   normalizeNetworkSetting,
   resolveDesktopNetwork,
+  isLocalSafeUrl,
   applyDesktopSessionNetworkPolicy,
+  applyDesktopSessionNetworkPolicySafe,
 };

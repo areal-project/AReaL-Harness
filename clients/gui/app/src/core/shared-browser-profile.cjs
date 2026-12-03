@@ -67,11 +67,18 @@ class SharedBrowserProfile {
     }
     return this.targetSession;
   }
+  /** @param {boolean} blocked */
+  setExternalNetworkBlocked(blocked) {
+    this.policy.setExternalNetworkBlocked(blocked);
+  }
   /** @param {ProfileHost} host */
   registerHost(host) {
     this.hosts.add(host);
     this.endpointProviders.add(host.controlEndpoints);
-    return () => this.hosts.delete(host);
+    return () => {
+      this.endpointProviders.delete(host.controlEndpoints);
+      return this.hosts.delete(host);
+    };
   }
   /** @param {Omit<RegisteredPage,"kind">} record */
   registerPage(record) {
@@ -170,7 +177,16 @@ class SharedBrowserProfile {
           [...importers].map((record) => {
             if (record.contents.isDestroyed()) return;
             return new Promise((resolve) => {
-              record.contents.once("destroyed", () => resolve(undefined));
+              // 5 秒兜底超时，防止临时 importer WebContents 未触发 destroyed 永久锁死 browser_profile_busy。
+              const timer = setTimeout(() => {
+                record.contents.removeListener("destroyed", done);
+                resolve(undefined);
+              }, 5_000);
+              const done = () => {
+                clearTimeout(timer);
+                resolve(undefined);
+              };
+              record.contents.once("destroyed", done);
               record.contents.close({ waitForBeforeUnload: false });
             });
           }),

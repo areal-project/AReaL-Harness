@@ -41,7 +41,8 @@ const diagnostics = require("@areal/workbench/node/diagnostics");
 const { startSnapShots } = require("./snapshots/host.cjs");
 const cfg = require("./service-config.cjs");
 const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
-const { applyDesktopSessionNetworkPolicy } = require("@areal/workbench/node/desktop-network");
+const { applyDesktopSessionNetworkPolicySafe } = require("@areal/workbench/node/desktop-network");
+const { sharedBrowserProfile } = require("./shared-browser-profile.cjs");
 const { SharedCoreBackend } = require("./service-client.cjs");
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { confirmHostQuit, confirmHostStop, hostActivityLabel } = require("./host-quit.cjs");
@@ -264,6 +265,28 @@ function startDesktop() {
   }
 
   let diagnosticTopology = "";
+  let appliedNetworkPolicyKey = "";
+  /** @param {ReturnType<typeof readLibraryStartupSettings>|Record<string, unknown>|undefined} nextSettings */
+  async function syncDesktopNetworkPolicies(nextSettings) {
+    const embeddedSession = sharedBrowserProfile.session;
+    const results = await Promise.all([
+      applyDesktopSessionNetworkPolicySafe(session.defaultSession, nextSettings ?? {}),
+      applyDesktopSessionNetworkPolicySafe(embeddedSession, nextSettings ?? {}, {
+        onExternalBlockChange: (blocked) => sharedBrowserProfile.setExternalNetworkBlocked(blocked),
+      }),
+    ]);
+    const failure = results.find((item) => !item.ok);
+    if (failure && !failure.ok) {
+      console.error("Desktop network policy degraded; external network blocked", failure.code);
+      diagnostics.record({
+        type: "operation",
+        name: "network-policy",
+        outcome: "failed",
+        code: failure.code,
+      });
+    }
+    return results;
+  }
   function desktopSnapshot() {
     if (!backend) throw new Error(nativeText("lifecycle.preparing"));
     const state = backend.snapshot();
@@ -284,9 +307,20 @@ function startDesktop() {
     if (state.connection?.state === "ready" && state.library && !quitCoordinator.isQuitting()) {
       menuBar?.sync(state.library.settings?.showInMenuBar !== false);
       void updates?.setChannel(state.library.settings?.betaUpdates === true);
-      void snapShots
-        ?.configure(state.library.settings?.snapShot)
+      void Promise.resolve()
+        .then(() => snapShots?.configure(state.library.settings?.snapShot))
         .catch((error) => console.error("SnapShots settings failed", error));
+      const nextNetKey = JSON.stringify({
+        httpProxy: state.library.settings?.httpProxy ?? "",
+        httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
+        httpProxyCaCertPath: state.library.settings?.httpProxyCaCertPath ?? "",
+      });
+      if (appliedNetworkPolicyKey !== nextNetKey) {
+        appliedNetworkPolicyKey = nextNetKey;
+        void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
+          console.error("Desktop network policy refresh failed", error),
+        );
+      }
     }
     return { ...state, menuBar: menuBar?.snapshot() ?? null };
   }
@@ -344,11 +378,12 @@ function startDesktop() {
             trusted: windowController.trusted,
           });
           startupTraceMain.advance("network_policy");
-          await Promise.all(
-            [session.defaultSession, session.fromPartition("persist:areal-embedded-browser")].map(
-              (target) => applyDesktopSessionNetworkPolicy(target, startupSettings),
-            ),
-          );
+          appliedNetworkPolicyKey = JSON.stringify({
+            httpProxy: startupSettings?.httpProxy ?? "",
+            httpProxyNoProxy: startupSettings?.httpProxyNoProxy ?? "",
+            httpProxyCaCertPath: startupSettings?.httpProxyCaCertPath ?? "",
+          });
+          await syncDesktopNetworkPolicies(startupSettings ?? {});
           startupTraceMain.advance("protocol_setup");
           require("../ipc/generated/host-ticket.cjs").registerHostTicket({
             home: cfg.serviceOptions(app).hostHome,

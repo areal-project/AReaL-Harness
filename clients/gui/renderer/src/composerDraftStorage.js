@@ -1,3 +1,5 @@
+import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
+
 const transientPrefixes = new Set();
 const transientValues = new Map();
 const owns = (key, prefix) => key === prefix || key.startsWith(`${prefix}:`);
@@ -8,9 +10,18 @@ let timer;
 export function flushComposerDrafts() {
   clearTimeout(timer);
   timer = undefined;
-  for (const [key, value] of pending) {
-    globalThis.localStorage.setItem(key, value);
-    pending.delete(key);
+  // 逐 key 容错落盘：单个超大草稿触发配额异常时保留在内存中，绝不阻断其余会话草稿刷新。
+  for (const [key, value] of pending.entries()) {
+    try {
+      globalThis.localStorage.setItem(key, value);
+      pending.delete(key);
+    } catch (cause) {
+      recordRendererError({
+        source: "storage",
+        scope: "composerDraft.flush",
+        cause,
+      });
+    }
   }
 }
 
@@ -24,9 +35,18 @@ if (typeof window !== "undefined") {
 
 export const composerDraftStorage = {
   getItem(key) {
-    return transient(key)
-      ? (transientValues.get(key) ?? null)
-      : (pending.get(key) ?? globalThis.localStorage.getItem(key));
+    if (transient(key)) return transientValues.get(key) ?? null;
+    if (pending.has(key)) return pending.get(key) ?? null;
+    try {
+      return globalThis.localStorage.getItem(key);
+    } catch (cause) {
+      recordRendererError({
+        source: "storage",
+        scope: "composerDraft.get",
+        cause,
+      });
+      return null;
+    }
   },
   scheduleItem(key, value) {
     if (transient(key)) {
@@ -39,13 +59,39 @@ export const composerDraftStorage = {
   },
   setItem(key, value) {
     pending.delete(key);
-    if (transient(key)) transientValues.set(key, String(value));
-    else globalThis.localStorage.setItem(key, value);
+    if (transient(key)) {
+      transientValues.set(key, String(value));
+      return true;
+    }
+    try {
+      globalThis.localStorage.setItem(key, value);
+      return true;
+    } catch (cause) {
+      // 写入失败时保留到内存缓冲，避免调用方未捕异常白屏，同时向需要强落盘的调用方返回 false。
+      pending.set(key, String(value));
+      recordRendererError({
+        source: "storage",
+        scope: "composerDraft.set",
+        cause,
+      });
+      return false;
+    }
   },
   removeItem(key) {
     pending.delete(key);
-    if (transient(key)) transientValues.delete(key);
-    else globalThis.localStorage.removeItem(key);
+    if (transient(key)) {
+      transientValues.delete(key);
+      return;
+    }
+    try {
+      globalThis.localStorage.removeItem(key);
+    } catch (cause) {
+      recordRendererError({
+        source: "storage",
+        scope: "composerDraft.remove",
+        cause,
+      });
+    }
   },
 };
 export function registerTransientComposer(projectId, threadId) {

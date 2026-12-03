@@ -8,6 +8,7 @@ import { useI18n } from "./i18n/IntlProvider.js";
 import { DismissIcon } from "./interfaceIcons.js";
 import { Inbox } from "./Inbox.js";
 import { recoverySettings } from "./recoveryPresentation.js";
+import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
 import { type Data, type PlatformServices } from "./services.js";
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
@@ -574,43 +575,45 @@ function AppContent({ services }: { services: PlatformServices }) {
                 <UpdateIndicator services={services} />
               </div>
             )}
-            <ConversationNavigation
-              services={services}
-              setError={setError}
-              snapshot={snapshot}
-              projects={projects}
-              summaries={summaries}
-              projectId={project?.id}
-              threadId={threadId}
-              taskCenterOpen={taskCenterOpen}
-              pluginsOpen={pluginsOpen}
-              sidebar={sidebar}
-              visible={!botsOpen}
-              appearance={{
-                sidebarWidth,
-                setSidebarWidth,
-                collapsedProjects,
-                setCollapsedProjects,
-                toggleSidebarGroup,
-              }}
-              workspaceNavigation={workspaceNavigation}
-              applicationRail={applicationRail}
-              navigation={navigation}
-              action={action}
-              requestNavigation={requestNavigation}
-              choose={choose}
-              newTask={newTask}
-              onUpgradeHistory={
-                upgradeAvailable ? () => setUpgradeOpenRequest((value) => value + 1) : undefined
-              }
-              open={open}
-              closePanels={() => workspacePanels.selectPanel("")}
-              onOpenProjectTasks={(pid) => {
-                surfaces.leaveSettings();
-                surfaces.leaveBots();
-                tasks.openCatalog(pid);
-              }}
-            />
+            <ErrorBoundary level="panel" scope="workbench.sidebar">
+              <ConversationNavigation
+                services={services}
+                setError={setError}
+                snapshot={snapshot}
+                projects={projects}
+                summaries={summaries}
+                projectId={project?.id}
+                threadId={threadId}
+                taskCenterOpen={taskCenterOpen}
+                pluginsOpen={pluginsOpen}
+                sidebar={sidebar}
+                visible={!botsOpen}
+                appearance={{
+                  sidebarWidth,
+                  setSidebarWidth,
+                  collapsedProjects,
+                  setCollapsedProjects,
+                  toggleSidebarGroup,
+                }}
+                workspaceNavigation={workspaceNavigation}
+                applicationRail={applicationRail}
+                navigation={navigation}
+                action={action}
+                requestNavigation={requestNavigation}
+                choose={choose}
+                newTask={newTask}
+                onUpgradeHistory={
+                  upgradeAvailable ? () => setUpgradeOpenRequest((value) => value + 1) : undefined
+                }
+                open={open}
+                closePanels={() => workspacePanels.selectPanel("")}
+                onOpenProjectTasks={(pid) => {
+                  surfaces.leaveSettings();
+                  surfaces.leaveBots();
+                  tasks.openCatalog(pid);
+                }}
+              />
+            </ErrorBoundary>
             {botsEnabled && (botsOpen || botsMounted) && (
               <LazyBotsWorkspace
                 service={services.bots}
@@ -676,85 +679,101 @@ function AppContent({ services }: { services: PlatformServices }) {
                     />
                   }
                   {pluginCenterActive ? null : taskSurface === "inbox" ? (
-                    <Inbox
-                      projects={snapshot.projects}
-                      connected={snapshot.connection?.state === "ready"}
-                      action={resourceAction}
-                      onClose={() => tasks.close()}
-                    />
+                    <ErrorBoundary level="panel" scope="workbench.inbox">
+                      <Inbox
+                        projects={snapshot.projects}
+                        connected={snapshot.connection?.state === "ready"}
+                        action={resourceAction}
+                        onClose={() => tasks.close()}
+                      />
+                    </ErrorBoundary>
                   ) : taskCenterOpen ? (
-                    <TaskWorkspace
-                      fileOpen={services.fileOpen}
-                      workspace={tasks}
-                      snapshot={snapshot}
-                      action={resourceAction}
-                      dark={dark}
-                      sidebar={sidebar}
-                      onShowSidebar={() => setSidebar(true)}
-                      onOpenThread={open}
-                      onNewTask={newTask}
-                      onPanel={showPanel}
-                      onFile={openFile}
-                      onLink={onLink}
-                      onReview={(pid, tid, turnId) => {
-                        setReviewRequest({ owner: `${pid}:${tid}`, turnId });
-                        workspacePanels.selectPanel("changes");
-                      }}
-                    />
+                    <ErrorBoundary level="panel" scope="workbench.tasks">
+                      <TaskWorkspace
+                        fileOpen={services.fileOpen}
+                        workspace={tasks}
+                        snapshot={snapshot}
+                        action={resourceAction}
+                        dark={dark}
+                        sidebar={sidebar}
+                        onShowSidebar={() => setSidebar(true)}
+                        onOpenThread={open}
+                        onNewTask={newTask}
+                        onPanel={showPanel}
+                        onFile={openFile}
+                        onLink={onLink}
+                        onReview={(pid, tid, turnId) => {
+                          setReviewRequest({ owner: `${pid}:${tid}`, turnId });
+                          workspacePanels.selectPanel("changes");
+                        }}
+                      />
+                    </ErrorBoundary>
                   ) : (
-                    <ConversationWorkspace
-                      session={session}
-                      services={services}
-                      action={action}
-                      dark={dark}
-                      empty={empty}
-                      admitting={admitting}
-                      mainPane={mainPane}
-                      workspacePanels={workspacePanels}
-                      side={side}
-                      fork={fork}
-                      preview={preview}
-                      documents={documents}
-                      panelNavigation={panelNavigation}
-                      composerWorkspace={composerWorkspace}
-                      annotation={annotation}
-                      surfaces={surfaces}
-                      tasks={tasks}
-                      startup={startup}
-                      navigationCommands={navigationCommands}
-                      conversationReferences={conversationReferences}
-                      readTurnReview={readTurnReview}
-                      pending={pending}
-                      setError={setError}
-                    />
+                    <ErrorBoundary
+                      level="panel"
+                      scope="workbench.conversation"
+                      resetKey={`${project?.id ?? ""}:${threadId}`}
+                    >
+                      <ConversationWorkspace
+                        session={session}
+                        services={services}
+                        action={action}
+                        dark={dark}
+                        empty={empty}
+                        admitting={admitting}
+                        mainPane={mainPane}
+                        workspacePanels={workspacePanels}
+                        side={side}
+                        fork={fork}
+                        preview={preview}
+                        documents={documents}
+                        panelNavigation={panelNavigation}
+                        composerWorkspace={composerWorkspace}
+                        annotation={annotation}
+                        surfaces={surfaces}
+                        tasks={tasks}
+                        startup={startup}
+                        navigationCommands={navigationCommands}
+                        conversationReferences={conversationReferences}
+                        readTurnReview={readTurnReview}
+                        pending={pending}
+                        setError={setError}
+                      />
+                    </ErrorBoundary>
                   )}
                 </WorkSurface>
-                <WorkspacePanels
-                  session={session}
-                  workspacePanels={workspacePanels}
-                  side={side}
-                  documents={documents}
-                  annotation={annotation}
-                  surfaces={surfaces}
-                  browserWorkspace={browserWorkspace}
-                  taskCenterOpen={taskCenterOpen}
-                  services={services}
-                  dark={dark}
-                  empty={empty}
-                  currentTitle={currentTitle}
-                  sidebar={sidebar}
-                  setSidebar={setSidebar}
-                  taskActions={taskActions}
-                  workspaceFileTree={workspaceFileTree}
-                  panelBody={panelBody}
-                  hidePanel={hidePanel}
-                  showFiles={showFiles}
-                  openTerminal={openTerminal}
-                  openBrowser={openBrowser}
-                  setTerminalOpen={setTerminalOpen}
-                  previewOwner={previewOwner}
-                  setError={setError}
-                />
+                <ErrorBoundary
+                  level="panel"
+                  scope="workbench.panels"
+                  resetKey={`${project?.id ?? ""}:${panel}`}
+                >
+                  <WorkspacePanels
+                    session={session}
+                    workspacePanels={workspacePanels}
+                    side={side}
+                    documents={documents}
+                    annotation={annotation}
+                    surfaces={surfaces}
+                    browserWorkspace={browserWorkspace}
+                    taskCenterOpen={taskCenterOpen}
+                    services={services}
+                    dark={dark}
+                    empty={empty}
+                    currentTitle={currentTitle}
+                    sidebar={sidebar}
+                    setSidebar={setSidebar}
+                    taskActions={taskActions}
+                    workspaceFileTree={workspaceFileTree}
+                    panelBody={panelBody}
+                    hidePanel={hidePanel}
+                    showFiles={showFiles}
+                    openTerminal={openTerminal}
+                    openBrowser={openBrowser}
+                    setTerminalOpen={setTerminalOpen}
+                    previewOwner={previewOwner}
+                    setError={setError}
+                  />
+                </ErrorBoundary>
               </main>
             )}
             {settingsOpen && (

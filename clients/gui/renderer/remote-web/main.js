@@ -349,14 +349,27 @@ const paired = {
 };
 async function showSharedUi(connection) {
   paired.set("connected", connection);
-  document.querySelector("main").hidden = true;
-  if (paired.mounted) return;
-  paired.mounted = true;
+  const mainEl = document.querySelector("main");
+  if (paired.mounted) {
+    if (mainEl) mainEl.hidden = true;
+    return;
+  }
   const root = document.createElement("div");
   root.id = "shared-root";
-  document.body.append(root);
-  const { mountSharedPairedWorkbench } = await import("../src/SharedPairedWorkbench.tsx");
-  mountSharedPairedWorkbench(root, paired);
+  try {
+    // 先完成模块加载与 React 根挂载，成功后再隐藏配对页，避免动态导入失败导致全屏空白。
+    const { mountSharedPairedWorkbench } = await import("../src/SharedPairedWorkbench.tsx");
+    document.body.append(root);
+    mountSharedPairedWorkbench(root, paired);
+    paired.mounted = true;
+    if (mainEl) mainEl.hidden = true;
+  } catch (error) {
+    root.remove();
+    paired.mounted = false;
+    if (mainEl) mainEl.hidden = false;
+    const errorName = error instanceof Error ? error.name : "Error";
+    status.textContent = `共享工作台加载失败（${errorName}），请刷新页面或重试连接。`;
+  }
 }
 function stopConnection(message, retry = false) {
   if (sharedUi && paired.connection) {

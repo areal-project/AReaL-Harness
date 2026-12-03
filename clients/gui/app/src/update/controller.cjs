@@ -133,10 +133,17 @@ function createUpdater({
         installUnconfirmed = true;
         set(
           "error",
-          `后台已安全停止，安装准备结果待核对。请退出并重新打开应用后检查版本。${error.message}`,
+          `后台已安全停止，安装准备结果待核对。请退出并重新打开应用，或点击“恢复后台连接”后检查版本。${error.message}`,
         );
-        // 安全退出进度仍覆盖主窗口，原生提示确保用户能看到重开说明。
-        await message("更新安装尚未完成", detail);
+        // 原生安装失败时给出可恢复选项，避免永久停留在已停服的退出覆盖页。
+        const recovery = await question("warning", "更新安装尚未完成", detail, [
+          "稍后重开",
+          "恢复后台连接",
+        ]);
+        if (recovery?.response === 1) {
+          installUnconfirmed = false;
+          await recoverInstall?.();
+        }
         return state();
       }
       installing = false;

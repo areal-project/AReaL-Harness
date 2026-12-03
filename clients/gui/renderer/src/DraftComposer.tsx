@@ -2,6 +2,11 @@ import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useDraftComposerState } from "./draftComposerState.js";
 import {
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "./resilience/safeStorage.js";
+import {
   useReadOnly,
   useConversationSubmitReadOnly,
   useConversationCreateReadOnly,
@@ -435,34 +440,43 @@ export function DraftComposer({
       try {
         const owner = prepareProject ? await prepareProject() : project;
         const request = makeCreationRequest(owner, worktree, requestId);
-        localStorage.setItem(`${key}:pending-create-request`, JSON.stringify(request));
+        // 创建前必须落盘原请求身份；存储满时阻断派发，防止丢包后无法核对。
+        const persisted = writeSubmissionIdentity(
+          `${key}:pending-create-request`,
+          JSON.stringify(request),
+        );
+        if (!persisted.ok) {
+          if (mounted.current)
+            setDraftError("本地存储已满或不可用，无法安全保存原请求身份，已阻止发送。");
+          return undefined;
+        }
         const result = await readAction("create", request);
         accepted = true;
         if (!mounted.current) {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           return;
         }
         const targetKey = stageThreadDraft(project.id, result.threadId, text, files);
         await moveSnapShotDraft(key, targetKey);
         if (!mounted.current) {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           return;
         }
         transferNewReviewComments(project.id, result.threadId);
         transferComposerSkills(key, targetKey);
         transferComposerPlugins(key, targetKey);
-        if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
-        localStorage.removeItem(`${key}:pending-create-request`);
+        if (goalMode) safeWritePreference(`${targetKey}:goal`, "true");
+        safeRemoveItem(`${key}:pending-create-request`);
         onWorktreeCreated?.();
         clear();
         return result.threadId as string;
       } catch (cause) {
         const failure = cause as RecoveryFailure;
         if (accepted || failure.submissionUnknown) {
-          localStorage.setItem(`${key}:pending-create`, requestId);
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
           if (mounted.current) setUnknown(requestId);
         } else {
-          localStorage.removeItem(`${key}:pending-create-request`);
+          safeRemoveItem(`${key}:pending-create-request`);
           if (mounted.current) setDraftError(recoveryMessage(failure));
         }
         return undefined;

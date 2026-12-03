@@ -95,7 +95,8 @@ class BugReports {
       const entries = (await fs.readdir(this.root)).filter((name) =>
         /^[a-f0-9-]{36}\.json$/.test(name),
       );
-      const reports = await Promise.all(
+      // 单个损坏报告文件只跳过，不阻塞用户查看或删除其余健康报告。
+      const settled = await Promise.allSettled(
         entries.slice(0, 20).map(async (name) => {
           const report = await this.read(name.slice(0, -5));
           return {
@@ -107,6 +108,9 @@ class BugReports {
           };
         }),
       );
+      const reports = settled
+        .filter((entry) => entry.status === "fulfilled")
+        .map((entry) => entry.value);
       return { reports: reports.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
     }
     if (request.operation === "read") return { report: await this.read(request.id) };

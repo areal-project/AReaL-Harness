@@ -102,6 +102,32 @@ async function ownsReporter(child, database) {
     return false;
   }
 }
+/**
+ * 判断无法通过严格正则解析的 `ps` 行是否可证明与当前安装包无关。
+ * 只有能明确解析 UID 且属于其他用户，或属于明确与本包/AReaL 无关的内核/僵尸进程时才跳过；
+ * 凡包含本包路径、应用名或无法排除归属本 UID 进程的行一律保守阻断。
+ * @param {string} line
+ * @param {string} bundle
+ */
+function isProvablyUnrelatedPsLine(line, bundle) {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  const bundleLower = bundle.toLowerCase();
+  const lineLower = trimmed.toLowerCase();
+  if (
+    lineLower.includes(bundleLower) ||
+    lineLower.includes("areal") ||
+    lineLower.includes(".app/contents/")
+  ) {
+    return false;
+  }
+  const head = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+/.exec(trimmed);
+  if (!head) return false;
+  const uid = Number(head[3]);
+  const selfUid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (selfUid !== undefined && Number.isSafeInteger(uid) && uid !== selfUid) return true;
+  return /<defunct>|\bZ\+?\s*$|^\d+\s+\d+\s+-?\d+.*\s\[[^\]]+\]\s*$/.test(trimmed);
+}
 /** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string}} PackageOptions */
 /** @param {PackageOptions} [options] */
 async function assertPackageUsersReleased(options = {}) {
@@ -112,9 +138,13 @@ async function assertPackageUsersReleased(options = {}) {
   if (boundary < 0) throw new Error("无法核对当前安装包来源");
   const bundle = actual.slice(0, boundary + 4);
   const stdout = await processList(["-axo", "pid=,ppid=,uid=,lstart=,comm="]);
+  const nonEmptyLines = stdout.split("\n").filter((line) => line.trim());
   const running = processes(stdout);
-  if (running.length !== stdout.split("\n").filter((line) => line.trim()).length)
-    throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
+  if (running.length !== nonEmptyLines.length) {
+    const unparsed = nonEmptyLines.filter((line) => processes(line).length === 0);
+    const unsafe = unparsed.filter((line) => !isProvablyUnrelatedPsLine(line, bundle));
+    if (unsafe.length > 0) throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
+  }
   const current = new Set([process.pid]);
   for (;;) {
     const before = current.size;
@@ -170,4 +200,8 @@ async function assertPackageUsersReleased(options = {}) {
         blockers.map((child) => child.pid).join("、"),
     );
 }
-module.exports = { assertPackageUsersReleased, releasePackageForInstall };
+module.exports = {
+  assertPackageUsersReleased,
+  releasePackageForInstall,
+  isProvablyUnrelatedPsLine,
+};

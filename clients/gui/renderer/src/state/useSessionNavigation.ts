@@ -12,6 +12,8 @@ import { call, type Action, type PlatformServices, type Snapshot } from "../serv
 import { conversationCatalog } from "./conversationCatalog.js";
 import { markRendererStartup } from "./startupTiming.js";
 import { isProjectHibernated } from "./userStates.js";
+import { consumeSkipRestoredSession } from "../resilience/crashBreaker.js";
+import { safeReadString, safeRemoveItem, safeWritePreference } from "../resilience/safeStorage.js";
 type InitialLocation =
   | { kind: "automatic" | "projectless" }
   | { kind: "project"; projectId: string; threadId: string };
@@ -106,7 +108,10 @@ export function useSessionNavigation(
     [],
   );
   const [initialLocation] = useState<InitialLocation>(() => {
-    const saved = localStorage.getItem("areal-gui:project");
+    if (consumeSkipRestoredSession()) {
+      return { kind: "automatic" };
+    }
+    const saved = safeReadString("areal-gui:project");
     return saved === null
       ? { kind: "automatic" }
       : saved === ""
@@ -114,7 +119,7 @@ export function useSessionNavigation(
         : {
             kind: "project",
             projectId: saved,
-            threadId: localStorage.getItem(`areal-gui:thread:${saved}`) ?? "",
+            threadId: safeReadString(`areal-gui:thread:${saved}`) ?? "",
           };
   });
   const [projectId, setProjectId] = useState(
@@ -599,18 +604,18 @@ export function useSessionNavigation(
     if (snapshot.connection?.state !== "ready" || selectionReady) return;
     markRendererStartup("selection_ready", {
       hasProject: !!project?.id,
-      hasThread: !!localStorage.getItem(`areal-gui:thread:${project?.id ?? ""}`),
+      hasThread: !!safeReadString(`areal-gui:thread:${project?.id ?? ""}`),
     });
     setSelectedProject(project?.id ?? "");
     if (!project?.id) {
       setProjectId("");
       setThreadId("");
-      localStorage.setItem("areal-gui:project", "");
+      safeWritePreference("areal-gui:project", "");
       return;
     }
     setProjectId(project.id);
-    localStorage.setItem("areal-gui:project", project.id);
-    const remembered = localStorage.getItem(`areal-gui:thread:${project.id}`);
+    safeWritePreference("areal-gui:project", project.id);
+    const remembered = safeReadString(`areal-gui:thread:${project.id}`);
     setThreadId(remembered ?? "");
   };
   const synchronizeRestoration = () => {
@@ -737,7 +742,7 @@ export function useSessionNavigation(
       setNoProject(false);
       setProjectId(pid);
       setThreadId(id);
-      localStorage.setItem(`areal-gui:thread:${pid}`, id);
+      safeWritePreference(`areal-gui:thread:${pid}`, id);
       return;
     }
     const isCloud = Boolean(
@@ -799,7 +804,7 @@ export function useSessionNavigation(
       setNoProject(false);
       setProjectId(pid);
       setThreadId(id);
-      localStorage.setItem(`areal-gui:thread:${pid}`, id);
+      safeWritePreference(`areal-gui:thread:${pid}`, id);
       await restoring;
       return;
     }
@@ -807,7 +812,7 @@ export function useSessionNavigation(
     setNoProject(false);
     setProjectId(pid);
     setThreadId(id);
-    localStorage.setItem(`areal-gui:thread:${pid}`, id);
+    safeWritePreference(`areal-gui:thread:${pid}`, id);
     // 选择保留到下次握手；离线时不向旧 Host 发起打开或预热。
     if (services.reads && services.reads.status().connection !== "ready") return;
     await restoreConversation(owner, target?.state?.connected ? "open" : "connect");
@@ -819,11 +824,11 @@ export function useSessionNavigation(
       restorationAttempt.current = undefined;
       void services.recoverPersistedHistory(null).catch(() => {});
     }
-    if (pid) localStorage.removeItem(`areal-gui:thread:${pid}`);
+    if (pid) safeRemoveItem(`areal-gui:thread:${pid}`);
     setNoProject(!pid);
     setProjectId(pid ?? "");
     setThreadId("");
-    if (!pid) localStorage.setItem("areal-gui:project", "");
+    if (!pid) safeWritePreference("areal-gui:project", "");
   };
   return {
     resourceBrowsing,

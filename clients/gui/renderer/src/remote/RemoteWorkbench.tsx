@@ -560,35 +560,49 @@ function Session({ view, api }: { view: View; api: API }) {
     </TooltipProvider>
   );
 }
+import { ErrorBoundary } from "../resilience/ErrorBoundary.js";
+import { installGlobalRendererErrorCapture } from "../resilience/rendererErrorBuffer.js";
+
 export function createRemoteWorkbench(api: API) {
+  installGlobalRendererErrorCapture();
   const home = createRoot(document.getElementById("remote-projects")!);
   const session = createRoot(document.getElementById("remote-session-ui")!);
   return {
     render(view: View) {
       home.render(
-        <ApplicationIntlProvider>
-          <Home view={view} api={api} />
-        </ApplicationIntlProvider>,
+        <ErrorBoundary level="root" scope="remote.projects">
+          <ApplicationIntlProvider>
+            <Home view={view} api={api} />
+          </ApplicationIntlProvider>
+        </ErrorBoundary>,
       );
       session.render(
-        <ApplicationIntlProvider>
-          {view.detail ? (
-            <Session
-              key={`${view.detail.projectId}/${view.detail.snapshot.threadId}`}
-              view={view}
-              api={api}
-            />
-          ) : view.sessionOpen ? (
-            <>
-              <header className="remote-chat-heading">
-                <Button variant="ghost" size="sm" onClick={api.close}>
-                  返回项目列表
-                </Button>
-              </header>
-              <p role={view.error ? "alert" : "status"}>{view.error || "正在读取会话…"}</p>
-            </>
-          ) : null}
-        </ApplicationIntlProvider>,
+        <ErrorBoundary
+          level="root"
+          scope="remote.session"
+          resetKey={
+            view.detail ? `${view.detail.projectId}/${view.detail.snapshot.threadId}` : "idle"
+          }
+        >
+          <ApplicationIntlProvider>
+            {view.detail ? (
+              <Session
+                key={`${view.detail.projectId}/${view.detail.snapshot.threadId}`}
+                view={view}
+                api={api}
+              />
+            ) : view.sessionOpen ? (
+              <>
+                <header className="remote-chat-heading">
+                  <Button variant="ghost" size="sm" onClick={api.close}>
+                    返回项目列表
+                  </Button>
+                </header>
+                <p role={view.error ? "alert" : "status"}>{view.error || "正在读取会话…"}</p>
+              </>
+            ) : null}
+          </ApplicationIntlProvider>
+        </ErrorBoundary>,
       );
     },
   };

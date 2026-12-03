@@ -434,7 +434,15 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       recordQuitStage(attempt, "disconnect");
       await backend.shutdown();
-      await options.getPreview()?.dispose();
+      // 后端已断开后，内嵌浏览器释放超限或失败不得阻塞 Cmd+Q 退出。
+      await Promise.race([
+        Promise.resolve()
+          .then(() => options.getPreview()?.dispose())
+          .catch((disposeError) => {
+            console.error("Preview dispose failed during quit", disposeError);
+          }),
+        new Promise<void>((resolve) => setTimeout(resolve, 4_000)),
+      ]);
       exitReady = true;
       recordQuitStage(attempt, "exit-ready");
       if (intent === "relaunch") {
