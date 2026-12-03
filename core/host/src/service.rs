@@ -155,8 +155,6 @@ impl ServiceInstallation {
         let host_dir = self.home.join("host");
         storage::private_dir(&host_dir)
             .with_context(|| format!("check Host directory {}", host_dir.display()))?;
-        // 托管服务日志预先按 2 MiB × 3 轮转，防止长时间运行无界增长或覆盖现场。
-        let _ = storage::open_rotating_log(&self.home.join("host-service.log"), 2 * 1024 * 1024, 3);
         self.ensure_no_downgrade(env!("CARGO_PKG_VERSION"))?;
         let lock_path = self.home.join("host.lock");
         let lock = storage::open_private(&lock_path, true)
@@ -165,6 +163,8 @@ impl ServiceInstallation {
             .context("Host is running; explicitly stop it before installing a system service")?;
         // 锁内重新核对，避免检查后另一个安装者发布了更高版本。
         self.ensure_no_downgrade(env!("CARGO_PKG_VERSION"))?;
+        // 锁内按 2 MiB × 3 预检并轮转托管服务日志；拒绝符号链接且不静默忽略失败。
+        storage::open_rotating_log(&self.home.join("host-service.log"), 2 * 1024 * 1024, 3)?;
         let directory = self
             .descriptor
             .parent()
@@ -531,6 +531,23 @@ mod tests {
                 .contains("refusing Host downgrade")
         );
         assert!(!service.descriptor.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn service_install_rejects_symlinked_host_service_log() {
+        let root = tempfile::tempdir().unwrap();
+        let service = ServiceInstallation::at(
+            root.path().join("home"),
+            &root.path().join("agents"),
+            &std::env::current_exe().unwrap(),
+        )
+        .unwrap();
+        storage::private_dir(&service.home).unwrap();
+        let outside = root.path().join("outside.log");
+        std::fs::write(&outside, b"keep-me").unwrap();
+        std::os::unix::fs::symlink(&outside, service.home.join("host-service.log")).unwrap();
+        assert!(service.install().is_err());
+        assert!(!service.descriptor.exists());
     }
 
     #[test]

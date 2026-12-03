@@ -3,7 +3,7 @@
 
 Checks:
 1. Rust: no raw `std::fs::read_dir` in subscription or recovery/operation modules (0-tolerance).
-2. Rust: no unbounded `reqwest::Response` `.bytes()` / `.text()` in `core/host/src/bots/` (0-tolerance).
+2. Rust: no unbounded `reqwest::Response` `.bytes()` / `.text()` (including multi-line `.await`) in `core/host/src/bots/` (0-tolerance).
 3. Rust: no synchronous `credential_io::execute(` or non-shutdown `vault.idle()` in Host main loops (0-tolerance).
 4. Renderer: no NEW raw `localStorage.setItem` / `JSON.parse(localStorage...)` outside `safeStorage.ts` (ratchet baseline).
 5. Renderer: no functional/non-class `*ErrorBoundary` shells that do not delegate to class `<ErrorBoundary` (0-tolerance).
@@ -22,8 +22,56 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE_PATH = ROOT / "scripts/fault-isolation-gates-baseline.json"
 
 
-def strip_rust_tests(source: str) -> str:
-    return source.split("#[cfg(test)]", 1)[0]
+def strip_rust_test_items(source: str) -> str:
+    """Remove only items directly annotated with `#[cfg(test)]`, keeping all production code after them.
+
+    Preserves line numbers by replacing skipped spans with blank lines so diagnostics report exact lines.
+    """
+    lines = source.splitlines()
+    out = list(lines)
+    i = 0
+    n = len(lines)
+    while i < n:
+        stripped = lines[i].strip()
+        if stripped.startswith("#[cfg(test)]"):
+            start = i
+            i += 1
+            # Skip chained attributes like `#[path = "..."]` or `#[allow(...)]`
+            while i < n and (
+                lines[i].strip().startswith("#[")
+                or lines[i].strip() == ""
+                or lines[i].strip().startswith("//")
+            ):
+                i += 1
+            if i >= n:
+                for k in range(start, n):
+                    out[k] = ""
+                break
+            # Find either a terminating `;` (e.g. `mod interaction_tests;`) or balanced `{ ... }` item.
+            brace_depth = 0
+            seen_brace = False
+            while i < n:
+                line = lines[i]
+                # Remove line comments before scanning braces/semicolons
+                code_part = line.split("//", 1)[0]
+                for ch in code_part:
+                    if ch == "{":
+                        brace_depth += 1
+                        seen_brace = True
+                    elif ch == "}":
+                        brace_depth -= 1
+                if seen_brace and brace_depth <= 0:
+                    i += 1
+                    break
+                if not seen_brace and ";" in code_part:
+                    i += 1
+                    break
+                i += 1
+            for k in range(start, min(i, n)):
+                out[k] = ""
+            continue
+        i += 1
+    return "\n".join(out)
 
 
 def strip_line_comments(source: str) -> list[tuple[int, str]]:
@@ -34,6 +82,17 @@ def strip_line_comments(source: str) -> list[tuple[int, str]]:
             continue
         out.append((idx, line))
     return out
+
+
+def strip_rust_comments_preserving_lines(source: str) -> str:
+    cleaned_lines: list[str] = []
+    for line in source.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("//"):
+            cleaned_lines.append("")
+        else:
+            cleaned_lines.append(line.split("//", 1)[0])
+    return "\n".join(cleaned_lines)
 
 
 def check_rust_sources(root: Path) -> list[str]:
@@ -56,7 +115,7 @@ def check_rust_sources(root: Path) -> list[str]:
     for path in read_dir_targets:
         if path.name.endswith("_tests.rs") or path.name == "tests.rs":
             continue
-        code = strip_rust_tests(path.read_text(encoding="utf-8"))
+        code = strip_rust_test_items(path.read_text(encoding="utf-8"))
         for line_no, line in strip_line_comments(code):
             if re.search(r"\b(?:std::fs::)?read_dir\s*\(", line):
                 rel_path = path.relative_to(root).as_posix()
@@ -64,7 +123,7 @@ def check_rust_sources(root: Path) -> list[str]:
                     f"[rust-raw-read-dir] {rel_path}:{line_no}: use storage::json_records instead of raw read_dir"
                 )
 
-    # 2. No unbounded reqwest response .bytes()/.text() in core/host/src/bots/.
+    # 2. No unbounded reqwest response .bytes()/.text() (single-line or multi-line) in core/host/src/bots/.
     bots_dir = root / "core/host/src/bots"
     bots_files: list[Path] = []
     if bots_dir.is_dir():
@@ -72,16 +131,19 @@ def check_rust_sources(root: Path) -> list[str]:
     bots_root = root / "core/host/src/bots.rs"
     if bots_root.is_file():
         bots_files.append(bots_root)
+    multiline_http_re = re.compile(r"\.(?:bytes|text)\s*\(\s*\)\s*\.await", re.S)
     for path in bots_files:
         if path.name.endswith("_tests.rs") or path.name == "tests.rs":
             continue
-        code = strip_rust_tests(path.read_text(encoding="utf-8"))
-        for line_no, line in strip_line_comments(code):
-            if re.search(r"\.(?:bytes|text)\s*\(\s*\)\s*\.await", line):
-                rel_path = path.relative_to(root).as_posix()
-                violations.append(
-                    f"[rust-unbounded-http-body] {rel_path}:{line_no}: use bounded streaming reader instead of .bytes()/.text().await"
-                )
+        code = strip_rust_comments_preserving_lines(
+            strip_rust_test_items(path.read_text(encoding="utf-8"))
+        )
+        for match in multiline_http_re.finditer(code):
+            line_no = code[: match.start()].count("\n") + 1
+            rel_path = path.relative_to(root).as_posix()
+            violations.append(
+                f"[rust-unbounded-http-body] {rel_path}:{line_no}: use bounded streaming reader instead of .bytes()/.text().await"
+            )
 
     # 3. No synchronous credential_io::execute or non-shutdown vault.idle() in Host main loops.
     for rel in (
@@ -92,7 +154,7 @@ def check_rust_sources(root: Path) -> list[str]:
         path = root / rel
         if not path.is_file():
             continue
-        code = strip_rust_tests(path.read_text(encoding="utf-8"))
+        code = strip_rust_test_items(path.read_text(encoding="utf-8"))
         for line_no, line in strip_line_comments(code):
             if re.search(r"\bcredential_io::execute\s*\(", line):
                 violations.append(
@@ -182,14 +244,26 @@ def self_test() -> None:
         root = Path(tmp)
         (root / "core/host/src/subscription").mkdir(parents=True)
         (root / "core/host/src/subscription/bad.rs").write_text(
-            'fn f() { let _ = std::fs::read_dir("."); }\n', encoding="utf-8"
+            '#[cfg(test)]\nmod unit_tests { fn ok() { let _ = std::fs::read_dir("."); } }\n'
+            'fn prod_after_test() { let _ = std::fs::read_dir("."); }\n',
+            encoding="utf-8",
         )
         (root / "core/host/src/bots").mkdir(parents=True)
         (root / "core/host/src/bots/bad.rs").write_text(
-            "async fn f(r: R) { let _ = r.bytes().await; }\n", encoding="utf-8"
+            "async fn multiline_body(resp: R) {\n    let _ = resp\n        .bytes()\n        .await;\n}\n",
+            encoding="utf-8",
         )
+        (root / "core/host/src/gateway").mkdir(parents=True)
+        # Production code AFTER an early `#[cfg(test)] #[path = "..."] mod tests;` must STILL be checked!
         (root / "core/host/src/server.rs").write_text(
-            "fn f() { credential_io::execute(); vault.idle(); }\n", encoding="utf-8"
+            '#[cfg(test)]\n#[path = "vault_liveness_tests.rs"]\nmod vault_liveness_tests;\n'
+            "fn prod_main_loop() { credential_io::execute(); }\n",
+            encoding="utf-8",
+        )
+        (root / "core/host/src/gateway/session.rs").write_text(
+            '#[cfg(test)]\n#[path = "interaction_tests.rs"]\nmod interaction_tests;\n'
+            "fn prod_session_loop() { vault.idle(); }\n",
+            encoding="utf-8",
         )
         (root / "clients/gui/renderer/src/bad").mkdir(parents=True)
         (root / "clients/gui/renderer/src/bad/widget.tsx").write_text(
@@ -209,7 +283,15 @@ def self_test() -> None:
         missing = expected - tags
         if missing:
             raise AssertionError(f"Self-test missed expected rules: {sorted(missing)}; got {found}")
-    print("fault-isolation-gates self-test passed (6/6 rules triggered)")
+        # Verify test-only code inside `#[cfg(test)] mod unit_tests` was NOT flagged (only 1 read_dir violation).
+        read_dir_hits = [v for v in found if v.startswith("[rust-raw-read-dir]")]
+        if len(read_dir_hits) != 1:
+            raise AssertionError(
+                f"Expected exactly 1 read_dir violation after cfg(test), got: {read_dir_hits}"
+            )
+    print(
+        "fault-isolation-gates self-test passed (6/6 rules triggered, incl. post-cfg(test) and multiline)"
+    )
 
 
 def main() -> int:

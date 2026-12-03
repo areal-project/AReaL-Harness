@@ -4,6 +4,7 @@
 //! - 绝不放行自由文本（聊天正文、panic payload 原文、原始用户路径、文件名、凭据、环境变量）。
 //! - 完整本机诊断（`diagnostics.collect`）仅允许本机 `local && manage` 授权主体调用；
 //!   `diagnostics.healthSummary` 按调用方授权范围裁剪，单项目/只读远程设备绝不观测跨项目或宿主级内部故障。
+//! - 所有磁盘扫描、CA 证书读取与平台工具探测均严格设预算且从 Host `LocalSet` 卸载到阻塞线程池，绝不阻塞事件循环。
 use crate::{fault_events, service_run::ServiceRun};
 use areal_local_service::storage;
 use fs2::FileExt;
@@ -12,16 +13,21 @@ use serde_json::{Value, json};
 use std::{
     backtrace::Backtrace,
     collections::BTreeSet,
-    os::unix::fs::MetadataExt,
+    io::Read,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const MAX_PANIC_FILES: usize = 20;
 const MAX_PANIC_FILE_BYTES: u64 = 64 * 1024;
 const MAX_PANIC_FRAMES: usize = 16;
+const MAX_SCAN_RECORDS: usize = 256;
+const MAX_CA_CERT_BYTES: u64 = 256 * 1024;
+const TOOL_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+const ASYNC_DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 仅对本机 `local && gui_write && manage` 放行的完整诊断采集方法（不在 Remote 公共 `METHODS` 列表内）。
 #[allow(dead_code)]
@@ -83,24 +89,40 @@ fn is_allowed_role(role: &str) -> bool {
     matches!(role, "host" | "cli" | "service-host")
 }
 
-/// 将任意源码路径收敛为仓库内可识别的产品相对路径（`core/`、`clients/`、`runtime/`）；
-/// 剥离本机绝对路径前缀，非产品路径直接丢弃。
+/// 严格校验产品相对源文件路径：
+/// 仅允许 `core/`、`clients/`、`runtime/` 开头，只含安全 ASCII 路径字符，以受支持源码后缀结尾，
+/// 绝不接受空格、换行、路径穿越或任意用户/自由文本后缀。
 pub(crate) fn normalize_product_path(raw: &str) -> Option<String> {
-    let normalized = raw.trim().replace('\\', "/");
-    for marker in ["/core/", "/clients/", "/runtime/"] {
-        if let Some(pos) = normalized.find(marker) {
-            let rel = &normalized[pos + 1..];
-            if !rel.contains("..") && rel.len() <= 240 {
-                return Some(rel.to_owned());
-            }
-        }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['\n', '\r', '\0']) {
+        return None;
     }
-    for prefix in ["core/", "clients/", "runtime/"] {
-        if normalized.starts_with(prefix) && !normalized.contains("..") && normalized.len() <= 240 {
-            return Some(normalized);
-        }
+    let normalized = trimmed.replace('\\', "/");
+    let rel = ["/core/", "/clients/", "/runtime/"]
+        .into_iter()
+        .find_map(|marker| normalized.find(marker).map(|pos| &normalized[pos + 1..]))
+        .or_else(|| {
+            ["core/", "clients/", "runtime/"]
+                .into_iter()
+                .find(|prefix| normalized.starts_with(prefix))
+                .map(|_| normalized.as_str())
+        })?;
+    if rel.len() > 200 || rel.contains("..") || rel.contains("//") {
+        return None;
     }
-    None
+    if !rel
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
+    {
+        return None;
+    }
+    let valid_ext = [".rs", ".ts", ".tsx", ".js", ".jsx", ".cjs", ".mjs", ".py"]
+        .into_iter()
+        .any(|ext| rel.ends_with(ext));
+    if !valid_ext {
+        return None;
+    }
+    Some(rel.to_owned())
 }
 
 fn sanitize_fn_name(raw: &str) -> Option<String> {
@@ -118,6 +140,40 @@ fn sanitize_fn_name(raw: &str) -> Option<String> {
     }
 }
 
+/// 仅匹配本模块生成的 panic 记录文件名：`<16位数字时间戳>-<UUID>.json`。
+fn is_panic_record_filename(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".json") else {
+        return false;
+    };
+    let Some((ts, uuid_part)) = stem.split_once('-') else {
+        return false;
+    };
+    ts.len() == 16
+        && ts.bytes().all(|b| b.is_ascii_digit())
+        && uuid::Uuid::parse_str(uuid_part).is_ok()
+}
+
+/// 逐级校验 `<home>/diagnostics` 与 `<home>/diagnostics/panics`，拒绝任一中间层为符号链接。
+fn ensure_safe_panic_dir(home: &Path, create: bool) -> Option<PathBuf> {
+    let diag_dir = home.join("diagnostics");
+    let panics_dir = diag_dir.join("panics");
+    if create {
+        storage::private_dir(&diag_dir).ok()?;
+        storage::private_dir(&panics_dir).ok()?;
+        return Some(panics_dir);
+    }
+    for dir in [&diag_dir, &panics_dir] {
+        let meta = std::fs::symlink_metadata(dir).ok()?;
+        if !meta.file_type().is_dir()
+            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.mode() & 0o077 != 0
+        {
+            return None;
+        }
+    }
+    Some(panics_dir)
+}
+
 /// 仅从 `Backtrace` 文本提取可识别的产品源码帧（相对路径 + 行号 + 函数名），
 /// 剥离所有绝对路径前缀、依赖帧与任何非结构化文本。
 pub(crate) fn extract_product_backtrace_frames(backtrace_text: &str) -> Vec<PanicFrame> {
@@ -129,7 +185,6 @@ pub(crate) fn extract_product_backtrace_frames(backtrace_text: &str) -> Vec<Pani
         }
         let line = raw_line.trim();
         if let Some(at_rest) = line.strip_prefix("at ") {
-            // 格式：`at /abs/path/core/host/src/server.rs:123:4` 或 `at core/host/src/server.rs:123`
             let mut parts = at_rest.rsplitn(3, ':');
             let last = parts.next();
             let second = parts.next();
@@ -144,7 +199,6 @@ pub(crate) fn extract_product_backtrace_frames(backtrace_text: &str) -> Vec<Pani
                     (p, l.parse::<u32>().ok(), None)
                 }
                 (Some(p), Some(l), Some(c)) if c.parse::<u32>().is_ok() => {
-                    // 形如 `path:part:line`
                     let combined = format!("{p}:{l}");
                     if let Some(rel) = normalize_product_path(&combined) {
                         frames.push(PanicFrame {
@@ -174,7 +228,6 @@ pub(crate) fn extract_product_backtrace_frames(backtrace_text: &str) -> Vec<Pani
                 pending_fn = None;
             }
         } else if let Some((_, after_colon)) = line.split_once(':') {
-            // 格式：`   4: areal_host::server::run_local`
             let candidate = after_colon.trim();
             if !candidate.is_empty() && !candidate.contains(' ') {
                 pending_fn = sanitize_fn_name(candidate);
@@ -204,33 +257,61 @@ pub(crate) fn write_panic_record(
         location: normalized_location,
         frames,
     };
-    let dir = home.join("diagnostics/panics");
-    storage::private_dir(&dir).ok()?;
+    let dir = ensure_safe_panic_dir(home, true)?;
     let encoded = serde_json::to_vec(&summary).ok()?;
     if encoded.len() as u64 > MAX_PANIC_FILE_BYTES {
         return None;
     }
     let filename = format!("{:016}-{}.json", summary.timestamp_ms, summary.id);
     storage::write(&dir.join(filename), &summary).ok()?;
-    prune_panic_records(&dir);
+    prune_panic_records(home);
     Some(summary)
 }
 
-fn prune_panic_records(dir: &Path) {
-    let Ok(mut records) = storage::json_records(dir, true) else {
+/// 仅按本模块 panic 文件名白名单裁剪超出 20 条的普通文件，绝不删除目录外或无关文件。
+fn prune_panic_records(home: &Path) {
+    let Some(dir) = ensure_safe_panic_dir(home, false) else {
         return;
     };
-    if records.len() <= MAX_PANIC_FILES {
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let mut owned: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_panic_record_filename(name) {
+            continue;
+        }
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
+            owned.push(path);
+        }
+    }
+    if owned.len() <= MAX_PANIC_FILES {
         return;
     }
-    records.sort();
-    let remove_count = records.len().saturating_sub(MAX_PANIC_FILES);
-    for path in records.into_iter().take(remove_count) {
+    owned.sort();
+    let remove_count = owned.len().saturating_sub(MAX_PANIC_FILES);
+    for path in owned.into_iter().take(remove_count) {
         let _ = std::fs::remove_file(path);
     }
 }
 
-/// 安装结构化脱敏 panic hook；仅记录脱敏位置、产品回溯帧与子系统角色，绝不记录 panic 消息正文。
+pub(crate) fn format_panic_stderr_line(role: &str, diagnostic_id: &str) -> String {
+    let safe_role = if is_allowed_role(role) { role } else { "host" };
+    fault_events::format_diagnostic_line(
+        "processPanic",
+        "host.panic",
+        "panic",
+        safe_role,
+        diagnostic_id,
+    )
+}
+
+/// 安装结构化脱敏 panic hook；仅记录脱敏位置、产品回溯帧与子系统角色，
+/// 并在 stderr 仅输出白名单结构化故障行，绝不调用默认 hook 将 panic payload 原文写进 `host.log`。
 pub fn install_panic_hook(home: PathBuf, role: &'static str) {
     if let Ok(mut guard) = panic_target().lock() {
         *guard = Some(PanicTarget { home, role });
@@ -242,9 +323,13 @@ pub fn install_panic_hook(home: PathBuf, role: &'static str) {
             if let Some(target) = target {
                 let loc = info.location().map(|l| (l.file(), l.line(), l.column()));
                 let bt = Backtrace::force_capture().to_string();
-                let _ = write_panic_record(&target.home, target.role, loc, &bt);
+                let diag_id = write_panic_record(&target.home, target.role, loc, &bt)
+                    .map(|summary| summary.id)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                eprintln!("{}", format_panic_stderr_line(target.role, &diag_id));
+            } else {
+                previous(info);
             }
-            previous(info);
         }));
     });
 }
@@ -286,10 +371,21 @@ fn project_panic_summary(raw: Value) -> Option<PanicSummary> {
 }
 
 pub fn read_panic_summaries(home: &Path) -> Vec<PanicSummary> {
-    let dir = home.join("diagnostics/panics");
-    let Ok(mut paths) = storage::json_records(&dir, false) else {
+    let Some(dir) = ensure_safe_panic_dir(home, false) else {
         return Vec::new();
     };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_panic_record_filename)
+        })
+        .collect();
     paths.sort();
     let mut out = Vec::new();
     for path in paths.into_iter().rev().take(MAX_PANIC_FILES) {
@@ -317,7 +413,7 @@ fn count_corrupt_json_records(dir: &Path) -> (u32, bool) {
         return (1, true);
     };
     let mut bad = 0u32;
-    for path in paths {
+    for path in paths.into_iter().take(MAX_SCAN_RECORDS) {
         if storage::read::<Value>(&path).is_err() {
             bad = bad.saturating_add(1);
         }
@@ -395,7 +491,11 @@ fn check_host_lock(home: &Path) -> Value {
     if !path.exists() {
         return json!({"id": "hostLock", "status": "ok", "code": "notLocked"});
     }
-    let Ok(file) = std::fs::OpenOptions::new().read(true).open(&path) else {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&path)
+    else {
         return json!({"id": "hostLock", "status": "warn", "code": "lockUnreadable"});
     };
     match file.try_lock_exclusive() {
@@ -410,7 +510,37 @@ fn check_host_lock(home: &Path) -> Value {
     }
 }
 
-fn check_library_and_network(home: &Path) -> (Value, Value, u32) {
+/// 非阻塞有界读取 CA 证书（拒绝 FIFO/设备文件与 >256 KiB 文件），绝不拖死诊断线程。
+fn read_bounded_ca_file(path: &str) -> Result<Vec<u8>, &'static str> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                "caCertMissing"
+            } else {
+                "caCertUnreadable"
+            }
+        })?;
+    let meta = file.metadata().map_err(|_| "caCertUnreadable")?;
+    if !meta.file_type().is_file() {
+        return Err("caCertUnreadable");
+    }
+    if meta.len() > MAX_CA_CERT_BYTES {
+        return Err("caCertInvalid");
+    }
+    let mut buf = Vec::with_capacity(meta.len().min(MAX_CA_CERT_BYTES) as usize);
+    file.take(MAX_CA_CERT_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "caCertUnreadable")?;
+    if buf.len() as u64 > MAX_CA_CERT_BYTES {
+        return Err("caCertInvalid");
+    }
+    Ok(buf)
+}
+
+fn check_library_and_network(home: &Path, check_ca: bool) -> (Value, Value, u32) {
     let library_path = home.join("workbench/native/library.json");
     if !library_path.exists() {
         return (
@@ -426,13 +556,20 @@ fn check_library_and_network(home: &Path) -> (Value, Value, u32) {
             1,
         );
     };
+    if !check_ca {
+        return (
+            json!({"id": "libraryConfig", "status": "ok"}),
+            json!({"id": "proxyCaCert", "status": "notConfigured"}),
+            0,
+        );
+    }
     let ca_check = match doc["settings"]["httpProxyCaCertPath"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
         None => json!({"id": "proxyCaCert", "status": "notConfigured"}),
-        Some(ca_path) => match std::fs::read(ca_path) {
+        Some(ca_path) => match read_bounded_ca_file(ca_path) {
             Ok(bytes)
                 if bytes
                     .windows(b"BEGIN CERTIFICATE".len())
@@ -441,10 +578,7 @@ fn check_library_and_network(home: &Path) -> (Value, Value, u32) {
                 json!({"id": "proxyCaCert", "status": "ok"})
             }
             Ok(_) => json!({"id": "proxyCaCert", "status": "error", "code": "caCertInvalid"}),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                json!({"id": "proxyCaCert", "status": "error", "code": "caCertMissing"})
-            }
-            Err(_) => json!({"id": "proxyCaCert", "status": "error", "code": "caCertUnreadable"}),
+            Err(code) => json!({"id": "proxyCaCert", "status": "error", "code": code}),
         },
     };
     (json!({"id": "libraryConfig", "status": "ok"}), ca_check, 0)
@@ -474,14 +608,36 @@ fn check_bots_config(home: &Path) -> (Value, u32) {
     }
 }
 
+/// 带硬超时的平台工具探测：超时立即强杀并 `wait()` 回收子进程，绝不永久挂死采集。
 fn command_available(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
+    let Ok(mut child) = Command::new(program)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + TOOL_PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 fn check_platform_prerequisites() -> Vec<Value> {
@@ -535,7 +691,7 @@ pub fn collect_bundle(home: &Path, online: Option<OnlineContext<'_>>) -> Value {
         count_corrupt_json_records(&home.join("host/vault-operations"));
     let (bad_sub_ops, sub_dir_bad) =
         count_corrupt_json_records(&home.join("host/subscription-operations"));
-    let (lib_check, ca_check, bad_library) = check_library_and_network(home);
+    let (lib_check, ca_check, bad_library) = check_library_and_network(home, true);
     let (bots_check, bad_bots) = check_bots_config(home);
     let other_bad = bad_library
         .saturating_add(bad_bots)
@@ -595,7 +751,7 @@ pub fn collect_bundle(home: &Path, online: Option<OnlineContext<'_>>) -> Value {
         "crashLoopStopped": service_run.crash_loop_stopped,
     });
     if let Some(kind) = service_run.last_exit_kind {
-        service_run_value["lastExitKind"] = json!(kind);
+        service_run_value["lastExitKind"] = json!(kind.as_str());
     }
     if let Some(at) = service_run.last_exit_at_ms {
         service_run_value["lastExitAtMs"] = json!(at);
@@ -638,7 +794,61 @@ pub fn collect_bundle(home: &Path, online: Option<OnlineContext<'_>>) -> Value {
     bundle
 }
 
-/// 面向本机 `local && manage` 主体的健康摘要（供顶部一次性轻召回条消费）。
+/// 在独立阻塞线程池执行完整诊断采集并加硬超时，绝不阻塞 Host `LocalSet` 主事件循环。
+pub(crate) async fn collect_bundle_async(home: PathBuf, online: Option<(String, String)>) -> Value {
+    let fallback_online = online.clone();
+    match tokio::time::timeout(
+        ASYNC_DIAGNOSTICS_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            let ctx = online.as_ref().map(|(host_id, generation)| OnlineContext {
+                host_id,
+                generation,
+            });
+            collect_bundle(&home, ctx)
+        }),
+    )
+    .await
+    {
+        Ok(Ok(bundle)) => bundle,
+        _ => {
+            let mut degraded = json!({
+                "schemaVersion": 1,
+                "collectedAtMs": now_ms(),
+                "mode": if fallback_online.is_some() { "online" } else { "offline" },
+                "hostVersion": env!("CARGO_PKG_VERSION"),
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "serviceRun": {
+                    "active": true,
+                    "managed": false,
+                    "crashCount": 0,
+                    "crashLoopStopped": false,
+                },
+                "updateState": "unknown",
+                "stopState": "unknown",
+                "quarantines": {
+                    "total": 0,
+                    "projectRegistrations": 0,
+                    "journals": 0,
+                    "operations": 0,
+                    "vaultOperations": 0,
+                    "subscriptionOperations": 0,
+                    "other": 0,
+                },
+                "faultEvents": fault_events::snapshot(),
+                "panics": [],
+                "checks": [{"id": "diagnosticsCollect", "status": "warn", "code": "diagnosticsTimeout"}],
+            });
+            if let Some((host_id, generation)) = fallback_online {
+                degraded["hostId"] = json!(host_id);
+                degraded["generation"] = json!(generation);
+            }
+            degraded
+        }
+    }
+}
+
+/// 面向本机 `local && manage` 主体的健康摘要（供顶部一次性轻召回条消费；不读外部 CA 路径）。
 pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) -> Value {
     let service_run = ServiceRun::read_snapshot(home)
         .ok()
@@ -654,7 +864,7 @@ pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) 
     let (bad_ops, _) = count_corrupt_json_records(&home.join("host/operations"));
     let (bad_vault, _) = count_corrupt_json_records(&home.join("host/vault-operations"));
     let (bad_sub, _) = count_corrupt_json_records(&home.join("host/subscription-operations"));
-    let (_, _, bad_lib) = check_library_and_network(home);
+    let (_, _, bad_lib) = check_library_and_network(home, false);
     let (_, bad_bots) = check_bots_config(home);
     let fault_quarantines = fault_events::snapshot()
         .into_iter()
@@ -737,6 +947,37 @@ pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) 
     result
 }
 
+/// 在独立阻塞线程池计算本机健康摘要并加硬超时，绝不阻塞 Host `LocalSet` 主事件循环。
+pub(crate) async fn health_summary_local_async(
+    home: PathBuf,
+    degraded_project_aliases: Vec<String>,
+) -> Value {
+    let fallback_projects = degraded_project_aliases.clone();
+    match tokio::time::timeout(
+        ASYNC_DIAGNOSTICS_TIMEOUT,
+        tokio::task::spawn_blocking(move || health_summary_local(&home, degraded_project_aliases)),
+    )
+    .await
+    {
+        Ok(Ok(summary)) => summary,
+        _ => json!({
+            "schemaVersion": 1,
+            "scope": "local",
+            "degraded": !fallback_projects.is_empty(),
+            "shouldPromptRecall": false,
+            "recentPanicCount": 0,
+            "recentCrashCount": 0,
+            "crashLoopStopped": false,
+            "quarantinedCount": 0,
+            "updateUnknown": false,
+            "stopUnknown": false,
+            "affectedProjectCount": fallback_projects.len().min(u32::MAX as usize) as u32,
+            "authorizedDegradedProjects": fallback_projects,
+            "degradedReasons": if fallback_projects.is_empty() { json!([]) } else { json!(["projectDegraded"]) },
+        }),
+    }
+}
+
 /// 面向 Remote / Mobile 或 observe-only 调用方的受限健康摘要：
 /// 仅包含调用方已获授权项目的降级别名，绝不暴露跨项目隔离、宿主级崩溃或更新状态。
 pub fn health_summary_project_scoped(authorized_degraded_aliases: Vec<String>) -> Value {
@@ -785,7 +1026,7 @@ pub(crate) fn launch_failure_hint(home: &Path) -> String {
         if run.crash_loop_stopped {
             codes.push("crashLoopStopped".to_owned());
         } else if let Some(kind) = run.last_exit_kind {
-            codes.push(format!("lastExit={kind}"));
+            codes.push(format!("lastExit={}", kind.as_str()));
         }
     }
     if let Some(latest_panic) = read_panic_summaries(home).first() {
@@ -810,6 +1051,7 @@ pub(crate) fn launch_failure_hint(home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::symlink;
 
     #[test]
     fn panic_record_strips_machine_paths_and_excludes_free_text_payload() {
@@ -849,7 +1091,16 @@ mod tests {
         );
         assert_eq!(summary.frames[1].file, "clients/cli/src/doctor.rs");
 
-        // 读回并校验：绝不包含机器路径前缀或非产品帧。
+        // 严格拒绝含空格、换行、非源码扩展名或私有自由文本后缀的伪造产品路径。
+        assert!(normalize_product_path("core/host/src/my secret chat.rs").is_none());
+        assert!(normalize_product_path("core/host/src/line1\nline2.rs").is_none());
+        assert!(normalize_product_path("core/host/src/customer-notes.txt").is_none());
+
+        // stderr 故障行仅输出结构化字段，绝不含原始 panic payload。
+        let stderr_line = format_panic_stderr_line("host", &summary.id);
+        assert!(stderr_line.contains("code=processPanic"));
+        assert!(stderr_line.contains(&summary.id));
+
         let loaded = read_panic_summaries(home);
         assert_eq!(loaded.len(), 1);
         let serialized = serde_json::to_string(&loaded).unwrap();
@@ -859,14 +1110,59 @@ mod tests {
     }
 
     #[test]
-    fn collect_bundle_redacts_private_filenames_and_detects_corrupt_state_offline() {
+    fn panic_recorder_rejects_symlink_ancestor_and_preserves_unrelated_files() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside");
+        storage::private_dir(&outside.join("panics")).unwrap();
+        let sentinel = outside.join("panics/keep-me.json");
+        std::fs::write(&sentinel, b"{}").unwrap();
+
+        let home_with_symlink = root.path().join("home-sym");
+        storage::private_dir(&home_with_symlink).unwrap();
+        symlink(&outside, home_with_symlink.join("diagnostics")).unwrap();
+
+        // 中间目录 diagnostics 为符号链接时必须拒绝写入与清理，不得触碰链接目标内文件。
+        assert!(write_panic_record(&home_with_symlink, "host", None, "").is_none());
+        assert!(sentinel.exists());
+
+        // 正常目录内：超过 20 条仅裁剪本模块命名格式的 panic 文件，绝不删除无关 .json 或 .tmp 文件。
+        let home = root.path().join("home-clean");
+        storage::private_dir(&home).unwrap();
+        let panics_dir = ensure_safe_panic_dir(&home, true).unwrap();
+        let unrelated_json = panics_dir.join("unrelated.json");
+        let unrelated_tmp = panics_dir.join(".tmp-keep");
+        std::fs::write(&unrelated_json, b"{}").unwrap();
+        std::fs::write(&unrelated_tmp, b"x").unwrap();
+        for _ in 0..22 {
+            assert!(write_panic_record(&home, "host", None, "").is_some());
+        }
+        assert!(unrelated_json.exists());
+        assert!(unrelated_tmp.exists());
+        assert_eq!(read_panic_summaries(&home).len(), MAX_PANIC_FILES);
+    }
+
+    #[test]
+    fn collect_bundle_rejects_free_text_last_exit_kind_and_redacts_private_filenames() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         storage::private_dir(&home.join("host/projects")).unwrap();
         storage::private_dir(&home.join("host/journals/records")).unwrap();
         storage::private_dir(&home.join("workbench/native")).unwrap();
 
-        // 注入含无关键字敏感文本的坏文件（项目注册、library.json、update.json）。
+        // 伪造带自由文本的 lastExitKind 绝不能进入诊断包或启动提示。
+        storage::write(
+            &home.join("host/service-run.json"),
+            &json!({
+                "active": false,
+                "managed": false,
+                "pid": 1,
+                "acknowledgedStopRequestId": null,
+                "crashes": [],
+                "crashLoopStopped": false,
+                "lastExitKind": "secret-free-text-payload"
+            }),
+        )
+        .unwrap();
         std::fs::write(
             home.join("host/projects/customer-alpha-roadmap.json"),
             b"{broken body: merger valuation 42M}",
@@ -892,9 +1188,13 @@ mod tests {
         );
 
         let serialized = serde_json::to_string(&bundle).unwrap();
+        assert!(!serialized.contains("secret-free-text-payload"));
         assert!(!serialized.contains("customer-alpha-roadmap"));
         assert!(!serialized.contains("merger valuation"));
         assert!(!serialized.contains("nonexistent-corp-ca-alpha"));
+
+        let hint = launch_failure_hint(home);
+        assert!(!hint.contains("secret-free-text-payload"));
     }
 
     #[test]

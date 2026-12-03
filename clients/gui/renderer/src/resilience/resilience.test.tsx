@@ -8,7 +8,12 @@ import {
   getRendererErrorRecords,
   recordRendererError,
 } from "./rendererErrorBuffer.js";
-import { buildMinimalRedactedSummary, buildPrefilledGithubIssueUrl } from "./feedbackLinks.js";
+import {
+  buildMinimalRedactedSummary,
+  buildPrefilledGithubIssueUrl,
+  openFeedbackUrl,
+  registerExternalOpener,
+} from "./feedbackLinks.js";
 import {
   clearCrashBreaker,
   consumeSkipRestoredSession,
@@ -270,5 +275,40 @@ describe("Slice 2 Renderer resilience", () => {
     expect(url.length).toBeLessThan(2400);
     expect(url).not.toContain("merger");
     expect(url).not.toContain("acme");
+  });
+
+  it("openFeedbackUrl routes desktop external links through registered opener instead of blocked window.open", () => {
+    const openedViaBridge: string[] = [];
+    const openedViaWindow: string[] = [];
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        open: (url: string) => {
+          openedViaWindow.push(url);
+          return null;
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const unregister = registerExternalOpener((url) => {
+        openedViaBridge.push(url);
+      });
+      const url = "https://github.com/areal-project/AReaL-Harness/issues/new";
+      openFeedbackUrl(url);
+      expect(openedViaBridge).toEqual([url]);
+      expect(openedViaWindow).toEqual([]);
+
+      unregister();
+      openFeedbackUrl(url);
+      expect(openedViaWindow).toEqual([url]);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

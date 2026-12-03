@@ -1,6 +1,6 @@
 import React from "react";
 import { navigateToSafeMode, recordRootRenderCrash } from "./crashBreaker.js";
-import { buildPrefilledGithubIssueUrl } from "./feedbackLinks.js";
+import { buildPrefilledGithubIssueUrl, openFeedbackUrl } from "./feedbackLinks.js";
 import {
   formatRedactedDiagnosticSummary,
   recordRendererError,
@@ -93,9 +93,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       boundaryScope: this.props.scope,
       incidentId: this.state.record?.id ?? "unknown",
     });
-    if (typeof window !== "undefined") {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    openFeedbackUrl(url);
   };
 
   render(): React.ReactNode {

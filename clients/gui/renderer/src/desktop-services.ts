@@ -8,6 +8,7 @@ import { commandResponseError } from "@areal/workbench/desktop-contract/transpor
 import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
 import type { PlatformServices, Snapshot, Data } from "./services.js";
 import { recordRendererError, subscribeRendererErrors } from "./resilience/rendererErrorBuffer.js";
+import { registerExternalOpener } from "./resilience/feedbackLinks.js";
 import {
   readCommandResult,
   readFields,
@@ -147,11 +148,17 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
         bridge.reportRendererDiagnostic?.(record);
       })
     : () => {};
+  const unregisterExternalOpener = bridge.openExternal
+    ? registerExternalOpener(async (url) => {
+        await bridge.openExternal!(url);
+      })
+    : () => {};
   window.addEventListener(
     "pagehide",
     () => {
       unsubscribe();
       unsubscribeRendererErrors();
+      unregisterExternalOpener();
       listeners.clear();
     },
     { once: true },

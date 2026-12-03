@@ -32,6 +32,26 @@ pub(crate) async fn acquire_host_lock(home: &Path, wait: bool) -> Result<Option<
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum LastExitKind {
+    Clean,
+    UnmanagedReset,
+    CrashLoopStopped,
+    UnexpectedRestart,
+}
+
+impl LastExitKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::UnmanagedReset => "unmanagedReset",
+            Self::CrashLoopStopped => "crashLoopStopped",
+            Self::UnexpectedRestart => "unexpectedRestart",
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ServiceRun {
@@ -44,7 +64,7 @@ pub(crate) struct ServiceRun {
     crashes: Vec<u64>,
     crash_loop_stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_exit_kind: Option<String>,
+    last_exit_kind: Option<LastExitKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_exit_at_ms: Option<u64>,
 }
@@ -55,7 +75,7 @@ pub(crate) struct ServiceRunSnapshot {
     pub managed: bool,
     pub crash_count: u32,
     pub crash_loop_stopped: bool,
-    pub last_exit_kind: Option<String>,
+    pub last_exit_kind: Option<LastExitKind>,
     pub last_exit_at_ms: Option<u64>,
 }
 impl ServiceRun {
@@ -89,7 +109,7 @@ impl ServiceRun {
         if !managed {
             self.acknowledged_stop_request_id = completed_stop;
             if self.active || !self.crashes.is_empty() || self.crash_loop_stopped {
-                self.last_exit_kind = Some("unmanagedReset".into());
+                self.last_exit_kind = Some(LastExitKind::UnmanagedReset);
                 self.last_exit_at_ms = Some(now);
             }
             self.crashes.clear();
@@ -109,11 +129,11 @@ impl ServiceRun {
             if self.crashes.len() > 5 {
                 self.active = false;
                 self.crash_loop_stopped = true;
-                self.last_exit_kind = Some("crashLoopStopped".into());
+                self.last_exit_kind = Some(LastExitKind::CrashLoopStopped);
                 self.last_exit_at_ms = Some(now);
                 return None;
             }
-            self.last_exit_kind = Some("unexpectedRestart".into());
+            self.last_exit_kind = Some(LastExitKind::UnexpectedRestart);
             self.last_exit_at_ms = Some(now);
             Duration::from_secs(1 << (self.crashes.len() - 1))
         } else {
@@ -146,7 +166,7 @@ impl ServiceRun {
         let path = home.join("host/service-run.json");
         let mut state: Self = storage::read(&path)?;
         state.active = false;
-        state.last_exit_kind = Some("clean".into());
+        state.last_exit_kind = Some(LastExitKind::Clean);
         state.last_exit_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()

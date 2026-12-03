@@ -13,6 +13,29 @@ const MAX_SUMMARY_CHARS = 1200;
 const ALLOWED_SURFACE = new Set(["desktop", "web", "remote", "startup", "boundary"]);
 const SAFE_TOKEN = /^[A-Za-z0-9_.:/-]{1,80}$/;
 
+type ExternalOpener = (url: string) => Promise<void> | void;
+let registeredExternalOpener: ExternalOpener | null = null;
+
+/** 由 desktop-services.ts 在桌面端注册原生 openExternal 适配器，避免 ErrorBoundary 落入被拒绝的 window.open。 */
+export function registerExternalOpener(opener: ExternalOpener | null): () => void {
+  registeredExternalOpener = opener;
+  return () => {
+    if (registeredExternalOpener === opener) {
+      registeredExternalOpener = null;
+    }
+  };
+}
+
+export function openFeedbackUrl(url: string): void {
+  if (registeredExternalOpener) {
+    void Promise.resolve(registeredExternalOpener(url)).catch(() => {});
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
 export interface MinimalFeedbackContext {
   surface?: "desktop" | "web" | "remote" | "startup" | "boundary";
   reportId?: string;

@@ -1485,7 +1485,7 @@ impl Session {
                     && exact(params, &[]),
                 "INVALID_PARAMS"
             );
-            return Ok(self.host.diagnostics_collect());
+            return Ok(self.host.diagnostics_collect().await);
         }
         if method == "diagnostics.healthSummary" {
             ensure!(
@@ -1500,7 +1500,7 @@ impl Session {
                     .as_deref()
                     .is_none_or(|d| self.host.loopback.browser_permits(d, "manage"));
             if full_local {
-                return Ok(self.host.diagnostics_health_summary_local());
+                return Ok(self.host.diagnostics_health_summary_local().await);
             }
             // Remote / Mobile 或仅 observe 的本机浏览器只可见自己授权范围内的项目降级信号，绝不泄漏宿主级或他项故障。
             let degraded_ids = self.host.degraded_project_ids();

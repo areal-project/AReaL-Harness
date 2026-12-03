@@ -103,49 +103,111 @@ pub fn open_private(path: &Path, create: bool) -> Result<File> {
     Ok(file)
 }
 
-/// 以追加模式打开 0600 私有日志文件；超过 `max_bytes` 时按 `.1`..`.backups` 轮转，
+/// 检查并以追加模式打开 0600 私有日志文件；超过 `max_bytes` 时按 `.1`..`.backups` 轮转，
 /// 避免重启截断覆盖现场日志，同时限制磁盘占用并拒绝符号链接。
 pub fn open_rotating_log(path: &Path, max_bytes: u64, backups: usize) -> Result<File> {
-    if let Some(parent) = path.parent() {
-        private_dir(parent)?;
-    }
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        ensure!(
-            meta.file_type().is_file(),
-            "rotating log target is not a regular file"
-        );
-        ensure!(
-            meta.uid() == unsafe { libc::geteuid() },
-            "rotating log owner mismatch"
-        );
-        if meta.len() >= max_bytes && backups > 0 {
-            let rotated_path = |idx: usize| -> PathBuf {
-                let mut name = path.as_os_str().to_os_string();
-                name.push(format!(".{idx}"));
-                PathBuf::from(name)
-            };
-            let oldest = rotated_path(backups);
-            if std::fs::symlink_metadata(&oldest).is_ok_and(|m| m.file_type().is_file()) {
-                let _ = std::fs::remove_file(&oldest);
-            }
-            for idx in (1..backups).rev() {
-                let src = rotated_path(idx);
-                let dst = rotated_path(idx + 1);
-                if std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_file()) {
-                    let _ = std::fs::rename(&src, &dst);
-                }
-            }
-            let _ = std::fs::rename(path, rotated_path(1));
-        }
-    }
+    rotate_log_if_needed(path, max_bytes, backups)?;
     let file = OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
+    // 兼容历史或 launchd 以 0644 创建的当前用户普通日志：在已打开的 O_NOFOLLOW 句柄上收窄到 0600，
+    // 仍拒绝 o+w、特殊权限位、符号链接与异主文件。
+    let meta = file.metadata()?;
+    let mode = meta.permissions().mode() & 0o7777;
+    if meta.is_file()
+        && meta.uid() == unsafe { libc::geteuid() }
+        && (mode & 0o7002) == 0
+        && (mode & 0o077) != 0
+    {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     validate(&file)?;
     Ok(file)
+}
+
+/// 校验私有日志文件不是符号链接；若当前体积 >= `max_bytes` 则按 `.1`..`.backups` 轮转。
+/// 返回 `Ok(true)` 表示执行了轮转，`Ok(false)` 表示未达到轮转阈值或文件尚不存在。
+pub fn rotate_log_if_needed(path: &Path, max_bytes: u64, backups: usize) -> Result<bool> {
+    if let Some(parent) = path.parent() {
+        private_dir(parent)?;
+    }
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(
+        meta.file_type().is_file(),
+        "rotating log target is not a regular file"
+    );
+    ensure!(
+        meta.uid() == unsafe { libc::geteuid() },
+        "rotating log owner mismatch"
+    );
+    if meta.len() < max_bytes || backups == 0 {
+        return Ok(false);
+    }
+    let rotated_path = |idx: usize| -> PathBuf {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(format!(".{idx}"));
+        PathBuf::from(name)
+    };
+    let oldest = rotated_path(backups);
+    if std::fs::symlink_metadata(&oldest).is_ok_and(|m| m.file_type().is_file()) {
+        let _ = std::fs::remove_file(&oldest);
+    }
+    for idx in (1..backups).rev() {
+        let src = rotated_path(idx);
+        let dst = rotated_path(idx + 1);
+        if std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_file()) {
+            let _ = std::fs::rename(&src, &dst);
+        }
+    }
+    std::fs::rename(path, rotated_path(1))?;
+    Ok(true)
+}
+
+/// 当当前进程的 stderr（以及可选 stdout）正指向该日志文件且达到 `max_bytes` 时，
+/// 原子轮转并用 `dup2` 将已打开的文件描述符切到新的 0600 文件，确保长期常驻进程日志有界。
+pub fn rotate_attached_stdio_log(path: &Path, max_bytes: u64, backups: usize) -> Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let target_meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => meta,
+        Ok(_) => anyhow::bail!("rotating log target is not a regular file"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    if target_meta.len() < max_bytes {
+        return Ok(false);
+    }
+    let fd_matches = |fd: libc::c_int| -> bool {
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        let st = unsafe { stat.assume_init() };
+        #[allow(clippy::unnecessary_cast)]
+        {
+            st.st_dev as u64 == target_meta.dev() && st.st_ino as u64 == target_meta.ino()
+        }
+    };
+    let stderr_attached = fd_matches(libc::STDERR_FILENO);
+    let stdout_attached = fd_matches(libc::STDOUT_FILENO);
+    if !stderr_attached && !stdout_attached {
+        return Ok(false);
+    }
+    let fresh = open_rotating_log(path, max_bytes, backups)?;
+    let raw = fresh.as_raw_fd();
+    if stderr_attached {
+        let _ = unsafe { libc::dup2(raw, libc::STDERR_FILENO) };
+    }
+    if stdout_attached {
+        let _ = unsafe { libc::dup2(raw, libc::STDOUT_FILENO) };
+    }
+    Ok(true)
 }
 
 fn validate(file: &File) -> Result<()> {
@@ -777,9 +839,19 @@ mod tests {
         assert!(home.join("host.log.3").exists());
         assert!(!home.join("host.log.4").exists());
 
-        // 拒绝符号链接目标。
+        // 拒绝符号链接目标（包含直接轮转与打开两条路径）。
         let sym = home.join("sym.log");
         symlink(&log, &sym).unwrap();
+        assert!(rotate_log_if_needed(&sym, 64, 3).is_err());
         assert!(open_rotating_log(&sym, 64, 3).is_err());
+
+        // 历史 0644 普通日志在打开时收窄为 0600，而 0666（o+w）继续拒绝。
+        let legacy = home.join("legacy.log");
+        std::fs::write(&legacy, b"old-log\n").unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        open_rotating_log(&legacy, 1024, 3).unwrap();
+        assert_eq!(std::fs::metadata(&legacy).unwrap().mode() & 0o7777, 0o600);
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(open_rotating_log(&legacy, 1024, 3).is_err());
     }
 }

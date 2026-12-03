@@ -921,7 +921,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 "diagnostics.healthSummary" => {
                                     ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), "INVALID_PARAMS");
                                     if device_id.as_deref().is_none_or(|d| host.loopback.browser_permits(d, "manage")) {
-                                        Ok(host.diagnostics_health_summary_local())
+                                        Ok(host.diagnostics_health_summary_local().await)
                                     } else {
                                         let degraded: Vec<String> = host.degraded_project_ids().into_iter().collect();
                                         Ok(crate::diagnostics::health_summary_project_scoped(degraded))

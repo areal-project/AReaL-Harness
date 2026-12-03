@@ -1262,7 +1262,8 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
   });
   let host = projectHostBundle(hostDiagnostics);
   if (!host && typeof hostRoot === "string" && hostRoot) {
-    // Host 不可达时离线读取 <hostRoot>/diagnostics/panics 与 host/service-run.json，沿用同一白名单投影。
+    // Host 不可达时离线检查 <hostRoot>/diagnostics/panics、host/service-run.json、host/update.json 与 host/stop.json，
+    // 绝不把未检查或已损坏的更新/停止指针误报为 "none"。
     const panicRoot = join(hostRoot, "diagnostics", "panics");
     const panicEntries = list(panicRoot, 32).filter(
       (entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".json"),
@@ -1288,7 +1289,76 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
             : {}),
         }
       : undefined;
-    if (panics.length > 0 || serviceRun) {
+    /** @param {string} filePath */
+    const existsNoFollow = (filePath) => {
+      try {
+        fs.lstatSync(filePath);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const updatePath = join(hostRoot, "host", "update.json");
+    let updateState = "none";
+    if (existsNoFollow(updatePath)) {
+      const updateRaw = await json(updatePath, true, 8192);
+      const prepareId =
+        object(updateRaw) &&
+        typeof updateRaw.prepareRequestId === "string" &&
+        UUID.test(updateRaw.prepareRequestId)
+          ? updateRaw.prepareRequestId
+          : null;
+      const applyId =
+        object(updateRaw) &&
+        typeof updateRaw.applyRequestId === "string" &&
+        UUID.test(updateRaw.applyRequestId)
+          ? updateRaw.applyRequestId
+          : null;
+      const targetId = applyId ?? prepareId;
+      if (!targetId) {
+        updateState = "unknown";
+      } else {
+        const opRaw = await json(
+          join(hostRoot, "host", "operations", `${targetId}.json`),
+          true,
+          16384,
+        );
+        const opState =
+          object(opRaw) && object(opRaw.receipt) && typeof opRaw.receipt.state === "string"
+            ? opRaw.receipt.state
+            : null;
+        if (!applyId && opState === "prepared") updateState = "prepared";
+        else if (
+          opState === "acceptedPending" ||
+          opState === "partial" ||
+          opState === "settlementIncomplete"
+        )
+          updateState = "pending";
+        else if (opState === "completed" || opState === "blocked") updateState = "none";
+        else updateState = "unknown";
+      }
+    }
+    const stopPath = join(hostRoot, "host", "stop.json");
+    let stopState = "none";
+    if (existsNoFollow(stopPath)) {
+      const stopRaw = await json(stopPath, true, 8192);
+      const st = object(stopRaw) && typeof stopRaw.state === "string" ? stopRaw.state : null;
+      if (st === "completed") stopState = "completed";
+      else if (st === "acceptedPending" || st === "partial" || st === "settlementIncomplete")
+        stopState = "pending";
+      else if (st === "blocked") stopState = "none";
+      else stopState = "unknown";
+    }
+    if (panics.length > 0 || serviceRun || updateState !== "none" || stopState !== "none") {
+      const offlineChecks = [
+        { id: "hostReachability", status: "warn", code: "hostUnreachableOfflineFallback" },
+        updateState === "unknown"
+          ? { id: "updatePointer", status: "error", code: "updateStateUnknown" }
+          : { id: "updatePointer", status: "ok" },
+        stopState === "unknown"
+          ? { id: "stopState", status: "error", code: "stopStateUnknown" }
+          : { id: "stopState", status: "ok" },
+      ];
       host = {
         schemaVersion: 1,
         mode: "offline",
@@ -1296,11 +1366,11 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
         os: process.platform === "darwin" ? "macos" : process.platform,
         arch: process.arch,
         ...(serviceRun ? { serviceRun } : {}),
-        updateState: "none",
-        stopState: "none",
+        updateState,
+        stopState,
         faultEvents: [],
         panics,
-        checks: [],
+        checks: offlineChecks,
       };
     }
   }
@@ -1380,6 +1450,14 @@ async function readPreviousRunRecall({ mainRoot, hostRoot }) {
       reasons.add("hostUnexpectedRestart");
       seeds.push(`host-crashes:${report.host.serviceRun?.crashCount}`);
     }
+    if (report.host.updateState === "unknown") {
+      reasons.add("updateStateUnknown");
+      seeds.push("host-update-unknown");
+    }
+    if (report.host.stopState === "unknown") {
+      reasons.add("stopStateUnknown");
+      seeds.push("host-stop-unknown");
+    }
   }
   const reasonList = [...reasons].sort();
   if (reasonList.length === 0) {
@@ -1390,6 +1468,42 @@ async function readPreviousRunRecall({ mainRoot, hostRoot }) {
     .digest("hex")
     .slice(0, 16);
   return { degraded: true, signalDigest, reasons: reasonList };
+}
+/**
+ * 将离线扫描与在线 Host 健康摘要按固定顺序确定性合并；
+ * 无论两个异步来源谁先返回，同一组异常永远生成完全一致的 `reasons` 与 `signalDigest`。
+ * @param {{degraded:boolean,signalDigest?:string,reasons:string[]}|null|undefined} offline
+ * @param {{degraded?:boolean,shouldPromptRecall?:boolean,signalDigest?:string,degradedReasons?:unknown}|null|undefined} online
+ * @returns {{degraded:boolean,signalDigest?:string,reasons:string[]}}
+ */
+function mergeRecallSignals(offline, online) {
+  const offlineActive = offline?.degraded === true;
+  const onlineActive = online?.shouldPromptRecall === true;
+  const offlineReasons =
+    offlineActive && Array.isArray(offline.reasons)
+      ? offline.reasons.filter(
+          /** @param {unknown} r @returns {r is string} */ (r) => typeof r === "string",
+        )
+      : [];
+  const onlineReasons =
+    onlineActive && Array.isArray(online.degradedReasons)
+      ? online.degradedReasons.filter(
+          /** @param {unknown} r @returns {r is string} */ (r) => typeof r === "string",
+        )
+      : [];
+  const reasons = [...new Set([...offlineReasons, ...onlineReasons])].sort();
+  if (reasons.length === 0) {
+    return { degraded: false, reasons: [] };
+  }
+  const offlineDigest =
+    offlineActive && typeof offline.signalDigest === "string" ? offline.signalDigest : "";
+  const onlineDigest =
+    onlineActive && typeof online.signalDigest === "string" ? online.signalDigest : "";
+  const signalDigest = createHash("sha256")
+    .update(JSON.stringify({ offline: offlineDigest, online: onlineDigest, reasons }))
+    .digest("hex")
+    .slice(0, 16);
+  return { degraded: true, signalDigest, reasons };
 }
 /** @param {string} destination @param {Parameters<typeof collect>[0]} roots */
 async function exportTo(destination, roots) {
@@ -1419,4 +1533,5 @@ module.exports = {
   exportTo,
   collect,
   readPreviousRunRecall,
+  mergeRecallSignals,
 };

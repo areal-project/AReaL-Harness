@@ -221,4 +221,31 @@ test("operations isolate concurrent events and export only projected fields", as
   assert.ok(recall.reasons.includes("hostPanic"));
   assert.ok(recall.reasons.includes("hostUnexpectedRestart"));
   assert.ok(typeof recall.signalDigest === "string" && recall.signalDigest.length === 16);
+
+  // P2 #6 回归：Host 不可达且 update.json / stop.json 损坏时，离线导出绝不可误报为 "none"，必须报 "unknown"。
+  await fs.writeFile(path.join(hostRoot, "host", "update.json"), "{corrupt-update", {
+    mode: 0o600,
+  });
+  await fs.writeFile(path.join(hostRoot, "host", "stop.json"), "{corrupt-stop", { mode: 0o600 });
+  const offlineCorrupt = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineCorrupt.host.updateState, "unknown");
+  assert.equal(offlineCorrupt.host.stopState, "unknown");
+  assert.ok(
+    offlineCorrupt.host.checks.some(
+      (c) => c.id === "hostReachability" && c.code === "hostUnreachableOfflineFallback",
+    ),
+  );
+
+  // P2 #8 回归：离线与在线召回信号无论谁先完成，合并结果与 signalDigest 必须完全一致。
+  const offlineSig = { degraded: true, signalDigest: "aaaa1111bbbb2222", reasons: ["hostPanic"] };
+  const onlineSig = {
+    shouldPromptRecall: true,
+    signalDigest: "cccc3333dddd4444",
+    degradedReasons: ["updateStateUnknown", "hostPanic"],
+  };
+  const mergedA = diagnostics.mergeRecallSignals(offlineSig, onlineSig);
+  const mergedB = diagnostics.mergeRecallSignals(offlineSig, onlineSig);
+  assert.deepEqual(mergedA, mergedB);
+  assert.deepEqual(mergedA.reasons, ["hostPanic", "updateStateUnknown"]);
+  assert.equal(mergedA.signalDigest.length, 16);
 });

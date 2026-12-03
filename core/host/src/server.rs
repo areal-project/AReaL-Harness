@@ -450,6 +450,13 @@ pub(crate) async fn run_local_mode(
     let home = storage::prepare_host_home(&options.home)?;
     // 安装结构化脱敏 panic hook，仅落盘产品相对位置与帧，绝不记录 panic payload 原文。
     crate::diagnostics::install_panic_hook(home.clone(), "host");
+    // 托管与非托管启动均在入口核验并轮转日志（拒绝符号链接），防止 launchd / 长期运行无界增长。
+    let active_log_path = home.join(if managed {
+        "host-service.log"
+    } else {
+        "host.log"
+    });
+    let _ = storage::rotate_attached_stdio_log(&active_log_path, 2 * 1024 * 1024, 3);
     let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await? else {
         return Ok(HostExit::AlreadyRunning);
     };
@@ -684,10 +691,18 @@ pub(crate) async fn run_local_mode(
     tokio::pin!(scheduler, connections, gateway);
     tokio::pin!(subscriptions, power, discovery, idle, release, read_models);
     let mut last_accept_error: Option<std::time::Instant> = None;
+    let mut log_rotation_tick = tokio::time::interval(Duration::from_secs(60));
+    log_rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let orphaned = loop {
         tokio::select! {
             _=host.exit.notified()=>break false,
             _=&mut discovery=>break true,
+            _=log_rotation_tick.tick()=> {
+                let log_path = active_log_path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = storage::rotate_attached_stdio_log(&log_path, 2 * 1024 * 1024, 3);
+                });
+            },
             result=&mut restoring_subscriptions, if restoring=> {
                 restoring = false;
                 match result {
@@ -2040,11 +2055,11 @@ impl Host {
             }
             "diagnostics.collect" => {
                 serde_json::from_value::<Empty>(params)?;
-                Ok(self.diagnostics_collect())
+                Ok(self.diagnostics_collect().await)
             }
             "diagnostics.healthSummary" => {
                 serde_json::from_value::<Empty>(params)?;
-                Ok(self.diagnostics_health_summary_local())
+                Ok(self.diagnostics_health_summary_local().await)
             }
             "host.power" => {
                 let query: power::Query = serde_json::from_value(params)?;
@@ -2103,19 +2118,20 @@ impl Host {
             .collect()
     }
 
-    pub(super) fn diagnostics_collect(&self) -> Value {
-        crate::diagnostics::collect_bundle(
-            &self.home,
-            Some(crate::diagnostics::OnlineContext {
-                host_id: &self.identity.host_id,
-                generation: &self.identity.generation,
-            }),
+    pub(super) async fn diagnostics_collect(&self) -> Value {
+        crate::diagnostics::collect_bundle_async(
+            self.home.clone(),
+            Some((
+                self.identity.host_id.clone(),
+                self.identity.generation.clone(),
+            )),
         )
+        .await
     }
 
-    pub(super) fn diagnostics_health_summary_local(&self) -> Value {
+    pub(super) async fn diagnostics_health_summary_local(&self) -> Value {
         let degraded: Vec<String> = self.degraded_project_ids().into_iter().collect();
-        crate::diagnostics::health_summary_local(&self.home, degraded)
+        crate::diagnostics::health_summary_local_async(self.home.clone(), degraded).await
     }
 
     async fn register(&self, mut input: Register) -> Result<Value> {

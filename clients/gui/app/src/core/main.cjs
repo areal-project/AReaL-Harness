@@ -121,15 +121,28 @@ function startDesktop() {
       code: "config_unreadable",
     });
   }
+  /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}|null} */
+  let offlineRecallSignal = null;
+  /** @type {{degraded?:boolean,shouldPromptRecall?:boolean,signalDigest?:string,degradedReasons?:unknown}|null} */
+  let onlineRecallSummary = null;
   /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}} */
   let diagnosticsRecall = { degraded: false, reasons: [] };
+  const recomputeDiagnosticsRecall = () => {
+    const next = diagnostics.mergeRecallSignals(offlineRecallSignal, onlineRecallSummary);
+    if (
+      next.degraded !== diagnosticsRecall.degraded ||
+      next.signalDigest !== diagnosticsRecall.signalDigest ||
+      next.reasons.join(",") !== diagnosticsRecall.reasons.join(",")
+    ) {
+      diagnosticsRecall = next;
+      publish();
+    }
+  };
   void diagnostics
     .readPreviousRunRecall(diagnosticsRoots)
     .then((signal) => {
-      if (signal.degraded) {
-        diagnosticsRecall = signal;
-        publish();
-      }
+      offlineRecallSignal = signal;
+      recomputeDiagnosticsRecall();
     })
     .catch(() => {});
   diagnostics.startCrashReporter({ app, crashReporter });
@@ -537,32 +550,9 @@ function startDesktop() {
               void serviceBackend
                 .readHostHealthSummary()
                 .then((summary) => {
-                  if (
-                    summary &&
-                    typeof summary === "object" &&
-                    summary.shouldPromptRecall === true &&
-                    Array.isArray(summary.degradedReasons)
-                  ) {
-                    const mergedReasons = [
-                      ...new Set([
-                        ...diagnosticsRecall.reasons,
-                        ...summary.degradedReasons.filter(
-                          /** @param {unknown} r @returns {r is string} */ (r) =>
-                            typeof r === "string",
-                        ),
-                      ]),
-                    ].sort();
-                    const hostDigest =
-                      typeof summary.signalDigest === "string" ? summary.signalDigest : "";
-                    const nextDigest = diagnosticsRecall.signalDigest
-                      ? `${diagnosticsRecall.signalDigest}:${hostDigest}`
-                      : hostDigest || undefined;
-                    diagnosticsRecall = {
-                      degraded: true,
-                      ...(nextDigest ? { signalDigest: nextDigest } : {}),
-                      reasons: mergedReasons,
-                    };
-                    publish();
+                  if (summary && typeof summary === "object") {
+                    onlineRecallSummary = summary;
+                    recomputeDiagnosticsRecall();
                   }
                 })
                 .catch(() => {});
