@@ -58,6 +58,9 @@
   gap: var(--spacing-inline);
   margin-top: var(--composer-inset);
 }
+.decision-card-footer:empty {
+  display: none;
+}
 .decision-card .decision-button,
 .decision-card-footer [data-slot="button"] {
   height: var(--spacing-control);
