@@ -1054,7 +1054,7 @@ async fn standalone_hook_uncertainty_is_bound_to_its_turn_and_async_ownership() 
 }
 
 #[tokio::test]
-async fn execution_receipt_preserves_registered_cancel_and_omits_unknown_legacy_stop() {
+async fn execution_receipt_preserves_registered_cancel_and_omits_unrecorded_stop() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
     let mut parent = engine.create("/fixture".into()).await.unwrap();
