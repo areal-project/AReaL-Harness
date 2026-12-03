@@ -176,3 +176,110 @@ async fn selected_provider_requests_keep_private_errors_and_owner_correlation() 
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn selected_provider_reuses_http_affinity_and_inherits_deployment_options() {
+    use axum::{Router, extract::Json, http::HeaderMap, routing::post};
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/",
+        post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            let tx = tx.clone();
+            async move {
+                tx.send(json!({
+                    "turnState": headers.get("x-codex-turn-state").and_then(|v| v.to_str().ok()),
+                    "body": body,
+                }))
+                .unwrap();
+                let item = json!({"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]});
+                let frame = json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[item],"usage":{"input_tokens":5,"output_tokens":1}}});
+                (
+                    [
+                        ("content-type", "text/event-stream"),
+                        ("x-codex-turn-state", "sticky-route-1"),
+                    ],
+                    format!("data: {frame}\n\n"),
+                )
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let data = tempfile::tempdir().unwrap();
+    let default = Arc::new(
+        model::HttpModel::with_protocol(
+            endpoint.clone(),
+            "fixture".into(),
+            None,
+            model::ModelProtocol::Responses,
+        )
+        .unwrap(),
+    );
+    let engine = Engine::open(data.path(), default, Limits::default()).unwrap();
+    let provider: Provider = serde_json::from_value(json!({
+        "id":"arena","revision":1,"endpoint":endpoint,"protocol":"responses","models":["terra"]
+    }))
+    .unwrap();
+    engine
+        .install_configured_models(ConfiguredModels {
+            responses_prompt_cache: true,
+            summary_reasoning_effort: Some("low".into()),
+            summary_max_output_tokens: Some(1024),
+            providers: vec![provider.clone()],
+            provider_ids: BTreeSet::from(["arena".into()]),
+            ..Default::default()
+        })
+        .unwrap();
+    let params = ModelParameters {
+        reasoning_effort: Some("high".into()),
+        ..Default::default()
+    };
+    for round in 0..2 {
+        let model = engine
+            .provider_model(&provider, "terra", &params, None)
+            .unwrap();
+        let events = model::REQUEST_OWNER
+            .scope(("thread-sticky".into(), "turn-sticky".into()), async {
+                model
+                    .chat(vec![model::Message::text("user", "solve")], vec![])
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(
+            events.iter().all(std::result::Result::is_ok),
+            "round={round}"
+        );
+    }
+    let summary_model = engine
+        .provider_model(&provider, "terra", &params, None)
+        .unwrap();
+    let summary_events = summary_model
+        .chat_for(
+            vec![model::Message::text("user", "summarize")],
+            vec![],
+            model::RequestPurpose::Summary,
+        )
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    assert!(summary_events.iter().all(std::result::Result::is_ok));
+
+    let first = rx.recv().await.unwrap();
+    let second = rx.recv().await.unwrap();
+    let summary = rx.recv().await.unwrap();
+    assert!(first["turnState"].is_null());
+    assert_eq!(second["turnState"], "sticky-route-1");
+    assert!(first["body"]["prompt_cache_key"].is_string());
+    assert_eq!(first["body"]["reasoning"]["effort"], "high");
+    assert_eq!(summary["body"]["reasoning"]["effort"], "low");
+    assert_eq!(summary["body"]["max_output_tokens"], 1024);
+
+    engine.shutdown().await;
+    server.abort();
+    let _ = server.await;
+}

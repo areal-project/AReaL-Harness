@@ -235,7 +235,7 @@ impl Engine {
         })
     }
 
-    pub(super) fn activate(
+    pub(crate) fn activate(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
         state: &mut State,

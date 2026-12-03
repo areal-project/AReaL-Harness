@@ -60,8 +60,14 @@ fn key(id: &str, revision: &str) -> String {
 /// 可信启动配置的执行投影；文件路径、解析和写入不进入 Engine。
 #[derive(Clone, Default)]
 pub struct ConfiguredModels {
+    pub responses_websocket: bool,
     pub responses_prompt_cache: bool,
     pub history_thinking: model::HistoryThinking,
+    pub summary_reasoning_effort: Option<String>,
+    pub summary_max_output_tokens: Option<u64>,
+    pub summary_preserve_prefix: Option<bool>,
+    pub summary_quoted_retry: Option<bool>,
+    pub max_request_bytes: Option<usize>,
     pub providers: Vec<Provider>,
     pub provider_ids: BTreeSet<String>,
     pub provider_names: BTreeMap<String, String>,
@@ -111,6 +117,7 @@ impl Engine {
         self.store.save_metadata_sync("catalog", &candidate)?;
         *catalog = candidate;
         *self.desktop.configured_models.write().unwrap() = configured;
+        self.desktop.provider_models.lock().unwrap().clear();
         Ok(())
     }
 
@@ -405,9 +412,22 @@ impl Engine {
             }
             let mut unselected = provider.clone();
             unselected.model_capabilities.clear();
-            engine.provider_model(&unselected, &provider.models[0], &provider.parameters, None)?;
+            let mut factory = model::HttpModelFactory::default();
+            engine.provider_model_with_factory(
+                &unselected,
+                &provider.models[0],
+                &provider.parameters,
+                None,
+                &mut factory,
+            )?;
             for (name, parameters) in &provider.model_parameters {
-                engine.provider_model(&unselected, name, parameters, None)?;
+                engine.provider_model_with_factory(
+                    &unselected,
+                    name,
+                    parameters,
+                    None,
+                    &mut factory,
+                )?;
             }
             for name in &provider.models {
                 let reference = ModelRef {
@@ -415,7 +435,13 @@ impl Engine {
                     model_id: name.clone(),
                 };
                 let parameters = engine.model_parameters(&reference, &provider);
-                engine.provider_model(&provider, name, &parameters, None)?;
+                engine.provider_model_with_factory(
+                    &provider,
+                    name,
+                    &parameters,
+                    None,
+                    &mut factory,
+                )?;
             }
             candidate
                 .providers
@@ -429,6 +455,7 @@ impl Engine {
                 .await
                 .map_err(invalid)?;
             *engine.desktop.catalog.write().unwrap() = candidate;
+            engine.desktop.provider_models.lock().unwrap().clear();
             engine.emit_model_catalog_changed();
             Ok(provider)
         })
@@ -481,6 +508,7 @@ impl Engine {
                 .await
                 .map_err(invalid)?;
             *engine.desktop.catalog.write().unwrap() = candidate;
+            engine.desktop.provider_models.lock().unwrap().clear();
             engine.emit_model_catalog_changed();
             Ok(())
         })
@@ -559,14 +587,45 @@ impl Engine {
                 })
             })
             .transpose()?;
-        let (responses_prompt_cache, history_thinking) = {
+        let capabilities = provider.model_capabilities.get(name).cloned();
+        let effective_capabilities =
+            model::resolved_capabilities(&provider.endpoint, name, capabilities.as_ref());
+        let (
+            responses_websocket,
+            responses_prompt_cache,
+            history_thinking,
+            summary_reasoning_effort,
+            summary_max_output_tokens,
+            summary_preserve_prefix,
+            summary_quoted_retry,
+            max_request_bytes,
+        ) = {
             let configured = self.desktop.configured_models.read().unwrap();
+            let summary_effort = configured
+                .summary_reasoning_effort
+                .clone()
+                .filter(|effort| {
+                    effective_capabilities.as_ref().is_none_or(|caps| {
+                        caps.reasoning
+                            && caps
+                                .reasoning_effort_options
+                                .as_ref()
+                                .is_none_or(|opts| effort == "default" || opts.contains(effort))
+                    })
+                });
             (
+                protocol == model::ModelProtocol::Responses && configured.responses_websocket,
                 protocol == model::ModelProtocol::Responses && configured.responses_prompt_cache,
                 configured.history_thinking,
+                summary_effort,
+                configured.summary_max_output_tokens,
+                configured.summary_preserve_prefix,
+                configured.summary_quoted_retry,
+                configured
+                    .max_request_bytes
+                    .unwrap_or_else(|| model::ModelOptions::default().max_request_bytes),
             )
         };
-        let capabilities = provider.model_capabilities.get(name).cloned();
         let resolved_window = context_window.cloned().unwrap_or_else(|| {
             self.provider_context_window(provider, name, parameters.context_window_tokens)
         });
@@ -574,17 +633,24 @@ impl Engine {
         let cache_key = if cache {
             // 按生效配置和凭据摘要复用 HttpModel，保持连接池、HTTP 亲和路由与 WebSocket 池不断开。
             Some(crate::desktop::digest(&(
-                &provider.id,
-                &provider.endpoint,
-                &provider.protocol,
-                name,
+                (&provider.id, &provider.endpoint, &provider.protocol, name),
                 &credential,
-                responses_prompt_cache,
-                history_thinking,
-                &capabilities,
-                &resolved_window,
-                parameters,
-                &audit_directory,
+                (
+                    responses_websocket,
+                    responses_prompt_cache,
+                    history_thinking,
+                    &summary_reasoning_effort,
+                    summary_max_output_tokens,
+                    summary_preserve_prefix,
+                    summary_quoted_retry,
+                    max_request_bytes,
+                ),
+                (
+                    &capabilities,
+                    &resolved_window,
+                    parameters,
+                    &audit_directory,
+                ),
             ))?)
         } else {
             None
@@ -607,8 +673,14 @@ impl Engine {
                 .with_presentation_provider(provider.id.clone())
                 .with_audit_directory(audit_directory)
                 .with_options(model::ModelOptions {
+                    responses_websocket,
                     responses_prompt_cache,
                     history_thinking,
+                    summary_reasoning_effort,
+                    summary_max_output_tokens,
+                    summary_preserve_prefix,
+                    summary_quoted_retry,
+                    max_request_bytes,
                     capabilities,
                     context_window: Some(resolved_window),
                     context_window_tokens: parameters.context_window_tokens,

@@ -137,7 +137,7 @@ impl HttpModel {
         let cached = cached.and_then(|mut cached| {
             let delta = continuation(&cached.request, &cached.output, &body)?;
             use futures_util::FutureExt;
-            if let Some(event) = cached.socket.next().now_or_never() {
+            while let Some(event) = cached.socket.next().now_or_never() {
                 match event {
                     Some(Ok(WsMessage::Ping(_))) | Some(Ok(WsMessage::Pong(_))) => {}
                     _ => return None,
@@ -381,7 +381,18 @@ impl HttpModel {
                             .map_err(|_| ModelFailure::Transport)?;
                         let text = match message {
                             WsMessage::Text(text) => text.to_string(),
-                            WsMessage::Ping(_) | WsMessage::Pong(_) => {
+                            WsMessage::Ping(_) => {
+                                // 静默思考期间只轮询接收端不会自动把 tungstenite 排队的 Pong 刷入套接字。
+                                state
+                                    .socket
+                                    .as_mut()
+                                    .unwrap()
+                                    .flush()
+                                    .await
+                                    .map_err(|_| ModelFailure::Transport)?;
+                                return Ok(vec![ModelEvent::Activity]);
+                            }
+                            WsMessage::Pong(_) => {
                                 return Ok(vec![ModelEvent::Activity]);
                             }
                             WsMessage::Close(_) => return Err(ModelFailure::Incomplete.into()),
@@ -941,6 +952,111 @@ mod expiry_tests {
         assert_eq!(pool.entries.len(), 1);
         assert!(pool.entries.contains_key(&("new".into(), "turn".into())));
         drop(pool);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn ping_flushes_pong_during_silent_stream_and_idle_ping_close_falls_back_cleanly() {
+        let (pong_tx, pong_rx) = tokio::sync::oneshot::channel::<Vec<u8>>();
+        let pong_tx = Arc::new(std::sync::Mutex::new(Some(pong_tx)));
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_connections = connections.clone();
+        let app = Router::new().route(
+            "/responses",
+            get(move |ws: WebSocketUpgrade| {
+                let pong_tx = pong_tx.clone();
+                let seen_connections = seen_connections.clone();
+                async move {
+                    ws.on_upgrade(move |mut socket| async move {
+                        let conn_idx =
+                            seen_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let Some(Ok(axum::extract::ws::Message::Text(_))) = socket.recv().await
+                        else {
+                            return;
+                        };
+                        if conn_idx == 0 {
+                            socket
+                                .send(axum::extract::ws::Message::Ping(b"keepalive".to_vec().into()))
+                                .await
+                                .unwrap();
+                            // 服务端在发出 completed 之前必须先收到客户端 flush 出来的 Pong。
+                            if let Ok(Some(Ok(axum::extract::ws::Message::Pong(bytes)))) =
+                                tokio::time::timeout(Duration::from_secs(2), socket.recv()).await
+                                && let Some(tx) = pong_tx.lock().unwrap().take()
+                            {
+                                let _ = tx.send(bytes.to_vec());
+                            }
+                            let output = json!({"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]});
+                            let completed = json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[output],"usage":{"input_tokens":4,"output_tokens":1}}});
+                            socket
+                                .send(axum::extract::ws::Message::Text(completed.to_string().into()))
+                                .await
+                                .unwrap();
+                            // 空闲期连续发送 Ping 与 Close，验证连接池借出时会排空多帧并感知对端关闭。
+                            let _ = socket
+                                .send(axum::extract::ws::Message::Ping(b"idle".to_vec().into()))
+                                .await;
+                            let _ = socket.send(axum::extract::ws::Message::Close(None)).await;
+                        } else {
+                            let output = json!({"type":"message","id":"msg_2","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok2","annotations":[]}]});
+                            let completed = json!({"type":"response.completed","response":{"id":"resp_2","status":"completed","output":[output],"usage":{"input_tokens":6,"output_tokens":1}}});
+                            socket
+                                .send(axum::extract::ws::Message::Text(completed.to_string().into()))
+                                .await
+                                .unwrap();
+                        }
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let model = HttpModel::with_protocol(
+            format!("http://{addr}/responses"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            responses_websocket: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let mut history = vec![Message::text("user", "first")];
+        let first_events = REQUEST_OWNER
+            .scope(("thread".into(), "turn".into()), async {
+                model
+                    .chat(history.clone(), vec![])
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(first_events.iter().all(Result::is_ok));
+        assert_eq!(pong_rx.await.unwrap(), b"keepalive");
+
+        // 等待空闲帧到达本地缓冲区后发起续轮，应自动丢弃已关闭旧连接并重连成功。
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        history.extend([
+            Message::text("assistant", "ok"),
+            Message::text("user", "second"),
+        ]);
+        let second_events = REQUEST_OWNER
+            .scope(("thread".into(), "turn".into()), async {
+                model
+                    .chat(history, vec![])
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(second_events.iter().all(Result::is_ok));
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 2);
         server.abort();
     }
 }

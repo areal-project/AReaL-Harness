@@ -997,6 +997,21 @@ async fn aliases_reject_cross_process_cursor_and_cross_file_version() {
         .resolve("fs_write", &mut next_edit, &runtime)
         .unwrap();
     assert_eq!(next_edit["expectedSha256"], "b".repeat(64));
+    let mut failed_write = json!({"sha256":"c".repeat(64)});
+    handles.expose_causal(
+        "fs_write",
+        &json!({"path":"code.py"}),
+        &mut failed_write,
+        &runtime,
+        handles.version_seq,
+        false,
+    );
+    assert!(failed_write.get("fileVersion").is_none());
+    let mut implicit_after_failure = json!({"path":"code.py","text":"still-b"});
+    handles
+        .resolve("fs_write", &mut implicit_after_failure, &runtime)
+        .unwrap();
+    assert_eq!(implicit_after_failure["expectedSha256"], "b".repeat(64));
     assert!(
         Handles::default()
             .resolve("read_process", &mut result, &runtime)

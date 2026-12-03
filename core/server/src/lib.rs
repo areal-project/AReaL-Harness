@@ -868,8 +868,14 @@ fn configured_models(
         reasoning_summary: None,
     };
     let mut result = areal_engine::desktop::ConfiguredModels {
+        responses_websocket: config.model.responses_websocket,
         responses_prompt_cache: config.model.responses_prompt_cache,
         history_thinking: config.model.history_thinking,
+        summary_reasoning_effort: config.model.summary_reasoning_effort.clone(),
+        summary_max_output_tokens: config.model.summary_max_output_tokens,
+        summary_preserve_prefix: config.model.summary_preserve_prefix,
+        summary_quoted_retry: config.model.summary_quoted_retry,
+        max_request_bytes: Some(config.model.max_request_bytes),
         ..Default::default()
     };
     let mut credentials = std::collections::BTreeMap::new();

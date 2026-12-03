@@ -248,7 +248,7 @@ impl Handles {
     #[cfg(test)]
     fn expose(&mut self, name: &str, args: &Value, value: &mut Value, runtime: &RuntimeConfig) {
         let started_after = self.version_seq;
-        self.expose_causal(name, args, value, runtime, started_after);
+        self.expose_causal(name, args, value, runtime, started_after, true);
     }
 
     fn expose_causal(
@@ -258,8 +258,9 @@ impl Handles {
         value: &mut Value,
         runtime: &RuntimeConfig,
         started_after: u64,
+        success: bool,
     ) {
-        if name == "environment_info" && value["fingerprint"].is_string() {
+        if success && name == "environment_info" && value["fingerprint"].is_string() {
             if self.environment_facts.len() >= 4 {
                 self.environment_facts.clear();
             }
@@ -304,10 +305,12 @@ impl Handles {
             self.process_snapshots
                 .insert(alias, Value::Object(snapshot));
         }
-        if matches!(
-            name,
-            "fs_read" | "read_file" | "fs_write" | "fs_create" | "fs_apply_patches"
-        ) && let Some(hash) = value["sha256"].as_str().map(str::to_owned)
+        if success
+            && matches!(
+                name,
+                "fs_read" | "read_file" | "fs_write" | "fs_create" | "fs_apply_patches"
+            )
+            && let Some(hash) = value["sha256"].as_str().map(str::to_owned)
             && let Some(path) = args["path"]
                 .as_str()
                 .and_then(|s| resource_uri(s, runtime).ok())
@@ -1510,9 +1513,9 @@ impl Engine {
                         turn.items.iter().find_map(|item| match item {
                             Item::DynamicToolCall { id, execution, .. } if id == &item_id => {
                                 execution
-                                    .model_arguments
+                                    .effective_arguments
                                     .as_ref()
-                                    .or(execution.effective_arguments.as_ref())
+                                    .or(execution.model_arguments.as_ref())
                             }
                             _ => None,
                         })
@@ -1532,6 +1535,7 @@ impl Engine {
                     &mut result,
                     runtime,
                     version_baseline,
+                    success,
                 );
             }
         }

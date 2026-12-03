@@ -68,6 +68,7 @@ impl Engine {
             credentials.extend(prepared.credentials);
             *catalog = candidate;
             *self.desktop.configured_models.write().unwrap() = prepared.catalog;
+            self.desktop.provider_models.lock().unwrap().clear();
             self.register_default_model_metadata(
                 prepared.default_revision.clone(),
                 prepared.default_name,

@@ -9,44 +9,92 @@ pub(crate) enum WorkspaceRecheck {
     ReadAfter(String),
 }
 
-/// 嵌套叶子不会作为模型的独立 tool 响应回放。追溯已持久化的同一 Turn 父链。
-fn model_receipt_id<'a>(items: &'a [Item], mut id: &'a str) -> &'a str {
-    for item in items.iter().rev() {
+/// 嵌套叶子不会作为模型的独立 tool 响应回放。从最近一次冲突调用起向前回溯同一 Turn 父链，返回冲突项下标与顶层回执项 ID。
+fn model_receipt_item<'a>(items: &'a [Item], target: &str) -> Option<(usize, &'a str)> {
+    let start = items.iter().rposition(
+        |item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == target),
+    )?;
+    let mut current = target;
+    for item in items[..=start].iter().rev() {
         if let Item::DynamicToolCall {
-            call_id, execution, ..
+            id,
+            call_id,
+            execution,
+            ..
         } = item
-            && call_id == id
-            && let Some(parent) = &execution.parent_call_id
+            && call_id == current
         {
-            id = parent;
+            match &execution.parent_call_id {
+                Some(parent) => current = parent,
+                None => return Some((start, id.as_str())),
+            }
         }
     }
-    id
+    None
 }
 
 pub(crate) fn accept_workspace_observations(state: &mut State, messages: &[model::Message]) {
     let items = &state.thread.turns.last().unwrap().items;
     let active = state.active.as_mut().unwrap();
-    let observed = |id: &str| {
-        messages
-            .iter()
-            .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(id))
-    };
+    // 从末尾反向对齐本轮顶层已完成工具项与已送达模型的 tool 消息，防止模型跨轮复用相同 call_id 时误命中旧轮回执。
+    let mut observed_items = std::collections::HashSet::new();
+    for (item, msg) in items
+        .iter()
+        .rev()
+        .filter(|item| {
+            matches!(
+                item,
+                Item::DynamicToolCall {
+                    status,
+                    execution,
+                    ..
+                } if *status != areal_protocol::ToolStatus::InProgress
+                    && execution.parent_call_id.is_none()
+            )
+        })
+        .zip(messages.iter().rev().filter(|m| m.role == "tool"))
+    {
+        if let Item::DynamicToolCall { id, call_id, .. } = item
+            && msg.tool_call_id.as_deref() == Some(call_id.as_str())
+        {
+            observed_items.insert(id.as_str());
+        } else {
+            break;
+        }
+    }
     if active
         .workspace_conflict_call
         .as_deref()
-        .is_some_and(|id| observed(model_receipt_id(items, id)))
+        .and_then(|id| model_receipt_item(items, id))
+        .is_some_and(|(_, root_id)| observed_items.contains(root_id))
     {
         active.workspace_conflict_call = None;
     }
     if let Some(WorkspaceRecheck::ReadAfter(conflict)) = &active.workspace_recheck
-        && let Some(start) = items.iter().position(|item| matches!(item, Item::DynamicToolCall {call_id,..} if call_id == conflict))
-        && items[start+1..].iter().any(|item| matches!(item, Item::DynamicToolCall {call_id,tool,success:Some(true),execution,..}
-            if execution.parent_call_id.is_none() && execution.outcome == areal_protocol::ToolOutcome::Succeeded
-            && execution.backend.as_deref() == Some("runtime") && execution.hooks.is_empty()
-            && matches!(tool.as_str(),"fs_read" | "read_file" | "fs_list" | "fs_stat" | "search_files")
-            && observed(call_id)))
-    { active.workspace_recheck = None; }
+        && let Some((start, _)) = model_receipt_item(items, conflict)
+        && items[start + 1..].iter().any(|item| {
+            matches!(
+                item,
+                Item::DynamicToolCall {
+                    id,
+                    tool,
+                    success: Some(true),
+                    execution,
+                    ..
+                } if execution.parent_call_id.is_none()
+                    && execution.outcome == areal_protocol::ToolOutcome::Succeeded
+                    && execution.backend.as_deref() == Some("runtime")
+                    && execution.hooks.is_empty()
+                    && matches!(
+                        tool.as_str(),
+                        "fs_read" | "read_file" | "fs_list" | "fs_stat" | "search_files"
+                    )
+                    && observed_items.contains(id.as_str())
+            )
+        })
+    {
+        active.workspace_recheck = None;
+    }
 }
 pub(crate) struct Version {
     files: BTreeMap<String, (String, u32)>,
@@ -485,6 +533,113 @@ mod tests {
         std::fs::remove_file(temp.path().join("deps")).unwrap();
         std::fs::write(temp.path().join(".git"), "gitdir: /outside/worktree").unwrap();
         assert!(Version::read(temp.path()).is_err());
+    }
+
+    #[tokio::test]
+    async fn reused_call_ids_from_earlier_rounds_cannot_bypass_workspace_recheck() {
+        use super::*;
+        struct NoModel;
+        #[async_trait::async_trait]
+        impl model::Model for NoModel {
+            fn name(&self) -> &str {
+                "fixture"
+            }
+            async fn stream(&self, _: Vec<model::Message>) -> anyhow::Result<model::ModelStream> {
+                unreachable!()
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(NoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.raw_cell(&thread.id).await.unwrap();
+        let (_permit, admission) = {
+            let sem = Arc::new(tokio::sync::Semaphore::new(1));
+            let permit = sem.clone().acquire_owned().await.unwrap();
+            (sem, permit)
+        };
+        let mut state = cell.state.lock().await;
+        let turn: Turn = serde_json::from_value(json!({
+            "id": "turn-1",
+            "status": "inProgress",
+            "items": [
+                {"type":"dynamicToolCall","id":"pre-0","callId":"call_0","tool":"read_file","arguments":{"path":"a.txt"},"status":"completed","success":true,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op0","outcome":"succeeded","backend":"runtime"},"contentItems":[{"type":"inputText","text":"{}"}]},
+                {"type":"dynamicToolCall","id":"pre-1","callId":"call_1","tool":"read_file","arguments":{"path":"b.txt"},"status":"completed","success":true,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op1","outcome":"succeeded","backend":"runtime"},"contentItems":[{"type":"inputText","text":"{}"}]},
+                {"type":"dynamicToolCall","id":"conflict-write","callId":"call_0","tool":"fs_write","arguments":{"path":"a.txt","text":"x"},"status":"failed","success":false,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op2","outcome":"failed","backend":"core"},"contentItems":[{"type":"inputText","text":"conflict"}]}
+            ],
+            "error": null,
+            "usage": null
+        }))
+        .unwrap();
+        state.thread.turns.push(turn.clone());
+        engine.activate(
+            &cell,
+            &mut state,
+            &turn,
+            tokio_util::sync::CancellationToken::new(),
+            admission,
+        );
+        let active = state.active.as_mut().unwrap();
+        active.workspace_conflict_call = Some("call_0".into());
+        active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter("call_0".into()));
+
+        // 旧轮次的 call_0/call_1 已在消息中，但冲突的 call_0 尚未送达模型：两者都不得清除。
+        let stale_messages = vec![
+            model::Message {
+                role: "tool".into(),
+                tool_call_id: Some("call_0".into()),
+                ..model::Message::text("tool", "{}")
+            },
+            model::Message {
+                role: "tool".into(),
+                tool_call_id: Some("call_1".into()),
+                ..model::Message::text("tool", "{}")
+            },
+        ];
+        accept_workspace_observations(&mut state, &stale_messages);
+        assert!(
+            state
+                .active
+                .as_ref()
+                .unwrap()
+                .workspace_conflict_call
+                .is_some()
+        );
+        assert!(state.active.as_ref().unwrap().workspace_recheck.is_some());
+
+        // 冲突回执送达模型后，workspace_conflict_call 解除，但没有冲突后的新读证据，workspace_recheck 仍须保留。
+        let mut with_conflict = stale_messages.clone();
+        with_conflict.push(model::Message {
+            role: "tool".into(),
+            tool_call_id: Some("call_0".into()),
+            ..model::Message::text("tool", "conflict")
+        });
+        accept_workspace_observations(&mut state, &with_conflict);
+        assert!(
+            state
+                .active
+                .as_ref()
+                .unwrap()
+                .workspace_conflict_call
+                .is_none()
+        );
+        assert!(state.active.as_ref().unwrap().workspace_recheck.is_some());
+
+        // 只有在冲突之后执行并送达模型的新原生读取（即使再次复用 call_1）才能解除 workspace_recheck。
+        state.thread.turns[0].items.push(
+            serde_json::from_value(json!({
+                "type":"dynamicToolCall","id":"post-read","callId":"call_1","tool":"read_file","arguments":{"path":"a.txt"},"status":"completed","success":true,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op3","outcome":"succeeded","backend":"runtime"},"contentItems":[{"type":"inputText","text":"{}"}]
+            }))
+            .unwrap(),
+        );
+        with_conflict.push(model::Message {
+            role: "tool".into(),
+            tool_call_id: Some("call_1".into()),
+            ..model::Message::text("tool", "{}")
+        });
+        accept_workspace_observations(&mut state, &with_conflict);
+        assert!(state.active.as_ref().unwrap().workspace_recheck.is_none());
+        drop(state);
+        engine.shutdown().await;
     }
 }
 
