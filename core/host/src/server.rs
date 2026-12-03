@@ -611,7 +611,20 @@ pub(crate) async fn run_local_mode(
     host.schedules.import(&host.migration, &registrations)?;
     plugins::import(&host, &registrations);
     // 先仅结算待生效的调度意图；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
-    for path in storage::json_records(&directory.join("operations"), true)? {
+    let startup_operations = match storage::json_records(&directory.join("operations"), true) {
+        Ok(paths) => paths,
+        Err(_) => {
+            crate::fault_events::record_and_log(
+                "operationsDirUnreadable",
+                "host.startup",
+                "operation",
+                "operations",
+                true,
+            );
+            Vec::new()
+        }
+    };
+    for path in startup_operations {
         let record: Operation = match storage::read(&path) {
             Ok(record) => record,
             Err(_) => {

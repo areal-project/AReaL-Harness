@@ -65,14 +65,19 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
             return Ok(true);
         }
     };
+    let expected_action = if pending.apply_request_id.is_some() {
+        "apply"
+    } else {
+        "prepare"
+    };
     let id = pending
         .apply_request_id
         .as_ref()
         .unwrap_or(&pending.prepare_request_id);
     let record: Operation = match storage::read(&wire::operation_path(home, id)) {
-        Ok(record) => record,
-        Err(_) => {
-            // 更新回执缺失或损坏时保留 UNKNOWN，不静默清除待重启标志也不崩溃离线查询。
+        Ok(record) if is_valid_update_receipt(&record, id, expected_action) => record,
+        _ => {
+            // 更新回执缺失、不可解析或结构损坏时保留 UNKNOWN，不静默清除待重启标志也不崩溃离线查询。
             crate::fault_events::record_and_log(
                 "updateReceiptUnreadable",
                 "host.updates",
@@ -83,7 +88,19 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
             return Ok(true);
         }
     };
-    needs_restart(&record.receipt, env!("CARGO_PKG_VERSION"))
+    match needs_restart(&record.receipt, env!("CARGO_PKG_VERSION")) {
+        Ok(needed) => Ok(needed),
+        Err(_) => {
+            crate::fault_events::record_and_log(
+                "updateReceiptUnreadable",
+                "host.updates",
+                "update",
+                id,
+                true,
+            );
+            Ok(true)
+        }
+    }
 }
 
 /// 校验更新回执满足必需字段（对象、requestId、method、action 与已定义状态），
@@ -95,7 +112,15 @@ fn is_valid_update_receipt(record: &Operation, expected_id: &str, expected_actio
         && record.receipt["action"].as_str() == Some(expected_action)
         && matches!(
             record.receipt["state"].as_str(),
-            Some("acceptedPending" | "prepared" | "completed" | "blocked" | "admissionUnknown")
+            Some(
+                "acceptedPending"
+                    | "prepared"
+                    | "completed"
+                    | "blocked"
+                    | "partial"
+                    | "settlementIncomplete"
+                    | "admissionUnknown"
+            )
         )
 }
 
@@ -155,7 +180,7 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
     if let Some(apply_id) = &pending.apply_request_id {
         ids.insert(apply_id.clone());
         match storage::read::<Operation>(&wire::operation_path(home, apply_id)) {
-            Ok(record) => {
+            Ok(record) if is_valid_update_receipt(&record, apply_id, "apply") => {
                 if let Some(stop_id) = record.receipt["stopRequestId"].as_str() {
                     ids.insert(stop_id.to_owned());
                 } else if record.evidence["stopDispatch"] == "started" {
@@ -163,8 +188,8 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
                     complete = false;
                 }
             }
-            Err(_) => {
-                // apply 回执缺失或损坏时无法解析关联的 stopRequestId，必须暂停 operations GC。
+            _ => {
+                // apply 回执缺失、不可读或结构损坏时无法解析关联的 stopRequestId，必须暂停 operations GC。
                 complete = false;
             }
         }
@@ -941,8 +966,9 @@ impl Host {
             }
         };
         let Some(id) = pending.apply_request_id else {
-            // prepare-only 指针：仅当目标版本已不高于当前运行版本（已证明无需再重启）时才清除。
+            // prepare-only 指针：仅当回执结构合法且目标版本已不高于当前运行版本（已证明无需再重启）时才清除。
             if let Ok(Some(prepared)) = self.receipt(&pending.prepare_request_id)
+                && is_valid_update_receipt(&prepared, &pending.prepare_request_id, "prepare")
                 && matches!(
                     needs_restart(&prepared.receipt, &self.identity.executable_version),
                     Ok(false)
@@ -953,9 +979,10 @@ impl Host {
             return Ok(());
         };
         let mut record = match self.receipt(&id) {
-            Ok(Some(record)) => record,
-            Ok(None) | Err(_) => {
-                // 回执缺失或不可读：绝不崩溃 Host 启动，也绝不清除 host/update.json，保留 UNKNOWN 阻止冲突更新/停止。
+            Ok(Some(record)) if is_valid_update_receipt(&record, &id, "apply") => record,
+            _ => {
+                // 回执缺失、不可读或结构损坏（如仅含 {"state":"completed"} 缺身份字段）：
+                // 绝不崩溃 Host 启动，也绝不清除 host/update.json，保留 UNKNOWN 阻止冲突更新/停止。
                 crate::fault_events::record_and_log(
                     "updateReceiptUnreadable",
                     "host.startup",
@@ -1013,7 +1040,8 @@ impl Host {
             }
         };
         if stop.is_some_and(|s| {
-            s.receipt["state"] == "completed"
+            is_valid_stop_receipt(&s, stop_id)
+                && s.receipt["state"] == "completed"
                 && s.receipt["hostId"] == record.receipt["hostId"]
                 && s.receipt["generation"] == record.receipt["generation"]
         }) && record.receipt["hostId"] == self.identity.host_id
@@ -1167,7 +1195,13 @@ mod tests {
                 &wire::operation_path(root.path(), "prepare"),
                 &Operation {
                     digest: "fixture".into(),
-                    receipt: json!({"state":"prepared","targetVersion":target}),
+                    receipt: json!({
+                        "requestId": "prepare",
+                        "method": "host.update",
+                        "action": "prepare",
+                        "state": "prepared",
+                        "targetVersion": target
+                    }),
                     evidence: Value::Null,
                 },
             )
@@ -1186,7 +1220,13 @@ mod tests {
             &wire::operation_path(root.path(), "prepare"),
             &Operation {
                 digest: "fixture".into(),
-                receipt: json!({"state":"prepared","targetVersion":"9.0.0"}),
+                receipt: json!({
+                    "requestId": "prepare",
+                    "method": "host.update",
+                    "action": "prepare",
+                    "state": "prepared",
+                    "targetVersion": "9.0.0"
+                }),
                 evidence: Value::Null,
             },
         )

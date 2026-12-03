@@ -208,11 +208,9 @@ pub fn json_records(directory: &Path, clean: bool) -> Result<Vec<PathBuf>> {
             .unwrap_or("");
         if name.starts_with(".tmp") {
             if clean {
-                match std::fs::remove_file(&path) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        return Err(error.into());
-                    }
-                    _ => {}
+                // 仅清理本模块写出的普通临时文件；目录或不可删杂项不阻断目录扫描与 Host 启动。
+                if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
+                    let _ = std::fs::remove_file(&path);
                 }
             }
         } else if path

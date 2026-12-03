@@ -1966,7 +1966,8 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
             receipt: json!({
                 "version": VERSION,
                 "requestId": completed_id,
-                "method": "host.update.apply",
+                "method": "host.update",
+                "action": "apply",
                 "state": "completed"
             }),
             evidence: json!({"stopDispatch": "started"}),
@@ -2175,7 +2176,115 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         host.reserved_update_stop().unwrap(),
         updates::UpdateStopReservation::BlockedUnknown
     );
-    // 关机路径面对残留 UNKNOWN 指针也必须优雅退出而非报错。
+    // 场景 B5：apply 回执仅剩 {"state":"completed"}（缺 requestId/method/action）时，
+    // 启动结算绝不可删除 update.json，且 offline_service_status / restart_pending 必须返回 Ok(true) 而非报错。
+    let partial_corrupt_apply = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &wire::operation_path(&host.home, &partial_corrupt_apply),
+        &json!({"digest": "x", "receipt": {"state": "completed"}}),
+    )
+    .unwrap();
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": partial_corrupt_apply
+        }),
+    )
+    .unwrap();
+    host.settle_update_start().unwrap();
+    assert!(
+        pointer.exists(),
+        "settle_update_start must NOT delete update.json when apply receipt lacks identity fields"
+    );
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    assert!(updates::restart_pending(&host.home).unwrap());
+    // 空回执 {} 的离线状态检查同样必须返回 Ok(true) 而不崩溃 offline_service_status。
+    storage::write(
+        &wire::operation_path(&host.home, &partial_corrupt_apply),
+        &json!({"digest": "x", "receipt": {}}),
+    )
+    .unwrap();
+    assert!(updates::restart_pending(&host.home).unwrap());
+    storage::write(
+        &host.home.join("host/service-run.json"),
+        &json!({
+            "active": false,
+            "managed": false,
+            "pid": 0,
+            "acknowledgedStopRequestId": null,
+            "crashes": [],
+            "crashLoopStopped": false
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::offline_service_status(&host.home).unwrap()["restartPending"],
+        true
+    );
+
+    // 场景 B6：多项目停止合法产生 partial / settlementIncomplete 时，apply 回执与关联 stop 回执必须被识别为合法：
+    // update_status 返回真实状态而非 admissionUnknown，且以原 stopRequestId 调用 host.stop 可进入原回执核对路径。
+    for partial_state in ["partial", "settlementIncomplete"] {
+        let partial_apply_id = uuid::Uuid::new_v4().to_string();
+        let partial_stop_id = uuid::Uuid::new_v4().to_string();
+        storage::write(
+            &wire::operation_path(&host.home, &partial_stop_id),
+            &Operation {
+                digest: "d-partial-stop".into(),
+                receipt: json!({
+                    "version": VERSION,
+                    "requestId": partial_stop_id,
+                    "method": "host.stop",
+                    "state": partial_state
+                }),
+                evidence: json!({}),
+            },
+        )
+        .unwrap();
+        storage::write(
+            &wire::operation_path(&host.home, &partial_apply_id),
+            &Operation {
+                digest: "d-partial-apply".into(),
+                receipt: json!({
+                    "version": VERSION,
+                    "requestId": partial_apply_id,
+                    "method": "host.update",
+                    "action": "apply",
+                    "targetVersion": "9.9.9",
+                    "stopRequestId": partial_stop_id,
+                    "state": partial_state
+                }),
+                evidence: json!({"stopDispatch": "started", "target": {}}),
+            },
+        )
+        .unwrap();
+        storage::write(
+            &pointer,
+            &json!({
+                "prepareRequestId": surviving_prepare,
+                "applyRequestId": partial_apply_id
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            host.update_status().unwrap()["operation"]["state"],
+            partial_state
+        );
+        assert_eq!(
+            host.reserved_update_stop().unwrap(),
+            updates::UpdateStopReservation::ExistingStop(partial_stop_id.clone())
+        );
+    }
+
+    // 场景 B7：host/operations 中存在名为 .tmp-bad 的残留目录时，json_records(..., true) 绝不可因 remove_file(EISDIR) 阻断启动。
+    std::fs::create_dir(host.home.join("host/operations/.tmp-bad")).unwrap();
+    let scanned = storage::json_records(&host.home.join("host/operations"), true).unwrap();
+    assert!(!scanned.is_empty());
+    // 关机路径面对残留指针也必须优雅退出而非报错。
     host.exec_update(false).unwrap();
 }
 
@@ -2240,6 +2349,8 @@ async fn startup_survives_corrupt_and_missing_associated_stop_receipt_while_serv
                 std::fs::create_dir(&workspace).unwrap();
                 storage::private_dir(&home.join("host/operations")).unwrap();
                 storage::private_dir(&home.join("host/projects")).unwrap();
+                // 即使 host/operations 中残留名为 .tmp-bad 的目录，Host 启动扫描也不得因 remove_file 失败而退出。
+                std::fs::create_dir(home.join("host/operations/.tmp-bad")).unwrap();
 
                 let registration = ProjectRegistration {
                     project_id: "healthy-proj".into(),
