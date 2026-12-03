@@ -1327,6 +1327,47 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
         return errorCode(err) === "ENOENT" ? "missing" : "unreadable";
       }
     };
+    /**
+     * 与 Host `uuid::Uuid::parse_str` 对齐（支持 32 位无连字符、36 位连字符、花括号与 urn:uuid 拼写）。
+     * 必须保留原始拼写以匹配 Host `SHA-256(requestId)` 的回执文件名与回执字段。
+     */
+    const HOST_UUID =
+      /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}|urn:uuid:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/i;
+    /**
+     * 与 `core/host/src/updates.rs::is_valid_update_receipt_value` 对齐的权威更新回执校验，
+     * 防止缺失 requestId/method/action 或动作-状态不匹配的损坏记录被误判为正常。
+     * @param {unknown} opRaw
+     * @param {string} expectedId
+     * @param {"prepare"|"apply"} expectedAction
+     * @returns {string|null}
+     */
+    const validateUpdateReceiptState = (opRaw, expectedId, expectedAction) => {
+      if (!object(opRaw) || typeof opRaw.digest !== "string" || opRaw.digest.length === 0) {
+        return null;
+      }
+      const receipt = opRaw.receipt;
+      if (
+        !object(receipt) ||
+        receipt.requestId !== expectedId ||
+        receipt.method !== "host.update" ||
+        receipt.action !== expectedAction ||
+        typeof receipt.state !== "string"
+      ) {
+        return null;
+      }
+      const allowedStates =
+        expectedAction === "prepare"
+          ? new Set(["acceptedPending", "prepared", "completed", "blocked", "admissionUnknown"])
+          : new Set([
+              "acceptedPending",
+              "completed",
+              "blocked",
+              "partial",
+              "settlementIncomplete",
+              "admissionUnknown",
+            ]);
+      return allowedStates.has(receipt.state) ? receipt.state : null;
+    };
     const updatePath = join(hostRoot, "host", "update.json");
     const updateProbe = probeRegularFileNoFollow(updatePath);
     let updateState = updateProbe === "missing" ? "none" : "unknown";
@@ -1335,31 +1376,35 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
       const prepareId =
         object(updateRaw) &&
         typeof updateRaw.prepareRequestId === "string" &&
-        UUID.test(updateRaw.prepareRequestId)
+        HOST_UUID.test(updateRaw.prepareRequestId)
           ? updateRaw.prepareRequestId
           : null;
-      const applyId =
+      const hasApplyField =
         object(updateRaw) &&
+        updateRaw.applyRequestId !== undefined &&
+        updateRaw.applyRequestId !== null;
+      const applyId =
+        hasApplyField &&
         typeof updateRaw.applyRequestId === "string" &&
-        UUID.test(updateRaw.applyRequestId)
+        HOST_UUID.test(updateRaw.applyRequestId)
           ? updateRaw.applyRequestId
           : null;
-      const targetId = applyId ?? prepareId;
-      if (!targetId) {
+      // 若指针存在 applyRequestId 但格式非法，严禁回退读取旧 prepareRequestId。
+      const targetId = hasApplyField ? applyId : prepareId;
+      /** @type {"prepare"|"apply"} */
+      const expectedAction = hasApplyField ? "apply" : "prepare";
+      if (!prepareId || !targetId) {
         updateState = "unknown";
       } else {
-        // 与 core/host/src/wire.rs::operation_path 一致：回执文件名是 SHA-256(requestId).json。
+        // 与 core/host/src/wire.rs::operation_path 一致：按原始 ID 字节计算 SHA-256(requestId).json。
         const opDigest = createHash("sha256").update(targetId, "utf8").digest("hex");
         const opRaw = await json(
           join(hostRoot, "host", "operations", `${opDigest}.json`),
           true,
           16384,
         );
-        const opState =
-          object(opRaw) && object(opRaw.receipt) && typeof opRaw.receipt.state === "string"
-            ? opRaw.receipt.state
-            : null;
-        if (!applyId && opState === "prepared") updateState = "prepared";
+        const opState = validateUpdateReceiptState(opRaw, targetId, expectedAction);
+        if (expectedAction === "prepare" && opState === "prepared") updateState = "prepared";
         else if (
           opState === "acceptedPending" ||
           opState === "partial" ||
@@ -1538,6 +1583,46 @@ function mergeRecallSignals(offline, online) {
     .slice(0, 16);
   return { degraded: true, signalDigest, reasons };
 }
+/**
+ * Main 进程召回状态协调器：独立持有离线扫描与在线 Host 健康摘要，
+ * 任一异步来源到达时均以固定合并规则重算，避免晚到的来源覆盖先到的异常信号。
+ * @param {{onChange?: (state: {degraded:boolean,signalDigest?:string,reasons:string[]}) => void}} [options]
+ */
+function createRecallCoordinator(options = {}) {
+  /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}|null} */
+  let offline = null;
+  /** @type {{degraded?:boolean,shouldPromptRecall?:boolean,signalDigest?:string,degradedReasons?:unknown}|null} */
+  let online = null;
+  /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}} */
+  let current = { degraded: false, reasons: [] };
+  const recompute = () => {
+    const next = mergeRecallSignals(offline, online);
+    if (
+      next.degraded !== current.degraded ||
+      next.signalDigest !== current.signalDigest ||
+      next.reasons.join(",") !== current.reasons.join(",")
+    ) {
+      current = next;
+      options.onChange?.(current);
+    }
+    return current;
+  };
+  return {
+    /** @param {{degraded:boolean,signalDigest?:string,reasons:string[]}|null} signal */
+    setOffline(signal) {
+      offline = signal;
+      return recompute();
+    },
+    /** @param {{degraded?:boolean,shouldPromptRecall?:boolean,signalDigest?:string,degradedReasons?:unknown}|null} summary */
+    setOnline(summary) {
+      online = summary;
+      return recompute();
+    },
+    getState() {
+      return current;
+    },
+  };
+}
 /** @param {string} destination @param {Parameters<typeof collect>[0]} roots */
 async function exportTo(destination, roots) {
   const report = await collect(roots);
@@ -1567,4 +1652,5 @@ module.exports = {
   collect,
   readPreviousRunRecall,
   mergeRecallSignals,
+  createRecallCoordinator,
 };

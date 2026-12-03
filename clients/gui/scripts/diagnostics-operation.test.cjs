@@ -264,23 +264,92 @@ test("operations isolate concurrent events and export only projected fields", as
   assert.equal(secondPanic.frames.length, 1);
   assert.equal(secondPanic.frames[0].file, "core/host/src/server.rs");
 
-  // P2 #6 回归：Host 按 SHA-256(requestId).json 落盘 prepared 回执时，离线采集必须识别为 "prepared" 而非 "unknown"。
+  // P1/P2 #6 回归：Host 按 SHA-256(requestId).json 落盘完整合法回执（含无连字符 32 位 UUID）时，
+  // 离线采集必须正确识别；缺字段回执（即使 state=completed）或非法 applyRequestId 绝不能误报为正常或回退旧 prepare。
   const crypto = require("node:crypto");
-  const prepareReqId = "44444444-5555-4666-8777-888888888888";
-  const opDigest = crypto.createHash("sha256").update(prepareReqId, "utf8").digest("hex");
+  const compactPrepareId = "44444444555546668777888888888888";
+  const compactOpDigest = crypto
+    .createHash("sha256")
+    .update(compactPrepareId, "utf8")
+    .digest("hex");
   await fs.mkdir(path.join(hostRoot, "host", "operations"), { recursive: true, mode: 0o700 });
   await fs.writeFile(
     path.join(hostRoot, "host", "update.json"),
-    JSON.stringify({ prepareRequestId: prepareReqId }),
+    JSON.stringify({ prepareRequestId: compactPrepareId }),
     { mode: 0o600 },
   );
+  // 1) 缺 requestId/method/action 的损坏回执即使 state=completed 也必须报 "unknown" 而非 "none"。
   await fs.writeFile(
-    path.join(hostRoot, "host", "operations", `${opDigest}.json`),
-    JSON.stringify({ digest: "x", receipt: { state: "prepared" } }),
+    path.join(hostRoot, "host", "operations", `${compactOpDigest}.json`),
+    JSON.stringify({ digest: "x", receipt: { state: "completed" } }),
+    { mode: 0o600 },
+  );
+  const offlineMissingFields = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineMissingFields.host.updateState, "unknown");
+  assert.ok(
+    offlineMissingFields.host.checks.some(
+      (c) => c.id === "updatePointer" && c.status === "error" && c.code === "updateStateUnknown",
+    ),
+  );
+
+  // 2) 合法完整 prepare 回执（无连字符 UUID）必须识别为 "prepared"。
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${compactOpDigest}.json`),
+    JSON.stringify({
+      digest: "x",
+      receipt: {
+        requestId: compactPrepareId,
+        method: "host.update",
+        action: "prepare",
+        state: "prepared",
+      },
+    }),
     { mode: 0o600 },
   );
   const offlinePrepared = await diagnostics.collect({ mainRoot, hostRoot });
   assert.equal(offlinePrepared.host.updateState, "prepared");
+
+  // 3) prepare 带连字符、apply 为无连字符 UUID 时，必须读取 apply 回执（pending），绝不回退到旧 prepare。
+  const hyphenPrepareId = "44444444-5555-4666-8777-888888888888";
+  const compactApplyId = "55555555666647778888999999999999";
+  const hyphenPrepDigest = crypto
+    .createHash("sha256")
+    .update(hyphenPrepareId, "utf8")
+    .digest("hex");
+  const applyDigest = crypto.createHash("sha256").update(compactApplyId, "utf8").digest("hex");
+  await fs.writeFile(
+    path.join(hostRoot, "host", "update.json"),
+    JSON.stringify({ prepareRequestId: hyphenPrepareId, applyRequestId: compactApplyId }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${hyphenPrepDigest}.json`),
+    JSON.stringify({
+      digest: "p",
+      receipt: {
+        requestId: hyphenPrepareId,
+        method: "host.update",
+        action: "prepare",
+        state: "prepared",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${applyDigest}.json`),
+    JSON.stringify({
+      digest: "a",
+      receipt: {
+        requestId: compactApplyId,
+        method: "host.update",
+        action: "apply",
+        state: "acceptedPending",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const offlineApplyCompact = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineApplyCompact.host.updateState, "pending");
 
   // P2 #6 回归：Host 不可达且 update.json / stop.json 损坏时，离线导出绝不可误报为 "none"，必须报 "unknown"。
   await fs.writeFile(path.join(hostRoot, "host", "update.json"), "{corrupt-update", {
@@ -307,30 +376,65 @@ test("operations isolate concurrent events and export only projected fields", as
     await fs.chmod(hostStateDir, 0o700);
   }
 
-  // P2 #8 回归：模拟离线先到 vs 在线先到两种异步到达顺序，以及数组元素反序，最终合并结果与 signalDigest 完全一致。
-  const offlineSigA = {
-    degraded: true,
-    signalDigest: "aaaa1111bbbb2222",
-    reasons: ["hostPanic", "previousMainError"],
-  };
-  const onlineSigA = {
-    shouldPromptRecall: true,
-    signalDigest: "cccc3333dddd4444",
-    degradedReasons: ["updateStateUnknown", "hostPanic"],
-  };
-  // 顺序 1：先收到 offline，再收到 online
-  let stateOrder1 = diagnostics.mergeRecallSignals(offlineSigA, null);
-  assert.deepEqual(stateOrder1.reasons, ["hostPanic", "previousMainError"]);
-  stateOrder1 = diagnostics.mergeRecallSignals(offlineSigA, onlineSigA);
+  // P2 #8 回归：通过 Main 同款 createRecallCoordinator + 两个可控 Promise 分别以相反异步顺序完成，
+  // 断言两次发布的中间态与第二次发布最终态均不互相覆盖，且最终 reasons 与 signalDigest 完全一致。
+  const runAsyncOrder = async (firstToResolve) => {
+    /** @type {Array<{degraded:boolean,signalDigest?:string,reasons:string[]}>} */
+    const published = [];
+    const coordinator = diagnostics.createRecallCoordinator({
+      onChange: (state) => published.push(state),
+    });
+    let resolveOffline;
+    let resolveOnline;
+    const offlinePromise = new Promise((resolve) => {
+      resolveOffline = resolve;
+    });
+    const onlinePromise = new Promise((resolve) => {
+      resolveOnline = resolve;
+    });
+    const p1 = offlinePromise.then((sig) => coordinator.setOffline(sig));
+    const p2 = onlinePromise.then((sum) => coordinator.setOnline(sum));
 
-  // 顺序 2：先收到 online，再收到 offline（且输入 reasons 排列顺序不同）
-  const offlineSigB = { ...offlineSigA, reasons: ["previousMainError", "hostPanic"] };
-  const onlineSigB = { ...onlineSigA, degradedReasons: ["hostPanic", "updateStateUnknown"] };
-  let stateOrder2 = diagnostics.mergeRecallSignals(null, onlineSigB);
-  assert.deepEqual(stateOrder2.reasons, ["hostPanic", "updateStateUnknown"]);
-  stateOrder2 = diagnostics.mergeRecallSignals(offlineSigB, onlineSigB);
-
-  assert.deepEqual(stateOrder1, stateOrder2);
-  assert.deepEqual(stateOrder1.reasons, ["hostPanic", "previousMainError", "updateStateUnknown"]);
-  assert.equal(stateOrder1.signalDigest.length, 16);
+    const offlinePayload = {
+      degraded: true,
+      signalDigest: "aaaa1111bbbb2222",
+      reasons:
+        firstToResolve === "offline"
+          ? ["hostPanic", "previousMainError"]
+          : ["previousMainError", "hostPanic"],
+    };
+    const onlinePayload = {
+      shouldPromptRecall: true,
+      signalDigest: "cccc3333dddd4444",
+      degradedReasons:
+        firstToResolve === "offline"
+          ? ["updateStateUnknown", "hostPanic"]
+          : ["hostPanic", "updateStateUnknown"],
+    };
+    if (firstToResolve === "offline") {
+      resolveOffline(offlinePayload);
+      await p1;
+      resolveOnline(onlinePayload);
+      await p2;
+    } else {
+      resolveOnline(onlinePayload);
+      await p2;
+      resolveOffline(offlinePayload);
+      await p1;
+    }
+    return published;
+  };
+  const pubOfflineFirst = await runAsyncOrder("offline");
+  const pubOnlineFirst = await runAsyncOrder("online");
+  assert.equal(pubOfflineFirst.length, 2);
+  assert.equal(pubOnlineFirst.length, 2);
+  assert.deepEqual(pubOfflineFirst[0].reasons, ["hostPanic", "previousMainError"]);
+  assert.deepEqual(pubOnlineFirst[0].reasons, ["hostPanic", "updateStateUnknown"]);
+  assert.deepEqual(pubOfflineFirst[1], pubOnlineFirst[1]);
+  assert.deepEqual(pubOfflineFirst[1].reasons, [
+    "hostPanic",
+    "previousMainError",
+    "updateStateUnknown",
+  ]);
+  assert.equal(pubOfflineFirst[1].signalDigest.length, 16);
 });

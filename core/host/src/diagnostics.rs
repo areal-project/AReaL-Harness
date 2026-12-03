@@ -67,7 +67,7 @@ fn read_bounded_private_json_optional<T: DeserializeOwned>(
     let meta = file.metadata().map_err(|_| "statFailed")?;
     if !meta.file_type().is_file()
         || meta.uid() != unsafe { libc::geteuid() }
-        || (meta.mode() & 0o077) != 0
+        || (meta.mode() & 0o7777) != 0o600
     {
         return Err("invalidFilePermissions");
     }
@@ -541,20 +541,34 @@ fn inspect_update_state(home: &Path) -> &'static str {
         Ok(Some(value)) => value,
         Err(_) => return "unknown",
     };
-    let Some(prepare_id) = raw["prepareRequestId"].as_str() else {
+    let Some(prepare_id) = raw["prepareRequestId"]
+        .as_str()
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+    else {
         return "unknown";
     };
-    let apply_id = raw["applyRequestId"].as_str();
-    let target_id = apply_id.unwrap_or(prepare_id);
+    let (target_id, expected_action) = match raw.get("applyRequestId") {
+        None | Some(Value::Null) => (prepare_id, "prepare"),
+        Some(Value::String(id)) if uuid::Uuid::parse_str(id).is_ok() => (id.as_str(), "apply"),
+        Some(_) => return "unknown",
+    };
     let Ok(Some(op)) = read_bounded_private_json_optional::<Value>(
         &crate::wire::operation_path(home, target_id),
         MAX_PRIVATE_JSON_BYTES,
     ) else {
         return "unknown";
     };
-    let state = op["receipt"]["state"].as_str();
-    match (apply_id.is_some(), state) {
-        (false, Some("prepared")) => "prepared",
+    if op["digest"].as_str().is_none_or(|d| d.is_empty())
+        || !crate::server::updates::is_valid_update_receipt_value(
+            &op["receipt"],
+            target_id,
+            expected_action,
+        )
+    {
+        return "unknown";
+    }
+    match (expected_action, op["receipt"]["state"].as_str()) {
+        ("prepare", Some("prepared")) => "prepared",
         (_, Some("acceptedPending" | "partial" | "settlementIncomplete")) => "pending",
         (_, Some("completed" | "blocked")) => "none",
         _ => "unknown",
@@ -1362,6 +1376,48 @@ mod tests {
             json!(["healthCheckTimeout"])
         );
         assert!(timeout_fallback["signalDigest"].as_str().is_some());
+
+        // P2 #1 回归：内容合法但权限为 0700（非严格 0600）的私有 JSON 必须被诊断读取器拒绝并计入损坏。
+        use std::os::unix::fs::PermissionsExt;
+        let exec_json = home.join("host/operations/valid-but-0700.json");
+        std::fs::write(&exec_json, b"{\"ok\":true}").unwrap();
+        std::fs::set_permissions(&exec_json, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            read_bounded_private_json_optional::<Value>(&exec_json, MAX_PRIVATE_JSON_BYTES),
+            Err("invalidFilePermissions")
+        );
+        let (bad_ops_after_perm, _) = count_corrupt_json_records(&home.join("host/operations"));
+        assert_eq!(bad_ops_after_perm, 2);
+
+        // P1 #6 回归：缺少 requestId/method/action 的更新回执即使 state=completed 也必须判为 unknown。
+        let req_id = "11111111222243338444555555555555";
+        storage::write(
+            &home.join("host/update.json"),
+            &json!({"prepareRequestId": req_id}),
+        )
+        .unwrap();
+        storage::write(
+            &crate::wire::operation_path(home, req_id),
+            &json!({"digest": "d", "receipt": {"state": "completed"}}),
+        )
+        .unwrap();
+        assert_eq!(inspect_update_state(home), "unknown");
+
+        // 合法完整 prepare 回执（含无连字符 UUID）必须识别为 prepared。
+        storage::write(
+            &crate::wire::operation_path(home, req_id),
+            &json!({
+                "digest": "d",
+                "receipt": {
+                    "requestId": req_id,
+                    "method": "host.update",
+                    "action": "prepare",
+                    "state": "prepared"
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(inspect_update_state(home), "prepared");
     }
 
     #[test]

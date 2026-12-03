@@ -121,28 +121,13 @@ function startDesktop() {
       code: "config_unreadable",
     });
   }
-  /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}|null} */
-  let offlineRecallSignal = null;
-  /** @type {{degraded?:boolean,shouldPromptRecall?:boolean,signalDigest?:string,degradedReasons?:unknown}|null} */
-  let onlineRecallSummary = null;
-  /** @type {{degraded:boolean,signalDigest?:string,reasons:string[]}} */
-  let diagnosticsRecall = { degraded: false, reasons: [] };
-  const recomputeDiagnosticsRecall = () => {
-    const next = diagnostics.mergeRecallSignals(offlineRecallSignal, onlineRecallSummary);
-    if (
-      next.degraded !== diagnosticsRecall.degraded ||
-      next.signalDigest !== diagnosticsRecall.signalDigest ||
-      next.reasons.join(",") !== diagnosticsRecall.reasons.join(",")
-    ) {
-      diagnosticsRecall = next;
-      publish();
-    }
-  };
+  const recallCoordinator = diagnostics.createRecallCoordinator({
+    onChange: () => publish(),
+  });
   void diagnostics
     .readPreviousRunRecall(diagnosticsRoots)
     .then((signal) => {
-      offlineRecallSignal = signal;
-      recomputeDiagnosticsRecall();
+      recallCoordinator.setOffline(signal);
     })
     .catch(() => {});
   diagnostics.startCrashReporter({ app, crashReporter });
@@ -450,7 +435,7 @@ function startDesktop() {
       lifecycle: snapshot.lifecycle,
       menuBar: snapshot.menuBar,
       networkPolicy: snapshot.networkPolicy,
-      diagnosticsRecall,
+      diagnosticsRecall: recallCoordinator.getState(),
       projectless: snapshot.projectless,
       power: snapshot.power,
       subscription: snapshot.subscription,
@@ -551,8 +536,7 @@ function startDesktop() {
                 .readHostHealthSummary()
                 .then((summary) => {
                   if (summary && typeof summary === "object") {
-                    onlineRecallSummary = summary;
-                    recomputeDiagnosticsRecall();
+                    recallCoordinator.setOnline(summary);
                   }
                 })
                 .catch(() => {});
