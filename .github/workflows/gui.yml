@@ -14,11 +14,11 @@ on:
         options: [none, linux-feasibility, linux-web-core, macos-baseline]
         default: none
       smoke_parallel:
-        description: Isolated scheduling comparison; ordinary PR/main runs remain at four
+        description: Isolated scheduling comparison; ordinary PR/main runs remain at three
         required: false
         type: choice
-        options: ['4', '5']
-        default: '4'
+        options: ['3', '4', '5']
+        default: '3'
   pull_request:
   push:
     branches: [main]
@@ -82,12 +82,12 @@ jobs:
         env:
           SMOKE_PARALLEL_INPUT: ${{ inputs.smoke_parallel }}
         run: |
-          parallel=4
+          parallel=3
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            parallel="${SMOKE_PARALLEL_INPUT:-4}"
+            parallel="${SMOKE_PARALLEL_INPUT:-3}"
           fi
           case "$parallel" in
-            4|5) ;;
+            3|4|5) ;;
             *) echo "unsupported smoke scheduling limit" >&2; exit 1 ;;
           esac
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
@@ -427,7 +427,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # 已在 main 分支通过 10/10 连续准入（run 46993138264）的零 Electron 真实 Host/Core 旅程，
+  # 已在 main 分支通过 10/10 连续准入（run 46993138264 与 47046691776）的零 Electron 真实 Host/Core 旅程，
   # 从 macOS smoke 分片迁入 Linux 必选门禁并行执行。
   gui-web-core:
     name: Linux Web+Core (${{ matrix.scenario }})
@@ -437,7 +437,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 7
       matrix: ${{ fromJSON(needs.scope.outputs.web_core_required_matrix) }}
     steps:
       - name: Prepare isolated Web+Core temporary root
@@ -947,7 +947,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # 4 个均衡分片与限流上限 1:1 对齐，消除多波次排队与重复冷启动开销。
+      # 3 个均衡分片与限流上限 1:1 对齐，仅覆盖原生 Electron 用例，减少 macOS runner 抢占与冷启动开销。
       max-parallel: ${{ fromJSON(needs.scope.outputs.smoke_parallel) }}
       matrix: ${{ fromJSON(needs.scope.outputs.smoke_shards) }}
     steps:

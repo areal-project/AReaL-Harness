@@ -586,9 +586,10 @@ class CiContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
             for event, requested, expected in [
-                ("pull_request", "5", "4"),
-                ("push", "5", "4"),
-                ("workflow_dispatch", "", "4"),
+                ("pull_request", "5", "3"),
+                ("push", "5", "3"),
+                ("workflow_dispatch", "", "3"),
+                ("workflow_dispatch", "3", "3"),
                 ("workflow_dispatch", "4", "4"),
                 ("workflow_dispatch", "5", "5"),
                 ("workflow_dispatch", "6", None),
@@ -941,8 +942,8 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(len(browser_assigned), len(set(browser_assigned)))
         self.assertCountEqual(browser_assigned, browser_expected)
         smoke_expected = [item["id"] for item in plan["items"] if item["group"] == "smoke"]
-        shards = scope.smoke_shards(plan, manifest, buckets=4)["include"]
-        self.assertLessEqual(len(shards), 4)
+        shards = scope.smoke_shards(plan, manifest)["include"]
+        self.assertLessEqual(len(shards), 3)
         smoke_assigned = [name for shard in shards for name in shard["items"].split(",")]
         self.assertEqual(len(smoke_assigned), len(set(smoke_assigned)))
         self.assertCountEqual(smoke_assigned, smoke_expected)
@@ -1098,6 +1099,7 @@ class CiContracts(unittest.TestCase):
         )[0]
         self.assertIn("needs: [scope, gui-portable, gui-linux-core-build]", required_job)
         self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", required_job)
+        self.assertIn("max-parallel: 7", required_job)
         self.assertIn("--groups gui-web-core", required_job)
         self.assertIn(
             "--dependencies target/ci/checks/gui-linux-core-build/report.json", required_job
@@ -1118,22 +1120,28 @@ class CiContracts(unittest.TestCase):
         self.assertTrue(scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS <= required_scripts)
 
         macos_shards = scope.smoke_shards(plan, manifest)
+        self.assertLessEqual(len(macos_shards["include"]), 3)
         macos_items = {
             item_id for shard in macos_shards["include"] for item_id in shard["items"].split(",")
         }
+        entries = {entry["script"]: entry for entry in manifest}
         for script in scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS:
             item_id = f"smoke:{script}"
             self.assertEqual(items[item_id]["group"], "gui-web-core")
             self.assertEqual(items[item_id]["platforms"], ["linux"])
             self.assertNotIn(item_id, macos_items)
 
-        # 未完成 10/10 准入的零 Electron 套件仍保留在 macOS smoke 分片和 Linux 影子通道。
-        self.assertEqual(items["smoke:test:model-selection-core"]["group"], "smoke")
-        self.assertIn("smoke:test:model-selection-core", macos_items)
+        # 全部 7 套零 Electron ciSmoke/旅程已转正至 Linux 必选门禁，macOS smoke 分片仅保留原生 Electron 用例。
+        self.assertEqual(items["smoke:test:model-selection-core"]["group"], "gui-web-core")
+        self.assertEqual(items["smoke:test:model-selection-core"]["platforms"], ["linux"])
+        self.assertNotIn("smoke:test:model-selection-core", macos_items)
+        for item_id in macos_items:
+            script = item_id.removeprefix("smoke:")
+            self.assertIn("electron", entries[script]["requires"], script)
         shadow_scripts = {
             row["script"] for row in scope.linux_web_core_matrix(plan, manifest)["include"]
         }
-        self.assertIn("test:model-selection-core", shadow_scripts)
+        self.assertEqual(shadow_scripts, set())
         self.assertFalse(shadow_scripts & scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS)
 
         # 缺失任一迁入 Linux 必选门禁的用例必须被 GUI gate 拒绝。
