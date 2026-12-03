@@ -44,8 +44,7 @@ impl Engine {
             // 写锁等待生命周期门；SessionEnd 可能需要工作区读锁，必须在这两把门之外执行。
             let _closing = {
                 let _resources = cell.resource_gate.lock().await;
-                let _admission = engine.desktop.lifecycle.gate.lock().await;
-                let state = cell.state.lock().await;
+                let (_admission, state) = engine.turn_admission(&cell).await;
                 if state.thread.is_executable_side() { return Err(invalid("use areal/side/close for executable Side conversations")); }
                 if state.thread.desktop.as_ref().is_some_and(|d| d.archived) { return Err(invalid("THREAD_ARCHIVED")); }
                 validate_archive(&state)?;
@@ -130,9 +129,16 @@ impl Engine {
     }
     pub async fn garbage_collect(self: &Arc<Self>) -> Result<Value> {
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
+            // 服务仍开放时一定不允许 GC，不必为一次必拒的请求在全局门内查询 Runtime。
+            if !engine.desktop.lifecycle.draining.load(Ordering::Acquire) {
+                return Err(invalid(
+                    "GC requires completed drain with no unresolved resources",
+                ));
+            }
+            let sampled = engine.desktop.lifecycle.gate.sample().await;
             let status = engine.server_status().await;
-            if status["draining"] != true || status["restartSafe"] != true {
+            let _gate = engine.validate_idle_admission(sampled, &status);
+            if _gate.is_none() || status["draining"] != true || status["restartSafe"] != true {
                 return Err(invalid(
                     "GC requires completed drain with no unresolved resources",
                 ));

@@ -339,6 +339,30 @@ struct Entry {
     delivery_cancel: CancellationToken,
 }
 
+type StartOwners = BTreeMap<String, Vec<Arc<CancellationToken>>>;
+#[cfg(test)]
+type SnapshotBarrier = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+struct StartingOwner {
+    id: String,
+    cancel: Arc<CancellationToken>,
+    owners: watch::Sender<StartOwners>,
+}
+impl Drop for StartingOwner {
+    fn drop(&mut self) {
+        self.owners.send_modify(|owners| {
+            let starts = owners.get_mut(&self.id).unwrap();
+            starts.retain(|t| !Arc::ptr_eq(t, &self.cancel));
+            if starts.is_empty() {
+                owners.remove(&self.id);
+            }
+        });
+    }
+}
+
 pub struct Service {
     _lock: std::fs::File,
     root: PathBuf,
@@ -354,8 +378,11 @@ pub struct Service {
     workers: Arc<Semaphore>,
     verifiers: Arc<Semaphore>,
     active: Arc<Semaphore>,
+    starting: watch::Sender<StartOwners>,
     tasks: TaskTracker,
     stop: CancellationToken,
+    #[cfg(test)]
+    snapshot_barrier: std::sync::Mutex<Option<SnapshotBarrier>>,
 }
 
 impl Service {
@@ -462,8 +489,11 @@ impl Service {
             availability: std::sync::OnceLock::new(),
             entries: Mutex::new(entries),
             admission: Mutex::new(()),
+            starting: watch::channel(BTreeMap::new()).0,
             tasks: TaskTracker::new(),
             stop: CancellationToken::new(),
+            #[cfg(test)]
+            snapshot_barrier: Default::default(),
         }))
     }
 
@@ -564,6 +594,60 @@ impl Service {
         parent: CancellationToken,
         budget: Option<Arc<crate::goals::Budget>>,
     ) -> Result<Value> {
+        self.begin_start(owner, request, parent, budget, None).await
+    }
+
+    pub(crate) fn pending_starts(&self) -> usize {
+        self.starting.borrow().values().map(Vec::len).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn pause_next_snapshot(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (entered, hit) = tokio::sync::oneshot::channel();
+        let (release, resumed) = tokio::sync::oneshot::channel();
+        *self.snapshot_barrier.lock().unwrap() = Some((entered, resumed));
+        (hit, release)
+    }
+
+    /// 登记和把租约交给 Service 同步完成；等待方只拥有回执，丢失它不应解锁源工作区。
+    pub(crate) fn begin_start(
+        self: &Arc<Self>,
+        owner: String,
+        request: Start,
+        parent: CancellationToken,
+        budget: Option<Arc<crate::goals::Budget>>,
+        workspace: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
+    ) -> impl std::future::Future<Output = Result<Value>> + use<> {
+        let service = self.clone();
+        let cancel = parent.child_token();
+        let token = Arc::new(cancel.clone());
+        self.starting
+            .send_modify(|owners| owners.entry(owner.clone()).or_default().push(token.clone()));
+        let owner_record = StartingOwner {
+            id: owner.clone(),
+            cancel: token,
+            owners: self.starting.clone(),
+        };
+        let task = self.tasks.spawn(async move {
+            let _owner_record = owner_record;
+            let _workspace = workspace;
+            service.start_inner(owner, request, cancel, budget).await
+        });
+        async move { task.await? }
+    }
+
+    async fn start_inner(
+        self: &Arc<Self>,
+        owner: String,
+        request: Start,
+        parent: CancellationToken,
+        budget: Option<Arc<crate::goals::Budget>>,
+    ) -> Result<Value> {
         ensure!(
             !owner.is_empty()
                 && owner.len() <= 256
@@ -579,9 +663,8 @@ impl Service {
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(&owner, &request.request_id))?)
         );
-        let service = self.clone();
-        // Persisted intent/owner lives past a dropped RPC/tool response.
-        tokio::spawn(async move {
+        let service = self;
+        {
             let _admission = service.admission.lock().await;
             ensure!(
                 !service.stop.is_cancelled() && !parent.is_cancelled(),
@@ -610,7 +693,14 @@ impl Service {
             let checks = service.policy.checks.clone();
             let authority = service.policy.clone();
             let strict = service.strict;
+            #[cfg(test)]
+            let barrier = service.snapshot_barrier.lock().unwrap().take();
             let (mut group, base) = tokio::task::spawn_blocking(move || -> Result<_> {
+                #[cfg(test)]
+                if let Some((entered, resumed)) = barrier {
+                    let _ = entered.send(());
+                    let _ = resumed.blocking_recv();
+                }
                 let required = planned.tasks.iter().flat_map(|task| &task.writes).map(|path| (path.clone(), tree::File { bytes: Vec::new(), executable: false })).collect();
                 let base = tree::snapshot_source(&base_root, &required)?;
                 // Keep explicit client task IDs for live revision and observation.
@@ -645,13 +735,19 @@ impl Service {
             .await??;
             let control = group.control();
             let cancel = parent.child_token();
-            let inner = match service
-                .factory
-                .executor_for_goal(&path, &service.policy, budget)
-            {
+            // 入账后取消只结算原 ID。零个执行器被启动时不伪造运行中的工作或 UNKNOWN。
+            let stopped = service.stop.is_cancelled() || cancel.is_cancelled();
+            let executor = if stopped {
+                Err(anyhow::anyhow!("workgroup stopped before worker dispatch"))
+            } else {
+                service
+                    .factory
+                    .executor_for_goal(&path, &service.policy, budget)
+            };
+            let inner = match executor {
                 Ok(inner) => inner,
                 Err(error) => {
-                    group.record.status = "failed".into();
+                    group.record.status = if stopped { "cancelled" } else { "failed" }.into();
                     group.record.error = Some(bounded(&error.to_string()));
                     group.record.cleanup_confirmed = Some(true);
                     group.save_async().await?;
@@ -692,8 +788,15 @@ impl Service {
                 },
             );
             let response = service.view(&id, &control.read());
+            let service_stop = service.stop.clone();
             service.tasks.spawn(async move {
-                let result = group.run(base, executor, checks, options, cancel).await;
+                // 若在工厂返回与首次调度之间关停，先取消原组再轮询执行。
+                let run = group.run(base, executor, checks, options, cancel.clone());
+                tokio::pin!(run);
+                let result = tokio::select! { biased;
+                    _ = service_stop.cancelled() => { cancel.cancel(); run.await }
+                    result = &mut run => result,
+                };
                 let confirmed = result
                     .as_ref()
                     .is_ok_and(|r| r.cleanup_confirmed == Some(true));
@@ -711,8 +814,7 @@ impl Service {
                 }
             });
             Ok(response)
-        })
-        .await?
+        }
     }
 
     fn view(&self, id: &str, record: &Record) -> Value {
@@ -1001,6 +1103,30 @@ impl Service {
         self.read(id, owner).await
     }
     pub async fn settle_owner(&self, owner: &str, cancel: bool) -> Result<Vec<Value>> {
+        if cancel {
+            // 慢准备不得延迟其它已启动兄弟的取消，也不能误伤父 Turn 的 token。
+            if let Some(starts) = self.starting.borrow().get(owner) {
+                for token in starts {
+                    token.cancel();
+                }
+            }
+            for entry in self
+                .entries
+                .lock()
+                .await
+                .values()
+                .filter(|entry| entry.intent.owner == owner)
+            {
+                entry.cancel.cancel();
+            }
+        }
+        // 先等原 owner 的准备换成已发布条目或确定失败；不能漏等，也不等其它 Turn 的快照。
+        drop(
+            self.starting
+                .subscribe()
+                .wait_for(|counts| !counts.contains_key(owner))
+                .await?,
+        );
         let targets: Vec<_> = self
             .entries
             .lock()
@@ -1029,8 +1155,11 @@ impl Service {
         }
         Ok(result)
     }
-    pub async fn shutdown(&self) {
+    pub(crate) fn request_stop(&self) {
         self.stop.cancel();
+    }
+    pub async fn shutdown(&self) {
+        self.request_stop();
         let _admission = self.admission.lock().await;
         for entry in self.entries.lock().await.values() {
             entry.cancel.cancel();

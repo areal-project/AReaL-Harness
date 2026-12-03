@@ -201,42 +201,71 @@ struct HttpFailure {
     request_id: Option<String>,
     guidance: &'static str,
 }
-async fn http_failure(mut response: reqwest::Response) -> anyhow::Error {
-    let status = response.status();
-    let request_id = response
-        .headers()
-        .get("x-request-id")
-        .and_then(|value| value.to_str().ok())
+fn correlation_id(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)?
+        .to_str()
+        .ok()
         .filter(|value| {
             !value.is_empty()
                 && value.len() <= 128
                 && value
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         })
-        .map(str::to_owned);
+        .map(str::to_owned)
+}
+
+fn audit_http_error(audit: &mut audit::Audit, error: &anyhow::Error) {
+    if let Some(detail) = error
+        .downcast_ref::<HttpFailure>()
+        .and_then(|failure| failure.detail.as_ref())
+    {
+        audit.save_error_detail(&detail.private_detail.0);
+        audit.value["streamError"] = json!(detail);
+    }
+    audit.value["terminalOutcome"] = json!(terminal_outcome(error));
+    audit.value["outcome"] = json!("failed");
+    audit.value["error"] = json!(error.to_string());
+}
+
+async fn http_failure(
+    mut response: reqwest::Response,
+    outer_deadline: Option<tokio::time::Instant>,
+) -> anyhow::Error {
+    let status = response.status();
+    let request_id = correlation_id(response.headers(), "x-request-id");
     match status {
         reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
         status if status.is_server_error() => return ModelFailure::Unavailable.into(),
         _ => {}
     }
-    let detail = tokio::time::timeout(Duration::from_secs(2), async {
-        let mut bytes = Vec::new();
-        loop {
-            match response.chunk().await {
-                Ok(Some(chunk)) if bytes.len() + chunk.len() <= 64 * 1024 => {
-                    bytes.extend_from_slice(&chunk)
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let detail = tokio::time::timeout_at(
+        outer_deadline.map_or(deadline, |d| d.min(deadline)),
+        async {
+            let _reader = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                capacity::rejected_reader().await
+            } else {
+                None
+            };
+            let mut bytes = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) if bytes.len() + chunk.len() <= 64 * 1024 => {
+                        bytes.extend_from_slice(&chunk)
+                    }
+                    Ok(None) => break,
+                    _ => return None,
                 }
-                Ok(None) => break,
-                _ => return None,
             }
-        }
-        let value: Value = serde_json::from_slice(&bytes).ok()?;
-        Some(StreamError::from_value(
-            value.get("error").unwrap_or(&value),
-            "http_error",
-        ))
-    })
+            let value: Value = serde_json::from_slice(&bytes).ok()?;
+            Some(StreamError::from_value(
+                value.get("error").unwrap_or(&value),
+                "http_error",
+            ))
+        },
+    )
     .await
     .ok()
     .flatten();
@@ -613,12 +642,9 @@ impl ModelEvent {
         match self {
             Self::Activity => false,
             Self::Usage(usage) => usage.output_tokens > 0,
-            Self::Progress
-            | Self::ProviderContext(_)
-            | Self::TextDelta(_)
-            | Self::ReasoningDelta { .. }
-            | Self::ToolCall(_)
-            | Self::Binary { .. } => true,
+            Self::TextDelta(text) | Self::ReasoningDelta { delta: text, .. } => !text.is_empty(),
+            Self::Binary { data, .. } => !data.is_empty(),
+            Self::Progress | Self::ProviderContext(_) | Self::ToolCall(_) => true,
         }
     }
     pub fn reasoning(text: impl Into<String>) -> Self {
@@ -1587,117 +1613,31 @@ impl Model for HttpModel {
                 .as_ref()
                 .ok()
                 .map_or(Value::Null, |r| json!(r.status().as_u16()));
-            if let Ok(r) = &result
-                && r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-                && attempt < self.options.max_retries
-                && GOAL_REQUEST.try_with(|_| ()).is_err()
-            {
-                let retry_after = r
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .map(|seconds| Duration::from_secs(seconds.min(30)));
-                let response = result.unwrap();
-                let error = http_failure(response).await;
-                if !is_network_error(&error) {
-                    if let Some(detail) = error
-                        .downcast_ref::<HttpFailure>()
-                        .and_then(|failure| failure.detail.as_ref())
-                    {
-                        audit.save_error_detail(&detail.private_detail.0);
-                        audit.value["streamError"] = json!(detail);
-                    }
-                    audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
-                    audit.value["outcome"] = json!("failed");
-                    audit.value["error"] = json!(error.to_string());
-                    return Err(error);
-                }
-                let delay =
-                    retry_after.unwrap_or_else(|| Duration::from_millis(250 * (1 << attempt)));
-                attempt += 1;
-                tracing::info!(
-                    areal.model.retry = attempt,
-                    delay_ms = delay.as_millis() as u64,
-                    "retrying model request before stream acceptance"
-                );
-                let trace = crate::execution_trace::REQUEST_TRACE
-                    .try_with(Clone::clone)
-                    .ok();
-                let mut wait = if let Some(context) = &trace {
-                    context
-                        .engine
-                        .trace_finish(
-                            &context.cell,
-                            &mut context.timer.clone(),
-                            Some(&format!(
-                                "HTTP attempt failed: {}",
-                                audit.value["httpStatus"]
-                            )),
-                        )
-                        .await?;
-                    context
-                        .engine
-                        .trace_begin(
-                            &context.cell,
-                            "retryWait",
-                            "HTTP retry waiting",
-                            None,
-                            Some(&context.logical_id),
-                        )
-                        .await?
-                } else {
-                    None
-                };
-                if let Some(context) = &trace {
-                    context
-                        .engine
-                        .trace_retry(
-                            &context.cell,
-                            &context.logical_id,
-                            Some(delay.as_millis() as u64),
-                            None,
-                        )
-                        .await?;
-                }
-                let retried = capacity::retry_after(delay).await.with_context(|| {
-                    format!(
-                        "HTTP retry after status {} was not admitted",
-                        audit.value["httpStatus"]
-                    )
-                });
-                if let Some(context) = &trace {
-                    context
-                        .engine
-                        .trace_finish(
-                            &context.cell,
-                            &mut wait,
-                            retried.as_ref().err().map(|e| e.to_string()).as_deref(),
-                        )
-                        .await?;
-                    if retried.is_ok() {
-                        context.restart(self.name()).await?;
-                    }
-                }
-                retried?;
-                continue;
-            }
-            let transient = match &result {
-                Ok(r) => r.status().as_u16() == 408 || r.status().is_server_error(),
-                Err(e) => !e.is_builder(),
+            let headers = result.as_ref().ok().map(|r| r.headers());
+            let ids = ["x-request-id", "x-cpa-trace-id"]
+                .map(|name| headers.and_then(|h| correlation_id(h, name)));
+            let retry_after = headers
+                .and_then(|h| h.get("retry-after"))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(|seconds| Duration::from_secs(seconds.min(30)));
+            // 先用本次请求的完整 HTTP 响应判定拒绝原因，网络退避和审计再共享这一个结论。
+            let result: Result<_> = match result {
+                Ok(response) if response.status().is_success() => Ok(response),
+                Ok(response) => Err(http_failure(response, None).await),
+                Err(error) => Err(error.without_url().into()),
             };
+            let transient = result.as_ref().err().is_some_and(|error| {
+                error
+                    .downcast_ref::<reqwest::Error>()
+                    .map_or_else(|| is_network_error(error), |e| !e.is_builder())
+            });
             if transient
                 && attempt < self.options.max_retries
                 && GOAL_REQUEST.try_with(|_| ()).is_err()
             {
-                let delay = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|r| r.headers().get("retry-after"))
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .map(|seconds| Duration::from_secs(seconds.min(30)))
-                    .unwrap_or_else(|| Duration::from_millis(250 * (1 << attempt)));
+                let delay =
+                    retry_after.unwrap_or_else(|| Duration::from_millis(250 * (1 << attempt)));
                 attempt += 1;
                 tracing::info!(
                     areal.model.retry = attempt,
@@ -1776,55 +1716,29 @@ impl Model for HttpModel {
                     .trace_retry(&context.cell, &context.logical_id, None, Some("exhausted"))
                     .await?;
             }
+            for (field, value) in ["httpRequestId", "gatewayTraceId"].into_iter().zip(ids) {
+                if let Some(value) = value {
+                    audit.value[field] = json!(value);
+                }
+            }
             break result.map_err(|error| {
-                let error = error.without_url();
-                audit.save_transport_error(&error, "request");
-                let error = if error.is_builder() {
-                    anyhow::anyhow!("invalid model HTTP request")
-                } else {
-                    let timed_out = error.is_timeout();
-                    tracing::warn!(connect = error.is_connect(), timeout = timed_out, error = %error, "model request transport failure");
-                    anyhow::Error::new(if timed_out { ModelFailure::ResponseTimeout } else { ModelFailure::Transport })
+                let error = match error.downcast::<reqwest::Error>() {
+                    Ok(error) => {
+                        audit.save_transport_error(&error, "request");
+                        if error.is_builder() {
+                            anyhow::anyhow!("invalid model HTTP request")
+                        } else {
+                            let timed_out = error.is_timeout();
+                            tracing::warn!(connect = error.is_connect(), timeout = timed_out, error = %error, "model request transport failure");
+                            anyhow::Error::new(if timed_out { ModelFailure::ResponseTimeout } else { ModelFailure::Transport })
+                        }
+                    }
+                    Err(error) => error,
                 };
-                audit.value["outcome"] = json!("failed");
-                audit.value["error"] = json!(error.to_string());
-                audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
+                audit_http_error(&mut audit, &error);
                 error
             })?;
         };
-        // 仅收集排障关联 ID，绝不复制认证头、cookie 或路由 token。
-        for (header, field) in [
-            ("x-request-id", "httpRequestId"),
-            ("x-cpa-trace-id", "gatewayTraceId"),
-        ] {
-            if let Some(value) = response
-                .headers()
-                .get(header)
-                .and_then(|v| v.to_str().ok())
-                .filter(|v| {
-                    !v.is_empty()
-                        && v.len() <= 128
-                        && v.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                })
-            {
-                audit.value[field] = json!(value);
-            }
-        }
-        if !response.status().is_success() {
-            let error = http_failure(response).await;
-            if let Some(detail) = error
-                .downcast_ref::<HttpFailure>()
-                .and_then(|failure| failure.detail.as_ref())
-            {
-                audit.save_error_detail(&detail.private_detail.0);
-                audit.value["streamError"] = json!(detail);
-            }
-            audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
-            audit.value["outcome"] = json!("failed");
-            audit.value["error"] = json!(error.to_string());
-            return Err(error);
-        }
         if !response
             .headers()
             .get("content-type")
@@ -2383,7 +2297,7 @@ mod outcome_tests {
                 .send()
                 .await
                 .unwrap();
-            let error = http_failure(response).await;
+            let error = http_failure(response, None).await;
             let outcome = terminal_outcome(&error).unwrap();
             assert_eq!(outcome.code, code);
             if let Some(reason) = expected_reason {

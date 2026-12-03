@@ -220,10 +220,9 @@ impl Engine {
                 return Err(invalid(format!("timeoutMs exceeds {} process parent wallTimeMs ({})",request.lifetime,parent.limits.wall_time_ms)));
             }
             // 查询 Runtime 时不持全局门。归档先取得同一资源门；排空则在此最终准入点重验。
-            let admission = engine.desktop.lifecycle.gate.lock().await;
+            let (admission, mut state) = engine.turn_admission(&cell).await;
             if !engine.accepting_work(){return Err(Error::Closed);}
             let record={
-                let mut state=cell.state.lock().await;
                 // Scope 查询期间 Turn 可以取消或更换；以当前状态重新检查准入，不回写旧快照。
                 if let Some(result)=validate_process_admission(&state,&identity,&request,&hash,concurrent_writes)?{return Ok(result);}
                 if process_admission_version(&state)!=version{return Err(Error::Conflict);}
@@ -236,6 +235,7 @@ impl Engine {
                 engine.persist(&candidate).await?;state.thread=candidate;
                 record
             };
+            drop(state);
             drop(admission);
             let result=async{
                 let scope=runtime.client.create_scope(rt::CreateScope{operation_id:record.scope_operation_id.clone(),parent_scope_id:parent.scope_id,owner:rt::Owner{task_id:request.thread_id.clone(),plugin_instance_id:None},permissions,limits:rt::LimitRequest::default()}).await;

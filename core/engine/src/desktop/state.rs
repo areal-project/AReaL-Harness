@@ -36,7 +36,6 @@ impl Engine {
         request: ForkThread,
     ) -> Result<Thread> {
         self.mutate(move |engine| async move {
-            let _serial = engine.desktop.creation.lock().await;
             let hash = digest(&request)?;
             let method = "areal/thread/fork";
             if !valid_id(&request.request_id) {
@@ -44,21 +43,16 @@ impl Engine {
                     "requestId must be 1..128 ASCII identifier characters",
                 ));
             }
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
-            for cell in cells {
-                let state = cell.state.lock().await;
-                if let Some(data) = &state.thread.desktop
-                    && let Some(found) = data.receipts.iter().find(|record| {
-                        record.identity == identity
-                            && record.request_id == request.request_id
-                            && record.method == method
-                    })
-                {
-                    if found.digest != hash {
-                        return Err(Error::Conflict);
-                    }
-                    return Ok(state.thread.clone());
-                }
+            let _request = engine
+                .desktop
+                .creation
+                .lock(digest(&(&identity, method, &request.request_id))?)
+                .await;
+            if let Some((thread, _)) = engine
+                .original_thread_receipt(&identity, &request.request_id, method, &hash)
+                .await?
+            {
+                return Ok(thread);
             }
             if request.workspace_mode != "sharedCurrent"
                 || !matches!(request.anchor.boundary.as_str(), "before" | "after")
@@ -204,6 +198,10 @@ impl Engine {
             let item_count = prefix.iter().map(|t| t.items.len()).sum();
             let turn_count = prefix.len();
             let snapshot_limit = engine.fork_snapshot_limit();
+            let slot = {
+                let _gate = engine.desktop.lifecycle.gate.lock().await;
+                engine.reserve_thread_slot().await?
+            };
             #[cfg(test)]
             engine
                 .store
@@ -280,34 +278,26 @@ impl Engine {
                 },
                 None,
             );
-            // 创建准入保护未发布目标的容量；目录锁不跨磁盘等待，现有控制仍可查找会话。
-            let _creation = engine.thread_creation.lock().await;
-            if engine.threads.read().await.len() >= engine.limits.max_threads {
-                return Err(Error::Exhausted("thread capacity reached".into()));
-            }
             #[cfg(feature = "test-support")]
-            engine.test_fork_commit_barrier().await;
+            engine.test_derivation_barrier(method).await;
             if let Err(error) = engine.persist(&thread).await {
-                // rename 已完成而目录同步失败时，磁盘可能已有目标。先注册可核对的
-                // 完整记录，避免同进程的同键请求再创建第二个目标；原错误仍保持 UNKNOWN。
-                if let Ok(saved) = engine.store.read_thread(&thread_id).await
-                    && saved.desktop.as_ref().is_some_and(|data| {
-                        receipt(data, &identity, &request.request_id, method, &hash)
-                            .ok()
-                            .flatten()
-                            .is_some()
-                    })
-                {
-                    cell.state.lock().await.poisoned = true;
-                    engine.threads.write().await.insert(thread_id, cell);
-                }
+                engine
+                    .recover_derived_creation(
+                        slot,
+                        &cell,
+                        &identity,
+                        &request.request_id,
+                        method,
+                        &hash,
+                    )
+                    .await;
                 return Err(error);
             }
             #[cfg(test)]
             engine
                 .store
                 .check_fork_fault(crate::store::ForkFault::AfterTarget)?;
-            engine.threads.write().await.insert(thread_id, cell);
+            slot.publish(&cell).await;
             Ok(thread)
         })
         .await
@@ -475,18 +465,12 @@ impl Engine {
             if host.is_closed() || host.identity() != identity {
                 return Err(Error::Conflict);
             }
-            // 与 thread/start 共用串行门：同一身份/方法/requestId 不能跨 Thread 落两份回执。
-            let _serial = engine.desktop.creation.lock().await;
             let hash = digest(&request)?;
             let method = "areal/thread/tools/attach";
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
-            for existing in cells {
-                let state = existing.state.lock().await;
-                if let Some(record) = state.thread.desktop.as_ref().and_then(|data| data.receipts.iter()
-                    .find(|record| record.identity == identity && record.request_id == request.request_id && record.method == method)) {
-                    if record.digest != hash || state.thread.id != request.thread_id { return Err(Error::Conflict); }
-                    return Ok(record.result.clone());
-                }
+            let _request = engine.desktop.creation.lock(digest(&(&identity, method, &request.request_id))?).await;
+            if let Some((original, result)) = engine.original_thread_receipt(&identity, &request.request_id, method, &hash).await? {
+                if original.id != request.thread_id { return Err(Error::Conflict); }
+                return Ok(result);
             }
             let cell = engine.cell(&request.thread_id).await?;
             let mut state = cell.state.lock().await;
@@ -529,9 +513,15 @@ impl Engine {
             }
             let result = json!({"threadId": candidate.id, "toolsetRevision":candidate.toolset_revision,
                 "bundleId":request.bundle_id});
-            remember(&mut data, &identity, &request.request_id, method, hash, result.clone());
+            remember(&mut data, &identity, &request.request_id, method, hash.clone(), result.clone());
             candidate.desktop = Some(data);
-            engine.persist(&candidate).await?;
+            if let Err(error) = engine.persist(&candidate).await {
+                if let Some(saved) = engine.recover_thread_receipt(&cell,&identity,&request.request_id,method,&hash).await {
+                    state.thread = saved;
+                    state.poisoned = true;
+                }
+                return Err(error);
+            }
             state.thread = candidate;
             bindings.registry = registry;
             bindings.host = Some(host);
@@ -549,10 +539,11 @@ impl Engine {
         host: Arc<dyn crate::tools::DynamicToolHost>,
     ) -> Result<Thread> {
         self.mutate(move |engine| async move {
-            let _serial = engine.desktop.creation.lock().await;
             if !valid_id(&request.request_id) {
                 return Err(Error::Rejected(Box::new(invalid("invalid requestId"))));
             }
+            let method = "areal/thread/start";
+            let _request = engine.desktop.creation.lock(digest(&(&identity, method, &request.request_id))?).await;
             if let Some(original) = &request.creation_admission
                 && original != &engine.creation_admission(&identity).await
             {
@@ -574,33 +565,8 @@ impl Engine {
                     .thread
                     .clone());
             }
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
-            for cell in cells {
-                let state = cell.state.lock().await;
-                if let Some(data) = &state.thread.desktop
-                    && data.receipts.iter().any(|r| {
-                        r.identity == identity
-                            && r.request_id == request.request_id
-                            && r.method == "areal/thread/start"
-                    })
-                    && receipt(
-                        data,
-                        &identity,
-                        &request.request_id,
-                        "areal/thread/start",
-                        &hash,
-                    )?
-                    .is_some()
-                {
-                    drop(state);
-                    engine.materialize_cell(&cell).await?;
-                    let thread = cell.state.lock().await.thread.clone();
-                    return if request.admission_guard.is_some() {
-                        Ok(thread)
-                    } else {
-                        engine.ensure_profile_workflow(thread, &hash).await
-                    };
-                }
+            if let Some((thread, _)) = engine.original_thread_receipt(&identity, &request.request_id, method, &hash).await? {
+                return if request.admission_guard.is_some() { Ok(thread) } else { engine.ensure_profile_workflow(thread, &hash).await };
             }
             let allow_plugin_skills = request.agent_profile.is_none();
             let mut data = DesktopState {
@@ -710,7 +676,6 @@ impl Engine {
                     request.dynamic_tools,
                     Some(host),
                     Some(data),
-                    false,
                 )
                 .await.map_err(|error| {
                     tracing::warn!(%error, request_id = %request.request_id, "thread creation remains unconfirmed");
@@ -803,12 +768,12 @@ impl Engine {
     ) -> Result<EffectiveConfig> {
         self.refresh_plugins().await?;
         self.mutate(move |engine| async move {
-            let _admission = engine.desktop.lifecycle.gate.lock().await;
             let hash = digest(&request)?;
             let request_id = request.request_id.clone();
-            let cell = engine.cell(&request.thread_id).await?;
-            let is_side = cell.state.lock().await.thread.is_read_only_side();
-            let mut state = cell.state.lock().await;
+            let cell = engine.raw_cell(&request.thread_id).await?;
+            let (_admission, mut state) = engine.turn_admission(&cell).await;
+            cell.ensure_unarchived(&state)?;
+            let is_side = state.thread.is_read_only_side();
             if let Some(request_id) = &request_id
                 && let Some(result) = receipt(
                     &desktop(&state.thread),
@@ -1390,25 +1355,44 @@ impl Engine {
     }
     pub async fn find_request(&self, identity: &str, request_id: &str) -> Result<Value> {
         let mut management = self.management_receipts(identity, request_id).await;
-        let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
-        for cell in cells {
-            let state = cell.state.lock().await;
-            if let Some(d) = &state.thread.desktop {
-                for receipt in &d.receipts {
-                    if receipt.identity == identity && receipt.request_id == request_id {
-                        let mut v = json!(receipt);
-                        v["threadId"] = json!(state.thread.id);
-                        normalize_thread_receipt(&mut v, &state.thread.id)?;
-                        if receipt.method == "areal/thread/start" {
-                            // 会话快照与创建回执原子提交，优先于未结算的日志标记。
-                            management["data"]
-                                .as_array_mut()
-                                .unwrap()
-                                .retain(|entry| entry["method"] != "areal/thread/start");
-                        }
-                        management["data"].as_array_mut().unwrap().push(v);
-                    }
+        for id in self
+            .desktop
+            .request_index
+            .threads(identity, request_id, None)
+        {
+            let cell = self.threads.read().await.get(&id).cloned();
+            let matches = |thread: &Thread| {
+                thread
+                    .desktop
+                    .iter()
+                    .flat_map(|d| &d.receipts)
+                    .filter(|r| r.identity == identity && r.request_id == request_id)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let records = if let Some(cell) = cell {
+                matches(&cell.state.lock().await.thread)
+            } else {
+                matches(
+                    &self
+                        .store
+                        .read_thread_record(&id)
+                        .await
+                        .map_err(|e| Error::Storage(e.to_string()))?,
+                )
+            };
+            for receipt in &records {
+                let mut v = json!(receipt);
+                v["threadId"] = json!(id);
+                normalize_thread_receipt(&mut v, &id)?;
+                if receipt.method == "areal/thread/start" {
+                    // 会话快照与创建回执原子提交，优先于未结算的日志标记。
+                    management["data"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|entry| entry["method"] != "areal/thread/start");
                 }
+                management["data"].as_array_mut().unwrap().push(v);
             }
         }
         management["data"]

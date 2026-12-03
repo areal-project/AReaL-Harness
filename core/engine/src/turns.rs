@@ -2,7 +2,40 @@
 
 use super::*;
 
+impl Cell {
+    pub(super) fn ensure_unarchived(&self, state: &State) -> Result<()> {
+        if self.archiving.load(Ordering::Acquire) {
+            return Err(Error::Conflict);
+        }
+        if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
+            return Err(Error::Invalid(
+                "THREAD_ARCHIVED: history is readable; archived sessions cannot accept mutations"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Engine {
+    /// 保持生命周期门 → 会话的提交锁序，但绝不占着全局门排队等单个会话。
+    pub(super) async fn turn_admission<'a, 'b>(
+        &'a self,
+        cell: &'b Cell,
+    ) -> (tokio::sync::MutexGuard<'a, ()>, dormant::Guard<'b>) {
+        loop {
+            let state = cell.state.lock().await;
+            if let Ok(gate) = self.desktop.lifecycle.gate.try_lock() {
+                return (gate, state);
+            }
+            drop(state);
+            let gate = self.desktop.lifecycle.gate.lock().await;
+            if let Ok(state) = cell.state.try_lock() {
+                return (gate, state);
+            }
+        }
+    }
+
     pub async fn start(self: &Arc<Self>, thread_id: &str, input: Vec<Input>) -> Result<Turn> {
         let thread_id = thread_id.to_owned();
         self.mutate(move |engine| async move {
@@ -33,9 +66,9 @@ impl Engine {
         self.require_execution_configuration()?;
         self.refresh_plugins().await?;
         let _admission = self.tasks.token();
-        let _gate = self.desktop.lifecycle.gate.lock().await;
-        let cell = self.cell(thread_id).await?;
-        let mut state = cell.state.lock().await;
+        let cell = self.raw_cell(thread_id).await?;
+        let (_gate, mut state) = self.turn_admission(&cell).await;
+        cell.ensure_unarchived(&state)?;
         self.ensure_hook_session_open(&cell, &state.thread)?;
         if !self.accepting_work() || cancel.is_cancelled() {
             return Err(Error::Closed);
@@ -319,6 +352,7 @@ impl Engine {
             waiting_for_model_capacity: false,
             started: execution_started,
             isolated_children: 0,
+            preparing_children: None,
             workspace_exclusive: false,
             deferred_workspace_guard: None,
             workspace_lease_pinned: false,

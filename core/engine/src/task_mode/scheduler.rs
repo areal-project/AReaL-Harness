@@ -369,11 +369,8 @@ impl Engine {
             }
         }
         if legacy_schedule {
-            let _admission = self.desktop.lifecycle.gate.lock().await;
-            if self.accepting_work() {
-                self.admit_schedule_due(task_id, false, self.schedule_now())
-                    .await?;
-            }
+            self.admit_schedule_due(task_id, false, self.schedule_now())
+                .await?;
             return Ok(());
         }
         let task = self.task_read(task_id).await?;

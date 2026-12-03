@@ -2293,10 +2293,10 @@ async fn conversation_derivation_capacity_benchmark() {
         server.await.unwrap().unwrap();
         engine.shutdown().await;
     }
-    rejected_fork_snapshot_is_reclaimed().await;
+    full_capacity_rejects_fork_before_snapshot().await;
 }
 
-async fn rejected_fork_snapshot_is_reclaimed() {
+async fn full_capacity_rejects_fork_before_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(
         dir.path(),
@@ -2339,9 +2339,14 @@ async fn rejected_fork_snapshot_is_reclaimed() {
     )
     .await;
     completed(&mut socket, source_id).await;
-    let before = std::fs::read_dir(dir.path().join("history"))
-        .map(|v| v.count())
-        .unwrap_or(0);
+    let snapshot_files = || match std::fs::read_dir(dir.path().join("history")) {
+        Ok(entries) => entries
+            .map(|entry| entry.expect("read history entry").file_name())
+            .collect::<std::collections::BTreeSet<_>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => panic!("read history directory: {e}"),
+    };
+    let before = snapshot_files();
     let rejected = call(&mut socket, 4, "areal/thread/fork", json!({"requestId":"ac77-rejected-target","sourceThreadId":source_id,"anchor":{"turnId":anchor["result"]["turn"]["id"],"boundary":"after"},"workspaceMode":"sharedCurrent"})).await;
     assert!(
         rejected["error"]
@@ -2349,12 +2354,10 @@ async fn rejected_fork_snapshot_is_reclaimed() {
             .contains("thread capacity reached"),
         "{rejected}"
     );
-    let staged = std::fs::read_dir(dir.path().join("history"))
-        .unwrap()
-        .count();
-    assert!(
-        staged > before,
-        "capacity rejection did not exercise an unreferenced snapshot"
+    let after_rejection = snapshot_files();
+    assert_eq!(
+        after_rejection, before,
+        "a request rejected at admission must not stage a history snapshot"
     );
     let list = call(
         &mut socket,
@@ -2382,9 +2385,7 @@ async fn rejected_fork_snapshot_is_reclaimed() {
     assert_eq!(drained["result"]["restartSafe"], true, "{drained}");
     let gc = call(&mut socket, 8, "areal/server/gc", json!({})).await;
     assert!(gc.get("result").is_some(), "{gc}");
-    let remaining = std::fs::read_dir(dir.path().join("history"))
-        .unwrap()
-        .count();
+    let remaining = snapshot_files();
     assert_eq!(remaining, before);
     let retained = call(
         &mut socket,
@@ -2396,7 +2397,7 @@ async fn rejected_fork_snapshot_is_reclaimed() {
     assert!(retained.to_string().contains("retained source"));
     println!(
         "AC77_RECLAIM {}",
-        json!({"rejection":"thread capacity reached","threadLimit":1,"targetsAfterRejection":0,"receiptsAfterRejection":0,"snapshotFilesBefore":before,"snapshotFilesAfterRejection":staged,"snapshotFilesAfterGc":remaining,"sourceRetained":true})
+        json!({"rejection":"thread capacity reached","threadLimit":1,"targetsAfterRejection":0,"receiptsAfterRejection":0,"snapshotFilesBefore":before.len(),"snapshotFilesAfterRejection":after_rejection.len(),"snapshotFilesAfterGc":remaining.len(),"sourceRetained":true})
     );
     drop(socket);
     stop.cancel();

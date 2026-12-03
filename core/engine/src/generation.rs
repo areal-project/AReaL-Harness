@@ -519,6 +519,7 @@ impl Engine {
                 overhead,
                 checkpoint_before,
                 history_tail_before,
+                workspace_receipt,
             ) = {
                 let state = cell.state.lock().await;
                 if !cold_pages.matches(&state.thread) {
@@ -526,11 +527,14 @@ impl Engine {
                     continue 'restart;
                 }
                 let model_thread = cold_pages.apply(&state.thread);
-                let (mut messages, observation_audit) = observations::project(
+                let mut watch =
+                    workspace::pending_workspace_receipt(&state).map(history::ReceiptWatch::new);
+                let (mut messages, observation_audit) = observations::project_watching(
                     model_thread.as_ref(),
                     &self.store,
                     &self.limits,
                     model.as_ref(),
+                    watch.as_mut(),
                 )?;
                 if let Some(audit) = observation_audit {
                     self.store.save_audit(audit).await?;
@@ -660,6 +664,7 @@ impl Engine {
                         .flat_map(|t| &t.items)
                         .last()
                         .map(|i| i.id().to_owned()),
+                    watch.and_then(history::ReceiptWatch::observed),
                 )
             };
             let context_budget = context::ContextBudget::resolve(&self.limits, model.as_ref())?;
@@ -1230,7 +1235,10 @@ impl Engine {
                             return Err(error);
                         }
                         // 冲突回执必须确实进入已接受的请求；恢复决策前不让出其保护租约。
-                        crate::workspace::accept_workspace_observations(&mut state, &messages);
+                        workspace::accept_workspace_observation(
+                            &mut state,
+                            workspace_receipt.as_deref(),
+                        );
                         // 仅已完成且被接受的响应确认输入消费；预检、断流或 steer 不提前确认。
                         child_observations.observe_request(
                             &state,

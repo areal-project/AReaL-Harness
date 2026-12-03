@@ -528,27 +528,35 @@ impl Engine {
         host_ready: bool,
         captured_now: i64,
     ) -> Result<()> {
+        let eligible = |task: &Task| {
+            if task.paused || task.cancelled {
+                return None;
+            }
+            let at = task.next_run_at.filter(|at| *at <= captured_now)?;
+            let busy = task.runs.iter().any(|r| {
+                !r.status.terminal()
+                    && !(matches!(r.status, RunStatus::Paused | RunStatus::Blocked)
+                        && r.reason.as_deref() != Some("resumeRequested")
+                        && r.workers.iter().all(|w| w.settled))
+            });
+            (busy || host_ready).then_some((at, busy))
+        };
+        // 定时器轮询一个未来计划不是新工作；只有可能改变触发决定时才进入准入门。
+        {
+            let state = self.task_modes.state.lock().await;
+            if eligible(state.tasks.get(id).ok_or(Error::NotFound)?).is_none() {
+                return Ok(());
+            }
+        }
+        let _admission = self.desktop.lifecycle.gate.lock().await;
+        if !self.accepting_work() {
+            return Ok(());
+        }
         let mut state = self.task_modes.state.lock().await;
         let current = state.tasks.get(id).ok_or(Error::NotFound)?;
-        if current.paused || current.cancelled {
-            return Ok(());
-        }
-        let Some(at) = current.next_run_at.filter(|at| *at <= captured_now) else {
+        let Some((at, busy)) = eligible(current) else {
             return Ok(());
         };
-        // 已停住（暂停或受阻且没有待处理工作）的上一次运行不再占用后续触发。
-        let stalled = |r: &TaskRun| {
-            matches!(r.status, RunStatus::Paused | RunStatus::Blocked)
-                && r.reason.as_deref() != Some("resumeRequested")
-                && r.workers.iter().all(|w| w.settled)
-        };
-        let busy = current
-            .runs
-            .iter()
-            .any(|r| !r.status.terminal() && !stalled(r));
-        if !busy && !host_ready {
-            return Ok(());
-        }
         let plan = Plan::task(current)?;
         let range = plan.due(at, captured_now)?;
         let missed = matches!(plan.misfire,Misfire::Skip{max_lateness_seconds} if captured_now-at>i64::from(max_lateness_seconds));

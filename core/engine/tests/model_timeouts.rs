@@ -368,3 +368,186 @@ async fn streaming_tool_argument_fragments_count_as_progress_without_early_execu
         let _ = server.await;
     }
 }
+
+#[tokio::test]
+async fn empty_responses_reasoning_keeps_first_deadline_while_opaque_content_starts_idle() {
+    use areal_engine::model::ModelProtocol;
+    for opaque in [false, true] {
+        let route = post(move || async move {
+            let mut reasoning = json!({"type": "reasoning", "id": "rs_1", "summary": []});
+            if opaque {
+                reasoning["encrypted_content"] = json!("opaque-fixture");
+            }
+            let early =
+                json!({"type": "response.output_item.done", "output_index": 0, "item": reasoning});
+            let message = json!({
+                "type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+                "content": [{"type": "output_text", "text": "ok"}]
+            });
+            let final_event = json!({
+                "type": "response.completed",
+                "response": {"id": "resp_1", "status": "completed", "output": [reasoning, message]}
+            });
+            let frames = stream::iter([early, final_event].into_iter().enumerate());
+            Sse::new(frames.then(|(index, event)| async move {
+                if index == 1 {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                }
+                Ok::<_, Infallible>(Event::default().data(event.to_string()))
+            }))
+        });
+        let app = Router::new().route("/", route);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model = HttpModel::with_protocol(
+            format!("http://{}/", listener.local_addr().unwrap()),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(model),
+            Limits {
+                model_request_timeout: Duration::from_secs(3),
+                stream_idle_timeout: Duration::from_millis(150),
+                watchdog_disable: true,
+                max_empty_completion_retries: 0,
+                max_completion_retries: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let thread = engine
+            .create(data.path().to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("answer")])
+            .await
+            .unwrap();
+        let settled = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = &settled.turns[0];
+        if opaque {
+            assert_eq!(turn.status, TurnStatus::Failed);
+            assert!(
+                turn.error
+                    .as_ref()
+                    .unwrap()
+                    .message
+                    .contains("model stream idle timeout")
+            );
+        } else {
+            assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+        }
+        engine.shutdown().await;
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+#[tokio::test]
+async fn confirmed_http_rejection_can_read_its_body_while_another_turn_uses_the_only_slot() {
+    use axum::{
+        Json,
+        body::{Body, Bytes},
+        response::Response,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::{Notify, watch};
+    let awaiting_body = Arc::new(Notify::new());
+    let slow_count = Arc::new(AtomicUsize::new(0));
+    let (fast_received, _) = watch::channel(false);
+    let route = post({
+        let awaiting_body = awaiting_body.clone();
+        let slow_count = slow_count.clone();
+        move |Json(body): Json<serde_json::Value>| {
+            let awaiting_body = awaiting_body.clone();
+            let slow_count = slow_count.clone();
+            let fast_received = fast_received.clone();
+            async move {
+                let wire = body.to_string();
+                if wire.contains("slow-rejection-fixture") {
+                    slow_count.fetch_add(1, Ordering::SeqCst);
+                    let mut ready = fast_received.subscribe();
+                    let body = Body::from_stream(stream::once(async move {
+                        awaiting_body.notify_one();
+                        // 另一 Turn 实际上网才交付硬配额；退避或重发不能代替提前归还许可。
+                        ready.wait_for(|received| *received).await.unwrap();
+                        Ok::<_, Infallible>(Bytes::from_static(
+                            br#"{"error":{"code":"insufficient_quota"}}"#,
+                        ))
+                    }));
+                    Response::builder().status(429).body(body).unwrap()
+                } else {
+                    if wire.contains("healthy-admission-fixture") {
+                        fast_received.send_replace(true);
+                    }
+                    let reply = json!({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]});
+                    Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from(format!("data: {reply}\n\ndata: [DONE]\n\n")))
+                        .unwrap()
+                }
+            }
+        }
+    });
+    let app = Router::new().route("/", route);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let data = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        data.path(),
+        Arc::new(HttpModel::new(endpoint, "fixture".into(), None).unwrap()),
+        Limits {
+            model_concurrency: 1,
+            watchdog_disable: true,
+            max_completion_retries: 0,
+            max_empty_completion_retries: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let slow = engine
+        .create(data.path().to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let fast = engine
+        .create(data.path().to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    engine
+        .start(&slow.id, vec![Input::text("slow-rejection-fixture")])
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), awaiting_body.notified())
+        .await
+        .unwrap();
+    engine
+        .start(&fast.id, vec![Input::text("healthy-admission-fixture")])
+        .await
+        .unwrap();
+    let (slow, fast) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(engine.wait(&slow.id), engine.wait(&fast.id))
+    })
+    .await
+    .unwrap();
+    assert_eq!(fast.unwrap().turns[0].status, TurnStatus::Completed);
+    let error = slow.unwrap().turns[0]
+        .error
+        .clone()
+        .unwrap()
+        .outcome
+        .unwrap();
+    assert_eq!(error.details.unwrap()["code"], "insufficient_quota");
+    assert_eq!(slow_count.load(Ordering::SeqCst), 1);
+    engine.shutdown().await;
+    server.abort();
+    let _ = server.await;
+}

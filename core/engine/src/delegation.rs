@@ -290,8 +290,7 @@ impl Engine {
                 .filter(|a| !a.sealed && !a.cancel.is_cancelled())
                 .ok_or(Error::Conflict)?;
             if parent.depth >= self.limits.max_agent_depth
-                || active.children.len() + active.isolated_children
-                    >= self.limits.max_children_per_turn
+                || active.child_count() >= self.limits.max_children_per_turn
             {
                 return Err(Error::Exhausted("child admission exhausted".into()));
             }
@@ -580,9 +579,7 @@ impl Engine {
                         .as_mut()
                         .filter(|a| a.id == turn_id && !a.sealed && !a.cancel.is_cancelled())
                         .ok_or(Error::Conflict)?;
-                    if active.children.len() + active.isolated_children
-                        >= self.limits.max_children_per_turn
-                    {
+                    if active.child_count() >= self.limits.max_children_per_turn {
                         return Err(Error::Exhausted(
                             "child admission exhausted during capability check".into(),
                         ));
@@ -598,7 +595,7 @@ impl Engine {
                     .goal_for_owner(&format!("{}/{}", request.parent_thread_id, turn_id))
                     .await;
                 // 冻结基线必须与当前工作区写入互斥；释放后作者在私有工作区运行。
-                let _workspace = tokio::select! {biased;
+                let workspace = tokio::select! {biased;
                     _=token.cancelled()=>return Err(Error::Closed),
                     guard=self.workspace_gate.clone().write_owned()=>guard,
                 };
@@ -610,8 +607,7 @@ impl Engine {
                     self.register_task_execution(&owner, &record.execution_id, &reference)
                         .await?;
                 }
-                service
-                    .start_with_goal(key, start, token, budget)
+                self.admit_workgroup(&service, key, start, token, budget, workspace)
                     .await
                     .map_err(invalid)?;
                 if self
@@ -636,7 +632,9 @@ impl Engine {
                         .collect::<Vec<_>>()
                         .join("\n")
                 );
-                let result = self.spawn_task_worker(&parent, &args).await?;
+                let result = self
+                    .spawn_task_worker(&parent, &turn_id, &args, Some(&owner))
+                    .await?;
                 Ok(ExecutionRef::Thread {
                     thread_id: result["threadId"]
                         .as_str()

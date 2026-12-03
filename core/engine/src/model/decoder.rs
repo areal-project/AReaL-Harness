@@ -399,6 +399,29 @@ pub(super) struct ResponsesDecoder {
     pending_error: Option<anyhow::Error>,
 }
 
+// 服务端分配的 item id、状态及空数组不证明已经生成内容；不让这些占位项缩短首响等待。
+fn item_has_output(item: &Value) -> bool {
+    let nonempty = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    let parts = |field: &str, kind: &str, text: &str| {
+        item[field]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|v| v["type"] == kind && nonempty(&v[text])))
+    };
+    match item["type"].as_str() {
+        Some("message") => {
+            parts("content", "output_text", "text") || parts("content", "refusal", "refusal")
+        }
+        Some("reasoning") => {
+            nonempty(&item["encrypted_content"])
+                || parts("summary", "summary_text", "text")
+                || parts("content", "reasoning_text", "text")
+        }
+        Some("function_call") => nonempty(&item["name"]) || nonempty(&item["arguments"]),
+        Some("image_generation_call") => nonempty(&item["result"]),
+        _ => false,
+    }
+}
+
 impl ResponsesDecoder {
     #[cfg(test)]
     pub(super) fn new(limits: ToolCallLimits) -> Self {
@@ -775,9 +798,7 @@ impl ResponsesDecoder {
                 )?;
             }
             "response.output_item.added" => {
-                if event["item"]["type"] == "function_call" {
-                    self.progress = true;
-                }
+                self.progress |= item_has_output(&event["item"]);
                 self.visible.output_item(
                     &event["item"],
                     event["output_index"].as_u64(),
@@ -798,14 +819,12 @@ impl ResponsesDecoder {
                 )?;
             }
             "response.function_call_arguments.delta" | "response.function_call_arguments.done" => {
-                if event
-                    .get("delta")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty())
-                    || event["type"] == "response.function_call_arguments.done"
-                {
-                    self.progress = true;
-                }
+                let field = if event["type"] == "response.function_call_arguments.done" {
+                    "arguments"
+                } else {
+                    "delta"
+                };
+                self.progress |= event[field].as_str().is_some_and(|s| !s.is_empty());
             }
             "response.audio.delta" => {
                 if let Some(delta) = event["delta"].as_str() {
@@ -830,11 +849,11 @@ impl ResponsesDecoder {
                 }
             }
             "response.output_item.done" => {
-                self.progress = true;
                 let item = &event["item"];
                 self.record_item(item, event["output_index"].as_u64(), output)?;
                 self.visible
                     .output_item(item, event["output_index"].as_u64(), true, output)?;
+                self.progress |= item_has_output(item);
                 if item["type"] == "image_generation_call"
                     && let Some(result) = item["result"].as_str()
                 {

@@ -1732,7 +1732,124 @@ struct CommandFixture {
 }
 
 struct CapacityModel {
-    barrier: tokio::sync::Barrier,
+    workers: usize,
+    arrivals: tokio::sync::watch::Sender<std::collections::BTreeSet<usize>>,
+}
+
+impl CapacityModel {
+    fn new(workers: usize) -> Self {
+        Self {
+            workers,
+            arrivals: tokio::sync::watch::Sender::new(Default::default()),
+        }
+    }
+
+    async fn wait_for_first_workers(&self, index: usize) -> Result<()> {
+        anyhow::ensure!(index < self.workers, "unexpected capacity worker {index}");
+        let mut changes = self.arrivals.subscribe();
+        let mut duplicate = false;
+        self.arrivals.send_if_modified(|workers| {
+            if workers.len() == self.workers {
+                return false;
+            }
+            duplicate = !workers.insert(index);
+            !duplicate
+        });
+        anyhow::ensure!(
+            !duplicate,
+            "worker {index} arrived twice before the initial cohort filled"
+        );
+        // 开闩前被取消的请求不能占位；一旦到齐就永久打开，单个重试不应等待第二代伙伴。
+        let _arrival = CapacityArrival(self, index);
+        changes
+            .wait_for(|workers| workers.len() == self.workers)
+            .await?;
+        Ok(())
+    }
+
+    fn failure_facts(&self, record: &workgroup::Record) -> serde_json::Value {
+        let brief = |s: &str| {
+            s.chars()
+                .filter(|c| !c.is_control())
+                .take(160)
+                .collect::<String>()
+        };
+        let unfinished: Vec<_> = record
+            .tasks
+            .iter()
+            .filter(|task| task.status != workgroup::TaskStatus::Integrated)
+            .take(self.workers)
+            .map(|task| {
+                serde_json::json!([
+                    task.spec.id,
+                    task.generation,
+                    task.status,
+                    brief(&task.feedback)
+                ])
+            })
+            .collect();
+        let errors: Vec<_> = record
+            .history
+            .iter()
+            .filter_map(|attempt| {
+                let error = attempt.error.as_deref().or_else(|| {
+                    attempt
+                        .check
+                        .as_ref()
+                        .filter(|check| !check.passed)
+                        .map(|check| check.output.as_str())
+                })?;
+                Some(serde_json::json!([
+                    attempt.task,
+                    attempt.generation,
+                    attempt.status,
+                    brief(error)
+                ]))
+            })
+            .take(8)
+            .collect();
+        serde_json::json!({"status":record.status, "error":record.error.as_deref().map(brief),
+            "workersWaitingOrLatched":&*self.arrivals.borrow(), "peakWorkers":record.peak_workers,
+            "repairs":record.repairs, "unfinished":unfinished, "attemptErrors":errors})
+    }
+}
+
+struct CapacityArrival<'a>(&'a CapacityModel, usize);
+
+impl Drop for CapacityArrival<'_> {
+    fn drop(&mut self) {
+        let Self(model, id) = self;
+        model
+            .arrivals
+            .send_if_modified(|workers| workers.len() < model.workers && workers.remove(id));
+    }
+}
+
+#[tokio::test]
+async fn capacity_fixture_counts_distinct_waiters_once_and_allows_a_lone_retry() {
+    use futures_util::{FutureExt, poll};
+    let gate = CapacityModel::new(2);
+    // 丢弃未开闩的第一个 worker 后，不能凭其旧身份提前放行。
+    assert!(gate.wait_for_first_workers(1).now_or_never().is_none());
+    let first = gate.wait_for_first_workers(0);
+    tokio::pin!(first);
+    assert!(poll!(&mut first).is_pending());
+    assert!(
+        gate.wait_for_first_workers(0)
+            .now_or_never()
+            .unwrap()
+            .is_err()
+    );
+    assert!(poll!(&mut first).is_pending());
+    gate.wait_for_first_workers(1)
+        .now_or_never()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(poll!(&mut first), std::task::Poll::Ready(Ok(()))));
+    gate.wait_for_first_workers(0)
+        .now_or_never()
+        .unwrap()
+        .unwrap();
 }
 
 #[async_trait]
@@ -1764,7 +1881,7 @@ impl areal_engine::model::Model for CapacityModel {
                 .find_map(|line| line.strip_prefix("CAPACITY_FILE:"))
                 .unwrap()
                 .parse()?;
-            self.barrier.wait().await;
+            self.wait_for_first_workers(index).await?;
             ModelEvent::ToolCall(ToolCall { id: "write".into(), name: "run_command".into(), arguments: serde_json::json!({
                 "argv":["/bin/sh","-c",format!("echo $$ > .scratch/pid; printf '%s' {index} > m{index}.txt; test \"$(cat m{index}.txt)\" = {index}")],"cwd":"workspace://repo","timeoutMs":10000
             }).to_string() })
@@ -1797,14 +1914,9 @@ async fn thirty_two_real_runtimes_isolate_writes_and_settle_before_final_publica
         })
         .collect();
     let group = Workgroup::create(&root, plan(tasks), &base, Strategy::Contract).unwrap();
-    let model = SharedModel::new(
-        Arc::new(CapacityModel {
-            barrier: tokio::sync::Barrier::new(32),
-        }),
-        32,
-        64,
-    )
-    .unwrap();
+    let fixture = Arc::new(CapacityModel::new(32));
+    let model = SharedModel::new(fixture.clone(), 32, 64).unwrap();
+    let control = group.control();
     let executor = Arc::new(
         NativeExecutor::new(
             model,
@@ -1836,9 +1948,14 @@ async fn thirty_two_real_runtimes_isolate_writes_and_settle_before_final_publica
         ),
     )
     .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(record.status, "completed", "{:?}", record.error);
+    .unwrap_or_else(|e| panic!("{e}: {}", fixture.failure_facts(&control.read())))
+    .unwrap_or_else(|e| panic!("{e}: {}", fixture.failure_facts(&control.read())));
+    assert_eq!(
+        record.status,
+        "completed",
+        "{}",
+        fixture.failure_facts(&record)
+    );
     assert_eq!(record.peak_workers, 32);
     assert_eq!(record.repairs, 0);
     assert_eq!(tree::load(&root, &record.head).unwrap().len(), 32);

@@ -152,161 +152,148 @@ async fn check_new_observation(initially_unversionable: bool) -> anyhow::Result<
     result?
 }
 
-#[tokio::test]
-async fn compacted_conflict_still_blocks_premature_write_and_recovers_after_fresh_observed_read()
--> anyhow::Result<()> {
-    for compaction in [false, true] {
-        run_compaction_recheck_pair(compaction).await?;
-    }
-    Ok(())
+#[derive(Clone, Copy, PartialEq)]
+enum HistoryPressure {
+    None,
+    Storage,
+    Semantic,
 }
 
-async fn run_compaction_recheck_pair(compaction: bool) -> anyhow::Result<()> {
-    struct CompactingWriter {
-        round: AtomicUsize,
-        sampling: tokio::sync::Semaphore,
-        resume: tokio::sync::Semaphore,
+struct ArchivingWriter {
+    pressure: HistoryPressure,
+    round: AtomicUsize,
+    sampled: tokio::sync::mpsc::UnboundedSender<usize>,
+    resume: tokio::sync::Semaphore,
+}
+
+#[async_trait::async_trait]
+impl Model for ArchivingWriter {
+    fn name(&self) -> &str {
+        "workspace-archive-recheck-test"
     }
-    #[async_trait::async_trait]
-    impl Model for CompactingWriter {
-        fn name(&self) -> &str {
-            "workspace-compaction-recheck-test"
+
+    fn capabilities(&self) -> model::ModelCapabilities {
+        let mut caps = model::ModelCapabilities::text();
+        caps.context_window_tokens = Some(128_000);
+        caps
+    }
+
+    fn history_thinking(&self) -> model::HistoryThinking {
+        model::HistoryThinking::Omit
+    }
+
+    async fn chat_for(
+        &self,
+        messages: Vec<Message>,
+        _tools: Vec<Value>,
+        purpose: model::RequestPurpose,
+    ) -> anyhow::Result<ModelStream> {
+        if purpose == model::RequestPurpose::Summary {
+            return Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("Checkpoint summary preserving task goal."),
+            )])));
         }
-        fn capabilities(&self) -> model::ModelCapabilities {
-            let mut caps = model::ModelCapabilities::text();
-            caps.context_window_tokens = Some(128_000);
-            caps
+        self.stream(messages).await
+    }
+
+    async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<ModelStream> {
+        if messages
+            .iter()
+            .any(|m| m.role == "user" && m.text_content() == "hold-parent")
+        {
+            return Ok(Box::pin(futures_util::stream::pending()));
         }
-        async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<ModelStream> {
-            self.chat_with_limits(
-                messages,
-                vec![],
-                model::RequestPurpose::Solve,
-                model::ToolCallLimits::default(),
-                None,
-            )
-            .await
+        let make = |id: &str, name: &str, args: Value| {
+            ModelEvent::ToolCall(ToolCall {
+                id: id.into(),
+                name: name.into(),
+                arguments: args.to_string(),
+            })
+        };
+        let saw = |role: &str, call_id: Option<&str>, evidence: &str| {
+            messages.iter().any(|m| {
+                m.role == role
+                    && m.tool_call_id.as_deref() == call_id
+                    && m.text_content().contains(evidence)
+            })
+        };
+        let round = self.round.fetch_add(1, Ordering::SeqCst);
+        let mut events = vec![];
+        if (1..=3).contains(&round) {
+            self.sampled.send(round)?;
+            self.resume.acquire().await?.forget();
         }
-        async fn chat(
-            &self,
-            messages: Vec<Message>,
-            tools: Vec<Value>,
-        ) -> anyhow::Result<ModelStream> {
-            self.chat_with_limits(
-                messages,
-                tools,
-                model::RequestPurpose::Solve,
-                model::ToolCallLimits::default(),
-                None,
-            )
-            .await
-        }
-        async fn chat_for(
-            &self,
-            messages: Vec<Message>,
-            tools: Vec<Value>,
-            purpose: model::RequestPurpose,
-        ) -> anyhow::Result<ModelStream> {
-            self.chat_with_limits(
-                messages,
-                tools,
-                purpose,
-                model::ToolCallLimits::default(),
-                None,
-            )
-            .await
-        }
-        async fn chat_limited(
-            &self,
-            messages: Vec<Message>,
-            tools: Vec<Value>,
-            purpose: model::RequestPurpose,
-            cap: Option<u64>,
-        ) -> anyhow::Result<ModelStream> {
-            self.chat_with_limits(
-                messages,
-                tools,
-                purpose,
-                model::ToolCallLimits::default(),
-                cap,
-            )
-            .await
-        }
-        async fn chat_with_limits(
-            &self,
-            messages: Vec<Message>,
-            _tools: Vec<Value>,
-            purpose: model::RequestPurpose,
-            _limits: model::ToolCallLimits,
-            _cap: Option<u64>,
-        ) -> anyhow::Result<ModelStream> {
-            if purpose == model::RequestPurpose::Summary {
-                return Ok(Box::pin(futures_util::stream::iter([Ok(
-                    ModelEvent::text("Checkpoint summary preserving task goal."),
-                )])));
+        if round <= 2 {
+            // 两轮不可回放推理才触发热存储滚动；可见正文则触发真正的模型上下文压缩。
+            match self.pressure {
+                HistoryPressure::Storage => events.push(ModelEvent::reasoning("r".repeat(580_000))),
+                HistoryPressure::Semantic => events.push(ModelEvent::text("padding ".repeat(2000))),
+                HistoryPressure::None => {}
             }
-            if messages
-                .iter()
-                .any(|m| m.role == "user" && m.text_content() == "hold-parent")
-            {
-                return Ok(Box::pin(futures_util::stream::pending()));
-            }
-            let make = |id: &str, name: &str, args: Value| {
-                Ok(ModelEvent::ToolCall(ToolCall {
-                    id: id.into(),
-                    name: name.into(),
-                    arguments: args.to_string(),
-                }))
-            };
-            let events = match self.round.fetch_add(1, Ordering::SeqCst) {
-                0 => {
-                    self.sampling.add_permits(1);
-                    self.resume.acquire().await?.forget();
-                    vec![make(
-                        "first-conflict",
-                        "fs_create",
-                        json!({"path":"stale","text":"stale"}),
-                    )]
-                }
-                1 => {
-                    // 观察到冲突后输出大段思考/说明以触发下一轮请求前的上下文压缩，并同时验证未读之前的写仍被拒绝。
-                    vec![
-                        Ok(ModelEvent::text("padding ".repeat(2000))),
-                        make(
-                            "before-read",
-                            "fs_create",
-                            json!({"path":"premature","text":"blocked"}),
+        }
+        match round {
+            0 => events.push(make("warm", "fs_read", json!({"path":"input"}))),
+            1 => events.push(make(
+                "first-conflict",
+                "fs_create",
+                json!({"path":"stale","text":"stale"}),
+            )),
+            2 => {
+                anyhow::ensure!(
+                    saw("user", None, "inspect-after-conflict")
+                        && saw(
+                            "tool",
+                            Some("first-conflict"),
+                            "WORKSPACE_CHANGED_BEFORE_EXECUTION"
                         ),
-                    ]
-                }
-                2 => vec![
+                    "model request missing conflict or steer"
+                );
+                events.extend([
                     make("fresh-read", "fs_read", json!({"path":"input"})),
                     make(
                         "same-read-round",
                         "fs_create",
-                        json!({"path":"premature-same-round","text":"blocked"}),
+                        json!({"path":"premature","text":"blocked"}),
                     ),
-                ],
-                3 => {
-                    anyhow::ensure!(
-                        messages.iter().any(|m| m.role == "tool"
-                            && m.tool_call_id.as_deref() == Some("fresh-read")
-                            && m.text_content().contains("new-data")),
-                        "fresh read receipt missing in round 3"
-                    );
-                    vec![make(
-                        "post-read-write",
-                        "fs_create",
-                        json!({"path":"delivered","text":"fresh"}),
-                    )]
-                }
-                4 => vec![Ok(ModelEvent::text("done"))],
-                _ => anyhow::bail!("unexpected extra round"),
-            };
-            Ok(Box::pin(futures_util::stream::iter(events)))
+                ]);
+            }
+            3 => {
+                anyhow::ensure!(
+                    saw("user", None, "inspect-after-read")
+                        && saw("tool", Some("fresh-read"), "new-data"),
+                    "model request missing fresh read or steer"
+                );
+                events.push(make(
+                    "post-read-write",
+                    "fs_create",
+                    json!({"path":"delivered","text":"fresh"}),
+                ));
+            }
+            4 => events.push(ModelEvent::text("done")),
+            _ => anyhow::bail!("unexpected solve round {round}"),
         }
+        Ok(Box::pin(futures_util::stream::iter(
+            events.into_iter().map(Ok),
+        )))
     }
+}
 
+#[tokio::test]
+async fn workspace_recovery_crosses_storage_roll_and_steer() -> anyhow::Result<()> {
+    run_archiving_writer(HistoryPressure::Storage).await
+}
+
+#[tokio::test]
+async fn workspace_recovery_crosses_semantic_compaction_and_steer() -> anyhow::Result<()> {
+    run_archiving_writer(HistoryPressure::Semantic).await
+}
+
+#[tokio::test]
+async fn workspace_recovery_without_compaction_with_steer() -> anyhow::Result<()> {
+    run_archiving_writer(HistoryPressure::None).await
+}
+
+async fn run_archiving_writer(pressure: HistoryPressure) -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let workspace = temp.path().join("repo");
     std::fs::create_dir(&workspace)?;
@@ -322,16 +309,24 @@ async fn run_compaction_recheck_pair(compaction: bool) -> anyhow::Result<()> {
         true,
     )
     .await?;
-    let model = Arc::new(CompactingWriter {
+    let (sampled, mut rounds) = tokio::sync::mpsc::unbounded_channel();
+    let model = Arc::new(ArchivingWriter {
+        pressure,
         round: AtomicUsize::new(0),
-        sampling: tokio::sync::Semaphore::new(0),
+        sampled,
         resume: tokio::sync::Semaphore::new(0),
     });
     let limits = Limits {
-        context_compaction_enabled: compaction,
-        context_auto_compaction: compaction,
-        context_window_bytes: if compaction { 6_000 } else { 0 },
-        context_recent_bytes: if compaction { 256 } else { 0 },
+        context_compaction_enabled: pressure != HistoryPressure::None,
+        context_auto_compaction: pressure != HistoryPressure::None,
+        context_window_bytes: if pressure == HistoryPressure::Semantic {
+            6_000
+        } else {
+            0
+        },
+        context_recent_bytes: 256,
+        max_completion_retries: 0,
+        max_empty_completion_retries: 0,
         ..Limits::default()
     };
     let engine = Engine::open_with_runtime(
@@ -346,68 +341,123 @@ async fn run_compaction_recheck_pair(compaction: bool) -> anyhow::Result<()> {
             command_scratch: None,
         },
     )?;
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+    let scenario = async {
         let parent = engine.create(workspace.display().to_string()).await?;
         let parent_turn = engine
             .start(&parent.id, vec![Input::text("hold-parent")])
             .await?;
         let record = engine
             .delegate(serde_json::from_value(json!({
-                "requestId": "recheck-compact",
+                "requestId": "recheck-archive",
                 "parentThreadId": parent.id,
-                "input": [{"type": "text", "text": "inspect-and-write"}],
+                "input": [{"type":"text","text":"inspect-and-write"}],
                 "intent": "modify",
                 "delivery": "changes",
                 "writes": ["delivered"],
                 "requiresCurrentEnvironment": true
             }))?)
             .await?;
-        model.sampling.acquire().await?.forget();
-        std::fs::write(workspace.join("input"), "new-data")?;
-        model.resume.add_permits(1);
         let child_id = record["threadId"].as_str().unwrap();
-        let done = engine.wait(child_id).await?;
-        let hot = engine
-            .raw_cell(child_id)
-            .await?
-            .state
-            .lock()
-            .await
-            .thread
-            .clone();
-        if compaction {
+        let cell = engine.raw_cell(child_id).await?;
+        let mut events = engine.subscribe(child_id).await?;
+        let mut after_conflict = 0;
+        for (round, call_id, steer) in [
+            (1, "first-conflict", "inspect-after-conflict"),
+            (2, "same-read-round", "inspect-after-read"),
+        ] {
+            anyhow::ensure!(rounds.recv().await == Some(round), "round {round} missing");
+            if round == 1 {
+                std::fs::write(workspace.join("input"), "new-data")?;
+            } else {
+                let state = cell.state.lock().await;
+                after_conflict = state.thread.history_archive.as_ref().map_or(0, |a| a.items);
+                anyhow::ensure!(
+                    (after_conflict > 0) == (pressure != HistoryPressure::None),
+                    "wrong archive trigger before conflict observation: {after_conflict}"
+                );
+                anyhow::ensure!(
+                    state.thread.context_checkpoint.is_some()
+                        == (pressure == HistoryPressure::Semantic)
+                );
+                anyhow::ensure!(
+                    state
+                        .active
+                        .as_ref()
+                        .unwrap()
+                        .workspace_conflict_call
+                        .as_deref()
+                        == Some("first-conflict"),
+                    "dispatched but not yet accepted solve request consumed the conflict"
+                );
+            }
+            // 将 steer 排在写意图之后和结果确认之前；依赖真实 journal 事件，而不是时序延迟。
+            let transition = cell.workspace_transition.lock().await;
+            model.resume.add_permits(1);
+            let turn_id = loop {
+                let event = events.recv().await?;
+                if event["method"] == "item/started" && event["params"]["item"]["callId"] == call_id
+                {
+                    break event["params"]["turnId"]
+                        .as_str()
+                        .context("missing started Turn")?
+                        .to_owned();
+                }
+            };
+            engine
+                .steer(child_id, &turn_id, vec![Input::text(steer)])
+                .await?;
+            drop(transition);
+        }
+        anyhow::ensure!(rounds.recv().await == Some(3));
+        {
+            let state = cell.state.lock().await;
+            let active = state.active.as_ref().unwrap();
             anyhow::ensure!(
-                hot.history_archive.is_some()
-                    && hot.context_checkpoint.is_some()
-                    && !hot.turns[0].items.iter().any(|item| matches!(
+                active.workspace_conflict_call.is_none() && active.workspace_recheck.is_some(),
+                "the successful request must consume the conflict, not the next fresh read"
+            );
+            if pressure != HistoryPressure::None {
+                let count = state.thread.history_archive.as_ref().map_or(0, |a| a.items);
+                let hot = &state.thread.turns.last().unwrap().items;
+                let has_conflict = hot.iter().any(|item| {
+                    matches!(
                         item,
                         Item::DynamicToolCall { call_id, .. } if call_id == "first-conflict"
-                    )),
-                "expected context compaction to archive first-conflict out of hot items: archive={:?}, checkpoint={:?}, hot_items={:?}",
-                hot.history_archive,
-                hot.context_checkpoint.is_some(),
-                hot.turns[0].items
-            );
+                    )
+                });
+                anyhow::ensure!(
+                    count > after_conflict && !has_conflict,
+                    "acknowledged conflict did not move to cold history: {after_conflict} -> {count}"
+                );
+            }
         }
-        for forbidden in ["stale", "premature", "premature-same-round"] {
+        model.resume.add_permits(1);
+        let done = engine.wait(child_id).await?;
+        let receipts = &done.turns.last().unwrap().items;
+        for (id, succeeded) in [
+            ("first-conflict", false),
+            ("fresh-read", true),
+            ("same-read-round", false),
+            ("post-read-write", true),
+        ] {
             anyhow::ensure!(
-                !workspace.join(forbidden).exists(),
-                "compaction={compaction}: forbidden write {forbidden} touched disk"
+                receipts.iter().any(|item| matches!(
+                    item,
+                    Item::DynamicToolCall {call_id, success, ..} if call_id == id && *success == Some(succeeded)
+                )), "missing expected receipt: {id} success={succeeded}"
             );
         }
         anyhow::ensure!(
-            std::fs::read(workspace.join("delivered"))
-                .map(|b| b == b"fresh")
-                .unwrap_or(false),
-            "compaction={compaction}: post-read write failed to execute; hot items={:?}",
-            done.turns[0].items
+            !workspace.join("stale").exists() && !workspace.join("premature").exists(),
+            "a write before the recovery observation touched disk"
         );
+        anyhow::ensure!(std::fs::read(workspace.join("delivered"))? == b"fresh");
         engine.interrupt(&parent.id, &parent_turn.id).await?;
         Ok::<_, anyhow::Error>(())
-    })
-    .await;
-    model.resume.add_permits(1);
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(35), scenario).await;
+    model.resume.add_permits(3);
     engine.shutdown().await;
     client.shutdown().await?;
-    outcome?
+    result?
 }

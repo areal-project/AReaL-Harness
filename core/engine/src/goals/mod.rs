@@ -207,9 +207,9 @@ impl Engine {
         request: GoalCreate,
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
-            let cell = engine.cell(&request.thread_id).await?;
-            let mut state = cell.state.lock().await;
+            let cell = engine.raw_cell(&request.thread_id).await?;
+            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            cell.ensure_unarchived(&state)?;
             if state.thread.is_side() {
                 return Err(Error::Invalid("SIDE_POLICY_VIOLATION".into()));
             }
@@ -388,7 +388,9 @@ impl Engine {
         expected_task: Option<(String, u64)>,
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
+            let cell = engine.raw_cell(&request.thread_id).await?;
+            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            cell.ensure_unarchived(&state)?;
             // Task 和 Goal 的用户控制共享此锁；旧调度快照不能撤销刚受理的控制。
             // 检查返回即释放 Task 锁，之后仍按既有顺序获取 Thread/Task 锁。
             if let Some((task_id, revision)) = &expected_task
@@ -398,8 +400,6 @@ impl Engine {
             {
                 return Err(Error::Conflict);
             }
-            let cell = engine.cell(&request.thread_id).await?;
-            let mut state = cell.state.lock().await;
             if state.thread.is_side() {
                 return Err(Error::Invalid("SIDE_POLICY_VIOLATION".into()));
             }

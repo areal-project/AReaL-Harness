@@ -2,13 +2,10 @@
 use super::*;
 use futures_util::SinkExt;
 use std::{collections::HashMap, sync::Arc, time::Instant};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
-    tungstenite::{Message as WsMessage, client::IntoClientRequest},
-};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message as WsMessage};
+mod handshake;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Socket = WebSocketStream<reqwest::Upgraded>;
 type Owner = (String, String);
 const MAX_SESSIONS: usize = 16;
 const MAX_POOL_BYTES: usize = 32 * 1024 * 1024;
@@ -166,133 +163,12 @@ impl HttpModel {
         let socket = if let Some(socket) = cached_socket {
             socket
         } else {
-            let mut url = reqwest::Url::parse(&self.endpoint)?;
-            let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
-            url.set_scheme(scheme)
-                .map_err(|_| anyhow::anyhow!("invalid WebSocket scheme"))?;
-            let mut request = url.as_str().into_client_request()?;
-            request.headers_mut().insert(
-                "OpenAI-Beta",
-                "responses_websockets=2026-02-06".parse().unwrap(),
-            );
-            // 与 Codex 的 Responses 会话标识一致；只发送 Core 生成的身份，不推断后端路由。
-            if purpose == RequestPurpose::Solve
-                && let Some((thread, _)) = &owner
-            {
-                let value = thread
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("invalid thread identity header"))?;
-                request.headers_mut().insert("session-id", value);
-                request.headers_mut().insert(
-                    "thread-id",
-                    thread
-                        .parse()
-                        .map_err(|_| anyhow::anyhow!("invalid thread identity header"))?,
-                );
-            }
-            if let Some(key) = &self.key {
-                request.headers_mut().insert(
-                    "Authorization",
-                    format!("Bearer {key}")
-                        .parse()
-                        .map_err(|_| anyhow::anyhow!("invalid model credential"))?,
-                );
-            }
-            // 明确选择本连接的 crypto provider；workspace 同时链接 ring/aws-lc，不能依赖全局推断。
-            let connector = if scheme == "wss" {
-                let certificates = rustls_native_certs::load_native_certs();
-                let mut roots = rustls::RootCertStore::empty();
-                roots.add_parsable_certificates(certificates.certs);
-                anyhow::ensure!(!roots.is_empty(), "no system TLS trust roots available");
-                let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-                    rustls::crypto::ring::default_provider(),
-                ))
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-                Some(tokio_tungstenite::Connector::Rustls(Arc::new(config)))
-            } else {
-                None
-            };
-            let result = tokio::time::timeout(
-                Duration::from_secs(10),
-                tokio_tungstenite::connect_async_tls_with_config(
-                    request,
-                    Some({
-                        let mut config =
-                            tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-                        config.max_message_size = Some(MAX_SSE_BYTES);
-                        config.max_frame_size = Some(MAX_SSE_BYTES);
-                        config
-                    }),
-                    false,
-                    connector,
-                ),
-            )
-            .await;
-            match result {
-                Ok(Ok((socket, response))) => {
-                    audit.value["httpStatus"] = json!(response.status().as_u16());
-                    socket
-                }
-                Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
-                    let status = reqwest::StatusCode::from_u16(response.status().as_u16()).unwrap();
-                    let request_id = response
-                        .headers()
-                        .get("x-request-id")
-                        .and_then(|v| v.to_str().ok())
-                        .filter(|v| {
-                            !v.is_empty()
-                                && v.len() <= 128
-                                && v.bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                        })
-                        .map(str::to_owned);
-                    let detail = response
-                        .body()
-                        .as_deref()
-                        .filter(|bytes| bytes.len() <= 64 * 1024)
-                        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-                        .map(|value| {
-                            StreamError::from_value(
-                                value.get("error").unwrap_or(&value),
-                                "http_error",
-                            )
-                        });
-                    if let Some(detail) = &detail {
-                        audit.save_error_detail(&detail.private_detail.0);
-                        audit.value["streamError"] = json!(detail);
-                    }
-                    audit.value["httpStatus"] = json!(status.as_u16());
-                    audit.value["outcome"] = json!("failed");
-                    audit.value["error"] = json!("websocket handshake rejected");
-                    let error: anyhow::Error = match status {
-                        reqwest::StatusCode::REQUEST_TIMEOUT => {
-                            ModelFailure::ResponseTimeout.into()
-                        }
-                        reqwest::StatusCode::TOO_MANY_REQUESTS
-                            if !detail.as_ref().is_some_and(permanent_quota_exhausted) =>
-                        {
-                            ModelFailure::RateLimited.into()
-                        }
-                        s if s.is_server_error() => ModelFailure::Unavailable.into(),
-                        _ => HttpFailure {
-                            request_id,
-                            guidance: "",
-                            status,
-                            detail,
-                        }
-                        .into(),
-                    };
-                    audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
-                    return Err(error);
-                }
-                _ => {
-                    audit.value["outcome"] = json!("failed");
-                    audit.value["error"] = json!("websocket handshake failed");
-                    return Err(ModelFailure::Transport.into());
-                }
-            }
+            self.websocket_handshake(owner.as_ref(), purpose, &mut audit)
+                .await
+                .map_err(|error| {
+                    audit_http_error(&mut audit, &error);
+                    error
+                })?
         };
         audit.value["httpAttempts"] = json!(1);
         let mut socket = socket;
@@ -1043,7 +919,16 @@ mod expiry_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+        let model = HttpModel::with_protocol(
+            format!("http://{addr}/"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap();
+        let mut audit = audit::Audit::new(None, &json!({}), RequestPurpose::Solve);
+        let socket = model
+            .websocket_handshake(None, RequestPurpose::Solve, &mut audit)
             .await
             .unwrap();
         let mut pool = Pool::default();
@@ -1058,7 +943,8 @@ mod expiry_tests {
                 bytes: 2,
             },
         );
-        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+        let socket = model
+            .websocket_handshake(None, RequestPurpose::Solve, &mut audit)
             .await
             .unwrap();
         pool.insert(

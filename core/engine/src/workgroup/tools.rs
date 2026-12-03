@@ -185,19 +185,41 @@ impl Engine {
         cancel: CancellationToken,
     ) -> anyhow::Result<Value> {
         let engine = self.clone();
-        // 先排队源快照，再持生命周期锁；不能让等候作者的请求阻塞 drain 取消。
-        // 客户端断线后继续完成已受理的创建回执，避免释放准入后遗留未登记任务。
         tokio::spawn(async move {
-            let _workspace = engine.workspace_snapshot_guard(&cancel).await?;
-            let _admission = tokio::select! { biased;
-                _ = cancel.cancelled() => anyhow::bail!("Workgroup creation cancelled"),
-                _ = engine.shutdown.cancelled() => anyhow::bail!("Core is shutting down"),
-                guard = engine.desktop.lifecycle.gate.lock() => guard,
-            };
-            anyhow::ensure!(engine.accepting_work(), "Core is shutting down");
-            engine.workgroups()?.start(owner, request, cancel).await
+            let workspace = engine.workspace_snapshot_guard(&cancel).await?;
+            engine
+                .admit_workgroup(
+                    engine.workgroups()?,
+                    owner,
+                    request,
+                    cancel,
+                    None,
+                    workspace,
+                )
+                .await
         })
         .await?
+    }
+
+    pub(crate) async fn admit_workgroup(
+        &self,
+        service: &Arc<Service>,
+        owner: String,
+        request: Start,
+        cancel: CancellationToken,
+        budget: Option<Arc<crate::goals::Budget>>,
+        workspace: tokio::sync::OwnedRwLockWriteGuard<()>,
+    ) -> anyhow::Result<Value> {
+        let waiting = {
+            let _gate = tokio::select! { biased;
+                _ = cancel.cancelled() => anyhow::bail!("Workgroup creation cancelled"),
+                _ = self.shutdown.cancelled() => anyhow::bail!("Core is shutting down"),
+                guard = self.desktop.lifecycle.gate.lock() => guard,
+            };
+            anyhow::ensure!(self.accepting_work(), "Core is shutting down");
+            service.begin_start(owner, request, cancel, budget, Some(workspace))
+        };
+        waiting.await
     }
 
     pub fn workgroups(&self) -> anyhow::Result<&Arc<Service>> {
@@ -223,15 +245,16 @@ impl Engine {
                 let mut request = serde_json::from_value::<Start>(args.clone())?;
                 self.freeze_workgroup_models(owner, &mut request.plan)
                     .await?;
-                let _workspace = self.workspace_snapshot_guard(cancel).await?;
-                service
-                    .start_with_goal(
-                        owner.into(),
-                        request,
-                        cancel.clone(),
-                        self.goal_for_owner(owner).await,
-                    )
-                    .await?
+                let workspace = self.workspace_snapshot_guard(cancel).await?;
+                self.admit_workgroup(
+                    service,
+                    owner.into(),
+                    request,
+                    cancel.clone(),
+                    self.goal_for_owner(owner).await,
+                    workspace,
+                )
+                .await?
             }
             "workgroup_artifact" => {
                 #[derive(Deserialize)]
@@ -420,6 +443,210 @@ mod inheritance_tests {
                 output: "fixture".into(),
             })
         }
+    }
+    struct CountStarts(Arc<AtomicUsize>);
+    impl super::super::service::Factory for CountStarts {
+        fn executor(
+            &self,
+            _: &Path,
+            _: &super::super::service::Policy,
+        ) -> anyhow::Result<Arc<dyn super::super::Executor>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(SnapshotFixture))
+        }
+    }
+    fn snapshot_start_fixture() -> (
+        tempfile::TempDir,
+        Arc<Engine>,
+        Arc<Service>,
+        Arc<AtomicUsize>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let engine = Engine::open(
+            &dir.path().join("engine"),
+            Arc::new(Pending),
+            Limits::default(),
+        )
+        .unwrap();
+        let starts = Arc::new(AtomicUsize::new(0));
+        let service = Service::open(
+            &dir.path().join("groups"),
+            &workspace,
+            super::super::service::Policy {
+                allowed_writes: vec!["result.txt".into()],
+                allowed_directories: vec![],
+                checks: vec![vec!["true".into()]],
+                workers: 1,
+                verifiers: 1,
+                active_groups: 2,
+                timeout_seconds: 10,
+                command_timeout_ms: 1000,
+                max_model_requests: 4,
+            },
+            Arc::new(CountStarts(starts.clone())),
+        )
+        .unwrap();
+        engine.attach_workgroups(service.clone()).unwrap();
+        (dir, engine, service, starts)
+    }
+    fn snapshot_start_request(key: &str) -> Start {
+        serde_json::from_value(json!({"requestId":key,"plan":{"objective":"inspect","tasks":[{"id":"child","instruction":"inspect","writes":["result.txt"]}]}})).unwrap()
+    }
+    #[tokio::test]
+    async fn slow_workgroup_snapshot_admits_unrelated_turn_and_same_key_is_not_replayed() {
+        let (_dir, engine, service, starts) = snapshot_start_fixture();
+        let other = engine
+            .create(service.workspace().display().to_string())
+            .await
+            .unwrap();
+        let timeout = Duration::from_secs(3);
+        let (hit, release) = service.pause_next_snapshot();
+        let owned = engine.clone();
+        let rpc = tokio::spawn(async move {
+            owned
+                .start_workgroup(
+                    "client".into(),
+                    snapshot_start_request("original"),
+                    CancellationToken::new(),
+                )
+                .await
+        });
+        tokio::time::timeout(timeout, hit).await.unwrap().unwrap();
+        let turn = tokio::time::timeout(
+            timeout,
+            engine.start(&other.id, vec![Input::text("unrelated")]),
+        )
+        .await
+        .expect("实际已进入源快照后，B 仍须能持久开轮")
+        .unwrap();
+        engine.interrupt(&other.id, &turn.id).await.unwrap();
+        tokio::time::timeout(timeout, engine.wait(&other.id))
+            .await
+            .expect("B 不应等待其它 owner 的准备")
+            .unwrap();
+        assert_eq!(service.list().await, json!([]));
+        let busy = engine.server_status().await;
+        assert!(
+            busy["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["kind"] == "workgroupPreparation" && r["count"] == 1),
+            "{busy}"
+        );
+        assert!(matches!(
+            tokio::time::timeout(timeout, engine.drain("ifIdle".into(), 10))
+                .await
+                .unwrap(),
+            Err(Error::Rejected(_))
+        ));
+        rpc.abort();
+        assert!(rpc.await.unwrap_err().is_cancelled());
+        let replay = engine.start_workgroup(
+            "client".into(),
+            snapshot_start_request("original"),
+            CancellationToken::new(),
+        );
+        tokio::pin!(replay);
+        assert!(futures_util::poll!(&mut replay).is_pending());
+        release.send(()).unwrap();
+        let replay = tokio::time::timeout(timeout, replay)
+            .await
+            .unwrap()
+            .unwrap();
+        let id = Service::request_id("client", "original").unwrap();
+        assert_eq!(replay["id"], id);
+        assert_eq!(service.list().await.as_array().unwrap().len(), 1);
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert!(
+            engine.server_status().await["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|resource| resource["kind"] != "workgroupPreparation")
+        );
+        engine.shutdown().await;
+    }
+    #[tokio::test]
+    async fn dropped_workgroup_tool_waiter_keeps_snapshot_lease_and_cancel_settles_original_owner()
+    {
+        let (_dir, engine, service, starts) = snapshot_start_fixture();
+        let thread = engine
+            .create(service.workspace().display().to_string())
+            .await
+            .unwrap();
+        let turn = engine
+            .start(&thread.id, vec![Input::text("owner")])
+            .await
+            .unwrap();
+        let owner = format!("{}/{}", thread.id, turn.id);
+        let timeout = Duration::from_secs(3);
+        let (hit, release) = service.pause_next_snapshot();
+        let (owned, owner_key) = (engine.clone(), owner.clone());
+        let tool = tokio::spawn(async move {
+            owned
+                .coordinate(
+                    &owner_key,
+                    "workgroup_start",
+                    &json!(snapshot_start_request("original")),
+                    &CancellationToken::new(),
+                )
+                .await
+        });
+        tokio::time::timeout(timeout, hit).await.unwrap().unwrap();
+        tool.abort();
+        assert!(tool.await.unwrap_err().is_cancelled());
+        assert!(
+            engine.workspace_gate.clone().try_write_owned().is_err(),
+            "等待者离开不能释放尚未冻结的源快照"
+        );
+        let original = service.settle_owner(&owner, false);
+        tokio::pin!(original);
+        assert!(
+            futures_util::poll!(&mut original).is_pending(),
+            "原 owner 尚未完成准备"
+        );
+        assert!(
+            tokio::time::timeout(timeout, service.settle_owner("unrelated", true))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+        let stopping = tokio::time::timeout(timeout, engine.drain("cancel".into(), 10))
+            .await
+            .expect("显式停止须可在快照未放行时关门并返回尚未结算")
+            .unwrap();
+        assert_eq!(stopping["draining"], true);
+        assert_eq!(stopping["restartSafe"], false);
+        assert_eq!(starts.load(Ordering::SeqCst), 0);
+        release.send(()).unwrap();
+        let records = tokio::time::timeout(timeout, original)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            records[0]["id"],
+            Service::request_id(&owner, "original").unwrap()
+        );
+        assert_eq!(records[0]["record"]["status"], "cancelled");
+        assert_eq!(records[0]["record"]["cleanupConfirmed"], true);
+        assert_eq!(
+            starts.load(Ordering::SeqCst),
+            0,
+            "已取消的准备不能在放行后首次派工"
+        );
+        assert!(
+            engine.server_status().await["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|resource| resource["kind"] != "workgroupPreparation")
+        );
+        engine.shutdown().await;
     }
     #[tokio::test]
     async fn legacy_snapshot_entries_wait_for_writer_without_blocking_lifecycle() {

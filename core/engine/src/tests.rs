@@ -898,17 +898,40 @@ impl Model for PendingModel {
 #[tokio::test]
 async fn dropping_a_create_waiter_does_not_abandon_the_reserved_session() {
     let dir = tempfile::tempdir().unwrap();
-    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let engine = Engine::open(
+        dir.path(),
+        Arc::new(PendingModel),
+        Limits {
+            max_threads: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
     let pause = engine.store.pause_writes().await;
     let owned = engine.clone();
     let request = tokio::spawn(async move { owned.create("/fixture".into()).await });
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while engine.threads.read().await.is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), engine.store.wait_for_paused_write())
+        .await
+        .unwrap();
+    assert!(
+        engine.threads.read().await.is_empty(),
+        "尚未落盘的 Cell 不能进目录"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), engine.list(None, 100, None))
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert!(
+        matches!(
+            engine.create("/other".into()).await,
+            Err(Error::Exhausted(_))
+        ),
+        "尚未发布的创建仍占最后一个名额"
+    );
     request.abort();
     let _ = request.await;
     drop(pause);
@@ -925,6 +948,96 @@ async fn dropping_a_create_waiter_does_not_abandon_the_reserved_session() {
     );
     assert_eq!(before[0].id, after[0].id);
     restored.shutdown().await;
+}
+
+#[tokio::test]
+async fn thread_creation_precommit_failure_releases_slot_and_preserves_no_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let saved = dir.path().join("saved");
+    let engine = Engine::open(
+        &data,
+        Arc::new(PendingModel),
+        Limits {
+            max_threads: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let pause = engine.store.pause_writes().await;
+    let owned = engine.clone();
+    let create = tokio::spawn(async move { owned.create("/fixture".into()).await });
+    tokio::time::timeout(Duration::from_secs(2), engine.store.wait_for_paused_write())
+        .await
+        .unwrap();
+    // 精确命中此次 snapshot rename 之前：存储路径临时变为普通文件。
+    std::fs::rename(&data, &saved).unwrap();
+    std::fs::write(&data, b"fixture").unwrap();
+    drop(pause);
+    assert!(matches!(create.await.unwrap(), Err(Error::Storage(_))));
+    std::fs::remove_file(&data).unwrap();
+    std::fs::rename(&saved, &data).unwrap();
+    assert!(engine.list(None, 100, None).await.unwrap().0.is_empty());
+    let replacement = engine.create("/replacement".into()).await.unwrap();
+    assert_eq!(
+        engine.store.read_thread(&replacement.id).await.unwrap().cwd,
+        "/replacement"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn thread_creation_loses_first_turn_to_explicit_drain_without_starting_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let pause = engine.store.pause_writes().await;
+    let owned = engine.clone();
+    let create = tokio::spawn(async move {
+        owned
+            .create_inner(
+                "/fixture".into(),
+                None,
+                Some((vec![Input::text("first")], owned.shutdown.child_token())),
+                vec![],
+                None,
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), engine.store.wait_for_paused_write())
+        .await
+        .unwrap();
+    let drain_engine = engine.clone();
+    let drain = tokio::spawn(async move { drain_engine.drain("cancel".into(), 3000).await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while engine.accepting_work() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("等待单个存储写入不能阻止显式关门");
+    drop(pause);
+    let (thread, turn) = create.await.unwrap().unwrap();
+    let turn = turn.unwrap();
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    assert!(turn.started_at.is_none());
+    assert!(
+        engine
+            .raw_cell(&thread.id)
+            .await
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .active
+            .is_none()
+    );
+    let saved = engine.store.read_thread(&thread.id).await.unwrap();
+    assert_eq!(saved.turns[0].id, turn.id);
+    assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
+    assert!(saved.turns[0].trace.started_at_ms.is_none());
+    drain.await.unwrap().unwrap();
+    engine.shutdown().await;
 }
 
 #[tokio::test]
@@ -1263,6 +1376,30 @@ async fn history_page_cost_and_control_latency_benchmark() {
         "{}",
         json!({"snapshotBytes":snapshot.logical_bytes,"items":1024,"pages":pages,"cache":"no index/cache; filesystem state uncontrolled"})
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn contended_turn_admission_and_side_count_do_not_claim_unrelated_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let a = engine.create("/a".into()).await.unwrap();
+    let b = engine.create("/b".into()).await.unwrap();
+    let cell = engine.raw_cell(&a.id).await.unwrap();
+    let state = cell.state.lock().await;
+    let mut pending = Box::pin(engine.turn_admission(&cell));
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        engine.check_side_capacity(&b.id,None).await.unwrap();
+        engine.start_durable("owner".into(),serde_json::from_value(json!({
+            "requestId":"other-admission","threadId":b.id,"input":[{"type":"text","text":"independent"}]
+        })).unwrap(),false).await.unwrap()
+    }).await.expect("等候 A 的准入和 Side 配额检查不能阻塞 B");
+    drop(state);
+    let (_gate, acquired) = pending.await;
+    assert_eq!(acquired.thread.id, a.id);
+    drop(acquired);
+    drop(_gate);
     engine.shutdown().await;
 }
 

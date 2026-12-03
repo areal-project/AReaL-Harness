@@ -33,33 +33,48 @@ impl Engine {
         expected: AppliedModelConfiguration,
         prepared: PreparedModelConfiguration,
     ) -> Result<Value> {
-        let lock_limit = Some(std::time::Duration::from_millis(50));
-        // 先在生命周期准入门外执行有界空闲预检，避免慢会话持锁时阻塞无关新 Turn 准入。
-        if !self.accepting_work()
-            || !self
-                .server_status_bounded(lock_limit)
-                .await
-                .is_some_and(|s| s["lifecycle"]["ifIdle"]["allowed"] == true)
-        {
-            return Err(invalid(
-                "MODEL_CONFIGURATION_BUSY: service must be idle and accepting work",
-            ));
+        let busy = || invalid("MODEL_CONFIGURATION_BUSY: service must be idle and accepting work");
+        let sampled = self.desktop.lifecycle.gate.sample().await;
+        if !self.accepting_work() {
+            return Err(busy());
         }
-        let _admission = self.desktop.lifecycle.gate.lock().await;
-        if !self.accepting_work()
-            || !self
-                .server_status_bounded(lock_limit)
-                .await
-                .is_some_and(|s| s["lifecycle"]["ifIdle"]["allowed"] == true)
-        {
-            return Err(invalid(
-                "MODEL_CONFIGURATION_BUSY: service must be idle and accepting work",
-            ));
+        let status = self
+            .server_status_bounded(Some(std::time::Duration::from_millis(50)))
+            .await
+            .filter(|s| s["lifecycle"]["ifIdle"]["allowed"] == true)
+            .ok_or_else(busy)?;
+        let _catalog_write = self.desktop.catalog_write.lock().await;
+        if self.configuration_status.read().unwrap()["applied"] != json!(expected) {
+            return Err(Error::Conflict);
+        }
+        let root = self.store.root().join("desktop");
+        let catalog = self.desktop.catalog.read().unwrap().clone();
+        let (configured, archive) = (prepared.catalog, prepared.archive);
+        // 动态目录写者共用 catalog_write。先准备已 fsync 的私有临时文件，若空闲证据
+        // 过时则丢弃；模型与工作准入只在发布持久文件、同步目录和切换内存值时互斥。
+        let (configured, candidate, archive_file, catalog_file) = tokio::task::spawn_blocking({
+            let root = root.clone();
+            move || -> anyhow::Result<_> {
+                let candidate = catalog::configured_catalog(&catalog, &configured)?;
+                let archive_file =
+                    crate::store::stage_metadata(&root, &serde_json::to_vec(&archive)?)?;
+                let catalog_file =
+                    crate::store::stage_metadata(&root, &serde_json::to_vec(&candidate)?)?;
+                Ok((configured, candidate, archive_file, catalog_file))
+            }
+        })
+        .await
+        .map_err(invalid)?
+        .map_err(invalid)?;
+        let admission = self
+            .validate_idle_admission(sampled, &status)
+            .ok_or_else(busy)?;
+        if !self.accepting_work() {
+            return Err(busy());
         }
         if self.configuration_status.read().unwrap()["applied"] != json!(expected) {
             return Err(Error::Conflict);
         }
-        let _catalog_write = self.desktop.catalog_write.lock().await;
         {
             let _configuration = self.desktop.model_configuration.write().unwrap();
             let mut catalog = self.desktop.catalog.write().unwrap();
@@ -72,17 +87,24 @@ impl Engine {
                     return Err(invalid("credential references are immutable"));
                 }
             }
-            let candidate =
-                catalog::configured_catalog(&catalog, &prepared.catalog).map_err(invalid)?;
-            self.store
-                .save_metadata_sync("default-models", &prepared.archive)
+            archive_file
+                .persist(root.join("default-models.json"))
                 .map_err(invalid)?;
-            self.store
-                .save_metadata_sync("catalog", &candidate)
+            // 崩溃恢复顺序与既有 Store 相同：先保证版本归档可查，才发布引用它的目录。
+            #[cfg(unix)]
+            std::fs::File::open(&root)
+                .and_then(|dir| dir.sync_all())
+                .map_err(invalid)?;
+            catalog_file
+                .persist(root.join("catalog.json"))
+                .map_err(invalid)?;
+            #[cfg(unix)]
+            std::fs::File::open(&root)
+                .and_then(|dir| dir.sync_all())
                 .map_err(invalid)?;
             credentials.extend(prepared.credentials);
             *catalog = candidate;
-            *self.desktop.configured_models.write().unwrap() = prepared.catalog;
+            *self.desktop.configured_models.write().unwrap() = configured;
             self.desktop.provider_models.lock().unwrap().clear();
             self.register_default_model_metadata(
                 prepared.default_revision.clone(),
@@ -92,6 +114,7 @@ impl Engine {
             self.register_default_model(prepared.default_revision, prepared.default_model, true);
             *self.configuration_status.write().unwrap() = prepared.status.clone();
         }
+        drop(admission);
         self.emit_model_catalog_changed();
         let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
         for cell in cells {

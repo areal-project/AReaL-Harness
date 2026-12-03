@@ -414,15 +414,8 @@ impl Engine {
         }
         let task = self.task_read(task_id).await?;
         let host = self.schedule_host(&task.owner).await;
-        {
-            // A trigger and ifIdle drain share admission: either the queued Run is
-            // visible to the safety check or drain prevents its creation.
-            let _admission = self.desktop.lifecycle.gate.lock().await;
-            if self.accepting_work() {
-                self.admit_schedule_due(task_id, host.is_some(), self.schedule_now())
-                    .await?;
-            }
-        }
+        self.admit_schedule_due(task_id, host.is_some(), self.schedule_now())
+            .await?;
         let task = self.task_read(task_id).await?;
         let Some(run) = task
             .runs

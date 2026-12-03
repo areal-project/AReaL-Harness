@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::{Message, Model, ModelStream};
 use async_trait::async_trait;
+mod concurrent_creation;
 
 struct Idle;
 #[async_trait]
@@ -35,6 +36,59 @@ fn open(root: &Path) -> Arc<Engine> {
 fn request(binding: &CreationAdmission) -> ThreadStart {
     serde_json::from_value(json!({"requestId":"original-create","creationAdmission":binding}))
         .unwrap()
+}
+
+#[tokio::test]
+async fn thread_creation_after_snapshot_rename_preserves_one_poisoned_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = open(root.path());
+    let binding = engine.creation_admission("owner").await;
+    engine
+        .store
+        .set_fork_fault(crate::store::ForkFault::AfterPersistError);
+    assert!(matches!(
+        engine
+            .create_configured("owner".into(), request(&binding), Arc::new(Host))
+            .await,
+        Err(Error::OperationOutcome(_))
+    ));
+    let threads = engine.list(None, 100, None).await.unwrap().0;
+    assert_eq!(threads.len(), 1, "rename 后不能从运行中目录丢弃原 UUID");
+    let id = &threads[0].id;
+    assert!(
+        engine
+            .raw_cell(id)
+            .await
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .poisoned
+    );
+    let original = engine
+        .find_request("owner", "original-create")
+        .await
+        .unwrap();
+    assert!(
+        original["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["result"]["threadId"] == *id),
+        "{original}"
+    );
+    assert!(
+        engine
+            .create_configured("owner".into(), request(&binding), Arc::new(Host))
+            .await
+            .is_err()
+    );
+    assert_eq!(engine.list(None, 100, None).await.unwrap().0.len(), 1);
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = open(root.path());
+    assert_eq!(&reopened.list(None, 100, None).await.unwrap().0[0].id, id);
+    reopened.shutdown().await;
 }
 
 #[tokio::test]

@@ -98,6 +98,33 @@ impl Drop for RequestCapacity {
     }
 }
 
+// 429 表示推理已被拒绝。最多额外保留 16 个响应读取错误体，重试发送仍需按原顺序重新准入、记账。
+pub(super) async fn rejected_reader() -> Option<tokio::sync::SemaphorePermit<'static>> {
+    static READERS: Semaphore = Semaphore::const_new(16);
+    if let Ok(reader) = READERS.try_acquire() {
+        let _ = REQUEST_CAPACITIES.try_with(|owners| {
+            for owner in owners.iter().rev() {
+                owner.suspend();
+            }
+        });
+        Some(reader)
+    } else if REQUEST_CAPACITIES
+        .try_with(|owners| !owners.is_empty())
+        .unwrap_or(false)
+    {
+        // 附加名额用尽时，仍在原推理许可内判定错误，不因为争用直接跳过硬配额证据。
+        None
+    } else {
+        // 独立适配器没有 Engine 的许可托底，等待也受调用方的错误体截止时间限制。
+        Some(
+            READERS
+                .acquire()
+                .await
+                .expect("static semaphore is never closed"),
+        )
+    }
+}
+
 pub(super) async fn retry_after(delay: Duration) -> Result<()> {
     let owners = REQUEST_CAPACITIES
         .try_with(Clone::clone)

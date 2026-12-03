@@ -40,7 +40,7 @@ struct Journal {
 }
 
 pub(super) struct Submissions {
-    gate: Mutex<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
+    gate: super::request_index::RequestLocks,
     entries: Mutex<Journal>,
     instance_id: String,
     #[cfg(test)]
@@ -103,7 +103,7 @@ impl Submissions {
         );
         crate::store::write_metadata(&root.join("desktop"), "submissions", &bytes)?;
         Ok(Self {
-            gate: Mutex::new(BTreeMap::new()),
+            gate: Default::default(),
             entries: Mutex::new(journal),
             instance_id: uuid::Uuid::new_v4().to_string(),
             #[cfg(test)]
@@ -156,18 +156,7 @@ impl Engine {
             }
             let key = digest(&(&identity, &method, &request_id))?;
             let hash = digest(&parameters)?;
-            let serial = {
-                let mut gates = engine.desktop.submissions.gate.lock().await;
-                gates.retain(|_, gate| gate.strong_count() > 0);
-                if let Some(gate) = gates.get(&key).and_then(std::sync::Weak::upgrade) {
-                    gate
-                } else {
-                    let gate = Arc::new(Mutex::new(()));
-                    gates.insert(key.clone(), Arc::downgrade(&gate));
-                    gate
-                }
-            };
-            let _request = serial.lock().await;
+            let _request = engine.desktop.submissions.gate.lock(key.clone()).await;
             let mut entries = engine.desktop.submissions.entries.lock().await;
             let operation = submission_operation(&request_id, &method, &parameters);
             if let Some(record) = entries.entries.get(&key) {

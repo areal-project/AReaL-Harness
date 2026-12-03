@@ -23,9 +23,9 @@ impl Engine {
         self.require_execution_configuration()?;
         self.refresh_plugins().await?;
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
-            let cell = engine.cell(&request.thread_id).await?;
-            let mut state = cell.state.lock().await;
+            let cell = engine.raw_cell(&request.thread_id).await?;
+            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            cell.ensure_unarchived(&state)?;
             let method = "areal/turn/submit";
             let mut data = desktop(&state.thread);
             if let Some(result) = receipt(&data, &identity, &request.request_id, method, &hash)? {
@@ -185,10 +185,11 @@ impl Engine {
         self.require_execution_configuration()?;
         self.refresh_plugins().await?;
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
             if !engine.accepting_work() { return Err(Error::Closed); }
-            let cell = engine.cell(&request.thread_id).await?;
-            let mut state = cell.state.lock().await;
+            let cell = engine.raw_cell(&request.thread_id).await?;
+            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            if !engine.accepting_work() { return Err(Error::Closed); }
+            cell.ensure_unarchived(&state)?;
             engine.ensure_hook_session_open(&cell,&state.thread)?;
             if state.thread.is_read_only_side() && (enqueue || request.interaction_mode.is_some() || request.input.len() != 1 || !matches!(&request.input[0], Input::Text { .. })) {
                 return Err(invalid("SIDE_POLICY_VIOLATION"));
@@ -479,8 +480,7 @@ impl Engine {
     }
     pub(crate) async fn advance_thread(self: &Arc<Self>, cell: &Arc<Cell>) -> Result<()> {
         self.refresh_plugins().await?;
-        let _gate = self.desktop.lifecycle.gate.lock().await;
-        let mut state = cell.state.lock().await;
+        let (_gate, mut state) = self.turn_admission(cell).await;
         if state.active.is_some() || state.compacting || !self.accepting_work() || state.poisoned {
             return Ok(());
         }
