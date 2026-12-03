@@ -139,18 +139,30 @@ pub fn materialize(
     let base_profile = profiles[0].clone();
     let previous: Vec<Skill> =
         serde_json::from_value(deployment.get("skills").cloned().unwrap_or(json!([])))?;
-    let builtin = previous
+    let mut builtin = previous
         .iter()
         .rev()
         .find(|skill| skill.id == BUILTIN_SKILL_ID)
         .context("saved managed deployment has no builtin skill")?
         .clone();
-    let builtin_root = source.parent().unwrap().join(&builtin.root);
-    bounded(&builtin_root.join("SKILL.md"), 1).context("saved builtin skill is unreadable")?;
-    let mut skills = selected
-        .into_values()
-        .map(skill_from_row)
-        .collect::<Result<Vec<_>>>()?;
+    if builtin.root.is_relative() {
+        builtin.root = source.parent().unwrap().join(&builtin.root);
+    }
+    bounded(&builtin.root.join("SKILL.md"), 1).context("saved builtin skill is unreadable")?;
+    crate::launch::validate_skill_tree(&builtin.root)
+        .context("saved builtin skill is unreadable")?;
+    let mut skills = Vec::with_capacity(selected.len() + 1);
+    for row in selected.into_values() {
+        let mut skill = skill_from_row(row)?;
+        if skill.root.is_relative() {
+            skill.root = source.parent().unwrap().join(&skill.root);
+        }
+        if bounded(&skill.root.join("SKILL.md"), 1).is_ok()
+            && crate::launch::validate_skill_tree(&skill.root).is_ok()
+        {
+            skills.push(skill);
+        }
+    }
     skills.push(builtin);
     let mut profile = base_profile.clone();
     profile["allowPluginSkills"] = json!(true);
@@ -174,13 +186,19 @@ pub fn materialize(
         ));
     }
     let mut retained = BTreeMap::new();
-    for mut skill in previous.into_iter().chain(skills) {
+    for mut skill in previous {
         if skill.root.is_relative() {
             skill.root = source.parent().unwrap().join(&skill.root);
         }
-        if bounded(&skill.root.join("SKILL.md"), 1).is_ok() {
+        if bounded(&skill.root.join("SKILL.md"), 1).is_ok()
+            && crate::launch::validate_skill_tree(&skill.root).is_ok()
+        {
             retained.insert((skill.id.clone(), skill.revision.clone()), skill);
         }
+    }
+    // 活跃 profile 引用的全部技能均已完成校验，直接并入保留集合，避免 profile 引用缺失技能。
+    for skill in skills {
+        retained.insert((skill.id.clone(), skill.revision.clone()), skill);
     }
     ensure!(
         retained.len() <= MAX_SKILLS,
@@ -309,6 +327,8 @@ pub(crate) fn scan_rows(
                     "skill directory escapes trusted roots"
                 );
                 let metadata = metadata(&bounded(&directory.join("SKILL.md"), 32768)?, &id)?;
+                // 发现期同步执行快照级目录树校验，避免含越界软链接的单个技能拖垮整项目进入 history-only。
+                crate::launch::validate_skill_tree(&directory)?;
                 let digest = storage::digest(&serde_json::to_vec(&json!([
                     directory,
                     metadata.name,
@@ -925,5 +945,227 @@ mod tests {
             .len(),
             2048
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skills_with_escaping_or_unsupported_inner_symlinks_are_rejected_per_skill_without_history_only_fallback()
+     {
+        use std::os::unix::fs::symlink;
+        let mut fixture = Fixture::new();
+        let root = fixture._root.path().canonicalize().unwrap();
+        let user_skills = fixture
+            .inputs
+            .homedir
+            .as_ref()
+            .unwrap()
+            .join(".agents/skills");
+        write_skill(&user_skills.join("valid-skill"), "healthy skill");
+
+        // 模拟用户级技能目录内存在指向外部目录的文件软链接、目录软链接和悬空软链接。
+        let outside = root.join("outside-tool");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("config.json"), "{}").unwrap();
+        let escaping = user_skills.join("escaping-skill");
+        write_skill(&escaping, "escaping skill");
+        fs::create_dir_all(escaping.join("bin")).unwrap();
+        symlink(
+            outside.join("config.json"),
+            escaping.join("bin/config.json"),
+        )
+        .unwrap();
+
+        let dir_link = user_skills.join("dir-link-skill");
+        write_skill(&dir_link, "dir link skill");
+        fs::create_dir_all(dir_link.join("nested")).unwrap();
+        symlink(dir_link.join("nested"), dir_link.join("alias")).unwrap();
+
+        let broken = user_skills.join("broken-link-skill");
+        write_skill(&broken, "broken link skill");
+        symlink(broken.join("missing.txt"), broken.join("dangling.txt")).unwrap();
+
+        let rows = scan_rows(
+            fixture.inputs.homedir.as_ref().unwrap(),
+            &fixture.managed(false),
+            "user",
+            false,
+            &ResourceState::default(),
+        )
+        .unwrap();
+        assert_eq!(rows["valid-skill"]["enabled"], true);
+        assert!(rows["valid-skill"].get("error").is_none());
+        for bad in ["escaping-skill", "dir-link-skill", "broken-link-skill"] {
+            assert_eq!(rows[bad]["enabled"], false, "{bad} must be disabled");
+            assert!(rows[bad]["error"].is_string(), "{bad} must report an error");
+        }
+
+        let prepared = fixture.prepare();
+        assert_eq!(
+            current_skills(&deployment(&prepared)),
+            ["valid-skill", BUILTIN_SKILL_ID]
+        );
+
+        // 用真实 launch::prepare 验证打包不会因异常技能静默回退到 history-only。
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["areal", "areal-runtime", "areal-runtime-fs"] {
+            fs::write(bin.join(name), "fixture").unwrap();
+        }
+        fixture.inputs.deployment_path = Some(prepared.deployment_path.clone());
+        let (spec, saved) = crate::launch::prepare(
+            &fixture.home,
+            &bin,
+            &fixture.registration,
+            &fixture.inputs,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(
+            !spec.args.history_only,
+            "valid skills must still launch in full execution mode"
+        );
+        assert!(saved.deployment_path.is_some());
+
+        // 若之前保留的技能目录之后新增越界软链接，再次 materialize 时应自动剔除而不拖垮启动。
+        let retained_dir = root.join("previously-valid");
+        write_skill(&retained_dir, "previously valid");
+        let mut stale = deployment(&prepared);
+        stale["skills"].as_array_mut().unwrap().push(json!({
+            "id": "previously-valid",
+            "revision": "harness-old",
+            "root": retained_dir,
+            "metadata": {"name": "previously-valid", "description": "previously valid"}
+        }));
+        let stale_path = root.join("stale-deployment.json");
+        fs::write(&stale_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        symlink(
+            outside.join("config.json"),
+            retained_dir.join("escape.json"),
+        )
+        .unwrap();
+        fixture.inputs.deployment_path = Some(stale_path);
+        let healed = fixture.prepare();
+        let healed_ids: Vec<_> = deployment(&healed)["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|skill| skill["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(!healed_ids.contains(&"previously-valid".to_owned()));
+        fixture.inputs.deployment_path = Some(healed.deployment_path);
+        let (healed_spec, _) = crate::launch::prepare(
+            &fixture.home,
+            &bin,
+            &fixture.registration,
+            &fixture.inputs,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(!healed_spec.args.history_only);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_skill_file_is_rejected_per_skill_and_skipped_during_managed_snapshot() {
+        use std::os::unix::fs::PermissionsExt;
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600));
+            }
+        }
+        let mut fixture = Fixture::new();
+        let root = fixture._root.path().canonicalize().unwrap();
+        let user_skills = fixture
+            .inputs
+            .homedir
+            .as_ref()
+            .unwrap()
+            .join(".agents/skills");
+        write_skill(&user_skills.join("good-skill"), "readable skill");
+
+        let unreadable_dir = user_skills.join("unreadable-skill");
+        write_skill(&unreadable_dir, "readable SKILL.md beside unreadable file");
+        let secret_file = unreadable_dir.join("locked.dat");
+        fs::write(&secret_file, "blocked").unwrap();
+        fs::set_permissions(&secret_file, fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = RestoreMode(secret_file.clone());
+        // 以 root 运行时 chmod 000 仍可读，仅在权限实际生效时校验。
+        if fs::File::open(&secret_file).is_ok() {
+            return;
+        }
+
+        // 1) 发现期即拦截不可读文件，不进入 materialize 部署。
+        let rows = scan_rows(
+            fixture.inputs.homedir.as_ref().unwrap(),
+            &fixture.managed(false),
+            "user",
+            false,
+            &ResourceState::default(),
+        )
+        .unwrap();
+        assert_eq!(rows["good-skill"]["enabled"], true);
+        assert_eq!(rows["unreadable-skill"]["enabled"], false);
+        assert!(rows["unreadable-skill"]["error"].is_string());
+
+        let prepared = fixture.prepare();
+        assert_eq!(
+            current_skills(&deployment(&prepared)),
+            ["good-skill", BUILTIN_SKILL_ID]
+        );
+
+        // 2) 即使在 materialize 与 launch::prepare 之间的窗口期内某技能文件变为不可读，
+        //    managed 打包仍按单项跳过并从 profile 中移除，不把整项目降级为 history-only。
+        let mut raced = deployment(&prepared);
+        raced["skills"].as_array_mut().unwrap().push(json!({
+            "id": "unreadable-skill",
+            "revision": "harness-raced",
+            "root": unreadable_dir,
+            "metadata": {"name": "unreadable-skill", "description": "raced"}
+        }));
+        raced["profiles"][1]["skills"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "unreadable-skill", "revision": "harness-raced"}));
+        let raced_path = root.join("raced-deployment.json");
+        fs::write(&raced_path, serde_json::to_vec(&raced).unwrap()).unwrap();
+
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["areal", "areal-runtime", "areal-runtime-fs"] {
+            fs::write(bin.join(name), "fixture").unwrap();
+        }
+        fixture.inputs.deployment_path = Some(raced_path);
+        let (spec, saved) = crate::launch::prepare(
+            &fixture.home,
+            &bin,
+            &fixture.registration,
+            &fixture.inputs,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(
+            !spec.args.history_only,
+            "single unreadable managed skill must not downgrade project to history-only"
+        );
+        let snap: Value =
+            serde_json::from_slice(&fs::read(saved.deployment_path.as_ref().unwrap()).unwrap())
+                .unwrap();
+        let snap_ids: Vec<_> = snap["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert!(snap_ids.contains(&"good-skill"));
+        assert!(snap_ids.contains(&BUILTIN_SKILL_ID));
+        assert!(!snap_ids.contains(&"unreadable-skill"));
+        let profile_refs: Vec<_> = snap["profiles"][1]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert!(!profile_refs.contains(&"unreadable-skill"));
     }
 }

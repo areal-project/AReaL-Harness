@@ -4,20 +4,33 @@ use anyhow::bail;
 use futures_util::StreamExt;
 
 #[derive(Debug)]
-struct Failure(String);
+struct Failure(&'static str, String);
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("RESOURCE_UNAVAILABLE")
+        f.write_str(self.0)
     }
 }
 impl std::error::Error for Failure {}
-pub(super) fn failure(message: &'static str) -> anyhow::Error {
-    Failure(message.into()).into()
+pub(super) const CODES: &[&str] = &[
+    "PROVIDER_CREDENTIAL_UNAVAILABLE",
+    "PROVIDER_TIMEOUT",
+    "PROVIDER_CONNECTION_FAILED",
+    "PROVIDER_REDIRECT",
+    "PROVIDER_AUTH_FAILED",
+    "PROVIDER_HTTP_ERROR",
+    "PROVIDER_STREAM_INVALID",
+    "PROVIDER_DISCOVERY_INVALID",
+];
+pub(super) fn known_code(code: &str) -> Option<&'static str> {
+    CODES.iter().copied().find(|known| *known == code)
+}
+pub(super) fn failure(code: &'static str, message: impl Into<String>) -> anyhow::Error {
+    Failure(code, message.into()).into()
 }
 pub(super) fn rejection(error: &anyhow::Error) -> Option<Value> {
     error
         .downcast_ref::<Failure>()
-        .map(|failure| json!({"code":"RESOURCE_UNAVAILABLE","message":failure.0}))
+        .map(|failure| json!({"code":failure.0,"message":failure.1}))
 }
 pub(super) fn native(request: &Value) -> bool {
     matches!(request["operation"].as_str(), Some("probe" | "discover"))
@@ -48,16 +61,24 @@ pub(super) async fn saved_key(
     };
     let references = host.migration.vault.provider_references(source)?;
     if reference.starts_with("AREAL_CREDENTIAL_") && !references.contains(reference) {
-        return Err(failure("供应商凭据不可用，请检查配置。"));
+        return Err(failure(
+            "PROVIDER_CREDENTIAL_UNAVAILABLE",
+            "供应商凭据不可用，请检查配置。",
+        ));
     }
     if references.contains(reference) {
         let value=host.migration.vault.dispatch_async("vault.read",json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"interactionAllowed":interaction_allowed}),&host.identity.generation,&host.migration).await
-            .map_err(|_|failure("无法读取供应商凭据，请解锁安全存储后重试。"))?;
+            .map_err(|_|failure("PROVIDER_CREDENTIAL_UNAVAILABLE", "无法读取供应商凭据，请解锁安全存储后重试。"))?;
         return credential(
             value["value"]
                 .as_str()
                 .filter(|key| !key.is_empty())
-                .ok_or_else(|| failure("供应商凭据不可用，请检查配置。"))?,
+                .ok_or_else(|| {
+                    failure(
+                        "PROVIDER_CREDENTIAL_UNAVAILABLE",
+                        "供应商凭据不可用，请检查配置。",
+                    )
+                })?,
         );
     }
     let options = host.gateway.workbench.utility_options(source)?;
@@ -71,7 +92,12 @@ pub(super) async fn saved_key(
             .get(std::ffi::OsStr::new(reference))
             .and_then(|v| v.to_str())
             .filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| failure("供应商环境凭据不可用，请检查配置。"))?,
+            .ok_or_else(|| {
+                failure(
+                    "PROVIDER_CREDENTIAL_UNAVAILABLE",
+                    "供应商环境凭据不可用，请检查配置。",
+                )
+            })?,
     )
 }
 struct Connection {
@@ -170,7 +196,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, request: &Value) -> R
     ensure!(native(request), "INVALID_PARAMS");
     tokio::time::timeout(Duration::from_secs(30), execute(host, source, request))
         .await
-        .map_err(|_| failure("模型连接超时，请检查网络后重试。"))?
+        .map_err(|_| failure("PROVIDER_TIMEOUT", "模型连接超时，请检查网络后重试。"))?
 }
 async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
     let connection = connection(host, source, request).await?;
@@ -179,7 +205,12 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
         .workbench
         .model_network(host, source)
         .await
-        .map_err(|_| failure("网络代理或补充证书配置不可用，请检查网络设置。"))?;
+        .map_err(|_| {
+            failure(
+                "PROVIDER_CONNECTION_FAILED",
+                "网络代理或补充证书配置不可用，请检查网络设置。",
+            )
+        })?;
     host.admission()?;
     ensure!(
         host.gateway.workbench.backend_has_source(source),
@@ -214,12 +245,16 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
     } else {
         "direct"
     };
-    let route_failure = |message: &str| {
+    let route_failure = |code: &'static str, message: String| {
         let label = if route == "proxy" { "代理" } else { "直连" };
-        anyhow::Error::from(Failure(format!("请求路径：{label}。{message}")))
+        failure(code, format!("请求路径：{label}。{message}"))
     };
-    let client = crate::network::client(&network)
-        .map_err(|_| route_failure("模型网络连接不可用，请检查代理和证书。"))?;
+    let client = crate::network::client(&network).map_err(|_| {
+        route_failure(
+            "PROVIDER_CONNECTION_FAILED",
+            "模型网络连接不可用，请检查代理和证书。".into(),
+        )
+    })?;
     let mut upstream=if request["operation"]=="discover"{client.get(url)}else{
         let body=if connection.protocol=="responses"{json!({"model":request["model"],"input":[{"role":"user","content":"Reply with OK."}],"store":false,"stream":true})}
             else{json!({"model":request["model"],"messages":[{"role":"user","content":"Reply with OK."}],"stream":true})};
@@ -228,25 +263,47 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
     if !connection.key.is_empty() {
         upstream = upstream.bearer_auth(&connection.key);
     }
-    let response = upstream
-        .send()
-        .await
-        .map_err(|_| route_failure("连接失败，请检查服务地址、网络代理和证书。"))?;
+    let response = upstream.send().await.map_err(|_| {
+        route_failure(
+            "PROVIDER_CONNECTION_FAILED",
+            "连接失败，请检查服务地址、网络代理和证书。".into(),
+        )
+    })?;
     if !response.status().is_success() {
-        return Err(route_failure(if response.status().is_redirection() {
-            "模型服务返回重定向，请使用最终服务地址。"
-        } else if matches!(response.status().as_u16(), 401 | 403) {
-            "认证失败，请检查 API Key 与模型权限。"
+        let status = response.status();
+        let (code, message) = if status.is_redirection() {
+            (
+                "PROVIDER_REDIRECT",
+                format!(
+                    "模型服务返回重定向（HTTP {}），请使用最终服务地址。",
+                    status.as_u16()
+                ),
+            )
+        } else if matches!(status.as_u16(), 401 | 403) {
+            (
+                "PROVIDER_AUTH_FAILED",
+                format!(
+                    "认证失败（HTTP {}），请检查 API Key 与模型权限。",
+                    status.as_u16()
+                ),
+            )
         } else {
-            "模型服务返回 HTTP 错误，请检查服务状态。"
-        }));
+            (
+                "PROVIDER_HTTP_ERROR",
+                format!(
+                    "模型服务返回 HTTP {} 错误，请检查服务状态。",
+                    status.as_u16()
+                ),
+            )
+        };
+        return Err(route_failure(code, message));
     }
     if request["operation"] == "probe" {
         let mut result = probe(response, &connection.protocol)
             .await
             .map_err(|error| {
                 if let Some(failure) = error.downcast_ref::<Failure>() {
-                    route_failure(&failure.0)
+                    route_failure(failure.0, failure.1.clone())
                 } else {
                     error
                 }
@@ -257,17 +314,29 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
     let mut bytes = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| failure("模型列表读取失败，请重试或手动添加模型。"))?;
+        let chunk = chunk.map_err(|_| {
+            failure(
+                "PROVIDER_DISCOVERY_INVALID",
+                "模型列表读取失败，请重试或手动添加模型。",
+            )
+        })?;
         if bytes.len() + chunk.len() > 1_048_576 {
-            return Err(failure("模型服务响应过大。"));
+            return Err(failure("PROVIDER_DISCOVERY_INVALID", "模型服务响应过大。"));
         }
         bytes.extend_from_slice(&chunk);
     }
-    let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| failure("模型服务未返回有效的 JSON 响应。"))?;
-    let data = value["data"]
-        .as_array()
-        .ok_or_else(|| failure("服务未返回模型列表，请手动添加模型。"))?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        failure(
+            "PROVIDER_DISCOVERY_INVALID",
+            "模型服务未返回有效的 JSON 响应。",
+        )
+    })?;
+    let data = value["data"].as_array().ok_or_else(|| {
+        failure(
+            "PROVIDER_DISCOVERY_INVALID",
+            "服务未返回模型列表，请手动添加模型。",
+        )
+    })?;
     let mut models = Vec::new();
     let mut parameters = serde_json::Map::new();
     for item in data {
@@ -301,7 +370,12 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
     Ok(result)
 }
 async fn probe(response: reqwest::Response, protocol: &str) -> Result<Value> {
-    let invalid = || failure("模型服务未完成有效的流式文本回复，请检查模型和协议。");
+    let invalid = || {
+        failure(
+            "PROVIDER_STREAM_INVALID",
+            "模型服务未完成有效的流式文本回复，请检查模型和协议。",
+        )
+    };
     if !response
         .headers()
         .get("content-type")

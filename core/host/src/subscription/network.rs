@@ -21,7 +21,15 @@ impl Failure {
             request_id: None,
         }
     }
-    pub(super) fn state(&self) -> &'static str {
+    /// 仅真正的安全存储锁/写/忙故障允许按存储降级处理，避免把 account_changed 或端口占用误判为存储故障。
+    pub(crate) fn is_storage_unavailable(&self) -> bool {
+        self.phase == "storage"
+            && matches!(
+                self.code.as_str(),
+                "storage_locked" | "storage_write_failed" | "storage_busy"
+            )
+    }
+    pub(crate) fn state(&self) -> &'static str {
         if (self.phase == "refresh" && terminal(&self.code))
             || matches!(
                 self.code.as_str(),
@@ -63,6 +71,7 @@ impl Failure {
                 Some("credentialInvalid") => "credential_invalid",
                 Some("permissionMissing") => "permission_missing",
                 Some("revisionConflict") => "account_changed",
+                Some("storageBusy") => "storage_busy",
                 _ => "storage_locked",
             },
             "storage",

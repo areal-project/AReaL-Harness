@@ -1,6 +1,7 @@
 import { DelayedVisible, EmptyState } from "@areal/ui";
 import { withDefaultModelCapabilities } from "@areal/provider-config";
-import { useI18n, UiMessageError } from "../i18n/IntlProvider.js";
+import { formatUiMessage, useI18n, UiMessageError } from "../i18n/IntlProvider.js";
+import { FeedbackNotice } from "../FeedbackNotice.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useSettingsOperation } from "./useSettingsOperation.js";
@@ -83,7 +84,8 @@ export function ModelSettings({
   const [draft, setDraft] = useState<Data | null>(null);
   const [key, setKey] = useState<string | undefined>();
   const [keyVisible, setKeyVisible] = useState(false);
-  const { busy, error, message, setError, setMessage, run, execute } = useSettingsOperation();
+  const { busy, error, errorDetail, message, setError, setMessage, run, execute } =
+    useSettingsOperation();
   const [remove, setRemove] = useState<Data | null>(null);
   const [modelDraft, setModelDraft] = useState<{ model: Data; index: number } | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
@@ -342,17 +344,23 @@ export function ModelSettings({
       containerClassName="provider-model-search"
     />
   );
+  const feedbackError =
+    state.error ||
+    error ||
+    reveal.error ||
+    (application?.kind === "failed" ? application.message : "");
+  const feedbackDetail = !state.error && error ? errorDetail : undefined;
   return (
     <div className="model-settings">
-      <Feedback
-        error={
-          state.error ||
-          error ||
-          reveal.error ||
-          (application?.kind === "failed" ? application.message : "")
-        }
-        message={message}
-      />
+      {feedbackError && feedbackDetail ? (
+        <FeedbackNotice
+          tone="error"
+          message={formatUiMessage(t, feedbackError)}
+          detail={feedbackDetail}
+        />
+      ) : (
+        <Feedback error={feedbackError} message={message} />
+      )}
       <div
         className="provider-settings"
         data-provider={current === CHATGPT && !picker ? CHATGPT : "custom"}
@@ -752,9 +760,11 @@ export function ModelSettings({
                     </p>
                   </DelayedVisible>
                   {discovery.state.kind === "failed" && (
-                    <p className="settings-error" role="alert">
-                      {discovery.state.message}
-                    </p>
+                    <FeedbackNotice
+                      tone="error"
+                      message={discovery.state.message}
+                      detail={discovery.state.detail}
+                    />
                   )}
                   {discovery.state.kind === "ready" && (
                     <div

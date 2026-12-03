@@ -340,6 +340,7 @@ pub(super) async fn write(
             Some("completed") => {}
             Some("blocked") => {
                 return Err(super::provider_probe::failure(
+                    "PROVIDER_CREDENTIAL_UNAVAILABLE",
                     "供应商凭据未能保存，请检查系统安全存储后重试。",
                 ));
             }

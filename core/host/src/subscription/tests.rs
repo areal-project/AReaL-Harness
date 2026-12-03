@@ -319,3 +319,17 @@ fn unclaimed_sources_keep_generic_writes_and_native_capability_is_explicit() {
     }
     assert!(crate::CAPABILITIES.contains(&"subscriptionOwnerV1"));
 }
+
+#[test]
+fn storage_busy_is_classified_as_temporarily_unavailable_not_storage_locked() {
+    let busy = Failure::storage(crate::wire::error(
+        "storageBusy",
+        "Host credential operation is still in progress",
+    ));
+    assert_eq!(busy.code, "storage_busy");
+    assert_eq!(busy.state(), "temporarily_unavailable");
+    assert!(busy.is_storage_unavailable());
+    assert!(!busy.message().contains("系统安全存储不可用"));
+    assert!(!Failure::new("account_changed", "account").is_storage_unavailable());
+    assert!(!Failure::new("network_error", "transport").is_storage_unavailable());
+}

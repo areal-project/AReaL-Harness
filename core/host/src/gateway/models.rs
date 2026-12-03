@@ -1,6 +1,40 @@
 use super::*;
+use crate::server::subscriptions::SubscriptionCatalog;
 use areal_local_service::storage;
 use std::collections::BTreeSet;
+
+fn has_usable_non_subscription_model(models: &[Value]) -> bool {
+    models
+        .iter()
+        .any(|model| model["providerId"] != "areal_openai" && model["available"] != false)
+}
+
+fn resolve_subscription_catalog(
+    subscription: SubscriptionCatalog,
+    models: &[Value],
+) -> Result<Option<Value>> {
+    match subscription {
+        SubscriptionCatalog::Ready(value) => Ok(Some(value)),
+        SubscriptionCatalog::None => Ok(None),
+        SubscriptionCatalog::StorageUnavailable(error) => {
+            // 只要存在其他可用供应商（如 API Key 模型），订阅存储锁定只隐藏订阅项；
+            // 纯订阅用户则保留错误，以便草稿页展示解锁/重试入口。
+            if has_usable_non_subscription_model(models) {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+fn subscription_catalog_snapshot(subscription: &SubscriptionCatalog) -> (Option<&Value>, bool) {
+    match subscription {
+        SubscriptionCatalog::Ready(value) => (Some(value), false),
+        SubscriptionCatalog::None => (None, false),
+        SubscriptionCatalog::StorageUnavailable(_) => (None, true),
+    }
+}
 
 fn catalog(core: &[Value], subscription: Option<&Value>, remembered: &[Value]) -> Vec<Value> {
     let metadata = subscription
@@ -104,7 +138,11 @@ fn catalog(core: &[Value], subscription: Option<&Value>, remembered: &[Value]) -
 }
 
 impl Session {
-    pub(super) fn persisted_model_catalog(&self, project: &str, request: &Value) -> Result<Value> {
+    pub(super) async fn persisted_model_catalog(
+        &self,
+        project: &str,
+        request: &Value,
+    ) -> Result<Value> {
         ensure!(
             exact(&request["context"], &["projectId"])
                 && exact(&request["params"], &[])
@@ -163,8 +201,13 @@ impl Session {
         } else {
             &self.source_id
         };
-        let subscription = self.host.subscription_model_catalog(effective_source)?;
+        let subscription = self
+            .host
+            .subscription_model_catalog(effective_source)
+            .await?;
+        self.authorize(Some(project), "observe")?;
         let models = configured_models(&config);
+        let subscription = resolve_subscription_catalog(subscription, &models)?;
         let mut value = json!({"projectId":project,"gatewayGeneration":self.generation,
             "grantRevision":self.grant["revision"], "models":catalog(&models, subscription.as_ref(), &[])});
         let accepted = self.accepted_model(effective_source, Value::Null)?;
@@ -201,6 +244,12 @@ impl Session {
         if crate::server::cloud_sessions::CloudSessions::is_virtual(&id) {
             return self.cloud_models(project, generation).await;
         }
+        let metadata_revision = self
+            .host
+            .schedules
+            .connections
+            .model_catalog_revision(&self.host, &id)
+            .ok();
         let metadata = self
             .host
             .schedules
@@ -210,7 +259,19 @@ impl Session {
             json!({"projectId":project,"gatewayGeneration":self.generation,
                 "grantRevision":self.grant["revision"]})
         } else {
-            self.persisted_model_catalog(project, request)?
+            let persisted = self.persisted_model_catalog(project, request).await?;
+            ensure!(
+                self.project(project)?.1 == generation
+                    && self
+                        .host
+                        .schedules
+                        .connections
+                        .model_catalog_revision(&self.host, &id)
+                        .ok()
+                        == metadata_revision,
+                "RESYNC_REQUIRED"
+            );
+            persisted
         };
         result["serviceGeneration"] = json!(generation);
         let caps = match metadata.as_ref() {
@@ -234,10 +295,24 @@ impl Session {
             self.source_id.clone()
         };
         if let Some(metadata) = &metadata {
-            let subscription = self.host.subscription_model_catalog(&source)?;
+            let subscription = self.host.subscription_model_catalog(&source).await?;
+            self.authorize(Some(project), "observe")?;
+            // 跨 await 后同步核对项目代际与连接模型目录版本，防止返回旧连接或已覆盖的配置快照。
+            ensure!(
+                self.project(project)?.1 == generation
+                    && self
+                        .host
+                        .schedules
+                        .connections
+                        .model_catalog_revision(&self.host, &id)
+                        .ok()
+                        == metadata_revision,
+                "RESYNC_REQUIRED"
+            );
             let models = metadata["models"]["data"]
                 .as_array()
                 .context("CORE_UNAVAILABLE")?;
+            let subscription = resolve_subscription_catalog(subscription, models)?;
             let mut remembered = vec![metadata["models"]["lastAcceptedModel"]["model"].clone()];
             remembered.extend(self.observed_model(project)?);
             result["models"] = json!(catalog(models, subscription.as_ref(), &remembered));
@@ -434,12 +509,19 @@ impl Session {
         } else {
             self.source_id.clone()
         };
-        let subscription = self
+        let subscription_state = self
             .host
             .subscription_model_catalog(&source)
+            .await
             .map_err(|_| fail("CORE_UNAVAILABLE"))?;
         self.authorize(Some(project), "observe")?;
         ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
+        let metadata_revision = self
+            .host
+            .schedules
+            .connections
+            .model_catalog_revision(&self.host, &id)
+            .ok();
         let core = if let Some(metadata) = self
             .host
             .schedules
@@ -454,6 +536,7 @@ impl Session {
                     project,
                     &json!({"context":{"projectId":project},"params":{}}),
                 )
+                .await
                 .unwrap_or_else(|_| json!({"models":[]}));
             if let Some(models) = saved["models"].as_array_mut() {
                 mark_checking(models);
@@ -461,6 +544,12 @@ impl Session {
             json!({"data":saved["models"],"lastAcceptedModel":null})
         };
         let models = core["data"].as_array().context("CORE_UNAVAILABLE")?;
+        let subscription_key = {
+            let (value, unavailable) = subscription_catalog_snapshot(&subscription_state);
+            (value.cloned(), unavailable)
+        };
+        let subscription = resolve_subscription_catalog(subscription_state, models)
+            .map_err(|_| fail("CORE_UNAVAILABLE"))?;
         let mut remembered = vec![core["lastAcceptedModel"]["model"].clone()];
         if subscription.as_ref().is_some_and(|value| {
             value["authenticated"] == true && value["availability"] == "checking"
@@ -468,6 +557,16 @@ impl Session {
         {
             remembered.push(model);
         }
+        let latest_subscription = self
+            .host
+            .subscription_model_catalog(&source)
+            .await
+            .map_err(|_| fail("CORE_UNAVAILABLE"))?;
+        let latest_key = {
+            let (value, unavailable) = subscription_catalog_snapshot(&latest_subscription);
+            (value.cloned(), unavailable)
+        };
+        ensure!(latest_key == subscription_key, "RESYNC_REQUIRED");
         self.authorize(Some(project), "observe")?;
         ensure!(
             self.project(project)?.1 == generation
@@ -476,14 +575,14 @@ impl Session {
                     .schedules
                     .connections
                     .shared_identity(&self.host, &id)?
-                    == identity,
-            "RESYNC_REQUIRED"
-        );
-        ensure!(
-            self.host
-                .subscription_model_catalog(&source)
-                .map_err(|_| fail("CORE_UNAVAILABLE"))?
-                == subscription,
+                    == identity
+                && self
+                    .host
+                    .schedules
+                    .connections
+                    .model_catalog_revision(&self.host, &id)
+                    .ok()
+                    == metadata_revision,
             "RESYNC_REQUIRED"
         );
         let accepted = self.accepted_model(&source, core["lastAcceptedModel"].clone())?;
@@ -505,7 +604,11 @@ fn mark_checking(models: &mut [Value]) {
     }
 }
 
-pub(crate) fn projectless_models(host: &Host, source: &str, options: &Value) -> Result<Value> {
+pub(crate) async fn projectless_models(
+    host: &Host,
+    source: &str,
+    options: &Value,
+) -> Result<Value> {
     let mut inputs = crate::server::workbench_utility::inputs(options)?;
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());
@@ -559,7 +662,8 @@ pub(crate) fn projectless_models(host: &Host, source: &str, options: &Value) -> 
         }
         rows.insert(0, row);
     }
-    let subscription = host.subscription_model_catalog(source)?;
+    let subscription =
+        resolve_subscription_catalog(host.subscription_model_catalog(source).await?, &rows)?;
     let mut models = catalog(&rows, subscription.as_ref(), &[]);
     for row in &mut models {
         if row.get("available").is_none() {

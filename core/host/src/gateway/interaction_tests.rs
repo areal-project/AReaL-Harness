@@ -1677,6 +1677,103 @@ async fn native_project_catalog_returns_before_core_metadata_and_discards_old_ge
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn project_models_returns_resync_required_when_catalog_revision_advances_during_vault_wait() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let source = f.source.clone();
+            let network = crate::subscription::network::Network::new(
+                serde_json::from_value(json!({})).unwrap(),
+            )
+            .unwrap();
+            let subscription = crate::subscription::SourceSubscription::load_async(
+                f.host.migration.clone(),
+                source.clone(),
+                network,
+            )
+            .await
+            .unwrap();
+            f.host
+                .subscriptions
+                .sources
+                .borrow_mut()
+                .insert(source.clone(), subscription);
+
+            // 先完成一次 Core 元数据预热，让 project.models 走 live metadata + async vault 路径。
+            let mut session = f.session("a");
+            session.gui_read = true;
+            let request = f.request("project.models", json!({}), None);
+            let _ = session.request(&request).await.unwrap();
+            f.call("areal/model/list").await.reply(
+                json!({"data":[{"providerId":"p1","modelId":"old-model","available":true}]}),
+            );
+            f.call("areal/capabilities")
+                .await
+                .reply(json!({"methods":[],"features":{}}));
+            f.call("areal/profile/list").await.reply(json!({"data":[]}));
+            // 等后台目录缓存落定。
+            for _ in 0..20 {
+                if f.host
+                    .schedules
+                    .connections
+                    .model_metadata(&f.host, "project")
+                    .unwrap()
+                    .is_some()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                f.host
+                    .schedules
+                    .connections
+                    .model_metadata(&f.host, "project")
+                    .unwrap()
+                    .is_some()
+            );
+
+            // 占住 SubscriptionAccount 的 Vault 槽位锁，让 project.models 停在 subscription_model_catalog().await。
+            let slot = crate::vault::Slot::SubscriptionAccount {
+                source_id: source.clone(),
+                provider_id: "openai".into(),
+            };
+            let hold = f.host.migration.vault.hold_slot_for_test(&slot).await;
+            let mut in_flight = Fixture::dispatch(session, request.clone());
+            tokio::task::yield_now().await;
+
+            // 在同一 Core 代际下重连共享连接（推进 model_catalog_revision 但不改变 serviceGeneration）。
+            let before = f
+                .host
+                .schedules
+                .connections
+                .model_catalog_revision(&f.host, "project")
+                .unwrap();
+            f.reconnect().await;
+            assert_ne!(
+                f.host
+                    .schedules
+                    .connections
+                    .model_catalog_revision(&f.host, "project")
+                    .unwrap(),
+                before
+            );
+
+            drop(hold);
+            let (_, response) = tokio::time::timeout(Duration::from_secs(2), &mut in_flight)
+                .await
+                .expect("project.models should finish once vault slot is released")
+                .unwrap();
+            assert_eq!(
+                response.unwrap_err().to_string(),
+                "RESYNC_REQUIRED",
+                "superseded model catalog metadata must not be returned"
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn session_model_projection_does_not_block_history_on_core_or_broken_desired_config() {
     tokio::task::LocalSet::new()
         .run_until(async {

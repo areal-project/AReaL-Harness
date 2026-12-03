@@ -6,12 +6,25 @@ use crate::subscription::{
 use areal_protocol::desktop::Provider;
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug)]
+struct UnavailableSubscription {
+    storage_degradable: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum SubscriptionCatalog {
+    Ready(Value),
+    None,
+    StorageUnavailable(anyhow::Error),
+}
+
 #[derive(Default)]
 pub(super) struct Subscriptions {
-    sources: RefCell<BTreeMap<String, Rc<SourceSubscription>>>,
-    unavailable: RefCell<BTreeMap<String, String>>,
+    pub(super) sources: RefCell<BTreeMap<String, Rc<SourceSubscription>>>,
+    unavailable: RefCell<BTreeMap<String, UnavailableSubscription>>,
     applied: RefCell<BTreeMap<String, Value>>,
     handoff_gate: Mutex<()>,
+    restore_gate: tokio::sync::Mutex<()>,
     pub(super) restoring: std::cell::Cell<bool>,
 }
 #[derive(Deserialize)]
@@ -122,20 +135,50 @@ impl Host {
                 )
             })
     }
-    pub(super) fn subscription_model_catalog(&self, id: &str) -> Result<Option<Value>> {
-        let source = self.subscriptions.sources.borrow().get(id).cloned();
-        let Some(source) = source else {
-            ensure!(
-                !self.subscriptions.unavailable.borrow().contains_key(id),
-                error(
+    pub(super) async fn subscription_model_catalog(&self, id: &str) -> Result<SubscriptionCatalog> {
+        let mut source = self.subscriptions.sources.borrow().get(id).cloned();
+        let unavailable = self.subscriptions.unavailable.borrow().get(id).copied();
+        if source.is_none()
+            && let Some(entry) = unavailable
+        {
+            if !entry.storage_degradable {
+                return Err(error(
                     "subscriptionUnavailable",
-                    "native subscription source is unavailable"
-                )
-            );
-            return Ok(None);
+                    "native subscription source is unavailable",
+                ));
+            }
+            // 用户解锁钥匙串后点击 Retry 会重读目录；此处重试恢复该来源，避免永久卡在冷启动缓存失败。
+            match self.restore_subscription_source(id).await {
+                Ok(restored) => {
+                    source = Some(restored);
+                }
+                Err(restore_error) => {
+                    if Self::is_storage_degradable_error(&restore_error) {
+                        return Ok(SubscriptionCatalog::StorageUnavailable(error(
+                            "subscriptionUnavailable",
+                            restore_error.to_string(),
+                        )));
+                    }
+                    return Err(error(
+                        "subscriptionUnavailable",
+                        "native subscription source is unavailable",
+                    ));
+                }
+            }
+        }
+        let Some(source) = source else {
+            return Ok(SubscriptionCatalog::None);
         };
-        let snapshot = source.snapshot()?;
-        Ok(Some(
+        // 走异步 Vault 队列，避免并发凭据操作在途时因同步 idle() 检查误报 storage_locked；
+        // 仅真正的存储锁定/忙故障返回 StorageUnavailable，由调用方按是否存在其他可用供应商决定降级或暴露恢复入口。
+        let snapshot = match source.snapshot_async().await {
+            Ok(snapshot) => snapshot,
+            Err(failure) if failure.is_storage_unavailable() => {
+                return Ok(SubscriptionCatalog::StorageUnavailable(failure.into()));
+            }
+            Err(failure) => return Err(failure.into()),
+        };
+        Ok(SubscriptionCatalog::Ready(
             json!({"accountEpoch":snapshot["accountEpoch"],"authenticated":snapshot["authenticated"],"availability":snapshot["availability"],"models":snapshot["models"]}),
         ))
     }
@@ -739,6 +782,75 @@ impl Host {
             .insert(context.source_id.clone(), source);
         self.subscription_snapshot(&context.source_id).await
     }
+    fn is_storage_degradable_error(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<crate::wire::Error>()
+                .is_some_and(|err| {
+                    matches!(
+                        err.code,
+                        "storageLocked" | "storageAuthorizationRequired" | "storageBusy"
+                    )
+                })
+                || cause
+                    .downcast_ref::<crate::subscription::network::Failure>()
+                    .is_some_and(|failure| failure.is_storage_unavailable())
+        })
+    }
+    async fn restore_subscription_source(&self, id: &str) -> Result<Rc<SourceSubscription>> {
+        if let Some(existing) = self.subscriptions.sources.borrow().get(id).cloned() {
+            return Ok(existing);
+        }
+        // 串行化按源恢复，防止解锁后的并发重试同时绑定已保存端口并误报 network_error。
+        let _restore = self.subscriptions.restore_gate.lock().await;
+        if let Some(existing) = self.subscriptions.sources.borrow().get(id).cloned() {
+            return Ok(existing);
+        }
+        let restored = async {
+            let (_, record) = self
+                .migration
+                .vault
+                .subscription_slot_async(
+                    crate::vault::Slot::SubscriptionTransport {
+                        source_id: id.to_owned(),
+                    },
+                    &self.migration,
+                )
+                .await?;
+            let network = Network::new(serde_json::from_value(record["network"].clone())?)?;
+            let source =
+                SourceSubscription::load_async(self.migration.clone(), id.into(), network).await?;
+            source.start().await?;
+            Ok::<_, anyhow::Error>(source)
+        }
+        .await;
+        match restored {
+            Ok(source) => {
+                if let Some(existing) = self.subscriptions.sources.borrow().get(id).cloned() {
+                    source.close().await;
+                    return Ok(existing);
+                }
+                self.subscriptions.unavailable.borrow_mut().remove(id);
+                self.subscriptions
+                    .sources
+                    .borrow_mut()
+                    .insert(id.into(), source.clone());
+                let refresh = source.clone();
+                tokio::task::spawn_local(async move {
+                    let _ = refresh.refresh_catalog(false).await;
+                });
+                Ok(source)
+            }
+            Err(error) => {
+                let storage_degradable = Self::is_storage_degradable_error(&error);
+                self.subscriptions
+                    .unavailable
+                    .borrow_mut()
+                    .insert(id.into(), UnavailableSubscription { storage_degradable });
+                Err(error)
+            }
+        }
+    }
     pub(super) async fn restore_subscriptions(&self) -> Result<()> {
         let directory = self.home.join("host/subscription-owners");
         let mut owners = BTreeMap::new();
@@ -752,42 +864,7 @@ impl Host {
                 if let Some(request) = marker["requestId"].as_str() {
                     owners.insert(request.to_owned(), id.to_owned());
                 }
-                let restored = async {
-                    let (_, record) = self
-                        .migration
-                        .vault
-                        .subscription_slot_async(
-                            crate::vault::Slot::SubscriptionTransport {
-                                source_id: id.to_owned(),
-                            },
-                            &self.migration,
-                        )
-                        .await?;
-                    let network = Network::new(serde_json::from_value(record["network"].clone())?)?;
-                    let source =
-                        SourceSubscription::load_async(self.migration.clone(), id.into(), network)
-                            .await?;
-                    source.start().await?;
-                    Ok::<_, anyhow::Error>(source)
-                }
-                .await;
-                match restored {
-                    Ok(source) => {
-                        self.subscriptions
-                            .sources
-                            .borrow_mut()
-                            .insert(id.into(), source.clone());
-                        tokio::task::spawn_local(async move {
-                            let _ = source.refresh_catalog(false).await;
-                        });
-                    }
-                    Err(error) => {
-                        self.subscriptions
-                            .unavailable
-                            .borrow_mut()
-                            .insert(id.into(), error.to_string());
-                    }
-                }
+                let _ = self.restore_subscription_source(id).await;
             }
         }
         self.recover_subscription_operations(&owners).await?;
@@ -946,7 +1023,12 @@ impl Host {
         let (service, generation, connection) =
             self.schedules.connections.shared_identity(self, project)?;
         let epoch = source.account_epoch();
-        let snapshot = source.snapshot()?;
+        let snapshot = source.snapshot_async().await?;
+        ensure!(
+            self.schedules.connections.shared_identity(self, project)?
+                == (service.clone(), generation.clone(), connection.clone()),
+            "RESYNC_REQUIRED"
+        );
         if !matches!(snapshot["state"].as_str(), Some("ready" | "signed_out"))
             || !snapshot["modelError"].is_null()
         {

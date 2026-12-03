@@ -458,14 +458,20 @@ impl Supervisor {
 }
 
 fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
-    if matches!(
-        receipt["method"].as_str(),
-        Some("providers.command" | "trajectory.command")
-    ) && error["code"] == "RESOURCE_UNAVAILABLE"
+    if receipt["method"] == "providers.command"
+        && let Some(code) = error["code"].as_str()
+        && let Some(known) = super::provider_probe::known_code(code)
+            .or_else(|| (code == "RESOURCE_UNAVAILABLE").then_some("RESOURCE_UNAVAILABLE"))
     {
         return crate::wire::error(
-            "RESOURCE_UNAVAILABLE",
+            known,
             error["message"].as_str().unwrap_or("供应商连接不可用"),
+        );
+    }
+    if receipt["method"] == "trajectory.command" && error["code"] == "RESOURCE_UNAVAILABLE" {
+        return crate::wire::error(
+            "RESOURCE_UNAVAILABLE",
+            error["message"].as_str().unwrap_or("资源不可用"),
         );
     }
     if receipt["method"] == "manage.command" && error.get("data").is_none() {

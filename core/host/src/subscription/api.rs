@@ -18,6 +18,7 @@ impl SourceSubscription {
     pub(crate) fn account_epoch(&self) -> u64 {
         self.state.borrow().epoch
     }
+    #[cfg(test)]
     pub(crate) fn snapshot(&self) -> network::Result<Value> {
         self.snapshot_accounts(self.accounts()?)
     }

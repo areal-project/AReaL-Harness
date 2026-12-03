@@ -328,13 +328,14 @@ pub(crate) fn prepare(
         .join("host/launch")
         .join(storage::digest(registration.project_id.as_bytes()));
     storage::private_dir(&directory)?;
-    let deployment_ready = (|| -> Result<()> {
+    let deployment_ready = match (|| -> Result<()> {
         if let Some(source) = &inputs.deployment_path {
-            let mut value = snapshot_deployment(source, &directory)?;
-            if matches!(
+            let managed = matches!(
                 inputs.schedule_preparation,
                 Some(crate::SchedulePreparation::Managed { .. })
-            ) {
+            );
+            let mut value = snapshot_deployment(source, &directory, managed)?;
+            if managed {
                 let previous =
                     storage::read_optional::<LaunchInputs>(&directory.join("inputs.json"))?;
                 let previous_deployment = match previous {
@@ -347,7 +348,7 @@ pub(crate) fn prepare(
                         let source = previous
                             .deployment_path
                             .context("saved managed launch deployment missing")?;
-                        Some(snapshot_deployment(&source, &directory)?)
+                        Some(snapshot_deployment(&source, &directory, false)?)
                     }
                     _ => None,
                 };
@@ -376,8 +377,37 @@ pub(crate) fn prepare(
             saved.deployment_path = Some(write_deployment_snapshot(&directory, &value)?);
         }
         Ok(())
-    })()
-    .is_ok();
+    })() {
+        Ok(()) => true,
+        Err(error) => {
+            // 只输出固定错误类别与 I/O / JSON 类型，避免日志暴露用户路径或配置内容。
+            let io = error.chain().find_map(|cause| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .map(std::io::Error::kind)
+            });
+            let json = error.chain().find_map(|cause| {
+                cause
+                    .downcast_ref::<serde_json::Error>()
+                    .map(serde_json::Error::classify)
+            });
+            let reason = error
+                .chain()
+                .find_map(|cause| match cause.to_string().as_str() {
+                    "skill reference escapes its root" => Some("skill_escape"),
+                    "skill directory symlinks are unsupported" => Some("skill_directory_symlink"),
+                    "skill resources must be regular files" => Some("skill_non_regular_file"),
+                    "deployment skill root must be a directory" => Some("skill_not_directory"),
+                    "skill deployment exceeds 512 retained versions" => Some("retained_limit"),
+                    _ => None,
+                })
+                .unwrap_or("unclassified");
+            eprintln!(
+                "Host launch deployment preparation unavailable; using history-only Core: reason={reason} io={io:?} json={json:?}"
+            );
+            false
+        }
+    };
     let mut args = saved.options.clone();
     args.workspace = Some(registration.workspace.clone());
     args.data_dir = Some(registration.data_dir.clone());
@@ -407,7 +437,7 @@ pub(super) fn snapshot_external_deployment(
     directory: &Path,
 ) -> Result<std::path::PathBuf> {
     storage::private_dir(directory)?;
-    let deployment = snapshot_deployment(source, directory)?;
+    let deployment = snapshot_deployment(source, directory, false)?;
     write_deployment_snapshot(directory, &deployment)
 }
 
@@ -421,28 +451,105 @@ fn write_deployment_snapshot(
     Ok(target)
 }
 
-fn snapshot_deployment(source: &Path, directory: &Path) -> Result<serde_json::Value> {
+#[derive(Debug)]
+struct SkillSourceFailure(anyhow::Error);
+impl std::fmt::Display for SkillSourceFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+impl std::error::Error for SkillSourceFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+fn snapshot_deployment(
+    source: &Path,
+    directory: &Path,
+    skip_unreadable_managed_skills: bool,
+) -> Result<serde_json::Value> {
     let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(source)?)?;
+    let mut skipped = std::collections::BTreeSet::new();
     if let Some(skills) = value
         .get_mut("skills")
         .and_then(serde_json::Value::as_array_mut)
     {
-        for skill in skills {
-            let path = skill
-                .get_mut("root")
-                .context("deployment skill root missing")?;
-            let original = Path::new(
-                path.as_str()
-                    .context("deployment skill root must be string")?,
-            );
-            let root = source.parent().unwrap().join(original).canonicalize()?;
-            *path = serde_json::json!(snapshot_skill(&root, directory)?);
+        let mut retained = Vec::with_capacity(skills.len());
+        for mut skill in std::mem::take(skills) {
+            let id = skill["id"].as_str().map(str::to_owned);
+            let revision = skill["revision"].as_str().map(str::to_owned);
+            let snapshot = (|| -> Result<std::path::PathBuf> {
+                let original = skill
+                    .get("root")
+                    .context("deployment skill root missing")?
+                    .as_str()
+                    .context("deployment skill root must be string")?;
+                let root = source
+                    .parent()
+                    .unwrap()
+                    .join(Path::new(original))
+                    .canonicalize()
+                    .map_err(|error| anyhow::Error::new(SkillSourceFailure(error.into())))?;
+                snapshot_skill(&root, directory)
+            })();
+            match snapshot {
+                Ok(target) => {
+                    skill["root"] = serde_json::json!(target);
+                    retained.push(skill);
+                }
+                Err(error)
+                    if skip_unreadable_managed_skills
+                        && id.as_deref() != Some(crate::builtin_skills::ID)
+                        && error.downcast_ref::<SkillSourceFailure>().is_some() =>
+                {
+                    let io = error.chain().find_map(|cause| {
+                        cause
+                            .downcast_ref::<std::io::Error>()
+                            .map(std::io::Error::kind)
+                    });
+                    eprintln!(
+                        "Host launch skipped unreadable managed skill during snapshot: io={io:?}"
+                    );
+                    if let (Some(id), Some(revision)) = (id, revision) {
+                        skipped.insert((id, revision));
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        *skills = retained;
+    }
+    if !skipped.is_empty()
+        && let Some(profiles) = value
+            .get_mut("profiles")
+            .and_then(serde_json::Value::as_array_mut)
+    {
+        for profile in profiles {
+            if let Some(refs) = profile
+                .get_mut("skills")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                refs.retain(|entry| {
+                    let key = (
+                        entry["id"].as_str().unwrap_or_default().to_owned(),
+                        entry["revision"].as_str().unwrap_or_default().to_owned(),
+                    );
+                    !skipped.contains(&key)
+                });
+            }
         }
     }
     Ok(value)
 }
 
-fn snapshot_skill(source: &Path, directory: &Path) -> Result<std::path::PathBuf> {
+/// 与启动打包共用同一套技能目录树校验，确保发现阶段与快照阶段口径一致。
+pub(crate) fn validate_skill_tree(source: &Path) -> Result<()> {
+    let canonical = source.canonicalize()?;
+    walk_skill_tree(&canonical).map(|_| ())
+}
+
+fn walk_skill_tree(source: &Path) -> Result<Vec<(std::path::PathBuf, std::path::PathBuf)>> {
     ensure!(source.is_dir(), "deployment skill root must be a directory");
     let mut files = Vec::new();
     let mut pending = vec![source.to_path_buf()];
@@ -462,13 +569,29 @@ fn snapshot_skill(source: &Path, directory: &Path) -> Result<std::path::PathBuf>
                 pending.push(path);
             } else {
                 ensure!(resolved.is_file(), "skill resources must be regular files");
-                files.push((
-                    path.strip_prefix(source)?.to_path_buf(),
-                    storage::file_digest(&resolved)?,
-                    resolved.metadata()?.permissions().mode() & 0o111,
-                ));
+                // 校验阶段同步确认文件可读，避免无读权限文件混入部署后拖垮打包。
+                std::fs::File::open(&resolved)?;
+                files.push((path.strip_prefix(source)?.to_path_buf(), resolved));
             }
         }
+    }
+    Ok(files)
+}
+
+fn snapshot_skill(source: &Path, directory: &Path) -> Result<std::path::PathBuf> {
+    let entries =
+        walk_skill_tree(source).map_err(|error| anyhow::Error::new(SkillSourceFailure(error)))?;
+    let mut files = Vec::new();
+    for (relative, resolved) in entries {
+        let digest = storage::file_digest(&resolved)
+            .map_err(|error| anyhow::Error::new(SkillSourceFailure(error)))?;
+        let mode = resolved
+            .metadata()
+            .map_err(|error| anyhow::Error::new(SkillSourceFailure(error.into())))?
+            .permissions()
+            .mode()
+            & 0o111;
+        files.push((relative, digest, mode));
     }
     files.sort();
     let digest = storage::digest(&serde_json::to_vec(&files)?);
@@ -479,11 +602,13 @@ fn snapshot_skill(source: &Path, directory: &Path) -> Result<std::path::PathBuf>
         let destination = target.join(&relative);
         storage::private_dir(destination.parent().unwrap())?;
         if !destination.exists() {
-            let bytes = std::fs::read(&source)?;
-            ensure!(
-                storage::digest(&bytes) == expected,
-                "skill changed during transfer"
-            );
+            let bytes = std::fs::read(&source)
+                .map_err(|error| anyhow::Error::new(SkillSourceFailure(error.into())))?;
+            if storage::digest(&bytes) != expected {
+                return Err(anyhow::Error::new(SkillSourceFailure(anyhow::anyhow!(
+                    "skill changed during transfer"
+                ))));
+            }
             use std::io::Write;
             let mut file = storage::open_private(&destination, true)?;
             file.write_all(&bytes)?;

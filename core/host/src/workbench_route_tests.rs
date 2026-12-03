@@ -1150,7 +1150,7 @@ async fn provider_network_rejection_is_definitive_and_original_receipt_never_res
             "connection":{"baseUrl":url,"protocol":"responses","credential":{"kind":"none"}}}});
         let original=backend_command(&host,"web:fixture",&request).await.unwrap_err();
         let projected = |error:&anyhow::Error| { let error=error.downcast_ref::<crate::wire::Error>().unwrap();json!({"code":error.code,"message":error.message}) };
-        let failure=projected(&original);assert_eq!(failure["code"],"RESOURCE_UNAVAILABLE");
+        let failure=projected(&original);assert_eq!(failure["code"],"PROVIDER_REDIRECT");
         server.await.unwrap();
         let repeated=backend_command(&host,"web:fixture",&request).await.unwrap_err();
         assert_eq!(projected(&repeated),failure);
@@ -1159,6 +1159,200 @@ async fn provider_network_rejection_is_definitive_and_original_receipt_never_res
         let journal=host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap().1;
         assert!(journal["pending"].as_array().unwrap().is_empty());assert_eq!(journal["outcomes"][command]["admissionState"],"rejected");
         assert!(!journal.to_string().contains("private-key-echo"));
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_http_and_auth_rejections_return_specific_codes_and_status() {
+    use tokio::io::AsyncWriteExt;
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();let root = root.path().canonicalize().unwrap();
+        let (host, input, source) = resumable_host(&root);
+        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host), &input).unwrap();
+        host.gateway.workbench.restore_source(&host).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::task::spawn_local(async move {
+            for response in [
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 10\r\nConnection: close\r\n\r\nbad-secret",
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 10\r\nConnection: close\r\n\r\nauth-error",
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _head = read_provider_http_head(&mut stream).await;
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        for (expected_code, expected_status) in [("PROVIDER_HTTP_ERROR", "HTTP 502"), ("PROVIDER_AUTH_FAILED", "HTTP 401")] {
+            let command = uuid::Uuid::new_v4().to_string();
+            let request = json!({"method":"providers.command","commandId":command,"params":{"sourceId":source,"operation":"discover",
+                "connection":{"baseUrl":url,"protocol":"responses","credential":{"kind":"none"}}}});
+            let err = backend_command(&host, "web:fixture", &request).await.unwrap_err();
+            let wire = err.downcast_ref::<crate::wire::Error>().unwrap();
+            assert_eq!(wire.code, expected_code);
+            assert!(wire.message.contains(expected_status), "unexpected message: {}", wire.message);
+            assert!(!wire.message.contains("bad-secret"));
+            assert!(!wire.message.contains("auth-error"));
+        }
+        server.await.unwrap();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_subscription_storage()
+{
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();let root = root.path().canonicalize().unwrap();
+        let (mut host, input, source) = resumable_host(&root);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host), &input).unwrap();
+        host.gateway.workbench.restore_source(&host).unwrap();
+        std::fs::create_dir(root.join(".areal")).unwrap();
+        std::fs::write(
+            root.join(".areal/config.toml"),
+            "schema_version=1\n[model]\nprovider='fixture'\nname='fixture-model'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture-model'}]\n",
+        ).unwrap();
+        let network = crate::subscription::network::Network::new(
+            serde_json::from_value(json!({})).unwrap(),
+        )
+        .unwrap();
+        let subscription = crate::subscription::SourceSubscription::load_async(
+            host.migration.clone(),
+            source.clone(),
+            network,
+        )
+        .await
+        .unwrap();
+        host.subscriptions.sources.borrow_mut().insert(source.clone(), subscription);
+
+        // 模拟其他槽位的异步 Vault 读写正在进行（vault.flight 非空），此时同步 idle() 会报 storageBusy，
+        // 但异步 subscription_model_catalog 与 projectless_models 不应误报系统安全存储不可用。
+        host.migration.vault.set_flight_for_test(
+            "inflight-provider-read",
+            Some(json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_other"}})),
+        );
+        let options = host.gateway.workbench.utility_options(&source).unwrap();
+        let catalog = crate::server::gateway_owner::projectless_models(&host, &source, &options)
+            .await
+            .expect("model catalog must succeed while another vault operation is in flight");
+        assert!(
+            catalog["models"].as_array().unwrap().iter().any(|m| m["modelId"] == "fixture-model"),
+            "configured API provider model must remain visible"
+        );
+        host.migration.vault.set_flight_for_test("inflight-provider-read", None);
+
+        // 若订阅存储确实已锁定且存在账号条目，应优雅降级为隐藏订阅模型，而非打断其他供应商模型读取。
+        let slot_path = host.home.join("host/vault-slots");
+        storage::private_dir(&slot_path).unwrap();
+        let account_slot = crate::vault::Slot::SubscriptionAccount {
+            source_id: source.clone(),
+            provider_id: "openai".into(),
+        };
+        let slot_file = slot_path.join(format!(
+            "{}.json",
+            storage::digest(&serde_json::to_vec(&account_slot).unwrap())
+        ));
+        storage::write(
+            &slot_file,
+            &json!({"slot":account_slot,"revision":1,"entryId":uuid::Uuid::new_v4().to_string(),"receipt":null}),
+        ).unwrap();
+        host.migration.vault.locked.set(true);
+        let degraded = crate::server::gateway_owner::projectless_models(&host, &source, &options)
+            .await
+            .expect("locked subscription storage must not break non-subscription models");
+        assert!(
+            degraded["models"].as_array().unwrap().iter().any(|m| m["modelId"] == "fixture-model")
+        );
+
+        // 纯 ChatGPT（无其他可用 API Key 供应商）在订阅存储锁定时必须保留错误，避免丢失解锁/重试入口。
+        std::fs::write(root.join(".areal/config.toml"), "schema_version=1\n").unwrap();
+        assert!(
+            crate::server::gateway_owner::projectless_models(&host, &source, &options)
+                .await
+                .is_err(),
+            "ChatGPT-only catalog must surface storage lock error for recovery"
+        );
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_chatgpt_only_recovery()
+ {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (mut host, input, source) = resumable_host(&root);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault =
+            crate::vault::Vault::isolated_files(&host.home);
+        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
+        storage::write(&launch_record(&host), &input).unwrap();
+        host.gateway.workbench.restore_source(&host).unwrap();
+        std::fs::create_dir(root.join(".areal")).unwrap();
+        std::fs::write(
+            root.join(".areal/config.toml"),
+            "schema_version=1\n[model]\nprovider='fixture'\nname='fixture-model'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture-model'}]\n",
+        )
+        .unwrap();
+
+        // 模拟冷启动时已有订阅归属标记和真实的传输槽位密文，但钥匙串在 restore_subscriptions 前就已锁定。
+        let transport_slot = crate::vault::Slot::SubscriptionTransport {
+            source_id: source.clone(),
+        };
+        host.migration
+            .vault
+            .dispatch(
+                "vault.replace",
+                json!({
+                    "requestId": uuid::Uuid::new_v4().to_string(),
+                    "expectedGeneration": host.identity.generation,
+                    "expectedRevision": 0,
+                    "slot": transport_slot,
+                    "value": {"token":"fixture-token","port":0,"network":{}}
+                }),
+                &host.identity.generation,
+                &host.migration,
+            )
+            .unwrap();
+        let owners = host.home.join("host/subscription-owners");
+        storage::private_dir(&owners).unwrap();
+        storage::write(
+            &owners.join(format!("{source}.json")),
+            &json!({"owner":"nativeV1","sourceId":source,"accountRevision":0,"transportRevision":1,"requestId":uuid::Uuid::new_v4().to_string()}),
+        )
+        .unwrap();
+
+        host.migration.vault.locked.set(true);
+        host.restore_subscriptions().await.unwrap();
+
+        let options = host.gateway.workbench.utility_options(&source).unwrap();
+        let mixed = crate::server::gateway_owner::projectless_models(&host, &source, &options)
+            .await
+            .expect("locked cold-startup subscription must not block API-key models");
+        assert!(
+            mixed["models"].as_array().unwrap().iter().any(|m| m["modelId"] == "fixture-model")
+        );
+
+        std::fs::write(root.join(".areal/config.toml"), "schema_version=1\n").unwrap();
+        assert!(
+            crate::server::gateway_owner::projectless_models(&host, &source, &options)
+                .await
+                .is_err(),
+            "locked cold-startup subscription must preserve error when no API-key model exists"
+        );
+
+        // 解锁钥匙串后并发调用 projectless.catalog（对应界面 Retry），应串行恢复且全部成功返回。
+        host.migration.vault.locked.set(false);
+        let (first_recovered, second_recovered) = futures_util::future::join(
+            crate::server::gateway_owner::projectless_models(&host, &source, &options),
+            crate::server::gateway_owner::projectless_models(&host, &source, &options),
+        )
+        .await;
+        let recovered = first_recovered
+            .expect("unlocking keychain and retrying catalog must recover cold-start subscription");
+        let second = second_recovered
+            .expect("concurrent retry must reuse restored subscription without port conflict");
+        assert!(recovered["models"].is_array());
+        assert!(second["models"].is_array());
+        assert!(host.subscriptions.sources.borrow().contains_key(&source));
     }).await;
 }
 
@@ -1229,7 +1423,7 @@ async fn provider_network_deadline_closes_original_request_and_does_not_replay()
         tokio::time::timeout(Duration::from_secs(10),entered.notified()).await.unwrap();
         tokio::time::pause();tokio::time::advance(Duration::from_secs(31)).await;
         let failure=running.await.unwrap().unwrap_err();tokio::time::resume();
-        assert_eq!(failure.downcast_ref::<crate::wire::Error>().unwrap().code,"RESOURCE_UNAVAILABLE");
+        assert_eq!(failure.downcast_ref::<crate::wire::Error>().unwrap().code,"PROVIDER_TIMEOUT");
         tokio::time::timeout(Duration::from_secs(5),server).await.unwrap().unwrap();
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap_err().to_string(),failure.to_string());
         assert_eq!(backend_receipt(&host,"web:fixture",&command).unwrap_err().to_string(),failure.to_string());
@@ -1278,7 +1472,7 @@ async fn blocked_provider_credential_is_a_definitive_original_rejection() {
             backend_receipt(&host,"web:fixture",&command).map(Option::unwrap)] {
             let error = result.unwrap_err();
             let wire = error.downcast_ref::<crate::wire::Error>().unwrap();
-            assert_eq!(wire.code,"RESOURCE_UNAVAILABLE");
+            assert_eq!(wire.code,"PROVIDER_CREDENTIAL_UNAVAILABLE");
             let text = &wire.message;
             assert!(!text.contains("private storage diagnostic"));
             assert!(!text.contains("synthetic-rejected-provider-key"));

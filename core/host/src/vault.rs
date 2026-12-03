@@ -167,6 +167,32 @@ impl Vault {
         // 异常退出或取消 Host future 时，尚未结束的系统调用仍持有同一把进程锁。
         *self.owner.lock().unwrap() = Some(owner);
     }
+    #[cfg(test)]
+    pub(crate) async fn hold_slot_for_test(&self, slot: &Slot) -> tokio::sync::OwnedMutexGuard<()> {
+        let key = Self::slot_key(&serde_json::to_value(slot).unwrap()).unwrap();
+        let gate = {
+            let mut gates = self.gates.lock().unwrap();
+            let gate = gates
+                .get(&key)
+                .and_then(Weak::upgrade)
+                .unwrap_or_else(|| Arc::new(tokio::sync::Mutex::new(())));
+            gates.insert(key, Arc::downgrade(&gate));
+            gate
+        };
+        gate.lock_owned().await
+    }
+    #[cfg(test)]
+    pub(crate) fn set_flight_for_test(&self, key: &str, value: Option<Value>) {
+        let mut flight = self.flight.lock().unwrap();
+        match value {
+            Some(value) => {
+                flight.insert(key.to_owned(), value);
+            }
+            None => {
+                flight.remove(key);
+            }
+        }
+    }
     pub(crate) fn idle(&self) -> Result<()> {
         if !self.worker
             && (self.closing.load(Ordering::Acquire) || !self.flight.lock().unwrap().is_empty())
