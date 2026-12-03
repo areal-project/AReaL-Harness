@@ -173,21 +173,6 @@ impl ServiceRun {
             .and_then(|d| u64::try_from(d.as_millis()).ok());
         storage::write(&path, &state)
     }
-
-    pub(crate) fn read_snapshot(home: &Path) -> Result<Option<ServiceRunSnapshot>> {
-        let Some(state) = storage::read_optional::<Self>(&home.join("host/service-run.json"))?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(ServiceRunSnapshot {
-            active: state.active,
-            managed: state.managed,
-            crash_count: state.crashes.len().min(u32::MAX as usize) as u32,
-            crash_loop_stopped: state.crash_loop_stopped,
-            last_exit_kind: state.last_exit_kind,
-            last_exit_at_ms: state.last_exit_at_ms,
-        }))
-    }
     pub(crate) fn acknowledge_controlled_stop(home: &Path, id: &str) -> Result<Option<String>> {
         let stop: Value = storage::read(&home.join("host/stop.json"))?;
         ensure!(

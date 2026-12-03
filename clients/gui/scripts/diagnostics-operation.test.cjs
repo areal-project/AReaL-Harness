@@ -222,6 +222,66 @@ test("operations isolate concurrent events and export only projected fields", as
   assert.ok(recall.reasons.includes("hostUnexpectedRestart"));
   assert.ok(typeof recall.signalDigest === "string" && recall.signalDigest.length === 16);
 
+  // P1 #2/#4 回归：离线导出忽略非本模块命名文件（如 unrelated.json），且剥离非源码扩展名路径（如 .txt）。
+  await fs.writeFile(
+    path.join(hostRoot, "diagnostics", "panics", "unrelated.json"),
+    JSON.stringify({
+      id: "22222222-3333-4444-8555-666666666666",
+      timestampMs: 2000,
+      role: "host",
+      location: "core/customer-notes.txt:1:2",
+      frames: [{ file: "core/customer-notes.txt", line: 1, column: 2 }],
+    }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(
+      hostRoot,
+      "diagnostics",
+      "panics",
+      "0000000000000002-33333333-4444-4555-8666-777777777777.json",
+    ),
+    JSON.stringify({
+      id: "33333333-4444-4555-8666-777777777777",
+      timestampMs: 2001,
+      role: "host",
+      location: "core/customer-notes.txt:1:2",
+      frames: [
+        { file: "core/customer-notes.txt", line: 1, column: 2 },
+        { file: "core/host/src/server.rs", line: 10, column: 2 },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  const panicStrict = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(panicStrict.host.panics.length, 2);
+  assert.ok(!JSON.stringify(panicStrict.host.panics).includes("unrelated"));
+  assert.ok(!JSON.stringify(panicStrict.host.panics).includes("customer-notes.txt"));
+  const secondPanic = panicStrict.host.panics.find(
+    (p) => p.id === "33333333-4444-4555-8666-777777777777",
+  );
+  assert.equal(secondPanic.location, undefined);
+  assert.equal(secondPanic.frames.length, 1);
+  assert.equal(secondPanic.frames[0].file, "core/host/src/server.rs");
+
+  // P2 #6 回归：Host 按 SHA-256(requestId).json 落盘 prepared 回执时，离线采集必须识别为 "prepared" 而非 "unknown"。
+  const crypto = require("node:crypto");
+  const prepareReqId = "44444444-5555-4666-8777-888888888888";
+  const opDigest = crypto.createHash("sha256").update(prepareReqId, "utf8").digest("hex");
+  await fs.mkdir(path.join(hostRoot, "host", "operations"), { recursive: true, mode: 0o700 });
+  await fs.writeFile(
+    path.join(hostRoot, "host", "update.json"),
+    JSON.stringify({ prepareRequestId: prepareReqId }),
+    { mode: 0o600 },
+  );
+  await fs.writeFile(
+    path.join(hostRoot, "host", "operations", `${opDigest}.json`),
+    JSON.stringify({ digest: "x", receipt: { state: "prepared" } }),
+    { mode: 0o600 },
+  );
+  const offlinePrepared = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlinePrepared.host.updateState, "prepared");
+
   // P2 #6 回归：Host 不可达且 update.json / stop.json 损坏时，离线导出绝不可误报为 "none"，必须报 "unknown"。
   await fs.writeFile(path.join(hostRoot, "host", "update.json"), "{corrupt-update", {
     mode: 0o600,
@@ -236,16 +296,41 @@ test("operations isolate concurrent events and export only projected fields", as
     ),
   );
 
-  // P2 #8 回归：离线与在线召回信号无论谁先完成，合并结果与 signalDigest 必须完全一致。
-  const offlineSig = { degraded: true, signalDigest: "aaaa1111bbbb2222", reasons: ["hostPanic"] };
-  const onlineSig = {
+  // P2 #6 回归：父目录 host/ 不可访问（EACCES）时，lstat 失败必须报 "unknown" 而非 "none"。
+  const hostStateDir = path.join(hostRoot, "host");
+  await fs.chmod(hostStateDir, 0o000);
+  try {
+    const offlineEacces = await diagnostics.collect({ mainRoot, hostRoot });
+    assert.equal(offlineEacces.host.updateState, "unknown");
+    assert.equal(offlineEacces.host.stopState, "unknown");
+  } finally {
+    await fs.chmod(hostStateDir, 0o700);
+  }
+
+  // P2 #8 回归：模拟离线先到 vs 在线先到两种异步到达顺序，以及数组元素反序，最终合并结果与 signalDigest 完全一致。
+  const offlineSigA = {
+    degraded: true,
+    signalDigest: "aaaa1111bbbb2222",
+    reasons: ["hostPanic", "previousMainError"],
+  };
+  const onlineSigA = {
     shouldPromptRecall: true,
     signalDigest: "cccc3333dddd4444",
     degradedReasons: ["updateStateUnknown", "hostPanic"],
   };
-  const mergedA = diagnostics.mergeRecallSignals(offlineSig, onlineSig);
-  const mergedB = diagnostics.mergeRecallSignals(offlineSig, onlineSig);
-  assert.deepEqual(mergedA, mergedB);
-  assert.deepEqual(mergedA.reasons, ["hostPanic", "updateStateUnknown"]);
-  assert.equal(mergedA.signalDigest.length, 16);
+  // 顺序 1：先收到 offline，再收到 online
+  let stateOrder1 = diagnostics.mergeRecallSignals(offlineSigA, null);
+  assert.deepEqual(stateOrder1.reasons, ["hostPanic", "previousMainError"]);
+  stateOrder1 = diagnostics.mergeRecallSignals(offlineSigA, onlineSigA);
+
+  // 顺序 2：先收到 online，再收到 offline（且输入 reasons 排列顺序不同）
+  const offlineSigB = { ...offlineSigA, reasons: ["previousMainError", "hostPanic"] };
+  const onlineSigB = { ...onlineSigA, degradedReasons: ["hostPanic", "updateStateUnknown"] };
+  let stateOrder2 = diagnostics.mergeRecallSignals(null, onlineSigB);
+  assert.deepEqual(stateOrder2.reasons, ["hostPanic", "updateStateUnknown"]);
+  stateOrder2 = diagnostics.mergeRecallSignals(offlineSigB, onlineSigB);
+
+  assert.deepEqual(stateOrder1, stateOrder2);
+  assert.deepEqual(stateOrder1.reasons, ["hostPanic", "previousMainError", "updateStateUnknown"]);
+  assert.equal(stateOrder1.signalDigest.length, 16);
 });

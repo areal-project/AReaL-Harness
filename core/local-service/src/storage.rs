@@ -103,6 +103,20 @@ pub fn open_private(path: &Path, create: bool) -> Result<File> {
     Ok(file)
 }
 
+/// 校验私有日志文件为当前用户普通文件、无 `o+w`/特殊权限位，并将历史 `0644`/`0640` 收窄为 `0600`。
+fn validate_and_tighten_private_log(file: &File) -> Result<()> {
+    let meta = file.metadata()?;
+    let mode = meta.permissions().mode() & 0o7777;
+    ensure!(
+        meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && (mode & 0o7002) == 0,
+        "rotating log must be a regular user-owned file without world-write or special bits"
+    );
+    if (mode & 0o077) != 0 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    validate(file)
+}
+
 /// 检查并以追加模式打开 0600 私有日志文件；超过 `max_bytes` 时按 `.1`..`.backups` 轮转，
 /// 避免重启截断覆盖现场日志，同时限制磁盘占用并拒绝符号链接。
 pub fn open_rotating_log(path: &Path, max_bytes: u64, backups: usize) -> Result<File> {
@@ -113,22 +127,11 @@ pub fn open_rotating_log(path: &Path, max_bytes: u64, backups: usize) -> Result<
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
-    // 兼容历史或 launchd 以 0644 创建的当前用户普通日志：在已打开的 O_NOFOLLOW 句柄上收窄到 0600，
-    // 仍拒绝 o+w、特殊权限位、符号链接与异主文件。
-    let meta = file.metadata()?;
-    let mode = meta.permissions().mode() & 0o7777;
-    if meta.is_file()
-        && meta.uid() == unsafe { libc::geteuid() }
-        && (mode & 0o7002) == 0
-        && (mode & 0o077) != 0
-    {
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    validate(&file)?;
+    validate_and_tighten_private_log(&file)?;
     Ok(file)
 }
 
-/// 校验私有日志文件不是符号链接；若当前体积 >= `max_bytes` 则按 `.1`..`.backups` 轮转。
+/// 校验私有日志文件不是符号链接且满足权限约束；若当前体积 >= `max_bytes` 则在收窄权限后按 `.1`..`.backups` 轮转。
 /// 返回 `Ok(true)` 表示执行了轮转，`Ok(false)` 表示未达到轮转阈值或文件尚不存在。
 pub fn rotate_log_if_needed(path: &Path, max_bytes: u64, backups: usize) -> Result<bool> {
     if let Some(parent) = path.parent() {
@@ -143,11 +146,15 @@ pub fn rotate_log_if_needed(path: &Path, max_bytes: u64, backups: usize) -> Resu
         meta.file_type().is_file(),
         "rotating log target is not a regular file"
     );
-    ensure!(
-        meta.uid() == unsafe { libc::geteuid() },
-        "rotating log owner mismatch"
-    );
-    if meta.len() < max_bytes || backups == 0 {
+    // 必须在比较阈值与改名到 `.1` 之前校验并收窄权限，避免 `0666`/`0644` 大文件绕过权限门禁。
+    let existing = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    validate_and_tighten_private_log(&existing)?;
+    let existing_len = existing.metadata()?.len();
+    drop(existing);
+    if existing_len < max_bytes || backups == 0 {
         return Ok(false);
     }
     let rotated_path = |idx: usize| -> PathBuf {
@@ -845,13 +852,40 @@ mod tests {
         assert!(rotate_log_if_needed(&sym, 64, 3).is_err());
         assert!(open_rotating_log(&sym, 64, 3).is_err());
 
-        // 历史 0644 普通日志在打开时收窄为 0600，而 0666（o+w）继续拒绝。
+        // 历史 0644 普通日志在打开与超过阈值轮转时均收窄为 0600，而 0666（o+w）无论大小均拒绝且不得轮转为 .1。
         let legacy = home.join("legacy.log");
         std::fs::write(&legacy, b"old-log\n").unwrap();
         std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
         open_rotating_log(&legacy, 1024, 3).unwrap();
         assert_eq!(std::fs::metadata(&legacy).unwrap().mode() & 0o7777, 0o600);
+
+        let large_legacy = home.join("large-legacy.log");
+        std::fs::write(&large_legacy, vec![b'x'; 128]).unwrap();
+        std::fs::set_permissions(&large_legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        open_rotating_log(&large_legacy, 64, 3).unwrap();
+        assert_eq!(
+            std::fs::metadata(home.join("large-legacy.log.1"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&large_legacy).unwrap().mode() & 0o7777,
+            0o600
+        );
+
         std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o666)).unwrap();
         assert!(open_rotating_log(&legacy, 1024, 3).is_err());
+
+        let large_world_writable = home.join("large-ww.log");
+        std::fs::write(&large_world_writable, vec![b'y'; 128]).unwrap();
+        std::fs::set_permissions(
+            &large_world_writable,
+            std::fs::Permissions::from_mode(0o666),
+        )
+        .unwrap();
+        assert!(open_rotating_log(&large_world_writable, 64, 3).is_err());
+        assert!(!home.join("large-ww.log.1").exists());
     }
 }

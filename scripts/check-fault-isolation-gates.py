@@ -22,56 +22,160 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE_PATH = ROOT / "scripts/fault-isolation-gates-baseline.json"
 
 
+def _advance_rust_non_code(source: str, idx: int) -> int | None:
+    """If `source[idx:]` starts a Rust comment, string, raw string, or char literal, return end index."""
+    n = len(source)
+    ch = source[idx]
+    # Line comment
+    if ch == "/" and idx + 1 < n and source[idx + 1] == "/":
+        end = source.find("\n", idx + 2)
+        return n if end == -1 else end
+    # Nested block comment
+    if ch == "/" and idx + 1 < n and source[idx + 1] == "*":
+        depth = 1
+        j = idx + 2
+        while j < n and depth > 0:
+            if source[j] == "/" and j + 1 < n and source[j + 1] == "*":
+                depth += 1
+                j += 2
+            elif source[j] == "*" and j + 1 < n and source[j + 1] == "/":
+                depth -= 1
+                j += 2
+            else:
+                j += 1
+        return j
+    # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+    if ch in ("r", "b", "c"):
+        j = idx
+        if ch in ("b", "c") and j + 1 < n and source[j + 1] == "r":
+            j += 1
+        if source[j] == "r":
+            k = j + 1
+            while k < n and source[k] == "#":
+                k += 1
+            if k < n and source[k] == '"':
+                hashes = "#" * (k - (j + 1))
+                closing = '"' + hashes
+                end = source.find(closing, k + 1)
+                return n if end == -1 else end + len(closing)
+        # Byte / C-string literal: b"...", c"..."
+        if ch in ("b", "c") and idx + 1 < n and source[idx + 1] == '"':
+            j = idx + 2
+            while j < n:
+                if source[j] == "\\":
+                    j += 2
+                elif source[j] == '"':
+                    return j + 1
+                else:
+                    j += 1
+            return n
+        # Byte char literal: b'x', b'\''
+        if ch == "b" and idx + 1 < n and source[idx + 1] == "'":
+            j = idx + 2
+            if j < n and source[j] == "\\":
+                j += 2
+                while j < n and source[j] != "'":
+                    j += 1
+                return min(j + 1, n)
+            if j + 1 < n and source[j + 1] == "'":
+                return j + 2
+    # Normal string literal
+    if ch == '"':
+        j = idx + 1
+        while j < n:
+            if source[j] == "\\":
+                j += 2
+            elif source[j] == '"':
+                return j + 1
+            else:
+                j += 1
+        return n
+    # Char literal (distinguished from lifetimes `'a` / `'static`)
+    if ch == "'":
+        if idx + 1 < n and source[idx + 1] == "\\":
+            j = idx + 2
+            while j < n and source[j] != "'" and source[j] != "\n":
+                if source[j] == "\\":
+                    j += 2
+                else:
+                    j += 1
+            if j < n and source[j] == "'":
+                return j + 1
+        elif idx + 2 < n and source[idx + 1] != "\n" and source[idx + 2] == "'":
+            return idx + 3
+    return None
+
+
 def strip_rust_test_items(source: str) -> str:
     """Remove only items directly annotated with `#[cfg(test)]`, keeping all production code after them.
 
-    Preserves line numbers by replacing skipped spans with blank lines so diagnostics report exact lines.
+    Uses a Rust-aware scanner for comments, strings, raw strings, and char literals so `{`/`}` inside
+    string fixtures (e.g. `const BAD_JSON: &str = "{";`) never corrupt brace matching.
+    Preserves line numbers by keeping newlines intact.
     """
-    lines = source.splitlines()
-    out = list(lines)
+    n = len(source)
+    out: list[str] = []
     i = 0
-    n = len(lines)
     while i < n:
-        stripped = lines[i].strip()
-        if stripped.startswith("#[cfg(test)]"):
+        non_code_end = _advance_rust_non_code(source, i)
+        if non_code_end is not None:
+            out.append(source[i:non_code_end])
+            i = non_code_end
+            continue
+        if source.startswith("#[cfg(test)]", i):
             start = i
-            i += 1
-            # Skip chained attributes like `#[path = "..."]` or `#[allow(...)]`
-            while i < n and (
-                lines[i].strip().startswith("#[")
-                or lines[i].strip() == ""
-                or lines[i].strip().startswith("//")
-            ):
-                i += 1
-            if i >= n:
-                for k in range(start, n):
-                    out[k] = ""
+            j = i + len("#[cfg(test)]")
+            # Skip whitespace, comments, and chained outer attributes `#[...]`
+            while j < n:
+                if source[j].isspace():
+                    j += 1
+                    continue
+                nc = _advance_rust_non_code(source, j)
+                if nc is not None and source[j] == "/":
+                    j = nc
+                    continue
+                if source.startswith("#[", j):
+                    attr_depth = 1
+                    j += 2
+                    while j < n and attr_depth > 0:
+                        nc2 = _advance_rust_non_code(source, j)
+                        if nc2 is not None:
+                            j = nc2
+                            continue
+                        if source[j] == "[":
+                            attr_depth += 1
+                        elif source[j] == "]":
+                            attr_depth -= 1
+                        j += 1
+                    continue
                 break
-            # Find either a terminating `;` (e.g. `mod interaction_tests;`) or balanced `{ ... }` item.
+            # Scan attached item up to top-level `;` or balanced `{ ... }`
             brace_depth = 0
             seen_brace = False
-            while i < n:
-                line = lines[i]
-                # Remove line comments before scanning braces/semicolons
-                code_part = line.split("//", 1)[0]
-                for ch in code_part:
-                    if ch == "{":
-                        brace_depth += 1
-                        seen_brace = True
-                    elif ch == "}":
-                        brace_depth -= 1
-                if seen_brace and brace_depth <= 0:
-                    i += 1
+            while j < n:
+                nc = _advance_rust_non_code(source, j)
+                if nc is not None:
+                    j = nc
+                    continue
+                ch = source[j]
+                if ch == "{":
+                    brace_depth += 1
+                    seen_brace = True
+                elif ch == "}":
+                    brace_depth -= 1
+                    if seen_brace and brace_depth <= 0:
+                        j += 1
+                        break
+                elif ch == ";" and not seen_brace:
+                    j += 1
                     break
-                if not seen_brace and ";" in code_part:
-                    i += 1
-                    break
-                i += 1
-            for k in range(start, min(i, n)):
-                out[k] = ""
+                j += 1
+            out.append("\n" * source[start:j].count("\n"))
+            i = j
             continue
+        out.append(source[i])
         i += 1
-    return "\n".join(out)
+    return "".join(out)
 
 
 def strip_line_comments(source: str) -> list[tuple[int, str]]:
@@ -261,7 +365,7 @@ def self_test() -> None:
             encoding="utf-8",
         )
         (root / "core/host/src/gateway/session.rs").write_text(
-            '#[cfg(test)]\n#[path = "interaction_tests.rs"]\nmod interaction_tests;\n'
+            '#[cfg(test)]\nmod brace_in_string_tests {\n    const BAD_JSON: &str = "{";\n    const RAW: &str = r#"{"unclosed"#;\n    const CH: char = \'{\';\n}\n'
             "fn prod_session_loop() { vault.idle(); }\n",
             encoding="utf-8",
         )

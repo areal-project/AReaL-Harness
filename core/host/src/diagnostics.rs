@@ -5,19 +5,22 @@
 //! - 完整本机诊断（`diagnostics.collect`）仅允许本机 `local && manage` 授权主体调用；
 //!   `diagnostics.healthSummary` 按调用方授权范围裁剪，单项目/只读远程设备绝不观测跨项目或宿主级内部故障。
 //! - 所有磁盘扫描、CA 证书读取与平台工具探测均严格设预算且从 Host `LocalSet` 卸载到阻塞线程池，绝不阻塞事件循环。
-use crate::{fault_events, service_run::ServiceRun};
+use crate::{
+    fault_events,
+    service_run::{LastExitKind, ServiceRunSnapshot},
+};
 use areal_local_service::storage;
 use fs2::FileExt;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     backtrace::Backtrace,
     collections::BTreeSet,
-    io::Read,
+    io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,9 +28,87 @@ const MAX_PANIC_FILES: usize = 20;
 const MAX_PANIC_FILE_BYTES: u64 = 64 * 1024;
 const MAX_PANIC_FRAMES: usize = 16;
 const MAX_SCAN_RECORDS: usize = 256;
+const MAX_SCAN_ENTRIES: usize = 1024;
+const MAX_PRIVATE_JSON_BYTES: u64 = 256 * 1024;
 const MAX_CA_CERT_BYTES: u64 = 256 * 1024;
+const MAX_CONCURRENT_DIAGNOSTICS_TASKS: usize = 4;
 const TOOL_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const ASYNC_DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn diagnostics_concurrency_limiter() -> &'static Arc<tokio::sync::Semaphore> {
+    static LIMITER: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    LIMITER.get_or_init(|| {
+        Arc::new(tokio::sync::Semaphore::new(
+            MAX_CONCURRENT_DIAGNOSTICS_TASKS,
+        ))
+    })
+}
+
+/// 非阻塞有界读取私有 0600 JSON 文件：先用 `symlink_metadata` 过滤非普通文件（FIFO/符号链接/目录），
+/// 再以 `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` 打开并校验属主、0600 权限与体积上限，绝不在 FIFO 上永久阻塞工作线程。
+/// 仅当 `NotFound` 时返回 `Ok(None)`；权限错误、符号链接、FIFO、超限或坏 JSON 一律返回 `Err`。
+fn read_bounded_private_json_optional<T: DeserializeOwned>(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Option<T>, &'static str> {
+    let lmeta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("unreadable"),
+    };
+    if !lmeta.file_type().is_file() {
+        return Err("notRegularFile");
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|_| "openFailed")?;
+    let meta = file.metadata().map_err(|_| "statFailed")?;
+    if !meta.file_type().is_file()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || (meta.mode() & 0o077) != 0
+    {
+        return Err("invalidFilePermissions");
+    }
+    if meta.len() > max_bytes {
+        return Err("fileTooLarge");
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "readFailed")?;
+    if bytes.len() as u64 > max_bytes {
+        return Err("fileTooLarge");
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| "invalidJson")
+}
+
+/// 非阻塞读取 `host/service-run.json` 快照，确保诊断路径绝不阻塞在 FIFO 上且仅接受闭合枚举 `LastExitKind`。
+fn read_service_run_nonblocking(home: &Path) -> ServiceRunSnapshot {
+    let Ok(Some(raw)) =
+        read_bounded_private_json_optional::<Value>(&home.join("host/service-run.json"), 64 * 1024)
+    else {
+        return ServiceRunSnapshot::default();
+    };
+    let last_exit_kind = raw
+        .get("lastExitKind")
+        .and_then(|v| serde_json::from_value::<LastExitKind>(v.clone()).ok());
+    let crash_count = raw["crashes"]
+        .as_array()
+        .map(|items| items.len().min(u32::MAX as usize) as u32)
+        .unwrap_or(0);
+    ServiceRunSnapshot {
+        active: raw["active"].as_bool().unwrap_or(false),
+        managed: raw["managed"].as_bool().unwrap_or(false),
+        crash_count,
+        crash_loop_stopped: raw["crashLoopStopped"].as_bool().unwrap_or(false),
+        last_exit_kind,
+        last_exit_at_ms: raw["lastExitAtMs"].as_u64(),
+    }
+}
 
 /// 仅对本机 `local && gui_write && manage` 放行的完整诊断采集方法（不在 Remote 公共 `METHODS` 列表内）。
 #[allow(dead_code)]
@@ -140,7 +221,7 @@ fn sanitize_fn_name(raw: &str) -> Option<String> {
     }
 }
 
-/// 仅匹配本模块生成的 panic 记录文件名：`<16位数字时间戳>-<UUID>.json`。
+/// 仅匹配本模块生成的 panic 记录文件名：`<16位数字时间戳>-<36位标准小写连字符 UUID>.json`。
 fn is_panic_record_filename(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".json") else {
         return false;
@@ -150,7 +231,9 @@ fn is_panic_record_filename(name: &str) -> bool {
     };
     ts.len() == 16
         && ts.bytes().all(|b| b.is_ascii_digit())
-        && uuid::Uuid::parse_str(uuid_part).is_ok()
+        && uuid_part.len() == 36
+        && uuid::Uuid::parse_str(uuid_part)
+            .is_ok_and(|parsed| parsed.hyphenated().to_string() == uuid_part)
 }
 
 /// 逐级校验 `<home>/diagnostics` 与 `<home>/diagnostics/panics`，拒绝任一中间层为符号链接。
@@ -310,6 +393,13 @@ pub(crate) fn format_panic_stderr_line(role: &str, diagnostic_id: &str) -> Strin
     )
 }
 
+/// 尽力向 stderr 写入脱敏后的单行 panic 摘要；写入失败（例如磁盘满 ENOSPC 或管道关闭 EPIPE）必须静默吞掉，
+/// 绝不能像 `eprintln!` 那样在 panic 处理期间二次 panic 导致进程 abort。
+fn write_panic_stderr_best_effort(writer: &mut impl Write, role: &str, diag_id: &str) {
+    let line = format!("{}\n", format_panic_stderr_line(role, diag_id));
+    let _ = writer.write_all(line.as_bytes());
+}
+
 /// 安装结构化脱敏 panic hook；仅记录脱敏位置、产品回溯帧与子系统角色，
 /// 并在 stderr 仅输出白名单结构化故障行，绝不调用默认 hook 将 panic payload 原文写进 `host.log`。
 pub fn install_panic_hook(home: PathBuf, role: &'static str) {
@@ -326,7 +416,8 @@ pub fn install_panic_hook(home: PathBuf, role: &'static str) {
                 let diag_id = write_panic_record(&target.home, target.role, loc, &bt)
                     .map(|summary| summary.id)
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                eprintln!("{}", format_panic_stderr_line(target.role, &diag_id));
+                let mut stderr = std::io::stderr();
+                write_panic_stderr_best_effort(&mut stderr, target.role, &diag_id);
             } else {
                 previous(info);
             }
@@ -378,6 +469,7 @@ pub fn read_panic_summaries(home: &Path) -> Vec<PanicSummary> {
         return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
+        .take(MAX_SCAN_ENTRIES)
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| {
@@ -389,13 +481,9 @@ pub fn read_panic_summaries(home: &Path) -> Vec<PanicSummary> {
     paths.sort();
     let mut out = Vec::new();
     for path in paths.into_iter().rev().take(MAX_PANIC_FILES) {
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if !meta.file_type().is_file() || meta.len() > MAX_PANIC_FILE_BYTES {
-            continue;
-        }
-        let Ok(raw) = storage::read::<Value>(&path) else {
+        let Ok(Some(raw)) =
+            read_bounded_private_json_optional::<Value>(&path, MAX_PANIC_FILE_BYTES)
+        else {
             continue;
         };
         if let Some(projected) = project_panic_summary(raw) {
@@ -405,16 +493,41 @@ pub fn read_panic_summaries(home: &Path) -> Vec<PanicSummary> {
     out
 }
 
+/// 流式有界扫描目录内的 `.json` 记录：不整目录收集排序，先限总条目与记录数，
+/// 并用非阻塞 `read_bounded_private_json_optional` 读取，防止 FIFO 或超大目录拖死诊断线程池。
 fn count_corrupt_json_records(dir: &Path) -> (u32, bool) {
-    if !dir.exists() {
-        return (0, false);
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return (1, true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (0, false),
+        Err(_) => return (1, true),
     }
-    let Ok(paths) = storage::json_records(dir, false) else {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return (1, true);
     };
     let mut bad = 0u32;
-    for path in paths.into_iter().take(MAX_SCAN_RECORDS) {
-        if storage::read::<Value>(&path).is_err() {
+    let mut inspected_records = 0usize;
+    for entry in entries.take(MAX_SCAN_ENTRIES) {
+        if inspected_records >= MAX_SCAN_RECORDS {
+            break;
+        }
+        let Ok(entry) = entry else {
+            bad = bad.saturating_add(1);
+            continue;
+        };
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with(".tmp") {
+            continue;
+        }
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        inspected_records += 1;
+        if !matches!(
+            read_bounded_private_json_optional::<Value>(&path, MAX_PRIVATE_JSON_BYTES),
+            Ok(Some(_))
+        ) {
             bad = bad.saturating_add(1);
         }
     }
@@ -423,18 +536,20 @@ fn count_corrupt_json_records(dir: &Path) -> (u32, bool) {
 
 fn inspect_update_state(home: &Path) -> &'static str {
     let path = home.join("host/update.json");
-    if !path.exists() {
-        return "none";
-    }
-    let Ok(raw) = storage::read::<Value>(&path) else {
-        return "unknown";
+    let raw = match read_bounded_private_json_optional::<Value>(&path, MAX_PRIVATE_JSON_BYTES) {
+        Ok(None) => return "none",
+        Ok(Some(value)) => value,
+        Err(_) => return "unknown",
     };
     let Some(prepare_id) = raw["prepareRequestId"].as_str() else {
         return "unknown";
     };
     let apply_id = raw["applyRequestId"].as_str();
     let target_id = apply_id.unwrap_or(prepare_id);
-    let Ok(op) = storage::read::<Value>(&crate::wire::operation_path(home, target_id)) else {
+    let Ok(Some(op)) = read_bounded_private_json_optional::<Value>(
+        &crate::wire::operation_path(home, target_id),
+        MAX_PRIVATE_JSON_BYTES,
+    ) else {
         return "unknown";
     };
     let state = op["receipt"]["state"].as_str();
@@ -448,11 +563,10 @@ fn inspect_update_state(home: &Path) -> &'static str {
 
 fn inspect_stop_state(home: &Path) -> &'static str {
     let path = home.join("host/stop.json");
-    if !path.exists() {
-        return "none";
-    }
-    let Ok(raw) = storage::read::<Value>(&path) else {
-        return "unknown";
+    let raw = match read_bounded_private_json_optional::<Value>(&path, MAX_PRIVATE_JSON_BYTES) {
+        Ok(None) => return "none",
+        Ok(Some(value)) => value,
+        Err(_) => return "unknown",
     };
     match raw["state"].as_str() {
         Some("completed") => "completed",
@@ -542,20 +656,24 @@ fn read_bounded_ca_file(path: &str) -> Result<Vec<u8>, &'static str> {
 
 fn check_library_and_network(home: &Path, check_ca: bool) -> (Value, Value, u32) {
     let library_path = home.join("workbench/native/library.json");
-    if !library_path.exists() {
-        return (
-            json!({"id": "libraryConfig", "status": "notConfigured"}),
-            json!({"id": "proxyCaCert", "status": "notConfigured"}),
-            0,
-        );
-    }
-    let Ok(doc) = storage::read::<Value>(&library_path) else {
-        return (
-            json!({"id": "libraryConfig", "status": "error", "code": "libraryJsonCorrupt"}),
-            json!({"id": "proxyCaCert", "status": "warn", "code": "configUnreadable"}),
-            1,
-        );
-    };
+    let doc =
+        match read_bounded_private_json_optional::<Value>(&library_path, MAX_PRIVATE_JSON_BYTES) {
+            Ok(None) => {
+                return (
+                    json!({"id": "libraryConfig", "status": "notConfigured"}),
+                    json!({"id": "proxyCaCert", "status": "notConfigured"}),
+                    0,
+                );
+            }
+            Ok(Some(value)) => value,
+            Err(_) => {
+                return (
+                    json!({"id": "libraryConfig", "status": "error", "code": "libraryJsonCorrupt"}),
+                    json!({"id": "proxyCaCert", "status": "warn", "code": "configUnreadable"}),
+                    1,
+                );
+            }
+        };
     if !check_ca {
         return (
             json!({"id": "libraryConfig", "status": "ok"}),
@@ -589,9 +707,13 @@ fn check_bots_config(home: &Path) -> (Value, u32) {
     let mut any = false;
     for rel in ["bots/gateway.json", "bots/gateway-credentials.json"] {
         let path = home.join(rel);
-        if path.exists() {
-            any = true;
-            if storage::read::<Value>(&path).is_err() {
+        match read_bounded_private_json_optional::<Value>(&path, MAX_PRIVATE_JSON_BYTES) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                any = true;
+            }
+            Err(_) => {
+                any = true;
                 bad = bad.saturating_add(1);
             }
         }
@@ -677,10 +799,7 @@ fn check_platform_prerequisites() -> Vec<Value> {
 
 /// 采集白名单结构化脱敏诊断包；供在线 `diagnostics.collect` 与离线 `areal doctor` 共用。
 pub fn collect_bundle(home: &Path, online: Option<OnlineContext<'_>>) -> Value {
-    let service_run = ServiceRun::read_snapshot(home)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let service_run = read_service_run_nonblocking(home);
     let update_state = inspect_update_state(home);
     let stop_state = inspect_stop_state(home);
     let (bad_projects, projects_dir_bad) = count_corrupt_json_records(&home.join("host/projects"));
@@ -794,12 +913,58 @@ pub fn collect_bundle(home: &Path, online: Option<OnlineContext<'_>>) -> Value {
     bundle
 }
 
-/// 在独立阻塞线程池执行完整诊断采集并加硬超时，绝不阻塞 Host `LocalSet` 主事件循环。
+fn degraded_collect_bundle_fallback(
+    fallback_online: Option<(String, String)>,
+    code: &'static str,
+) -> Value {
+    let mut degraded = json!({
+        "schemaVersion": 1,
+        "collectedAtMs": now_ms(),
+        "mode": if fallback_online.is_some() { "online" } else { "offline" },
+        "hostVersion": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "serviceRun": {
+            "active": true,
+            "managed": false,
+            "crashCount": 0,
+            "crashLoopStopped": false,
+        },
+        "updateState": "unknown",
+        "stopState": "unknown",
+        "quarantines": {
+            "total": 0,
+            "projectRegistrations": 0,
+            "journals": 0,
+            "operations": 0,
+            "vaultOperations": 0,
+            "subscriptionOperations": 0,
+            "other": 0,
+        },
+        "faultEvents": fault_events::snapshot(),
+        "panics": [],
+        "checks": [{"id": "diagnosticsCollect", "status": "warn", "code": code}],
+    });
+    if let Some((host_id, generation)) = fallback_online {
+        degraded["hostId"] = json!(host_id);
+        degraded["generation"] = json!(generation);
+    }
+    degraded
+}
+
+/// 在独立阻塞线程池执行完整诊断采集并加并发上限与硬超时，绝不阻塞 Host `LocalSet` 主事件循环或耗尽阻塞池。
 pub(crate) async fn collect_bundle_async(home: PathBuf, online: Option<(String, String)>) -> Value {
     let fallback_online = online.clone();
+    let Ok(permit) = diagnostics_concurrency_limiter()
+        .clone()
+        .try_acquire_owned()
+    else {
+        return degraded_collect_bundle_fallback(fallback_online, "diagnosticsBusy");
+    };
     match tokio::time::timeout(
         ASYNC_DIAGNOSTICS_TIMEOUT,
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let ctx = online.as_ref().map(|(host_id, generation)| OnlineContext {
                 host_id,
                 generation,
@@ -810,50 +975,13 @@ pub(crate) async fn collect_bundle_async(home: PathBuf, online: Option<(String, 
     .await
     {
         Ok(Ok(bundle)) => bundle,
-        _ => {
-            let mut degraded = json!({
-                "schemaVersion": 1,
-                "collectedAtMs": now_ms(),
-                "mode": if fallback_online.is_some() { "online" } else { "offline" },
-                "hostVersion": env!("CARGO_PKG_VERSION"),
-                "os": std::env::consts::OS,
-                "arch": std::env::consts::ARCH,
-                "serviceRun": {
-                    "active": true,
-                    "managed": false,
-                    "crashCount": 0,
-                    "crashLoopStopped": false,
-                },
-                "updateState": "unknown",
-                "stopState": "unknown",
-                "quarantines": {
-                    "total": 0,
-                    "projectRegistrations": 0,
-                    "journals": 0,
-                    "operations": 0,
-                    "vaultOperations": 0,
-                    "subscriptionOperations": 0,
-                    "other": 0,
-                },
-                "faultEvents": fault_events::snapshot(),
-                "panics": [],
-                "checks": [{"id": "diagnosticsCollect", "status": "warn", "code": "diagnosticsTimeout"}],
-            });
-            if let Some((host_id, generation)) = fallback_online {
-                degraded["hostId"] = json!(host_id);
-                degraded["generation"] = json!(generation);
-            }
-            degraded
-        }
+        _ => degraded_collect_bundle_fallback(fallback_online, "diagnosticsTimeout"),
     }
 }
 
 /// 面向本机 `local && manage` 主体的健康摘要（供顶部一次性轻召回条消费；不读外部 CA 路径）。
 pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) -> Value {
-    let service_run = ServiceRun::read_snapshot(home)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let service_run = read_service_run_nonblocking(home);
     let panics = read_panic_summaries(home);
     let recent_panic_count = panics.len().min(u32::MAX as usize) as u32;
     let update_unknown = inspect_update_state(home) == "unknown";
@@ -947,34 +1075,60 @@ pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) 
     result
 }
 
-/// 在独立阻塞线程池计算本机健康摘要并加硬超时，绝不阻塞 Host `LocalSet` 主事件循环。
+/// 健康检查超时或并发池繁忙时的降级摘要：绝不把未完成的检查伪报为健康，明确标记 degraded 与召回原因。
+fn health_summary_incomplete_fallback(
+    fallback_projects: Vec<String>,
+    reason: &'static str,
+) -> Value {
+    let mut reasons = BTreeSet::new();
+    reasons.insert(reason);
+    if !fallback_projects.is_empty() {
+        reasons.insert("projectDegraded");
+    }
+    let reasons_vec: Vec<&str> = reasons.into_iter().collect();
+    let seed = json!(["local-incomplete", reasons_vec, fallback_projects.len()]);
+    let signal_digest = storage::digest(seed.to_string().as_bytes())[..16].to_owned();
+    json!({
+        "schemaVersion": 1,
+        "scope": "local",
+        "degraded": true,
+        "shouldPromptRecall": true,
+        "recentPanicCount": 0,
+        "recentCrashCount": 0,
+        "crashLoopStopped": false,
+        "quarantinedCount": 0,
+        "updateUnknown": true,
+        "stopUnknown": true,
+        "affectedProjectCount": fallback_projects.len().min(u32::MAX as usize) as u32,
+        "authorizedDegradedProjects": fallback_projects,
+        "degradedReasons": reasons_vec,
+        "signalDigest": signal_digest,
+    })
+}
+
+/// 在独立阻塞线程池计算本机健康摘要并加并发上限与硬超时，绝不阻塞 Host `LocalSet` 主事件循环。
 pub(crate) async fn health_summary_local_async(
     home: PathBuf,
     degraded_project_aliases: Vec<String>,
 ) -> Value {
     let fallback_projects = degraded_project_aliases.clone();
+    let Ok(permit) = diagnostics_concurrency_limiter()
+        .clone()
+        .try_acquire_owned()
+    else {
+        return health_summary_incomplete_fallback(fallback_projects, "healthCheckBusy");
+    };
     match tokio::time::timeout(
         ASYNC_DIAGNOSTICS_TIMEOUT,
-        tokio::task::spawn_blocking(move || health_summary_local(&home, degraded_project_aliases)),
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            health_summary_local(&home, degraded_project_aliases)
+        }),
     )
     .await
     {
         Ok(Ok(summary)) => summary,
-        _ => json!({
-            "schemaVersion": 1,
-            "scope": "local",
-            "degraded": !fallback_projects.is_empty(),
-            "shouldPromptRecall": false,
-            "recentPanicCount": 0,
-            "recentCrashCount": 0,
-            "crashLoopStopped": false,
-            "quarantinedCount": 0,
-            "updateUnknown": false,
-            "stopUnknown": false,
-            "affectedProjectCount": fallback_projects.len().min(u32::MAX as usize) as u32,
-            "authorizedDegradedProjects": fallback_projects,
-            "degradedReasons": if fallback_projects.is_empty() { json!([]) } else { json!(["projectDegraded"]) },
-        }),
+        _ => health_summary_incomplete_fallback(fallback_projects, "healthCheckTimeout"),
     }
 }
 
@@ -1022,12 +1176,11 @@ pub fn health_summary_project_scoped(authorized_degraded_aliases: Vec<String>) -
 /// 为 `Client::connect_or_start_at` 启动失败提供脱敏结构化线索（绝不回显原始日志正文）。
 pub(crate) fn launch_failure_hint(home: &Path) -> String {
     let mut codes = Vec::new();
-    if let Ok(Some(run)) = ServiceRun::read_snapshot(home) {
-        if run.crash_loop_stopped {
-            codes.push("crashLoopStopped".to_owned());
-        } else if let Some(kind) = run.last_exit_kind {
-            codes.push(format!("lastExit={}", kind.as_str()));
-        }
+    let run = read_service_run_nonblocking(home);
+    if run.crash_loop_stopped {
+        codes.push("crashLoopStopped".to_owned());
+    } else if let Some(kind) = run.last_exit_kind {
+        codes.push(format!("lastExit={}", kind.as_str()));
     }
     if let Some(latest_panic) = read_panic_summaries(home).first() {
         codes.push(format!("panicId={}", latest_panic.id));
@@ -1125,20 +1278,90 @@ mod tests {
         assert!(write_panic_record(&home_with_symlink, "host", None, "").is_none());
         assert!(sentinel.exists());
 
-        // 正常目录内：超过 20 条仅裁剪本模块命名格式的 panic 文件，绝不删除无关 .json 或 .tmp 文件。
+        // 正常目录内：超过 20 条仅裁剪本模块命名格式（16 位数字 + 36 位标准连字符 UUID）的 panic 文件，
+        // 绝不删除无关 .json、无连字符 UUID 文件或 .tmp 文件。
         let home = root.path().join("home-clean");
         storage::private_dir(&home).unwrap();
         let panics_dir = ensure_safe_panic_dir(&home, true).unwrap();
         let unrelated_json = panics_dir.join("unrelated.json");
+        let compact_uuid_json =
+            panics_dir.join("0000000000000001-11111111222243338444555555555555.json");
         let unrelated_tmp = panics_dir.join(".tmp-keep");
         std::fs::write(&unrelated_json, b"{}").unwrap();
+        std::fs::write(&compact_uuid_json, b"{}").unwrap();
         std::fs::write(&unrelated_tmp, b"x").unwrap();
         for _ in 0..22 {
             assert!(write_panic_record(&home, "host", None, "").is_some());
         }
         assert!(unrelated_json.exists());
+        assert!(compact_uuid_json.exists());
         assert!(unrelated_tmp.exists());
         assert_eq!(read_panic_summaries(&home).len(), MAX_PANIC_FILES);
+    }
+
+    #[test]
+    fn panic_stderr_writer_ignores_io_errors_without_double_panicking() {
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "disk full or closed pipe",
+                ))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut failing = FailingWriter;
+        // 即使 stderr 返回 I/O 错误，也绝不二次 panic。
+        write_panic_stderr_best_effort(
+            &mut failing,
+            "host",
+            "11111111-2222-4333-8444-555555555555",
+        );
+
+        let mut ok_buf = Vec::new();
+        write_panic_stderr_best_effort(&mut ok_buf, "host", "11111111-2222-4333-8444-555555555555");
+        let line = String::from_utf8(ok_buf).unwrap();
+        assert!(line.contains("code=processPanic"));
+        assert!(line.ends_with('\n'));
+    }
+
+    #[test]
+    fn diagnostics_scanning_does_not_block_on_fifo_and_timeout_summary_stays_degraded() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        storage::private_dir(&home.join("host/operations")).unwrap();
+        let fifo_path = home.join("host/operations/blocking-fifo.json");
+        let c_fifo = std::ffi::CString::new(fifo_path.as_os_str().as_encoded_bytes()).unwrap();
+        let rc = unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo failed");
+
+        let started = Instant::now();
+        let (bad_ops, dir_bad) = count_corrupt_json_records(&home.join("host/operations"));
+        assert!(!dir_bad);
+        assert_eq!(bad_ops, 1);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "FIFO scan must not block"
+        );
+
+        let health = health_summary_local(home, vec![]);
+        assert_eq!(health["degraded"], true);
+        assert_eq!(health["quarantinedCount"], 1);
+
+        // 健康摘要超时兜底必须保持 degraded=true 与明确原因，绝不能伪报健康。
+        let timeout_fallback = health_summary_incomplete_fallback(vec![], "healthCheckTimeout");
+        assert_eq!(timeout_fallback["degraded"], true);
+        assert_eq!(timeout_fallback["shouldPromptRecall"], true);
+        assert_eq!(timeout_fallback["updateUnknown"], true);
+        assert_eq!(timeout_fallback["stopUnknown"], true);
+        assert_eq!(
+            timeout_fallback["degradedReasons"],
+            json!(["healthCheckTimeout"])
+        );
+        assert!(timeout_fallback["signalDigest"].as_str().is_some());
     }
 
     #[test]

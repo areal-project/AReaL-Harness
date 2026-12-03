@@ -944,6 +944,19 @@ function startCrashReporter({ app, crashReporter }) {
     record({ type: "crash-reporter", state: "unavailable" });
   }
 }
+const PANIC_RECORD_FILENAME =
+  /^\d{16}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+const ALLOWED_PRODUCT_SOURCE_PATH =
+  /^(?:core|clients|runtime)\/[A-Za-z0-9_./-]{1,200}\.(?:rs|ts|tsx|js|jsx|cjs|mjs|py)$/;
+/** @param {string} raw */
+function isSafeProductSourcePath(raw) {
+  return (
+    raw.length <= 200 &&
+    !raw.includes("..") &&
+    !raw.includes("//") &&
+    ALLOWED_PRODUCT_SOURCE_PATH.test(raw)
+  );
+}
 /** @param {unknown} value */
 function projectHostPanic(value) {
   if (!object(value) || typeof value.id !== "string" || !UUID.test(value.id)) return null;
@@ -951,21 +964,19 @@ function projectHostPanic(value) {
   if (!role) return null;
   const timestampMs = integer(value.timestampMs);
   if (timestampMs === undefined) return null;
-  const loc =
-    typeof value.location === "string" &&
-    /^(?:core|clients|runtime)\/[A-Za-z0-9_./-]{1,220}:\d{1,7}:\d{1,7}$/.test(value.location) &&
-    !value.location.includes("..")
-      ? value.location
-      : undefined;
+  let loc;
+  if (typeof value.location === "string") {
+    const match = /^(.+):(\d{1,7}):(\d{1,7})$/.exec(value.location);
+    if (match && isSafeProductSourcePath(match[1])) {
+      loc = `${match[1]}:${match[2]}:${match[3]}`;
+    }
+  }
   const frames = Array.isArray(value.frames)
     ? value.frames
         .slice(0, 16)
         .filter(
           (frame) =>
-            object(frame) &&
-            typeof frame.file === "string" &&
-            !frame.file.includes("..") &&
-            /^(?:core|clients|runtime)\/[A-Za-z0-9_./-]{1,220}$/.test(frame.file),
+            object(frame) && typeof frame.file === "string" && isSafeProductSourcePath(frame.file),
         )
         .map((frame) => ({
           file: frame.file,
@@ -1263,11 +1274,25 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
   let host = projectHostBundle(hostDiagnostics);
   if (!host && typeof hostRoot === "string" && hostRoot) {
     // Host 不可达时离线检查 <hostRoot>/diagnostics/panics、host/service-run.json、host/update.json 与 host/stop.json，
-    // 绝不把未检查或已损坏的更新/停止指针误报为 "none"。
-    const panicRoot = join(hostRoot, "diagnostics", "panics");
-    const panicEntries = list(panicRoot, 32).filter(
-      (entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".json"),
-    );
+    // 严格复用 Rust 端文件名白名单与 SHA-256 回执命名，且区分 ENOENT 与权限/符号链接错误，绝不误报为 "none"。
+    /** @param {string} dirPath */
+    const isSafeRealDir = (dirPath) => {
+      try {
+        const st = fs.lstatSync(dirPath);
+        return st.isDirectory() && !st.isSymbolicLink();
+      } catch {
+        return false;
+      }
+    };
+    const diagDir = join(hostRoot, "diagnostics");
+    const panicRoot = join(diagDir, "panics");
+    const panicEntries =
+      isSafeRealDir(diagDir) && isSafeRealDir(panicRoot)
+        ? list(panicRoot, 64).filter(
+            (entry) =>
+              entry.isFile() && !entry.isSymbolicLink() && PANIC_RECORD_FILENAME.test(entry.name),
+          )
+        : [];
     const panics = [];
     for (const entry of panicEntries.slice(-20)) {
       const parsed = await json(join(panicRoot, entry.name), true, 64 * 1024);
@@ -1289,18 +1314,23 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
             : {}),
         }
       : undefined;
-    /** @param {string} filePath */
-    const existsNoFollow = (filePath) => {
+    /**
+     * 区分缺失（ENOENT）与不可访问/符号链接/非普通文件，防止父目录 EACCES 被误报为 "none"。
+     * @param {string} filePath
+     * @returns {"missing" | "regular" | "unreadable"}
+     */
+    const probeRegularFileNoFollow = (filePath) => {
       try {
-        fs.lstatSync(filePath);
-        return true;
-      } catch {
-        return false;
+        const st = fs.lstatSync(filePath);
+        return st.isFile() && !st.isSymbolicLink() ? "regular" : "unreadable";
+      } catch (err) {
+        return errorCode(err) === "ENOENT" ? "missing" : "unreadable";
       }
     };
     const updatePath = join(hostRoot, "host", "update.json");
-    let updateState = "none";
-    if (existsNoFollow(updatePath)) {
+    const updateProbe = probeRegularFileNoFollow(updatePath);
+    let updateState = updateProbe === "missing" ? "none" : "unknown";
+    if (updateProbe === "regular") {
       const updateRaw = await json(updatePath, true, 8192);
       const prepareId =
         object(updateRaw) &&
@@ -1318,8 +1348,10 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
       if (!targetId) {
         updateState = "unknown";
       } else {
+        // 与 core/host/src/wire.rs::operation_path 一致：回执文件名是 SHA-256(requestId).json。
+        const opDigest = createHash("sha256").update(targetId, "utf8").digest("hex");
         const opRaw = await json(
-          join(hostRoot, "host", "operations", `${targetId}.json`),
+          join(hostRoot, "host", "operations", `${opDigest}.json`),
           true,
           16384,
         );
@@ -1339,8 +1371,9 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
       }
     }
     const stopPath = join(hostRoot, "host", "stop.json");
-    let stopState = "none";
-    if (existsNoFollow(stopPath)) {
+    const stopProbe = probeRegularFileNoFollow(stopPath);
+    let stopState = stopProbe === "missing" ? "none" : "unknown";
+    if (stopProbe === "regular") {
       const stopRaw = await json(stopPath, true, 8192);
       const st = object(stopRaw) && typeof stopRaw.state === "string" ? stopRaw.state : null;
       if (st === "completed") stopState = "completed";
