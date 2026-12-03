@@ -65,7 +65,7 @@ export const timelineMessages = {
     en: "The task controller requested a stop for this worker turn.",
   },
   "chat.timeline.interruption.side": {
-    "zh-CN": "关闭旁路会话的请求中断了本轮。",
+    "zh-CN": "关闭侧边聊天的请求中断了本轮。",
     en: "A request to close the side conversation interrupted this turn.",
   },
   "chat.timeline.interruption.approval": {
