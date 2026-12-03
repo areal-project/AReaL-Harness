@@ -65,6 +65,26 @@ pub(crate) struct CachedOwnHistoryEntry {
     version: String,
 }
 
+pub(crate) struct PendingRepair {
+    thread: Thread,
+    recovery_events: Vec<usize>,
+}
+
+fn emit_recovery_events(thread: &Thread, recovery_events: &[usize]) {
+    // 这是本次恢复的事件，不继承旧 Trace；只有修复已落盘才发出，普通重开不会重报。
+    for &index in recovery_events {
+        let turn = &thread.turns[index];
+        let outcome = turn.error.as_ref().and_then(|error| error.outcome.as_ref());
+        tracing::info!(
+            parent: None,
+            areal.thread.id = %thread.id, areal.turn.id = %turn.id,
+            outcome_code = outcome.map(|o| o.code.as_str()),
+            recovery_reason = outcome.and_then(|o| o.details.as_ref()?.get("reason")?.as_str()),
+            "recovered durable turn outcome"
+        );
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CorruptedSession {
     pub id: String,
@@ -82,8 +102,20 @@ impl std::fmt::Display for HistoryLimitExceeded {
 
 impl std::error::Error for HistoryLimitExceeded {}
 
-pub(crate) fn is_history_limit_error(error: &anyhow::Error) -> bool {
+#[derive(Debug)]
+struct UnsupportedSessionVersion(String);
+
+impl std::fmt::Display for UnsupportedSessionVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedSessionVersion {}
+
+pub(crate) fn is_fatal_session_load_error(error: &anyhow::Error) -> bool {
     error.downcast_ref::<HistoryLimitExceeded>().is_some()
+        || error.downcast_ref::<UnsupportedSessionVersion>().is_some()
 }
 
 pub struct Store {
@@ -256,7 +288,7 @@ impl Store {
                 Ok((thread, pending_repair)) => {
                     sessions.push(RestoredSession::with_repair(thread, pending_repair));
                 }
-                Err(error) if is_history_limit_error(&error) => return Err(error),
+                Err(error) if is_fatal_session_load_error(&error) => return Err(error),
                 Err(error) => {
                     let id = path
                         .file_stem()
@@ -276,8 +308,10 @@ impl Store {
         Ok(sessions)
     }
 
-    pub(crate) fn persist_repaired_thread(&self, thread: &Thread) -> Result<()> {
-        atomic_write(&self.root, thread)
+    pub(crate) fn persist_repaired_thread(&self, repair: &PendingRepair) -> Result<()> {
+        atomic_write(&self.root, &repair.thread)?;
+        emit_recovery_events(&repair.thread, &repair.recovery_events);
+        Ok(())
     }
 
     fn load_record(
@@ -287,7 +321,7 @@ impl Store {
         mut checksum: Option<&mut String>,
         retain_archived: bool,
         persist_repair: bool,
-    ) -> Result<(Thread, Option<Thread>)> {
+    ) -> Result<(Thread, Option<PendingRepair>)> {
         if max_bytes > 0 && std::fs::metadata(path)?.len() > max_bytes as u64 {
             return Err(anyhow::Error::new(HistoryLimitExceeded(format!(
                 "stored thread exceeds configured history limit: {}",
@@ -299,15 +333,26 @@ impl Store {
         if let Some(digest) = checksum.as_mut() {
             **digest = format!("{:x}", Sha256::digest(&bytes));
         }
-        let mut record: Record = serde_json::from_slice(&bytes)
-            .with_context(|| format!("invalid session: {}", path.display()))?;
-        if let Some(desktop) = record.thread.desktop.as_mut() {
-            for run in &mut desktop.hook_runs {
-                if run.outcome == "running" {
-                    run.outcome = "unknown".into();
+        let mut record: Record = match serde_json::from_slice(&bytes) {
+            Ok(record) => record,
+            Err(parse_err) => {
+                // 更高版本写入的会话即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
+                #[derive(Deserialize)]
+                struct VersionHeader {
+                    version: u32,
                 }
+                if let Ok(header) = serde_json::from_slice::<VersionHeader>(&bytes)
+                    && header.version > STATE_VERSION
+                {
+                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                        "unsupported or inconsistent session: {}",
+                        path.display()
+                    ))));
+                }
+                return Err(parse_err)
+                    .with_context(|| format!("invalid session: {}", path.display()));
             }
-        }
+        };
 
         if max_bytes > 0
             && record
@@ -331,7 +376,13 @@ impl Store {
                 "stored thread exceeds configured history limit".into(),
             )));
         }
-        if !matches!(record.version, 1..=STATE_VERSION)
+        if record.version > STATE_VERSION {
+            return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                "unsupported or inconsistent session: {}",
+                path.display()
+            ))));
+        }
+        if record.version == 0
             || path.file_stem().and_then(|s| s.to_str()) != Some(&record.thread.id)
             || uuid::Uuid::parse_str(&record.thread.id).is_err()
         {
@@ -698,21 +749,13 @@ impl Store {
                 if let Some(digest) = checksum.as_mut() {
                     **digest = format!("{:x}", Sha256::digest(encode(&record.thread)?));
                 }
-                // 这是本次恢复的事件，不继承旧 Trace；只有修复已落盘才发出，普通重开不会重报。
-                for index in recovery_events {
-                    let turn = &record.thread.turns[index];
-                    let outcome = turn.error.as_ref().and_then(|error| error.outcome.as_ref());
-                    tracing::info!(
-                        parent: None,
-                        areal.thread.id = %record.thread.id, areal.turn.id = %turn.id,
-                        outcome_code = outcome.map(|o| o.code.as_str()),
-                        recovery_reason = outcome.and_then(|o| o.details.as_ref()?.get("reason")?.as_str()),
-                        "recovered durable turn outcome"
-                    );
-                }
+                emit_recovery_events(&record.thread, &recovery_events);
                 None
             } else {
-                Some(record.thread.clone())
+                Some(PendingRepair {
+                    thread: record.thread.clone(),
+                    recovery_events,
+                })
             }
         } else {
             None

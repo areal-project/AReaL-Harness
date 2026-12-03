@@ -170,7 +170,14 @@ export function recoveryMessage(
       ].includes(code))
   )
     return errorText(t, failure);
-  if (t && context === "operation" && code && Object.hasOwn(ERROR_CODES, code))
+  // COMMAND_FAILED 是通用命令包装码，继续按下方 reasonAndCode 识别凭据/权限/配置原因，无具体原因时再落到 errors.generic。
+  if (
+    t &&
+    context === "operation" &&
+    code &&
+    code !== "COMMAND_FAILED" &&
+    Object.hasOwn(ERROR_CODES, code)
+  )
     return errorText(t, failure);
   if (/auth|credential|api.?key|unauthorized|鉴权|凭据/i.test(reasonAndCode(failure)))
     return "无法完成操作，请检查模型服务的登录或凭据设置后重试。";

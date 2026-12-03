@@ -453,6 +453,10 @@ fn restore_sessions(
     let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     let mut scratch_paths: BTreeMap<String, std::path::PathBuf> = BTreeMap::new();
     let mut quarantined: BTreeMap<String, String> = BTreeMap::new();
+    enum OwnershipResolution {
+        Depth(usize),
+        Quarantined(String),
+    }
     let ids: Vec<String> = threads.keys().cloned().collect();
     for id in &ids {
         let mut current = id.as_str();
@@ -460,34 +464,41 @@ fn restore_sessions(
         let mut visited = HashSet::new();
         let resolved = loop {
             if let Some(reason) = quarantined.get(current) {
-                break Err(anyhow::anyhow!("{reason}"));
+                break OwnershipResolution::Quarantined(reason.clone());
             }
             if let Some(depth) = depths.get(current) {
-                break Ok(*depth);
+                break OwnershipResolution::Depth(*depth);
             }
             if !visited.insert(current) {
-                break Err(anyhow::anyhow!("cyclic agent ownership in stored sessions"));
+                anyhow::bail!("cyclic agent ownership in stored sessions");
             }
             let thread = &threads[current];
             let Some(parent_id) = &thread.parent_thread_id else {
                 if thread.session_id != thread.id {
-                    break Err(anyhow::anyhow!("inconsistent root session ownership"));
+                    anyhow::bail!("inconsistent root session ownership");
                 }
                 depths.insert(current.to_owned(), 0);
                 scratch_paths.insert(current.to_owned(), format!("agent-{current}").into());
-                break Ok(0);
+                break OwnershipResolution::Depth(0);
             };
             let Some(parent) = threads.get(parent_id) else {
-                break Err(anyhow::anyhow!("stored agent parent is missing"));
+                // 仅当父会话本身因磁盘损坏被隔离时才连带隔离孤立子树；
+                // 其他缺失父引用（如未损坏的孤悬 parentThreadId）属于归属结构错误，必须 fail-closed。
+                if store.corrupted_session(parent_id).is_some() {
+                    break OwnershipResolution::Quarantined(
+                        "stored agent parent is missing (quarantined corrupted parent)".into(),
+                    );
+                }
+                anyhow::bail!("stored agent parent is missing");
             };
             if parent.session_id != thread.session_id {
-                break Err(anyhow::anyhow!("inconsistent child session ownership"));
+                anyhow::bail!("inconsistent child session ownership");
             }
             path.push(current.to_owned());
             current = parent_id;
         };
         match resolved {
-            Ok(mut depth) => {
+            OwnershipResolution::Depth(mut depth) => {
                 for child in path.into_iter().rev() {
                     depth += 1;
                     let parent = threads[&child].parent_thread_id.as_ref().unwrap();
@@ -496,9 +507,8 @@ fn restore_sessions(
                     depths.insert(child, depth);
                 }
             }
-            Err(error) => {
-                // 父会话损坏或归属链无法证明时只隔离受影响子树并保留原文件，不阻塞独立健康根会话启动。
-                let reason = format!("{error:#}");
+            OwnershipResolution::Quarantined(reason) => {
+                // 父会话损坏被隔离时只隔离受影响子树并保留原文件，不阻塞独立健康根会话启动。
                 for broken in std::iter::once(id.clone()).chain(path.into_iter()) {
                     if !quarantined.contains_key(&broken) {
                         quarantined.insert(broken.clone(), reason.clone());

@@ -145,7 +145,7 @@ pub(crate) struct RestoredSession {
     pub id: String,
     pub session_id: String,
     pub parent_thread_id: Option<String>,
-    pub(crate) pending_repair: Option<Box<Thread>>,
+    pub(crate) pending_repair: Option<Box<PendingRepair>>,
     content: Content,
 }
 
@@ -156,7 +156,7 @@ impl From<Thread> for RestoredSession {
 }
 
 impl RestoredSession {
-    pub(crate) fn with_repair(thread: Thread, pending_repair: Option<Thread>) -> Self {
+    pub(crate) fn with_repair(thread: Thread, pending_repair: Option<PendingRepair>) -> Self {
         Self {
             id: thread.id.clone(),
             session_id: thread.session_id.clone(),
@@ -378,7 +378,7 @@ impl Store {
                 false,
             ) {
                 Ok(loaded) => loaded,
-                Err(error) if super::is_history_limit_error(&error) => return Err(error),
+                Err(error) if super::is_fatal_session_load_error(&error) => return Err(error),
                 Err(error) => {
                     let session_id = if id.is_empty() {
                         "unknown".to_owned()

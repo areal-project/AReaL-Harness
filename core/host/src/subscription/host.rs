@@ -1,7 +1,7 @@
 use super::*;
 use crate::subscription::{
     SourceSubscription,
-    network::{Failure, Network, NetworkInput},
+    network::{Network, NetworkInput},
 };
 use areal_protocol::desktop::Provider;
 use serde::{Deserialize, Serialize};
@@ -1866,6 +1866,7 @@ mod chatgpt_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn storage_degradable_classification_covers_wrapped_account_storage_errors_and_excludes_account_change()
      {
+        use crate::subscription::network::Failure;
         for code in [
             "storageLocked",
             "storageMissing",
@@ -1873,11 +1874,11 @@ mod chatgpt_tests {
             "storageBusy",
         ] {
             let wire_err: anyhow::Error = crate::wire::error(code, "storage unavailable");
-            assert!(is_storage_degradable_error(&wire_err), "wire {code}");
+            assert!(Host::is_storage_degradable_error(&wire_err), "wire {code}");
             let failure_err: anyhow::Error =
                 Failure::storage(crate::wire::error(code, "storage unavailable")).into();
             assert!(
-                is_storage_degradable_error(&failure_err),
+                Host::is_storage_degradable_error(&failure_err),
                 "wrapped Failure {code}"
             );
         }
@@ -1885,18 +1886,18 @@ mod chatgpt_tests {
             let failure_err: anyhow::Error =
                 Failure::storage(crate::wire::error(code, "non-degradable")).into();
             assert!(
-                !is_storage_degradable_error(&failure_err),
+                !Host::is_storage_degradable_error(&failure_err),
                 "must not degrade {code}"
             );
         }
         // 未知/损坏 JSON 解析错误不能落入 storage_locked 可降级白名单。
         let corrupt_parse = Failure::storage(anyhow::anyhow!("invalid account slot json"));
         assert_eq!(corrupt_parse.code(), "storage_invalid");
-        assert!(!corrupt_parse.is_storage_degradable());
-        assert!(!is_storage_degradable_error(&corrupt_parse.into()));
+        assert!(!corrupt_parse.is_storage_unavailable());
+        assert!(!Host::is_storage_degradable_error(&corrupt_parse.into()));
         let account_changed = Failure::storage(crate::wire::error("revisionConflict", "changed"));
         assert_eq!(account_changed.code(), "account_changed");
-        assert!(!account_changed.is_storage_degradable());
+        assert!(!account_changed.is_storage_unavailable());
 
         // 启动恢复路径：transport 槽正常、account 槽对应密钥缺失（storageMissing）时，
         // load_async 转换后的 Failure 仍应归类为可降级存储不可用，不拖垮其他健康供应商。
