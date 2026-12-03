@@ -13,7 +13,7 @@ import "./styles.css";
 import "./workbench.css";
 import { TooltipProvider } from "./components/ui/tooltip.js";
 import { App } from "./App.js";
-import { initializeDesktopServices } from "./desktop-services.js";
+import { initializeDesktopServices, notifyDesktopPresentReady } from "./desktop-services.js";
 import { createDesktopSessionCache } from "./desktop-session-cache.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices } from "./host-services.js";
@@ -70,9 +70,7 @@ function renderPreMountRecovery(rootElement: HTMLElement | null, cause: unknown)
     "padding:6px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#f4f4f5;font-size:12px;cursor:pointer;";
   safeBtn.onclick = () => {
     armSafeModeRecovery();
-    const next = new URL(window.location.href);
-    next.searchParams.set("safeMode", "1");
-    window.location.replace(next.toString());
+    window.location.reload();
   };
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
@@ -95,6 +93,8 @@ function renderPreMountRecovery(rootElement: HTMLElement | null, cause: unknown)
   card.append(title, desc, meta, actions);
   shell.append(card);
   rootElement.append(shell);
+  // 挂载前恢复卡片已真正写入 DOM 后，显式通知主进程解除首屏隐藏门禁，避免停留在隐藏窗口。
+  notifyDesktopPresentReady();
 }
 
 async function start() {

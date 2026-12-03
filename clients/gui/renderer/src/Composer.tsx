@@ -249,9 +249,7 @@ export function Composer({
     if (admissionError) attachmentErrors.set(key, admissionError);
     else attachmentErrors.delete(key);
   }, [key, admissionError]);
-  const [unknown, setUnknown] = useState<string | null>(
-    () => safeReadString(`${key}:pending`) ?? composerDraftStorage.getItem(`${key}:pending`),
-  );
+  const [unknown, setUnknown] = useState<string | null>(() => safeReadString(`${key}:pending`));
   // 核对不出结果的那次发送；提示用原编号做键，和全局提示合并成一条。
   const [unresolved, setUnresolved] = useState<string | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<Pick<
@@ -462,7 +460,8 @@ export function Composer({
     setGoalError("");
   }, [key]);
   useEffect(() => {
-    setUnknown(composerDraftStorage.getItem(`${key}:pending`));
+    // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
+    setUnknown(safeReadString(`${key}:pending`));
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
     if (!busy) {
       const draft = composerDraftStorage.getItem(key) ?? "";
@@ -490,12 +489,11 @@ export function Composer({
       (entry: Data) => entry.params?.requestId === unknown,
     )?.operation;
     if (pendingOperation)
-      composerDraftStorage.setItem(`${key}:pending-operation`, JSON.stringify(pendingOperation));
+      safeWritePreference(`${key}:pending-operation`, JSON.stringify(pendingOperation));
     if (pending) return;
     let operation: RecoveryOperation | undefined;
     try {
-      operation =
-        JSON.parse(composerDraftStorage.getItem(`${key}:pending-operation`) ?? "null") ?? undefined;
+      operation = JSON.parse(safeReadString(`${key}:pending-operation`) ?? "null") ?? undefined;
     } catch {}
     operation ??= project.outcomes?.[unknown]?.operation;
     const outcome = recoveredOutcome(project, unknown, thread.id, operation);
@@ -505,21 +503,21 @@ export function Composer({
     )?.pendingTurnStart;
     if (outcome.accepted === false && turnStart?.requestId === unknown) cancelTurnStart(turnStart);
     const draftUnchanged =
-      composerDraftStorage.getItem(`${key}:pending-draft-version`) ===
+      safeReadString(`${key}:pending-draft-version`) ===
       (composerDraftStorage.getItem(`${key}:version`) ?? "0");
-    composerDraftStorage.removeItem(`${key}:pending-draft-version`);
-    composerDraftStorage.removeItem(`${key}:pending`);
-    composerDraftStorage.removeItem(`${key}:pending-operation`);
+    safeRemoveItem(`${key}:pending-draft-version`);
+    safeRemoveItem(`${key}:pending`);
+    safeRemoveItem(`${key}:pending-operation`);
     window.dispatchEvent(new Event("areal-snapshot-drain"));
     setUnknown(null);
     setUnresolved(null);
     reconcileReviewSubmission(reviewKey, unknown, outcome.accepted !== false);
-    const wasGoal = composerDraftStorage.getItem(`${key}:pending-goal`) === unknown;
-    composerDraftStorage.removeItem(`${key}:pending-goal`);
-    const wasContinue = composerDraftStorage.getItem(`${key}:pending-continue`) === unknown;
-    composerDraftStorage.removeItem(`${key}:pending-continue`);
-    const wasConfigure = composerDraftStorage.getItem(`${key}:pending-configure`) === unknown;
-    composerDraftStorage.removeItem(`${key}:pending-configure`);
+    const wasGoal = safeReadString(`${key}:pending-goal`) === unknown;
+    safeRemoveItem(`${key}:pending-goal`);
+    const wasContinue = safeReadString(`${key}:pending-continue`) === unknown;
+    safeRemoveItem(`${key}:pending-continue`);
+    const wasConfigure = safeReadString(`${key}:pending-configure`) === unknown;
+    safeRemoveItem(`${key}:pending-configure`);
     if (outcome.status === "failed")
       setDeliveryNotice({ message: t("errors.turnFailed"), detail: outcome.message || undefined });
     else if (outcome.accepted === false)
@@ -642,6 +640,7 @@ export function Composer({
           projectId: project.id,
           threadId: thread.id,
           operation: "goalCreate",
+          requestId: goalRequestId,
           expectedRevision: thread.goals?.revision ?? 0,
           objective: submittedInput.text,
           inferLimits: true,
@@ -782,8 +781,8 @@ export function Composer({
       const error = cause as Error & { submissionUnknown?: boolean; requestId?: string };
       if (!error.submissionUnknown) showDeliveryNotice(error);
       if (error.submissionUnknown && error.requestId) {
-        composerDraftStorage.setItem(`${key}:pending`, error.requestId);
-        composerDraftStorage.setItem(`${key}:pending-continue`, error.requestId);
+        writeSubmissionIdentity(`${key}:pending`, error.requestId);
+        safeWritePreference(`${key}:pending-continue`, error.requestId);
         setUnknown(error.requestId);
       }
     } finally {
@@ -808,14 +807,11 @@ export function Composer({
       if (failure.submissionUnknown) {
         const originalId = failure.requestId ?? requestId;
         setUnknown(originalId);
-        composerDraftStorage.setItem(`${key}:pending`, originalId);
-        composerDraftStorage.setItem(`${key}:pending-configure`, originalId);
+        writeSubmissionIdentity(`${key}:pending`, originalId);
+        safeWritePreference(`${key}:pending-configure`, originalId);
         const outcome = (failure as RecoveryFailure).outcome;
         if (outcome && "operation" in outcome)
-          composerDraftStorage.setItem(
-            `${key}:pending-operation`,
-            JSON.stringify(outcome.operation),
-          );
+          safeWritePreference(`${key}:pending-operation`, JSON.stringify(outcome.operation));
       } else setAdmissionError(recoveryMessage(failure, "operation", t));
     } finally {
       markSending(key, false);

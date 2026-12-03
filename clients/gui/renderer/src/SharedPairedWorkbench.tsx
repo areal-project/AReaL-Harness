@@ -52,6 +52,16 @@ function resolvePairedServices(
   return services;
 }
 
+/** 放在内部错误边界子树内，只有 App 真正成功提交渲染后才触发 onCommitted，首帧抛错时不会误触发。 */
+function WorkbenchCommitSignal({ onCommitted }: { onCommitted?: () => void }) {
+  const ref = useRef(onCommitted);
+  ref.current = onCommitted;
+  useEffect(() => {
+    ref.current?.();
+  }, []);
+  return null;
+}
+
 /**
  * 手机与远程网页上的共享界面：与桌面、浏览器同一个 App，经已配对连接读写 Host。
  * 跨项目领域由 Host 按连接授权开放，未授权的入口按不可用降级。
@@ -73,8 +83,6 @@ export function SharedPairedWorkbench({
 }) {
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
-  const onCommittedRef = useRef(onCommitted);
-  onCommittedRef.current = onCommitted;
   const stableCache: HostReadCache | undefined = cache
     ? {
         loadShell: async () => cacheRef.current?.loadShell?.(),
@@ -84,9 +92,6 @@ export function SharedPairedWorkbench({
       }
     : undefined;
   const services = resolvePairedServices(client, hostId, stableCache);
-  useEffect(() => {
-    onCommittedRef.current?.();
-  }, []);
   useEffect(() => {
     return () => {
       // 组件树因解绑/切换设备卸载时销毁旧 HostClient，避免后台重连定时器残留。
@@ -101,6 +106,7 @@ export function SharedPairedWorkbench({
       onError={onRenderError}
     >
       <TooltipProvider>
+        <WorkbenchCommitSignal onCommitted={onCommitted} />
         {services.reads && <HostReadStatus reads={services.reads} />}
         <App key={viewKey ?? 0} services={services} />
       </TooltipProvider>

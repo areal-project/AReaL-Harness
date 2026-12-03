@@ -229,19 +229,29 @@ function isValidCurrentControlRecord(control) {
 async function persistReferences() {
   const write = async () => {
     if (this.controlCorrupt) throw corruptControlError();
+    let existingForeign = this.controlForeign;
     if (typeof this.readControl === "function") {
       const existing = await this.readControl();
       if (existing && typeof existing === "object" && existing.corruptControl === true) {
         this.controlCorrupt = true;
         throw corruptControlError();
       }
+      existingForeign = Boolean(
+        existing && typeof existing === "object" && existing.foreignControl === true,
+      );
+      this.controlForeign = existingForeign;
     }
     if (this.unidentifiedStop)
       throw Object.assign(new Error(originalDesktopMessage), { code: "LIFECYCLE_INCOMPLETE" });
     await mkdir(this.app.getPath("userData"), { recursive: true, mode: 0o700 });
     if (!this.lifecycleReferences.size && !this.hostReferences.size && !this.hostUpdateReference) {
-      if (!this.controlForeign) await rm(this.controlPath, { force: true });
+      if (!existingForeign) await rm(this.controlPath, { force: true });
       return;
+    }
+    if (existingForeign) {
+      throw Object.assign(new Error("后台控制记录属于其他工作目录，已保留原文件并阻止覆盖。"), {
+        code: "CONTROL_FOREIGN",
+      });
     }
     const temporary = `${this.controlPath}.${randomUUID()}.tmp`;
     try {

@@ -260,3 +260,9 @@ export function droppedFilePath(file: File): string | null {
   const path: unknown = nativeDroppedFilePath?.(file);
   return typeof path === "string" && path.length ? path : null;
 }
+
+/** 挂载前恢复页写入 DOM 后通知桌面主进程解除首屏隐藏门禁；仅经 desktop-services 访问 preload。 */
+export function notifyDesktopPresentReady(): void {
+  const bridge = (window as unknown as { arealDesktop?: DesktopBridge }).arealDesktop;
+  void bridge?.presentReady?.().catch(() => {});
+}

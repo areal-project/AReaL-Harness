@@ -394,6 +394,7 @@ async function showSharedUi(connection) {
   const root = document.createElement("div");
   root.id = "shared-root";
   let committed = false;
+  let failed = false;
   let unmount;
   try {
     // 先动态加载模块并等待 React 根真正提交后再隐藏配对页，避免导入或首帧渲染失败导致全屏空白。
@@ -401,26 +402,36 @@ async function showSharedUi(connection) {
     document.body.append(root);
     unmount = mountSharedPairedWorkbench(root, paired, {
       onCommitted: () => {
+        if (failed) return;
         committed = true;
         paired.mounted = true;
         document.getElementById("remote-workbench-diagnostic-bar")?.remove();
         if (mainEl) mainEl.hidden = true;
       },
       onRenderError: (record) => {
-        if (!committed) {
-          unmount?.();
-          root.remove();
+        if (!committed && !failed) {
+          failed = true;
           paired.mounted = false;
           renderRemoteWorkbenchFailure(mainEl, {
             errorName: record?.errorName || "Error",
             errorCode: record?.errorCode || "REMOTE_WORKBENCH_MOUNT_FAILED",
             incidentId: record?.id || "unknown",
           });
+          // 延后到 React 当前提交阶段结束后再卸载 root，避免提交期内同步 unmount 引发二次异常。
+          queueMicrotask(() => {
+            try {
+              unmount?.();
+            } catch {}
+            root.remove();
+          });
         }
       },
     });
   } catch (error) {
-    unmount?.();
+    failed = true;
+    try {
+      unmount?.();
+    } catch {}
     root.remove();
     paired.mounted = false;
     const errorName = error instanceof Error ? error.name : "Error";

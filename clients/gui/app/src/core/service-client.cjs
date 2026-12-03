@@ -122,6 +122,8 @@ class SharedCoreBackend {
     this.nativeBrowserSource = undefined;
     /** @type {Record<string,unknown>} */
     this.nativeNetworkSettings = {};
+    this.nativeNetworkSettingsVerified = false;
+    this.libraryAvailable = false;
     /** @type {Map<string,import('./native-host-transport').DesktopThreadScope>} */
     this.nativeBrowserScopes = new Map();
     /** @type {((frame:import('./native-host-transport').DesktopCallback,signal:AbortSignal)=>Promise<unknown>)|undefined} */
@@ -231,6 +233,8 @@ class SharedCoreBackend {
     this.nativeBrowserEpoch = undefined;
     this.nativeBrowserSource = undefined;
     this.nativeNetworkSettings = {};
+    this.nativeNetworkSettingsVerified = false;
+    this.libraryAvailable = false;
     const original = this.nativeBrowser;
     this.nativeBrowser = undefined;
     this.nativeBrowserConnecting = undefined;
@@ -292,6 +296,7 @@ class SharedCoreBackend {
       onNetworkSettings: (settings) => {
         if (this.nativeBrowserEpoch !== epoch || this.disposed) return;
         this.nativeNetworkSettings = settings;
+        this.nativeNetworkSettingsVerified = true;
         this.onChange();
       },
       onClosed: () => {
@@ -372,6 +377,7 @@ class SharedCoreBackend {
       return;
     const navigation = shell.navigation.find((source) => source.sourceId === sourceId);
     if (!navigation) throw new Error("Original native GUI navigation unavailable");
+    this.libraryAvailable = navigation.state === "available";
     this.value = {
       library:
         navigation.state === "available"
@@ -429,6 +435,7 @@ class SharedCoreBackend {
         ...this.value.library,
         settings: { ...this.value.library.settings, ...this.nativeNetworkSettings },
       },
+      networkSettingsVerified: this.nativeNetworkSettingsVerified && this.libraryAvailable,
       desktopCapabilities,
       serviceSummary: {
         state: this.status.connected ? "running" : this.serviceExited ? "stopped" : "unknown",
@@ -521,7 +528,12 @@ class SharedCoreBackend {
     try {
       /** @type {unknown} */
       const control = JSON.parse(await readFile(this.controlPath, "utf8"));
-      if (!record(control) || typeof control.home !== "string" || !control.home.trim()) {
+      if (
+        !record(control) ||
+        typeof control.home !== "string" ||
+        !control.home.trim() ||
+        !lifecycleControl.isValidCurrentControlRecord(control)
+      ) {
         return { corruptControl: true };
       }
       let currentHome = this.home;
@@ -532,9 +544,6 @@ class SharedCoreBackend {
       }
       if (control.home !== currentHome) {
         return { foreignControl: true, home: control.home };
-      }
-      if (!lifecycleControl.isValidCurrentControlRecord(control)) {
-        return { corruptControl: true };
       }
       return control;
     } catch (error) {

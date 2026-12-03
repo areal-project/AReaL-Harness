@@ -55,7 +55,8 @@ export function createWindowController(options: WindowControllerOptions) {
   let focusRequested = false;
   let navigationGeneration = 0;
   let startupFallbackTimer: ReturnType<typeof setTimeout> | undefined;
-  let activeRecoveryUrl: string | null = null;
+  let pendingRecoveryUrl: string | null = null;
+  let committedRecoveryUrl: string | null = null;
   let startupRecoveryPromise: Promise<boolean> | null = null;
   let rendererCrashTimestamps: number[] = [];
   let startupShowTrace: ReturnType<typeof startupTrace> | undefined;
@@ -115,10 +116,19 @@ export function createWindowController(options: WindowControllerOptions) {
     }
   }
 
-  function invalidateNavigationGeneration() {
+  /**
+   * 仅作废尚未完成的异步导航/超时回调，不擦除已提交到窗口的离线恢复页身份，
+   * 保证关窗到后台再重开后，恢复页上的两个重试按钮仍能由 Main 放行并导航。
+   */
+  function invalidatePendingNavigation() {
     navigationGeneration++;
-    activeRecoveryUrl = null;
+    pendingRecoveryUrl = null;
     clearStartupFallbackTimer();
+  }
+
+  function invalidateNavigationGeneration() {
+    invalidatePendingNavigation();
+    committedRecoveryUrl = null;
   }
 
   function armStartupFallbackTimer(owner: BrowserWindow, generation: number) {
@@ -184,24 +194,10 @@ export function createWindowController(options: WindowControllerOptions) {
       outcome: "failed",
       code: reason,
     });
-    // 可信文档已加载完成并绘制（例如 main.tsx 的挂载前恢复页），但未发出 present-ready：直接展示该窗口即可。
-    if (
-      reason === "STARTUP_PRESENT_TIMEOUT" &&
-      isRendererAlive() &&
-      !hasPreloadFailed() &&
-      startupPainted
-    ) {
-      startupPresentation = "presented";
-      browserWindowClosed = false;
-      owner.show();
-      if (focusRequested) {
-        focusRequested = false;
-        owner.focus();
-      }
-      return Promise.resolve(true);
-    }
+    // 只有收到明确的 present-ready（应用首帧或 main.tsx 恢复页已挂载）才展示主文档；
+    // 任何未发出 present-ready 的超时一律切入 Main 离线恢复页，避免把空白未挂载壳展示给用户。
     const recoveryUrl = buildOfflineRecoveryDataUrl(reason, expectedGeneration);
-    activeRecoveryUrl = recoveryUrl;
+    pendingRecoveryUrl = recoveryUrl;
     const promise = new Promise<boolean>((resolve) => {
       let settled = false;
       const finish = (shown: boolean) => {
@@ -218,7 +214,7 @@ export function createWindowController(options: WindowControllerOptions) {
           owner.isDestroyed() ||
           owner.webContents.isDestroyed() ||
           navigationGeneration !== expectedGeneration ||
-          activeRecoveryUrl !== recoveryUrl ||
+          pendingRecoveryUrl !== recoveryUrl ||
           owner.webContents.getURL() !== recoveryUrl ||
           options.isQuitting() ||
           options.isExitReady() ||
@@ -230,6 +226,8 @@ export function createWindowController(options: WindowControllerOptions) {
           finish(false);
           return;
         }
+        committedRecoveryUrl = recoveryUrl;
+        pendingRecoveryUrl = null;
         startupPresentation = "presented";
         browserWindowClosed = false;
         owner.show();
@@ -250,7 +248,7 @@ export function createWindowController(options: WindowControllerOptions) {
           }
         },
         () => {
-          if (activeRecoveryUrl === recoveryUrl) activeRecoveryUrl = null;
+          if (pendingRecoveryUrl === recoveryUrl) pendingRecoveryUrl = null;
           finish(false);
         },
       );
@@ -439,7 +437,7 @@ export function createWindowController(options: WindowControllerOptions) {
       // 临时导航被 beforeunload 阻止或中止不会销毁既有草稿页。
       owner.on("did-navigate", (_event, url) => {
         resetRendererState(owner);
-        if (activeRecoveryUrl && url !== activeRecoveryUrl) {
+        if (url !== pendingRecoveryUrl && url !== committedRecoveryUrl) {
           invalidateNavigationGeneration();
         }
       });
@@ -527,10 +525,10 @@ export function createWindowController(options: WindowControllerOptions) {
       owner.setWindowOpenHandler(() => ({ action: "deny" }));
       owner.on("will-navigate", (event, url) => {
         event.preventDefault();
+        const activeUrl = !owner.isDestroyed() ? owner.getURL() : "";
         if (
-          activeRecoveryUrl &&
-          !owner.isDestroyed() &&
-          owner.getURL() === activeRecoveryUrl &&
+          committedRecoveryUrl &&
+          activeUrl === committedRecoveryUrl &&
           (url === "areal-recovery://reload" || url === "areal-recovery://safe-mode")
         ) {
           navigateFromRecovery(createdWindow, url === "areal-recovery://safe-mode");
@@ -554,7 +552,7 @@ export function createWindowController(options: WindowControllerOptions) {
           startupPresentation = "suppressed";
           focusRequested = false;
         }
-        invalidateNavigationGeneration();
+        invalidatePendingNavigation();
         const closingOwner = createdWindow;
         windowClosePromise = settleWindow(closingOwner)
           .then(async () => {

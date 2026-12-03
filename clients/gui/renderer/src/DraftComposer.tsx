@@ -459,6 +459,16 @@ export function DraftComposer({
     if (!prepareBrowserDraft) return;
     const prepare = async () => {
       if (sending.has(key) || unknown || conversationCreateReadOnly) return;
+      const existingCreate = readPendingCreateId(key);
+      if (corruptPendingCreate || existingCreate.corrupt) {
+        if (mounted.current)
+          setDraftError("本地待核对创建记录已损坏，已保留原记录并阻止新建会话。");
+        return undefined;
+      }
+      if (existingCreate.requestId) {
+        if (mounted.current) setUnknown(existingCreate.requestId);
+        return undefined;
+      }
       if (!executionReady && !prepareProject) {
         setDraftError("项目连接尚未就绪，请稍后打开浏览器。");
         return;
@@ -664,15 +674,24 @@ export function DraftComposer({
           threadId: result.threadId,
           operation: "goal",
         });
+        const goalRequestId = crypto.randomUUID();
+        const persistedGoal = writeSubmissionIdentity(`${targetKey}:pending`, goalRequestId);
+        if (!persistedGoal.ok) {
+          throw new Error("本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。");
+        }
+        safeWritePreference(`${targetKey}:pending-goal`, goalRequestId);
         await action("manage", {
           projectId: owner.id,
           threadId: result.threadId,
           operation: "goalCreate",
+          requestId: goalRequestId,
           objective: submittedInput.text,
           expectedRevision: latest.revision ?? 0,
           inferLimits: true,
         });
-        localStorage.removeItem(`${targetKey}:goal`);
+        safeRemoveItem(`${targetKey}:pending`);
+        safeRemoveItem(`${targetKey}:pending-goal`);
+        safeRemoveItem(`${targetKey}:goal`);
         attachmentDrafts.set(targetKey, submittedInput.files);
       } else {
         const attachmentOwner = submittedInput.files.length

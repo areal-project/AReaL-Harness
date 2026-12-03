@@ -301,13 +301,46 @@ function startDesktop() {
     return networkPolicyCoordinator.apply(nextSettings ?? {}, meta);
   }
   async function retryDesktopNetworkPolicies() {
-    const authoritativeSettings =
-      backend && backend.snapshot().connection?.state === "ready"
-        ? backend.snapshot().library?.settings
-        : undefined;
-    const result = await networkPolicyCoordinator.retry(authoritativeSettings);
-    publish();
-    return result;
+    // 优先直接重读磁盘上的 library.json（支持用户就地修复配置文件或 CA 证书后立刻生效），
+    // 若磁盘文件仍不可读，仅当 Host 已返回经验证的权威网络配置时才允许放行。
+    try {
+      const diskSettings = readLibraryStartupSettings(cfg.serviceHome(app));
+      settingsError = undefined;
+      appliedNetworkPolicyKey = JSON.stringify({
+        httpProxy: diskSettings?.httpProxy ?? "",
+        httpProxyNoProxy: diskSettings?.httpProxyNoProxy ?? "",
+        httpProxyCaCertPath: diskSettings?.httpProxyCaCertPath ?? "",
+      });
+      const result = await syncDesktopNetworkPolicies(diskSettings ?? {});
+      publish();
+      return result;
+    } catch (diskError) {
+      const current = backend?.snapshot();
+      if (current?.connection?.state === "ready" && current.networkSettingsVerified === true) {
+        const authoritativeSettings = current.library?.settings ?? {};
+        settingsError = undefined;
+        appliedNetworkPolicyKey = JSON.stringify({
+          httpProxy: authoritativeSettings.httpProxy ?? "",
+          httpProxyNoProxy: authoritativeSettings.httpProxyNoProxy ?? "",
+          httpProxyCaCertPath: authoritativeSettings.httpProxyCaCertPath ?? "",
+        });
+        const result = await syncDesktopNetworkPolicies(authoritativeSettings);
+        publish();
+        return result;
+      }
+      settingsError = diskError;
+      appliedNetworkPolicyKey = "__unreadable__";
+      const result = await syncDesktopNetworkPolicies(
+        {},
+        {
+          configUnreadable: true,
+          unreadableMessage:
+            "桌面配置文件（library.json）仍不可读，已保持拦截外部连接；请先修复后再重试。",
+        },
+      );
+      publish();
+      return result;
+    }
   }
   function desktopSnapshot() {
     if (!backend) throw new Error(nativeText("lifecycle.preparing"));
@@ -332,16 +365,22 @@ function startDesktop() {
       void Promise.resolve()
         .then(() => snapShots?.configure(state.library.settings?.snapShot))
         .catch((error) => console.error("SnapShots settings failed", error));
-      const nextNetKey = JSON.stringify({
-        httpProxy: state.library.settings?.httpProxy ?? "",
-        httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
-        httpProxyCaCertPath: state.library.settings?.httpProxyCaCertPath ?? "",
-      });
-      if (appliedNetworkPolicyKey !== nextNetKey) {
-        appliedNetworkPolicyKey = nextNetKey;
-        void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
-          console.error("Desktop network policy refresh failed", error),
-        );
+      const networkPolicyDegradedUnreadable =
+        appliedNetworkPolicyKey === "__unreadable__" ||
+        networkPolicyCoordinator.snapshot().code === "config_unreadable";
+      if (!networkPolicyDegradedUnreadable || state.networkSettingsVerified === true) {
+        const nextNetKey = JSON.stringify({
+          httpProxy: state.library.settings?.httpProxy ?? "",
+          httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
+          httpProxyCaCertPath: state.library.settings?.httpProxyCaCertPath ?? "",
+        });
+        if (appliedNetworkPolicyKey !== nextNetKey) {
+          appliedNetworkPolicyKey = nextNetKey;
+          if (state.networkSettingsVerified === true) settingsError = undefined;
+          void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
+            console.error("Desktop network policy refresh failed", error),
+          );
+        }
       }
     }
     return {

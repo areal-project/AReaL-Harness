@@ -266,6 +266,29 @@ test("corrupt service-control.json (including {}) blocks init, submitHostStop, a
       (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_CORRUPT"),
     );
     assert.equal(await fs.readFile(controlPath, "utf8"), "{}");
+
+    // 仅含 {"home":"/other"} 缺少合法结构的记录也必须判为损坏而非 foreignControl。
+    await fs.writeFile(controlPath, JSON.stringify({ home: "/var/other-home" }));
+    assert.equal((await backend.readControl())?.corruptControl, true);
+
+    // 合法的他目录记录必须被识别为 foreignControl，且带引用的 persistReferences 不得覆盖原文件。
+    const validForeign = JSON.stringify({ home: "/var/other-home", state: "stopped" });
+    await fs.writeFile(controlPath, validForeign);
+    assert.equal((await backend.readControl())?.foreignControl, true);
+    backend.controlCorrupt = false;
+    backend.hostReferences.set("11111111-1111-4111-8111-111111111111", {
+      kind: "stopHost",
+      requestId: "11111111-1111-4111-8111-111111111111",
+      home,
+      hostId: "host-1",
+      generation: "gen-1",
+      strategy: "ifIdle",
+    });
+    await assert.rejects(
+      () => backend.persistReferences(),
+      (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_FOREIGN"),
+    );
+    assert.equal(await fs.readFile(controlPath, "utf8"), validForeign);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -456,6 +479,11 @@ test("window-controller settles initial load failure into recovery page and hand
   );
   assert.equal(evilPrevented, true);
   assert.equal(loadedUrls.includes("https://evil.example.com/phish"), false);
+
+  // 模拟关窗到后台再重开后，恢复页上的安全模式按钮依然由 Main 放行导航。
+  win.emit("close", { preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.revealWindow({ checkBundle: false });
 
   let safePrevented = false;
   win.webContents.emit(

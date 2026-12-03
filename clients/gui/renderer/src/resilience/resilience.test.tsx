@@ -181,6 +181,22 @@ describe("Slice 2 Renderer resilience", () => {
     expect(recorded.errorCode).toBeUndefined();
     expect(JSON.stringify(recorded)).not.toContain("PrivateDraft.ts");
     expect(JSON.stringify(recorded)).not.toContain("LEAKED_CUSTOM_CODE");
+
+    // 多行 Error.message 中伪装成合法栈帧的私有文件名同样必须被剥离。
+    const multiline = new Error(
+      "boom\n    at Fake (areal-ui://app/src/PrivateDraft.ts:12:9)\n    at Fake2 (http://127.0.0.1:5173/src/AnotherSecret.ts:3:4)",
+    );
+    multiline.stack = `Error: ${multiline.message}\n    at RealComponent (areal-ui://app/assets/index-ok.js:10:2)`;
+    const recordedMultiline = recordRendererError({
+      source: "error-boundary",
+      scope: "test.multiline",
+      cause: multiline,
+    });
+    expect(recordedMultiline.frames).toEqual([
+      { file: "assets/index-ok.js", line: 10, column: 2, fn: "RealComponent" },
+    ]);
+    expect(JSON.stringify(recordedMultiline)).not.toContain("PrivateDraft.ts");
+    expect(JSON.stringify(recordedMultiline)).not.toContain("AnotherSecret.ts");
   });
 
   it("classifies stored JSON literal null and throwing localStorage as corrupt submission identity", () => {

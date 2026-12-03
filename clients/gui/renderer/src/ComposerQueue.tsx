@@ -224,8 +224,8 @@ export function ComposerQueue({
       {t("recovery.checkOriginal")}
     </Button>
   );
-  if (!queue || (!items.length && !error && !unresolved && !unknown && !corruptOperation))
-    return null;
+  if (!queue && !corruptOperation) return null;
+  if (!items.length && !error && !unresolved && !unknown && !corruptOperation) return null;
   if (!items.length)
     return (
       <div className="composer-queue-feedback">

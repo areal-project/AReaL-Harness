@@ -99,13 +99,57 @@ const V8_FRAME_RE = new RegExp(
 const WEBKIT_FRAME_RE = new RegExp(`^([^\\s@]*?)@${TRUSTED_ORIGIN}\\/${PRODUCT_PATH}$`);
 
 /**
- * 仅提取真实栈帧行中来自可信产品来源（areal-ui://app 或本机开发源）的相对产品路径：
- * 绝不扫描第 0 行错误消息文本，避免用户自由文本里的 `/src/...` 被误识别为栈帧泄漏。
+ * 剥离 `Error.stack` 开头的完整消息头（包含多行 `error.message` 内的换行），
+ * 防止攻击性或私有文件名的多行错误消息伪装成 `at ...` 栈帧进入诊断摘要。
  */
-export function extractProductStackFrames(stack: unknown): ProductStackFrame[] {
+function stripStackMessageHeader(stack: string, message?: unknown, name?: unknown): string {
+  if (typeof message === "string" && message.length > 0) {
+    const rawName = typeof name === "string" && name ? name : "Error";
+    const prefixes = [
+      `${rawName}: ${message}\n`,
+      `${rawName}: ${message}`,
+      `${message}\n`,
+      message,
+    ];
+    for (const prefix of prefixes) {
+      if (stack.startsWith(prefix)) {
+        return stack.slice(prefix.length);
+      }
+    }
+    // 部分引擎仅在首行拼装 `Name: firstLine`，随后保留其余消息行；按实际消息行数跳过头部。
+    const messageLineCount = message.split("\n").length;
+    const lines = stack.split("\n");
+    if (lines.length > messageLineCount) {
+      return lines.slice(messageLineCount).join("\n");
+    }
+    return "";
+  }
+  const lines = stack.split("\n");
+  // 未提供 message 时也至少跳过第 0 行错误头（除非首行本身已是栈帧，如 componentStack）。
+  if (
+    lines.length > 0 &&
+    !V8_FRAME_RE.test(lines[0].trim()) &&
+    !WEBKIT_FRAME_RE.test(lines[0].trim())
+  ) {
+    return lines.slice(1).join("\n");
+  }
+  return stack;
+}
+
+/**
+ * 仅提取真实栈帧行中来自可信产品来源（areal-ui://app 或本机开发源）的相对产品路径：
+ * 先剥离完整多行错误消息头，绝不让消息文本中的 `/src/...` 泄漏到诊断帧。
+ */
+export function extractProductStackFrames(
+  stack: unknown,
+  message?: unknown,
+  name?: unknown,
+): ProductStackFrame[] {
   if (typeof stack !== "string" || !stack) return [];
+  const body = stripStackMessageHeader(stack, message, name);
+  if (!body) return [];
   const frames: ProductStackFrame[] = [];
-  for (const rawLine of stack.split("\n")) {
+  for (const rawLine of body.split("\n")) {
     if (frames.length >= MAX_FRAMES) break;
     const line = rawLine.trim();
     if (!line) continue;
@@ -133,15 +177,28 @@ export function extractErrorMeta(cause: unknown): {
     return {
       errorName: sanitizeErrorName(cause.name),
       errorCode: sanitizeErrorCode(withCode.code),
-      frames: extractProductStackFrames(cause.stack),
+      frames: extractProductStackFrames(
+        cause.stack,
+        cause.message, // raw-error-ok: 仅用于从 stack 头部剥离多行错误消息，绝不渲染或导出
+        cause.name,
+      ),
     };
   }
   if (cause && typeof cause === "object") {
-    const candidate = cause as { name?: unknown; code?: unknown; stack?: unknown };
+    const candidate = cause as {
+      name?: unknown;
+      code?: unknown;
+      message?: unknown;
+      stack?: unknown;
+    };
+    // 非 Error 对象的无消息头保守处理：只有在明确提供可信栈结构时才提取。
     return {
       errorName: sanitizeErrorName(candidate.name),
       errorCode: sanitizeErrorCode(candidate.code),
-      frames: extractProductStackFrames(candidate.stack),
+      frames:
+        typeof candidate.stack === "string"
+          ? extractProductStackFrames(candidate.stack, candidate.message, candidate.name)
+          : [],
     };
   }
   return { errorName: "Error", frames: [] };
