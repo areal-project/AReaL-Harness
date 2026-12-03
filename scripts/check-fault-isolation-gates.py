@@ -178,7 +178,7 @@ def _starts_with_rust_item_or_stmt(source: str, idx: int) -> bool:
 
 def _match_rust_generic_angles(source: str, lt_pos: int) -> int | None:
     """If `source[lt_pos]` opens a balanced generic `<...>` (e.g. `Option<A, B>`, `foo::<T, U>`),
-    return the index immediately after its closing `>`. Returns None for comparison operators like `a < b`."""
+    return the index immediately after its closing `>`. Returns None for comparison operators like `a<b`."""
     n = len(source)
     if lt_pos <= 0 or not (source[lt_pos - 1].isalnum() or source[lt_pos - 1] in "_:"):
         return None
@@ -197,6 +197,16 @@ def _match_rust_generic_angles(source: str, lt_pos: int) -> int | None:
         elif ch == ">":
             depth -= 1
             if depth == 0:
+                after = j + 1
+                while after < n and source[after].isspace():
+                    after += 1
+                # A real generic closing `>` in a type or turbofish is followed by a delimiter, `(`, or `::`
+                # — never by an RHS operand like `0` or `d` in `positive: a > 0`.
+                if after < n and not (
+                    source[after] in (",", "}", ")", "]", ">", ";", "(")
+                    or source.startswith("::", after)
+                ):
+                    return None
                 return j + 1
         elif ch == "(":
             paren_depth += 1
@@ -210,7 +220,13 @@ def _match_rust_generic_angles(source: str, lt_pos: int) -> int | None:
             if bracket_depth == 0:
                 return None
             bracket_depth -= 1
-        elif ch in ("{", "}", ";"):
+        elif ch == ":":
+            # Allow path separator `::`, reject single `:` (e.g. next struct field `prod: expr`)
+            if source.startswith("::", j):
+                j += 2
+                continue
+            return None
+        elif ch in ("{", "}", ";", ".", "!"):
             return None
         j += 1
     return None
@@ -523,14 +539,16 @@ def self_test() -> None:
             "struct ConnectionGuard;\n"
             "fn block_field_after() {\n    let _x = S { #[cfg(test)] marker: { 1 } };\n    credential_io::execute();\n}\n"
             "fn cmp_field_after(a: i32, b: i32) {\n    let _y = S { #[cfg(test)] flag: a < b, prod: credential_io::execute(), };\n}\n"
+            "fn tight_cmp_with_gt_after(a: i32, b: i32) {\n    let _z = S {\n        #[cfg(test)] flag: a<b,\n        prod: credential_io::execute(),\n        positive: a > 0\n    };\n}\n"
         )
         stripped_server = strip_rust_test_items(server_fixture)
         if (
             "struct Host { ok: bool }" not in stripped_server
             or "struct ConnectionGuard;" not in stripped_server
+            or "positive: a > 0" not in stripped_server
         ):
             raise AssertionError(
-                f"strip_rust_test_items swallowed production structs after #[cfg(test)] field: {stripped_server!r}"
+                f"strip_rust_test_items swallowed production code after #[cfg(test)] field: {stripped_server!r}"
             )
         (root / "core/host/src/server.rs").write_text(server_fixture, encoding="utf-8")
         (root / "core/host/src/gateway/session.rs").write_text(
@@ -556,11 +574,11 @@ def self_test() -> None:
         missing = expected - tags
         if missing:
             raise AssertionError(f"Self-test missed expected rules: {sorted(missing)}; got {found}")
-        # Verify BOTH `credential_io::execute()` calls after block-valued and `<`-comparison #[cfg(test)] fields were caught!
+        # Verify ALL 3 `credential_io::execute()` calls after block-valued, `a < b`, and `a<b ... a > 0` #[cfg(test)] fields were caught!
         sync_cred_hits = [v for v in found if v.startswith("[rust-sync-credential-io]")]
-        if len(sync_cred_hits) != 2:
+        if len(sync_cred_hits) != 3:
             raise AssertionError(
-                f"Expected 2 rust-sync-credential-io violations (block field + cmp `<` field), got: {sync_cred_hits}"
+                f"Expected 3 rust-sync-credential-io violations (block + cmp + tight cmp/gt fields), got: {sync_cred_hits}"
             )
         # Verify test-only code inside `#[cfg(test)] mod unit_tests` was NOT flagged (only 1 read_dir violation).
         read_dir_hits = [v for v in found if v.startswith("[rust-raw-read-dir]")]
