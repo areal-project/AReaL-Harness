@@ -91,3 +91,53 @@ async fn terminal_codes_survive_events_storage_and_restart_without_completion_re
         restored.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn provider_error_named_cancelled_is_not_a_local_interrupt() {
+    struct PartialFailure;
+    #[async_trait]
+    impl Model for PartialFailure {
+        fn name(&self) -> &str {
+            "cancel-text-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            Ok(Box::pin(futures_util::stream::iter([
+                Ok("confirmed prefix".into()),
+                Err(anyhow::Error::new(ModelFailure::InvalidToolArguments).context("cancelled")),
+            ])))
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        root.path(),
+        Arc::new(PartialFailure),
+        Limits {
+            watchdog_disable: true,
+            max_completion_retries: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("test")])
+        .await
+        .unwrap();
+    let thread = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &thread.turns[0];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert!(turn.interruption.is_none());
+    let error = turn.error.as_ref().unwrap();
+    assert_eq!(error.message, "cancelled");
+    assert_eq!(
+        error.outcome.as_ref().unwrap().details.as_ref().unwrap()["reason"],
+        "invalid_tool_arguments"
+    );
+    assert!(turn.items.iter().any(
+        |i| matches!(i, areal_protocol::Item::AgentMessage{text,..} if text == "confirmed prefix")
+    ));
+    engine.shutdown().await;
+}

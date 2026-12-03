@@ -1,5 +1,7 @@
 pub mod auth;
 mod codex_plugins;
+mod connection_transport;
+use connection_transport::{ConnectionStop, Disconnect, WireError};
 pub mod configuration;
 mod delegations;
 mod desktop;
@@ -17,14 +19,14 @@ use axum::{
     body::Body,
     extract::{
         DefaultBodyLimit, Extension, Path, Query, State, WebSocketUpgrade,
-        ws::{CloseFrame, Message, WebSocket},
+        ws::{Message, WebSocket},
     },
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -308,7 +310,7 @@ struct Connection {
     owner_subscription: Option<CancellationToken>,
     suppressed: HashSet<String>,
     tx: mpsc::Sender<Outbound>,
-    stop: CancellationToken,
+    stop: ConnectionStop,
     process_connection: areal_engine::desktop::ProcessConnection,
     tasks: TaskTracker,
     delivery: Arc<Mutex<()>>,
@@ -377,69 +379,14 @@ async fn connection(
     principal: Arc<auth::Principal>,
     configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
 ) {
-    let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<Outbound>(256);
-    let stop = CancellationToken::new();
-    let writer_stop = stop.clone();
-    let writer = tokio::spawn(async move {
-        loop {
-            let outbound = tokio::select! { biased; _ = writer_stop.cancelled() => break, value = rx.recv() => value };
-            let Some(outbound) = outbound else {
-                break;
-            };
-            let (value, observation) = match outbound {
-                Outbound::Message(value) => (value, None),
-                Outbound::Observation {
-                    value,
-                    subscription,
-                } => (value, Some(subscription)),
-                Outbound::Event {
-                    value,
-                    subscription,
-                } => {
-                    if subscription.is_cancelled() {
-                        continue;
-                    }
-                    (value, None)
-                }
-            };
-            let text = encode_outbound(&value).or_else(|| {
-                if let Some(subscription) = observation {
-                    subscription.cancel();
-                }
-                let id = value.get("id").filter(|_| value.get("method").is_none())?;
-                encode_outbound(&response(
-                    id.clone(),
-                    Err(RpcError {
-                        code: -32001,
-                        message: "Core response exceeds the supported loading size".into(),
-                        data: Some(json!({
-                            "reason": "RESPONSE_TOO_LARGE",
-                            "limitBytes": MAX_RESPONSE_BYTES,
-                            "retryable": false,
-                            "delivery": "resultUnavailable",
-                        })),
-                    }),
-                ))
-            });
-            let message = match text {
-                Some(text) => Message::Text(text.into()),
-                None => Message::Close(Some(CloseFrame {
-                    code: 1009,
-                    reason: "RESPONSE_TOO_LARGE".into(),
-                })),
-            };
-            let closing = matches!(&message, Message::Close(_));
-            match tokio::time::timeout(Duration::from_secs(5), sink.send(message)).await {
-                Ok(Ok(())) if !closing => {}
-                _ => {
-                    writer_stop.cancel();
-                    break;
-                }
-            }
-        }
-        let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
-    });
+    let (sink, mut stream) = socket.split();
+    let (tx, rx) = mpsc::channel::<Outbound>(256);
+    let stop = ConnectionStop::new();
+    let writer = tokio::spawn(connection_transport::write_connection(
+        sink,
+        rx,
+        stop.clone(),
+    ));
     let mut conn = Connection {
         configuration,
         tool_host: dynamic_tools::ToolHost::authenticated(
@@ -456,21 +403,28 @@ async fn connection(
         suppressed: HashSet::new(),
         tx,
         stop: stop.clone(),
-        process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+        process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
         tasks: TaskTracker::new(),
         delivery: Arc::new(Mutex::new(())),
         rpc_permits: Arc::new(tokio::sync::Semaphore::new(16)),
     };
     loop {
-        let message = tokio::select! { biased; _ = stop.cancelled() => break, message = stream.next() => message };
-        let Some(Ok(message)) = message else {
-            break;
-        };
-        let Message::Text(text) = message else {
-            if matches!(message, Message::Close(_)) {
+        let message = tokio::select! { biased; _ = stop.token.cancelled() => break, message = stream.next() => message };
+        let text = match message {
+            Some(Ok(Message::Text(text))) => text,
+            Some(Ok(Message::Close(frame))) => {
+                stop.end(Disconnect::PeerClose(frame.map(|f| f.code)));
                 break;
             }
-            continue;
+            Some(Ok(_)) => continue,
+            Some(Err(e)) => {
+                stop.end(Disconnect::Read(WireError::from_axum(e)));
+                break;
+            }
+            None => {
+                stop.end(Disconnect::StreamEnded);
+                break;
+            }
         };
         let request: Value = match serde_json::from_str(&text) {
             Ok(request) => request,
@@ -776,14 +730,9 @@ async fn connection(
                 let result = if durable_write {
                     dispatch.await
                 } else {
-                    tokio::select! { biased; _=stop.cancelled()=>return, value=dispatch=>value }
+                    tokio::select! { biased; _=stop.token.cancelled()=>return, value=dispatch=>value }
                 };
-                if tx
-                    .try_send(Outbound::Message(response(id, result)))
-                    .is_err()
-                {
-                    stop.cancel();
-                }
+                stop.enqueue(&tx, Outbound::Message(response(id, result)));
             });
             continue;
         }
@@ -818,21 +767,17 @@ async fn connection(
         };
         let value = response(id.unwrap(), result);
         if let Some(subscription) = observation {
-            if conn
-                .tx
-                .try_send(Outbound::Observation {
+            conn.stop.enqueue(
+                &conn.tx,
+                Outbound::Observation {
                     value,
                     subscription,
-                })
-                .is_err()
-            {
-                conn.stop.cancel();
-            }
+                },
+            );
         } else {
             conn.send(value);
         }
     }
-    stop.cancel();
     conn.tasks.close();
     conn.tasks.wait().await;
     if let Err(error) = engine
@@ -980,9 +925,7 @@ impl Connection {
             return;
         }
         // 丢失协议消息后不能继续伪装为完整流；关闭连接，由客户端重新读取历史。
-        if self.tx.try_send(Outbound::Message(value)).is_err() {
-            self.stop.cancel();
-        }
+        self.stop.enqueue(&self.tx, Outbound::Message(value));
     }
     async fn subscribe(&mut self, engine: &Engine, id: &str) -> Result<(), RpcError> {
         if self.subscriptions.contains_key(id) {
@@ -1010,13 +953,13 @@ impl Connection {
     ) {
         let task_filter = id.strip_prefix("task:").map(str::to_owned);
         let principal = self.principal.clone();
-        let subscription = self.stop.child_token();
+        let subscription = self.stop.token.child_token();
         let queued_delivery = self
             .subscriptions
             .get(id)
             .filter(|old| !old.delivery.is_cancelled())
             .map(|old| old.delivery.clone())
-            .unwrap_or_else(|| self.stop.child_token());
+            .unwrap_or_else(|| self.stop.token.child_token());
         if let Some(old) = self.subscriptions.insert(
             id.to_owned(),
             Subscription {
@@ -1044,9 +987,9 @@ impl Connection {
                         if event["method"].as_str().is_some_and(|m| suppressed.contains(m)) { continue; }
                         let _delivery = delivery.lock().await;
                         if subscription.is_cancelled() { break; }
-                        if tx.try_send(Outbound::Event { value: event, subscription: queued_delivery.clone() }).is_err() { stop.cancel(); break; }
+                        if !stop.enqueue(&tx, Outbound::Event { value: event, subscription: queued_delivery.clone() }) { break; }
                     }
-                    Err(_) => { stop.cancel(); break; }
+                    Err(e) => { stop.end(e.into()); break; }
                 }
             }
         });
@@ -1056,7 +999,7 @@ impl Connection {
         generation: String,
         mut events: broadcast::Receiver<Arc<areal_protocol::tasks::OwnerInvalidation>>,
     ) {
-        let subscription = self.stop.child_token();
+        let subscription = self.stop.token.child_token();
         if let Some(old) = self.owner_subscription.replace(subscription.clone()) {
             old.cancel();
         }
@@ -1071,12 +1014,12 @@ impl Connection {
                 let value = match event {
                     Ok(event) => json!({"jsonrpc":"2.0","method":"areal/owner/invalidated","params":event.as_ref()}),
                     Err(_) => {
-                        if tx.try_send(Outbound::Message(json!({"jsonrpc":"2.0","method":"areal/owner/resetRequired","params":{"generation":generation}}))).is_err() { stop.cancel(); }
+                        stop.enqueue(&tx, Outbound::Message(json!({"jsonrpc":"2.0","method":"areal/owner/resetRequired","params":{"generation":generation}})));
                         subscription.cancel();
                         break;
                     }
                 };
-                if tx.try_send(Outbound::Event { value, subscription: subscription.clone() }).is_err() { stop.cancel(); break; }
+                if !stop.enqueue(&tx, Outbound::Event { value, subscription: subscription.clone() }) { break; }
             }
         });
     }
@@ -1862,7 +1805,7 @@ mod tests {
         let engine =
             Engine::open(dir.path(), Arc::new(model), areal_engine::Limits::default()).unwrap();
         let (tx, _rx) = mpsc::channel(1);
-        let stop = CancellationToken::new();
+        let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
             principal: auth::Principal::embedded(),
@@ -1874,7 +1817,7 @@ mod tests {
             subscriptions: HashMap::new(),
             suppressed: HashSet::new(),
             tx,
-            process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+            process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
             stop,
             tasks: TaskTracker::new(),
             delivery: Arc::new(Mutex::new(())),
@@ -1978,7 +1921,7 @@ mod tests {
     #[tokio::test]
     async fn replacing_observation_preserves_already_queued_terminal_until_explicit_remove() {
         let (tx, mut queued) = mpsc::channel(8);
-        let stop = CancellationToken::new();
+        let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
             principal: auth::Principal::embedded(),
@@ -1991,7 +1934,7 @@ mod tests {
             suppressed: HashSet::new(),
             tx,
             stop: stop.clone(),
-            process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+            process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
             tasks: TaskTracker::new(),
             delivery: Arc::new(Mutex::new(())),
             rpc_permits: Arc::new(tokio::sync::Semaphore::new(16)),
@@ -2022,7 +1965,7 @@ mod tests {
             subscription.is_cancelled(),
             "explicit removal must still revoke queued delivery"
         );
-        stop.cancel();
+        stop.token.cancel();
         conn.tasks.close();
         conn.tasks.wait().await;
     }
@@ -2030,7 +1973,7 @@ mod tests {
     #[tokio::test]
     async fn slow_subscription_closes_connection_instead_of_dropping_events() {
         let (tx, _unread) = mpsc::channel(1);
-        let stop = CancellationToken::new();
+        let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
             principal: auth::Principal::embedded(),
@@ -2043,7 +1986,7 @@ mod tests {
             suppressed: HashSet::new(),
             tx,
             stop: stop.clone(),
-            process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+            process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
             tasks: TaskTracker::new(),
             delivery: Arc::new(Mutex::new(())),
             rpc_permits: Arc::new(tokio::sync::Semaphore::new(16)),
@@ -2056,11 +1999,42 @@ mod tests {
         events
             .send(json!({"method":"item/agentMessage/delta","params":{"delta":"second"}}))
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(1), stop.cancelled())
+        tokio::time::timeout(Duration::from_secs(1), stop.token.cancelled())
             .await
             .unwrap();
+        let frame = stop
+            .close_frame()
+            .expect("overflow must tell the peer what Core observed");
+        assert_eq!(
+            (frame.code, frame.reason.as_str()),
+            (1013, "CORE_SEND_QUEUE_FULL")
+        );
         conn.tasks.close();
         conn.tasks.wait().await;
+    }
+
+    #[tokio::test]
+    async fn lagged_and_closed_subscription_report_distinct_close_frames() {
+        for (lag, expected) in [
+            (true, (1013, "SUBSCRIPTION_LAGGED")),
+            (false, (1011, "SUBSCRIPTION_CLOSED")),
+        ] {
+            let mut conn = catalog_tests::connection(auth::Principal::embedded());
+            let (events, receiver) = broadcast::channel(1);
+            if lag {
+                events.send(json!({})).unwrap();
+                events.send(json!({})).unwrap();
+            }
+            drop(events);
+            conn.forward("test", receiver);
+            tokio::time::timeout(Duration::from_secs(1), conn.stop.token.cancelled())
+                .await
+                .unwrap();
+            let frame = conn.stop.close_frame().unwrap();
+            assert_eq!((frame.code, frame.reason.as_str()), expected);
+            conn.tasks.close();
+            conn.tasks.wait().await;
+        }
     }
 
     #[tokio::test]
@@ -2072,7 +2046,7 @@ mod tests {
         let engine =
             Engine::open(dir.path(), Arc::new(model), areal_engine::Limits::default()).unwrap();
         let (tx, _rx) = mpsc::channel(1);
-        let stop = CancellationToken::new();
+        let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
             principal: auth::Principal::embedded(),
@@ -2094,7 +2068,7 @@ mod tests {
                 .collect(),
             suppressed: HashSet::new(),
             tx,
-            process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+            process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
             stop,
             tasks: TaskTracker::new(),
             delivery: Arc::new(Mutex::new(())),

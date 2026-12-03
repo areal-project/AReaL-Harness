@@ -57,7 +57,7 @@ impl Engine {
         loop {
             while !stopped && pending.len() < width {
                 if cancel.is_cancelled() {
-                    admission_error = Some(anyhow::anyhow!("cancelled"));
+                    admission_error = Some(crate::outcome::TurnCancelled.into());
                     stopped = true;
                     break;
                 }

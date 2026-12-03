@@ -407,13 +407,13 @@ impl Engine {
             if final_round {
                 // 最后一轮留给交接：先回收子结果，再请求模型，不能占用子任务需要的许可。
                 child_results = tokio::select! { biased;
-                    _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                     _ = steer.recv() => continue 'restart,
                     reports = self.join_model_children(cell, &mut observed_children, true) => reports?,
                 };
                 if self.workgroups.get().is_some() || self.automatic_workgroups.get().is_some() {
                     group_results = tokio::select! { biased;
-                        _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                        _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                         _ = steer.recv() => continue 'restart,
                         reports = self.settle_generation_groups(cell) => reports?,
                     };
@@ -451,7 +451,7 @@ impl Engine {
                             != thread.turns.last().map(|turn| turn.id.as_str())
                 });
             if goal_report_only {
-                anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
+                anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
                 if !goal_report_pending {
                     // 有效报告仍须经过正常的子任务/工作组结算、Stop hook 与最终答复封口。
                     goal_report_only = false;
@@ -947,7 +947,10 @@ impl Engine {
                         response_deadline.deadline(),
                         model::REQUEST_OWNER
                             .scope((thread_id.clone(), turn_id.clone()), async {
-                                anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
+                                anyhow::ensure!(
+                                    !cancel.is_cancelled(),
+                                    crate::outcome::TurnCancelled
+                                );
                                 let meter = crate::request_meter::RequestMeter::new(generation);
                                 permit
                                     .scope(crate::execution_trace::REQUEST_TRACE.scope(
@@ -983,7 +986,7 @@ impl Engine {
                                 self.settle_cancelled_model(cell, &mut stream, &mut operation).await;
                             }
                             self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?;
-                            anyhow::bail!("cancelled");
+                            anyhow::bail!(crate::outcome::TurnCancelled);
                         },
                         settle = steer.recv(), if interrupt_for_steer => {
                             if settle == Some(true) {
@@ -994,7 +997,7 @@ impl Engine {
                                             self.settle_cancelled_model(cell, &mut stream, &mut operation).await;
                                         }
                                         self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?;
-                            anyhow::bail!("cancelled");
+                            anyhow::bail!(crate::outcome::TurnCancelled);
                                     },
                                     result = &mut pending_response => result,
                                 };
@@ -1020,7 +1023,7 @@ impl Engine {
                 loop {
                     let next = tokio::select! {
                         biased;
-                        _ = cancel.cancelled() => { self.settle_cancelled_model(cell, &mut stream, &mut operation).await; self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?; anyhow::bail!("cancelled"); },
+                        _ = cancel.cancelled() => { self.settle_cancelled_model(cell, &mut stream, &mut operation).await; self.trace_finish(cell, &mut request_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
                         settle = steer.recv(), if interrupt_for_steer => {
                             if settle == Some(true) {
                                 self.settle_child_steering(cell, cancel, &mut stream, &mut operation).await;
@@ -1190,7 +1193,7 @@ impl Engine {
                                 recovery_hint = Some("A durable Goal is still active and this Turn has no goal_update report. Before ending this Turn, call goal_read for the current revision and goal_update: report continue with concrete remaining work, or complete only after the entire requested task is verified with no remaining work. A normal final reply ends one Turn and does not complete the Goal. Continue from confirmed results; do not replay completed operations or invent verification evidence.".to_owned());
                                 continue 'restart;
                             }
-                            anyhow::bail!("cancelled");
+                            anyhow::bail!(crate::outcome::TurnCancelled);
                         }
                         if pending_verification {
                             let pending = state
@@ -1246,7 +1249,7 @@ impl Engine {
                             drop(permit);
                             complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
                             let reports = tokio::select! { biased;
-                                _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                                _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                                 _ = steer.recv() => {
                                     complete_item(cell, &thread_id, &turn_id, &item_id).await;
                                     continue 'restart;
@@ -1265,7 +1268,7 @@ impl Engine {
                                 || self.automatic_workgroups.get().is_some()
                             {
                                 let reports = tokio::select! { biased;
-                                    _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                                     _ = steer.recv() => {
                                         complete_item(cell, &thread_id, &turn_id, &item_id).await;
                                         continue 'restart;
@@ -1495,7 +1498,7 @@ impl Engine {
                                         .await?;
 
                                     tokio::select! { biased;
-                                        _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!("cancelled"); },
+                                        _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
                                         _ = steer.recv() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; continue 'restart; },
                                         _ = tokio::time::sleep(delay) => {},
                                     }
@@ -1590,7 +1593,7 @@ impl Engine {
                                 )
                                 .await?;
                                 tokio::select! { biased;
-                                    _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!("cancelled"); },
+                                    _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
                                     _ = steer.recv() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; continue 'restart; },
                                     _ = tokio::time::sleep(delay) => {},
                                 }

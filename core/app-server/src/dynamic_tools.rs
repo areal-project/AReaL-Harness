@@ -21,17 +21,17 @@ pub(super) struct ToolHost {
     callback_item_id: AtomicBool,
     next: AtomicU64,
     tx: mpsc::Sender<Outbound>,
-    stop: CancellationToken,
+    stop: ConnectionStop,
     pending: StdMutex<HashMap<String, PendingReply>>,
 }
 impl ToolHost {
     #[cfg(test)]
-    pub fn new(tx: mpsc::Sender<Outbound>, stop: CancellationToken) -> Arc<Self> {
+    pub fn new(tx: mpsc::Sender<Outbound>, stop: ConnectionStop) -> Arc<Self> {
         Self::authenticated(tx, stop, "trusted-embedded-host".into())
     }
     pub fn authenticated(
         tx: mpsc::Sender<Outbound>,
-        stop: CancellationToken,
+        stop: ConnectionStop,
         identity: String,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -102,7 +102,7 @@ impl DynamicToolHost for ToolHost {
         &self.identity
     }
     fn is_closed(&self) -> bool {
-        self.stop.is_cancelled()
+        self.stop.token.is_cancelled()
     }
     async fn host_status(
         &self,
@@ -145,7 +145,7 @@ impl DynamicToolHost for ToolHost {
     }
 
     async fn wait_closed(&self) {
-        self.stop.cancelled().await;
+        self.stop.token.cancelled().await;
     }
     async fn call(
         &self,
@@ -189,20 +189,16 @@ impl ToolHost {
             host: self,
             id: id.clone(),
         };
-        if self
-            .tx
-            .try_send(Outbound::Message(
-                json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
-            ))
-            .is_err()
-        {
-            self.stop.cancel();
+        if !self.stop.enqueue(
+            &self.tx,
+            Outbound::Message(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})),
+        ) {
             anyhow::bail!("dynamic tool client delivery failed");
         }
         tokio::select! {
             biased;
             _ = cancel.cancelled() => anyhow::bail!("dynamic tool request cancelled"),
-            _ = self.stop.cancelled() => anyhow::bail!("dynamic tool client disconnected"),
+            _ = self.stop.token.cancelled() => anyhow::bail!("dynamic tool client disconnected"),
             result = rx => result?,
         }
     }

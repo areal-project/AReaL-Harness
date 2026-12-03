@@ -997,7 +997,7 @@ impl Executor for NativeExecutor {
                 let completed = loop {
                     tokio::select! {
                         _ = cancel.cancelled() => {
-                            engine.interrupt(&thread.id, &turn.id).await?;
+                            engine.interrupt_managed(&thread.id, &turn.id).await?;
                             break engine.wait(&thread.id).await?;
                         },
                         thread = engine.wait(&thread.id) => break thread?,

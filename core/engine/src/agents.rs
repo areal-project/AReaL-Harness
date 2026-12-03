@@ -565,7 +565,7 @@ impl Engine {
         args: &Value,
         cancel: &CancellationToken,
     ) -> anyhow::Result<Value> {
-        anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
+        anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
         if name == "agent_spawn" && parent.exclusive_writer {
             anyhow::bail!("exclusive writers return handoffs instead of recursively delegating");
         }
@@ -655,7 +655,7 @@ impl Engine {
                             "nextAction":if all_settled {"Selected executions are settled; integrate the receipts already provided and complete remaining deliverables. Do not keep waiting on this set."} else {"Use new completed receipts while pending work continues; retain nextAfter to suppress unchanged terminal receipts."}}),
                     );
                 }
-                tokio::select! {biased;_=cancel.cancelled()=>anyhow::bail!("cancelled"),_=tokio::time::sleep_until(end.min(tokio::time::Instant::now()+Duration::from_millis(100)))=>{}}
+                tokio::select! {biased;_=cancel.cancelled()=>anyhow::bail!(crate::outcome::TurnCancelled),_=tokio::time::sleep_until(end.min(tokio::time::Instant::now()+Duration::from_millis(100)))=>{}}
             }
         }
         if name == "agent_report" {
@@ -701,7 +701,7 @@ impl Engine {
                 false
             } else {
                 tokio::select! { biased;
-                    _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                     result = tokio::time::timeout(Duration::from_millis(p.timeout_ms), wait_any(&children)) => {
                         match result { Ok(result) => { result?; false }, Err(_) => true }
                     }
@@ -741,7 +741,7 @@ impl Engine {
             "agent_wait" => {
                 let mut settled = child.settled.subscribe();
                 tokio::select! { biased;
-                    _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                     result = tokio::time::timeout(Duration::from_millis(p.timeout_ms), settled.wait_for(|done|*done)) => {
                         match result { Ok(result) => { result?; }, Err(_) => timed_out = true }
                     }
@@ -782,7 +782,7 @@ impl Engine {
                             pending.push(self.cell(&id).await?);
                         }
                     }
-                    self.interrupt(&p.thread_id, &child_turn).await?;
+                    self.interrupt_managed(&p.thread_id, &child_turn).await?;
                 } else {
                     input_accepted = Some(
                         self.steer_child_input(

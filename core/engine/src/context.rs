@@ -1509,7 +1509,7 @@ impl Engine {
                             if let Ok(Ok(Ok(mut stream))) = tokio::time::timeout(Duration::from_millis(cell.cancel_grace_ms.load(Ordering::Acquire) as u64), &mut pending).await {
                                 self.settle_cancelled_model(cell, &mut stream, &mut request).await;
                             }
-                            anyhow::bail!("cancelled");
+                            anyhow::bail!(crate::outcome::TurnCancelled);
                         },
                         result = &mut pending => result.map_err(|_| watchdog::idle_error("compaction request"))??,
                     };
@@ -1517,7 +1517,7 @@ impl Engine {
                         let event = tokio::select! {
                             _ = cancel.cancelled() => {
                                 self.settle_cancelled_model(cell, &mut stream, &mut request).await;
-                                anyhow::bail!("cancelled");
+                                anyhow::bail!(crate::outcome::TurnCancelled);
                             },
                             result = tokio::time::timeout_at(response_deadline.deadline(), stream.next()) => result.map_err(|_| response_deadline.idle_error("compaction"))?,
                         };
@@ -1563,7 +1563,7 @@ impl Engine {
                 drop(request);
                 usage.add_assign(&attempt_usage);
                 self.store.save_audit(json!({"kind":"contextSummary","threadId":snapshot.id,"attempt":attempt+1,"networkRetries":network_retries,"beforeBytes":before_bytes,"estimatedInputTokens":estimated_tokens,"tokenWindow":budget.window,"outputReserveTokens":budget.reserve,"inputMode":if preserved_prefix.is_some(){"preservedPrefix"}else{"quotedEvidence"},"prefixMessages":preserved_prefix.map(|(count,_)|count),"response":summary,"rejectedTools":rejected_tools,"usage":attempt_usage,"error":response.as_ref().err().map(|e|e.to_string()),"cancelled":cancel.is_cancelled()})).await?;
-                anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
+                anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
                 let error = match response {
                     Ok(()) => {
                         accepted = Some(summary);
@@ -1589,7 +1589,7 @@ impl Engine {
                     let mut retry_trace = self.trace_begin(cell, "retryWait", "摘要重试等待", None, Some(&summary_logical_id)).await?;
                     self.trace_retry(cell, &summary_logical_id, Some(delay.as_millis() as u64), None).await?;
                     tokio::select! { biased;
-                        _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!("cancelled"); },
+                        _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
                         _ = tokio::time::sleep(delay) => {},
                     }
                     self.trace_finish(cell, &mut retry_trace, None).await?;

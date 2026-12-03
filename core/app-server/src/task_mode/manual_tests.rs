@@ -45,7 +45,7 @@ impl Model for Complete {
 }
 fn connect(principal: Arc<auth::Principal>) -> (Connection, mpsc::Receiver<Outbound>) {
     let (tx, rx) = mpsc::channel(128);
-    let stop = CancellationToken::new();
+    let stop = ConnectionStop::new();
     let tool_host =
         dynamic_tools::ToolHost::authenticated(tx.clone(), stop.clone(), principal.id.clone());
     (
@@ -60,7 +60,7 @@ fn connect(principal: Arc<auth::Principal>) -> (Connection, mpsc::Receiver<Outbo
             subscriptions: HashMap::new(),
             suppressed: HashSet::new(),
             tx,
-            process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+            process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
             stop,
             tasks: TaskTracker::new(),
             delivery: Arc::new(Mutex::new(())),
@@ -166,7 +166,7 @@ async fn desktop_tool_readiness_requires_unrestricted_manage_and_tools_and_fixed
                 .code,
             -32003
         );
-        conn.stop.cancel();
+        conn.stop.token.cancel();
     }
     let (mut scoped, _rx) = connect(Arc::new(auth::Principal {
         thread_ids: Some(Default::default()),
@@ -180,7 +180,7 @@ async fn desktop_tool_readiness_requires_unrestricted_manage_and_tools_and_fixed
             .code,
         -32003
     );
-    scoped.stop.cancel();
+    scoped.stop.token.cancel();
     let (mut conn, _rx) = connect(owner.clone());
     for invalid in [
         json!({}),
@@ -218,7 +218,7 @@ async fn desktop_tool_readiness_requires_unrestricted_manage_and_tools_and_fixed
             .code,
         -32009
     );
-    conn.stop.cancel();
+    conn.stop.token.cancel();
     assert_eq!(
         successor
             .dispatch(&engine, "areal/task/tools/ready", request)
@@ -233,7 +233,7 @@ async fn desktop_tool_readiness_requires_unrestricted_manage_and_tools_and_fixed
             .unwrap(),
         json!({"ready":true})
     );
-    successor.stop.cancel();
+    successor.stop.token.cancel();
     engine.shutdown().await;
 }
 
@@ -386,7 +386,7 @@ async fn scheduled_desktop_callbacks_use_gui_connection_and_never_replay_to_succ
             }
             calls.push(call);
         }
-        gui.stop.cancel();
+        gui.stop.token.cancel();
         let (mut successor, mut successor_rx) = connect(principal);
         successor
             .dispatch(
@@ -432,8 +432,8 @@ async fn scheduled_desktop_callbacks_use_gui_connection_and_never_replay_to_succ
                 .await
                 .is_err()
         );
-        successor.stop.cancel();
-        scheduler.stop.cancel();
+        successor.stop.token.cancel();
+        scheduler.stop.token.cancel();
         engine.shutdown().await;
     }
 }
@@ -566,7 +566,7 @@ async fn manual_run_admission_precedes_prepare_and_receipts_survive_restart() {
             .code,
         -32009
     );
-    conn.stop.cancel();
+    conn.stop.token.cancel();
     engine.shutdown().await;
     drop(conn);
     drop(engine);
@@ -614,7 +614,7 @@ async fn manual_run_admission_precedes_prepare_and_receipts_survive_restart() {
             .unwrap(),
         accepted
     );
-    conn.stop.cancel();
+    conn.stop.token.cancel();
     reopened.shutdown().await;
 }
 
@@ -711,7 +711,7 @@ async fn manual_run_rejects_offline_cancelled_scoped_and_serializes_edit_and_due
         assert_eq!(error.code, -32009);
         assert_eq!(error.data.unwrap()["runId"], prepared["params"]["runId"]);
     }
-    conn.stop.cancel();
+    conn.stop.token.cancel();
     engine.shutdown().await;
 }
 
@@ -786,7 +786,7 @@ async fn manual_run_completed_once_and_archived_usage_keep_total_budget() {
         "task token budget exhausted"
     );
     assert_eq!(plan(&blocked), unchanged);
-    conn.stop.cancel();
+    conn.stop.token.cancel();
     engine.shutdown().await;
     drop(conn);
     responder.abort();

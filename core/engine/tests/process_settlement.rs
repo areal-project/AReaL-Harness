@@ -252,6 +252,17 @@ async fn assert_settlement(outcome: &'static str, ending: Ending) {
         "{outcome}: {:?}",
         turn.error
     );
+    if ending == Ending::Interrupt {
+        let diagnostic = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert_eq!(
+            diagnostic.details.as_ref().unwrap()["reason"],
+            if known {
+                "stop_requested"
+            } else {
+                "unknown_process_outcome"
+            }
+        );
+    }
     if ending == Ending::ModelError {
         let error = turn.error.as_ref().unwrap();
         assert_eq!(error.message, "model response timeout");

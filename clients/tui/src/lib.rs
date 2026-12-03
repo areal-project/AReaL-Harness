@@ -26,6 +26,7 @@ mod headless;
 mod history;
 mod local;
 mod theme;
+mod transport;
 mod ui;
 
 #[derive(Parser)]
@@ -185,9 +186,9 @@ pub async fn run_with_notices(
         });
     }
     let endpoint = args.endpoint.as_ref().unwrap();
-    let mut client = Client::connect(endpoint, args.auth_file.as_deref()).await.with_context(|| {
-        format!("Cannot connect to Core at {endpoint}. Start the server first, or omit --endpoint to start a local Harness.")
-    })?;
+    let mut client = Client::connect(endpoint, args.auth_file.as_deref()).await.context(
+        "Cannot connect to Core. Start the server first, or omit --endpoint to start a local Harness."
+    )?;
     if agent_profile.is_none() && args.resume.is_none() && selects_default_profile {
         agent_profile = client.default_profile().await?;
     }
@@ -311,10 +312,8 @@ async fn interactive(
                 }
             }));
         }
-        if app.connected
-            && let Err(e) = app.flush(client)
-        {
-            app.disconnect(&e.to_string());
+        if app.connected {
+            app.flush(client);
         }
         tokio::select! {
             result = async { host_updates.as_mut().unwrap().await }, if host_updates.is_some() => {
@@ -337,10 +336,10 @@ async fn interactive(
                     Err(error) => { app.status = error.to_string(); app.dirty = true; }
                 }
             }
-            value = client.rx.recv(), if app.connected => {
+            value = client.recv(), if app.connected => {
                 match value {
-                    Some(value) => if let Err(e) = app.receive(value) { app.disconnect(&format!("projection error: {e}")); },
-                    None => app.disconnect("connection closed; cached data may be stale"),
+                    Ok(value) => if let Err(e) = app.receive(value) { app.disconnect(&format!("projection error: {e}")); },
+                    Err(e) => app.disconnect(&format!("{e}; cached data may be stale")),
                 }
             }
             result = async { reconnect.as_mut().unwrap().await }, if reconnect.is_some() => {

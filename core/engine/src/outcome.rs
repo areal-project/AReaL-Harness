@@ -11,6 +11,49 @@ pub(crate) fn outcome(code: &str, class: &str, source: &str, details: Value) -> 
     }
 }
 
+/// 只有 Core 观察到取消 token 或关闭执行准入时才创建；外部错误文本不构成停止回执。
+#[derive(Debug, thiserror::Error)]
+#[error("cancelled")]
+pub(crate) struct TurnCancelled;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopRequest {
+    Requested,
+    Managed,
+}
+
+pub(super) fn interruption(
+    request: Option<StopRequest>,
+    core_shutdown_observed: bool,
+) -> TurnError {
+    let (reason, message) = match request {
+        Some(StopRequest::Requested) => ("stop_requested", "A stop was requested for this turn"),
+        Some(StopRequest::Managed) => (
+            "managed_stop_requested",
+            "An execution controller requested a stop for this turn",
+        ),
+        None if core_shutdown_observed => (
+            "core_shutdown_observed",
+            "Core was shutting down when this turn was interrupted",
+        ),
+        None => (
+            "cancellation_origin_unknown",
+            "Turn interrupted; the initiator was not recorded",
+        ),
+    };
+    TurnError {
+        message: message.into(),
+        outcome: Some(outcome(
+            "HARNESS_INTERRUPTED",
+            "interrupted",
+            "core",
+            json!({
+                "reason":reason, "initiator":"unknown", "coreShutdownObserved":core_shutdown_observed
+            }),
+        )),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct TerminalFailure {

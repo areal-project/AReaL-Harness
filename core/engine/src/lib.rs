@@ -260,6 +260,7 @@ struct Active {
     _admission: OwnedSemaphorePermit,
     id: String,
     cancel: CancellationToken,
+    stop_request: Option<outcome::StopRequest>,
     steer: mpsc::Sender<bool>,
     children: Vec<String>,
     model_children: Vec<String>,

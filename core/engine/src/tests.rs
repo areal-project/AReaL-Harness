@@ -896,6 +896,110 @@ impl Model for PendingModel {
 }
 
 #[tokio::test]
+async fn managed_turn_stop_preserves_its_origin_without_claiming_user_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let accepted = engine.start_durable("owner".into(), serde_json::from_value(json!({
+        "requestId":"managed-owner-test","threadId":thread.id,"input":[{"type":"text","text":"wait"}]
+    })).unwrap(), false).await.unwrap();
+    let turn_id = accepted["turn"]["id"].as_str().unwrap();
+    engine.interrupt_managed(&thread.id, turn_id).await.unwrap();
+    // 迟到的重复 RPC 不能把受管停止冒称为主动暂停，即使终态仍在结算。
+    engine.interrupt(&thread.id, turn_id).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &ended.turns[0];
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    assert!(turn.interruption.is_none());
+    let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "managed_stop_requested"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn observed_model_error_survives_a_racing_turn_cancellation() {
+    struct FailsDuringCancel(
+        std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<CancellationToken>>>,
+    );
+    #[async_trait::async_trait]
+    impl Model for FailsDuringCancel {
+        fn name(&self) -> &str {
+            "race-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            use futures_util::StreamExt;
+            let stopped = self.0.lock().unwrap().take().unwrap();
+            Ok(Box::pin(
+                futures_util::stream::iter([Ok("received prefix".into())]).chain(
+                    futures_util::stream::once(async move {
+                        // 同一次 poll 中先触发取消、再交付真实错误，确保不是延时碰运气。
+                        stopped.await.unwrap().cancel();
+                        Err(anyhow::Error::new(model::ModelFailure::ResponseTimeout))
+                    }),
+                ),
+            ))
+        }
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(FailsDuringCancel(std::sync::Mutex::new(Some(rx))));
+    let engine = Engine::open(
+        dir.path(),
+        model,
+        Limits {
+            watchdog_disable: true,
+            max_completion_retries: 0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("race")])
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while events.recv().await.unwrap()["method"] != "item/agentMessage/delta" {}
+    })
+    .await
+    .unwrap();
+    let cell = engine.raw_cell(&thread.id).await.unwrap();
+    let cancel = cell
+        .state
+        .lock()
+        .await
+        .active
+        .as_ref()
+        .unwrap()
+        .cancel
+        .clone();
+    tx.send(cancel).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &ended.turns[0];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(
+        turn.error.as_ref().unwrap().outcome.as_ref().unwrap().code,
+        "LLM_RESPONSE_TIMEOUT"
+    );
+    assert!(
+        turn.items
+            .iter()
+            .any(|item| matches!(item, Item::AgentMessage{text,..} if text == "received prefix"))
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn dropping_a_create_waiter_does_not_abandon_the_reserved_session() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default()).unwrap();

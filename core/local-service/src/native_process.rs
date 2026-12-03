@@ -336,6 +336,23 @@ impl TrustedChild {
         }
         Ok(())
     }
+    /// 仅用于已超时的本次子进程；桥失去响应时，实际子进程和桥必须一起收尾。
+    pub fn start_kill_owned_group(&mut self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        if let Some(bridge) = &self.bridge {
+            // 桥既是本次组长也是直接子进程；已回收后不能再向可能复用的组号发信号。
+            if self.child.id() == Some(bridge.group)
+                && unsafe { libc::kill(-(bridge.group as i32), libc::SIGKILL) } != 0
+            {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    return Err(error);
+                }
+            }
+            return Ok(());
+        }
+        self.start_kill()
+    }
     pub async fn kill(&mut self) -> io::Result<()> {
         self.start_kill()?;
         self.wait().await.map(|_| ())

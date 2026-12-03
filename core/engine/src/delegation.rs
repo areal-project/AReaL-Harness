@@ -1070,7 +1070,7 @@ impl Engine {
                         pending.push(self.cell(&child).await?);
                     }
                 }
-                self.interrupt(thread_id, turn_id).await?;
+                self.interrupt_managed(thread_id, turn_id).await?;
             }
             Some(ExecutionRef::Workgroup {
                 workgroup_id,

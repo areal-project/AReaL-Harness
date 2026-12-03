@@ -865,6 +865,16 @@ async fn shutdown_waits_for_concurrent_admission_and_durable_finalization() {
     while let Some(task) = tasks.join_next().await {
         task.unwrap();
     }
+    let interrupted = engine.read(&first.id, true).await.unwrap();
+    let turn = &interrupted.turns[0];
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    assert!(turn.interruption.is_none());
+    let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "core_shutdown_observed"
+    );
+    assert_eq!(outcome.details.as_ref().unwrap()["initiator"], "unknown");
     let (threads, _) = engine.list(None, 100, None).await.unwrap();
     for thread in &threads {
         let thread = engine.read(&thread.id, true).await.unwrap();

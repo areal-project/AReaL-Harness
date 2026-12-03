@@ -115,7 +115,10 @@ Core 在请求前持久化领取标记。失败、取消、UNKNOWN 或重启均�
 | `LLM_RESPONSE_FAILED` | 其他已识别模型故障，具体原因由 details 表达；非法 tool index 保留 `invalid_tool_call_index`，不归为 context overflow 或 invalid tool JSON |
 | `MODEL_REQUEST_TOO_LARGE` | 实际请求字节限额；`core_request_budget` 在发送前拒绝，`provider_http` 为已发送的 HTTP 413。本地拒绝的 details 保留阶段、字节/下界、上限与 requestSent；供应商 413 保留 HTTP 状态与已发送标记 |
 | `MODEL_SHARED_BUDGET_EXHAUSTED` | 模型服务明确返回 `budget_exhausted`，`class=agent`；不自动重试或解除预算。带合法最终零 usage 的拒绝按已知零结算，未提供最终 usage 仍保持 UNKNOWN |
+| `HARNESS_INTERRUPTED` | 活跃 Turn 观察到本地取消并结算为 `interrupted`，`class=interrupted`、`source=core`。该码不把责任归给用户、客户端或模型。 |
 | `HARNESS_INTERNAL_ERROR` | 未分类 Core 错误、持久化失败或恢复到 UNKNOWN 工具结果，`class=infrastructure` |
+
+`details.reason` 区分停止请求（`stop_requested`）、受管执行的停止请求（`managed_stop_requested`）、观察到 Core 关闭（`core_shutdown_observed`）和来源不明（`cancellation_origin_unknown`）。`initiator=unknown`；`coreShutdownObserved` 单独记录是否同时观察到 Core 关闭。共享连接断开本身不会停止 Turn。HTTP 200、推理增量或请求审计 `interrupted_or_unfinished` 只证明请求已开始或未正常结算；它们既不是成功回执，也不能证明对端先断流。Core 确认模型流提前结束或得到具体模型错误时保留失败原因；停止时仍未确认的工具/进程结果保留 UNKNOWN。客户端和平台应先读目标 Turn 的状态和 outcome，不能用传输错误或部分输出覆盖它。
 
 Provider HTTP 错误体最多读取 64 KiB、等待 2 秒，仅保留白名单 code/type/reason；原始响应体、Provider message、鉴权信息不写入 outcome。HTTP 状态码保留在 `details.httpStatus`。错误分类不启用重试、不将失败转换为成功、不自动续轮或评分；未识别的 code 应保留为未知原因。
 

@@ -857,7 +857,10 @@ impl Engine {
         {
             let state = cell.state.lock().await;
             let active = state.active.as_ref().unwrap();
-            anyhow::ensure!(!active.sealed && !cancel.is_cancelled(), "cancelled");
+            anyhow::ensure!(
+                !active.sealed && !cancel.is_cancelled(),
+                crate::outcome::TurnCancelled
+            );
             active.tools.spawn(
                 async move {
                     let result = std::panic::AssertUnwindSafe(engine.tool_owned(
@@ -1192,7 +1195,7 @@ impl Engine {
         } else {
             Some(tokio::select! {
                 biased;
-                _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                 permit = self.tool_permits.acquire() => permit?,
             })
         };
@@ -1213,7 +1216,7 @@ impl Engine {
             (state.thread.id.clone(), active.id.clone())
         };
         let mut scope = String::new();
-        anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
+        anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
         let started = std::time::Instant::now();
         let item_id = id();
         let operation_id = runtime.map_or_else(id, |r| r.client.operation_id());

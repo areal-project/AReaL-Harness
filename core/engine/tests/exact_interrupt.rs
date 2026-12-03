@@ -132,7 +132,18 @@ async fn stale_a_does_not_cancel_b_and_exact_ordinary_stop_settles_b() {
         settled.turns.last().unwrap().status,
         areal_protocol::TurnStatus::Interrupted
     );
-    assert_eq!(settled.turns.last().unwrap().id, b);
+    let turn = settled.turns.last().unwrap();
+    assert_eq!(turn.id, b);
+    assert_eq!(
+        turn.interruption,
+        Some(areal_protocol::TurnInterruption::UserPause)
+    );
+    let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+    assert_eq!(outcome.code, "HARNESS_INTERRUPTED");
+    assert_eq!(
+        outcome.details.as_ref().unwrap()["reason"],
+        "stop_requested"
+    );
     let queue = engine.queue(&thread.id).await.unwrap();
     assert!(queue.paused);
     assert_eq!(queue.pause_reason.as_deref(), Some("stopped"));

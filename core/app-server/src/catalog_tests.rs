@@ -5,7 +5,7 @@ use std::time::Instant;
 
 pub(super) fn connection(principal: Arc<auth::Principal>) -> Connection {
     let (tx, _rx) = mpsc::channel(1);
-    let stop = CancellationToken::new();
+    let stop = ConnectionStop::new();
     Connection {
         configuration: None,
         principal,
@@ -17,7 +17,7 @@ pub(super) fn connection(principal: Arc<auth::Principal>) -> Connection {
         subscriptions: HashMap::new(),
         suppressed: HashSet::new(),
         tx,
-        process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+        process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
         stop,
         tasks: TaskTracker::new(),
         delivery: Arc::new(Mutex::new(())),

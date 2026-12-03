@@ -7,8 +7,10 @@ import sys
 import fcntl
 import pty
 import select
+import signal
 import termios
 import time
+import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
@@ -37,6 +39,126 @@ assert sys.argv[6:] == ['--resume=thread-id', '--prompt=-hello with spaces']
 print('fixture reply')
 """,
         )
+
+    def generation_info(self, generation):
+        directory = self.root / generation
+        directory.mkdir(mode=0o700)
+        identity = {
+            "protocolVersion": 1,
+            "serviceId": "fixture",
+            "generation": generation,
+            "workspace": str(self.workspace),
+            "dataDir": str(self.data),
+            "configFingerprint": "fixture",
+        }
+        info = directory / "info.json"
+        info.write_text(json.dumps(identity))
+        info.chmod(0o600)
+        return info, directory / "cleanup.json"
+
+    def runtime_cleanup_fixture(self, confirmed, code, before_read=""):
+        self.fixture(
+            "areal-runtime",
+            f"""
+{before_read}
+sys.stdin.read()
+fd = int(os.environ['AREAL_RUNTIME_CLEANUP_FD'])
+os.write(fd, json.dumps({{'cleanupConfirmed': {confirmed!r}}}).encode())
+os.fsync(fd)
+sys.exit({code})
+""",
+        )
+
+    def test_startup_stop_accepts_only_confirmed_runtime_output_failure(self):
+        for confirmed, code, expected in ((True, 1, 0), (False, 1, 1), (True, 2, 1)):
+            with self.subTest(confirmed=confirmed, code=code):
+                info, receipt = self.generation_info(f"startup-{confirmed}-{code}")
+                marker = info.parent / "core-handler-ready"
+                self.runtime_cleanup_fixture(confirmed, code)
+                self.fixture(
+                    "app-server",
+                    f"""
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+Path({str(marker)!r}).touch()
+while True: time.sleep(0.02)
+""",
+                )
+                child = self.start([*self.command, "--service-info", str(info)])
+                self.wait_for(marker, child)
+                child.terminate()
+                _, err = child.communicate(timeout=10)
+                self.assertEqual(child.returncode, expected, err)
+                if expected == 0:
+                    self.assertEqual(
+                        json.loads(receipt.read_text())["identity"], json.loads(info.read_text())
+                    )
+                else:
+                    report = self.failure(err)
+                    self.assertFalse(report["runtimeCleanupConfirmed"])
+                    self.assertFalse(receipt.exists(), err)
+                self.assertFalse((self.root / "interactive.pid").exists())
+                self.assert_reaped()
+
+    def test_expired_startup_never_grants_owner_loss_cleanup_receipt(self):
+        info, receipt = self.generation_info("expired")
+        self.runtime_cleanup_fixture(True, 0)
+        self.fixture("app-server", "while True: time.sleep(0.02)")
+        child = self.start(
+            [
+                *self.command,
+                "--service-info",
+                str(info),
+                "--parent-pid",
+                "0",
+                "--startup-timeout",
+                "0.000000001",
+            ]
+        )
+        _, err = child.communicate(timeout=10)
+        self.assertNotEqual(child.returncode, 0, err)
+        report = self.failure(err)
+        self.assertTrue(report["runtimeCleanupConfirmed"])
+        self.assertTrue(report["startupDeadlineReached"])
+        self.assertTrue(report["ownerLost"])
+        self.assertFalse(receipt.exists(), err)
+        self.assert_reaped()
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS uses an intermediate supervisor")
+    def test_killed_runtime_supervisor_cannot_report_runtime_signal_or_grant_recovery(self):
+        info, receipt = self.generation_info("lost-supervisor")
+        parent = self.root / "runtime-parent"
+        self.fixture("interactive", "while True: time.sleep(0.02)")
+        # 即使子进程先写过清理文件，缺真实 wait 回执也不能据此授予恢复。
+        self.fixture(
+            "areal-runtime",
+            f"""
+fd = int(os.environ['AREAL_RUNTIME_CLEANUP_FD'])
+os.write(fd, b'{{"cleanupConfirmed":true}}')
+os.fsync(fd)
+Path({str(parent)!r}).write_text(str(os.getppid()))
+sys.stdin.read()
+""",
+        )
+        child = self.start([*self.command, "--service-info", str(info)])
+        self.wait_for(self.root / "interactive.pid", child)
+        self.wait_for(parent, child)
+        supervisor = int(parent.read_text())
+        self.assertNotEqual(supervisor, child.pid)
+        self.assertEqual(os.getpgid(int((self.root / "areal-runtime.pid").read_text())), supervisor)
+        os.kill(supervisor, signal.SIGKILL)
+        _, err = child.communicate(timeout=10)
+        self.assertNotEqual(child.returncode, 0, err)
+        report = self.failure(err)
+        self.assertEqual(report["trigger"], "childStatusUnknown")
+        self.assertNotIn("runtime", [row["role"] for row in report["observedExits"]])
+        unknown = {"role": "runtime", "childStatus": "unknown", "source": "runtimeSupervisor"}
+        self.assertIn(unknown, report["unconfirmedChildren"])
+        final = next(row for row in report["cleanup"] if row["role"] == "runtime")
+        self.assertNotIn("signal", final)
+        self.assertNotIn("exitCode", final)
+        self.assertFalse(report["runtimeCleanupConfirmed"])
+        self.assertFalse(receipt.exists(), err)
+        self.assert_reaped()
 
     def test_owned_tui_preserves_native_parent_foreground_and_terminal_restore(self):
         for exit_code in [0, 3]:

@@ -469,7 +469,7 @@ mod tests {
             auth::Permission::Observe
         );
         let (tx, mut rx) = mpsc::channel(32);
-        let stop = CancellationToken::new();
+        let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
             experimental_api: false,
@@ -482,7 +482,7 @@ mod tests {
             suppressed: HashSet::new(),
             tx,
             stop: stop.clone(),
-            process_connection: areal_engine::desktop::ProcessConnection::new(stop.clone()),
+            process_connection: areal_engine::desktop::ProcessConnection::new(stop.token.clone()),
             tasks: TaskTracker::new(),
             delivery: Arc::new(Mutex::new(())),
             rpc_permits: Arc::new(tokio::sync::Semaphore::new(16)),
@@ -553,7 +553,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        stop.cancel();
+        stop.token.cancel();
         conn.tasks.close();
         conn.tasks.wait().await;
         engine.shutdown().await;
