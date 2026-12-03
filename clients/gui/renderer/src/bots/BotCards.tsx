@@ -1,7 +1,18 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Check, Clock, ExternalLink, Pencil, Send, ShieldAlert, Terminal, X } from "lucide-react";
+import {
+  Check,
+  Clock,
+  ExternalLink,
+  MessageCircleQuestion,
+  Pencil,
+  Send,
+  ShieldAlert,
+  Terminal,
+  X,
+} from "lucide-react";
 import { Badge, Callout } from "@areal/ui";
 import { DecisionCard } from "@areal/ui/compositions";
+import "@areal/ui/conversation.css";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
 import { Textarea } from "../components/ui/textarea.js";
@@ -464,7 +475,9 @@ export function BotPromptCardView({
   }) => void;
 }) {
   const { t } = useI18n();
-  const [customOpen, setCustomOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(
+    () => prompt.options.length === 0 && Boolean(prompt.allowCustom),
+  );
   const [customOption, setCustomOption] = useState<BotPromptOption | null>(null);
   const [customText, setCustomText] = useState("");
   const [showSettledQuestion, setShowSettledQuestion] = useState(false);
@@ -514,82 +527,71 @@ export function BotPromptCardView({
     );
   }
 
-  // 无补充说明且选项精简时采用 Grok Bot 胶囊按钮横排，首项为主动作权重；带说明或选项较多时保持纵排可读性。
-  const usePillRow =
-    prompt.options.length > 0 &&
-    prompt.options.length <= 4 &&
-    prompt.options.every((opt) => !opt.hint && opt.label.length <= 16);
+  // 选项末尾已包含「其他 / 自定义」入口时，不再在底栏重复渲染「填写其他回复…」。
+  const hasCustomOption = prompt.options.some((opt, idx) => isCustomPromptOption(prompt, opt, idx));
+  const showStandaloneCustomTrigger = Boolean(
+    prompt.allowCustom && !customOpen && !hasCustomOption,
+  );
 
-  return (
-    <div className="bot-card bot-prompt-card" data-testid={`prompt-card-${prompt.id}`}>
-      <span className="bot-card-eyebrow">{t("bots.cardsExtra.awaitingChoice")}</span>
-      <p className="bot-card-title">{prompt.question}</p>
-      <div className={usePillRow ? "bot-prompt-options is-pill-row" : "bot-prompt-options"}>
-        {prompt.options.map((opt, idx) => {
-          const isCustom = isCustomPromptOption(prompt, opt, idx);
-          if (usePillRow) {
-            return (
-              <Button
-                key={opt.key}
-                type="button"
-                variant={idx === 0 ? "default" : "outline"}
-                size="sm"
-                shape="pill"
-                disabled={answering}
-                data-testid={`prompt-option-${prompt.id}-${opt.key}`}
-                onClick={() => {
-                  if (isCustom) {
-                    setCustomOption(opt);
-                    setCustomOpen(true);
-                  } else {
-                    onAnswer({
-                      status: "answered",
-                      selectedKey: opt.key,
-                      selectedLabel: opt.label,
-                    });
-                  }
-                }}
-              >
-                {opt.label}
-              </Button>
-            );
-          }
-          return (
-            <Button
-              key={opt.key}
-              type="button"
-              variant="surface"
-              size="auto"
-              align="start"
-              disabled={answering}
-              className="w-full"
-              data-testid={`prompt-option-${prompt.id}-${opt.key}`}
-              onClick={() => {
-                if (isCustom) {
-                  setCustomOption(opt);
-                  setCustomOpen(true);
-                } else {
-                  onAnswer({
-                    status: "answered",
-                    selectedKey: opt.key,
-                    selectedLabel: opt.label,
-                  });
-                }
-              }}
-            >
-              <span className="bot-prompt-option-inner">
-                <span className="bot-prompt-option-label">{opt.label}</span>
-                {opt.hint && <span className="bot-prompt-option-hint">{opt.hint}</span>}
-              </span>
-            </Button>
-          );
-        })}
-      </div>
+  const submitCustomReply = () => {
+    const trimmed = customText.trim();
+    if (answering || !trimmed) return;
+    onAnswer({
+      status: "answered",
+      selectedKey: customOption?.key ?? "custom",
+      selectedLabel: customOption?.label ?? "自定义",
+      customText: trimmed,
+    });
+  };
 
-      {prompt.allowCustom && !customOpen && (
+  const promptFooter = customOpen ? (
+    <div className="bot-prompt-footer-row">
+      {prompt.dismissible ? (
         <Button
           type="button"
-          variant="ghost"
+          variant="ghost-subtle"
+          size="sm"
+          disabled={answering}
+          onClick={() => onAnswer({ status: "dismissed" })}
+        >
+          {t("bots.cardsExtra.skipQuestion")}
+        </Button>
+      ) : (
+        <span />
+      )}
+      <div className="bot-prompt-footer-actions">
+        {prompt.options.length > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={answering}
+            onClick={() => {
+              setCustomOpen(false);
+              setCustomOption(null);
+              setCustomText("");
+            }}
+          >
+            {t("bots.cardsExtra.backToOptions")}
+          </Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          disabled={answering || !customText.trim()}
+          onClick={submitCustomReply}
+          data-testid={`prompt-custom-submit-${prompt.id}`}
+        >
+          {t("bots.cardsExtra.submitReply")}
+        </Button>
+      </div>
+    </div>
+  ) : showStandaloneCustomTrigger || prompt.dismissible ? (
+    <div className="bot-prompt-footer-row">
+      {showStandaloneCustomTrigger ? (
+        <Button
+          type="button"
+          variant="ghost-subtle"
           size="sm"
           disabled={answering}
           onClick={() => {
@@ -599,62 +601,94 @@ export function BotPromptCardView({
         >
           {t("bots.cardsExtra.otherReply")}
         </Button>
+      ) : (
+        <span />
       )}
-
-      {customOpen && (
-        <div className="bot-prompt-custom-box">
-          <Input
-            value={customText}
-            onChange={(e) => setCustomText(e.target.value)}
-            placeholder={t("bots.cardsExtra.customReplyPlaceholder")}
-            autoFocus
-            data-testid={`prompt-custom-input-${prompt.id}`}
-          />
-          <div className="bot-card-actions">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setCustomOpen(false);
-                setCustomText("");
-              }}
-            >
-              {t("bots.cardsExtra.backToOptions")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={answering || !customText.trim()}
-              onClick={() =>
-                onAnswer({
-                  status: "answered",
-                  selectedKey: customOption?.key ?? "custom",
-                  selectedLabel: customOption?.label ?? "自定义",
-                  customText: customText.trim(),
-                })
-              }
-              data-testid={`prompt-custom-submit-${prompt.id}`}
-            >
-              {t("bots.cardsExtra.submitReply")}
-            </Button>
-          </div>
-        </div>
-      )}
-
       {prompt.dismissible && (
-        <div className="bot-prompt-dismiss">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={answering}
-            onClick={() => onAnswer({ status: "dismissed" })}
-          >
-            {t("bots.cardsExtra.skipQuestion")}
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="ghost-subtle"
+          size="sm"
+          disabled={answering}
+          onClick={() => onAnswer({ status: "dismissed" })}
+        >
+          {t("bots.cardsExtra.skipQuestion")}
+        </Button>
       )}
+    </div>
+  ) : null;
+
+  return (
+    <div className="bot-prompt-host" data-testid={`prompt-card-${prompt.id}`}>
+      <DecisionCard
+        kind="question"
+        label={t("bots.cardsExtra.awaitingChoice")}
+        icon={<MessageCircleQuestion size={15} />}
+        regionLabel={prompt.question || t("bots.cardsExtra.awaitingChoice")}
+        busy={answering}
+        footer={promptFooter}
+      >
+        <h3 className="decision-card-title">{prompt.question}</h3>
+        {!customOpen && prompt.options.length > 0 && (
+          <div className="bot-prompt-options">
+            {prompt.options.map((opt, idx) => {
+              const isCustom = isCustomPromptOption(prompt, opt, idx);
+              return (
+                <Button
+                  key={opt.key}
+                  type="button"
+                  variant="surface"
+                  size="auto"
+                  align="start"
+                  disabled={answering}
+                  className="w-full"
+                  data-testid={`prompt-option-${prompt.id}-${opt.key}`}
+                  onClick={() => {
+                    if (isCustom) {
+                      setCustomOption(opt);
+                      setCustomOpen(true);
+                    } else {
+                      onAnswer({
+                        status: "answered",
+                        selectedKey: opt.key,
+                        selectedLabel: opt.label,
+                      });
+                    }
+                  }}
+                >
+                  <span className="bot-prompt-option-row">
+                    <span className="bot-prompt-option-index" aria-hidden="true">
+                      {idx + 1}
+                    </span>
+                    <span className="bot-prompt-option-inner">
+                      <span className="bot-prompt-option-label">{opt.label}</span>
+                      {opt.hint && <span className="bot-prompt-option-hint">{opt.hint}</span>}
+                    </span>
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+        )}
+
+        {customOpen && (
+          <div className="bot-prompt-custom-box">
+            <Input
+              value={customText}
+              onChange={(e) => setCustomText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitCustomReply();
+                }
+              }}
+              placeholder={t("bots.cardsExtra.customReplyPlaceholder")}
+              autoFocus
+              data-testid={`prompt-custom-input-${prompt.id}`}
+            />
+          </div>
+        )}
+      </DecisionCard>
     </div>
   );
 }

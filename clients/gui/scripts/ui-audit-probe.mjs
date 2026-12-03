@@ -129,10 +129,7 @@ async function openRoute(
 
   // 通过预览页内置主题/字号下拉控件切换（若存在），确保 React 主题状态真实生效。
   if (dark) {
-    const themeSelect = page
-      .locator("select")
-      .filter({ hasText: /深色/ })
-      .first();
+    const themeSelect = page.locator("select").filter({ hasText: /深色/ }).first();
     if (await themeSelect.count()) {
       await themeSelect.selectOption({ label: "深色" }).catch(() => {});
     }
@@ -175,6 +172,55 @@ async function measureLayout(page, label) {
         });
       }
     }
+    const stretchedGhostButtons = [];
+    for (const btn of document.querySelectorAll(
+      'button[data-variant="ghost"], button[data-variant="ghost-subtle"]',
+    )) {
+      const rect = btn.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const cs = getComputedStyle(btn);
+      if (cs.visibility === "hidden" || cs.opacity === "0") continue;
+      const parent = btn.parentElement;
+      if (!parent) continue;
+      const pcs = getComputedStyle(parent);
+      const pRect = parent.getBoundingClientRect();
+      const isColumnFlex = pcs.display.includes("flex") && pcs.flexDirection === "column";
+      const isCentered = cs.justifyContent === "center";
+      const text = (btn.innerText || "").trim();
+      if (!text || !isColumnFlex || !isCentered) continue;
+      const range = document.createRange();
+      range.selectNodeContents(btn);
+      const textWidth = range.getBoundingClientRect().width;
+      if (rect.width >= pRect.width * 0.8 && rect.width - textWidth > 120) {
+        stretchedGhostButtons.push({
+          text: text.slice(0, 40),
+          btnWidth: Math.round(rect.width),
+          textWidth: Math.round(textWidth),
+        });
+      }
+    }
+    const promptPrimaryBias = [];
+    for (const card of document.querySelectorAll('[data-interaction="question"]')) {
+      const body = card.querySelector(".decision-card-body");
+      if (!body) continue;
+      const optionButtons = [...body.querySelectorAll('button[data-slot="button"]')].filter(
+        (btn) => {
+          const r = btn.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        },
+      );
+      if (optionButtons.length < 2) continue;
+      for (const btn of optionButtons) {
+        if (
+          btn.getAttribute("data-variant") === "default" &&
+          btn.getAttribute("aria-pressed") !== "true"
+        ) {
+          promptPrimaryBias.push({
+            text: (btn.innerText || "").trim().slice(0, 40),
+          });
+        }
+      }
+    }
     return {
       label,
       lang: document.documentElement.lang,
@@ -182,6 +228,10 @@ async function measureLayout(page, label) {
       clsTotal: Number((window.__clsTotal || 0).toFixed(4)),
       clippedButtonsCount: clippedButtons.length,
       clippedButtons: clippedButtons.slice(0, 8),
+      stretchedGhostButtonsCount: stretchedGhostButtons.length,
+      stretchedGhostButtons: stretchedGhostButtons.slice(0, 8),
+      promptPrimaryBiasCount: promptPrimaryBias.length,
+      promptPrimaryBias: promptPrimaryBias.slice(0, 8),
     };
   }, label);
 }
@@ -322,6 +372,42 @@ try {
       locale: "en",
       caption: "Settings (en) | Dark 390px",
     },
+    {
+      id: "bots-cards-light-wide",
+      route: "?bots-cards",
+      dark: false,
+      width: 1280,
+      height: 800,
+      fontSize: 14,
+      caption: "Bots Cards | Light 1280 14px",
+    },
+    {
+      id: "bots-cards-dark-wide",
+      route: "?bots-cards",
+      dark: true,
+      width: 1280,
+      height: 800,
+      fontSize: 14,
+      caption: "Bots Cards | Dark 1280 14px",
+    },
+    {
+      id: "bots-cards-dark-narrow18",
+      route: "?bots-cards",
+      dark: true,
+      width: 420,
+      height: 800,
+      fontSize: 18,
+      caption: "Bots Cards | Dark 420 18px",
+    },
+    {
+      id: "bots-cards-light-390",
+      route: "?bots-cards",
+      dark: false,
+      width: 390,
+      height: 844,
+      fontSize: 14,
+      caption: "Bots Cards | Light 390px",
+    },
   ];
 
   const captured = [];
@@ -382,12 +468,28 @@ try {
   await writeFile(join(outDir, "ui-audit-report.json"), JSON.stringify(report, null, 2));
   const maxOverflowX = Math.max(0, ...report.layoutAudit.map((r) => r.docOverflowX));
   const maxCls = Math.max(0, ...report.layoutAudit.map((r) => r.clsTotal));
+  const stretchedGhostTotal = report.layoutAudit.reduce(
+    (sum, r) => sum + (r.stretchedGhostButtonsCount || 0),
+    0,
+  );
+  const promptPrimaryBiasTotal = report.layoutAudit.reduce(
+    (sum, r) => sum + (r.promptPrimaryBiasCount || 0),
+    0,
+  );
   const reducedMotionAnims = report.motionProbe.find((m) => m.reducedMotion)?.anims.length ?? 0;
   const overflowFree = maxOverflowX === 0;
   const layoutStable = maxCls === 0;
   const reducedMotionRespected = reducedMotionAnims === 0;
+  const ghostButtonsGrounded = stretchedGhostTotal === 0;
+  const promptOptionsUnbiased = promptPrimaryBiasTotal === 0;
   const contactSheetCaptured = report.sheets.length > 0 && report.consoleErrors.length === 0;
-  const allPassed = overflowFree && layoutStable && reducedMotionRespected && contactSheetCaptured;
+  const allPassed =
+    overflowFree &&
+    layoutStable &&
+    reducedMotionRespected &&
+    ghostButtonsGrounded &&
+    promptOptionsUnbiased &&
+    contactSheetCaptured;
   const businessReport = {
     schemaVersion: 1,
     journeyId: "ui-visual-audit",
@@ -412,6 +514,16 @@ try {
         evidence: ["ui-audit-report.json"],
       },
       {
+        id: "ghostButtonsGrounded",
+        status: ghostButtonsGrounded ? "passed" : "failed",
+        evidence: ["ui-audit-report.json"],
+      },
+      {
+        id: "promptOptionsUnbiased",
+        status: promptOptionsUnbiased ? "passed" : "failed",
+        evidence: ["ui-audit-report.json"],
+      },
+      {
         id: "contactSheetCaptured",
         status: contactSheetCaptured ? "passed" : "failed",
         evidence: ["contact-sheet-overview.png", "ui-audit-report.json"],
@@ -425,22 +537,30 @@ try {
           ? "layoutStable"
           : !reducedMotionRespected
             ? "reducedMotionRespected"
-            : "contactSheetCaptured",
+            : !ghostButtonsGrounded
+              ? "ghostButtonsGrounded"
+              : !promptOptionsUnbiased
+                ? "promptOptionsUnbiased"
+                : "contactSheetCaptured",
     reached: [
       ...(overflowFree ? ["overflowFree"] : []),
       ...(layoutStable ? ["layoutStable"] : []),
       ...(reducedMotionRespected ? ["reducedMotionRespected"] : []),
+      ...(ghostButtonsGrounded ? ["ghostButtonsGrounded"] : []),
+      ...(promptOptionsUnbiased ? ["promptOptionsUnbiased"] : []),
       ...(contactSheetCaptured ? ["contactSheetCaptured"] : []),
     ],
     unreached: [
       ...(!overflowFree ? ["overflowFree"] : []),
       ...(!layoutStable ? ["layoutStable"] : []),
       ...(!reducedMotionRespected ? ["reducedMotionRespected"] : []),
+      ...(!ghostButtonsGrounded ? ["ghostButtonsGrounded"] : []),
+      ...(!promptOptionsUnbiased ? ["promptOptionsUnbiased"] : []),
       ...(!contactSheetCaptured ? ["contactSheetCaptured"] : []),
     ],
     cleanup: { status: "passed", evidence: ["ui-audit-report.json"] },
     scope:
-      "Design System multi-view browser audit (Light/Dark, zh-CN/en, 1280/420@18px/390) + reduced-motion probe; macOS packaged vibrancy and mobile not run",
+      "Design System multi-view browser audit (Light/Dark, zh-CN/en, 1280/420@18px/390, including Bots cards) + stretched ghost & prompt bias + reduced-motion probe; macOS packaged vibrancy and mobile not run",
   };
   await writeFile(
     journeyReportPath ?? join(outDir, "report.json"),
@@ -453,6 +573,8 @@ try {
       views: report.layoutAudit.length,
       maxOverflowX,
       maxCls,
+      stretchedGhostTotal,
+      promptPrimaryBiasTotal,
       reducedMotionAnims,
       sheets: report.sheets,
     }),

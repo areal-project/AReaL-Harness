@@ -43,6 +43,7 @@ import {
 import { openInBrowser } from "../host-workbench.js";
 import { BotApprovalInbox } from "./BotApprovalInbox.js";
 import { BotAuthGate } from "./BotAuthGate.js";
+import { BotPromptCardView } from "./BotCards.js";
 import { BotComposer } from "./BotComposer.js";
 import { CreateBotCeremonyForm } from "./BotDialogs.js";
 import { BotMessages } from "./BotMessages.js";
@@ -1277,9 +1278,71 @@ describe("Gateway Bot UI surfaces", () => {
     expect(chatHtml).toContain("2 步过程");
     expect(chatHtml).toContain("bot-memory-pill-wrap");
     expect(chatHtml).toContain("bot-messages-composer-fade");
-    expect(chatHtml).toContain("bot-prompt-options is-pill-row");
+    expect(chatHtml).toContain("bot-prompt-host");
+    expect(chatHtml).toContain('data-interaction="question"');
+    expect(chatHtml).not.toContain("is-pill-row");
     expect(chatHtml).toContain("bot-prompt-settled is-answered");
     expect(chatHtml).toContain("查看原问题");
+  });
+
+  it("renders BotPromptCardView on DecisionCard with equal-weight vertical options, deduplicated custom entry, and grounded footer actions", () => {
+    const withCustomOption = renderZh(
+      createElement(BotPromptCardView, {
+        prompt: {
+          id: "prm_long_zh",
+          botId: "bot_active",
+          question: "你想先从哪件事开始？",
+          options: [
+            { key: "research", label: "现在先帮我做一次快速调研或推荐" },
+            { key: "prefs", label: "先聊聊我的偏好和关注重点" },
+            { key: "routine", label: "帮我设定一个定期持续跟进任务" },
+            { key: "other", label: "我有其他具体想法" },
+          ],
+          allowCustom: true,
+          dismissible: true,
+          status: "pending",
+          createdAt: 1700000001000,
+        },
+        answering: false,
+        onAnswer: vi.fn(),
+      }),
+    );
+
+    expect(withCustomOption).toContain('data-interaction="question"');
+    expect(withCustomOption).toContain("bot-prompt-option-index");
+    expect(withCustomOption).not.toContain("is-pill-row");
+    // 选项均保持平权 surface 态，不把第 1 项涂成主按钮实心填充
+    expect(withCustomOption).not.toContain('data-variant="default"');
+    // 末项已是「我有其他具体想法」，底栏不再重复出现「填写其他回复…」
+    expect(withCustomOption).not.toContain("填写其他回复");
+    expect(withCustomOption).toContain("decision-card-footer");
+    expect(withCustomOption).toContain("暂不回答");
+
+    const withoutCustomOption = renderZh(
+      createElement(BotPromptCardView, {
+        prompt: {
+          id: "prm_footer_custom",
+          botId: "bot_active",
+          question: "希望每天几点汇总？",
+          options: [
+            { key: "morning", label: "早上 9:00", hint: "汇总昨夜未读进展" },
+            { key: "evening", label: "晚上 18:00" },
+          ],
+          allowCustom: true,
+          dismissible: true,
+          status: "pending",
+          createdAt: 1700000002000,
+        },
+        answering: false,
+        onAnswer: vi.fn(),
+      }),
+    );
+
+    // 选项中无自定义项时，「填写其他回复…」与「暂不回答」并排落在统一 footer 中，不裸挂卡片正文
+    const footerStart = withoutCustomOption.indexOf("decision-card-footer");
+    expect(footerStart).toBeGreaterThan(-1);
+    expect(withoutCustomOption.indexOf("填写其他回复")).toBeGreaterThan(footerStart);
+    expect(withoutCustomOption.indexOf("暂不回答")).toBeGreaterThan(footerStart);
   });
 
   it("humanizes technical activity/steps/errors with gateway toolLabels, formats three-part errors, and renders multi-platform watches", () => {

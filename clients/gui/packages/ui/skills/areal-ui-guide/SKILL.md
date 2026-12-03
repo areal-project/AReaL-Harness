@@ -66,6 +66,7 @@ description: 在 AReaL GUI 里新增或修改组件、页面、样式、Token �
 | 在 md 里手写行为示例表 | 改行为表（如 `activity-runs.cases.json`），再运行 `node scripts/design-generated.mjs --write` |
 | 行内按钮用宿主 CSS 随悬停显隐 | 一律用 [HoverActions](../../src/components/hover-actions/hover-actions.md)；打开态用 `[data-popup-open]`，不要写 `[data-state="open"]` |
 | 在表格或滚动容器下加“横向滚动查看其余列”“滚动查看更多”等提示文案 | 仅靠边缘阴影与滚动条本身表达可滚动，禁止为显而易见的交互手势添加教学/提示文案（AI slop，`ui-honesty-lint.mjs` 拦截） |
+| 另写一套问答卡把长中文选项横排胶囊并给首项实心主按钮，或在 `flex-column` 下裸放 `ghost` 按钮 | 复用 `DecisionCard` / `QuestionCard` 纵向编号列表与平权中性态，次要出口统一收进 `footer` 行，并接入 `audit:ui`（`ui-audit-probe.mjs` 拦截） |
 | 只跑 `verify:design` 就说界面没问题 | 再跑 `design:health`、`audit:ui`（亮/暗实测）与 `areal-ui-critique` 失忆盲审，视觉结论以浏览器实拍为准 |
 
 ## 规则放在哪里（减少文档原则）
