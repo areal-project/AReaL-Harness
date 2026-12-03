@@ -51,10 +51,8 @@ pub fn prepare_host_home(path: &Path) -> Result<PathBuf> {
     // 例如常见 umask 002 产生的 0775 或 0755/0750，安全收窄至 0700；仍拒绝他用户或 o+w 目录。
     if mode & 0o7002 == 0 && mode & 0o077 != 0 {
         directory.set_permissions(std::fs::Permissions::from_mode(0o700))?;
-        eprintln!(
-            "Restricted Host home permissions ({mode:04o}) to 0700: {}",
-            path.display()
-        );
+        // 仅输出权限位变化，绝不将用户自定义 Host home 路径写入 stderr。
+        eprintln!("Restricted Host home permissions ({mode:04o}) to 0700");
     } else {
         ensure!(
             mode & 0o7077 == 0,

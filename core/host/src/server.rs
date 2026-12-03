@@ -824,114 +824,166 @@ pub(super) fn prune_expired_operations(
         crate::vault::Vault::protected_slot_operation_ids(home)?;
     let sub_ops_dir = host_dir.join("subscription-operations");
     if sub_ops_dir.exists() {
-        for path in storage::json_records(&sub_ops_dir, false)? {
-            let record: Value = match storage::read::<Value>(&path) {
-                Ok(record)
-                    if record.is_object()
-                        && record["receipt"].is_object()
-                        && record["receipt"]["state"].is_string()
-                        && record["receipt"]["requestId"].is_string() =>
-                {
-                    record
-                }
-                _ => {
-                    // 上游未决订阅回执不可读或结构不完整时无法穷举其引用的 Vault 回执 ID，保守暂停 vault-operations 裁剪。
-                    vault_refs_complete = false;
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("unknown");
-                    crate::fault_events::record_and_log(
-                        "subscriptionOperationCorrupt",
-                        "host.gc",
-                        "subscriptionOperation",
-                        name,
-                        true,
-                    );
-                    continue;
-                }
-            };
-            let pending_or_unknown = record["receipt"]["state"] == "acceptedPending"
-                || record["receipt"]["error"]["code"] == "outcomeUnknown";
-            if pending_or_unknown {
-                if record["receipt"]["method"] == "subscription.handoff"
-                    && !record["context"].is_object()
-                {
-                    vault_refs_complete = false;
-                }
-                if let Some(id) = record["context"]["transportRequestId"].as_str() {
-                    protected_vault_ops.insert(id.to_owned());
-                } else if record["receipt"]["method"] == "subscription.handoff" {
-                    // 未决 handoff 缺少可解析的 transportRequestId，保守暂停 vault-operations 裁剪。
-                    vault_refs_complete = false;
-                }
-                if let Some(id) = record["context"]["portRequestId"].as_str() {
-                    protected_vault_ops.insert(id.to_owned());
-                }
-                if let Some(id) = record["receipt"]["requestId"].as_str() {
-                    protected_host_ops.insert(id.to_owned());
+        match storage::json_records(&sub_ops_dir, false) {
+            Err(_) => {
+                // 目录损坏（如路径误成普通文件或不可枚举）时暂停依赖该引用集的 GC，不阻断 Host 启动。
+                vault_refs_complete = false;
+                crate::fault_events::record_and_log(
+                    "subscriptionOpsDirUnreadable",
+                    "host.gc",
+                    "subscriptionOperation",
+                    "subscription-operations",
+                    true,
+                );
+            }
+            Ok(records) => {
+                for path in records {
+                    let record: Value = match storage::read::<Value>(&path) {
+                        Ok(record)
+                            if record.is_object()
+                                && record["receipt"].is_object()
+                                && matches!(
+                                    record["receipt"]["state"].as_str(),
+                                    Some("acceptedPending" | "completed" | "blocked")
+                                )
+                                && record["receipt"]["requestId"].is_string() =>
+                        {
+                            record
+                        }
+                        _ => {
+                            // 上游未决订阅回执不可读或结构不完整时无法穷举其引用的 Vault 回执 ID，保守暂停 vault-operations 裁剪。
+                            vault_refs_complete = false;
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            crate::fault_events::record_and_log(
+                                "subscriptionOperationCorrupt",
+                                "host.gc",
+                                "subscriptionOperation",
+                                name,
+                                true,
+                            );
+                            continue;
+                        }
+                    };
+                    let pending_or_unknown = record["receipt"]["state"] == "acceptedPending"
+                        || record["receipt"]["error"]["code"] == "outcomeUnknown";
+                    if pending_or_unknown {
+                        let is_handoff = record["receipt"]["method"] == "subscription.handoff";
+                        if is_handoff && !record["context"].is_object() {
+                            vault_refs_complete = false;
+                        }
+                        if let Some(id) = record["context"]["transportRequestId"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                        {
+                            protected_vault_ops.insert(id.to_owned());
+                        } else if is_handoff {
+                            // 未决 handoff 缺少 transportRequestId，保守暂停 vault-operations 裁剪。
+                            vault_refs_complete = false;
+                        }
+                        if let Some(id) = record["context"]["portRequestId"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                        {
+                            protected_vault_ops.insert(id.to_owned());
+                        } else if is_handoff {
+                            // 未决 handoff 同样依赖 portRequestId 证明第二次 revision 变更，缺失时必须暂停裁剪。
+                            vault_refs_complete = false;
+                        }
+                        if let Some(id) = record["receipt"]["requestId"].as_str() {
+                            protected_host_ops.insert(id.to_owned());
+                        }
+                    }
                 }
             }
         }
     }
 
     if host_ops_refs_complete {
-        for path in storage::json_records(&host_dir.join("operations"), true)? {
-            let record: Operation = match storage::read(&path) {
-                Ok(record) => record,
-                Err(_) => continue,
-            };
-            if record.evidence["schedulingIntentPending"] == true {
-                continue;
+        match storage::json_records(&host_dir.join("operations"), true) {
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "operationsDirUnreadable",
+                    "host.gc",
+                    "operation",
+                    "operations",
+                    true,
+                );
             }
-            let stem = path.file_stem().and_then(|s| s.to_str());
-            let request_id = record.receipt["requestId"].as_str();
-            if request_id.is_some_and(|id| protected_host_ops.contains(id))
-                || stem.is_some_and(|id| protected_host_ops.contains(id))
-            {
-                continue;
-            }
-            if record.settled() && storage::past_retention(&path)? {
-                let _ = std::fs::remove_file(&path);
+            Ok(records) => {
+                for path in records {
+                    let record: Operation = match storage::read(&path) {
+                        Ok(record) => record,
+                        Err(_) => continue,
+                    };
+                    if record.evidence["schedulingIntentPending"] == true {
+                        continue;
+                    }
+                    let stem = path.file_stem().and_then(|s| s.to_str());
+                    let request_id = record.receipt["requestId"].as_str();
+                    if request_id.is_some_and(|id| protected_host_ops.contains(id))
+                        || stem.is_some_and(|id| protected_host_ops.contains(id))
+                    {
+                        continue;
+                    }
+                    if record.settled() && storage::past_retention(&path)? {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
             }
         }
     }
 
     let vault_ops_dir = host_dir.join("vault-operations");
     if vault_refs_complete && vault_ops_dir.exists() {
-        for path in storage::json_records(&vault_ops_dir, false)? {
-            let receipt: Value = match storage::read::<Value>(&path) {
-                Ok(receipt) if receipt.is_object() => receipt,
-                _ => {
-                    // 损坏的回执原件绝不删除，以免掩盖原写入状态。
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("unknown");
-                    crate::fault_events::record_and_log(
-                        "vaultOperationCorrupt",
-                        "host.gc",
-                        "vaultOperation",
-                        name,
-                        true,
-                    );
-                    continue;
-                }
-            };
-            let settled = matches!(
-                receipt["state"].as_str(),
-                Some("completed" | "blocked" | "failed")
-            );
-            let stem = path.file_stem().and_then(|s| s.to_str());
-            let request_id = receipt["requestId"].as_str();
-            if !settled
-                || request_id.is_some_and(|id| protected_vault_ops.contains(id))
-                || stem.is_some_and(|id| protected_vault_ops.contains(id))
-            {
-                continue;
+        match storage::json_records(&vault_ops_dir, false) {
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "vaultOperationsDirUnreadable",
+                    "host.gc",
+                    "vaultOperation",
+                    "vault-operations",
+                    true,
+                );
             }
-            if storage::past_retention(&path)? {
-                let _ = std::fs::remove_file(&path);
+            Ok(records) => {
+                for path in records {
+                    let receipt: Value = match storage::read::<Value>(&path) {
+                        Ok(receipt) if receipt.is_object() => receipt,
+                        _ => {
+                            // 损坏的回执原件绝不删除，以免掩盖原写入状态。
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            crate::fault_events::record_and_log(
+                                "vaultOperationCorrupt",
+                                "host.gc",
+                                "vaultOperation",
+                                name,
+                                true,
+                            );
+                            continue;
+                        }
+                    };
+                    let settled = matches!(
+                        receipt["state"].as_str(),
+                        Some("completed" | "blocked" | "failed")
+                    );
+                    let stem = path.file_stem().and_then(|s| s.to_str());
+                    let request_id = receipt["requestId"].as_str();
+                    if !settled
+                        || request_id.is_some_and(|id| protected_vault_ops.contains(id))
+                        || stem.is_some_and(|id| protected_vault_ops.contains(id))
+                    {
+                        continue;
+                    }
+                    if storage::past_retention(&path)? {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
             }
         }
     }

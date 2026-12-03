@@ -1335,3 +1335,51 @@ async fn pre_dispatch_auth_config_failure_allows_same_command_id_retry() {
     assert_eq!(retried["receipt"]["ok"], true);
     server_task.abort();
 }
+
+#[tokio::test]
+async fn invalid_header_token_fails_before_dispatch_and_allows_same_command_id_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let (base_url, server_task) =
+        start_mock_gateway(MockGatewayState::new(Some("good-token"))).await;
+    let store = GatewayConfigStore::with_gateway_urls(root.path(), None, None);
+    // 模拟磁盘上存在含内部换行的异常 apiToken：请求头构造必须在标记已派发前失败。
+    store
+        .commit(
+            &super::store::GatewayState {
+                version: 2,
+                gateway_url: Some(base_url.clone()),
+                user: None,
+            },
+            &super::store::GatewayCredentials {
+                version: 1,
+                gateway_url: Some(base_url.clone()),
+                api_token: Some("bad\ntoken".into()),
+                session_token: None,
+            },
+        )
+        .unwrap();
+    let service = BotGatewayService::load(store.clone()).unwrap();
+    let params = json!({
+        "operation": "login",
+        "username": "alice",
+        "password": "secret123"
+    });
+    let err = service
+        .execute_command_with_id("cmd-header-retry", &params)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("INVALID_BOT_REQUEST"));
+    assert!(service.settled_command("cmd-header-retry").is_none());
+
+    // 修正 token 后，同一 commandId 必须可重新派发并成功。
+    service
+        .configure_gateway(None, Some("good-token".into()), false)
+        .unwrap();
+    let ok = service
+        .execute_command_with_id("cmd-header-retry", &params)
+        .await
+        .unwrap();
+    assert_eq!(ok["commandId"], "cmd-header-retry");
+    assert_eq!(ok["receipt"]["ok"], true);
+    server_task.abort();
+}

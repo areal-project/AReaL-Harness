@@ -624,7 +624,21 @@ impl Vault {
         if !dir.exists() {
             return Ok((ids, true));
         }
-        for path in storage::json_records(&dir, false)? {
+        let records = match storage::json_records(&dir, false) {
+            Ok(records) => records,
+            Err(_) => {
+                // 目录损坏（如误成普通文件或权限异常）时只暂停依赖该引用集的 GC，绝不拖垮 Host 启动。
+                crate::fault_events::record_and_log(
+                    "vaultSlotsDirUnreadable",
+                    "host.gc",
+                    "vaultSlot",
+                    "vault-slots",
+                    true,
+                );
+                return Ok((ids, false));
+            }
+        };
+        for path in records {
             match storage::read::<SlotState>(&path) {
                 Ok(slot_state) => {
                     if let Some(receipt) = &slot_state.receipt {
@@ -682,11 +696,36 @@ impl Vault {
                 self.save_operation(receipt)?;
             }
         }
-        for path in storage::json_records(&self.home.join("host/vault-operations"), false)? {
+        let records = match storage::json_records(&self.home.join("host/vault-operations"), false) {
+            Ok(records) => records,
+            Err(_) => {
+                crate::fault_events::record_and_log(
+                    "vaultOperationsDirUnreadable",
+                    "host.vault",
+                    "vaultOperation",
+                    "vault-operations",
+                    true,
+                );
+                return Ok(true);
+            }
+        };
+        for path in records {
             let mut receipt: Value = match storage::read::<Value>(&path) {
-                Ok(receipt) if receipt.is_object() && receipt["state"].is_string() => receipt,
+                Ok(receipt)
+                    if receipt.is_object()
+                        && matches!(
+                            receipt["state"].as_str(),
+                            Some("acceptedPending" | "completed" | "blocked")
+                        )
+                        && receipt["requestId"]
+                            .as_str()
+                            .is_some_and(|id| wire::request_id(id).is_ok()) =>
+                {
+                    receipt
+                }
                 _ => {
-                    // 保留损坏的 vault-operations 原件不删除：安全读取可继续，但写入路径必须保守冻结。
+                    // 保留损坏、未知状态（如 "acceptedPendin"）或缺 requestId 的原件不删除：
+                    // 安全读取可继续，但写入路径必须保守冻结。
                     unreadable_found = true;
                     let name = path
                         .file_name()
@@ -705,7 +744,7 @@ impl Vault {
             if receipt["state"] != "acceptedPending" {
                 continue;
             }
-            if !receipt["slot"].is_object() {
+            if !receipt["slot"].is_object() || !receipt["previousRevision"].is_u64() {
                 unreadable_found = true;
                 let name = path
                     .file_name()
@@ -2000,5 +2039,71 @@ mod tests {
             "operationPending"
         );
         assert_eq!(std::fs::read(&bad).unwrap(), b"{corrupt-vault-op");
+
+        // 场景 2：合法 JSON 但状态损坏为 "acceptedPendin" 或匹配当前 slot 的 pending 回执缺少 requestId；
+        // 安全读取不得因 save_operation() 报错而失败，同时写入必须继续冻结。
+        std::fs::remove_file(&bad).unwrap();
+        let typo_state = f
+            .migration
+            .vault
+            .home
+            .join("host/vault-operations/typo-state.json");
+        storage::write(
+            &typo_state,
+            &json!({"requestId": uuid::Uuid::new_v4().to_string(), "state": "acceptedPendin", "slot": f.slot}),
+        )
+        .unwrap();
+        assert_eq!(
+            f.migration
+                .vault
+                .dispatch(
+                    "vault.read",
+                    json!({"slot": f.slot}),
+                    "generation",
+                    &f.migration
+                )
+                .unwrap()["revision"],
+            1
+        );
+        assert_eq!(
+            f.replace(&id2, 1, json!({"refreshToken": "v2"}))
+                .unwrap_err()
+                .downcast_ref::<crate::wire::Error>()
+                .unwrap()
+                .code,
+            "operationPending"
+        );
+        std::fs::remove_file(&typo_state).unwrap();
+
+        let missing_id = f
+            .migration
+            .vault
+            .home
+            .join("host/vault-operations/missing-id.json");
+        storage::write(
+            &missing_id,
+            &json!({"state": "acceptedPending", "slot": f.slot, "previousRevision": 1, "entryId": uuid::Uuid::new_v4().to_string()}),
+        )
+        .unwrap();
+        assert_eq!(
+            f.migration
+                .vault
+                .dispatch(
+                    "vault.read",
+                    json!({"slot": f.slot}),
+                    "generation",
+                    &f.migration
+                )
+                .unwrap()["revision"],
+            1
+        );
+        assert_eq!(
+            f.replace(&id2, 1, json!({"refreshToken": "v2"}))
+                .unwrap_err()
+                .downcast_ref::<crate::wire::Error>()
+                .unwrap()
+                .code,
+            "operationPending"
+        );
     }
 }

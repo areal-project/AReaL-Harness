@@ -133,7 +133,7 @@ impl GatewayHttpClient {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn request(
+    pub(crate) fn build_request(
         &self,
         method: Method,
         base_url: &str,
@@ -142,7 +142,7 @@ impl GatewayHttpClient {
         session_token: Option<&str>,
         body: Option<&Value>,
         timeout_override: Option<Duration>,
-    ) -> Result<GatewayHttpResponse, GatewayTransportError> {
+    ) -> anyhow::Result<reqwest::Request> {
         let url = format!("{}{}", base_url.trim_end_matches('/'), path);
         let timeout = timeout_override.unwrap_or_else(|| {
             if path.ends_with("/attachments") {
@@ -161,9 +161,17 @@ impl GatewayHttpClient {
         if let Some(payload) = body {
             req = req.header("Content-Type", "application/json").json(payload);
         }
+        req.build()
+            .map_err(|_| anyhow::anyhow!("INVALID_BOT_REQUEST"))
+    }
 
-        let resp = req
-            .send()
+    pub(crate) async fn execute(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<GatewayHttpResponse, GatewayTransportError> {
+        let resp = self
+            .client
+            .execute(request)
             .await
             .map_err(|err| GatewayTransportError(format!("请求 Bot 服务失败：{err}")))?;
 
@@ -205,5 +213,30 @@ impl GatewayHttpClient {
             error,
             code,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn request(
+        &self,
+        method: Method,
+        base_url: &str,
+        path: &str,
+        api_token: Option<&str>,
+        session_token: Option<&str>,
+        body: Option<&Value>,
+        timeout_override: Option<Duration>,
+    ) -> Result<GatewayHttpResponse, GatewayTransportError> {
+        let built = self
+            .build_request(
+                method,
+                base_url,
+                path,
+                api_token,
+                session_token,
+                body,
+                timeout_override,
+            )
+            .map_err(|err| GatewayTransportError(format!("请求 Bot 服务失败：{err}")))?;
+        self.execute(built).await
     }
 }

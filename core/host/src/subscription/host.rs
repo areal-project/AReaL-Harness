@@ -908,9 +908,23 @@ impl Host {
             .as_str()
             .filter(|s| wire::request_id(s).is_ok())
             .map(str::to_owned);
+        let valid_state = matches!(
+            record["receipt"]["state"].as_str(),
+            Some("acceptedPending" | "completed" | "blocked")
+        );
+        let valid_method = matches!(
+            record["receipt"]["method"].as_str(),
+            Some("subscription.handoff" | "subscription.command")
+        );
+        let valid_id = record["receipt"]["requestId"]
+            .as_str()
+            .is_some_and(|id| wire::request_id(id).is_ok());
+        // 必须在提前返回前校验状态枚举与必需字段，防止 `"acceptedPendin"` 等损坏状态绕过写冻结。
         if !record.is_object()
             || !record["receipt"].is_object()
-            || !record["receipt"]["state"].is_string()
+            || !valid_state
+            || !valid_method
+            || !valid_id
         {
             return Err(known_source);
         }

@@ -86,6 +86,37 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
     needs_restart(&record.receipt, env!("CARGO_PKG_VERSION"))
 }
 
+/// 校验更新回执满足必需字段（对象、requestId、method、action 与已定义状态），
+/// 防止 `{"digest":"x","receipt":{}}` 等合法 JSON 但结构损坏的记录绕过 UNKNOWN 保护。
+fn is_valid_update_receipt(record: &Operation, expected_id: &str, expected_action: &str) -> bool {
+    record.receipt.is_object()
+        && record.receipt["requestId"].as_str() == Some(expected_id)
+        && record.receipt["method"].as_str() == Some("host.update")
+        && record.receipt["action"].as_str() == Some(expected_action)
+        && matches!(
+            record.receipt["state"].as_str(),
+            Some("acceptedPending" | "prepared" | "completed" | "blocked" | "admissionUnknown")
+        )
+}
+
+/// 校验关联停止回执满足必需字段（对象、requestId、method 与已定义状态）。
+fn is_valid_stop_receipt(record: &Operation, expected_id: &str) -> bool {
+    record.receipt.is_object()
+        && record.receipt["requestId"].as_str() == Some(expected_id)
+        && record.receipt["method"].as_str() == Some("host.stop")
+        && matches!(
+            record.receipt["state"].as_str(),
+            Some(
+                "acceptedPending"
+                    | "completed"
+                    | "blocked"
+                    | "partial"
+                    | "settlementIncomplete"
+                    | "admissionUnknown"
+            )
+        )
+}
+
 pub(super) struct ProtectedUpdateRefs {
     pub ids: BTreeSet<String>,
     /// 仅当 `host/update.json` 与其引用的整条更新/停止证据链均可解析且完整时为 `true`；
@@ -484,15 +515,15 @@ impl Host {
             .apply_request_id
             .as_ref()
             .unwrap_or(&pending.prepare_request_id);
+        let expected_action = if pending.apply_request_id.is_some() {
+            "apply"
+        } else {
+            "prepare"
+        };
         let record = match self.receipt(id) {
-            Ok(Some(record)) => record,
-            Ok(None) | Err(_) => {
-                // 回执缺失或不可读时保留原 ID 与 admissionUnknown，不崩溃状态查询也不静默清除指针。
-                let action = if pending.apply_request_id.is_some() {
-                    "apply"
-                } else {
-                    "prepare"
-                };
+            Ok(Some(record)) if is_valid_update_receipt(&record, id, expected_action) => record,
+            Ok(_) | Err(_) => {
+                // 回执缺失、不可读或结构损坏时保留原 ID 与 admissionUnknown，不崩溃状态查询也不静默清除指针。
                 return Ok(json!({
                     "restartPending": true,
                     "targetVersion": null,
@@ -503,7 +534,7 @@ impl Host {
                         "method": "host.update",
                         "hostId": self.identity.host_id,
                         "generation": self.identity.generation,
-                        "action": action,
+                        "action": expected_action,
                         "state": "admissionUnknown",
                         "message": "Original update receipt is missing or unreadable; reconcile before starting a new update.",
                     }
@@ -516,7 +547,10 @@ impl Host {
             && record.evidence["stopDispatch"] == "started"
         {
             let stop_evidence_missing = match operation["stopRequestId"].as_str() {
-                Some(stop_id) => !matches!(self.receipt(stop_id), Ok(Some(_))),
+                Some(stop_id) => !matches!(
+                    self.receipt(stop_id),
+                    Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id)
+                ),
                 None => true,
             };
             if stop_evidence_missing {
@@ -548,16 +582,20 @@ impl Host {
             }
         };
         let Some(id) = pending.apply_request_id else {
-            // prepare-only 指针仍须核验原 prepare 回执可读，防止回执缺失时新 prepare 静默覆盖旧指针。
+            // prepare-only 指针仍须核验原 prepare 回执结构有效，防止回执缺失或结构损坏时被静默覆盖。
             return match self.receipt(&pending.prepare_request_id) {
-                Ok(Some(_)) => Ok(UpdateStopReservation::None),
-                Ok(None) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+                Ok(Some(record))
+                    if is_valid_update_receipt(&record, &pending.prepare_request_id, "prepare") =>
+                {
+                    Ok(UpdateStopReservation::None)
+                }
+                Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
             };
         };
         let record = match self.receipt(&id) {
-            Ok(Some(record)) => record,
-            Ok(None) | Err(_) => {
-                // 原 apply 回执缺失或损坏时严格冻结冲突更新/停止，绝不把 apply ID 放行给 stop_host_new()。
+            Ok(Some(record)) if is_valid_update_receipt(&record, &id, "apply") => record,
+            Ok(_) | Err(_) => {
+                // 原 apply 回执缺失、损坏或结构不合法时严格冻结冲突更新/停止，绝不放行给 stop_host_new()。
                 return Ok(UpdateStopReservation::BlockedUnknown);
             }
         };
@@ -570,10 +608,12 @@ impl Host {
         let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
             return Ok(UpdateStopReservation::BlockedUnknown);
         };
-        // 仅当关联 stop 回执本身可读且存在于磁盘时，才允许以该 stop ID 进入原回执核对路径。
+        // 仅当关联 stop 回执本身存在且结构合法时，才允许以该 stop ID 进入原回执核对路径。
         match self.receipt(stop_id) {
-            Ok(Some(_)) => Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned())),
-            Ok(None) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+            Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id) => {
+                Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned()))
+            }
+            Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
         }
     }
 

@@ -583,23 +583,21 @@ impl BotGatewayService {
             "/api/v1/auth/login"
         };
 
-        // 仅在配置校验完成、即将向远端发送 HTTP 请求时标记已派发，避免本地配置失败误落为 submissionUnknown。
+        // 先在本地完成 URL/Header/请求体构造，确认无本地构造错误后再标记已派发，
+        // 避免磁盘损坏 token（如含换行符）导致本地 header 构造失败却误落为 submissionUnknown。
+        let built = self.http.build_request(
+            Method::POST,
+            &base_url,
+            path,
+            api_token.as_deref(),
+            None,
+            Some(&payload),
+            None,
+        )?;
         if let Some(flag) = dispatched {
             flag.store(true, Ordering::Release);
         }
-        let resp = match self
-            .http
-            .request(
-                Method::POST,
-                &base_url,
-                path,
-                api_token.as_deref(),
-                None,
-                Some(&payload),
-                None,
-            )
-            .await
-        {
+        let resp = match self.http.execute(built).await {
             Ok(resp) => resp,
             Err(err) => return Ok(unknown_transport_receipt(err.0, None)),
         };
@@ -856,22 +854,19 @@ impl BotGatewayService {
                 "body": Value::Null,
             }));
         };
+        let built = self.http.build_request(
+            method.clone(),
+            &base_url,
+            &path,
+            api_token.as_deref(),
+            Some(&session_token),
+            body,
+            None,
+        )?;
         if let Some(flag) = dispatched {
             flag.store(true, Ordering::Release);
         }
-        match self
-            .http
-            .request(
-                method.clone(),
-                &base_url,
-                &path,
-                api_token.as_deref(),
-                Some(&session_token),
-                body,
-                None,
-            )
-            .await
-        {
+        match self.http.execute(built).await {
             Ok(resp) => {
                 if resp.status == 401 && resp.code.as_deref() == Some("unauthorized") {
                     self.handle_session_expired(req_epoch);

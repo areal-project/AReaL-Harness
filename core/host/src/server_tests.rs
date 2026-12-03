@@ -2107,7 +2107,8 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     );
     assert!(host.receipt(&missing_stop_id).unwrap().is_none());
 
-    // 场景 B3：prepare-only 指针引用的 prepare 回执缺失时，必须阻断新 prepare 覆盖旧指针。
+    // 场景 B3：prepare-only 指针引用的 prepare 回执缺失，或为 `{"digest":"x","receipt":{}}` 结构损坏记录时，
+    // 均必须阻断冲突更新/停止，且 update_status 必须报 admissionUnknown。
     let missing_prepare = uuid::Uuid::new_v4().to_string();
     storage::write(
         &pointer,
@@ -2117,6 +2118,59 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    storage::write(
+        &wire::operation_path(&host.home, &missing_prepare),
+        &json!({"digest": "x", "receipt": {}}),
+    )
+    .unwrap();
+    assert_eq!(
+        host.reserved_update_stop().unwrap(),
+        updates::UpdateStopReservation::BlockedUnknown
+    );
+    assert_eq!(
+        host.update_status().unwrap()["operation"]["state"],
+        "admissionUnknown"
+    );
+    let stop_after_bad_prepare = host
+        .stop_host(Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            project_id: None,
+            service_generation: None,
+            strategy: StopStrategy::IfIdle,
+            suppress_scheduling: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        stop_after_bad_prepare
+            .to_string()
+            .contains("stopInProgress")
+    );
+
+    // 场景 B4：已派发关联 stop 的回执为 `{"digest":"x","receipt":{}}` 结构损坏记录时，
+    // update_status 必须报 admissionUnknown，且 stop_host 必须拒绝原 stop ID。
+    storage::write(
+        &wire::operation_path(&host.home, &missing_stop_id),
+        &json!({"digest": "x", "receipt": {}}),
+    )
+    .unwrap();
+    storage::write(
+        &pointer,
+        &json!({
+            "prepareRequestId": surviving_prepare,
+            "applyRequestId": active_apply_id
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        host.update_status().unwrap()["operation"]["state"],
+        "admissionUnknown"
+    );
     assert_eq!(
         host.reserved_update_stop().unwrap(),
         updates::UpdateStopReservation::BlockedUnknown
@@ -2342,6 +2396,48 @@ async fn malformed_subscription_operation_does_not_wedge_reads_for_healthy_sourc
                 .await
                 .unwrap_err();
             assert!(handoff_err.to_string().contains("operationPending"));
+
+            // 场景 2：状态损坏为 "acceptedPendin"（非合法状态枚举）也必须触发写冻结，不得跳过。
+            let root2 = tempfile::tempdir().unwrap();
+            let host2 = Rc::new(schedules::tests::fixture(root2.path()));
+            storage::private_dir(&host2.home.join("host/subscription-operations")).unwrap();
+            let req_id = uuid::Uuid::new_v4().to_string();
+            storage::write(
+                &host2
+                    .home
+                    .join("host/subscription-operations")
+                    .join(format!("{req_id}.json")),
+                &json!({
+                    "receipt": {"requestId": req_id, "method": "subscription.handoff", "state": "acceptedPendin"},
+                    "context": {"sourceId": "source-typo"}
+                }),
+            )
+            .unwrap();
+            host2.subscriptions.restoring.set(true);
+            host2.restore_subscriptions().await.unwrap();
+            host2.subscriptions.restoring.set(false);
+            let conn2 = ConnectionGuard {
+                host: host2.clone(),
+                id: "test-conn-2".into(),
+                socket: -1,
+            };
+            let typo_err = host2
+                .subscription_dispatch(
+                    "subscription.handoff",
+                    json!({
+                        "requestId": uuid::Uuid::new_v4().to_string(),
+                        "expectedGeneration": host2.identity.generation,
+                        "sourceId": "source-typo",
+                        "migrationId": uuid::Uuid::new_v4().to_string(),
+                        "expectedAccountRevision": 0,
+                        "expectedTransportRevision": 0,
+                        "network": {}
+                    }),
+                    &conn2,
+                )
+                .await
+                .unwrap_err();
+            assert!(typo_err.to_string().contains("operationPending"));
         })
         .await;
 }
@@ -2377,6 +2473,51 @@ fn cross_directory_gc_protects_vault_operation_referenced_by_pending_subscriptio
     backdate_past_retention(&unprotected_path);
 
     let sub_op_id = uuid::Uuid::new_v4().to_string();
+    let protected_port_id = uuid::Uuid::new_v4().to_string();
+    let protected_port_path = home
+        .join("host/vault-operations")
+        .join(format!("{protected_port_id}.json"));
+    storage::write(
+        &protected_port_path,
+        &json!({"requestId": protected_port_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&protected_port_path);
+    storage::write(
+        &home
+            .join("host/subscription-operations")
+            .join(format!("{sub_op_id}.json")),
+        &json!({
+            "receipt": {"requestId": sub_op_id, "method": "subscription.handoff", "state": "acceptedPending"},
+            "context": {
+                "transportRequestId": protected_vault_id,
+                "portRequestId": protected_port_id
+            }
+        }),
+    )
+    .unwrap();
+
+    prune_expired_operations(home, None).unwrap();
+    assert!(
+        protected_path.exists() && protected_port_path.exists(),
+        "vault receipts referenced by pending subscription handoff must never be pruned"
+    );
+    assert!(
+        !unprotected_path.exists(),
+        "unreferenced expired settled vault receipt should be pruned"
+    );
+
+    // 场景 2：未决 handoff 缺少 portRequestId 时，必须视为引用集不完整并暂停 vault-operations 裁剪。
+    let missing_port_vault_id = uuid::Uuid::new_v4().to_string();
+    let missing_port_vault_path = home
+        .join("host/vault-operations")
+        .join(format!("{missing_port_vault_id}.json"));
+    storage::write(
+        &missing_port_vault_path,
+        &json!({"requestId": missing_port_vault_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&missing_port_vault_path);
     storage::write(
         &home
             .join("host/subscription-operations")
@@ -2387,18 +2528,39 @@ fn cross_directory_gc_protects_vault_operation_referenced_by_pending_subscriptio
         }),
     )
     .unwrap();
-
     prune_expired_operations(home, None).unwrap();
     assert!(
-        protected_path.exists(),
-        "vault receipt referenced by pending subscription handoff must never be pruned"
-    );
-    assert!(
-        !unprotected_path.exists(),
-        "unreferenced expired settled vault receipt should be pruned"
+        missing_port_vault_path.exists(),
+        "pending handoff missing portRequestId must pause vault-operations GC conservatively"
     );
 
-    // 若 subscription-operations 目录存在损坏文件，必须保守跳过 vault-operations 裁剪。
+    // 场景 3：subscription-operations 误成普通文件时，GC 必须成功返回且暂停裁剪，不得拖垮 Host 启动。
+    let root_bad_dir = tempfile::tempdir().unwrap();
+    let home_bad_dir = root_bad_dir.path();
+    storage::private_dir(&home_bad_dir.join("host/operations")).unwrap();
+    storage::private_dir(&home_bad_dir.join("host/vault-operations")).unwrap();
+    std::fs::write(
+        home_bad_dir.join("host/subscription-operations"),
+        b"not-a-dir",
+    )
+    .unwrap();
+    let preserved_id = uuid::Uuid::new_v4().to_string();
+    let preserved_path = home_bad_dir
+        .join("host/vault-operations")
+        .join(format!("{preserved_id}.json"));
+    storage::write(
+        &preserved_path,
+        &json!({"requestId": preserved_id, "state": "completed"}),
+    )
+    .unwrap();
+    backdate_past_retention(&preserved_path);
+    prune_expired_operations(home_bad_dir, None).unwrap();
+    assert!(
+        preserved_path.exists(),
+        "unreadable subscription-operations path must pause vault-operations GC without failing startup"
+    );
+
+    // 场景 4：若 subscription-operations 目录存在损坏文件，必须保守跳过 vault-operations 裁剪。
     let another_old_id = uuid::Uuid::new_v4().to_string();
     let another_old_path = home
         .join("host/vault-operations")
