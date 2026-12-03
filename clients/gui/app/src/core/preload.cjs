@@ -213,6 +213,7 @@ const desktopBridge = {
     };
   },
   nativeState: () => invokeDesktop("areal-core:native-state"),
+  retryNetworkPolicy: () => invokeDesktop("areal-core:retry-network-policy"),
   /** @param {(value:unknown)=>void} listener */
   onNativeState: (listener) => {
     /** @param {import("electron").IpcRendererEvent} _event @param {unknown} value */

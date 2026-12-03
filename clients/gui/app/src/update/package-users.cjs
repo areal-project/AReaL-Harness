@@ -103,30 +103,64 @@ async function ownsReporter(child, database) {
   }
 }
 /**
- * 判断无法通过严格正则解析的 `ps` 行是否可证明与当前安装包无关。
- * 只有能明确解析 UID 且属于其他用户，或属于明确与本包/AReaL 无关的内核/僵尸进程时才跳过；
- * 凡包含本包路径、应用名或无法排除归属本 UID 进程的行一律保守阻断。
+ * 针对总览 `ps` 输出中未能严格解析的行，按 PID 二次精确查询 `stat=` 与完整可执行路径并核对归属：
+ * - 只有该 PID 已退出、确认为僵尸进程（stat 以 Z 开头）或已解析出真实路径且不在当前安装包目录内时才允许跳过；
+ * - 绝不仅凭不同 UID 跳过（其他用户也可能通过别名路径运行共享 `.app`），凡归属仍不确定一律保守阻断。
  * @param {string} line
  * @param {string} bundle
+ * @param {(args: string[]) => Promise<string>} [queryProcess]
+ * @param {(path: string) => Promise<string|null>} [resolveCanonical]
  */
-function isProvablyUnrelatedPsLine(line, bundle) {
+async function isProvablyUnrelatedPsLine(
+  line,
+  bundle,
+  queryProcess = processList,
+  resolveCanonical = canonical,
+) {
   const trimmed = line.trim();
   if (!trimmed) return true;
-  const bundleLower = bundle.toLowerCase();
-  const lineLower = trimmed.toLowerCase();
-  if (
-    lineLower.includes(bundleLower) ||
-    lineLower.includes("areal") ||
-    lineLower.includes(".app/contents/")
-  ) {
-    return false;
+  const pidMatch = /^(\d+)\s+/.exec(trimmed);
+  if (!pidMatch) return false;
+  const pid = Number(pidMatch[1]);
+  if (!Number.isSafeInteger(pid) || pid < 0) return false;
+  if (pid === 0) return true;
+  let detailStdout;
+  try {
+    detailStdout = await queryProcess([
+      "-p",
+      String(pid),
+      "-o",
+      "pid=,ppid=,uid=,stat=,lstart=,comm=",
+    ]);
+  } catch (error) {
+    // 仅当 ps 明确以退出码 1 且无错误输出表示该 PID 已退出时才放行，其他查询异常一律保守阻断。
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    const stderr =
+      error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string"
+        ? error.stderr.trim()
+        : "";
+    return code === 1 && !stderr;
   }
-  const head = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+/.exec(trimmed);
-  if (!head) return false;
-  const uid = Number(head[3]);
-  const selfUid = typeof process.getuid === "function" ? process.getuid() : undefined;
-  if (selfUid !== undefined && Number.isSafeInteger(uid) && uid !== selfUid) return true;
-  return /<defunct>|\bZ\+?\s*$|^\d+\s+\d+\s+-?\d+.*\s\[[^\]]+\]\s*$/.test(trimmed);
+  const detailLine = detailStdout
+    .split("\n")
+    .map((entry) => entry.trim())
+    .find(Boolean);
+  if (!detailLine) return true;
+  const parsed =
+    /^(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/.exec(
+      detailLine,
+    );
+  if (!parsed) return false;
+  const [, detailPid, detailPpid, , stat, , rawComm] = parsed;
+  if (Number(detailPid) !== pid) return false;
+  // 真实内核态/僵尸态无法持有活动应用包执行句柄。
+  if (stat.startsWith("Z")) return true;
+  const comm = rawComm.trim();
+  if (Number(detailPpid) === 0 && !comm.startsWith("/")) return true;
+  if (!comm.startsWith("/")) return false;
+  const resolved = await resolveCanonical(comm);
+  if (!resolved) return false;
+  return resolved !== bundle && !resolved.startsWith(bundle + "/");
 }
 /** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string}} PackageOptions */
 /** @param {PackageOptions} [options] */
@@ -142,8 +176,10 @@ async function assertPackageUsersReleased(options = {}) {
   const running = processes(stdout);
   if (running.length !== nonEmptyLines.length) {
     const unparsed = nonEmptyLines.filter((line) => processes(line).length === 0);
-    const unsafe = unparsed.filter((line) => !isProvablyUnrelatedPsLine(line, bundle));
-    if (unsafe.length > 0) throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
+    const checks = await Promise.all(
+      unparsed.map((line) => isProvablyUnrelatedPsLine(line, bundle)),
+    );
+    if (checks.some((safe) => !safe)) throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
   }
   const current = new Set([process.pid]);
   for (;;) {

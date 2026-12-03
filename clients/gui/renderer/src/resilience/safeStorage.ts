@@ -30,11 +30,17 @@ function classifyStorageFailure(cause: unknown): "STORAGE_QUOTA_EXCEEDED" | "STO
   return "STORAGE_UNAVAILABLE";
 }
 
-function resolveStorage(): Storage | null {
+function resolveStorageState():
+  | { kind: "ok"; storage: Storage }
+  | { kind: "absent" }
+  | { kind: "error" } {
   try {
-    return typeof globalThis !== "undefined" && globalThis.localStorage
-      ? globalThis.localStorage
-      : null;
+    if (typeof globalThis === "undefined") return { kind: "absent" };
+    if (!("localStorage" in globalThis) || globalThis.localStorage === undefined)
+      return { kind: "absent" };
+    return globalThis.localStorage
+      ? { kind: "ok", storage: globalThis.localStorage }
+      : { kind: "error" };
   } catch (cause) {
     recordRendererError({
       source: "storage",
@@ -42,8 +48,13 @@ function resolveStorage(): Storage | null {
       cause,
       errorCode: classifyStorageFailure(cause),
     });
-    return null;
+    return { kind: "error" };
   }
+}
+
+function resolveStorage(): Storage | null {
+  const state = resolveStorageState();
+  return state.kind === "ok" ? state.storage : null;
 }
 
 export function safeReadString(key: string): string | null {
@@ -148,17 +159,20 @@ export function writeSubmissionIdentity(key: string, value: string): StorageWrit
 }
 
 /**
- * 读取提交身份 JSON：损坏时不抛出白屏，而是返回 `corrupt`（保留原记录，由调用方冻结新写入并提示核对）。
+ * 读取提交身份 JSON：
+ * - 仅当存储键明确不存在（`getItem(key) === null`）时返回 `missing`；
+ * - 存储不可读、JSON 语法损坏、存储字面量 `null` 或校验不通过一律返回 `corrupt`（保留原记录，冻结新写入）。
  */
 export function readSubmissionIdentityJson<T = unknown>(
   key: string,
   validate?: (value: unknown) => value is T,
 ): SubmissionIdentityReadResult<T> {
-  const storage = resolveStorage();
-  if (!storage) return { status: "missing" };
+  const state = resolveStorageState();
+  if (state.kind === "absent") return { status: "missing" };
+  if (state.kind === "error") return { status: "corrupt" };
   let raw: string | null;
   try {
-    raw = storage.getItem(key);
+    raw = state.storage.getItem(key);
   } catch (cause) {
     recordRendererError({
       source: "storage",
@@ -171,8 +185,7 @@ export function readSubmissionIdentityJson<T = unknown>(
   if (raw === null) return { status: "missing" };
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (parsed === null) return { status: "missing" };
-    if (validate && !validate(parsed)) {
+    if (parsed === null || (validate && !validate(parsed))) {
       recordRendererError({
         source: "storage",
         scope: "submission.validate",

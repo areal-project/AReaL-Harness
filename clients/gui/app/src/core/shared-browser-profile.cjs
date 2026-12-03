@@ -11,6 +11,8 @@ const PARTITION = "persist:areal-embedded-browser";
 
 class SharedBrowserProfile {
   constructor() {
+    /** @type {Map<symbol, ProfileHost>} */
+    this.hostRegistrations = new Map();
     /** @type {Set<ProfileHost>} */
     this.hosts = new Set();
     /** @type {Set<()=>string[]>} */
@@ -73,12 +75,23 @@ class SharedBrowserProfile {
   }
   /** @param {ProfileHost} host */
   registerHost(host) {
-    this.hosts.add(host);
-    this.endpointProviders.add(host.controlEndpoints);
+    // 每次注册绑定独立令牌；旧关闭代际的延迟注销绝不能删掉后续重开窗口的新注册。
+    const token = Symbol("profile-host");
+    this.hostRegistrations.set(token, host);
+    this.rebuildHostRegistry();
     return () => {
-      this.endpointProviders.delete(host.controlEndpoints);
-      return this.hosts.delete(host);
+      if (!this.hostRegistrations.delete(token)) return false;
+      this.rebuildHostRegistry();
+      return true;
     };
+  }
+  rebuildHostRegistry() {
+    this.hosts.clear();
+    this.endpointProviders.clear();
+    for (const host of this.hostRegistrations.values()) {
+      this.hosts.add(host);
+      this.endpointProviders.add(host.controlEndpoints);
+    }
   }
   /** @param {Omit<RegisteredPage,"kind">} record */
   registerPage(record) {
@@ -199,4 +212,4 @@ class SharedBrowserProfile {
 }
 
 const sharedBrowserProfile = new SharedBrowserProfile();
-module.exports = { sharedBrowserProfile, PARTITION };
+module.exports = { SharedBrowserProfile, sharedBrowserProfile, PARTITION };

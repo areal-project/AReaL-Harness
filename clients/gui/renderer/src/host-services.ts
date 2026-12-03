@@ -272,7 +272,18 @@ export function createHostReadServices(
           projects: projection.snapshot.projects.map((project) =>
             project.id === degradedSession.projectId ||
             project.hostProjectId === degradedSession.projectId
-              ? { ...project, error: project.error || degradedSession.summary }
+              ? {
+                  ...project,
+                  // 仅隔离当前 (projectId, threadId) 会话观测错误，绝不污染整项目级 project.error。
+                  observationErrors: {
+                    ...project.observationErrors,
+                    [degradedSession.threadId]: {
+                      code: "SESSION_OBSERVATION_INVALID",
+                      message: degradedSession.summary,
+                      connectionGeneration: project.core?.connectionGeneration ?? "",
+                    },
+                  },
+                }
               : project,
           ),
         }

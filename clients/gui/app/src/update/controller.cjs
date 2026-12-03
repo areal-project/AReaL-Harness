@@ -5,7 +5,7 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在安全停止和占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,version?:string,percent:number|null,detail:string}} UpdateState */
-/** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,recoverInstall?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
+/** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
@@ -19,6 +19,7 @@ function createUpdater({
   prepareInstall,
   prepareNativeInstall,
   recoverInstall,
+  recoverAfterInstallFailure,
   log = console,
 }) {
   const enabled = !!config && platform === "darwin" && arch === "arm64";
@@ -142,7 +143,7 @@ function createUpdater({
         ]);
         if (recovery?.response === 1) {
           installUnconfirmed = false;
-          await recoverInstall?.();
+          await (recoverAfterInstallFailure ?? recoverInstall)?.();
         }
         return state();
       }

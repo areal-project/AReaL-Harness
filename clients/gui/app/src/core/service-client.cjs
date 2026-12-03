@@ -93,6 +93,8 @@ class SharedCoreBackend {
     this.identity = undefined;
     /** @type {unknown} */
     this.controlState = undefined;
+    this.controlCorrupt = false;
+    this.controlForeign = false;
     this.unidentifiedStop = false;
     /** @type {string|null|undefined} */
     this.lifecycleError = undefined;
@@ -507,16 +509,36 @@ class SharedCoreBackend {
   get controlPath() {
     return join(this.app.getPath("userData"), "service-control.json");
   }
+  /**
+   * 显式区分四种控制文件状态：
+   * - 缺失（ENOENT）：返回 `null`
+   * - 有效当前 home：返回合法控制对象（含 `references` / `state`）
+   * - 有效他目录 home：返回 `{ foreignControl: true, home }`
+   * - 损坏（含 `{}`、缺少 `home`、字段结构非法或 JSON 语法错误）：返回 `{ corruptControl: true }`
+   * @returns {Promise<Record<string,unknown>|null>}
+   */
   async readControl() {
     try {
       /** @type {unknown} */
       const control = JSON.parse(await readFile(this.controlPath, "utf8"));
-      if (control == null || typeof control !== "object" || Array.isArray(control))
+      if (!record(control) || typeof control.home !== "string" || !control.home.trim()) {
         return { corruptControl: true };
-      return record(control) && control.home === (await realpath(this.home)) ? control : null;
+      }
+      let currentHome = this.home;
+      try {
+        currentHome = await realpath(this.home);
+      } catch {
+        currentHome = this.home;
+      }
+      if (control.home !== currentHome) {
+        return { foreignControl: true, home: control.home };
+      }
+      if (!lifecycleControl.isValidCurrentControlRecord(control)) {
+        return { corruptControl: true };
+      }
+      return control;
     } catch (error) {
       if (desktopError(error).code === "ENOENT") return null;
-      // 控制文件损坏时不改名/不删除，保留原文件并返回损坏标记，阻止自动重启用户已显式停止的后台。
       return { corruptControl: true };
     }
   }
@@ -543,8 +565,7 @@ class SharedCoreBackend {
         this.connectionState = {
           state: "unavailable",
           recovery: "check",
-          message:
-            "后台控制记录（service-control.json）已损坏，已保留原文件并阻止自动启动；请检查后台状态或导出诊断后再显式恢复。",
+          message: lifecycleControl.corruptControlMessage,
         };
         this.onChange();
         return;
@@ -640,7 +661,12 @@ class SharedCoreBackend {
         this.hostStopResources.clear();
         await this.persistReferences();
       }
-      if (!this.lifecycleReferences.size && !this.hostUpdateReference) {
+      if (
+        !this.lifecycleReferences.size &&
+        !this.hostUpdateReference &&
+        !this.controlCorrupt &&
+        !this.controlForeign
+      ) {
         await rm(this.controlPath, { force: true });
         this.controlState = null;
       }

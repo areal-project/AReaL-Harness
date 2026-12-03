@@ -243,6 +243,9 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
     updateState: async () => readUpdateState(await bridge.updateState()),
     downloadUpdate: async () => readUpdateState(await bridge.downloadUpdate()),
     recoverUpdateResources: async () => readUpdateState(await bridge.recoverUpdateResources()),
+    ...(bridge.retryNetworkPolicy && {
+      retryNetworkPolicy: async () => bridge.retryNetworkPolicy!(),
+    }),
     onUpdate: (listener) => bridge.onUpdate((value) => listener(readUpdateState(value))),
     onQuitRequested: bridge.onQuitRequested,
     onWindowClosing: bridge.onWindowClosing,

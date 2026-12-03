@@ -70,9 +70,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   private readonly enterSafeMode = () => {
     armSafeModeRecovery();
     if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("safeMode", "1");
-      window.location.replace(url.toString());
+      // 安全模式标记已持久化在本地存储，直接重载当前文档可避免 Electron will-navigate 拦截跨 URL 跳转。
+      window.location.reload();
     }
   };
 

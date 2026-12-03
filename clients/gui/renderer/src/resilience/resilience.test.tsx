@@ -6,6 +6,7 @@ import {
   clearRendererErrorRecords,
   extractProductStackFrames,
   getRendererErrorRecords,
+  recordRendererError,
 } from "./rendererErrorBuffer.js";
 import {
   clearCrashBreaker,
@@ -18,6 +19,10 @@ import {
   safeWritePreference,
   writeSubmissionIdentity,
 } from "./safeStorage.js";
+import {
+  resolveInitialLocation,
+  resolveSynchronizedThread,
+} from "../state/useSessionNavigation.js";
 import { composerDraftStorage, flushComposerDrafts } from "../composerDraftStorage.js";
 
 function installMemoryStorage(options?: { failKey?: string; failAllWrites?: boolean }) {
@@ -148,11 +153,12 @@ describe("Slice 2 Renderer resilience", () => {
     expect(composerDraftStorage.getItem("areal-gui:draft:p1:oversized")).toBe("big");
   });
 
-  it("extracts only recognized relative product stack frames", () => {
+  it("extracts only recognized relative product stack frames and never leaks message text or untrusted origins", () => {
     const frames = extractProductStackFrames(
       [
-        "Error: boom",
+        "Error: unexpected file /src/PrivateDraft.ts:12:9",
         "    at MyComponent (areal-ui://app/assets/index-abc.js:42:17)",
+        "    at Evil (https://evil.example.com/src/PrivateDraft.ts:12:9)",
         "    at Secret (/var/private-project/secret.js:9:1)",
         "    at ToolCard (http://127.0.0.1:5173/src/Messages.tsx:1389:5)",
       ].join("\n"),
@@ -161,5 +167,53 @@ describe("Slice 2 Renderer resilience", () => {
       { file: "assets/index-abc.js", line: 42, column: 17, fn: "MyComponent" },
       { file: "src/Messages.tsx", line: 1389, column: 5, fn: "ToolCard" },
     ]);
+    // 仅含错误消息且无产品栈帧时绝不泄漏消息中的私有路径，且非白名单 error.code 会被剥离。
+    const msgOnly = Object.assign(new Error("unexpected file /src/PrivateDraft.ts:12:9"), {
+      code: "LEAKED_CUSTOM_CODE",
+      stack: "Error: unexpected file /src/PrivateDraft.ts:12:9",
+    });
+    const recorded = recordRendererError({
+      source: "error-boundary",
+      scope: "test.redaction",
+      cause: msgOnly,
+    });
+    expect(recorded.frames).toEqual([]);
+    expect(recorded.errorCode).toBeUndefined();
+    expect(JSON.stringify(recorded)).not.toContain("PrivateDraft.ts");
+    expect(JSON.stringify(recorded)).not.toContain("LEAKED_CUSTOM_CODE");
+  });
+
+  it("classifies stored JSON literal null and throwing localStorage as corrupt submission identity", () => {
+    const store = installMemoryStorage();
+    expect(readSubmissionIdentityJson("areal-gui:draft:p1:t1:queue-operation")).toEqual({
+      status: "missing",
+    });
+    store.set("areal-gui:draft:p1:t1:queue-operation", "null");
+    expect(readSubmissionIdentityJson("areal-gui:draft:p1:t1:queue-operation")).toEqual({
+      status: "corrupt",
+    });
+    Object.defineProperty(globalThis, "localStorage", {
+      get() {
+        throw Object.assign(new Error("blocked"), { name: "SecurityError" });
+      },
+      configurable: true,
+    });
+    expect(readSubmissionIdentityJson("areal-gui:draft:p1:t1:queue-operation")).toEqual({
+      status: "corrupt",
+    });
+  });
+
+  it("keeps safe mode from reopening a remembered crashing thread in a single-project workspace", () => {
+    const store = installMemoryStorage();
+    store.set("areal-gui:project", "single-proj");
+    store.set("areal-gui:thread:single-proj", "crashing-thread-id");
+    expect(recordRootRenderCrash(1_000).tripped).toBe(false);
+    expect(recordRootRenderCrash(4_000).tripped).toBe(true);
+    const initial = resolveInitialLocation(consumeSkipRestoredSession(""));
+    expect(initial).toEqual({ kind: "safeEmpty" });
+    // 即使在单项目工作区同步选中了唯一项目，也绝不重新打开记忆中的坏会话。
+    expect(resolveSynchronizedThread("single-proj", initial.kind === "safeEmpty")).toBe("");
+    // 解除安全空态后（用户手动选择后）才允许正常读取。
+    expect(resolveSynchronizedThread("single-proj", false)).toBe("crashing-thread-id");
   });
 });

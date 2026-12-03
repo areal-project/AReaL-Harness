@@ -201,6 +201,9 @@ export function ComposerQueue({
     setDrag(null);
     setOver(null);
   };
+  const corruptNotice = corruptOperation && (
+    <FeedbackNotice tone="warning" message="本地队列记录已损坏，已冻结变更，请核对原操作。" />
+  );
   const unresolvedNotice = unresolved && (
     <FeedbackNotice
       transient
@@ -221,10 +224,12 @@ export function ComposerQueue({
       {t("recovery.checkOriginal")}
     </Button>
   );
-  if (!queue || (!items.length && !error && !unresolved && !unknown)) return null;
+  if (!queue || (!items.length && !error && !unresolved && !unknown && !corruptOperation))
+    return null;
   if (!items.length)
     return (
       <div className="composer-queue-feedback">
+        {corruptNotice}
         {error && (
           <FeedbackNotice transient tone="error" message={error} onDismiss={() => setError("")} />
         )}
@@ -234,6 +239,7 @@ export function ComposerQueue({
     );
   return (
     <section className="composer-queue" aria-label="待发送消息">
+      {corruptNotice}
       {checkOriginal}
       {queue.paused && items.length > 0 && (
         <div className="composer-queue-pause">

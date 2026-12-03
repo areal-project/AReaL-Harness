@@ -327,55 +327,246 @@ function isLocalSafeUrl(rawUrl) {
 }
 
 /**
- * 安全应用桌面网络与 CA 策略：
- * - 策略未确认或 CA 证书缺失/无效时绝不抛错导致 `app.exit(1)`；
- * - 强制阻断外部 HTTP/HTTPS 连接并关闭既有连接，仅放行本地 UI 与回环控制连接，
- *   待用户在设置页修正后重新调用即可立即解除外连限制。
+ * 切换单个 Electron Session 的外连阻断门禁：仅放行本地 UI 与回环控制连接。
+ * @param {import('electron').Session} session
+ * @param {boolean} blocked
+ * @param {{onExternalBlockChange?: (blocked: boolean) => void}} [options]
+ */
+function setSessionExternalBlocked(session, blocked, options = {}) {
+  if (typeof options.onExternalBlockChange === "function") {
+    options.onExternalBlockChange(blocked);
+    return;
+  }
+  if (session?.webRequest?.onBeforeRequest) {
+    if (blocked) {
+      session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, respond) => {
+        respond({ cancel: !isLocalSafeUrl(details.url) });
+      });
+    } else {
+      session.webRequest.onBeforeRequest(null);
+    }
+  }
+}
+
+/**
+ * @typedef {{
+ *   blocked: boolean;
+ *   code: 'ca_cert_invalid'|'network_policy_failed'|'config_unreadable'|null;
+ *   message: string|null;
+ *   updatedAt: string;
+ * }} DesktopNetworkPolicyStatus
+ */
+
+/**
+ * @typedef {{
+ *   session: import('electron').Session;
+ *   options?: {
+ *     fallbackProxyMode?: 'direct'|'auto_detect'|'pac_script'|'fixed_servers'|'system';
+ *     onExternalBlockChange?: (blocked: boolean) => void;
+ *   };
+ * }} ManagedNetworkSession
+ */
+
+/**
+ * 统一协调全部桌面 Electron Session（defaultSession 与内嵌浏览器分区）的网络与 CA 策略：
+ * - 串行执行代理与证书校验器更新，并按最新代际（generation）隔离并发刷新；
+ * - 任一新策略发起前立即关闭全部 Session 外连门禁，只有最新代际在所有 Session 全部成功后才统一放行；
+ * - 旧代际迟到完成绝不能重新打开已因新策略失败而关闭的外连门禁；
+ * - 配置文件不可读时保持降级阻断，直到权威配置恢复或用户触发显式重试。
+ * @param {() => ManagedNetworkSession[]} getSessions
+ * @param {(status: DesktopNetworkPolicyStatus) => void} [onStatusChange]
+ */
+function createDesktopNetworkPolicyCoordinator(getSessions, onStatusChange) {
+  let latestGeneration = 0;
+  let queue = Promise.resolve();
+  /** @type {DesktopNetworkSettings} */
+  let lastSettings = {};
+  /** @type {{configUnreadable?: boolean, unreadableMessage?: string}} */
+  let lastMeta = {};
+  /** @type {DesktopNetworkPolicyStatus} */
+  let status = {
+    blocked: false,
+    code: null,
+    message: null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  /** @param {DesktopNetworkPolicyStatus} next */
+  function publishStatus(next) {
+    status = next;
+    try {
+      onStatusChange?.(status);
+    } catch {
+      // 状态通知异常不能破坏外连门禁收敛。
+    }
+  }
+
+  /** @param {boolean} blocked */
+  function setAllBlocked(blocked) {
+    for (const target of getSessions()) {
+      setSessionExternalBlocked(target.session, blocked, target.options);
+    }
+  }
+
+  async function closeAllSessionConnections() {
+    for (const target of getSessions()) {
+      try {
+        await target.session?.closeAllConnections?.();
+      } catch {
+        // 忽略关闭旧连接时的次级错误，继续保持外连阻断。
+      }
+    }
+  }
+
+  /**
+   * @param {DesktopNetworkSettings} [settings]
+   * @param {{configUnreadable?: boolean, unreadableMessage?: string}} [meta]
+   * @returns {Promise<{ok:true}|{ok:false,code:'ca_cert_invalid'|'network_policy_failed'|'config_unreadable',message:string,superseded?:boolean}>}
+   */
+  function apply(settings = {}, meta = {}) {
+    const generation = ++latestGeneration;
+    lastSettings = { ...settings };
+    lastMeta = { ...meta };
+    // 发起新代际策略前立即统一收紧全部 Session 外连，确保无半开或陈旧放行窗口。
+    setAllBlocked(true);
+
+    const run = async () => {
+      if (generation !== latestGeneration) {
+        setAllBlocked(true);
+        return {
+          ok: /** @type {const} */ (false),
+          code: /** @type {const} */ ("network_policy_failed"),
+          message: "superseded",
+          superseded: true,
+        };
+      }
+      if (meta.configUnreadable) {
+        setAllBlocked(true);
+        await closeAllSessionConnections();
+        const message =
+          meta.unreadableMessage || "桌面网络配置文件不可读，已阻断外部连接，请先在设置中修复。";
+        if (generation === latestGeneration) {
+          publishStatus({
+            blocked: true,
+            code: "config_unreadable",
+            message,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        return {
+          ok: /** @type {const} */ (false),
+          code: /** @type {const} */ ("config_unreadable"),
+          message,
+        };
+      }
+
+      const targets = getSessions();
+      try {
+        for (const target of targets) {
+          if (generation !== latestGeneration) {
+            setAllBlocked(true);
+            return {
+              ok: /** @type {const} */ (false),
+              code: /** @type {const} */ ("network_policy_failed"),
+              message: "superseded",
+              superseded: true,
+            };
+          }
+          await applyDesktopSessionNetworkPolicy(target.session, settings, target.options);
+        }
+        // 所有 Session 均完成后再次核对代际，防止旧代际覆盖更新后的失败态。
+        if (generation !== latestGeneration) {
+          setAllBlocked(true);
+          return {
+            ok: /** @type {const} */ (false),
+            code: /** @type {const} */ ("network_policy_failed"),
+            message: "superseded",
+            superseded: true,
+          };
+        }
+        setAllBlocked(false);
+        publishStatus({
+          blocked: false,
+          code: null,
+          message: null,
+          updatedAt: new Date().toISOString(),
+        });
+        return { ok: /** @type {const} */ (true) };
+      } catch (cause) {
+        setAllBlocked(true);
+        await closeAllSessionConnections();
+        const caConfigured =
+          typeof settings?.httpProxyCaCertPath === "string" &&
+          settings.httpProxyCaCertPath.trim().length > 0;
+        const code = /** @type {'ca_cert_invalid'|'network_policy_failed'} */ (
+          caConfigured ? "ca_cert_invalid" : "network_policy_failed"
+        );
+        const message = cause instanceof Error ? cause.message : String(cause);
+        if (generation === latestGeneration) {
+          publishStatus({
+            blocked: true,
+            code,
+            message,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        return { ok: /** @type {const} */ (false), code, message };
+      }
+    };
+
+    const resultPromise = queue.then(run, run);
+    queue = resultPromise.then(
+      () => undefined,
+      () => undefined,
+    );
+    return resultPromise;
+  }
+
+  /**
+   * 使用当前最新设置重新校验并应用策略（例如用户就地修复 CA 证书文件后手动重试）。
+   * @param {DesktopNetworkSettings} [overrideSettings]
+   */
+  function retry(overrideSettings) {
+    const nextSettings = overrideSettings !== undefined ? overrideSettings : lastSettings;
+    const nextMeta = overrideSettings !== undefined ? {} : lastMeta;
+    return apply(nextSettings, nextMeta);
+  }
+
+  function snapshot() {
+    return { ...status };
+  }
+
+  return { apply, retry, snapshot };
+}
+
+/** @type {WeakMap<import('electron').Session, {coordinator: ReturnType<typeof createDesktopNetworkPolicyCoordinator>, setOptions: (next: Record<string, unknown>) => void}>} */
+const singleSessionCoordinators = new WeakMap();
+
+/**
+ * 安全应用单 Session 桌面网络与 CA 策略（内部按 Session 串行化并按代际防重开）。
  * @param {import('electron').Session} session
  * @param {DesktopNetworkSettings} [settings]
  * @param {{fallbackProxyMode?:'direct'|'auto_detect'|'pac_script'|'fixed_servers'|'system', onExternalBlockChange?: (blocked: boolean) => void}} [options]
- * @returns {Promise<{ok:true}|{ok:false,code:'ca_cert_invalid'|'network_policy_failed',message:string}>}
+ * @returns {Promise<{ok:true}|{ok:false,code:'ca_cert_invalid'|'network_policy_failed'|'config_unreadable',message:string,superseded?:boolean}>}
  */
 async function applyDesktopSessionNetworkPolicySafe(session, settings = {}, options = {}) {
-  /** @param {boolean} blocked */
-  const setBlocked = (blocked) => {
-    if (typeof options.onExternalBlockChange === "function") {
-      options.onExternalBlockChange(blocked);
-      return;
-    }
-    if (session?.webRequest?.onBeforeRequest) {
-      if (blocked) {
-        session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, respond) => {
-          respond({ cancel: !isLocalSafeUrl(details.url) });
-        });
-      } else {
-        session.webRequest.onBeforeRequest(null);
-      }
-    }
-  };
-  // 策略核验完成前先收紧外连，确保校验中途失败不会留下未受保护的放行窗口。
-  setBlocked(true);
-  try {
-    await applyDesktopSessionNetworkPolicy(session, settings, options);
-    setBlocked(false);
-    return { ok: true };
-  } catch (cause) {
-    setBlocked(true);
-    try {
-      await session.closeAllConnections?.();
-    } catch {
-      // 忽略关闭旧连接时的次级错误，继续保持外连阻断。
-    }
-    const caConfigured =
-      typeof settings?.httpProxyCaCertPath === "string" &&
-      settings.httpProxyCaCertPath.trim().length > 0;
-    const message = cause instanceof Error ? cause.message : String(cause);
-    return {
-      ok: false,
-      code: caConfigured ? "ca_cert_invalid" : "network_policy_failed",
-      message,
+  let entry = singleSessionCoordinators.get(session);
+  if (!entry) {
+    let currentOptions = options;
+    const coordinator = createDesktopNetworkPolicyCoordinator(() => [
+      { session, options: currentOptions },
+    ]);
+    entry = {
+      coordinator,
+      setOptions(next) {
+        currentOptions = next;
+      },
     };
+    singleSessionCoordinators.set(session, entry);
+  } else {
+    entry.setOptions(options);
   }
+  return entry.coordinator.apply(settings);
 }
 
 module.exports = {
@@ -383,6 +574,7 @@ module.exports = {
   normalizeNetworkSetting,
   resolveDesktopNetwork,
   isLocalSafeUrl,
+  createDesktopNetworkPolicyCoordinator,
   applyDesktopSessionNetworkPolicy,
   applyDesktopSessionNetworkPolicySafe,
 };

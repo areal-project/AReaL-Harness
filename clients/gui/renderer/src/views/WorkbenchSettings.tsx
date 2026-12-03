@@ -117,6 +117,8 @@ export function WorkbenchSettings({
           settings={library.settings}
           power={snapshot.power}
           menuBar={snapshot.menuBar}
+          networkPolicy={snapshot.networkPolicy}
+          retryNetworkPolicy={services.retryNetworkPolicy}
           projectlessDirectory={snapshot.projectless?.directory}
           chooseProjectlessDirectory={services.chooseProjectlessDirectory}
           fileOpen={contextualFileOpen}

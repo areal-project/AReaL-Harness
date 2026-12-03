@@ -63,6 +63,7 @@ export interface DesktopIpcHandlerDeps {
   requestStopService: () => Promise<unknown>;
   updater: ReturnType<typeof import("../update/electron.cjs").setupUpdater>;
   recoverInstall: () => Promise<void>;
+  retryNetworkPolicy?: () => Promise<unknown>;
 }
 
 /**
@@ -98,6 +99,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     requestStopService,
     updater,
     recoverInstall,
+    retryNetworkPolicy,
   } = deps;
 
   const { trusted, trustedSender } = windowController;
@@ -472,6 +474,12 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     trusted(event);
     await recoverInstall();
     return updater.state();
+  });
+
+  handleDesktopIpc("areal-core:retry-network-policy", async (event) => {
+    trusted(event);
+    if (!retryNetworkPolicy) return { ok: true };
+    return retryNetworkPolicy();
   });
 
   onDesktopIpc("areal-core:interface-locale", (event, locale) => {

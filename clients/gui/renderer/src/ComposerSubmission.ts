@@ -130,6 +130,9 @@ export async function submitMessage(
         : {}),
       expectedTurnId: options.expectedTurnId,
       enqueue: options.enqueue === true,
+      ...(typeof options.requestId === "string" && options.requestId
+        ? { requestId: options.requestId }
+        : {}),
     });
     sent =
       submission.action === "send"

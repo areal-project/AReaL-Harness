@@ -322,24 +322,60 @@ class CorePreview {
     if (request.operation !== "act" && request.operation !== "wait") throw new Error("not_sent");
     return this.actions.execute(request);
   }
-  dispose() {
-    const deadline = performance.now() + 10000;
-    const recordings = [...this.workspace.pages.values()]
-      .map((page) => page.commandRecording?.promise)
+  /** @param {{deadlineMs?: number}} [options] */
+  dispose(options = {}) {
+    const deadlineMs =
+      typeof options.deadlineMs === "number" && Number.isFinite(options.deadlineMs)
+        ? Math.max(50, options.deadlineMs)
+        : 10000;
+    const deadline = performance.now() + deadlineMs;
+    const closingGeneration = (this.disposeGeneration = (this.disposeGeneration ?? 0) + 1);
+    // 立即快照本次关闭代际的句柄与注销令牌，避免延迟收尾误注销重开后新注册的 host 或释放新页。
+    const closingPages = [...this.workspace.pages.entries()];
+    const closingUnregister = this.workspace.unregisterProfileHost;
+    this.workspace.unregisterProfileHost = null;
+    const recordings = closingPages
+      .map(([, page]) => page.commandRecording?.promise)
       .filter((c) => c !== undefined && c !== null);
     this.discovery.discoveryPlans.clear();
-    for (const key of Array.from(this.workspace.pages.keys())) this.lifecycle.release(key);
+    for (const [key] of closingPages) this.lifecycle.release(key);
     this.presentation.view = null;
     this.presentation.owner = null;
     this.workspace.fileReceipts.clear();
-    return Promise.all([
+    const forceReleaseClosingHandles = () => {
+      for (const [key, page] of closingPages) {
+        if (this.workspace.pages.get(key) === page) {
+          this.workspace.pages.delete(key);
+        }
+        try {
+          if (page.view?.webContents && !page.view.webContents.isDestroyed()) {
+            page.view.webContents.close({ waitForBeforeUnload: false });
+          }
+        } catch {
+          // 忽略已销毁句柄的强制关闭错误。
+        }
+      }
+      closingUnregister?.();
+    };
+    const drainPromise = Promise.all([
       nativeWithin(Promise.allSettled([this.documents.dispose(), ...recordings]), deadline),
       this.lifecycle.drain(deadline),
     ]).then(async () => {
-      await this.workspace.profile.flush();
-      this.workspace.unregisterProfileHost?.();
-      this.workspace.unregisterProfileHost = null;
+      if (this.disposeGeneration === closingGeneration) {
+        await this.workspace.profile.flush().catch(() => {});
+      }
+      closingUnregister?.();
     });
+    return Promise.race([
+      drainPromise,
+      new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          forceReleaseClosingHandles();
+          resolve(undefined);
+        }, deadlineMs);
+        timer.unref?.();
+      }),
+    ]);
   }
   async quiesceBrowserPages() {
     const pages = [...this.workspace.pages.values()];

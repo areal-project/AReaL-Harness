@@ -347,6 +347,43 @@ const paired = {
     for (const listener of this.listeners) listener();
   },
 };
+function renderRemoteWorkbenchFailure(mainEl, { errorName, errorCode, incidentId }) {
+  if (mainEl) mainEl.hidden = false;
+  status.textContent = `共享工作台加载失败（${errorName}），请刷新页面、重试连接或复制诊断摘要。`;
+  const existing = document.getElementById("remote-workbench-diagnostic-bar");
+  existing?.remove();
+  const bar = document.createElement("div");
+  bar.id = "remote-workbench-diagnostic-bar";
+  bar.style.marginTop = "8px";
+  bar.style.display = "flex";
+  bar.style.gap = "8px";
+  bar.style.alignItems = "center";
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.textContent = "复制诊断摘要";
+  const summary = JSON.stringify(
+    {
+      surface: "remote-web",
+      errorName,
+      errorCode,
+      incidentId,
+      at: new Date().toISOString(),
+    },
+    null,
+    2,
+  );
+  copyBtn.onclick = () => {
+    void navigator.clipboard?.writeText(summary).then(
+      () => {
+        copyBtn.textContent = "已复制诊断";
+      },
+      () => {},
+    );
+  };
+  bar.append(copyBtn);
+  status.insertAdjacentElement("afterend", bar);
+}
+
 async function showSharedUi(connection) {
   paired.set("connected", connection);
   const mainEl = document.querySelector("main");
@@ -356,19 +393,42 @@ async function showSharedUi(connection) {
   }
   const root = document.createElement("div");
   root.id = "shared-root";
+  let committed = false;
+  let unmount;
   try {
-    // 先完成模块加载与 React 根挂载，成功后再隐藏配对页，避免动态导入失败导致全屏空白。
+    // 先动态加载模块并等待 React 根真正提交后再隐藏配对页，避免导入或首帧渲染失败导致全屏空白。
     const { mountSharedPairedWorkbench } = await import("../src/SharedPairedWorkbench.tsx");
     document.body.append(root);
-    mountSharedPairedWorkbench(root, paired);
-    paired.mounted = true;
-    if (mainEl) mainEl.hidden = true;
+    unmount = mountSharedPairedWorkbench(root, paired, {
+      onCommitted: () => {
+        committed = true;
+        paired.mounted = true;
+        document.getElementById("remote-workbench-diagnostic-bar")?.remove();
+        if (mainEl) mainEl.hidden = true;
+      },
+      onRenderError: (record) => {
+        if (!committed) {
+          unmount?.();
+          root.remove();
+          paired.mounted = false;
+          renderRemoteWorkbenchFailure(mainEl, {
+            errorName: record?.errorName || "Error",
+            errorCode: record?.errorCode || "REMOTE_WORKBENCH_MOUNT_FAILED",
+            incidentId: record?.id || "unknown",
+          });
+        }
+      },
+    });
   } catch (error) {
+    unmount?.();
     root.remove();
     paired.mounted = false;
-    if (mainEl) mainEl.hidden = false;
     const errorName = error instanceof Error ? error.name : "Error";
-    status.textContent = `共享工作台加载失败（${errorName}），请刷新页面或重试连接。`;
+    renderRemoteWorkbenchFailure(mainEl, {
+      errorName,
+      errorCode: "REMOTE_WORKBENCH_MOUNT_FAILED",
+      incidentId: "import-failed",
+    });
   }
 }
 function stopConnection(message, retry = false) {

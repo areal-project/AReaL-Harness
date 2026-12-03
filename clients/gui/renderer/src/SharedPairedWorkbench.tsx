@@ -9,7 +9,10 @@ import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
 import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
-import { installGlobalRendererErrorCapture } from "./resilience/rendererErrorBuffer.js";
+import {
+  installGlobalRendererErrorCapture,
+  type RendererErrorRecord,
+} from "./resilience/rendererErrorBuffer.js";
 import type { PlatformServices } from "./services.js";
 import { pairedTransport, type PairedConnection } from "./paired-transport.js";
 
@@ -58,14 +61,20 @@ export function SharedPairedWorkbench({
   hostId,
   cache,
   viewKey,
+  onCommitted,
+  onRenderError,
 }: {
   client: PairedConnection;
   hostId?: string;
   cache?: HostReadCache;
   viewKey?: number;
+  onCommitted?: () => void;
+  onRenderError?: (record: RendererErrorRecord) => void;
 }) {
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
+  const onCommittedRef = useRef(onCommitted);
+  onCommittedRef.current = onCommitted;
   const stableCache: HostReadCache | undefined = cache
     ? {
         loadShell: async () => cacheRef.current?.loadShell?.(),
@@ -76,13 +85,21 @@ export function SharedPairedWorkbench({
     : undefined;
   const services = resolvePairedServices(client, hostId, stableCache);
   useEffect(() => {
+    onCommittedRef.current?.();
+  }, []);
+  useEffect(() => {
     return () => {
       // 组件树因解绑/切换设备卸载时销毁旧 HostClient，避免后台重连定时器残留。
       disposeSharedPairedWorkbench(client, services);
     };
   }, [client, hostId, services]);
   return (
-    <ErrorBoundary level="root" scope="paired.workbench" resetKey={viewKey ?? 0}>
+    <ErrorBoundary
+      level="root"
+      scope="paired.workbench"
+      resetKey={viewKey ?? 0}
+      onError={onRenderError}
+    >
       <TooltipProvider>
         {services.reads && <HostReadStatus reads={services.reads} />}
         <App key={viewKey ?? 0} services={services} />
@@ -91,13 +108,26 @@ export function SharedPairedWorkbench({
   );
 }
 
-/** 给非 React 的旧页面（远程网页）挂载共享界面。 */
-export function mountSharedPairedWorkbench(element: HTMLElement, client: PairedConnection) {
-  createRoot(element).render(
-    <ErrorBoundary level="root" scope="paired.remoteWebRoot">
+/** 给非 React 的旧页面（远程网页）挂载共享界面；只有 React 成功提交后再通知隐藏配对页。 */
+export function mountSharedPairedWorkbench(
+  element: HTMLElement,
+  client: PairedConnection,
+  callbacks?: {
+    onCommitted?: () => void;
+    onRenderError?: (record: RendererErrorRecord) => void;
+  },
+) {
+  const root = createRoot(element);
+  root.render(
+    <ErrorBoundary level="root" scope="paired.remoteWebRoot" onError={callbacks?.onRenderError}>
       <ApplicationIntlProvider>
-        <SharedPairedWorkbench client={client} />
+        <SharedPairedWorkbench
+          client={client}
+          onCommitted={callbacks?.onCommitted}
+          onRenderError={callbacks?.onRenderError}
+        />
       </ApplicationIntlProvider>
     </ErrorBoundary>,
   );
+  return () => root.unmount();
 }

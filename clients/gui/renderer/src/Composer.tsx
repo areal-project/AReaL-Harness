@@ -33,6 +33,12 @@ import {
 } from "./conversationSelectionReference.js";
 import { parseSideSlashCommand } from "./sideSlashCommand.js";
 import { composerDraftStorage, flushComposerDrafts } from "./composerDraftStorage.js";
+import {
+  safeReadString,
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "./resilience/safeStorage.js";
 import { composerPending } from "./composerPending.js";
 import { useComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
 import { UiMessageError, useI18n } from "./i18n/IntlProvider.js";
@@ -243,8 +249,8 @@ export function Composer({
     if (admissionError) attachmentErrors.set(key, admissionError);
     else attachmentErrors.delete(key);
   }, [key, admissionError]);
-  const [unknown, setUnknown] = useState<string | null>(() =>
-    composerDraftStorage.getItem(`${key}:pending`),
+  const [unknown, setUnknown] = useState<string | null>(
+    () => safeReadString(`${key}:pending`) ?? composerDraftStorage.getItem(`${key}:pending`),
   );
   // 核对不出结果的那次发送；提示用原编号做键，和全局提示合并成一条。
   const [unresolved, setUnresolved] = useState<string | null>(null);
@@ -613,6 +619,8 @@ export function Composer({
         clearingPending.current = false;
       });
     }
+    let preDispatchPendingId: string | undefined;
+    let preDispatchKeyKind: "send" | "configure" | "goal" | undefined;
     try {
       if (sideCommand && onSide) {
         await onSide(sideCommand.text);
@@ -620,6 +628,16 @@ export function Composer({
         return;
       }
       if (creatingGoal) {
+        const goalRequestId = crypto.randomUUID();
+        const persistedGoal = writeSubmissionIdentity(`${key}:pending`, goalRequestId);
+        if (!persistedGoal.ok) {
+          setGoalError("本地存储已满或不可用，无法安全记录本次操作身份，已阻止发送。");
+          return;
+        }
+        preDispatchPendingId = goalRequestId;
+        preDispatchKeyKind = "goal";
+        safeWritePreference(`${key}:pending-goal`, goalRequestId);
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         await action("manage", {
           projectId: project.id,
           threadId: thread.id,
@@ -628,12 +646,31 @@ export function Composer({
           objective: submittedInput.text,
           inferLimits: true,
         });
+        safeRemoveItem(`${key}:pending`);
+        safeRemoveItem(`${key}:pending-goal`);
+        safeRemoveItem(`${key}:pending-draft-version`);
+        preDispatchPendingId = undefined;
         clearText();
         changeGoalMode(false);
         return;
       }
       if (approvePlan) {
         configurationRequestId = crypto.randomUUID();
+        const persistedConfigure = writeSubmissionIdentity(
+          `${key}:pending`,
+          configurationRequestId,
+        );
+        if (!persistedConfigure.ok) {
+          setPendingMessage(key);
+          cancelTurnStart(turnStart);
+          if (!enqueue && value) api.current?.setText(value);
+          setAdmissionError("本地存储已满或不可用，无法安全记录本次配置切换身份，已阻止发送。");
+          return;
+        }
+        preDispatchPendingId = configurationRequestId;
+        preDispatchKeyKind = "configure";
+        safeWritePreference(`${key}:pending-configure`, configurationRequestId);
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         await action("configure", {
           projectId: project.id,
           threadId: thread.id,
@@ -641,9 +678,27 @@ export function Composer({
           expectedRevision: config?.revision,
           options: planModeOptions(false, config?.options),
         });
+        safeRemoveItem(`${key}:pending`);
+        safeRemoveItem(`${key}:pending-configure`);
+        safeRemoveItem(`${key}:pending-draft-version`);
+        preDispatchPendingId = undefined;
         configurationRequestId = undefined;
       }
+      // 发送前先持久化权威 requestId；存储配额满或不可用时阻止派发，避免丢回包刷新后重发。
+      const sendRequestId = crypto.randomUUID();
+      const persistedSend = writeSubmissionIdentity(`${key}:pending`, sendRequestId);
+      if (!persistedSend.ok) {
+        setPendingMessage(key);
+        cancelTurnStart(turnStart);
+        if (!enqueue && value) api.current?.setText(value);
+        setAdmissionError("本地存储已满或不可用，无法安全记录本次发送身份，已阻止发送。");
+        return;
+      }
+      preDispatchPendingId = sendRequestId;
+      preDispatchKeyKind = "send";
+      safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
       const sent = await submitMessage(action, project.id, thread.id, value, files, {
+        requestId: sendRequestId,
         onSendStart: () => {
           sendStarted = true;
         },
@@ -658,6 +713,9 @@ export function Composer({
           intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
         },
       });
+      safeRemoveItem(`${key}:pending`);
+      safeRemoveItem(`${key}:pending-draft-version`);
+      preDispatchPendingId = undefined;
       clear();
       if (sent?.queued) {
         setPendingMessage(key);
@@ -670,29 +728,39 @@ export function Composer({
         submissionUnknown?: boolean;
         requestId?: string;
       };
+      const resolvedRequestId = error.requestId ?? preDispatchPendingId;
       if (!sendStarted || !error.submissionUnknown) cancelTurnStart(turnStart);
-      else if (turnStart) turnStart.requestId = error.requestId;
+      else if (turnStart) turnStart.requestId = resolvedRequestId;
       if (creatingGoal) setGoalError(goalControlError(error));
-      else if (!(error.submissionUnknown && error.requestId)) {
+      else if (!(error.submissionUnknown && resolvedRequestId)) {
         if (files.length > 0) {
           setAdmissionAttempt((attempt) => attempt + 1);
           setAdmissionError(admissionText(error));
         } else if (!error.submissionUnknown) showDeliveryNotice(error);
         else setAdmissionError(recoveryMessage(error, "operation", t));
       }
-      if (error.submissionUnknown && error.requestId) {
+      if (error.submissionUnknown && resolvedRequestId) {
         const failure = error as RecoveryFailure;
         if (failure.outcome && "operation" in failure.outcome)
-          composerDraftStorage.setItem(
+          safeWritePreference(
             `${key}:pending-operation`,
             JSON.stringify(failure.outcome.operation),
           );
-        if (configurationRequestId)
-          composerDraftStorage.setItem(`${key}:pending-configure`, error.requestId);
-        if (creatingGoal) composerDraftStorage.setItem(`${key}:pending-goal`, error.requestId);
-        composerDraftStorage.setItem(`${key}:pending-draft-version`, submittedDraftVersion);
-        setUnknown(error.requestId);
-        composerDraftStorage.setItem(`${key}:pending`, error.requestId);
+        if (configurationRequestId || preDispatchKeyKind === "configure")
+          safeWritePreference(`${key}:pending-configure`, resolvedRequestId);
+        if (creatingGoal || preDispatchKeyKind === "goal")
+          safeWritePreference(`${key}:pending-goal`, resolvedRequestId);
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
+        if (resolvedRequestId !== preDispatchPendingId) {
+          writeSubmissionIdentity(`${key}:pending`, resolvedRequestId);
+        }
+        setUnknown(resolvedRequestId);
+      } else if (preDispatchPendingId) {
+        // 明确未发送或已确定拒绝时清理发送前预登记的 pending 标识。
+        safeRemoveItem(`${key}:pending`);
+        safeRemoveItem(`${key}:pending-configure`);
+        safeRemoveItem(`${key}:pending-goal`);
+        safeRemoveItem(`${key}:pending-draft-version`);
       }
     } finally {
       markSending(key, false);

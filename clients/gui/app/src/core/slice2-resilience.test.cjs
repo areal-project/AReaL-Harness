@@ -7,11 +7,19 @@ const os = require("node:os");
 const path = require("node:path");
 const {
   applyDesktopSessionNetworkPolicySafe,
+  createDesktopNetworkPolicyCoordinator,
   isLocalSafeUrl,
 } = require("@areal/workbench/node/desktop-network");
 const { WorkspaceNetworkPolicy } = require("./browser-network.cjs");
+const { SharedBrowserProfile } = require("./shared-browser-profile.cjs");
 const { isProvablyUnrelatedPsLine } = require("../update/package-users.cjs");
+const { createUpdater } = require("../update/controller.cjs");
+const { SharedCoreBackend } = require("./service-client.cjs");
 const { BugReports } = require("./bug-reports.cjs");
+/** @type {typeof import("./window-controller.js")} */
+const { createWindowController } = require("./generated/window-controller.cjs");
+/** @type {typeof import("./quit-coordinator.js")} */
+const { createQuitCoordinator } = require("./generated/quit-coordinator.cjs");
 
 test("applyDesktopSessionNetworkPolicySafe blocks external requests when CA file is missing and recovers without restart", async () => {
   /** @type {((details: {url:string}, respond: (r:{cancel:boolean})=>void)=>void)|null} */
@@ -92,35 +100,253 @@ test("WorkspaceNetworkPolicy composes externalNetworkBlocked with permits()", ()
   assert.equal(isLocalSafeUrl("https://evil.example.com/"), false);
 });
 
-test("package-users distinguishes provably unrelated ps lines from potentially bundle-owned unparseable lines", () => {
+test("network policy coordinator serializes updates so a stale CA policy cannot reopen external traffic after a newer failure", async () => {
+  /** @type {Array<{blocked:boolean}>} */
+  const defaultState = [{ blocked: false }];
+  let embeddedBlocked = false;
+  /** @type {(() => void) | undefined} */
+  let releaseFirstProxy;
+  /** @type {(() => void) | undefined} */
+  let notifyFirstProxyEntered;
+  const firstProxyEntered = new Promise((resolve) => {
+    notifyFirstProxyEntered = () => resolve(undefined);
+  });
+  let proxyCalls = 0;
+  /** @param {(blocked: boolean) => void} onBlock */
+  const makeSession = (onBlock) => ({
+    async setProxy() {
+      proxyCalls++;
+      if (proxyCalls === 1) {
+        notifyFirstProxyEntered?.();
+        await new Promise((resolve) => {
+          releaseFirstProxy = () => resolve(undefined);
+        });
+      }
+    },
+    async closeAllConnections() {},
+    setCertificateVerifyProc() {},
+    webRequest: {
+      /** @param {unknown} _filter @param {unknown} [listener] */
+      onBeforeRequest(_filter, listener) {
+        onBlock(Boolean(listener || typeof _filter === "function"));
+      },
+    },
+  });
+  const defaultSession = makeSession((blocked) => {
+    defaultState[0].blocked = blocked;
+  });
+  const embeddedSession = makeSession(() => {});
+  /** @type {Array<{blocked:boolean,code:string|null}>} */
+  const statuses = [];
+  const coordinator = createDesktopNetworkPolicyCoordinator(
+    () => [
+      { session: /** @type {any} */ (defaultSession) },
+      {
+        session: /** @type {any} */ (embeddedSession),
+        options: {
+          onExternalBlockChange: (blocked) => {
+            embeddedBlocked = blocked;
+          },
+        },
+      },
+    ],
+    (status) => statuses.push({ blocked: status.blocked, code: status.code }),
+  );
+  const missingCa = path.join(os.tmpdir(), `missing-ca-race-${Date.now()}.pem`);
+  const firstApply = coordinator.apply({ httpProxy: "" });
+  await firstProxyEntered;
+  const secondApply = coordinator.apply({ httpProxyCaCertPath: missingCa });
+  // 第一笔仍在 pending 时，两路门禁必须已收紧。
+  assert.equal(defaultState[0].blocked, true);
+  assert.equal(embeddedBlocked, true);
+  releaseFirstProxy?.();
+  const [firstResult, secondResult] = await Promise.all([firstApply, secondApply]);
+  assert.equal(firstResult.ok, false);
+  assert.equal(secondResult.ok, false);
+  assert.equal(secondResult.code, "ca_cert_invalid");
+  // 旧调用完成后绝不能重新打开任一 Session 门禁。
+  assert.equal(defaultState[0].blocked, true);
+  assert.equal(embeddedBlocked, true);
+  assert.equal(coordinator.snapshot().blocked, true);
+  assert.equal(coordinator.snapshot().code, "ca_cert_invalid");
+
+  // 配置文件不可读时保持降级拦截，直到显式重试传入有效配置才统一放行。
+  const unreadable = await coordinator.apply({}, { configUnreadable: true });
+  assert.equal(unreadable.ok, false);
+  assert.equal(unreadable.code, "config_unreadable");
+  assert.equal(defaultState[0].blocked, true);
+  assert.equal(embeddedBlocked, true);
+
+  const recovered = await coordinator.retry({ httpProxy: "", httpProxyCaCertPath: "" });
+  assert.equal(recovered.ok, true);
+  assert.equal(defaultState[0].blocked, false);
+  assert.equal(embeddedBlocked, false);
+  assert.equal(coordinator.snapshot().blocked, false);
+  assert.ok(statuses.some((s) => s.code === "ca_cert_invalid"));
+});
+
+test("package-users re-queries unparseable ps lines for stat and canonical path before skipping", async () => {
   const bundle = "/Applications/AReaL Harness.app";
   const otherUid = (process.getuid?.() ?? 501) + 1000;
-  // 其他 UID 的无关异常行可以安全跳过
+  // 其他 UID 通过别名运行共享应用包时绝不能仅凭 UID 不同而跳过。
   assert.equal(
-    isProvablyUnrelatedPsLine(
-      `  123   1  ${otherUid}  malformed-date  /usr/sbin/unrelated-daemon`,
+    await isProvablyUnrelatedPsLine(
+      `  123   1  ${otherUid}  malformed-date  /var/custom/my-alias`,
       bundle,
-    ),
-    true,
-  );
-  // 同 UID 的无关僵尸进程行可安全跳过
-  assert.equal(
-    isProvablyUnrelatedPsLine(
-      `  456   1  ${process.getuid?.() ?? 501}  weird  (some-tool) <defunct>`,
-      bundle,
-    ),
-    true,
-  );
-  // 恰好包含本安装包路径的坏行必须保守阻断
-  assert.equal(
-    isProvablyUnrelatedPsLine(
-      `  789   1  ${process.getuid?.() ?? 501}  malformed-date  /Applications/AReaL Harness.app/Contents/MacOS/AReaL Harness`,
-      bundle,
+      async () => `  123   1  ${otherUid}  S  Thu Dec  3 10:00:00 2026 /var/custom/my-alias`,
+      async () => `${bundle}/Contents/MacOS/AReaL Harness`,
     ),
     false,
   );
-  // 无法解析 UID 的完全乱码行必须保守阻断
-  assert.equal(isProvablyUnrelatedPsLine("??? unparseable line ???", bundle), false);
+  // 真实解析路径位于应用包外时可安全跳过。
+  assert.equal(
+    await isProvablyUnrelatedPsLine(
+      `  124   1  ${otherUid}  malformed-date  /usr/sbin/unrelated-daemon`,
+      bundle,
+      async () => `  124   1  ${otherUid}  S  Thu Dec  3 10:00:00 2026 /usr/sbin/unrelated-daemon`,
+      async () => "/usr/sbin/unrelated-daemon",
+    ),
+    true,
+  );
+  // 依据真实 stat= 列确认为僵尸进程时可安全跳过。
+  assert.equal(
+    await isProvablyUnrelatedPsLine(
+      `  456   1  ${process.getuid?.() ?? 501}  weird  (some-tool)`,
+      bundle,
+      async () =>
+        `  456   1  ${process.getuid?.() ?? 501}  Z+  Thu Dec  3 10:00:00 2026 (some-tool)`,
+      async () => null,
+    ),
+    true,
+  );
+  // 二次查询本身非正常退出（非 code===1）或无法解析 PID 时保守阻断。
+  assert.equal(
+    await isProvablyUnrelatedPsLine(
+      `  789   1  ${process.getuid?.() ?? 501}  malformed`,
+      bundle,
+      async () => {
+        throw Object.assign(new Error("ps failed"), { code: 2, stderr: "permission denied" });
+      },
+      async () => null,
+    ),
+    false,
+  );
+  assert.equal(await isProvablyUnrelatedPsLine("??? unparseable line ???", bundle), false);
+});
+
+test("corrupt service-control.json (including {}) blocks init, submitHostStop, and persistReferences without overwriting bytes", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "areal-control-corrupt-"));
+  try {
+    const userData = path.join(dir, "userData");
+    const home = path.join(dir, "coreHome");
+    await fs.mkdir(userData, { recursive: true });
+    await fs.mkdir(home, { recursive: true });
+    const controlPath = path.join(userData, "service-control.json");
+    await fs.writeFile(controlPath, "{}");
+
+    const backend = new SharedCoreBackend({
+      app: /** @type {any} */ ({ getPath: () => userData, getVersion: () => "0.1.20" }),
+      home,
+      hostHome: path.join(dir, "hostHome"),
+      onChange: () => {},
+    });
+    const read = await backend.readControl();
+    assert.equal(read?.corruptControl, true);
+
+    await backend.init({ automatic: true });
+    assert.equal(backend.connectionState.state, "unavailable");
+    assert.equal(await fs.readFile(controlPath, "utf8"), "{}");
+
+    await assert.rejects(
+      () => backend.submitHostStop("ifIdle"),
+      (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_CORRUPT"),
+    );
+    await assert.rejects(
+      () => backend.persistReferences(),
+      (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_CORRUPT"),
+    );
+    assert.equal(await fs.readFile(controlPath, "utf8"), "{}");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("SharedBrowserProfile token-scoped host registration prevents slow old close from unregistering reopened host", () => {
+  const profile = new SharedBrowserProfile();
+  const host = {
+    controlEndpoints: () => ["http://127.0.0.1:43123"],
+    quiesce: async () => {},
+  };
+  const oldUnregister = profile.registerHost(host);
+  const newUnregister = profile.registerHost(host);
+  // 模拟旧关窗延迟结束调用旧令牌注销：新注册的 host 及其 controlEndpoints 必须保持有效。
+  assert.equal(oldUnregister(), true);
+  assert.equal(profile.hosts.has(host), true);
+  assert.equal(profile.endpointProviders.has(host.controlEndpoints), true);
+  assert.equal(newUnregister(), true);
+  assert.equal(profile.hosts.has(host), false);
+});
+
+test("updater invokes dedicated recoverAfterInstallFailure instead of recoverInstall when prepareNativeInstall fails", async () => {
+  let recoverInstallCalled = 0;
+  let recoverAfterInstallFailureCalled = 0;
+  /** @type {Record<string, (...args:any[])=>void>} */
+  const listeners = {};
+  const fakeUpdater = {
+    autoDownload: true,
+    autoInstallOnAppQuit: true,
+    allowDowngrade: true,
+    allowPrerelease: true,
+    setFeedURL() {},
+    /** @param {string} event @param {(...args: any[]) => void} fn */
+    on(event, fn) {
+      listeners[event] = fn;
+    },
+    async checkForUpdates() {
+      const asset =
+        "https://github.com/areal-project/AReaL-Harness/releases/download/gui-v9.9.9/AReaLHarness-9.9.9-macos-arm64.zip";
+      const sha512 = `${"A".repeat(86)}==`;
+      return {
+        updateInfo: {
+          version: "9.9.9",
+          path: asset,
+          sha512,
+          files: [{ url: asset, sha512, size: 1024 }],
+        },
+      };
+    },
+    async downloadUpdate() {},
+    quitAndInstall() {},
+  };
+  const controller = createUpdater({
+    updater: /** @type {any} */ (fakeUpdater),
+    config: {
+      feedUrl:
+        "https://github.com/areal-project/AReaL-Harness/releases/download/gui-update-channel/",
+      development: false,
+    },
+    version: "0.1.0",
+    platform: "darwin",
+    arch: "arm64",
+    onState: () => {},
+    hasWork: () => false,
+    prepareInstall: async () => {},
+    prepareNativeInstall: async () => {
+      throw new Error("squirrel validate failed");
+    },
+    recoverInstall: async () => {
+      recoverInstallCalled++;
+    },
+    recoverAfterInstallFailure: async () => {
+      recoverAfterInstallFailureCalled++;
+    },
+    notify: async () => /** @type {any} */ ({ response: 1 }),
+  });
+  await controller.check(true);
+  await controller.download();
+  await controller.install();
+  assert.equal(recoverInstallCalled, 0);
+  assert.equal(recoverAfterInstallFailureCalled, 1);
 });
 
 test("BugReports.list skips a single corrupt JSON file while listing healthy reports", async () => {
@@ -153,4 +379,181 @@ test("BugReports.list skips a single corrupt JSON file while listing healthy rep
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test("window-controller settles initial load failure into recovery page and handles fixed recovery navigation in Main", async () => {
+  const { EventEmitter } = require("node:events");
+  /** @type {string[]} */
+  const loadedUrls = [];
+  let shownCount = 0;
+
+  class FakeWindow extends EventEmitter {
+    constructor() {
+      super();
+      this._destroyed = false;
+      this._url = "";
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: { url: "" },
+        isDestroyed: () => this._destroyed,
+        getURL: () => this._url,
+        setWindowOpenHandler() {},
+      });
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isMinimized() {
+      return false;
+    }
+    show() {
+      shownCount++;
+      this.emit("show");
+    }
+    hide() {}
+    focus() {}
+    /** @param {string} url */
+    async loadURL(url) {
+      loadedUrls.push(url);
+      if (url === "areal-ui://app/") {
+        this.webContents.emit("did-fail-load", {}, -1, "ERR_FAILED", url, true);
+        throw new Error("ERR_FAILED");
+      }
+      this._url = url;
+      this.webContents.mainFrame = { url };
+      this.webContents.emit("did-finish-load");
+    }
+  }
+  FakeWindow.getAllWindows = () => [];
+
+  const controller = createWindowController({
+    BrowserWindow: /** @type {any} */ (FakeWindow),
+    diagnostics: /** @type {any} */ ({ record() {} }),
+    sendDesktopEvent() {},
+    rendererUrl: "areal-ui://app/",
+    isQuitting: () => false,
+    isExitReady: () => false,
+    hasActiveQuitPhase: () => false,
+    shouldPreventUnload: () => false,
+    onDidFailLoad: () => false,
+  });
+
+  // 首次导航失败（安装包未变）应切入离线恢复页并正常 resolve createWindow，绝不抛错到 app.exit(1)。
+  const win = await controller.createWindow();
+  assert.ok(win);
+  assert.equal(shownCount, 1);
+  assert.ok(loadedUrls.some((u) => u.startsWith("data:text/html")));
+
+  // 恢复页点击“安全模式打开”由 Main 拦截 will-navigate 并导向固定目标，任意第三方 URL 保持拦截。
+  let evilPrevented = false;
+  win.webContents.emit(
+    "will-navigate",
+    {
+      preventDefault() {
+        evilPrevented = true;
+      },
+    },
+    "https://evil.example.com/phish",
+  );
+  assert.equal(evilPrevented, true);
+  assert.equal(loadedUrls.includes("https://evil.example.com/phish"), false);
+
+  let safePrevented = false;
+  win.webContents.emit(
+    "will-navigate",
+    {
+      preventDefault() {
+        safePrevented = true;
+      },
+    },
+    "areal-recovery://safe-mode",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(safePrevented, true);
+  assert.ok(loadedUrls.includes("areal-ui://app/?safeMode=1"));
+});
+
+test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle progress", async () => {
+  const { EventEmitter } = require("node:events");
+  /** @type {Array<{channel:string,payload:any}>} */
+  const events = [];
+  let previewSuppressed = true;
+  let announced = 0;
+  const mainFrame = { url: "areal-ui://app/" };
+  const webContents = Object.assign(new EventEmitter(), {
+    mainFrame,
+    isDestroyed: () => false,
+  });
+  const fakeWindow = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    webContents,
+  });
+  /** @type {ReturnType<typeof createQuitCoordinator>} */
+  let coordinator;
+  coordinator = createQuitCoordinator({
+    app: /** @type {any} */ ({
+      isPackaged: false,
+      getPath: () => os.tmpdir(),
+      quit() {},
+      relaunch() {},
+      exit() {},
+    }),
+    dialog: /** @type {any} */ ({ showMessageBox: async () => ({ response: 1 }) }),
+    diagnostics: /** @type {any} */ ({ record() {} }),
+    showMessageBox: async () => /** @type {any} */ ({ response: 0 }),
+    confirmHostQuit: /** @type {any} */ (async () => ({ stopped: false })),
+    confirmHostStop: /** @type {any} */ (async () => ({ stopped: true })),
+    sendDesktopEvent: /** @type {any} */ (
+      /** @param {unknown} _wc @param {string} channel @param {any} [payload] */
+      (_wc, channel, payload) => {
+        events.push({ channel, payload });
+        if (channel === "areal-core:quit-request") {
+          queueMicrotask(() => {
+            coordinator.handleQuitDecision(
+              /** @type {any} */ ({ sender: webContents, senderFrame: mainFrame }),
+              { id: payload, allowed: true },
+            );
+          });
+        }
+      }
+    ),
+    getWindow: () => /** @type {any} */ (fakeWindow),
+    isRendererAlive: () => true,
+    isRendererResponsive: () => true,
+    isPreloadActive: () => true,
+    revealWindow() {},
+    announceWindowOpened() {
+      announced++;
+    },
+    settleWindow: async () => {},
+    getBackend: () =>
+      /** @type {any} */ ({
+        serviceExited: true,
+        status: { connected: false },
+        waitForApplicationReady: async () => {},
+        checkLifecycle: async () => {},
+        prepareQuit: async () => {},
+        completeApplicationQuit: async () => {},
+        shutdown: async () => {},
+        reportLifecycleError() {},
+      }),
+    getPreview: () =>
+      /** @type {any} */ ({
+        /** @param {boolean} v */
+        setPresentationSuppressed(v) {
+          previewSuppressed = v;
+        },
+        dispose: async () => {},
+      }),
+    releasePackageForInstall: async () => {},
+  });
+  await coordinator.requestQuit("install");
+  assert.equal(coordinator.isExitReady(), true);
+  assert.equal(coordinator.recoverFromInstallFailure(), true);
+  assert.equal(coordinator.isExitReady(), false);
+  assert.equal(coordinator.isQuitting(), false);
+  assert.equal(previewSuppressed, false);
+  assert.ok(announced >= 1);
+  assert.ok(
+    events.some((e) => e.channel === "areal-core:quit-progress" && e.payload?.state === "idle"),
+  );
 });
