@@ -1646,13 +1646,13 @@ impl Engine {
                         response_bytes <= self.limits.max_response_bytes,
                         "model response byte limit exceeded"
                     );
-                    // 仅在收到实质模型事件后切换到流式空闲窗口，避免首帧空元数据提前缩短静默推理期限。
-                    if !matches!(delta, ModelEvent::Activity) {
+                    // 仅在收到实质模型生成进展（含工具参数分片、非空文本/推理或正数输出 token）后切换到流式空闲窗口。
+                    if delta.is_substantive_progress() {
                         response_deadline.observe_event();
                     }
                     operation.observe(&delta);
                     match delta {
-                        ModelEvent::Activity => continue,
+                        ModelEvent::Activity | ModelEvent::Progress => continue,
                         ModelEvent::ProviderContext(mut value) => {
                             text_output_bytes += added;
                             anyhow::ensure!(

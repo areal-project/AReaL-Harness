@@ -1649,3 +1649,169 @@ async fn concurrent_same_file_reads_with_conflicting_hashes_reject_implicit_edit
     );
     close(engine, runtime).await;
 }
+
+#[tokio::test]
+async fn serial_and_evicted_same_file_reads_distinguish_causal_progression_from_overlap_ambiguity()
+{
+    use sha2::{Digest, Sha256};
+    let hash_v1 = format!("{:x}", Sha256::digest(b"old_v1\n"));
+    let hash_v2 = format!("{:x}", Sha256::digest(b"old_v2\n"));
+    let hash_v3 = format!("{:x}", Sha256::digest(b"new_v2\n"));
+
+    // 方向 1：parallel_read_calls=1 下 readBatch 两次读取完全串行不重叠，中间外部更新为 H2，后续隐式补丁应以 expectedSha256=H2 成功执行 1 次写 RPC。
+    let dir_serial = tempfile::tempdir().unwrap();
+    let mut serial_policy = program_policy();
+    serial_policy.policy.parallel_read_calls = 1;
+    let serial_script = r#"
+        const batch = readBatch([
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 16 } },
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 32 } },
+        ]);
+        const applied = await tools.fs_apply_patches({
+            path: "shared.py",
+            patches: [{ oldText: "old_v2", newText: "new_v2" }],
+        });
+        text({ hashes: batch.map(r => r.data.sha256), applied });
+    "#;
+    let (engine_s, _, mut runtime_s, thread_s, _) = open(
+        dir_serial.path(),
+        vec![program(serial_script)],
+        Limits::default(),
+        serial_policy,
+    )
+    .await;
+    let r1 = runtime_s.next().await;
+    assert_eq!(r1.request["params"]["command"]["kind"], "read");
+    runtime_s.assert_no_dispatch().await;
+    r1.release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v1,"size":7,"dataBase64":STANDARD.encode("old_v1\n")}}))
+        .unwrap();
+    let r2 = runtime_s.next().await;
+    assert_eq!(r2.request["params"]["command"]["kind"], "read");
+    r2.release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let preimage = runtime_s.next().await;
+    assert_eq!(
+        preimage.request["params"]["command"]["kind"], "readForHistory",
+        "serial non-overlapping reads must allow implicit fs_apply_patches instead of falsely rejecting in Core"
+    );
+    preimage
+        .release
+        .send(json!({"result":{"sha256":hash_v2,"size":7,"offset":0,"nextOffset":7,"eof":true,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let patch_rpc = runtime_s.next().await;
+    assert_eq!(
+        patch_rpc.request["params"]["command"]["kind"],
+        "applyPatches"
+    );
+    assert_eq!(
+        patch_rpc.request["params"]["command"]["expectedSha256"],
+        hash_v2
+    );
+    patch_rpc
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v3,"size":7}}))
+        .unwrap();
+    let done_s = bounded(engine_s.wait(&thread_s)).await.unwrap();
+    assert_eq!(done_s.turns[0].status, TurnStatus::Completed);
+    let patch_items: Vec<_> = done_s.turns[0]
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::DynamicToolCall { tool, success: Some(true), .. } if tool == "fs_apply_patches"))
+        .collect();
+    assert_eq!(patch_items.len(), 1);
+    close(engine_s, runtime_s).await;
+
+    // 方向 2：parallel_read_calls=2 下慢读 H1 与快读 H2 真正重叠，期间 128 个其它文件读取淘空显式别名窗口；迟到的 H1 仍不得成为隐式写依据，写 RPC 次数必须为 0，错误为结构化 CONFLICT。
+    let dir_evict = tempfile::tempdir().unwrap();
+    let mut evict_policy = ToolExtensions::default();
+    evict_policy.policy.parallel_read_calls = 2;
+    let mut batch_calls = vec![
+        ToolCall {
+            id: "slow-h1".into(),
+            name: "fs_read".into(),
+            arguments: json!({"path":"shared.py","maxBytes":16}).to_string(),
+        },
+        ToolCall {
+            id: "fast-h2".into(),
+            name: "fs_read".into(),
+            arguments: json!({"path":"shared.py","maxBytes":32}).to_string(),
+        },
+    ];
+    for idx in 0..128 {
+        batch_calls.push(ToolCall {
+            id: format!("other-{idx}"),
+            name: "fs_read".into(),
+            arguments: json!({"path":format!("other-{idx}.py"),"maxBytes":16}).to_string(),
+        });
+    }
+    batch_calls.push(ToolCall {
+        id: "implicit-patch".into(),
+        name: "fs_apply_patches".into(),
+        arguments: json!({
+            "path": "shared.py",
+            "patches": [{"oldText": "old_v1", "newText": "new_v1"}]
+        })
+        .to_string(),
+    });
+    let limits = Limits {
+        max_response_tool_calls: 135,
+        ..Limits::default()
+    };
+    let (engine_e, _, mut runtime_e, thread_e, _) =
+        open(dir_evict.path(), batch_calls, limits, evict_policy).await;
+    let first_e = runtime_e.next().await;
+    let second_e = runtime_e.next().await;
+    let (slow_h1, fast_h2) = if first_e.request["params"]["command"]["maxBytes"] == 16 {
+        (first_e, second_e)
+    } else {
+        (second_e, first_e)
+    };
+    fast_h2
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    for idx in 0..128 {
+        let other = runtime_e.next().await;
+        let other_hash = format!("{:064x}", idx + 10);
+        other
+            .release
+            .send(json!({"result":{"path":format!("workspace://repo/other-{idx}.py"),"sha256":other_hash,"size":1,"dataBase64":STANDARD.encode("x")}}))
+            .unwrap();
+    }
+    slow_h1
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v1,"size":7,"dataBase64":STANDARD.encode("old_v1\n")}}))
+        .unwrap();
+    // 隐式补丁必须在 Core 被 CONFLICT 拦截，Runtime 不得收到任何 readForHistory 或 applyPatches。
+    runtime_e.assert_no_dispatch().await;
+    let done_e = bounded(engine_e.wait(&thread_e)).await.unwrap();
+    let rejected = done_e.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                call_id,
+                success: Some(false),
+                content_items: Some(content),
+                execution,
+                ..
+            } if call_id == "implicit-patch" => Some((
+                content[0]["text"].as_str().unwrap().to_owned(),
+                execution.outcome.clone(),
+            )),
+            _ => None,
+        })
+        .expect("implicit-patch must fail in Core");
+    assert_eq!(rejected.1, ToolOutcome::Failed);
+    assert!(
+        rejected.0.contains("CONFLICT")
+            && rejected
+                .0
+                .contains("concurrent reads observed conflicting versions"),
+        "expected structured CONFLICT, got: {}",
+        rejected.0
+    );
+    close(engine_e, runtime_e).await;
+}

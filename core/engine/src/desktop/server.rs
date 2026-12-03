@@ -95,6 +95,14 @@ impl Engine {
             && !self.desktop.lifecycle.draining.load(Ordering::Acquire)
     }
     pub async fn server_status(&self) -> Value {
+        self.server_status_bounded(None)
+            .await
+            .expect("unbounded server_status")
+    }
+    pub(super) async fn server_status_bounded(
+        &self,
+        cell_lock_timeout: Option<std::time::Duration>,
+    ) -> Option<Value> {
         let active_tasks = self.task_active_count().await;
         let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
         let mut active = Vec::new();
@@ -113,7 +121,10 @@ impl Engine {
                 resource["state"] = json!("cleanupUnknown");
                 resources.push(resource);
             }
-            let s = cell.state.lock().await;
+            let s = match cell_lock_timeout {
+                Some(limit) => tokio::time::timeout(limit, cell.state.lock()).await.ok()?,
+                None => cell.state.lock().await,
+            };
             // 冷目录保留全部持久轮次的最大活动时间，不能只用尾轮摘要提前回收。
             latest_activity = latest_activity.max(s.latest_activity_at());
             if cell.archiving.load(Ordering::Acquire) {
@@ -289,7 +300,7 @@ impl Engine {
                 .min(persisted_idle)
                 .min(u64::MAX as u128) as u64
         );
-        status
+        Some(status)
     }
     pub async fn drain(self: &Arc<Self>, strategy: String, timeout_ms: u64) -> Result<Value> {
         self.drain_with_idle(strategy, timeout_ms, None).await

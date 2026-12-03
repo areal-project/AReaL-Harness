@@ -186,6 +186,7 @@ impl Engine {
                     }
                     ModelEvent::ToolCall(_) | ModelEvent::Binary { .. } => return None,
                     ModelEvent::Activity
+                    | ModelEvent::Progress
                     | ModelEvent::Usage(_)
                     | ModelEvent::ReasoningDelta { .. }
                     | ModelEvent::ProviderContext(_) => {}

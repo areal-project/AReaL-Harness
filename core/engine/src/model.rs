@@ -300,7 +300,7 @@ fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOut
         ("LLM_CONTEXT_WINDOW_EXCEEDED", "agent")
     } else if has("max_tokens") || has("max_output_tokens") {
         ("LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED", "agent")
-    } else if permanent_quota_exhausted(detail) {
+    } else if has("budget_exhausted") {
         ("MODEL_SHARED_BUDGET_EXHAUSTED", "agent")
     } else {
         ("LLM_RESPONSE_FAILED", "infrastructure")
@@ -582,6 +582,8 @@ impl Message {
 pub enum ModelEvent {
     /// Bytes arrived even when no complete semantic item is available yet.
     Activity,
+    /// Substantive buffered output or tool-call delta arrived before item completion.
+    Progress,
     ProviderContext(Value),
     TextDelta(String),
     /// 供应商显式返回的思考增量，不是可见正文或不透明上下文。
@@ -607,6 +609,18 @@ pub enum ReasoningKind {
 }
 
 impl ModelEvent {
+    pub(crate) fn is_substantive_progress(&self) -> bool {
+        match self {
+            Self::Activity => false,
+            Self::Usage(usage) => usage.output_tokens > 0,
+            Self::Progress
+            | Self::ProviderContext(_)
+            | Self::TextDelta(_)
+            | Self::ReasoningDelta { .. }
+            | Self::ToolCall(_)
+            | Self::Binary { .. } => true,
+        }
+    }
     pub fn reasoning(text: impl Into<String>) -> Self {
         Self::ReasoningDelta {
             item_id: "chat".into(),
@@ -1573,8 +1587,103 @@ impl Model for HttpModel {
                 .as_ref()
                 .ok()
                 .map_or(Value::Null, |r| json!(r.status().as_u16()));
+            if let Ok(r) = &result
+                && r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+                && attempt < self.options.max_retries
+                && GOAL_REQUEST.try_with(|_| ()).is_err()
+            {
+                let retry_after = r
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(|seconds| Duration::from_secs(seconds.min(30)));
+                let response = result.unwrap();
+                let error = http_failure(response).await;
+                if !is_network_error(&error) {
+                    if let Some(detail) = error
+                        .downcast_ref::<HttpFailure>()
+                        .and_then(|failure| failure.detail.as_ref())
+                    {
+                        audit.save_error_detail(&detail.private_detail.0);
+                        audit.value["streamError"] = json!(detail);
+                    }
+                    audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
+                    audit.value["outcome"] = json!("failed");
+                    audit.value["error"] = json!(error.to_string());
+                    return Err(error);
+                }
+                let delay =
+                    retry_after.unwrap_or_else(|| Duration::from_millis(250 * (1 << attempt)));
+                attempt += 1;
+                tracing::info!(
+                    areal.model.retry = attempt,
+                    delay_ms = delay.as_millis() as u64,
+                    "retrying model request before stream acceptance"
+                );
+                let trace = crate::execution_trace::REQUEST_TRACE
+                    .try_with(Clone::clone)
+                    .ok();
+                let mut wait = if let Some(context) = &trace {
+                    context
+                        .engine
+                        .trace_finish(
+                            &context.cell,
+                            &mut context.timer.clone(),
+                            Some(&format!(
+                                "HTTP attempt failed: {}",
+                                audit.value["httpStatus"]
+                            )),
+                        )
+                        .await?;
+                    context
+                        .engine
+                        .trace_begin(
+                            &context.cell,
+                            "retryWait",
+                            "HTTP retry waiting",
+                            None,
+                            Some(&context.logical_id),
+                        )
+                        .await?
+                } else {
+                    None
+                };
+                if let Some(context) = &trace {
+                    context
+                        .engine
+                        .trace_retry(
+                            &context.cell,
+                            &context.logical_id,
+                            Some(delay.as_millis() as u64),
+                            None,
+                        )
+                        .await?;
+                }
+                let retried = capacity::retry_after(delay).await.with_context(|| {
+                    format!(
+                        "HTTP retry after status {} was not admitted",
+                        audit.value["httpStatus"]
+                    )
+                });
+                if let Some(context) = &trace {
+                    context
+                        .engine
+                        .trace_finish(
+                            &context.cell,
+                            &mut wait,
+                            retried.as_ref().err().map(|e| e.to_string()).as_deref(),
+                        )
+                        .await?;
+                    if retried.is_ok() {
+                        context.restart(self.name()).await?;
+                    }
+                }
+                retried?;
+                continue;
+            }
             let transient = match &result {
-                Ok(r) => matches!(r.status().as_u16(), 408 | 429) || r.status().is_server_error(),
+                Ok(r) => r.status().as_u16() == 408 || r.status().is_server_error(),
                 Err(e) => !e.is_builder(),
             };
             if transient
@@ -1793,6 +1902,9 @@ impl Model for HttpModel {
                                 }
                                 if !bytes.is_empty() {
                                     queued.push_back(ModelEvent::Activity);
+                                }
+                                if decoder.take_progress() {
+                                    queued.push_back(ModelEvent::Progress);
                                 }
                                 parts
                             }
@@ -2245,6 +2357,12 @@ mod outcome_tests {
             (
                 429,
                 json!({"error":{"code":"insufficient_quota","message":"secret"}}).to_string(),
+                "LLM_RESPONSE_FAILED",
+                None,
+            ),
+            (
+                429,
+                json!({"error":{"code":"budget_exhausted","message":"secret"}}).to_string(),
                 "MODEL_SHARED_BUDGET_EXHAUSTED",
                 None,
             ),

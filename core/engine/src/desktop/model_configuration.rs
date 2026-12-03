@@ -33,9 +33,24 @@ impl Engine {
         expected: AppliedModelConfiguration,
         prepared: PreparedModelConfiguration,
     ) -> Result<Value> {
+        let lock_limit = Some(std::time::Duration::from_millis(50));
+        // 先在生命周期准入门外执行有界空闲预检，避免慢会话持锁时阻塞无关新 Turn 准入。
+        if !self.accepting_work()
+            || !self
+                .server_status_bounded(lock_limit)
+                .await
+                .is_some_and(|s| s["lifecycle"]["ifIdle"]["allowed"] == true)
+        {
+            return Err(invalid(
+                "MODEL_CONFIGURATION_BUSY: service must be idle and accepting work",
+            ));
+        }
         let _admission = self.desktop.lifecycle.gate.lock().await;
         if !self.accepting_work()
-            || self.server_status().await["lifecycle"]["ifIdle"]["allowed"] != true
+            || !self
+                .server_status_bounded(lock_limit)
+                .await
+                .is_some_and(|s| s["lifecycle"]["ifIdle"]["allowed"] == true)
         {
             return Err(invalid(
                 "MODEL_CONFIGURATION_BUSY: service must be idle and accepting work",

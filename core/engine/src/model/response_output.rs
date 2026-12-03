@@ -212,6 +212,15 @@ impl ResponseOutputs {
             rest.sort_by_key(|(i, _)| *i);
             output.extend(rest.into_iter().map(|(_, raw)| raw));
         }
+        // 在完整合并之后再把始终缺失的 reasoning.summary: null 归一化为 []，避免覆盖已到达的摘要证据。
+        for raw in &mut output {
+            if raw["type"] == "reasoning"
+                && raw.get("summary") == Some(&Value::Null)
+                && let Some(obj) = raw.as_object_mut()
+            {
+                obj.insert("summary".into(), json!([]));
+            }
+        }
         output
     }
 }

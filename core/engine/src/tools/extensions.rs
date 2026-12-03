@@ -210,7 +210,10 @@ impl Invocation<'_> {
                 .unwrap()
                 .handles
                 .resolve(&self.call.name, &mut arguments, runtime)
-                .map_err(invalid)?;
+                .map_err(|e| match e.downcast::<CausalVersionConflict>() {
+                    Ok(conflict) => rt::Error::new(rt::ErrorCode::Conflict, conflict.0),
+                    Err(other) => invalid(other),
+                })?;
             if arguments != model_arguments {
                 self.edit(|execution, _| {
                     execution.model_arguments = Some(model_arguments.clone());

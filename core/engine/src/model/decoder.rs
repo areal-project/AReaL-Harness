@@ -103,6 +103,12 @@ impl Decoder {
             Self::Responses(decoder) => decoder.done,
         }
     }
+    pub(super) fn take_progress(&mut self) -> bool {
+        match self {
+            Self::Chat(decoder) => std::mem::take(&mut decoder.progress),
+            Self::Responses(decoder) => std::mem::take(&mut decoder.progress),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -116,6 +122,7 @@ pub(super) struct ChatDecoder {
     frames: SseFrames,
     finished: bool,
     done: bool,
+    progress: bool,
     pending_error: Option<anyhow::Error>,
     calls: std::collections::BTreeMap<u64, ToolCall>,
     pub(super) tool_bytes: usize,
@@ -286,16 +293,8 @@ impl ChatDecoder {
                         }
                     }
                     let existing = self.calls.get(&index);
-                    // 兼容后续参数增量帧重复携带完整 id / function.name 的网关实现。
-                    if let Some(call) = existing
-                        && (!call.arguments.is_empty() || !parts[2].is_empty())
-                    {
-                        if !call.id.is_empty() && parts[0] == call.id {
-                            parts[0] = "";
-                        }
-                        if !call.name.is_empty() && parts[1] == call.name {
-                            parts[1] = "";
-                        }
+                    if parts.iter().any(|part| !part.is_empty()) {
+                        self.progress = true;
                     }
                     let lengths = existing.map_or([0; 3], |call| {
                         [call.id.len(), call.name.len(), call.arguments.len()]
@@ -388,6 +387,7 @@ pub(super) struct ResponsesDecoder {
     audio: String,
     finished: bool,
     done: bool,
+    progress: bool,
     contexts: response_output::ResponseOutputs,
     tool_item_ids: std::collections::BTreeMap<String, String>,
     visible: response_output::VisibleOutput,
@@ -571,17 +571,6 @@ impl ResponsesDecoder {
                 }
             }
         }
-        let mut normalized_reasoning;
-        let item = if kind == "reasoning" && item.get("summary") == Some(&Value::Null) {
-            normalized_reasoning = item.clone();
-            if let Some(obj) = normalized_reasoning.as_object_mut() {
-                obj.insert("summary".into(), json!([]));
-            }
-            &normalized_reasoning
-        } else {
-            item
-        };
-        let bytes = response_output::json_bytes(item)?;
         let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
         if let Some(i) = pos {
             self.contexts
@@ -785,21 +774,44 @@ impl ResponsesDecoder {
                     output,
                 )?;
             }
-            "response.output_item.added" => self.visible.output_item(
-                &event["item"],
-                event["output_index"].as_u64(),
-                false,
-                output,
-            )?,
-            "response.output_text.delta" | "response.refusal.delta" => self.visible.delta(
-                &event,
-                event["type"] == "response.refusal.delta",
-                self.retain_limit.unwrap_or(MAX_SSE_BYTES),
-                &mut self.shape,
-                output,
-            )?,
+            "response.output_item.added" => {
+                if event["item"]["type"] == "function_call" {
+                    self.progress = true;
+                }
+                self.visible.output_item(
+                    &event["item"],
+                    event["output_index"].as_u64(),
+                    false,
+                    output,
+                )?;
+            }
+            "response.output_text.delta" | "response.refusal.delta" => {
+                if event["delta"].as_str().is_some_and(|s| !s.is_empty()) {
+                    self.progress = true;
+                }
+                self.visible.delta(
+                    &event,
+                    event["type"] == "response.refusal.delta",
+                    self.retain_limit.unwrap_or(MAX_SSE_BYTES),
+                    &mut self.shape,
+                    output,
+                )?;
+            }
+            "response.function_call_arguments.delta" | "response.function_call_arguments.done" => {
+                if event
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                    || event["type"] == "response.function_call_arguments.done"
+                {
+                    self.progress = true;
+                }
+            }
             "response.audio.delta" => {
                 if let Some(delta) = event["delta"].as_str() {
+                    if !delta.is_empty() {
+                        self.progress = true;
+                    }
                     self.audio.push_str(delta);
                     if self.audio.len() > MAX_LOCAL_MEDIA_BYTES * 2 {
                         bail!("audio output exceeds encoded size limit");
@@ -818,6 +830,7 @@ impl ResponsesDecoder {
                 }
             }
             "response.output_item.done" => {
+                self.progress = true;
                 let item = &event["item"];
                 self.record_item(item, event["output_index"].as_u64(), output)?;
                 self.visible
@@ -2208,8 +2221,8 @@ mod cache_diagnostic_tests {
         let mut chat = Decoder::Chat(ChatDecoder::new(ToolCallLimits::default()));
         let wire = [
             json!({"choices":[{"index":0,"delta":{"reasoning":"step 1"}}]}),
-            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"fs_read","arguments":"{\"path\":"}}]}}]}),
-            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"fs_read","arguments":"\"a.py\"}"}}]},"finish_reason":"tool_calls"}]}),
+            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"ab","type":"function","function":{"name":"fn","arguments":"{"}}]}}]}),
+            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"ab","function":{"name":"fn","arguments":"}"}}]},"finish_reason":"tool_calls"}]}),
             json!({"usage":{"prompt_tokens":120,"completion_tokens":15,"prompt_cache_hit_tokens":96}}),
         ]
         .map(|f| format!("data: {f}\n\n"))
@@ -2233,27 +2246,40 @@ mod cache_diagnostic_tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(call.id, "call_1");
-        assert_eq!(call.name, "fs_read");
-        assert_eq!(call.arguments, "{\"path\":\"a.py\"}");
+        assert_eq!(call.id, "abab");
+        assert_eq!(call.name, "fnfn");
+        assert_eq!(call.arguments, "{}");
 
         let mut responses = Decoder::Responses(ResponsesDecoder::new(ToolCallLimits::default()));
         let large_encrypted = "e".repeat(300 * 1024);
-        let resp_wire = format!(
-            "data: {}\n\ndata: [DONE]\n\n",
+        let resp_wire = [
+            json!({
+                "type": "response.output_item.done",
+                "output_index": 0,
+                "item": {
+                    "type": "reasoning",
+                    "id": "rs_prior",
+                    "summary": [{"type": "summary_text", "text": "prior summary"}],
+                    "encrypted_content": "enc_prior"
+                }
+            }),
             json!({
                 "type": "response.completed",
                 "response": {
                     "id": "resp_large_1",
                     "status": "completed",
                     "output": [
+                        {"type": "reasoning", "id": "rs_prior", "summary": null, "encrypted_content": "enc_prior"},
                         {"type": "reasoning", "id": "rs_large", "summary": null, "encrypted_content": large_encrypted},
                         {"type": "message", "id": "msg_1", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}
                     ],
                     "usage": {"input_tokens": 10, "output_tokens": 2}
                 }
-            })
-        );
+            }),
+        ]
+        .map(|f| format!("data: {f}\n\n"))
+        .join("")
+            + "data: [DONE]\n\n";
         let resp_events = responses.feed(resp_wire.as_bytes()).unwrap();
         let ctx = resp_events
             .iter()
@@ -2262,6 +2288,10 @@ mod cache_diagnostic_tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(ctx["items"][0]["summary"], json!([]));
+        assert_eq!(
+            ctx["items"][0]["summary"],
+            json!([{"type": "summary_text", "text": "prior summary"}])
+        );
+        assert_eq!(ctx["items"][1]["summary"], json!([]));
     }
 }

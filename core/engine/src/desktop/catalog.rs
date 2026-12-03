@@ -61,6 +61,7 @@ fn key(id: &str, revision: &str) -> String {
 #[derive(Clone, Default)]
 pub struct ConfiguredModels {
     pub responses_websocket: bool,
+    pub websocket_provider: Option<(String, String)>,
     pub responses_prompt_cache: bool,
     pub history_thinking: model::HistoryThinking,
     pub summary_reasoning_effort: Option<String>,
@@ -613,8 +614,17 @@ impl Engine {
                                 .is_none_or(|opts| effort == "default" || opts.contains(effort))
                     })
                 });
+            let ws_enabled = protocol == model::ModelProtocol::Responses
+                && configured.responses_websocket
+                && match &configured.websocket_provider {
+                    Some((id, endpoint)) => provider.id == *id && provider.endpoint == *endpoint,
+                    None => configured
+                        .default_model
+                        .as_ref()
+                        .is_some_and(|default| default.provider_id == provider.id),
+                };
             (
-                protocol == model::ModelProtocol::Responses && configured.responses_websocket,
+                ws_enabled,
                 protocol == model::ModelProtocol::Responses && configured.responses_prompt_cache,
                 configured.history_thinking,
                 summary_effort,

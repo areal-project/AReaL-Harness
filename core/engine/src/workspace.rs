@@ -4,9 +4,22 @@ use crate::*;
 use sha2::{Digest, Sha256};
 
 // 缺少完整版本时，首次写只建立稳定的观察窗口；直到模型收到锁内的新读证据才能改动。
+// 按全会话单调条目序号锚定冲突边界，已确认送达的冲突被上下文压缩归档后，新读证据仍能解除门禁。
 pub(crate) enum WorkspaceRecheck {
     OnFirstWrite,
-    ReadAfter(String),
+    ReadAfter { conflict_ordinal: u64 },
+}
+
+fn last_turn_base_ordinal(thread: &Thread) -> u64 {
+    let archived = thread.history_archive.as_ref().map_or(0, |a| a.items);
+    let earlier_hot: u64 = thread
+        .turns
+        .iter()
+        .rev()
+        .skip(1)
+        .map(|t| t.items.len() as u64)
+        .sum();
+    archived + earlier_hot
 }
 
 /// 嵌套叶子不会作为模型的独立 tool 响应回放。从最近一次冲突调用起向前回溯同一 Turn 父链，返回冲突项下标与顶层回执项 ID。
@@ -33,7 +46,17 @@ fn model_receipt_item<'a>(items: &'a [Item], target: &str) -> Option<(usize, &'a
     None
 }
 
+fn record_conflict_anchor(thread: &Thread, call_id: &str) -> (u64, Option<String>) {
+    let base = last_turn_base_ordinal(thread);
+    let items = &thread.turns.last().unwrap().items;
+    match model_receipt_item(items, call_id) {
+        Some((idx, root_id)) => (base + idx as u64, Some(root_id.to_owned())),
+        None => (base + items.len().saturating_sub(1) as u64, None),
+    }
+}
+
 pub(crate) fn accept_workspace_observations(state: &mut State, messages: &[model::Message]) {
+    let base_ordinal = last_turn_base_ordinal(&state.thread);
     let items = &state.thread.turns.last().unwrap().items;
     let active = state.active.as_mut().unwrap();
     // 从末尾反向对齐本轮顶层已完成工具项与已送达模型的 tool 消息，防止模型跨轮复用相同 call_id 时误命中旧轮回执。
@@ -62,35 +85,41 @@ pub(crate) fn accept_workspace_observations(state: &mut State, messages: &[model
             break;
         }
     }
-    if active
-        .workspace_conflict_call
-        .as_deref()
-        .and_then(|id| model_receipt_item(items, id))
-        .is_some_and(|(_, root_id)| observed_items.contains(root_id))
-    {
+    let conflict_observed = if let Some(root_id) = active.workspace_conflict_root_id.as_deref() {
+        observed_items.contains(root_id)
+    } else {
+        active
+            .workspace_conflict_call
+            .as_deref()
+            .and_then(|id| model_receipt_item(items, id))
+            .is_some_and(|(_, root_id)| observed_items.contains(root_id))
+    };
+    if conflict_observed {
         active.workspace_conflict_call = None;
+        active.workspace_conflict_root_id = None;
     }
-    if let Some(WorkspaceRecheck::ReadAfter(conflict)) = &active.workspace_recheck
-        && let Some((start, _)) = model_receipt_item(items, conflict)
-        && items[start + 1..].iter().any(|item| {
-            matches!(
-                item,
-                Item::DynamicToolCall {
-                    id,
-                    tool,
-                    success: Some(true),
-                    execution,
-                    ..
-                } if execution.parent_call_id.is_none()
-                    && execution.outcome == areal_protocol::ToolOutcome::Succeeded
-                    && execution.backend.as_deref() == Some("runtime")
-                    && execution.hooks.is_empty()
-                    && matches!(
-                        tool.as_str(),
-                        "fs_read" | "read_file" | "fs_list" | "fs_stat" | "search_files"
-                    )
-                    && observed_items.contains(id.as_str())
-            )
+    if active.workspace_conflict_call.is_none()
+        && let Some(WorkspaceRecheck::ReadAfter { conflict_ordinal }) = &active.workspace_recheck
+        && items.iter().enumerate().any(|(idx, item)| {
+            base_ordinal + (idx as u64) > *conflict_ordinal
+                && matches!(
+                    item,
+                    Item::DynamicToolCall {
+                        id,
+                        tool,
+                        success: Some(true),
+                        execution,
+                        ..
+                    } if execution.parent_call_id.is_none()
+                        && execution.outcome == areal_protocol::ToolOutcome::Succeeded
+                        && execution.backend.as_deref() == Some("runtime")
+                        && execution.hooks.is_empty()
+                        && matches!(
+                            tool.as_str(),
+                            "fs_read" | "read_file" | "fs_list" | "fs_stat" | "search_files"
+                        )
+                        && observed_items.contains(id.as_str())
+                )
         })
     {
         active.workspace_recheck = None;
@@ -260,14 +289,12 @@ impl Engine {
         &self,
         cell: &Cell,
     ) -> areal_runtime_protocol::Result<()> {
-        if cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .is_some_and(|a| matches!(a.workspace_recheck, Some(WorkspaceRecheck::ReadAfter(_))))
-        {
+        if cell.state.lock().await.active.as_ref().is_some_and(|a| {
+            matches!(
+                a.workspace_recheck,
+                Some(WorkspaceRecheck::ReadAfter { .. })
+            )
+        }) {
             return Err(areal_runtime_protocol::Error::new(
                 areal_runtime_protocol::ErrorCode::Conflict,
                 "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. First inspect current inputs with a directly exposed native file read in a separate model round under the retained lease.",
@@ -397,6 +424,7 @@ impl Engine {
     ) -> Option<areal_runtime_protocol::Error> {
         {
             let mut state = cell.state.lock().await;
+            let (conflict_ordinal, root_id) = record_conflict_anchor(&state.thread, call_id);
             let active = state.active.as_mut().unwrap();
             if matches!(
                 active.workspace_recheck,
@@ -404,7 +432,8 @@ impl Engine {
             ) {
                 active.workspace_lease_pinned = true;
                 active.workspace_conflict_call = Some(call_id.to_owned());
-                active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter(call_id.to_owned()));
+                active.workspace_conflict_root_id = root_id;
+                active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter { conflict_ordinal });
                 active.handles.clear_file_versions();
                 return Some(areal_runtime_protocol::Error::new(
                     areal_runtime_protocol::ErrorCode::Conflict,
@@ -414,12 +443,14 @@ impl Engine {
         }
         let current = self.current_workspace_version(cell).await;
         let mut state = cell.state.lock().await;
+        let (conflict_ordinal, root_id) = record_conflict_anchor(&state.thread, call_id);
         let active = state.active.as_mut().unwrap();
         let Ok(current) = current else {
             active.workspace_lease_pinned = true;
             active.workspace_version.as_ref()?;
             active.workspace_conflict_call = Some(call_id.to_owned());
-            active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter(call_id.to_owned()));
+            active.workspace_conflict_root_id = root_id;
+            active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter { conflict_ordinal });
             active.handles.clear_file_versions();
             return Some(areal_runtime_protocol::Error::new(
                 areal_runtime_protocol::ErrorCode::Conflict,
@@ -436,6 +467,7 @@ impl Engine {
             return None;
         }
         active.workspace_conflict_call = Some(call_id.to_owned());
+        active.workspace_conflict_root_id = root_id;
         Some(areal_runtime_protocol::Error::new(areal_runtime_protocol::ErrorCode::Conflict,
             tools::prefix(&format!("WORKSPACE_CHANGED_BEFORE_EXECUTION: this call was NOT executed. Read current evidence and reconsider; no mutation was replayed. Changed source path examples while this writer yielded: {changes:?}"), 4096).to_owned()))
     }
@@ -578,9 +610,11 @@ mod tests {
             tokio_util::sync::CancellationToken::new(),
             admission,
         );
+        let (conflict_ordinal, root_id) = record_conflict_anchor(&state.thread, "call_0");
         let active = state.active.as_mut().unwrap();
         active.workspace_conflict_call = Some("call_0".into());
-        active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter("call_0".into()));
+        active.workspace_conflict_root_id = root_id;
+        active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter { conflict_ordinal });
 
         // 旧轮次的 call_0/call_1 已在消息中，但冲突的 call_0 尚未送达模型：两者都不得清除。
         let stale_messages = vec![

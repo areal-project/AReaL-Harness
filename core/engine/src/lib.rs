@@ -255,6 +255,7 @@ struct Active {
     workspace_version: Option<workspace::Version>,
     workspace_recheck: Option<workspace::WorkspaceRecheck>,
     workspace_conflict_call: Option<String>,
+    workspace_conflict_root_id: Option<String>,
     // Includes queued model work, tool waits and cleanup. Never wait for this
     // permit during admission: waiting parents must not deadlock their children.
     _admission: OwnedSemaphorePermit,

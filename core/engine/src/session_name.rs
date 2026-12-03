@@ -141,6 +141,7 @@ impl Engine {
                         return Err(invalid("non-text session name"));
                     }
                     ModelEvent::Activity
+                    | ModelEvent::Progress
                     | ModelEvent::Usage(_)
                     | ModelEvent::ReasoningDelta { .. }
                     | ModelEvent::ProviderContext(_) => {}

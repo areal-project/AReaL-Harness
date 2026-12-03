@@ -122,16 +122,14 @@ pub(crate) fn side_file_tool(name: &str, backend: &registry::Backend) -> bool {
     matches!(name, "fs_read" | "fs_list" | "fs_stat" | "search_files")
         && matches!(backend, registry::Backend::Builtin)
 }
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct CausalVersionConflict(pub String);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AutoFileVersion {
-    Valid {
-        alias: String,
-        hash: String,
-        settled_seq: u64,
-    },
-    Conflicted {
-        settled_seq: u64,
-    },
+    Valid { hash: String, settled_seq: u64 },
+    Conflicted { settled_seq: u64 },
 }
 
 #[derive(Default)]
@@ -145,10 +143,11 @@ pub(crate) struct Handles {
     cursors: BTreeMap<String, (String, String)>,
     versions: BTreeMap<String, (String, String)>,
     version_order: std::collections::VecDeque<String>,
-    // 记录按因果序而非完成序演进的自动版本，重叠读取若观察到不同摘要则标记冲突。
+    // 记录按因果序而非完成序演进的自动版本，与显式别名 FIFO 独立；淘汰旧路径时推进水位线阻止旧在途读重建自动版本。
     auto_versions: BTreeMap<String, AutoFileVersion>,
     version_seq: u64,
     cleared_version_seq: u64,
+    evicted_version_seq: u64,
     process_snapshots: BTreeMap<String, Value>,
     verification: BTreeMap<String, String>,
     pub(crate) pending_verifications: HashSet<String>,
@@ -172,6 +171,7 @@ impl Handles {
         self.auto_versions.clear();
         self.version_seq = self.version_seq.saturating_add(1);
         self.cleared_version_seq = self.version_seq;
+        self.evicted_version_seq = self.version_seq;
     }
 
     fn resolve(&self, name: &str, args: &mut Value, runtime: &RuntimeConfig) -> anyhow::Result<()> {
@@ -227,9 +227,10 @@ impl Handles {
                     args["expectedSha256"] = json!(hash);
                 }
                 Some(AutoFileVersion::Conflicted { .. }) => {
-                    anyhow::bail!(
+                    return Err(CausalVersionConflict(format!(
                         "concurrent reads observed conflicting versions of {path}; read_file it again or supply an explicit fileVersion before editing"
-                    );
+                    ))
+                    .into());
                 }
                 None if name == "fs_write" => {
                     // No known version only authorizes creation, never overwrite.
@@ -321,32 +322,22 @@ impl Handles {
             self.version_order.push_back(alias.clone());
             while self.version_order.len() > 128 {
                 let evicted = self.version_order.pop_front().unwrap();
-                if let Some((evicted_path, _)) = self.versions.remove(&evicted)
-                    && matches!(
-                        self.auto_versions.get(&evicted_path),
-                        Some(AutoFileVersion::Valid { alias: current, .. }) if current == &evicted
-                    )
-                {
-                    self.auto_versions.remove(&evicted_path);
-                }
+                self.versions.remove(&evicted);
             }
             self.version_seq = self.version_seq.saturating_add(1);
             let settled_seq = self.version_seq;
             if started_after >= self.cleared_version_seq {
                 let next = match self.auto_versions.get(&path) {
-                    None => AutoFileVersion::Valid {
-                        alias: alias.clone(),
-                        hash,
-                        settled_seq,
-                    },
+                    None if started_after < self.evicted_version_seq => {
+                        AutoFileVersion::Conflicted { settled_seq }
+                    }
+                    None => AutoFileVersion::Valid { hash, settled_seq },
                     Some(AutoFileVersion::Valid {
                         hash: prev_hash,
                         settled_seq: prev_seq,
-                        ..
                     }) => {
                         if started_after >= *prev_seq || prev_hash == &hash {
                             AutoFileVersion::Valid {
-                                alias: alias.clone(),
                                 hash,
                                 settled_seq: (*prev_seq).max(settled_seq),
                             }
@@ -360,11 +351,7 @@ impl Handles {
                         settled_seq: prev_seq,
                     }) => {
                         if started_after >= *prev_seq {
-                            AutoFileVersion::Valid {
-                                alias: alias.clone(),
-                                hash,
-                                settled_seq,
-                            }
+                            AutoFileVersion::Valid { hash, settled_seq }
                         } else {
                             AutoFileVersion::Conflicted {
                                 settled_seq: (*prev_seq).max(settled_seq),
@@ -374,7 +361,7 @@ impl Handles {
                 };
                 self.auto_versions.insert(path.clone(), next);
                 while self.auto_versions.len() > 256 {
-                    let Some(oldest) = self
+                    let Some((oldest, oldest_seq)) = self
                         .auto_versions
                         .iter()
                         .filter(|(k, _)| *k != &path)
@@ -382,10 +369,17 @@ impl Handles {
                             AutoFileVersion::Valid { settled_seq, .. } => (0u8, *settled_seq),
                             AutoFileVersion::Conflicted { settled_seq } => (1u8, *settled_seq),
                         })
-                        .map(|(k, _)| k.clone())
+                        .map(|(k, entry)| {
+                            let seq = match entry {
+                                AutoFileVersion::Valid { settled_seq, .. }
+                                | AutoFileVersion::Conflicted { settled_seq } => *settled_seq,
+                            };
+                            (k.clone(), seq)
+                        })
                     else {
                         break;
                     };
+                    self.evicted_version_seq = self.evicted_version_seq.max(oldest_seq);
                     self.auto_versions.remove(&oldest);
                 }
             }
@@ -960,7 +954,7 @@ impl Engine {
         remaining: usize,
     ) -> anyhow::Result<usize> {
         let settled = self
-            .start_tool(cell, cancel, call, remaining, None, None, None)
+            .start_tool(cell, cancel, call, remaining, None, None)
             .await?
             .await?;
         match settled {
@@ -980,7 +974,6 @@ impl Engine {
         remaining: usize,
         started: Option<tokio::sync::oneshot::Sender<()>>,
         parent_call_id: Option<String>,
-        version_baseline: Option<u64>,
     ) -> anyhow::Result<tokio::sync::oneshot::Receiver<anyhow::Result<usize>>> {
         anyhow::ensure!(
             remaining >= self.tool_output_budget(cell, &call).await,
@@ -997,8 +990,7 @@ impl Engine {
                 !active.sealed && !cancel.is_cancelled(),
                 admission::not_sent("cancelled before tool task admission")
             );
-            let version_baseline =
-                version_baseline.unwrap_or_else(|| active.handles.snapshot_version_seq());
+            let version_baseline = active.handles.snapshot_version_seq();
             active.tools.spawn(
                 async move {
                     let result = std::panic::AssertUnwindSafe(engine.tool_owned(

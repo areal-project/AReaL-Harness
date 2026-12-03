@@ -538,46 +538,100 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
         .filter_map(|part| part["text"].as_str())
         .map(str::len)
         .sum();
-    if selected_bytes <= MAX_RESULT {
-        return None;
-    }
-    let demands: Vec<usize> = parts
+    let optional_indices: Vec<usize> = parts
         .iter()
         .enumerate()
-        .filter_map(|(index, part)| {
-            (index > 0)
-                .then(|| part["text"].as_str().map(str::len))
-                .flatten()
-        })
+        .filter_map(|(index, part)| (index > 0 && part["text"].is_string()).then_some(index))
         .collect();
-    let footer = json!({"type":"inputText","text":json!({
-        "selectedOutputTruncated":true,"selectedOutputBytes":selected_bytes,"rawResult":reference,
-        "note":"Execution completed as recorded above. Full selected output is saved; use read_tool_result with this resultId if needed. Do not repeat completed effects to recover output."
-    }).to_string()});
-    // 按注水法公平分配各观察配额，避免首项吃光预算后丢弃末尾证据或 collect 终态。
-    for total in [MAX_RESULT, MAX_RESULT * 3 / 4, MAX_RESULT / 2, 4096, 1024] {
-        let budgets = output::fair_budgets(total, &demands);
-        let mut budget_iter = budgets.into_iter();
-        let mut preview = Vec::with_capacity(parts.len() + 1);
-        for (index, part) in parts.iter().enumerate() {
-            // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
-            let Some(text) = part["text"].as_str().filter(|_| index > 0) else {
-                preview.push(part.clone());
-                continue;
-            };
-            let budget = budget_iter.next().unwrap_or(0);
-            let mut selected = part.clone();
-            selected["text"] = json!(shorten_program_text(text, budget));
-            preview.push(selected);
+    // 即使单个文本段都很短，过多可选段也会令 JSON 包装突破展示目标；两类超标都触发有界预览。
+    if selected_bytes <= MAX_RESULT && raw.to_string().len() <= 19_500 {
+        return None;
+    }
+    let make_footer = |omitted: usize| {
+        let mut obj = json!({
+            "selectedOutputTruncated": true,
+            "selectedOutputBytes": selected_bytes,
+            "rawResult": reference,
+            "note": "Execution completed as recorded above. Full selected output is saved; use read_tool_result with this resultId if needed. Do not repeat completed effects to recover output."
+        });
+        if omitted > 0 {
+            obj["omittedItems"] = json!(omitted);
         }
-        preview.push(footer.clone());
-        let mut value = raw.clone();
-        value["contentItems"] = json!(preview);
-        if value.to_string().len() <= 19_500 || total == 1024 {
-            return Some(value);
+        json!({"type": "inputText", "text": obj.to_string()})
+    };
+    let mandatory_only = {
+        let mut preview = Vec::new();
+        for (index, part) in parts.iter().enumerate() {
+            if index == 0 || !part["text"].is_string() {
+                preview.push(part.clone());
+            }
+        }
+        preview.push(make_footer(optional_indices.len()));
+        let mut base = raw.clone();
+        base["contentItems"] = json!(preview);
+        base
+    };
+    let mandatory_len = mandatory_only.to_string().len();
+    let target_limit = 19_500usize.max(mandatory_len);
+    let available = 19_500usize.saturating_sub(mandatory_len);
+    // 每条可选 inputText 段至少需要约 56 字节 JSON 结构与最小摘要；超出容量的中间段合并计入 omittedItems，优先保留首尾观察。
+    let max_kept = (available / 64).min(optional_indices.len());
+    for cap_items in [max_kept, max_kept / 2, 16.min(max_kept), 4.min(max_kept), 0] {
+        let kept_set: std::collections::HashSet<usize> = if cap_items >= optional_indices.len() {
+            optional_indices.iter().copied().collect()
+        } else if cap_items == 0 {
+            std::collections::HashSet::new()
+        } else {
+            let head_n = cap_items.div_ceil(2);
+            let tail_n = cap_items - head_n;
+            optional_indices[..head_n]
+                .iter()
+                .chain(&optional_indices[optional_indices.len() - tail_n..])
+                .copied()
+                .collect()
+        };
+        let omitted = optional_indices.len().saturating_sub(kept_set.len());
+        let kept_demands: Vec<usize> = optional_indices
+            .iter()
+            .filter(|idx| kept_set.contains(idx))
+            .map(|&idx| parts[idx]["text"].as_str().unwrap_or_default().len())
+            .collect();
+        let wrapper_cost = kept_demands.len().saturating_mul(48);
+        let text_pool = available.saturating_sub(wrapper_cost);
+        for total in [
+            text_pool,
+            text_pool * 3 / 4,
+            text_pool / 2,
+            1024.min(text_pool),
+            0,
+        ] {
+            let budgets = output::fair_budgets(total, &kept_demands);
+            let mut budget_iter = budgets.into_iter();
+            let mut preview = Vec::with_capacity(kept_set.len() + 4);
+            for (index, part) in parts.iter().enumerate() {
+                // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
+                if index == 0 || !part["text"].is_string() {
+                    preview.push(part.clone());
+                    continue;
+                }
+                if !kept_set.contains(&index) {
+                    continue;
+                }
+                let text = part["text"].as_str().unwrap_or_default();
+                let budget = budget_iter.next().unwrap_or(0);
+                let mut selected = part.clone();
+                selected["text"] = json!(shorten_program_text(text, budget));
+                preview.push(selected);
+            }
+            preview.push(make_footer(omitted));
+            let mut value = raw.clone();
+            value["contentItems"] = json!(preview);
+            if value.to_string().len() <= target_limit {
+                return Some(value);
+            }
         }
     }
-    None
+    Some(mandatory_only)
 }
 
 fn coordination_handoff_preview(value: &Value) -> Option<Value> {
@@ -967,6 +1021,42 @@ mod tests {
             .unwrap();
         assert_eq!(unshortened.value, raw);
         assert!(unshortened.snapshot.is_none());
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn program_preview_bounds_total_serialized_bytes_across_many_short_text_observations() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = Engine::open(directory.path(), Arc::new(NoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let mut content_items = vec![
+            json!({"type":"inputText","text":json!({"children":[{"itemId":"c1","outcome":"succeeded"}]}).to_string()}),
+            json!({"type":"inputText","text":"x".repeat(32768)}),
+        ];
+        for i in 0..1600 {
+            content_items.push(json!({"type":"inputText","text":format!("obs-{i}")}));
+        }
+        let raw = json!({"contentItems": content_items});
+        let prepared = engine
+            .prepare_program_result(&cell, "many-segments", &raw)
+            .await
+            .unwrap();
+        let encoded_len = prepared.value.to_string().len();
+        assert!(
+            encoded_len <= 19_500,
+            "program_preview exceeded target budget: {encoded_len} bytes"
+        );
+        let footer_text = prepared.value["contentItems"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["text"]
+            .as_str()
+            .unwrap();
+        let footer_json: Value = serde_json::from_str(footer_text).unwrap();
+        assert!(footer_json["omittedItems"].as_u64().unwrap_or(0) > 0);
+        assert!(prepared.snapshot.is_some());
         engine.shutdown().await;
     }
 

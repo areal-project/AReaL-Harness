@@ -237,6 +237,32 @@ impl HttpModel {
                 }
                 Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
                     let status = reqwest::StatusCode::from_u16(response.status().as_u16()).unwrap();
+                    let request_id = response
+                        .headers()
+                        .get("x-request-id")
+                        .and_then(|v| v.to_str().ok())
+                        .filter(|v| {
+                            !v.is_empty()
+                                && v.len() <= 128
+                                && v.bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                        })
+                        .map(str::to_owned);
+                    let detail = response
+                        .body()
+                        .as_deref()
+                        .filter(|bytes| bytes.len() <= 64 * 1024)
+                        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+                        .map(|value| {
+                            StreamError::from_value(
+                                value.get("error").unwrap_or(&value),
+                                "http_error",
+                            )
+                        });
+                    if let Some(detail) = &detail {
+                        audit.save_error_detail(&detail.private_detail.0);
+                        audit.value["streamError"] = json!(detail);
+                    }
                     audit.value["httpStatus"] = json!(status.as_u16());
                     audit.value["outcome"] = json!("failed");
                     audit.value["error"] = json!("websocket handshake rejected");
@@ -244,13 +270,17 @@ impl HttpModel {
                         reqwest::StatusCode::REQUEST_TIMEOUT => {
                             ModelFailure::ResponseTimeout.into()
                         }
-                        reqwest::StatusCode::TOO_MANY_REQUESTS => ModelFailure::RateLimited.into(),
+                        reqwest::StatusCode::TOO_MANY_REQUESTS
+                            if !detail.as_ref().is_some_and(permanent_quota_exhausted) =>
+                        {
+                            ModelFailure::RateLimited.into()
+                        }
                         s if s.is_server_error() => ModelFailure::Unavailable.into(),
                         _ => HttpFailure {
-                            request_id: None,
+                            request_id,
                             guidance: "",
                             status,
-                            detail: None,
+                            detail,
                         }
                         .into(),
                     };
@@ -436,7 +466,9 @@ impl HttpModel {
                             }
                             state.complete = true;
                         }
-                        if events.is_empty() {
+                        if state.decoder.take_progress() {
+                            events.push(ModelEvent::Progress);
+                        } else if events.is_empty() {
                             events.push(ModelEvent::Activity);
                         }
                         Ok(events)
@@ -901,6 +933,97 @@ mod rejection_tests {
             401
         );
         assert!(!error.to_string().contains("private"));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn permanent_quota_429_does_not_retry_across_http_retries_or_websocket_handshake() {
+        use axum::http::StatusCode;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let post_calls = Arc::new(AtomicUsize::new(0));
+        let seen_posts = post_calls.clone();
+        let app = Router::new().route(
+            "/",
+            get(|| async {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    json!({"error":{"code":"insufficient_quota","message":"private-balance-detail"}})
+                        .to_string(),
+                )
+            })
+            .post(move || {
+                let seen_posts = seen_posts.clone();
+                async move {
+                    seen_posts.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        json!({"error":{"code":"insufficient_quota","message":"private-balance-detail"}})
+                            .to_string(),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // 1) HTTP max_retries=2 下遇到 429 insufficient_quota 只允许发送 1 次 POST，且不归类为可重试网络错误。
+        let mut http_model = HttpModel::with_protocol(
+            format!("http://{addr}/"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            max_retries: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        http_model.client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http_err = http_model
+            .chat(vec![Message::text("user", "hello")], vec![])
+            .await
+            .err()
+            .expect("must reject HTTP 429 insufficient_quota");
+        assert_eq!(
+            post_calls.load(Ordering::SeqCst),
+            1,
+            "permanent 429 insufficient_quota must not be retried by HttpModel max_retries"
+        );
+        assert!(!is_network_error(&http_err));
+        assert_eq!(
+            terminal_outcome(&http_err).unwrap().code,
+            "LLM_RESPONSE_FAILED"
+        );
+
+        // 2) WebSocket 握手遇到 429 insufficient_quota 同样不得分类为可重试网络错误。
+        let ws_model = HttpModel::with_protocol(
+            format!("http://{addr}/"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            responses_websocket: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let ws_err = ws_model
+            .chat(vec![Message::text("user", "hello")], vec![])
+            .await
+            .err()
+            .expect("must reject WS 429 insufficient_quota");
+        assert!(
+            !is_network_error(&ws_err),
+            "WS 429 insufficient_quota must not be classified as retryable network error"
+        );
+        assert_eq!(
+            terminal_outcome(&ws_err).unwrap().code,
+            "LLM_RESPONSE_FAILED"
+        );
+        assert!(!ws_err.to_string().contains("private-balance-detail"));
         server.abort();
     }
 }

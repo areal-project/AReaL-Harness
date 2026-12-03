@@ -245,7 +245,10 @@ impl Operation {
             self.record_usage(usage);
             return;
         }
-        if self.span.is_disabled() || self.truncated || matches!(event, ModelEvent::Activity) {
+        if self.span.is_disabled()
+            || self.truncated
+            || matches!(event, ModelEvent::Activity | ModelEvent::Progress)
+        {
             return;
         }
         if self.output.is_none() {
@@ -413,7 +416,7 @@ impl Serialize for EventPart<'_> {
                 map.serialize_entry("mime_type", mime_type)?;
                 map.serialize_entry("content", &Base64(data))?;
             }
-            ModelEvent::Activity | ModelEvent::Usage(_) => unreachable!(),
+            ModelEvent::Activity | ModelEvent::Progress | ModelEvent::Usage(_) => unreachable!(),
         }
         map.end()
     }

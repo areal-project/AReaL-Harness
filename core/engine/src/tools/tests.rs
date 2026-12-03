@@ -1012,6 +1012,31 @@ async fn aliases_reject_cross_process_cursor_and_cross_file_version() {
         .resolve("fs_write", &mut implicit_after_failure, &runtime)
         .unwrap();
     assert_eq!(implicit_after_failure["expectedSha256"], "b".repeat(64));
+    // 256 路径容量淘汰推进水位后，更早启动的迟到读取不得在缺项上重新建立自动推导。
+    let stale_start = handles.version_seq;
+    for idx in 0..260 {
+        let mut v = json!({"sha256":format!("{:064x}", idx + 100)});
+        handles.expose(
+            "fs_read",
+            &json!({"path":format!("cap-{idx}.py")}),
+            &mut v,
+            &runtime,
+        );
+    }
+    let mut late_evicted = json!({"sha256":"d".repeat(64)});
+    handles.expose_causal(
+        "fs_read",
+        &json!({"path":"cap-0.py"}),
+        &mut late_evicted,
+        &runtime,
+        stale_start,
+        true,
+    );
+    let mut blocked_evicted = json!({"path":"cap-0.py","text":"must-conflict"});
+    let err = handles
+        .resolve("fs_write", &mut blocked_evicted, &runtime)
+        .unwrap_err();
+    assert!(err.is::<CausalVersionConflict>());
     assert!(
         Handles::default()
             .resolve("read_process", &mut result, &runtime)

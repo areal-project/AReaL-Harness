@@ -1179,18 +1179,29 @@ impl Engine {
                 }
             }
         }
-        let pending_skill_loads: HashSet<String> = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|a| a.pending_skill_loads.keys().cloned().collect())
-            .unwrap_or_default();
+        let (pending_skill_loads, pending_conflict_root): (HashSet<String>, Option<String>) = {
+            let state = cell.state.lock().await;
+            match &state.active {
+                Some(a) => (
+                    a.pending_skill_loads.keys().cloned().collect(),
+                    a.workspace_conflict_call
+                        .is_some()
+                        .then(|| a.workspace_conflict_root_id.clone())
+                        .flatten(),
+                ),
+                None => Default::default(),
+            }
+        };
         let pending_skill = items
             .iter()
             .position(|item| pending_skill_loads.contains(item.id()));
         if let Some(index) = pending_skill {
+            boundaries.retain(|(cut, _, _)| *cut <= index);
+        }
+        let pending_conflict = pending_conflict_root
+            .as_deref()
+            .and_then(|root_id| items.iter().position(|item| item.id() == root_id));
+        if let Some(index) = pending_conflict {
             boundaries.retain(|(cut, _, _)| *cut <= index);
         }
         let unresolved = items.iter().position(|item| {
@@ -1269,6 +1280,7 @@ impl Engine {
             && matches!(items.last(), Some(Item::DynamicToolCall { status, .. }) if *status != areal_protocol::ToolStatus::InProgress)
             && unresolved.is_none()
             && pending_skill.is_none()
+            && pending_conflict.is_none()
         {
             candidates.push(items.len());
         }
@@ -1503,7 +1515,7 @@ impl Engine {
                         let Some(event) = event else { break; };
                         let event = event?;
                         self.trace_content(cell, &mut summary_trace, &event).await?;
-                        if !matches!(event, ModelEvent::Activity) {
+                        if event.is_substantive_progress() {
                             response_deadline.observe_event();
                         }
                         request.observe(&event);
@@ -1524,7 +1536,7 @@ impl Engine {
                                 rejected_tools.push(json!({"name":call.name,"arguments":tools::prefix(&call.arguments,4096)}));
                                 anyhow::bail!("context summary must be text without tools");
                             }
-                            ModelEvent::Activity | ModelEvent::ProviderContext(_) | ModelEvent::ReasoningDelta { .. } => {}
+                            ModelEvent::Activity | ModelEvent::Progress | ModelEvent::ProviderContext(_) | ModelEvent::ReasoningDelta { .. } => {}
                             ModelEvent::Binary { .. } => { validation_failed = true; anyhow::bail!("context summary must be text"); },
                         }
                     }

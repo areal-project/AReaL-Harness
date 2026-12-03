@@ -325,6 +325,7 @@ impl Engine {
             workspace_version: None,
             workspace_recheck: None,
             workspace_conflict_call: None,
+            workspace_conflict_root_id: None,
             _admission: admission,
             id: turn.id.clone(),
             cancel: cancel.clone(),

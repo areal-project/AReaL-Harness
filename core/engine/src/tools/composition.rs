@@ -18,7 +18,6 @@ impl Engine {
         call: ToolCall,
         reservation: usize,
         ready: Option<oneshot::Sender<()>>,
-        version_baseline: Option<u64>,
     ) -> rt::Result<oneshot::Receiver<anyhow::Result<usize>>> {
         if reservation < self.tool_output_budget(invocation.cell, &call).await {
             return Err(rt::Error::new(
@@ -62,7 +61,6 @@ impl Engine {
             reservation,
             ready,
             Some(invocation.call.id.clone()),
-            version_baseline,
         )
         .await
         .map_err(|e| {
@@ -137,7 +135,7 @@ impl Engine {
         }
         let call_id = call.id.clone();
         let mut child = self
-            .start_nested_tool(invocation, cancel, call, *remaining, None, None)
+            .start_nested_tool(invocation, cancel, call, *remaining, None)
             .await?;
         let (result, timed_out) = tokio::select! {biased;
             value = &mut child => (value,false),

@@ -158,13 +158,6 @@ impl Engine {
         owner: &mut ReadOwner<'_>,
     ) -> anyhow::Result<ParallelReadResult> {
         let finite = self.limits.max_output_bytes != 0;
-        let version_baseline = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|active| active.handles.snapshot_version_seq());
         let mut available = remaining;
         let mut pending = FuturesUnordered::new();
         let mut repeat_keys = BTreeMap::new();
@@ -254,26 +247,11 @@ impl Engine {
                                 *limit == 0 || **tool_count <= *limit,
                                 "turn tool-call limit exceeded"
                             );
-                            self.start_tool(
-                                cell,
-                                cancel,
-                                call,
-                                reservation,
-                                Some(started),
-                                None,
-                                version_baseline,
-                            )
-                            .await
+                            self.start_tool(cell, cancel, call, reservation, Some(started), None)
+                                .await
                         }
                         ReadOwner::Program { invocation, .. } => Ok(self
-                            .start_nested_tool(
-                                invocation,
-                                cancel,
-                                call,
-                                reservation,
-                                Some(started),
-                                version_baseline,
-                            )
+                            .start_nested_tool(invocation, cancel, call, reservation, Some(started))
                             .await?),
                     }
                 }
