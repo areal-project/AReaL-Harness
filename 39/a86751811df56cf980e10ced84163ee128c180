@@ -1,0 +1,63 @@
+core/engine/src/context.rs
+  s_67abd573754a9d::t_c661fe171e3059 1506-1508
+core/engine/src/desktop/catalog.rs
+  s_fb084ebaac76a2::t_800a2184f1b32e 497-504,513-523,562-633
+core/engine/src/desktop/mod.rs
+  s_67abd573754a9d::t_2a6316a1c4e4e3 55,77
+core/engine/src/desktop/model_configuration.rs
+  s_fb084ebaac76a2::t_d109a89984b5e0 80-81
+core/engine/src/generation.rs
+  s_67abd573754a9d::t_26aec931dfe02f 23,28,1153-1154,1172-1173,1195-1196,1223-1224,1527-1528,1625-1626,1649-1652
+core/engine/src/model.rs
+  s_67abd573754a9d::t_a5d8080668a71c 143-144,243-247,270-285,303,1465-1467,1475,2245-2250
+core/engine/src/model/decoder.rs
+  s_fb084ebaac76a2::t_5291cc0f6f0a33 231-236,242,252,289-299,437,574-584,934-935,976,2205-2266
+core/engine/src/model/websocket.rs
+  s_67abd573754a9d::t_93ada910608357 136-146
+core/engine/src/prompt_prediction.rs
+  s_fb084ebaac76a2::t_06ebbfdc478c66 128,130
+core/engine/src/tools.rs
+  s_fb084ebaac76a2::t_aae93abfba55cb 125-136,148-151,165-168,172-174,225-242,248,250-261,316-317,320-387,457-462,959-960,962-969,971,980,997-998,1008,1024,1033,1085-1094,1108,1117,1502-1529,1531,1534,1536
+core/engine/src/tools/output.rs
+  s_fb084ebaac76a2::t_03d8ea9ea87f1b 122-156,165-167,169,171-175,177,181,311-330
+core/engine/src/tools/results.rs
+  s_fb084ebaac76a2::t_80b081d7259a61 368,374,378-381,489-532,544-553,556-580,927
+core/engine/src/tools/scheduling.rs
+  s_fb084ebaac76a2::t_f79615df636688 161-167,257-266,269-276,315,387-438
+core/engine/tests/model_timeouts.rs
+  s_fb084ebaac76a2::t_0581a74f281757 133-192
+core/engine/tests/tool_scheduling.rs
+  s_fb084ebaac76a2::t_efa885f5c150e8 201-216,218,1562-1651
+docs/api/core.en.md
+  s_67abd573754a9d::t_54075db30421fc 571
+docs/api/core.md
+  s_67abd573754a9d::t_35072f95cba2d9 580
+runtime/fs-helper/src/lib.rs
+  s_fb084ebaac76a2::t_a198cab8fa7e97 286,374-420
+runtime/fs-helper/src/search.rs
+  s_fb084ebaac76a2::t_a96ed368e3a94a 168-169,172-175,177-201,207-210,259-305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "39a86751811df56cf980e10ced84163ee128c180",
+  "prompts": {},
+  "sessions": {
+    "s_67abd573754a9d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1fbf0-2535-7862-a075-b7911b2c5095",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    },
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
