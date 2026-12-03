@@ -245,11 +245,11 @@ impl Engine {
         self.trace_finish(cell, trace, Some(code)).await
     }
     #[cfg(test)]
-    async fn final_answer_checkpoint(cell: &Cell, accepted: bool) {
+    pub(super) async fn model_admission_checkpoint(cell: &Cell, point: ModelAdmissionPoint) {
         let gate = {
             let mut state = cell.state.lock().await;
-            let gate = &mut state.active.as_mut().unwrap().final_answer_gate;
-            if gate.as_ref().is_none_or(|g| g.0 != accepted) {
+            let gate = &mut state.active.as_mut().unwrap().model_admission_gate;
+            if gate.as_ref().is_none_or(|g| g.0 != point) {
                 return;
             }
             gate.take().unwrap()
@@ -372,7 +372,6 @@ impl Engine {
         let interrupt_for_steer = model.goal_id().is_none();
         let mut text_output_bytes = 0;
         let mut media_output_bytes = 0;
-        let mut tool_count = 0;
         let mut completion_retries = 0;
         let mut goal_report_only = false;
         let mut goal_report_rounds = 0;
@@ -462,7 +461,7 @@ impl Engine {
                     .then(|| state.thread.id.clone())
             };
             while steer.try_recv().is_ok() {}
-            let (configuration, thread) = {
+            let (configuration, thread, tool_count) = {
                 let state = cell.state.lock().await;
                 (
                     state
@@ -472,6 +471,7 @@ impl Engine {
                         .and_then(|t| t.configuration.clone())
                         .unwrap_or_default(),
                     state.thread.clone(),
+                    state.active.as_ref().unwrap().tool_calls,
                 )
             };
             // 报告是否缺失与通用恢复额度无关；报告成功后由既有 Turn/Goal 提交链结算。
@@ -1088,6 +1088,7 @@ impl Engine {
                         ) => match next { Ok(next) => next, Err(_) => Some(Err(response_deadline.idle_error("model"))) },
                     };
                     let Some(delta) = next else {
+                        let mut response = operation.pending_response();
                         // 只有成功消费本请求之后才允许常规历史压缩；网络失败不能视为已读。
                         if let Some(active) = cell.state.lock().await.active.as_mut() {
                             active.pending_skill_loads.clear();
@@ -1101,8 +1102,7 @@ impl Engine {
                                     .any(|tool| tool["function"]["name"] == call.name)
                             })
                         {
-                            operation.finish(Some("unexpected_report_tool"));
-                            drop(operation);
+                            response.settle(Some("unexpected_report_tool"));
                             drop(model_span);
                             drop(stream);
                             let error = anyhow::Error::new(crate::outcome::goal_report_missing(
@@ -1158,7 +1158,7 @@ impl Engine {
                             && completion_retries < self.limits.max_completion_retries;
                         drop(state);
                         // 明确拒收的响应仍保留观测内容，但不能成为可蒸馏的 accepted completion。
-                        operation.finish(if steered {
+                        let early_rejection = if steered {
                             Some("completion_steered")
                         } else if report_phase {
                             Some("missing_goal_report")
@@ -1170,8 +1170,10 @@ impl Engine {
                             Some("missing_goal_report")
                         } else {
                             None
-                        });
-                        drop(operation);
+                        };
+                        if early_rejection.is_some() {
+                            response.settle(early_rejection);
+                        }
                         drop(model_span);
                         // The shared model pool owns a permit in the stream itself.
                         // Release both permits before tools or child/group joins.
@@ -1296,8 +1298,9 @@ impl Engine {
                             drop(permit);
                             complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
                             let reports = tokio::select! { biased;
-                                _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
+                                _ = cancel.cancelled() => { response.settle(Some("cancelled")); anyhow::bail!(crate::outcome::TurnCancelled) },
                                 _ = steer.recv() => {
+                                    response.settle(Some("completion_steered"));
                                     complete_item(cell, &thread_id, &turn_id, &item_id).await;
                                     continue 'restart;
                                 },
@@ -1315,8 +1318,9 @@ impl Engine {
                                 || self.automatic_workgroups.get().is_some()
                             {
                                 let reports = tokio::select! { biased;
-                                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
+                                    _ = cancel.cancelled() => { response.settle(Some("cancelled")); anyhow::bail!(crate::outcome::TurnCancelled) },
                                     _ = steer.recv() => {
+                                        response.settle(Some("completion_steered"));
                                         complete_item(cell, &thread_id, &turn_id, &item_id).await;
                                         continue 'restart;
                                     },
@@ -1398,16 +1402,22 @@ impl Engine {
                                 continue 'restart;
                             }
                             #[cfg(test)]
-                            Self::final_answer_checkpoint(cell, false).await;
+                            Self::model_admission_checkpoint(
+                                cell,
+                                ModelAdmissionPoint::Final(false),
+                            )
+                            .await;
                             {
                                 let mut state = cell.state.lock().await;
                                 // 与 stop/steer 准入共用同一把锁，迟到的旧回答不能跨过已受理的操作。
-                                anyhow::ensure!(
-                                    !cancel.is_cancelled(),
-                                    crate::outcome::TurnCancelled
-                                );
+                                if cancel.is_cancelled() {
+                                    drop(state);
+                                    response.settle(Some("cancelled"));
+                                    anyhow::bail!(crate::outcome::TurnCancelled);
+                                }
                                 if steer.try_recv().is_ok() {
                                     drop(state);
+                                    response.settle(Some("completion_steered"));
                                     complete_item(cell, &thread_id, &turn_id, &item_id).await;
                                     continue 'restart;
                                 }
@@ -1427,8 +1437,13 @@ impl Engine {
                                 active.sealed = true;
                                 active.final_answer_accepted = true;
                             }
+                            response.settle(None);
                             #[cfg(test)]
-                            Self::final_answer_checkpoint(cell, true).await;
+                            Self::model_admission_checkpoint(
+                                cell,
+                                ModelAdmissionPoint::Final(true),
+                            )
+                            .await;
                             complete_item(cell, &thread_id, &turn_id, &item_id).await;
                             return Ok(());
                         }
@@ -1441,6 +1456,7 @@ impl Engine {
                         let mut calls = calls.into_iter().peekable();
                         while let Some(call) = calls.next() {
                             if !steer.is_empty() {
+                                response.settle(Some("completion_steered"));
                                 continue 'restart;
                             }
                             let mut batch = vec![call];
@@ -1465,8 +1481,7 @@ impl Engine {
                                         cell,
                                         cancel,
                                         batch,
-                                        &mut tool_count,
-                                        steer,
+                                        (steer, &mut response),
                                         (
                                             tool_limit,
                                             self.limits.remaining_output_bytes(text_output_bytes),
@@ -1497,18 +1512,28 @@ impl Engine {
                                 ));
                                 break;
                             }
-                            self.reserve_agent_tool_call(cell)?;
-                            tool_count += 1;
-                            cell.state.lock().await.active.as_mut().unwrap().tool_calls =
-                                tool_count;
-                            anyhow::ensure!(
-                                tool_limit == 0 || tool_count <= tool_limit,
-                                "turn tool-call limit exceeded"
-                            );
-                            text_output_bytes += self.tool(cell, cancel, call, remaining).await?;
-                            // 编排叶子占用同一个 Turn 工具预算，不能在下次模型响应覆盖回旧计数。
-                            tool_count =
-                                cell.state.lock().await.active.as_ref().unwrap().tool_calls;
+                            let tool = match self
+                                .start_tool(
+                                    cell,
+                                    cancel,
+                                    call,
+                                    remaining,
+                                    None,
+                                    tools::ToolOrigin::Model {
+                                        steer,
+                                        limit: tool_limit,
+                                        response: &mut response,
+                                    },
+                                )
+                                .await
+                            {
+                                Err(error) if error.is::<tools::ResponseSteered>() => {
+                                    response.settle(Some("completion_steered"));
+                                    continue 'restart;
+                                }
+                                result => result?,
+                            };
+                            text_output_bytes += tool.await??;
                         }
                         continue 'restart;
                     };

@@ -822,6 +822,20 @@ fn creates_child_execution(name: &str, backend: &Backend) -> bool {
     }
 }
 
+pub(super) enum ToolOrigin<'a> {
+    Direct,
+    Nested(String),
+    Model {
+        steer: &'a mpsc::Receiver<bool>,
+        limit: usize,
+        response: &'a mut trajectory::PendingResponse,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("steering was admitted before tool dispatch")]
+pub(super) struct ResponseSteered;
+
 impl Engine {
     pub(super) async fn tool_output_budget(&self, cell: &Cell, call: &ToolCall) -> usize {
         skill::output_budget(cell, call).await
@@ -833,18 +847,18 @@ impl Engine {
         call: ToolCall,
         remaining: usize,
     ) -> anyhow::Result<usize> {
-        self.start_tool(cell, cancel, call, remaining, None, None)
+        self.start_tool(cell, cancel, call, remaining, None, ToolOrigin::Direct)
             .await?
             .await?
     }
-    async fn start_tool(
+    pub(super) async fn start_tool(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
         cancel: &CancellationToken,
         call: ToolCall,
         remaining: usize,
         started: Option<tokio::sync::oneshot::Sender<()>>,
-        parent_call_id: Option<String>,
+        origin: ToolOrigin<'_>,
     ) -> anyhow::Result<tokio::sync::oneshot::Receiver<anyhow::Result<usize>>> {
         anyhow::ensure!(
             remaining >= self.tool_output_budget(cell, &call).await,
@@ -854,13 +868,39 @@ impl Engine {
         let engine = self.clone();
         let owned_cell = cell.clone();
         let token = cancel.clone();
+        #[cfg(test)]
+        if matches!(origin, ToolOrigin::Model { .. }) {
+            Self::model_admission_checkpoint(cell, ModelAdmissionPoint::Tool(call.id.clone()))
+                .await;
+        }
         {
-            let state = cell.state.lock().await;
-            let active = state.active.as_ref().unwrap();
-            anyhow::ensure!(
-                !active.sealed && !cancel.is_cancelled(),
-                crate::outcome::TurnCancelled
-            );
+            let mut state = cell.state.lock().await;
+            let active = state.active.as_mut().unwrap();
+            if active.sealed || cancel.is_cancelled() {
+                if let ToolOrigin::Model { response, .. } = origin {
+                    response.settle(Some("cancelled"));
+                }
+                anyhow::bail!(crate::outcome::TurnCancelled);
+            }
+            let (parent_call_id, model_response) = match origin {
+                ToolOrigin::Direct => (None, None),
+                ToolOrigin::Nested(id) => (Some(id), None),
+                ToolOrigin::Model {
+                    steer,
+                    limit,
+                    response,
+                } => {
+                    // 与 steer 入队共用 Thread 锁；已被替代的调用不能派发或占用额度。
+                    anyhow::ensure!(steer.is_empty(), ResponseSteered);
+                    anyhow::ensure!(
+                        limit == 0 || active.tool_calls < limit,
+                        "turn tool-call limit exceeded"
+                    );
+                    self.reserve_agent_tool_call(cell)?;
+                    active.tool_calls += 1;
+                    (None, Some(response))
+                }
+            };
             active.tools.spawn(
                 async move {
                     let result = std::panic::AssertUnwindSafe(engine.tool_owned(
@@ -882,6 +922,10 @@ impl Engine {
                 }
                 .instrument(tracing::Span::current()),
             );
+            if let Some(response) = model_response {
+                // 所有派发条件均已满足；工具任务也先拿同一把锁，其事件不能抢在模型结果之前。
+                response.settle(None);
+            }
         }
         Ok(received)
     }

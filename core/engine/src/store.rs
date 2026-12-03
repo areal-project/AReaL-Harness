@@ -499,11 +499,11 @@ impl Store {
                             recovered_hook = true;
                         }
                     }
-                    if execution.outcome != ToolOutcome::Running
-                        && !recovered_hook
-                        && !recovered_plugin
-                        && !(unfinished && crate::outcome::tool_outcome_unknown(execution))
-                    {
+                    let needs_recovery = execution.outcome == ToolOutcome::Running
+                        || recovered_hook
+                        || recovered_plugin
+                        || unfinished && crate::outcome::tool_outcome_unknown(execution);
+                    if !needs_recovery {
                         continue;
                     }
                     if execution.outcome == ToolOutcome::Running || recovered_plugin {

@@ -201,6 +201,7 @@ pub(crate) struct Operation {
     started: Instant,
     event: &'static str,
     finished: bool,
+    response_observed: bool,
     output: Option<Buffer>,
     has_parts: bool,
     last_text: bool,
@@ -218,6 +219,7 @@ impl Operation {
             started: Instant::now(),
             event,
             finished: false,
+            response_observed: false,
             output: None,
             has_parts: false,
             last_text: false,
@@ -298,11 +300,11 @@ impl Operation {
         self.truncated = true;
         self.span.record("areal.capture.truncated", true);
     }
-    pub fn finish(&mut self, error: Option<&str>) {
-        if self.finished {
+    fn observe_end(&mut self) {
+        if self.response_observed {
             return;
         }
-        self.finished = true;
+        self.response_observed = true;
         self.span.record(
             "areal.duration_ms",
             self.started.elapsed().as_secs_f64() * 1000.0,
@@ -314,6 +316,18 @@ impl Operation {
                 self.truncate();
             }
         }
+    }
+    pub(super) fn pending_response(mut self) -> PendingResponse {
+        // 物理流在 EOF 结算时长并释放捕获缓冲；子任务、Stop hook 和最终准入不计入模型耗时。
+        self.observe_end();
+        PendingResponse(Some(self))
+    }
+    pub fn finish(&mut self, error: Option<&str>) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        self.observe_end();
         self.span
             .record("areal.model.response.accepted", error.is_none());
         if let Some(error) = error {
@@ -323,6 +337,22 @@ impl Operation {
         self.span.in_scope(|| {
             tracing::event!(target: TARGET, tracing::Level::INFO, { "event.name" = self.event });
         });
+    }
+}
+pub(super) struct PendingResponse(Option<Operation>);
+
+impl PendingResponse {
+    pub(super) fn settle(&mut self, error: Option<&str>) {
+        if let Some(mut operation) = self.0.take() {
+            operation.finish(error);
+        }
+    }
+}
+
+impl Drop for PendingResponse {
+    fn drop(&mut self) {
+        // 续轮、失败或外层期限丢弃生成 future 都不能把未接纳的响应默认当成成功。
+        self.settle(Some("completion_not_accepted"));
     }
 }
 impl Drop for Operation {

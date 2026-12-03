@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 struct HeadlessInteractions {
     early: bool,
     lookup: Option<(u64, String)>,
-    interrupted: Option<String>,
+    stop_requested_for: Option<String>,
 }
 
 impl HeadlessInteractions {
@@ -52,7 +52,7 @@ impl HeadlessInteractions {
             self.lookup = None;
         }
         let Some(turn) = turn else { return Ok(false) };
-        if self.interrupted.as_deref() == Some(turn) {
+        if self.stop_requested_for.as_deref() == Some(turn) {
             return Ok(false);
         }
         if interrupt {
@@ -60,7 +60,7 @@ impl HeadlessInteractions {
                 .send_if_open("turn/interrupt", json!({"threadId":thread, "turnId":turn}))?
                 .is_some()
             {
-                self.interrupted = Some(turn.to_owned());
+                self.stop_requested_for = Some(turn.to_owned());
                 return Ok(true);
             }
         } else if self.early && self.lookup.is_none() {
@@ -278,15 +278,18 @@ pub(crate) async fn run_with_profile(
         }
         if event["method"] == "turn/completed" {
             println!();
-            if interactions.interrupted.as_deref() == target_turn.as_deref()
-                && event["params"]["turn"]["status"] == "interrupted"
-            {
-                bail!(
-                    "interaction required; turn interrupted. Use interactive TUI/Web or configure permissions before retrying"
-                );
-            }
-            if event["params"]["turn"]["status"] != "completed" {
-                bail!("{}", turn_failure(&event["params"]["turn"]));
+            let turn = &event["params"]["turn"];
+            if turn["status"] != "completed" {
+                let failure = turn_failure(turn);
+                if interactions.stop_requested_for.as_deref() == target_turn.as_deref()
+                    && turn["status"] == "interrupted"
+                {
+                    // 请求入队不等于 Core 因它停止；保留本次 Turn 的权威原因。
+                    bail!(
+                        "{failure}; an interaction required input and this client requested a stop. Use interactive TUI/Web if input is still needed."
+                    );
+                }
+                bail!("{failure}");
             }
             return Ok(());
         }
@@ -560,7 +563,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn headless_interrupts_when_approval_requires_a_human() {
+    async fn headless_requests_a_stop_for_approval_but_reports_the_actual_terminal_cause() {
         let (tx, mut requests) = mpsc::channel(8);
         let (events, rx) = mpsc::channel(8);
         let mut client = Client::for_test(tx, rx);
@@ -589,17 +592,15 @@ mod tests {
         events
             .send(notification(
                 "turn/completed",
-                json!({"threadId":"thread","turn":{"id":"turn","status":"interrupted"}}),
+                json!({"threadId":"thread","turn":{"id":"turn","status":"interrupted","error":{
+                    "outcome":{"code":"HARNESS_INTERRUPTED","class":"interrupted","source":"core",
+                    "details":{"reason":"core_shutdown_observed"}}}}}),
             ))
             .await
             .unwrap();
-        assert!(
-            task.await
-                .unwrap()
-                .unwrap_err()
-                .to_string()
-                .contains("interaction required")
-        );
+        let error = task.await.unwrap().unwrap_err().to_string();
+        assert!(error.contains("outcome=HARNESS_INTERRUPTED; reason=core_shutdown_observed"));
+        assert!(error.contains("this client requested a stop"));
     }
 
     #[tokio::test(start_paused = true)]

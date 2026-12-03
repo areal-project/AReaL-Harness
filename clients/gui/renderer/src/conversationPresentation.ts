@@ -673,6 +673,12 @@ const liveStopMessages = {
   cancellation_origin_unknown: "chat.timeline.interruption.other",
 } as const satisfies Record<string, MessageId>;
 
+const unresolvedOutcomes = new Map<string, MessageId>([
+  ["unknown_process_outcome", "chat.timeline.interruption.processUnknown"],
+  ["unknown_tool_outcome", "chat.timeline.interruption.toolUnknown"],
+  ["unknown_hook_outcome", "chat.timeline.interruption.hookUnknown"],
+]);
+
 /** 恢复标记只说明历史边界，不能盖过失败回执，也不能据此判断是谁按了停止。 */
 export function turnSettlementMessage(turn: Data): MessageId | undefined {
   const outcome = turn.error?.outcome;
@@ -683,9 +689,7 @@ export function turnSettlementMessage(turn: Data): MessageId | undefined {
     outcome.class === "infrastructure" &&
     ["core", "core_recovery"].includes(outcome.source)
   ) {
-    if (reason === "unknown_tool_outcome") return "chat.timeline.interruption.toolUnknown";
-    if (reason === "unknown_hook_outcome") return "chat.timeline.interruption.hookUnknown";
-    if (reason === "unknown_process_outcome") return "chat.timeline.interruption.processUnknown";
+    return unresolvedOutcomes.get(reason);
   }
   if (turn.status !== "interrupted") return undefined;
   if (outcome) {
@@ -711,19 +715,19 @@ const unconfirmedCleanupReasons = new Set([
   "workgroup_cleanup_unconfirmed",
   "runtime_scope_cleanup_unconfirmed",
   "child_cleanup_unconfirmed",
-  "unknown_process_outcome",
-  "unknown_hook_outcome",
-  "unknown_tool_outcome",
 ]);
 
-export function hasUnconfirmedCleanup(turn: Data): boolean {
-  return (
-    turn.status === "failed" &&
-    !turnSettlementMessage(turn) &&
-    stringItems(turn.error?.outcome?.details?.settlementIssues).some((reason) =>
-      unconfirmedCleanupReasons.has(reason),
-    )
-  );
+export function additionalSettlementMessages(turn: Data): MessageId[] {
+  if (turn.status !== "failed") return [];
+  const primary = turnSettlementMessage(turn);
+  const notices = new Set<MessageId>();
+  for (const reason of stringItems(turn.error?.outcome?.details?.settlementIssues)) {
+    const notice =
+      unresolvedOutcomes.get(reason) ??
+      (unconfirmedCleanupReasons.has(reason) ? "chat.timeline.interruption.cleanup" : undefined);
+    if (notice && notice !== primary) notices.add(notice);
+  }
+  return [...notices];
 }
 
 // 分类只来自 Core 的结构化终态，不按错误正文反推执行事实。

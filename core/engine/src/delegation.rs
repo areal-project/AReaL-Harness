@@ -800,10 +800,10 @@ impl Engine {
                     value[key] = raw[key].clone();
                 }
                 // Execution 自身受理的取消不可撤销；旧子轮无证据时不生成布尔值。
-                if !record.cancel_requested {
-                    if let Some(admitted) = raw.get("stopRequested").and_then(Value::as_bool) {
-                        value["stopRequested"] = admitted.into();
-                    }
+                if !record.cancel_requested
+                    && let Some(admitted) = raw.get("stopRequested").and_then(Value::as_bool)
+                {
+                    value["stopRequested"] = admitted.into();
                 }
                 if record.delivery == Delivery::Changes {
                     value["delivery"]["status"] = json!(if turn.status == TurnStatus::Completed

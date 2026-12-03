@@ -18,6 +18,8 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message, client::IntoClientRequest},
 };
 
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 struct Pending {
     calls: HashMap<u64, oneshot::Sender<Value>>,
@@ -111,6 +113,9 @@ impl Rpc {
             messages.close();
             state.calls.clear();
             drop(state);
+            if matches!(cause, "request channel closed" | "event receiver closed") {
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, writer.close()).await;
+            }
             drop(writer);
             drop(reader);
             drop(messages);
@@ -132,6 +137,15 @@ impl Rpc {
             .await
             .end
             .unwrap_or("transport worker ended")
+    }
+
+    pub async fn close(mut self) {
+        drop(self.out);
+        // 正常退出要让写入者发完 Close；保持事件接收端可用，不让排队的通知阻塞收尾。
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+            while self.events.recv().await.is_some() {}
+        })
+        .await;
     }
 
     pub async fn send(&self, value: Value) -> Result<()> {
@@ -188,6 +202,25 @@ mod tests {
     };
     use tokio::io::{DuplexStream, ReadBuf};
     use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_exit_flushes_prior_requests_then_sends_a_close_frame() {
+        let (a, b) = tokio::io::duplex(4096);
+        let a = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        let rpc = Rpc::from_socket(a);
+        rpc.send(json!({"method":"initialized"})).await.unwrap();
+        let before = tokio::time::Instant::now();
+        let (_, ()) = tokio::join!(rpc.close(), async {
+            let frame = peer.next().await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(frame.to_text().unwrap()).unwrap()["method"],
+                "initialized"
+            );
+            assert!(matches!(peer.next().await, Some(Ok(Message::Close(None)))));
+        });
+        assert!(before.elapsed() < CLOSE_TIMEOUT);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn peer_close_settles_waiters_but_keeps_prior_reply_and_terminal_notification() {

@@ -337,7 +337,7 @@ impl Engine {
             sealed: false,
             final_answer_accepted: false,
             #[cfg(test)]
-            final_answer_gate: None,
+            model_admission_gate: None,
             scope: None,
             base_scope: None,
             navigation_scopes: BTreeMap::new(),

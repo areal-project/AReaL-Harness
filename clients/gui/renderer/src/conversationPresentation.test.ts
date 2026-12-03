@@ -11,7 +11,7 @@ import {
   timelineItems,
   statusTarget,
   toolPresentation,
-  hasUnconfirmedCleanup,
+  additionalSettlementMessages,
   turnSettlementMessage,
 } from "./conversationPresentation.js";
 
@@ -58,8 +58,41 @@ describe("Turn settlement", () => {
         },
       },
     });
-    expect(hasUnconfirmedCleanup(receipt(["runtime_scope_cleanup_unconfirmed"]))).toBe(true);
-    expect(hasUnconfirmedCleanup(receipt("runtime_scope_cleanup_unconfirmed"))).toBe(false);
+    expect(additionalSettlementMessages(receipt(["runtime_scope_cleanup_unconfirmed"]))).toEqual([
+      "chat.timeline.interruption.cleanup",
+    ]);
+    expect(additionalSettlementMessages(receipt("runtime_scope_cleanup_unconfirmed"))).toEqual([]);
+  });
+  it("keeps a concurrent unknown hook visible alongside an unknown process", () => {
+    const turn = terminal(
+      "failed",
+      "HARNESS_INTERNAL_ERROR",
+      "core_recovery",
+      "unknown_process_outcome",
+    );
+    const receipt = (issues: string[]) => ({
+      ...turn,
+      error: {
+        ...turn.error,
+        outcome: {
+          ...turn.error.outcome,
+          details: { ...turn.error.outcome.details, settlementIssues: issues },
+        },
+      },
+    });
+    expect(additionalSettlementMessages(receipt(["unknown_process_outcome"]))).toEqual([]);
+    expect(
+      additionalSettlementMessages(
+        receipt([
+          "unknown_process_outcome",
+          "unknown_hook_outcome",
+          "unknown_hook_outcome",
+          "runtime_scope_cleanup_unconfirmed",
+          "workgroup_cleanup_unconfirmed",
+          "unlisted",
+        ]),
+      ),
+    ).toEqual(["chat.timeline.interruption.hookUnknown", "chat.timeline.interruption.cleanup"]);
   });
   it("keeps an unconfirmed side effect or provider failure visible despite a pause marker", () => {
     expect(

@@ -51,7 +51,7 @@ import {
   goalContinuationLabel,
   turnFailureMessage,
   turnSettlementMessage,
-  hasUnconfirmedCleanup,
+  additionalSettlementMessages,
   approvalProgress,
   commandResourceLabel,
 } from "./conversationPresentation.js";
@@ -1562,11 +1562,11 @@ export function Messages({
                         </div>
                       ) : null}
                       {hasInterruption && stopHeading}
-                      {hasUnconfirmedCleanup(turn) && (
-                        <TimelineNotice role="status">
-                          {t("chat.timeline.interruption.cleanup")}
+                      {additionalSettlementMessages(turn).map((notice) => (
+                        <TimelineNotice key={notice} role="status">
+                          {t(notice)}
                         </TimelineNotice>
-                      )}
+                      ))}
                       <CompactionNotices turn={turn} />
                       <TurnRetries turn={turn} />
                       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />

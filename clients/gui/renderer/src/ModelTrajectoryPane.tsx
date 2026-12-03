@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, RefreshCw, X, ChevronDown, ChevronRight } from "lucide-react";
 import type { Action, Data } from "./services.js";
 import { trajectoryEntries, type TrajectoryEntry } from "./trajectory.js";
-import { hasUnconfirmedCleanup, turnSettlementMessage } from "./conversationPresentation.js";
+import { additionalSettlementMessages, turnSettlementMessage } from "./conversationPresentation.js";
 import {
   activityDuration,
   copyTrace,
@@ -461,9 +461,11 @@ export function ModelTrajectoryPane({
               </p>
             )}
             {settlementMessage && <p className="trajectory-meta">{t(settlementMessage)}</p>}
-            {hasUnconfirmedCleanup(turn) && (
-              <p className="trajectory-meta">{t("chat.timeline.interruption.cleanup")}</p>
-            )}
+            {additionalSettlementMessages(turn).map((notice) => (
+              <p key={notice} className="trajectory-meta">
+                {t(notice)}
+              </p>
+            ))}
             {turn.status !== "inProgress" && turn.durationMs == null && (
               <p className="trajectory-meta">{t("trace.incompleteTime")}</p>
             )}

@@ -17,6 +17,7 @@ use tokio_tungstenite::{
 };
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct Client {
     pub(crate) tx: mpsc::Sender<Value>,
@@ -101,7 +102,7 @@ impl Client {
                 tokio::select! {
                     request = requests.recv() => {
                         let Some(request) = request else {
-                            let _ = tokio::time::timeout(WRITE_TIMEOUT, sink.close()).await;
+                            let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
                             return;
                         };
                         if let Err(e) = write_frame(&mut sink, Message::Text(request.to_string().into()), "request").await { break e; }
@@ -116,7 +117,10 @@ impl Client {
                             }
                             match events.try_send(value) {
                                 Ok(()) => {}
-                                Err(mpsc::error::TrySendError::Closed(_)) => return,
+                                Err(mpsc::error::TrySendError::Closed(_)) => {
+                                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
+                                    return;
+                                }
                                 Err(mpsc::error::TrySendError::Full(value)) => {
                                     last = Some(value);
                                     break Failure::queue_full(events.max_capacity());
@@ -153,6 +157,15 @@ impl Client {
 
     pub(crate) async fn recv(&mut self) -> Result<Value, Failure> {
         self.rx.recv().await.ok_or_else(|| self.disconnected())
+    }
+
+    pub(crate) async fn close(mut self) {
+        drop(self.tx);
+        // 让后台任务发出 Close；即使对端已经离开，也不能改变已经收到的 Turn 终态。
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+            while self.rx.recv().await.is_some() {}
+        })
+        .await;
     }
 
     fn disconnected(&mut self) -> Failure {

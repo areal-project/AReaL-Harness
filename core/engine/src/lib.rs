@@ -231,6 +231,13 @@ struct TrustedPlugin {
     digest: String,
 }
 
+#[cfg(test)]
+#[derive(PartialEq, Eq)]
+enum ModelAdmissionPoint {
+    Final(bool),
+    Tool(String),
+}
+
 struct Active {
     tool_exposure: desktop::mcp_tools::ToolExposure,
     native_tool_exposure: desktop::mcp_tools::ToolExposure,
@@ -269,10 +276,10 @@ struct Active {
     open_items: HashSet<String>,
     sealed: bool,
     final_answer_accepted: bool,
-    // 仅供测试在最终回答提交点前后精确交错控制请求。
+    // 仅供测试在真实的模型结果准入点精确交错控制请求。
     #[cfg(test)]
-    final_answer_gate: Option<(
-        bool,
+    model_admission_gate: Option<(
+        ModelAdmissionPoint,
         tokio::sync::oneshot::Sender<()>,
         tokio::sync::oneshot::Receiver<()>,
     )>,

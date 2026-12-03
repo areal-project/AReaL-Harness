@@ -512,6 +512,13 @@ async fn process_fixture_exit(
                     json!({"protocolVersion":rt::VERSION,"runtimeEpoch":"epoch","connectionId":"fixture","rootScopeId":"scope","capabilities":{"methods":["scope.check","fs.execute"]}})
                 }
                 "scope.check" => json!({"available":true}),
+                "fs.execute"
+                    if req["params"]["command"]["path"]
+                        .as_str()
+                        .is_some_and(|p| p.starts_with("workspace://repo/dispatch-")) =>
+                {
+                    json!({"kind":"file","size":1,"fixturePath":req["params"]["command"]["path"]})
+                }
                 "scope.create" | "scope.get" | "scope.revoke" | "scope.waitClosed" => {
                     json!({"scopeId":"scope","parentScopeId":null,"state":if method=="scope.waitClosed"{"closed"}else{"active"},"owner":{"taskId":"fixture"},"readRoots":["workspace://repo"],"writeRoots":["workspace://repo"],"network":"deny","limits":{"wallTimeMs":10000,"outputBytes":8388608,"maxProcesses":4},"activeProcesses":0,"outputBytes":0,"cleanupError":null})
                 }
@@ -616,6 +623,199 @@ async fn command_with_policy(
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn admitted_steer_precedes_sequential_and_parallel_model_tool_dispatch() {
+    use crate::trajectory::test_support::{Capture, capture};
+    use tracing_subscriber::prelude::*;
+    struct Fixture {
+        requested: usize,
+        requests: AtomicUsize,
+        first: tokio::sync::Notify,
+        corrected: tokio::sync::Notify,
+        finish: tokio::sync::Notify,
+    }
+    #[async_trait::async_trait]
+    impl Model for Fixture {
+        fn name(&self) -> &str {
+            "tool-admission"
+        }
+        async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            let mut output = Vec::new();
+            if self.requests.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.first.notified().await;
+                for i in 0..self.requested {
+                    output.push(Ok(ModelEvent::ToolCall(ToolCall {
+                        id: format!("call-{i}"),
+                        name: "fs_stat".into(),
+                        arguments: json!({"path":format!("workspace://repo/dispatch-{i}")})
+                            .to_string(),
+                    })));
+                }
+            } else {
+                assert!(
+                    messages
+                        .iter()
+                        .any(|m| m.role == "user" && m.text_content().contains("correction"))
+                );
+                self.corrected.notify_one();
+                self.finish.notified().await;
+                output.push(Ok(ModelEvent::text("corrected")));
+            }
+            output.push(Ok(ModelEvent::Usage(areal_protocol::ModelUsage {
+                input_tokens: 7,
+                cached_input_tokens: 1,
+                output_tokens: 3,
+            })));
+            Ok(Box::pin(futures_util::stream::iter(output)))
+        }
+    }
+    for (width, requested, already_dispatched) in [(1, 1, 0), (2, 2, 0), (2, 2, 1)] {
+        let events = Capture::default();
+        let _subscriber = capture(tracing_subscriber::registry().with(events.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("repo");
+        std::fs::create_dir(&workspace).unwrap();
+        let workspace = workspace.canonicalize().unwrap();
+        let client = process_fixture(0, None, None, false).await;
+        let fixture = Arc::new(Fixture {
+            requested,
+            requests: AtomicUsize::new(0),
+            first: Default::default(),
+            corrected: Default::default(),
+            finish: Default::default(),
+        });
+        let mut extensions = ToolExtensions::default();
+        extensions.policy.parallel_read_calls = width;
+        let engine = Engine::open_with_extensions(
+            &dir.path().join("state"),
+            fixture.clone(),
+            Limits {
+                max_repeated_tool_failures: 0,
+                ..Limits::default()
+            },
+            Some(RuntimeConfig {
+                client: client.clone(),
+                workspace: workspace.clone(),
+                writable: false,
+                command_scope: None,
+                command_scratch: None,
+            }),
+            extensions,
+        )
+        .unwrap();
+        let thread = engine
+            .create(workspace.to_string_lossy().into())
+            .await
+            .unwrap();
+        let turn = engine
+            .start(&thread.id, vec![Input::text("start")])
+            .await
+            .unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let (hit, entered) = tokio::sync::oneshot::channel();
+        let (go, resume) = tokio::sync::oneshot::channel();
+        cell.state
+            .lock()
+            .await
+            .active
+            .as_mut()
+            .unwrap()
+            .model_admission_gate = Some((
+            ModelAdmissionPoint::Tool(format!("call-{already_dispatched}")),
+            hit,
+            resume,
+        ));
+        fixture.first.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        engine
+            .steer(&thread.id, &turn.id, vec![Input::text("correction")])
+            .await
+            .unwrap();
+        go.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), fixture.corrected.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            cell.state.lock().await.active.as_ref().unwrap().tool_calls,
+            already_dispatched
+        );
+        fixture.finish.notify_one();
+        let result = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let ended = &result.turns[0];
+        assert_eq!(ended.status, TurnStatus::Completed, "{:?}", ended.error);
+        let calls: Vec<_> = ended
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::DynamicToolCall {
+                    call_id, success, ..
+                } => Some((call_id.as_str(), *success)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            if already_dispatched == 0 {
+                vec![]
+            } else {
+                vec![("call-0", Some(true))]
+            }
+        );
+        let usage = ended.usage.as_ref().unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.cached_input_tokens,
+                usage.output_tokens
+            ),
+            (14, 2, 6)
+        );
+        {
+            let records = events.0.lock().unwrap();
+            let requests: Vec<_> = records
+                .iter()
+                .enumerate()
+                .filter(|(_, record)| {
+                    record
+                        .get("event.name")
+                        .is_some_and(|n| n == "gen_ai.client.inference.operation.details")
+                        && record.get("areal.turn.id").is_some_and(|t| t == &turn.id)
+                })
+                .collect();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(
+                requests[0].1["areal.model.response.accepted"],
+                (already_dispatched > 0).to_string()
+            );
+            assert_eq!(requests[1].1["areal.model.response.accepted"], "true");
+            if already_dispatched == 0 {
+                assert_eq!(requests[0].1["error.type"], "completion_steered");
+            } else {
+                let start = records
+                    .iter()
+                    .position(|record| {
+                        record
+                            .get("event.name")
+                            .is_some_and(|n| n == "areal.tool.call")
+                            && record
+                                .get("gen_ai.tool.call.id")
+                                .is_some_and(|id| id == "call-0")
+                    })
+                    .unwrap();
+                assert!(requests[0].0 < start && start < requests[1].0);
+            }
+        }
+        engine.shutdown().await;
+        client.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test(start_paused = true)]

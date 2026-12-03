@@ -1215,6 +1215,8 @@ async fn observed_model_error_survives_a_racing_turn_cancellation() {
 
 #[tokio::test]
 async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_completion() {
+    use crate::trajectory::test_support::{Capture, capture};
+    use tracing_subscriber::prelude::*;
     struct Fixture {
         calls: AtomicUsize,
         first: tokio::sync::Notify,
@@ -1236,7 +1238,15 @@ async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_complet
                 );
                 "corrected"
             };
-            Ok(Box::pin(futures_util::stream::iter([Ok(content.into())])))
+            let used = if content == "first" { 3 } else { 7 };
+            Ok(Box::pin(futures_util::stream::iter([
+                Ok(content.into()),
+                Ok(model::ModelEvent::Usage(areal_protocol::ModelUsage {
+                    input_tokens: used + 4,
+                    cached_input_tokens: 1,
+                    output_tokens: used,
+                })),
+            ])))
         }
     }
     for (operation, already_final) in [
@@ -1245,6 +1255,8 @@ async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_complet
         ("stop", true),
         ("shutdown", true),
     ] {
+        let events = Capture::default();
+        let _subscriber = capture(tracing_subscriber::registry().with(events.clone()));
         let root = tempfile::tempdir().unwrap();
         let model = Arc::new(Fixture {
             calls: AtomicUsize::new(0),
@@ -1265,7 +1277,7 @@ async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_complet
             .active
             .as_mut()
             .unwrap()
-            .final_answer_gate = Some((already_final, hit, resume));
+            .model_admission_gate = Some((ModelAdmissionPoint::Final(already_final), hit, resume));
         model.first.notify_one();
         tokio::time::timeout(Duration::from_secs(5), entered)
             .await
@@ -1286,6 +1298,61 @@ async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_complet
             .unwrap()
             .unwrap();
         let turn = &ended.turns[0];
+        let usage = turn.usage.as_ref().unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.cached_input_tokens,
+                usage.output_tokens
+            ),
+            if operation == "steer" {
+                (18, 2, 10)
+            } else {
+                (7, 1, 3)
+            }
+        );
+        {
+            let records = events.0.lock().unwrap();
+            let requests: Vec<_> = records
+                .iter()
+                .filter(|e| {
+                    e.get("event.name")
+                        .is_some_and(|n| n == "gen_ai.client.inference.operation.details")
+                        && e.get("areal.turn.id").is_some_and(|t| t == turn_id)
+                })
+                .collect();
+            let expected: &[(&str, bool, &str)] = if operation == "steer" {
+                &[("first", false, "3"), ("corrected", true, "7")]
+            } else {
+                &[("first", already_final, "3")]
+            };
+            assert_eq!(
+                requests.len(),
+                expected.len(),
+                "{operation}/{already_final}"
+            );
+            for (request, &(answer, accepted, used)) in requests.iter().zip(expected) {
+                let output: Value =
+                    serde_json::from_str(&request["gen_ai.output.messages"]).unwrap();
+                assert_eq!(output[0]["parts"][0]["content"], answer);
+                assert_eq!(
+                    request["areal.model.response.accepted"],
+                    accepted.to_string(),
+                    "{operation}/{already_final}/{answer}"
+                );
+                assert_eq!(request["gen_ai.usage.output_tokens"], used);
+                if !accepted {
+                    assert_eq!(
+                        request["error.type"],
+                        if operation == "steer" {
+                            "completion_steered"
+                        } else {
+                            "cancelled"
+                        }
+                    );
+                }
+            }
+        }
         if operation == "stop" && !already_final {
             assert_eq!(turn.status, TurnStatus::Interrupted);
         } else {

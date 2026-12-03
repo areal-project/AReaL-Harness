@@ -141,7 +141,7 @@ pub async fn run_with_notices(
         !args.no_session_name || args.prompt.is_some() || args.input_file.is_some(),
         "--no-session-name requires --prompt or --input-file; use areal exec for other scripts"
     );
-    let mut agent_profile = args
+    let agent_profile = args
         .agent
         .as_deref()
         .map(areal_local_service::parse_agent_profile)
@@ -189,12 +189,35 @@ pub async fn run_with_notices(
     let mut client = Client::connect(endpoint, args.auth_file.as_deref()).await.context(
         "Cannot connect to Core. Start the server first, or omit --endpoint to start a local Harness."
     )?;
+    let result = run_connected(
+        &mut client,
+        args,
+        prefs,
+        agent_profile,
+        selects_default_profile,
+        &mut trajectory_notice,
+        &mut release_notice,
+    )
+    .await;
+    client.close().await;
+    result
+}
+
+async fn run_connected(
+    client: &mut Client,
+    args: Args,
+    prefs: Option<Preferences>,
+    mut agent_profile: Option<areal_protocol::desktop::VersionRef>,
+    selects_default_profile: bool,
+    trajectory_notice: &mut Option<tokio::sync::oneshot::Receiver<String>>,
+    release_notice: &mut Option<tokio::sync::oneshot::Receiver<String>>,
+) -> Result<()> {
     if agent_profile.is_none() && args.resume.is_none() && selects_default_profile {
         agent_profile = client.default_profile().await?;
     }
     if let Some(goal) = args.goal {
         return headless::goal_with_profile(
-            &mut client,
+            client,
             args.resume,
             goal,
             args.goal_token_budget,
@@ -204,7 +227,7 @@ pub async fn run_with_notices(
     }
     if let Some(prompt) = args.prompt {
         return headless::run_with_profile(
-            &mut client,
+            client,
             args.resume,
             vec![Input::text(prompt)],
             agent_profile,
@@ -217,7 +240,7 @@ pub async fn run_with_notices(
         let input: Vec<Input> = serde_json::from_slice(&bytes).context("parse turn input array")?;
         anyhow::ensure!(!input.is_empty(), "turn input must not be empty");
         return headless::run_with_profile(
-            &mut client,
+            client,
             args.resume,
             input,
             agent_profile,
@@ -238,12 +261,12 @@ pub async fn run_with_notices(
         execute!(std::io::stdout(), DisableMouseCapture)?;
     }
     interactive(
-        &mut client,
+        client,
         &mut app,
         &mut terminal,
         &args,
-        &mut trajectory_notice,
-        &mut release_notice,
+        trajectory_notice,
+        release_notice,
     )
     .await
 }
@@ -346,7 +369,7 @@ async fn interactive(
                 reconnect = None;
                 match result {
                     Ok(Ok(new_client)) => {
-                        *client = new_client;
+                        std::mem::replace(client, new_client).close().await;
                         app.status = "Reconnected · rebuilding snapshots".into();
                         app.bootstrap(app.selected.clone(), false)?;
                         retry_seconds = 1;

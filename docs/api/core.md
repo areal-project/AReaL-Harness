@@ -515,7 +515,7 @@ Harness 使用 `service.name=areal-core` 标明自身，并通过 `service.insta
 | `areal.model.request.body` / `.sha256`                               | 协议适配、媒体解析、工具 schema 和采样配置应用后的完整请求 JSON **字符串**及其原始 UTF-8 SHA-256；不含认证头。字符串不转成 OTLP 嵌套对象，避免重序列化改变摘要 |
 | `areal.model.request.wire`                                           | Responses WebSocket 实际发送的 JSON 字符串，可能使用 `previous_response_id` 和增量 input；`.body` 仍保存完整有效输入                                           |
 | `gen_ai.response.id` / `.model` / `.finish_reasons`                  | 供应商实际返回的响应 ID、模型名称与结束原因；未返回则缺省，不根据请求别名推断 checkpoint                                                                       |
-| `areal.model.response.accepted`                                      | 响应在 Engine 请求结算时被接受；失败、取消、被 steering 丢弃的响应为 false。它不是任务正确性或训练质量的证明                                                   |
+| `areal.model.response.accepted`                                      | 响应是否被 Engine 接纳。对求解请求，最终回答被接受或至少一个工具调用获准派发才为 true；此前被丢弃的响应仍计用量。该字段不评价答案质量或工具执行成败                                                   |
 | `areal.model.response.status` / `.incomplete_details` | Responses 返回的状态与不完整原因；`finish_reasons` 优先保存实际 `reason`，否则保留终态 status |
 | `areal.model.response.usage_details`                                 | 已收到的细分 token 用量；未知值保持未知。取消排空期收到的用量同时记到请求和 Turn                                                                               |
 | `gen_ai.tool.call.arguments`                                         | 模型原始工具意图                                                                                                                                               |

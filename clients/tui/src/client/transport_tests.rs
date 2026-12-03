@@ -133,6 +133,21 @@ async fn send_json(peer: &mut WebSocketStream<DuplexStream>, value: Value) {
         .unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn normal_exit_only_closes_the_observer_after_queued_requests() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("events");
+    let (mut client, mut peer) = fixture(1024, None, Some(&path)).await;
+    client.send("areal/capabilities", json!({})).unwrap();
+    let before = tokio::time::Instant::now();
+    let (_, ()) = tokio::join!(client.close(), async {
+        assert_eq!(recv_json(&mut peer).await["method"], "areal/capabilities");
+        assert!(matches!(peer.next().await, Some(Ok(Message::Close(None)))));
+    });
+    assert!(before.elapsed() < CLOSE_TIMEOUT);
+    assert!(!path.exists());
+}
+
 #[tokio::test]
 async fn headless_preserves_completed_turn_before_close_and_keeps_missing_outcome_unknown() {
     let dir = tempdir().unwrap();

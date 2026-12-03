@@ -229,6 +229,16 @@ fn output_result(args: &Cli, result: &Value) -> Result<()> {
 }
 async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec<Value>)> {
     let mut rpc = recovery::connect(local).await?;
+    let result = execute_session(args, local, &mut rpc).await;
+    rpc.close().await;
+    result
+}
+
+async fn execute_session(
+    args: &Cli,
+    local: &local::Local,
+    rpc: &mut Rpc,
+) -> Result<(i32, Vec<Value>)> {
     let capabilities = rpc
         .call("areal/capabilities", json!({"apiVersion":"areal.core.v1"}))
         .await?;
@@ -536,7 +546,7 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                         .with_context(||format!("Core event stream disconnected ({cause}); original turn result is UNKNOWN"))?;
                     let baseline=recovery::recover(&new_rpc,snapshot,&session,recovery::Tracked{accepted:&accepted,queued:&queued,settled:&settled,anchors:&anchors},args.include_native_events,bounded).await
                         .context("Core receipts could not be reconciled; original turn result is UNKNOWN")?;
-                    rpc=new_rpc;accepted=baseline.known;active=baseline.active;recovered=baseline.events;
+                    *rpc=new_rpc;accepted=baseline.known;active=baseline.active;recovered=baseline.events;
                     if let Some(turn) = &active {interrupted_streams.insert(turn.clone());}
                     pending.retain(|id,old| baseline.open_interactions.get(id)==Some(old));
                     for (id,request) in baseline.open_interactions {if !pending.contains_key(&id){recovered.push_back(json!({"method":"areal/interaction/requested","params":{"interaction":request}}));}}
@@ -568,7 +578,7 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
                    let receipt;
                    // 原始用户项仍在热尾首位，才证明完成通知含整轮；事件可能重复、被撤销或完全没送达。
                    let t=if !from_snapshot && (after_gap || !recovery::complete_hot(&p["turn"],anchors.get(turn))) {
-                       receipt=recovery::completed_turn(&rpc,&session,turn,&anchors,args.include_native_events,bounded).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
+                       receipt=recovery::completed_turn(rpc,&session,turn,&anchors,args.include_native_events,bounded).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
                    } else {&p["turn"]};settled.insert(turn.to_owned());anchors.remove(turn);
                    let items=t["items"].as_array().context("Core receipt has no turn items")?;
                    let rounds=items.iter().filter(|i|i["type"]=="agentMessage").count();
