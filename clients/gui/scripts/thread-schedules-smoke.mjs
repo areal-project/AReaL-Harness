@@ -1,6 +1,14 @@
-import { createFixtureThread, fixtureWorkbench } from "./support/desktop-fixture.mjs";
-import { readCoreThread, withCore } from "./support/core-observation.mjs";
-import { openProjectInDesktop } from "./support/journey-fixture.mjs";
+import {
+  createFixtureThread,
+  fixtureWorkbench,
+  readDesktopSnapshot,
+} from "./support/desktop-fixture.mjs";
+import { readCoreThread } from "./support/core-observation.mjs";
+import {
+  callWorkbenchCommand,
+  launchWebWorkbenchBrowser,
+  openProjectInWeb,
+} from "./support/journey-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -16,26 +24,16 @@ import {
   selectConversation,
   captureSmokeFailure,
 } from "./smoke-navigation.mjs";
-import {
-  closeSmokeApplication,
-  readFixtureHost,
-  settleFixtureHostAfterQuit,
-} from "./application-cleanup.mjs";
+import { cleanupSyntheticHostKeychain, stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import { CoreClient } from "../packages/runtime-client/core.js";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
-const { _electron: electron } = require("playwright-core");
 const WebSocket = require("ws");
-const binary = process.env.AREAL_CORE_BIN || join(root, ".local/dev-bin/areal");
+const binary = process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 assert.ok(isAbsolute(binary), "AREAL_CORE_BIN must identify an absolute Core path");
-assert.equal(
-  process.env.AREAL_GUI_EXECUTABLE,
-  undefined,
-  "Thread schedules acceptance uses source Electron",
-);
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const evidenceRoot =
   process.env.AREAL_THREAD_SCHEDULE_EVIDENCE || join(root, ".scratch/thread-schedules/acceptance");
@@ -75,7 +73,7 @@ const text = (message) =>
   typeof message.content === "string"
     ? message.content
     : (message.content ?? []).map((part) => part.text ?? "").join("\n");
-let creationBarrier, fixtureFailure, forbiddenTarget;
+let creationBarrier, fixtureFailure, forbiddenTarget, creationRecoveryDrop;
 const model = createServer(async (request, response) => {
   try {
     let raw = "";
@@ -141,12 +139,15 @@ const model = createServer(async (request, response) => {
       send({}, "tool_calls");
       end();
     };
-    const context = messages
-      .map(text)
-      .findLast((value) => value.includes("Current authoritative goal: "));
+    const contextIndex = messages.findLastIndex((message) =>
+      text(message).includes("Current authoritative goal: "),
+    );
+    const context = contextIndex >= 0 ? text(messages[contextIndex]) : null;
     if (context) {
       const view = JSON.parse(context.split("Current authoritative goal: ").at(-1));
       const goal = view.goal;
+      const goalStartIndex = messages.findIndex((message) => text(message).includes(goal.id));
+      const goalMessages = messages.slice(goalStartIndex >= 0 ? goalStartIndex : contextIndex);
       if (goal.limitsPending) {
         tool("goal_set_limits", { expectedRevision: view.revision, sources: {} });
         return;
@@ -158,7 +159,7 @@ const model = createServer(async (request, response) => {
         return;
       }
       if (
-        !messages.some((message) =>
+        !goalMessages.some((message) =>
           (message.tool_calls ?? []).some((call) => call.function?.name === "run_command"),
         )
       ) {
@@ -170,7 +171,7 @@ const model = createServer(async (request, response) => {
         return;
       }
       assert.ok(
-        messages.some(
+        goalMessages.some(
           (message) =>
             message.role === "tool" && text(message).includes("THREAD_SCHEDULE_RUNTIME_OK"),
         ),
@@ -325,17 +326,17 @@ Object.assign(env, {
   AREAL_CORE_USER_HOME: userHome,
   AREAL_GUI_USER_DATA: join(stateRoot, "electron"),
   AREAL_CORE_HOME: join(stateRoot, "core"),
-  AREAL_HARNESS_HOME: join(stateRoot, "runtime"),
-  AREAL_HARNESS_SERVICE_HOME: join(stateRoot, "registry"),
+  AREAL_HARNESS_HOME: join(stateRoot, "host"),
+  AREAL_HARNESS_SERVICE_HOME: join(stateRoot, "host"),
   AREAL_CORE_CONFIG: config,
   AREAL_CORE_DESKTOP_CONFIG: deployment,
 });
-let app,
+let webSession,
   page,
   projectId,
   sourceThreadId,
   passed = false;
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readDesktopSnapshot(page);
 async function until(predicate, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -347,12 +348,7 @@ async function until(predicate, label, timeout = 60000) {
   throw new Error(`Timeout: ${label}`);
 }
 async function call(name, params) {
-  const reply = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callWorkbenchCommand(page, name, params);
 }
 const task = (taskId, ownerId = projectId) =>
   call("manage", { projectId: ownerId, operation: "task", taskId });
@@ -387,10 +383,6 @@ async function send(prompt) {
     ? (await observeThread(await activeProjectId(), previous))?.turns.at(-1)?.id
     : null;
   await page.getByTestId("chat-input").fill(prompt);
-  if (facts.ui.draftTiming && !facts.ui.draftTiming.sendAt && prompt.includes("CREATE_C"))
-    facts.ui.draftTiming.sendAt = await page.evaluate(
-      () => performance.timeOrigin + performance.now(),
-    );
   await page.getByTestId("chat-send-button").click();
   return until(async () => {
     const id = await activeThreadId();
@@ -399,18 +391,6 @@ async function send(prompt) {
     const options = await ownerOptions(ownerId, id);
     if (!options) return null;
     const thread = await readCoreThread(options);
-    if (
-      facts.ui.draftTiming?.sendAt &&
-      !facts.ui.draftTiming.environmentReadyAt &&
-      !facts.ui.independentOwnerIdsBefore.includes(ownerId)
-    ) {
-      facts.ui.draftTiming.environmentReadyAt = await page.evaluate(
-        () => performance.timeOrigin + performance.now(),
-      );
-      facts.ui.preparedModels = await withCore(options, (client) =>
-        client.request("areal/model/list", {}),
-      );
-    }
     return thread.turns.at(-1)?.id && thread.turns.at(-1).id !== previousTurnId && id;
   }, "ordinary Composer admits a Core Thread");
 }
@@ -438,11 +418,13 @@ async function rowMenuHas(id, name) {
   await page.getByRole("menuitem", { name, exact: true }).waitFor();
   await page.keyboard.press("Escape");
 }
-async function resources() {
+async function resources({ expectSchedules = true } = {}) {
   const panel = page.getByLabel("任务资源面板", { exact: true });
   if (!(await panel.isVisible()))
     await page.getByRole("button", { name: "任务资源", exact: true }).click();
-  await page.getByLabel("本会话定时任务", { exact: true }).waitFor();
+  await panel.waitFor();
+  if (expectSchedules) await page.getByLabel("本会话定时任务", { exact: true }).waitFor();
+  return panel;
 }
 async function coreClient(drop = null) {
   const instances = JSON.parse(
@@ -566,115 +548,24 @@ async function protocolRecovery(taskId) {
 }
 
 async function recoverScheduledCreation() {
-  if (!process.argv.includes("--creation-recovery-only")) {
-    await page.evaluate(() => {
-      localStorage.removeItem("areal-gui:draft:projectless:new:project");
-      localStorage.removeItem("areal-gui:draft:projectless:new:workspace-request");
-      localStorage.setItem("areal-gui:draft:projectless:new:permission", "ask");
-    });
-    const before = await snapshot();
-    facts.ui.independentOwnerIdsBefore = before.projects
-      .filter((project) => project.projectless)
-      .map((project) => project.id);
-    facts.ui.independentOwnersBefore = before.projects.filter(
-      (project) => project.projectless,
-    ).length;
-    const beforeRequests = requests.length;
-    facts.ui.draftTiming = {
-      clickAt: await page.evaluate(() => performance.timeOrigin + performance.now()),
-    };
-    await page.getByRole("button", { name: "新建定时任务", exact: true }).evaluate((element) => {
-      element.click();
-      element.click();
-    });
-    await page.getByTestId("chat-input").waitFor();
-    await until(
-      async () => /帮我创建一个定时任务/.test(await page.getByTestId("chat-input").innerText()),
-      "ordinary draft initializes its creation intent",
-    );
-    assert.equal(await page.getByTestId("chat-input").getAttribute("contenteditable"), "true");
-    facts.ui.draftTiming.editableAt = await page.evaluate(
-      () => performance.timeOrigin + performance.now(),
-    );
-    await page.getByTestId("composer-model-trigger").filter({ hasText: "fixture" }).waitFor();
-    facts.ui.draftTiming.modelLabelAt = await page.evaluate(
-      () => performance.timeOrigin + performance.now(),
-    );
-    facts.ui.preflight = await call("projectless", { operation: "catalog" });
-    facts.ui.preflightDraft = await page.evaluate(() => ({
-      model: localStorage.getItem("areal-gui:draft:projectless:new:model"),
-      efforts: localStorage.getItem("areal-gui:draft:projectless:new:efforts"),
-    }));
-    assert.equal(
-      (await snapshot()).projects.length,
-      before.projects.length,
-      "opening a schedule draft never allocates a workspace",
-    );
-    assert.equal(
-      await page.getByTestId("areal-workbench").getAttribute("data-project-id"),
-      "",
-      "global draft has no project",
-    );
-    await page.reload();
-    await page.getByTestId("areal-workbench").waitFor();
-    await page.getByTestId("chat-input").waitFor();
-    await until(
-      async () => /帮我创建一个定时任务/.test(await page.getByTestId("chat-input").innerText()),
-      "ordinary draft initializes its creation intent",
-    );
-    assert.equal(
-      (await snapshot()).projects.length,
-      before.projects.length,
-      "reload retains the unallocated draft",
-    );
-    assert.equal(
-      requests.length,
-      beforeRequests,
-      "opening and reloading the draft do not submit a model request",
-    );
-    checks.push(
-      "global New immediately opens an editable unallocated ordinary draft; double click and reload preserve one unsent intent",
-    );
-    return;
-  }
   const prepareId = randomUUID();
   const requestId = randomUUID();
   const prepared = await call("projectless", { operation: "prepare", requestId: prepareId });
   await call("connect", { projectId: prepared.projectId });
-  let accepted;
-  let sent = 0;
-  await page.routeWebSocket(/\/host\/socket$/, (socket) => {
-    const remote = socket.connectToServer();
-    let wireId;
-    socket.onMessage((message) => {
-      const frame = JSON.parse(message.toString());
-      if (frame.method === "session.create" && frame.commandId === requestId) {
-        sent++;
-        wireId = frame.id;
-      }
-      remote.send(message);
-    });
-    remote.onMessage((message) => {
-      const frame = JSON.parse(message.toString());
-      if (
-        wireId !== undefined &&
-        frame.id === wireId &&
-        frame.result?.admissionState === "accepted"
-      ) {
-        accepted = frame.result;
-        void Promise.allSettled([socket.close(), remote.close()]);
-        return;
-      }
-      socket.send(message);
-    });
-  });
-  await assert.rejects(
-    createFixtureThread(page, prepared.projectId, {
-      requestId,
-      model: { providerId: "fixture", modelId: "fixture" },
-    }),
-    /original thread creation.*unknown/i,
-  );
+  const state = { requestId, accepted: null, sent: 0 };
+  creationRecoveryDrop = state;
+  try {
+    await assert.rejects(
+      createFixtureThread(page, prepared.projectId, {
+        requestId,
+        model: { providerId: "fixture", modelId: "fixture" },
+      }),
+      /original thread creation.*unknown/i,
+    );
+  } finally {
+    creationRecoveryDrop = null;
+  }
+  const { accepted, sent } = state;
   assert.ok(accepted?.threadId, "the lost response was the accepted original native create");
   await page.evaluate(
     (record) =>
@@ -720,78 +611,48 @@ async function recoverScheduledCreation() {
   return recoveredCreation;
 }
 
-async function verifyGlobalDraftAndRun(existingTasks = []) {
-  await page.getByRole("button", { name: "首页", exact: true }).click();
-  await page
-    .locator(".project-row")
-    .filter({ has: page.getByRole("button", { name: "workspace", exact: true }) })
-    .hover();
-  await page.getByRole("button", { name: "项目操作 workspace", exact: true }).focus();
-  await page.getByRole("button", { name: "项目操作 workspace", exact: true }).click();
-  await page.getByRole("menuitem", { name: "定时任务", exact: true }).click();
-  assert.equal(await page.getByRole("combobox", { name: "运行位置筛选", exact: true }).count(), 0);
-  assert.equal(await page.getByLabel("筛选任务", { exact: true }).count(), 0);
-  await page.getByRole("button", { name: "新建定时任务", exact: true }).click();
-  assert.equal(
-    await page.getByTestId("areal-workbench").getAttribute("data-project-id"),
-    projectId,
-    "project New retains its project",
-  );
-  await until(
-    async () => /帮我创建一个定时任务/.test(await page.getByTestId("chat-input").innerText()),
-    "ordinary draft initializes its creation intent",
-  );
+async function verifyGlobalDialogAndRun(existingTasks = []) {
   await page.getByRole("button", { name: "定时任务", exact: true }).click();
   assert.equal(await page.getByRole("combobox", { name: "运行位置筛选", exact: true }).count(), 0);
   assert.equal(await page.getByLabel("筛选任务", { exact: true }).count(), 0);
-  await recoverScheduledCreation();
-  const independentThread = await send("THREAD_SCHEDULE_CREATE_C 每天九点在独立工作目录检查。");
-  facts.ui.draftTiming.acceptedAt = await page.evaluate(
-    () => performance.timeOrigin + performance.now(),
+  const before = await snapshot();
+  const beforeRequests = requests.length;
+  await page.getByRole("button", { name: "新建定时任务", exact: true }).click();
+  const dialog = page.locator('[data-scheduled-edit="new"]');
+  await dialog.waitFor();
+  assert.equal(
+    await dialog.getByText("跟随当前默认", { exact: true }).count(),
+    0,
+    "advanced options start collapsed in global New scheduled task dialog",
   );
   assert.equal(
-    (await snapshot()).projects.filter((project) => project.projectless).length,
-    facts.ui.independentOwnersBefore + 1,
-    "first Send allocates exactly one independent workspace",
+    (await snapshot()).projects.length,
+    before.projects.length,
+    "opening the global schedule dialog does not allocate a scratch workspace",
   );
-  const approval = await until(
-    async () =>
-      (
-        await observeThread(await activeProjectId(), independentThread)
-      )?.desktop?.interactions?.find(
-        (item) => item.kind === "approval" && item.status === "pending",
-      ),
-    "independent source asks for exact schedule creation approval",
-  );
-  assert.equal(approval.tool, "scheduled_task_create");
-  assert.equal(approval.threadId, independentThread);
-  assert.deepEqual(approval.effectiveArguments, {
-    objective: objectives.C,
-    scheduleV2: initialSchedule,
-  });
-  assert.deepEqual(approval.effectivePermissions.grant.arguments, approval.effectiveArguments);
-  facts.ui.independentCreationApproval = {
-    requestId: approval.requestId,
-    threadId: approval.threadId,
-    tool: approval.tool,
-    effectiveArguments: approval.effectiveArguments,
-  };
-  await page.getByRole("button", { name: "允许一次", exact: true }).click();
+  assert.equal(requests.length, beforeRequests, "opening the dialog submits no model request");
+  await dialog.getByRole("textbox", { name: "指令", exact: true }).fill(objectives.C);
+  await dialog.getByRole("button", { name: "创建", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
   const C = await until(
     () => findTask(objectives.C),
-    "global add saves through ordinary tool path",
+    "global dialog saves independent scheduled task directly in scratch workspace",
   );
-  await completed(independentThread, C.projectId);
-  const answered = (await observeThread(C.projectId, independentThread)).desktop.interactions.find(
-    (item) => item.requestId === approval.requestId,
+  assert.equal(requests.length, beforeRequests, "dialog schedule creation requires no model call");
+  assert.equal(C.delivery, "thread", "global dialog schedule defaults to bound-thread delivery");
+  assert.equal(
+    C.sourceThreadId ?? null,
+    null,
+    "global dialog schedule is not bound to a project source thread",
   );
-  assert.equal(answered.response.decision, "allowOnce");
+  assert.ok(C.threadId, "global dialog schedule creates its dedicated conversation");
   const independent = (await snapshot()).projects.find((project) => project.id === C.projectId);
-  assert.equal(independent.projectless, true);
-  assert.notEqual(independent.root, workspace);
-  assert.equal(C.sourceThreadId, independentThread);
+  assert.equal(independent?.projectless, true);
+  assert.notEqual(independent?.root, workspace);
   facts.ui.C = C;
-  await page.getByRole("button", { name: "定时任务", exact: true }).click();
+  checks.push(
+    "global New opens the scheduled task dialog with collapsed advanced options and saves directly into the scratch workspace without calling the model",
+  );
   for (const entry of [...existingTasks, C])
     await page
       .getByRole("button", { name: `打开定时任务 ${entry.objective}`, exact: true })
@@ -829,50 +690,72 @@ async function verifyGlobalDraftAndRun(existingTasks = []) {
     const value = await task(C.id, C.projectId);
     return value.runs.some((run) => run.status === "completed") && value;
   }, "independent directory schedule completes through actual Runtime command output");
+  assert.equal(
+    facts.ui.completedC.runs[0].threadId,
+    C.threadId,
+    "independent schedule delivers its bound run into its dedicated thread",
+  );
   checks.push(
     "independent directory schedule runs through the real Runtime and completes with command output",
   );
 }
 
-console.log("Thread schedules GUI evidence:", evidence);
+console.log("Thread schedules Web+Core evidence:", evidence);
 try {
-  app = await electron.launch({
-    executablePath: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
-    args: [process.env.AREAL_GUI_TEST_APP_DIR || join(gui, "app")],
+  webSession = await launchWebWorkbenchBrowser({
+    binary,
     env,
-    timeout: 120000,
+    viewport: { width: 1440, height: 960 },
+    setupPage: process.argv.includes("--creation-recovery-only")
+      ? async (targetPage) => {
+          await targetPage.routeWebSocket(/\/host\/socket$/, (socket) => {
+            const remote = socket.connectToServer();
+            let wireId;
+            socket.onMessage((message) => {
+              const frame = JSON.parse(message.toString());
+              if (
+                creationRecoveryDrop &&
+                frame.method === "session.create" &&
+                frame.commandId === creationRecoveryDrop.requestId
+              ) {
+                creationRecoveryDrop.sent++;
+                wireId = frame.id;
+              }
+              remote.send(message);
+            });
+            remote.onMessage((message) => {
+              const frame = JSON.parse(message.toString());
+              if (
+                creationRecoveryDrop &&
+                wireId !== undefined &&
+                frame.id === wireId &&
+                frame.result?.admissionState === "accepted"
+              ) {
+                creationRecoveryDrop.accepted = frame.result;
+                void Promise.allSettled([socket.close(), remote.close()]);
+                return;
+              }
+              socket.send(message);
+            });
+          });
+        }
+      : undefined,
   });
-  app
-    .process()
-    .stderr.on(
-      "data",
-      (chunk) => void writeFile(join(evidence, "electron.stderr.log"), chunk, { flag: "a" }),
-    );
-  page = await app.firstWindow();
+  page = webSession.page;
   page.setDefaultTimeout(20000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
   await until(
     async () => (await snapshot()).connection?.state === "ready",
-    "isolated desktop service ready",
+    "isolated Host workbench ready",
   );
-  facts.runtime = await app.evaluate(({ app, BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0];
-    window.setSize(1440, 960);
-    window.show();
-    window.focus();
-    return {
-      pid: process.pid,
-      userData: app.getPath("userData"),
-      preferences: window.webContents.getLastWebPreferences(),
-      electron: process.versions.electron,
-    };
-  });
-  assert.equal(facts.runtime.userData, env.AREAL_GUI_USER_DATA);
-  assert.equal(facts.runtime.preferences.sandbox, true);
-  assert.equal(facts.runtime.preferences.contextIsolation, true);
-  assert.equal(facts.runtime.preferences.nodeIntegration, false);
-  await openProjectInDesktop(app, page, workspace);
+  facts.runtime = {
+    surface: "web",
+    origin: webSession.host.origin,
+    hostId: webSession.host.hostId,
+    generation: webSession.host.generation,
+  };
+  await openProjectInWeb(page, workspace);
   await page.getByTestId("chat-input").waitFor();
   projectId = await activeProjectId();
   assert.ok(projectId);
@@ -886,7 +769,7 @@ try {
     assert.equal(requests.length, 0, "recovered creation preserves the draft without sending it");
     passed = true;
   } else if (process.argv.includes("--global-draft-only")) {
-    await verifyGlobalDraftAndRun();
+    await verifyGlobalDialogAndRun();
     assert.deepEqual(errors, []);
     passed = true;
   } else {
@@ -904,11 +787,8 @@ try {
     );
     const runningRequests = requests.length;
     await page.getByTestId("chat-input").fill("保留运行中来源会话的草稿");
-    await resources();
-    await page
-      .getByLabel("本会话定时任务", { exact: true })
-      .getByRole("button", { name: "添加", exact: true })
-      .click();
+    const runningPanel = await resources({ expectSchedules: false });
+    await runningPanel.getByRole("button", { name: "添加定时任务", exact: true }).click();
     await until(
       async () =>
         /保留运行中来源会话的草稿.*帮我创建一个定时任务/s.test(
@@ -932,6 +812,7 @@ try {
       "schedule commits after navigating away from source Thread",
     );
     assert.equal(A.sourceThreadId, sourceThreadId);
+    assert.equal(A.delivery, "thread", "conversation schedule binds to its source thread");
     assert.notEqual(
       A.threadId,
       sourceThreadId,
@@ -956,11 +837,8 @@ try {
     const preservedDraft = "UNSENT_SCHEDULE_DRAFT 保留我尚未发送的检查说明。";
     await page.getByTestId("chat-input").fill(preservedDraft);
     const requestsBeforeAdd = requests.length;
-    await resources();
-    await page
-      .getByLabel("本会话定时任务", { exact: true })
-      .getByRole("button", { name: "添加", exact: true })
-      .click();
+    const savedPanel = await resources();
+    await savedPanel.getByRole("button", { name: "添加定时任务", exact: true }).click();
     const addDraft = await until(async () => {
       const input = page.getByTestId("chat-input");
       const value = await input.innerText();
@@ -1026,10 +904,14 @@ try {
       return value.runs.some((run) => run.status === "completed") && value;
     }, "run now produces completed real Core run");
     assert.ok(requests.length > count, "intentional run calls configured model");
-    assert.notEqual(completedA.runs[0].threadId, sourceThreadId);
+    assert.equal(
+      completedA.runs[0].threadId,
+      sourceThreadId,
+      "bound conversation schedule delivers its run into the source thread",
+    );
     facts.ui.completedA = completedA;
     checks.push(
-      "two source schedules can be targeted independently; resource pause/enable bypass model and run-now starts a separate Core run with real Runtime command output",
+      "two source schedules can be targeted independently; resource pause/enable bypass model and run-now runs in the bound source thread with real Runtime command output",
     );
     await page.keyboard.press("Escape");
 
@@ -1057,7 +939,7 @@ try {
       await page
         .getByRole("button", { name: `打开定时任务 ${entry.objective}`, exact: true })
         .waitFor();
-    await verifyGlobalDraftAndRun([A, B]);
+    await verifyGlobalDialogAndRun([A, B]);
 
     await page.reload();
     await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
@@ -1068,7 +950,7 @@ try {
     assert.equal(await resourceRow(B.id).count(), 1);
     count = requests.length;
     await rowMenu(B.id, "立即运行");
-    await until(async () => {
+    const busyB = await until(async () => {
       const value = await task(B.id);
       return value.runs.some((run) => run.status === "running") && held.size && value;
     }, "second task is running at model response barrier");
@@ -1138,8 +1020,6 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  const host = await readFixtureHost(env);
-  const pid = app?.process().pid;
   const cleanupFailure = (label, error) => {
     errors.push(`${label}: ${error.stack ?? error}`);
     passed = false;
@@ -1184,25 +1064,23 @@ try {
         if (settled) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      assert.ok(settled, "owned task cancellation settles before Electron quit");
+      assert.ok(settled, "owned task cancellation settles before Host stop");
       facts.cleanupTasksSettled = true;
     } catch (error) {
       cleanupFailure("Task cleanup", error);
     }
   }
   for (const response of held) response.destroy();
-  if (app) {
+  if (webSession) {
     try {
-      await app.evaluate(({ dialog }) => {
-        dialog.showMessageBox = async () => ({ response: 1 });
-      });
-      await closeSmokeApplication(app);
+      await webSession.close();
     } catch (error) {
-      cleanupFailure("Electron cleanup", error);
+      cleanupFailure("Browser cleanup", error);
     }
   }
   try {
-    facts.hostStop = await settleFixtureHostAfterQuit(binary, env, evidence, { host, pid });
+    facts.hostStop = await stopAndAssertFixtureHost(binary, env, evidence);
+    await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, stateRoot);
     facts.applicationStopped = true;
   } catch (error) {
     cleanupFailure("Service cleanup", error);
@@ -1228,10 +1106,9 @@ try {
     startedAt: facts.startedAt,
     endedAt: new Date().toISOString(),
     scope:
-      "Real source Electron/preload/Desktop/Core/Runtime with deterministic external SSE provider. UI scenarios and supplemental Core protocol fault injections are reported separately.",
+      "Real headless Chromium web workbench with real isolated Host/Core/Runtime and deterministic external SSE provider. UI scenarios and supplemental Core protocol fault injections are reported separately.",
     injectedBoundaries: [
-      "Native project picker selects the owned workspace",
-      "Global draft starts unallocated by clearing an unused ordinary draft preparation binding and selects ask permissions; existing directories are retained",
+      "Web project prompt selects the owned workspace",
       "External model response barriers control navigation and busy-run ordering",
       "Supplemental Core client discards one successful mutation response and closes that socket",
     ],

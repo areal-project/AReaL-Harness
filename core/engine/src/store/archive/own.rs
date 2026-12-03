@@ -795,11 +795,20 @@ fn assemble_page(
         if at_segment_end {
             singleton_overhead = None;
         }
+        // 对话正文直接渲染问答、子 Agent 交接及定时任务保存卡片，观察视图不能折叠为 historyDeferred。
         let deferred_detail = cursor.conversation
             && turn.status != TurnStatus::InProgress
             && matches!(item,
                     Item::DynamicToolCall { tool, status: ToolStatus::Completed, success: Some(true), execution, .. } if execution.outcome == areal_protocol::ToolOutcome::Succeeded && !matches!(tool.as_str(),
-                        "ask_user_question" | "agent_spawn" | "agent_spawn_configured" | "agent_wait" | "agent_wait_any" | "agent_wait_all"));
+                        "ask_user_question"
+                            | "agent_spawn"
+                            | "agent_spawn_configured"
+                            | "agent_wait"
+                            | "agent_wait_any"
+                            | "agent_wait_all"
+                            | "scheduled_task_create"
+                            | "scheduled_task_update"
+                            | "scheduled_task_control"));
         let budget_deferred = single_bytes > max_bytes && !deferred_detail;
         if single_bytes > max_bytes || deferred_detail {
             let preview = if deferred_detail {

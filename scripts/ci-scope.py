@@ -24,12 +24,24 @@ SCOPES = {
         "core/**",
         "runtime/**",
         "schemas/**",
+        "examples/plugin-marketplace/**",
         "Cargo.*",
         "rust-toolchain.toml",
         "Makefile",
         "scripts/**",
         ".github/workflows/**",
         ".githooks/**",
+        ".node-version",
+        "pyproject.toml",
+        "uv.lock",
+    ],
+    "verify": [
+        "tests/e2e/**",
+        "tests/perf/**",
+        "tests/support/**",
+        "examples/telemetry/**",
+        "examples/tool-profiles/**",
+        ".dockerignore",
     ],
     "release": [
         "design/tokens/**",
@@ -47,6 +59,9 @@ SCOPES = {
         "package*.json",
         "upstream/**",
         ".github/workflows/**",
+        ".node-version",
+        "pyproject.toml",
+        "uv.lock",
     ],
 }
 
@@ -56,6 +71,8 @@ WORKFLOW_GROUPS = {
         "gui-health",
         "gui-portable",
         "gui-browser",
+        "gui-web-core-build",
+        "gui-web-core",
         "relay-build",
         "relay",
         "gui-build",
@@ -80,6 +97,8 @@ JOB_GROUPS = {
         "gui-health": {"gui-health"},
         "gui-portable": {"gui-portable"},
         "gui-browser": {"gui-browser"},
+        "gui-linux-core-build": {"gui-web-core-build"},
+        "gui-web-core": {"gui-web-core"},
         "relay-contracts": {"relay-build", "relay"},
         "gui": {"gui-build"},
         "core-contracts": {"core-contracts", "gui-native-checks"},
@@ -96,6 +115,18 @@ JOB_GROUPS = {
         "dependencies": {"audit"},
     },
 }
+# 经 main 分支 workflow_dispatch qualification=linux-web-core（run 46993138264）连续 10/10 通过，
+# 正式从 macOS smoke 分片迁入 Linux 必选门禁的零 Electron 真实 Host/Core 旅程。
+QUALIFIED_LINUX_WEB_CORE_SCRIPTS = frozenset(
+    {
+        "test:queue",
+        "test:conversation-derivation",
+        "test:model-selection-defaults",
+        "test:ux-journeys",
+        "test:connection-recovery",
+        "test:web-journeys",
+    }
+)
 CI_PLATFORMS = {
     group: (
         "darwin"
@@ -211,9 +242,20 @@ def impact(paths):
     code = [
         path
         for path in paths
-        # 仅明确的说明文档、仓库非运行时元数据与独立 workflow 站点可跳过；内置 SKILL.md、设计合同等仍是产品输入。
+        # 仅明确的说明文档、开发态 Agent 技能/本地工具配置、格式化配置与独立站点可跳过；
+        # 内置 SKILL.md、设计合同与测试夹具仍是产品或门禁输入。
         if not (
-            path.startswith(("docs/", "website/", ".github/ISSUE_TEMPLATE/"))
+            path.startswith(
+                (
+                    "docs/",
+                    "website/",
+                    ".github/ISSUE_TEMPLATE/",
+                    ".agents/",
+                    ".claude/",
+                    ".codex/",
+                    ".mobilebuildmcp/",
+                )
+            )
             or path.startswith("tests/guides/")
             and path.endswith(".md")
             or path
@@ -222,8 +264,12 @@ def impact(paths):
                 ".gitattributes",
                 ".github/PULL_REQUEST_TEMPLATE.md",
                 ".gitignore",
+                ".mbx.toml",
+                ".prettierignore",
+                ".prettierrc.json",
                 ".worktreeinclude",
                 "AGENTS.md",
+                "CLAUDE.md",
                 "CHANGELOG.en.md",
                 "CHANGELOG.md",
                 "CONTRIBUTING.en.md",
@@ -239,6 +285,8 @@ def impact(paths):
                 "REVIEW.md",
                 "SECURITY.en.md",
                 "SECURITY.md",
+                "clients/gui/AGENTS.md",
+                "core/AGENTS.md",
             }
             or path.endswith(".md")
             and path.startswith(("design/", "clients/gui/design-system/"))
@@ -269,19 +317,23 @@ def impact(paths):
                 "design/tokens/",
             )
         )
-        or path.endswith((".rs", "/Cargo.toml"))
+        or (path.endswith((".rs", "/Cargo.toml")) and not path.startswith("tests/"))
         or path
         in (
             "Cargo.toml",
             "Cargo.lock",
             "Makefile",
             "rust-toolchain.toml",
+            ".node-version",
             "package.json",
             "package-lock.json",
             "uv.lock",
             "pyproject.toml",
         )
         for path in code
+    )
+    verify = shared or any(
+        fnmatch.fnmatchcase(path, pattern) for path in code for pattern in SCOPES["verify"]
     )
     gui = shared or any(
         fnmatch.fnmatchcase(path, pattern) for path in code for pattern in SCOPES["gui"]
@@ -292,6 +344,7 @@ def impact(paths):
     )
     return {
         "shared": shared,
+        "verify": verify,
         "gui": gui,
         "health": health,
         "relay": gui,
@@ -511,7 +564,7 @@ def build_plan(paths, source, manifest):
             "audit",
             platforms=("linux",),
         )
-    if affected["shared"]:
+    if affected["verify"]:
         add("schema", ["make", "desktop-schema-check"], "verify", phase="commit")
         add(
             "schema-rejection",
@@ -600,7 +653,7 @@ def build_plan(paths, source, manifest):
             ("relay-install", renderer),
             ("node-24.2.0", "openssl"),
         )
-    if affected["shared"]:
+    if affected["verify"]:
         # rust-lint 的 cargo clippy --workspace --all-targets 已包含全量类型检查，不再单独重复跑 cargo check。
         for name, target in (
             ("rust-lint", "lint"),
@@ -865,12 +918,19 @@ def build_plan(paths, source, manifest):
                 platforms=("darwin",),
                 expected={platform: scripts[shard::2] for platform, scripts in core_tests.items()},
             )
+        has_linux_web_core = False
         for entry in manifest:
             if entry.get("ciSmoke") or "smoke:" + entry["script"] in required_journey_checks:
+                reqs = set(entry["requires"])
                 browser_only = (
-                    "browser" in entry["requires"]
-                    and "electron" not in entry["requires"]
-                    and "core-binary" not in entry["requires"]
+                    "browser" in reqs and "electron" not in reqs and "core-binary" not in reqs
+                )
+                linux_web_core = (
+                    "linux" in entry["platforms"]
+                    and "core-binary" in reqs
+                    and "electron" not in reqs
+                    and bool(reqs & {"browser", "chrome"})
+                    and entry["script"] in QUALIFIED_LINUX_WEB_CORE_SCRIPTS
                 )
                 if browser_only:
                     add(
@@ -878,8 +938,19 @@ def build_plan(paths, source, manifest):
                         ["pnpm", "--dir", "clients/gui", "run", entry["script"]],
                         "gui-browser",
                         ("portable:renderer", "portable:design-build"),
-                        tuple(sorted(set(entry["requires"]) - {"gui-build"})) + ("node-24.22.1",),
+                        tuple(sorted(reqs - {"gui-build"})) + ("node-24.22.1",),
                         platforms=tuple(p for p in entry["platforms"] if p in ("darwin", "linux")),
+                    )
+                elif linux_web_core:
+                    has_linux_web_core = True
+                    add(
+                        "smoke:" + entry["script"],
+                        ["pnpm", "--dir", "clients/gui", "run", entry["script"]],
+                        "gui-web-core",
+                        ("gui-linux-core-build", "portable:renderer", "portable:desktop"),
+                        tuple(sorted(reqs - {"core-binary", "gui-build"}))
+                        + ("node-24.22.1", "native-runtime"),
+                        platforms=("linux",),
                     )
                 else:
                     add(
@@ -887,10 +958,16 @@ def build_plan(paths, source, manifest):
                         ["pnpm", "--dir", "clients/gui", "run", entry["script"]],
                         "smoke",
                         ("gui-core-build", renderer, desktop),
-                        tuple(sorted(set(entry["requires"]) - {"core-binary", "gui-build"}))
-                        + ("node-24.22.1",),
+                        tuple(sorted(reqs - {"core-binary", "gui-build"})) + ("node-24.22.1",),
                         platforms=tuple(p for p in entry["platforms"] if p == "darwin"),
                     )
+        if has_linux_web_core:
+            add(
+                "gui-linux-core-build",
+                ["make", "build"],
+                "gui-web-core-build",
+                platforms=("linux",),
+            )
     journey_registry.validate_checks(registry, items, affected_journeys)
     for contract in journey_evidence.values():
         item = next(item for item in items if item["id"] == contract["check"])
@@ -972,6 +1049,27 @@ def smoke_shards(plan, manifest, buckets=4):
             if bucket["items"]
         ]
     }
+
+
+def linux_web_core_required_matrix(plan, manifest):
+    """选出已达 10/10 准入资格并迁入 Linux 必选门禁的零 Electron Web+Core 旅程。"""
+    entries = {entry["script"]: entry for entry in manifest}
+    include = []
+    for item in plan["items"]:
+        if item["group"] != "gui-web-core" or not item["id"].startswith("smoke:"):
+            continue
+        script = item["id"].removeprefix("smoke:")
+        entry = entries.get(script)
+        if not entry:
+            continue
+        include.append(
+            {
+                "scenario": entry.get("ciSmoke") or script.removeprefix("test:"),
+                "script": script,
+                "item": item["id"],
+            }
+        )
+    return {"include": include}
 
 
 def linux_web_core_matrix(plan, manifest):
@@ -1056,6 +1154,7 @@ if __name__ == "__main__":
     matrix = smoke_matrix(plan, manifest)
     shards = smoke_shards(plan, manifest)
     browsers = browser_matrix(plan)
+    web_core_required = linux_web_core_required_matrix(plan, manifest)
     web_core = linux_web_core_matrix(plan, manifest)
     rust_test_matrix = {
         "include": [
@@ -1096,6 +1195,7 @@ if __name__ == "__main__":
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),
         smoke_shards=json.dumps(shards, separators=(",", ":")),
         browser_matrix=json.dumps(browsers, separators=(",", ":")),
+        web_core_required_matrix=json.dumps(web_core_required, separators=(",", ":")),
         web_core_matrix=json.dumps(web_core, separators=(",", ":")),
         rust_test_matrix=json.dumps(rust_test_matrix, separators=(",", ":")),
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),

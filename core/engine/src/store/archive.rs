@@ -1029,4 +1029,80 @@ mod tests {
         );
         assert!(rows[4]["turn"]["error"].is_null());
     }
+
+    #[tokio::test]
+    async fn conversation_observation_keeps_scheduled_task_cards_inline() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut hot = thread();
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "turn-1",
+                "status": "completed",
+                "items": [
+                    {"type": "userMessage", "id": "u0", "content": []},
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-read",
+                        "callId": "c-read",
+                        "tool": "fs_read",
+                        "arguments": {"path": "README.md"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "hello"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op0", "outcome": "succeeded"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-create",
+                        "callId": "c-create",
+                        "tool": "scheduled_task_create",
+                        "arguments": {"objective": "daily check"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "{\"task\":{\"id\":\"task-1\",\"mode\":\"scheduled\",\"objective\":\"daily check\"},\"receipt\":{\"requestId\":\"req-1\",\"method\":\"areal/task/create\"}}"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op1", "outcome": "succeeded"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-update",
+                        "callId": "c-update",
+                        "tool": "scheduled_task_update",
+                        "arguments": {"taskId": "task-1"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "{\"task\":{\"id\":\"task-1\",\"mode\":\"scheduled\",\"objective\":\"daily check\"},\"receipt\":{\"requestId\":\"req-2\",\"method\":\"areal/task/update\"}}"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op2", "outcome": "succeeded"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-control",
+                        "callId": "c-control",
+                        "tool": "scheduled_task_control",
+                        "arguments": {"taskId": "task-1"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "{\"task\":{\"id\":\"task-1\",\"mode\":\"scheduled\",\"objective\":\"daily check\"},\"receipt\":{\"requestId\":\"req-3\",\"method\":\"areal/task/pause\"}}"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op3", "outcome": "succeeded"}
+                    },
+                    {"type": "agentMessage", "id": "a0", "text": "saved"}
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        let observed = store
+            .own_history_page(hot, "owner".into(), None, 65536, Some(envelope), None, true)
+            .await
+            .unwrap();
+        let items = observed["thread"]["turns"][0]["items"].as_array().unwrap();
+        assert_eq!(items[1]["type"], "historyDeferred");
+        assert_eq!(items[2]["type"], "dynamicToolCall");
+        assert_eq!(items[2]["tool"], "scheduled_task_create");
+        assert_eq!(items[3]["type"], "dynamicToolCall");
+        assert_eq!(items[3]["tool"], "scheduled_task_update");
+        assert_eq!(items[4]["type"], "dynamicToolCall");
+        assert_eq!(items[4]["tool"], "scheduled_task_control");
+    }
 }

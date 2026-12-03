@@ -137,13 +137,20 @@ class ArchitectureAndJourneys(unittest.TestCase):
     def test_linux_web_core_matrix_selects_headless_real_core_web_journeys_only(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         plan = scope.build_plan(["core/host/src/client.rs"], {"baseRevision": "base"}, manifest)
-        web_core = scope.linux_web_core_matrix(plan, manifest)["include"]
-        scripts = {row["script"] for row in web_core}
-        self.assertIn("test:web-journeys", scripts)
-        self.assertIn("test:ux-journeys", scripts)
-        self.assertIn("test:connection-recovery", scripts)
-        self.assertNotIn("test:stop-reopen", scripts)
-        self.assertNotIn("test:history-compat", scripts)
+        required_scripts = {
+            row["script"] for row in scope.linux_web_core_required_matrix(plan, manifest)["include"]
+        }
+        shadow_scripts = {
+            row["script"] for row in scope.linux_web_core_matrix(plan, manifest)["include"]
+        }
+        self.assertIn("test:web-journeys", required_scripts)
+        self.assertIn("test:ux-journeys", required_scripts)
+        self.assertIn("test:connection-recovery", required_scripts)
+        self.assertIn("test:model-selection-core", shadow_scripts)
+        self.assertFalse(required_scripts & shadow_scripts)
+        for native_script in ("test:stop-reopen", "test:history-compat"):
+            self.assertNotIn(native_script, required_scripts)
+            self.assertNotIn(native_script, shadow_scripts)
 
     def test_shared_boundaries_select_existing_journey_checks_and_dependencies(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -341,15 +348,24 @@ class ArchitectureAndJourneys(unittest.TestCase):
     def test_smoke_matrix_covers_exactly_the_selected_journey_checks(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         plan = scope.build_plan(["core/host/src/client.rs"], {"baseRevision": "base"}, manifest)
-        scripts = [row["script"] for row in scope.smoke_matrix(plan, manifest)["include"]]
-        self.assertIn("test:ux-journeys", scripts)
-        self.assertIn("test:web-journeys", scripts)
-        self.assertIn("test:service-reopen", scripts)
-        self.assertIn("test:stop-reopen", scripts)
-        self.assertEqual(len(scripts), len(set(scripts)))
+        macos_scripts = [row["script"] for row in scope.smoke_matrix(plan, manifest)["include"]]
+        linux_scripts = [
+            row["script"] for row in scope.linux_web_core_required_matrix(plan, manifest)["include"]
+        ]
+        self.assertIn("test:ux-journeys", linux_scripts)
+        self.assertIn("test:web-journeys", linux_scripts)
+        self.assertIn("test:service-reopen", macos_scripts)
+        self.assertIn("test:stop-reopen", macos_scripts)
+        self.assertFalse(set(macos_scripts) & set(linux_scripts))
+        self.assertEqual(len(macos_scripts), len(set(macos_scripts)))
+        self.assertEqual(len(linux_scripts), len(set(linux_scripts)))
         self.assertEqual(
-            {"smoke:" + script for script in scripts},
+            {"smoke:" + script for script in macos_scripts},
             {item["id"] for item in plan["items"] if item["group"] == "smoke"},
+        )
+        self.assertEqual(
+            {"smoke:" + script for script in linux_scripts},
+            {item["id"] for item in plan["items"] if item["group"] == "gui-web-core"},
         )
 
     def test_preflight_persists_and_cli_validates_partial_journey(self):

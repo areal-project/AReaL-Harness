@@ -2159,7 +2159,10 @@ async function runFullModelSelection() {
     "unsaved credentials cannot claim readiness",
   );
   await saveProvider();
-  const saved = await call("providers", { operation: "list" });
+  const saved = await untilValue(async () => {
+    const list = await call("providers", { operation: "list" });
+    return list.credentialStates?.theta === "checking" ? null : list;
+  }, "saved provider credential check settles");
   assert.equal(saved.credentialStates.theta, "available");
   assert.deepEqual(
     saved.data.find((p) => p.id === "theta").models[0].parameters,
