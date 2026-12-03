@@ -24,13 +24,15 @@ impl Failure {
     pub(crate) fn code(&self) -> &str {
         &self.code
     }
-    pub(crate) fn is_storage_degradable(&self) -> bool {
+    /// 仅真正的安全存储锁/缺失/授权/写/忙故障允许按存储降级处理，避免把 account_changed、端口占用或结构损坏误判为可降级存储故障。
+    pub(crate) fn is_storage_unavailable(&self) -> bool {
         self.phase == "storage"
             && matches!(
                 self.code.as_str(),
                 "storage_locked"
                     | "storage_missing"
                     | "storage_authorization_required"
+                    | "storage_write_failed"
                     | "storage_busy"
             )
     }

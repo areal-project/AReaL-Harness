@@ -93,9 +93,45 @@ export const errorMessages = {
     "zh-CN": "历史仍可读取，请修复会话的执行配置后再发送。",
     en: "History is still readable. Repair this conversation's execution configuration before sending.",
   },
+  "errors.ENVIRONMENT_PROFILE_REQUIRED": {
+    "zh-CN": "运行环境脚本前，请在项目设置中配置授权的执行配置。",
+    en: "Configure an authorized execution profile in project settings before running environment scripts.",
+  },
   "errors.PROVIDER_CREDENTIAL_REQUIRED": {
     "zh-CN": "请填写 API Key，或保留已配置的凭据环境变量。",
     en: "Enter an API key or keep the configured credential environment variable.",
+  },
+  "errors.PROVIDER_CREDENTIAL_UNAVAILABLE": {
+    "zh-CN": "模型供应商凭据不可用，请检查配置或解锁系统安全存储后重试。",
+    en: "The provider credential is unavailable. Check the configuration or unlock system secure storage and try again.",
+  },
+  "errors.PROVIDER_TIMEOUT": {
+    "zh-CN": "模型服务连接超时，请检查网络或代理设置后重试。",
+    en: "Connecting to the model service timed out. Check your network or proxy settings and try again.",
+  },
+  "errors.PROVIDER_CONNECTION_FAILED": {
+    "zh-CN": "无法连接到模型服务，请检查服务地址、网络代理和证书设置。",
+    en: "Could not connect to the model service. Check the endpoint URL, proxy, and certificate settings.",
+  },
+  "errors.PROVIDER_REDIRECT": {
+    "zh-CN": "模型服务返回了重定向，请改用最终服务地址。",
+    en: "The model service returned a redirect. Use the final service URL instead.",
+  },
+  "errors.PROVIDER_AUTH_FAILED": {
+    "zh-CN": "模型服务认证失败，请检查 API Key 与模型权限。",
+    en: "Model service authentication failed. Check the API key and model permissions.",
+  },
+  "errors.PROVIDER_HTTP_ERROR": {
+    "zh-CN": "模型服务返回了错误响应，请检查服务地址、代理或服务状态。",
+    en: "The model service returned an error response. Check the endpoint URL, proxy, or service status.",
+  },
+  "errors.PROVIDER_STREAM_INVALID": {
+    "zh-CN": "模型服务未返回有效的流式文本回复，请检查模型名称与 API 格式。",
+    en: "The model service did not return a valid streaming text reply. Check the model name and API format.",
+  },
+  "errors.PROVIDER_DISCOVERY_INVALID": {
+    "zh-CN": "未能从该服务获取有效的模型列表，请检查服务地址或手动添加模型。",
+    en: "Could not read a valid model list from this service. Check the endpoint URL or add models manually.",
   },
   "errors.INVALID_RESPONSE": {
     "zh-CN": "收到的结果不完整，请重试。",

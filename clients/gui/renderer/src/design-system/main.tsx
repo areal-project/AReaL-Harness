@@ -1,6 +1,7 @@
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { applyThemeWithoutTransitions } from "@areal/ui/theme";
 import { TaskContextPreview } from "./TaskContextPreview.js";
+import { BotsCardsPreview } from "./BotsCardsPreview.js";
 import { ContentSystemPreview } from "./ContentSystemPreview.js";
 import { ToastHost } from "../ToastHost.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
@@ -182,6 +183,7 @@ function Preview() {
   );
   const conversationSystem = new URLSearchParams(window.location.search).has("conversation-system");
   const taskContext = new URLSearchParams(window.location.search).has("task-context");
+  const botsCards = new URLSearchParams(window.location.search).has("bots-cards");
   const contentSystem = new URLSearchParams(window.location.search).has("content-system");
   const uiLibrary = new URLSearchParams(window.location.search).has("ui-library");
   const decisionExercise = new URLSearchParams(window.location.search).has("decision-exercise");
@@ -255,6 +257,8 @@ function Preview() {
               "私有 workspace 包 · 首批实现，未发布"
             ) : taskContext ? (
               "任务上下文 · 复用生产入口的固定数据预览"
+            ) : botsCards ? (
+              "Bot 对话卡片 · 待你选择与审批收敛预览"
             ) : conversationSystem ? (
               "对话流候选 · 独立预览，未接入生产页面"
             ) : (
@@ -274,6 +278,7 @@ function Preview() {
             <a href="?ui-library">UI 包与架构</a>
             <a href="?conversation-system">对话流设计</a>
             <a href="?task-context">任务资源</a>
+            <a href="?bots-cards">Bot 卡片</a>
             <a href="?product-candidate">完整产品候选</a>
             <a href="?reuse-exercise">独立复用题</a>
             <a href="?docs=design/README.md">设计说明</a>
@@ -321,7 +326,7 @@ function Preview() {
             <option value="narrow">窄面板</option>
           </select>
         </label>
-        {!reuseExercise && !conversationSystem && !uiLibrary && !taskContext && (
+        {!reuseExercise && !conversationSystem && !uiLibrary && !taskContext && !botsCards && (
           <label>
             状态
             <select
@@ -364,6 +369,8 @@ function Preview() {
       </header>
       {taskContext ? (
         <TaskContextPreview />
+      ) : botsCards ? (
+        <BotsCardsPreview />
       ) : contentSystem ? (
         <ContentSystemPreview dark={dark} />
       ) : uiLibrary ? (

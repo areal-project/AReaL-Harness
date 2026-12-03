@@ -18,6 +18,8 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 vi.mock("../i18n/IntlProvider.js", () => ({
+  formatUiMessage: (t: (id: string) => string, message: string | { id: string }) =>
+    typeof message === "string" ? message : t(message.id),
   useI18n: () => ({ t: (id: string) => id, locale: "zh-CN" }),
   useZCodeIntl: () => ({
     t: (id: string) => id,
@@ -63,6 +65,8 @@ vi.mock("./common.js", async (importOriginal) => {
 });
 import { ModelSettings } from "./ModelSettings.js";
 import { ModelEditor } from "./ModelEditor.js";
+import { presentDiscoveryFailure } from "./useProviderDiscovery.js";
+import { catalogs } from "../i18n/messages.js";
 
 beforeEach(() => {
   credential.selected = false;
@@ -107,6 +111,28 @@ describe("unchecked provider credential", () => {
       expect(markup).toContain("settings.modelSettings.addProvider");
     } finally {
       credential.state = "unavailable";
+    }
+  });
+});
+
+describe("provider discovery error presentation", () => {
+  it("localizes HTTP 502 errors in English and keeps the backend diagnostic only in details", () => {
+    const previousDocument = globalThis.document;
+    globalThis.document = { documentElement: { lang: "en" } } as Document;
+    try {
+      const failed = presentDiscoveryFailure(
+        Object.assign(new Error("请求路径：代理。模型服务返回 HTTP 502 错误，请检查服务状态。"), {
+          code: "PROVIDER_HTTP_ERROR",
+        }),
+      );
+      expect(failed.kind).toBe("failed");
+      expect(failed.message).toBe(catalogs.en["errors.PROVIDER_HTTP_ERROR"]);
+      expect(failed.message).not.toContain("请求路径");
+      expect(failed.detail).toBe(
+        "PROVIDER_HTTP_ERROR: 请求路径：代理。模型服务返回 HTTP 502 错误，请检查服务状态。",
+      );
+    } finally {
+      globalThis.document = previousDocument;
     }
   });
 });

@@ -52,3 +52,6 @@ ignore = "0.4.25"
 tracing-subscriber.workspace = true
 axum.workspace = true
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
+
+[lints]
+workspace = true

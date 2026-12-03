@@ -39,3 +39,6 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 sha2.workspace = true
+
+[lints]
+workspace = true

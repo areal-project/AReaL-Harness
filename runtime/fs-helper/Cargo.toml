@@ -24,3 +24,6 @@ gif = "=0.13.3"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true

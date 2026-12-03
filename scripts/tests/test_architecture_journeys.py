@@ -146,7 +146,8 @@ class ArchitectureAndJourneys(unittest.TestCase):
         self.assertIn("test:web-journeys", required_scripts)
         self.assertIn("test:ux-journeys", required_scripts)
         self.assertIn("test:connection-recovery", required_scripts)
-        self.assertIn("test:model-selection-core", shadow_scripts)
+        self.assertIn("test:model-selection-core", required_scripts)
+        self.assertEqual(shadow_scripts, set())
         self.assertFalse(required_scripts & shadow_scripts)
         for native_script in ("test:stop-reopen", "test:history-compat"):
             self.assertNotIn(native_script, required_scripts)

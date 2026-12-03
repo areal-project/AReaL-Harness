@@ -51,6 +51,26 @@ test("an unsupported fork profile explains the rejection without exposing backen
   expect(shown.retryable).toBe(false);
 });
 
+test("provider probe errors keep provider-specific copy and preserve route/status details", () => {
+  const error = Object.assign(
+    new Error("请求路径：代理。模型服务返回 HTTP 502 错误，请检查服务状态。"),
+    { code: "PROVIDER_HTTP_ERROR" },
+  );
+  const shown = presentError(zh, error);
+  expect(shown.message).toBe(catalogs["zh-CN"]["errors.PROVIDER_HTTP_ERROR"]);
+  expect(shown.message).not.toBe(catalogs["zh-CN"]["errors.RESOURCE_UNAVAILABLE"]);
+  expect(shown.detail).toBe(
+    "PROVIDER_HTTP_ERROR: 请求路径：代理。模型服务返回 HTTP 502 错误，请检查服务状态。",
+  );
+  expect(shown.retryable).toBe(true);
+
+  const en: Translate = (id) => catalogs.en[id];
+  const shownEn = presentError(en, error);
+  expect(shownEn.message).toBe(catalogs.en["errors.PROVIDER_HTTP_ERROR"]);
+  expect(shownEn.message).not.toContain("请求路径");
+  expect(shownEn.detail).toContain("HTTP 502");
+});
+
 test("submission-unknown flags and UI-authored messages keep their meaning", () => {
   expect(presentError(zh, { submissionUnknown: true, message: "x" }).message).toBe(
     catalogs["zh-CN"]["errors.SUBMISSION_UNKNOWN"],

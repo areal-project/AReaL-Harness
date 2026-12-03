@@ -115,12 +115,13 @@ JOB_GROUPS = {
         "dependencies": {"audit"},
     },
 }
-# 经 main 分支 workflow_dispatch qualification=linux-web-core（run 46993138264）连续 10/10 通过，
-# 正式从 macOS smoke 分片迁入 Linux 必选门禁的零 Electron 真实 Host/Core 旅程。
+# 经 main 分支 workflow_dispatch qualification=linux-web-core（run 46993138264 与 47046691776）
+# 连续 10/10 通过，正式从 macOS smoke 分片迁入 Linux 必选门禁的零 Electron 真实 Host/Core 旅程。
 QUALIFIED_LINUX_WEB_CORE_SCRIPTS = frozenset(
     {
         "test:queue",
         "test:conversation-derivation",
+        "test:model-selection-core",
         "test:model-selection-defaults",
         "test:ux-journeys",
         "test:connection-recovery",
@@ -195,7 +196,7 @@ BROWSER_SHARDS = [
     },
 ]
 
-# 参考 CI 实测（run 45552994328）用于 LPT 装桶，让 macOS smoke 与 max-parallel=4 对齐、避免排队与冷启浪费。
+# 参考 CI 实测（run 45552994328）用于 LPT 装桶，让剩余原生 macOS Electron smoke 与 max-parallel=3 对齐、避免排队与冷启浪费。
 SMOKE_DURATION_ESTIMATES_S = {
     "smoke:test:model-selection-core": 255,
     "smoke:test:model-selection-defaults": 235,
@@ -1020,8 +1021,8 @@ def smoke_matrix(plan, manifest):
     }
 
 
-def smoke_shards(plan, manifest, buckets=4):
-    """按实测时长 LPT 装桶，将 macOS Electron smoke 合并成均衡 shard，消除冷启动与队列等待。"""
+def smoke_shards(plan, manifest, buckets=3):
+    """按实测时长 LPT 装桶，将剩余原生 macOS Electron smoke 合并成均衡 shard，消除冷启动与队列等待。"""
     entries = {entry["script"]: entry for entry in manifest}
     smoke_items = [item for item in plan["items"] if item["group"] == "smoke"]
     if not smoke_items:

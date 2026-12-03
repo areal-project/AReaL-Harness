@@ -10,3 +10,6 @@ repository.workspace = true
 schemars = { version = "1", features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

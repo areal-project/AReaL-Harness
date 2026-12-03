@@ -18,7 +18,6 @@ fn fallback_persisted_catalog(result: Result<Value>) -> Result<Value> {
         Err(_) => Ok(json!({"models":[]})),
     }
 }
-
 fn has_usable_non_subscription_model(models: &[Value]) -> bool {
     models
         .iter()
@@ -33,7 +32,8 @@ fn resolve_subscription_catalog(
         SubscriptionCatalog::Ready(value) => Ok(Some(value)),
         SubscriptionCatalog::None => Ok(None),
         SubscriptionCatalog::StorageUnavailable(error) => {
-            // 只要存在其他可用供应商，订阅存储不可用只隐藏订阅项，不拖垮整个模型目录。
+            // 只要存在其他可用供应商（如 API Key 模型），订阅存储锁定只隐藏订阅项；
+            // 纯订阅用户则保留错误，以便草稿页展示解锁/重试入口。
             if has_usable_non_subscription_model(models) {
                 Ok(None)
             } else {
@@ -80,7 +80,6 @@ fn read_saved_accepted_model(path: &std::path::Path) -> SavedAcceptedModel {
         }
     }
 }
-
 fn catalog(core: &[Value], subscription: Option<&Value>, remembered: &[Value]) -> Vec<Value> {
     let metadata = subscription
         .and_then(|value| value["models"].as_array())
@@ -305,7 +304,17 @@ impl Session {
                 "grantRevision":self.grant["revision"]})
         } else {
             let persisted = self.persisted_model_catalog(project, request).await?;
-            ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
+            ensure!(
+                self.project(project)?.1 == generation
+                    && self
+                        .host
+                        .schedules
+                        .connections
+                        .model_catalog_revision(&self.host, &id)
+                        .ok()
+                        == metadata_revision,
+                "RESYNC_REQUIRED"
+            );
             persisted
         };
         result["serviceGeneration"] = json!(generation);
@@ -332,6 +341,7 @@ impl Session {
         if let Some(metadata) = &metadata {
             let subscription = self.host.subscription_model_catalog(&source).await?;
             self.authorize(Some(project), "observe")?;
+            // 跨 await 后同步核对项目代际与连接模型目录版本，防止返回旧连接或已覆盖的配置快照。
             ensure!(
                 self.project(project)?.1 == generation
                     && self
@@ -547,17 +557,19 @@ impl Session {
         } else {
             self.source_id.clone()
         };
-        let subscription = self
+        let subscription_state = self
             .host
             .subscription_model_catalog(&source)
             .await
             .map_err(map_subscription_catalog_error)?;
-        let subscription_key = {
-            let (value, unavailable) = subscription_catalog_snapshot(&subscription);
-            (value.cloned(), unavailable)
-        };
         self.authorize(Some(project), "observe")?;
         ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
+        let metadata_revision = self
+            .host
+            .schedules
+            .connections
+            .model_catalog_revision(&self.host, &id)
+            .ok();
         let core = if let Some(metadata) = self
             .host
             .schedules
@@ -580,7 +592,11 @@ impl Session {
             json!({"data":saved["models"],"lastAcceptedModel":null})
         };
         let models = core["data"].as_array().context("CORE_UNAVAILABLE")?;
-        let subscription = resolve_subscription_catalog(subscription, models)
+        let subscription_key = {
+            let (value, unavailable) = subscription_catalog_snapshot(&subscription_state);
+            (value.cloned(), unavailable)
+        };
+        let subscription = resolve_subscription_catalog(subscription_state, models)
             .map_err(|_| fail("CORE_UNAVAILABLE"))?;
         let mut remembered = vec![core["lastAcceptedModel"]["model"].clone()];
         if subscription.as_ref().is_some_and(|value| {
@@ -589,13 +605,13 @@ impl Session {
         {
             remembered.push(model);
         }
-        let latest = self
+        let latest_subscription = self
             .host
             .subscription_model_catalog(&source)
             .await
             .map_err(map_subscription_catalog_error)?;
         let latest_key = {
-            let (value, unavailable) = subscription_catalog_snapshot(&latest);
+            let (value, unavailable) = subscription_catalog_snapshot(&latest_subscription);
             (value.cloned(), unavailable)
         };
         ensure!(latest_key == subscription_key, "RESYNC_REQUIRED");
@@ -607,7 +623,14 @@ impl Session {
                     .schedules
                     .connections
                     .shared_identity(&self.host, &id)?
-                    == identity,
+                    == identity
+                && self
+                    .host
+                    .schedules
+                    .connections
+                    .model_catalog_revision(&self.host, &id)
+                    .ok()
+                    == metadata_revision,
             "RESYNC_REQUIRED"
         );
         let accepted = self.accepted_model(&source, core["lastAcceptedModel"].clone())?;
@@ -687,8 +710,8 @@ pub(crate) async fn projectless_models(
         }
         rows.insert(0, row);
     }
-    let subscription = host.subscription_model_catalog(source).await?;
-    let subscription = resolve_subscription_catalog(subscription, &rows)?;
+    let subscription =
+        resolve_subscription_catalog(host.subscription_model_catalog(source).await?, &rows)?;
     let mut models = catalog(&rows, subscription.as_ref(), &[]);
     for row in &mut models {
         if row.get("available").is_none() {

@@ -25,3 +25,6 @@ uuid.workspace = true
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 sha2 = { workspace = true, features = ["asm"] }
+
+[lints]
+workspace = true

@@ -157,6 +157,31 @@ assert.deepEqual(
 );
 const literals = await verifyLiteralBaseline();
 const maturity = await verifyMaturity();
+// 防止仅搬运 CSS 进 packages/ui/src/workbench/ 却既无组件合同又无视觉巡检覆盖的治理飞地。
+const workbenchDir = fileURLToPath(new URL("../packages/ui/src/workbench/", import.meta.url));
+const auditProbeSource = await readFile(new URL("./ui-audit-probe.mjs", import.meta.url), "utf8");
+const { readdir: readWorkbenchDir } = await import("node:fs/promises");
+const workbenchEntries = await readWorkbenchDir(workbenchDir, { withFileTypes: true });
+const uncoveredCssSurfaces = [];
+for (const entry of workbenchEntries) {
+  if (!entry.isDirectory()) continue;
+  const dirFiles = await readWorkbenchDir(join(workbenchDir, entry.name));
+  const hasContract = dirFiles.some((file) => file.endsWith(".md"));
+  const hasCss = dirFiles.some((file) => file.endsWith(".css"));
+  if (!hasCss || hasContract) continue;
+  const routeToken = entry.name.replace(/-workspace$/, "-cards");
+  if (
+    !auditProbeSource.includes(`?${routeToken}`) &&
+    !auditProbeSource.includes(`?${entry.name}`)
+  ) {
+    uncoveredCssSurfaces.push(entry.name);
+  }
+}
+assert.deepEqual(
+  uncoveredCssSurfaces,
+  [],
+  `以下 packages/ui/src/workbench CSS 表面既缺少组件合同(.md)又未接入 ui-audit-probe.mjs 视觉巡检：\n${uncoveredCssSurfaces.join("\n")}`,
+);
 console.log(
   JSON.stringify({
     passed: true,

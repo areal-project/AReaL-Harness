@@ -1,0 +1,2 @@
+# 限制单个 Rust async 状态机体积，防止 Linux 2 MiB 调试线程栈溢出（见 b6a362b8e、26487af06、eb5e8d45e、bc2c5ed50）。
+future-size-threshold = 65536

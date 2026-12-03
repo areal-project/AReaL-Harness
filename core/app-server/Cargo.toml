@@ -34,3 +34,6 @@ areal-runtime-supervisor.workspace = true
 tempfile.workspace = true
 reqwest.workspace = true
 jsonschema.workspace = true
+
+[lints]
+workspace = true

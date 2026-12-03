@@ -33,3 +33,6 @@ areal-runtime-client.workspace = true
 async-trait.workspace = true
 tempfile.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true
