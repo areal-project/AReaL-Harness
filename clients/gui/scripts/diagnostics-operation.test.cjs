@@ -450,3 +450,23 @@ test("operations isolate concurrent events and export only projected fields", as
   ]);
   assert.equal(pubOfflineFirst[1].signalDigest.length, 16);
 });
+
+test("diagnostics offline collector isHostUuid matches shared Rust contract vectors", async () => {
+  const vectorsPath = path.resolve(
+    __dirname,
+    "..",
+    "..",
+    "..",
+    "schemas",
+    "host-uuid-contract-vectors.json",
+  );
+  const { vectors } = JSON.parse(await fs.readFile(vectorsPath, "utf8"));
+  assert.ok(Array.isArray(vectors) && vectors.length > 0);
+  for (const vector of vectors) {
+    assert.equal(
+      diagnostics.isHostUuid(vector.input),
+      vector.valid,
+      `diagnostics.isHostUuid mismatch for ${vector.name} (${vector.input})`,
+    );
+  }
+});

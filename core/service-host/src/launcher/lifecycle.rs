@@ -277,13 +277,14 @@ impl<'a> Lifecycle<'a> {
 
     pub fn record(&self, state: &str) {
         let row = self.report(state);
+        let line = format!("{row}\n");
         if let Some(mut file) = self.output.as_ref()
-            && file.write_all(format!("{row}\n").as_bytes()).is_ok()
+            && file.write_all(line.as_bytes()).is_ok()
         {
             return;
         }
-        // 使用者可以先关闭 stderr；受管子进程的回收不能依赖该管道仍可写。
-        let _ = writeln!(io::stderr().lock(), "{row}");
+        // 使用者可以先关闭或停止读取 stderr 导致管道写满；受管子进程的回收不能依赖该管道仍可写。
+        super::write_stderr_bytes(line.into_bytes());
     }
 }
 

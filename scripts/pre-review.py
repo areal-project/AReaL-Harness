@@ -20,14 +20,15 @@ PROTOCOL_TRIGGERS = (
 )
 
 DOC_PREFIXES = ("docs/",)
+# 与 scripts/check-docs.py 保持一致，覆盖仓库实际中英文根文档及任意 Markdown 文件。
 DOC_FILES = frozenset(
     {
         "README.md",
-        "README.zh-CN.md",
+        "README.en.md",
         "CONTRIBUTING.md",
-        "CONTRIBUTING.zh-CN.md",
+        "CONTRIBUTING.en.md",
         "SECURITY.md",
-        "SECURITY.zh-CN.md",
+        "SECURITY.en.md",
     }
 )
 
@@ -43,7 +44,8 @@ def _git_lines(root: Path, *args: str) -> list[str]:
         check=False,
     )
     if proc.returncode != 0:
-        return []
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -67,9 +69,14 @@ def collect_changed_files(root: Path, base: str | None = None) -> list[str]:
     changed.update(_git_lines(root, "diff", "--name-only"))
     changed.update(_git_lines(root, "diff", "--cached", "--name-only"))
     changed.update(_git_lines(root, "ls-files", "--others", "--exclude-standard"))
-    resolved_base = base or detect_default_base(root)
-    if resolved_base:
-        changed.update(_git_lines(root, "diff", "--name-only", f"{resolved_base}...HEAD"))
+    resolved_base = base if base is not None else detect_default_base(root)
+    if not resolved_base:
+        raise RuntimeError(
+            "unable to resolve default git base ref; pass --base <ref> or --files <paths>"
+        )
+    # 先校验基线提交可达，避免拼错 --base 或浅克隆缺少基线时静默退化为零变更。
+    _git_lines(root, "rev-parse", "--verify", f"{resolved_base}^{{commit}}")
+    changed.update(_git_lines(root, "diff", "--name-only", f"{resolved_base}...HEAD"))
     return sorted(changed)
 
 
@@ -114,7 +121,8 @@ def build_steps(root: Path, changed: list[str]) -> list[dict[str, object]]:
         for trigger in PROTOCOL_TRIGGERS
     )
     docs_touched = any(
-        p in DOC_FILES or any(p.startswith(prefix) for prefix in DOC_PREFIXES) for p in changed
+        p in DOC_FILES or p.endswith(".md") or any(p.startswith(prefix) for prefix in DOC_PREFIXES)
+        for p in changed
     )
 
     if protocol_touched:
@@ -188,9 +196,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    changed = (
-        sorted(args.files) if args.files is not None else collect_changed_files(ROOT, args.base)
-    )
+    try:
+        changed = (
+            sorted(args.files) if args.files is not None else collect_changed_files(ROOT, args.base)
+        )
+    except RuntimeError as error:
+        print(f"[pre-review] ERROR: {error}", file=sys.stderr)
+        return 2
     steps = build_steps(ROOT, changed)
 
     if args.plan:

@@ -1328,12 +1328,6 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
       }
     };
     /**
-     * 与 Host `uuid::Uuid::parse_str` 对齐（支持 32 位无连字符、36 位连字符、花括号与 urn:uuid 拼写）。
-     * 必须保留原始拼写以匹配 Host `SHA-256(requestId)` 的回执文件名与回执字段。
-     */
-    const HOST_UUID =
-      /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}|urn:uuid:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
-    /**
      * 与 `core/host/src/updates.rs::is_valid_update_receipt_value` 对齐的权威更新回执校验，
      * 防止缺失 requestId/method/action 或动作-状态不匹配的损坏记录被误判为正常。
      * @param {unknown} opRaw
@@ -1374,9 +1368,7 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
     if (updateProbe === "regular") {
       const updateRaw = await json(updatePath, true, 8192);
       const prepareId =
-        object(updateRaw) &&
-        typeof updateRaw.prepareRequestId === "string" &&
-        HOST_UUID.test(updateRaw.prepareRequestId)
+        object(updateRaw) && isHostUuid(updateRaw.prepareRequestId)
           ? updateRaw.prepareRequestId
           : null;
       const hasApplyField =
@@ -1384,11 +1376,7 @@ async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreR
         updateRaw.applyRequestId !== undefined &&
         updateRaw.applyRequestId !== null;
       const applyId =
-        hasApplyField &&
-        typeof updateRaw.applyRequestId === "string" &&
-        HOST_UUID.test(updateRaw.applyRequestId)
-          ? updateRaw.applyRequestId
-          : null;
+        hasApplyField && isHostUuid(updateRaw.applyRequestId) ? updateRaw.applyRequestId : null;
       // 若指针存在 applyRequestId 但格式非法，严禁回退读取旧 prepareRequestId。
       const targetId = hasApplyField ? applyId : prepareId;
       /** @type {"prepare"|"apply"} */
@@ -1639,6 +1627,16 @@ async function exportTo(destination, roots) {
     await fs.promises.unlink(temporary).catch(() => {});
   }
 }
+/**
+ * 与 Rust `uuid::Uuid::parse_str`（uuid 1.x）完全对齐的 Host UUID 校验（支持 32 位无连字符、
+ * 36 位连字符、花括号与小写 `urn:uuid:` 前缀）。跨语言契约向量见 `schemas/host-uuid-contract-vectors.json`。
+ */
+const HOST_UUID =
+  /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}|urn:uuid:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+/** @param {unknown} value @returns {value is string} */
+function isHostUuid(value) {
+  return typeof value === "string" && HOST_UUID.test(value);
+}
 /** @param {unknown} error */
 function errorCode(error) {
   return object(error) && typeof error.code === "string" ? error.code : undefined;
@@ -1653,4 +1651,5 @@ module.exports = {
   readPreviousRunRecall,
   mergeRecallSignals,
   createRecallCoordinator,
+  isHostUuid,
 };

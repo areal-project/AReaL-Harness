@@ -396,6 +396,37 @@ sys.stdin.read()
         self.assertEqual(child.returncode, 0)
         self.assert_reaped()
 
+    def test_full_stderr_pipe_does_not_block_owned_shutdown(self):
+        ready = self.root / "service-ready-full-stderr.json"
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(lambda: os.close(read_fd))
+        try:
+            # 填满匿名管道后还原阻塞模式，模拟调用方保持 stderr 读端打开但停止读取的背压场景。
+            os.set_blocking(write_fd, False)
+            chunk = b"x" * 4096
+            while True:
+                try:
+                    os.write(write_fd, chunk)
+                except BlockingIOError:
+                    break
+            os.set_blocking(write_fd, True)
+            child = subprocess.Popen(
+                [
+                    *self.command[: self.command.index("--tui")],
+                    "--ready-metadata-file",
+                    str(ready),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=write_fd,
+            )
+            self.children.append(child)
+        finally:
+            os.close(write_fd)
+        self.wait_for(ready, child)
+        child.terminate()
+        self.assertEqual(child.wait(timeout=10), 0)
+        self.assert_reaped()
+
     def test_startup_cancellation_reaps_writer_before_removing_ready_directory(self):
         marker = self.root / "handler-installed"
         witness = self.root / "ready-directory-survived"

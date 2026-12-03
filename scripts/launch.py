@@ -150,10 +150,69 @@ def describe_exits(exits):
     )
 
 
-def write_stderr(text):
-    # stderr 的读端可能已经退出；避免解释器在进程结算后再重刷坏管道。
-    with contextlib.suppress(OSError):
-        os.write(sys.stderr.fileno(), text.encode(errors="replace"))
+_STDERR_WRITE_TIMEOUT = 0.1
+_STDERR_STATE = {
+    "cond": threading.Condition(),
+    "busy": False,
+    "pending": None,
+    "started": False,
+}
+
+
+def _stderr_writer_loop():
+    cond = _STDERR_STATE["cond"]
+    while True:
+        with cond:
+            while _STDERR_STATE["pending"] is None:
+                cond.wait()
+            fd, payload = _STDERR_STATE["pending"]
+            _STDERR_STATE["pending"] = None
+        view = memoryview(payload)
+        written = 0
+        with contextlib.suppress(OSError):
+            while written < len(view):
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    break
+                written += n
+        with cond:
+            _STDERR_STATE["busy"] = False
+            cond.notify_all()
+
+
+def write_stderr(text, *, fd=None, timeout=_STDERR_WRITE_TIMEOUT):
+    # stderr 的读端可能已经退出或停止读取导致管道写满；在独立守护线程中有界等待，
+    # 确保背压不会卡住停止日志与后续 Core/Runtime 子进程回收。
+    if fd is None:
+        try:
+            fd = sys.stderr.fileno()
+        except (OSError, ValueError):
+            return False
+    payload = text.encode(errors="replace")
+    if not payload:
+        return True
+    cond = _STDERR_STATE["cond"]
+    deadline = time.monotonic() + timeout
+    with cond:
+        if not _STDERR_STATE["started"]:
+            _STDERR_STATE["started"] = True
+            threading.Thread(
+                target=_stderr_writer_loop, name="launcher-stderr", daemon=True
+            ).start()
+        while _STDERR_STATE["busy"]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            cond.wait(remaining)
+        _STDERR_STATE["busy"] = True
+        _STDERR_STATE["pending"] = (fd, payload)
+        cond.notify_all()
+        while _STDERR_STATE["busy"]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            cond.wait(remaining)
+        return True
 
 
 def stop_error(report, has_tui):

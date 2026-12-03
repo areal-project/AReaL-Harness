@@ -8,7 +8,7 @@ use lifecycle::{Lifecycle, Settlement};
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     process::Stdio,
@@ -366,8 +366,121 @@ impl RuntimeSettlement {
     }
 }
 
+const STDERR_WRITE_TIMEOUT: Duration = Duration::from_millis(100);
+
+struct StderrWriterState {
+    busy: bool,
+    pending: Option<Vec<u8>>,
+    closed: bool,
+}
+
+struct BoundedFdWriter {
+    state: std::sync::Arc<(std::sync::Mutex<StderrWriterState>, std::sync::Condvar)>,
+}
+
+impl BoundedFdWriter {
+    fn new(fd: std::os::fd::RawFd) -> Self {
+        let state = std::sync::Arc::new((
+            std::sync::Mutex::new(StderrWriterState {
+                busy: false,
+                pending: None,
+                closed: false,
+            }),
+            std::sync::Condvar::new(),
+        ));
+        let worker_state = state.clone();
+        // 使用独立后台线程承担阻塞 write，既不篡改共享 stderr 描述符的 O_NONBLOCK 标志，
+        // 也能在管道背压写满时有界返回，确保 Core/Runtime 回收与清理回执不被阻塞。
+        let _ = std::thread::Builder::new()
+            .name("launcher-stderr".into())
+            .spawn(move || {
+                let (lock, condvar) = &*worker_state;
+                loop {
+                    let bytes = {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while guard.pending.is_none() && !guard.closed {
+                            guard = condvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                        if guard.pending.is_none() && guard.closed {
+                            break;
+                        }
+                        guard.pending.take().unwrap()
+                    };
+                    let mut offset = 0usize;
+                    while offset < bytes.len() {
+                        let rc = unsafe {
+                            libc::write(fd, bytes[offset..].as_ptr().cast(), bytes.len() - offset)
+                        };
+                        if rc > 0 {
+                            offset += rc as usize;
+                        } else if rc < 0
+                            && std::io::Error::last_os_error().kind()
+                                == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.busy = false;
+                    condvar.notify_all();
+                }
+            });
+        Self { state }
+    }
+
+    fn write_bounded(&self, bytes: Vec<u8>, timeout: Duration) -> bool {
+        if bytes.is_empty() {
+            return true;
+        }
+        let (lock, condvar) = &*self.state;
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.busy {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (next, _) = condvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+        }
+        guard.busy = true;
+        guard.pending = Some(bytes);
+        condvar.notify_all();
+        while guard.busy {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (next, _) = condvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+        }
+        true
+    }
+
+    #[cfg(test)]
+    fn close(&self) {
+        let (lock, condvar) = &*self.state;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.closed = true;
+        condvar.notify_all();
+    }
+}
+
+pub(super) fn write_stderr_bytes(bytes: Vec<u8>) {
+    static WRITER: std::sync::OnceLock<BoundedFdWriter> = std::sync::OnceLock::new();
+    let _ = WRITER
+        .get_or_init(|| BoundedFdWriter::new(libc::STDERR_FILENO))
+        .write_bounded(bytes, STDERR_WRITE_TIMEOUT);
+}
+
 fn write_stderr(args: std::fmt::Arguments<'_>) {
-    let _ = writeln!(std::io::stderr().lock(), "{args}");
+    write_stderr_bytes(format!("{args}\n").into_bytes());
 }
 
 async fn finish(child: &mut Child, seconds: u64, terminate: bool) -> Settlement {
@@ -1179,5 +1292,84 @@ mod tests {
             .unwrap();
             assert!(args.validate().is_err());
         }
+    }
+
+    #[test]
+    fn bounded_stderr_writer_yields_on_full_pipe_without_blocking_cleanup() {
+        let mut fds = [-1; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+
+        // 将管道写满后再还原阻塞模式，模拟调用方保持 stderr 打开但停止读取的背压场景。
+        let orig_flags = unsafe { libc::fcntl(write_fd.as_raw_fd(), libc::F_GETFL) };
+        assert!(orig_flags >= 0);
+        assert_eq!(
+            unsafe {
+                libc::fcntl(
+                    write_fd.as_raw_fd(),
+                    libc::F_SETFL,
+                    orig_flags | libc::O_NONBLOCK,
+                )
+            },
+            0
+        );
+        let filler = vec![b'x'; 4096];
+        let mut filled = 0usize;
+        loop {
+            let rc =
+                unsafe { libc::write(write_fd.as_raw_fd(), filler.as_ptr().cast(), filler.len()) };
+            if rc > 0 {
+                filled += rc as usize;
+            } else {
+                assert_eq!(
+                    std::io::Error::last_os_error().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+                break;
+            }
+        }
+        assert!(filled > 0);
+        assert_eq!(
+            unsafe { libc::fcntl(write_fd.as_raw_fd(), libc::F_SETFL, orig_flags) },
+            0
+        );
+
+        let writer = BoundedFdWriter::new(write_fd.as_raw_fd());
+        let start = std::time::Instant::now();
+        let completed = writer.write_bounded(b"stopping\n".to_vec(), Duration::from_millis(50));
+        assert!(
+            !completed,
+            "full stderr pipe must time out instead of hanging"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "bounded stderr write took too long: {:?}",
+            start.elapsed()
+        );
+
+        // 排空读端后，挂起的诊断写入解除阻塞并恢复可写，不篡改原阻塞模式。
+        let mut drained = Vec::new();
+        let mut buf = [0u8; 4096];
+        let mut remaining = filled + b"stopping\n".len();
+        while remaining > 0 {
+            let want = remaining.min(buf.len());
+            let rc = unsafe { libc::read(read_fd.as_raw_fd(), buf.as_mut_ptr().cast(), want) };
+            assert!(rc > 0);
+            drained.extend_from_slice(&buf[..rc as usize]);
+            remaining -= rc as usize;
+        }
+        assert!(drained.ends_with(b"stopping\n"));
+        assert!(
+            writer.write_bounded(b"stopped\n".to_vec(), Duration::from_millis(500)),
+            "writer should recover once stderr drains"
+        );
+        let mut tail = [0u8; 8];
+        assert_eq!(
+            unsafe { libc::read(read_fd.as_raw_fd(), tail.as_mut_ptr().cast(), tail.len()) },
+            8
+        );
+        assert_eq!(&tail, b"stopped\n");
+        writer.close();
     }
 }

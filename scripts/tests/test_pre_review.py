@@ -46,6 +46,21 @@ class PreReviewRoutingTests(unittest.TestCase):
         steps = pre_review.build_steps(ROOT, [])
         self.assertEqual([step["id"] for step in steps], ["public-hygiene"])
 
+    def test_root_english_docs_trigger_docs_check(self):
+        for doc in ("README.en.md", "CONTRIBUTING.en.md", "SECURITY.en.md"):
+            steps = pre_review.build_steps(ROOT, [doc])
+            self.assertEqual(
+                [step["id"] for step in steps],
+                ["public-hygiene", "docs-check"],
+                f"expected docs-check for {doc}",
+            )
+
+    def test_invalid_base_ref_fails_closed(self):
+        with self.assertRaises(RuntimeError):
+            pre_review.collect_changed_files(ROOT, base="refs/heads/nonexistent-pre-review-base")
+        rc = pre_review.main(["--plan", "--base", "refs/heads/nonexistent-pre-review-base"])
+        self.assertNotEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
