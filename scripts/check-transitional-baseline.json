@@ -95,7 +95,7 @@
   "core/local-service/src/gui_owner.rs": 6,
   "core/local-service/src/gui_owner/tests.rs": 3,
   "core/local-service/src/spec.rs": 4,
-  "core/local-service/src/storage.rs": 4,
+  "core/local-service/src/storage.rs": 2,
   "core/mcp/src/elicitation.rs": 1,
   "core/mcp/src/lib.rs": 2,
   "core/mcp/src/plugin.rs": 2,

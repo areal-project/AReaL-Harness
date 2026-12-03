@@ -218,6 +218,7 @@ export function DraftComposer({
     if (loaded.status === "ok" && typeof loaded.value.requestId === "string") {
       return { requestId: loaded.value.requestId, corrupt: false };
     }
+    // 过渡：到 0.2.0 删 — 读取旧版纯字符串 :pending-create 未结算创建请求键
     const legacy = safeReadString(`${key}:pending-create`);
     if (legacy) return { requestId: legacy, corrupt: false };
     if (loaded.status === "corrupt") return { requestId: null, corrupt: true };

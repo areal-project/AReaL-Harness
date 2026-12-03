@@ -920,30 +920,30 @@ mod tests {
         assert!(open_rotating_log(&sym, 64, 3).is_err());
 
         // 历史 0644 普通日志在打开与超过阈值轮转时均收窄为 0600，而 0666（o+w）无论大小均拒绝且不得轮转为 .1。
-        let legacy = home.join("legacy.log");
-        std::fs::write(&legacy, b"old-log\n").unwrap();
-        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
-        open_rotating_log(&legacy, 1024, 3).unwrap();
-        assert_eq!(std::fs::metadata(&legacy).unwrap().mode() & 0o7777, 0o600);
+        let existing = home.join("existing.log");
+        std::fs::write(&existing, b"old-log\n").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        open_rotating_log(&existing, 1024, 3).unwrap();
+        assert_eq!(std::fs::metadata(&existing).unwrap().mode() & 0o7777, 0o600);
 
-        let large_legacy = home.join("large-legacy.log");
-        std::fs::write(&large_legacy, vec![b'x'; 128]).unwrap();
-        std::fs::set_permissions(&large_legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
-        open_rotating_log(&large_legacy, 64, 3).unwrap();
+        let large_existing = home.join("large-existing.log");
+        std::fs::write(&large_existing, vec![b'x'; 128]).unwrap();
+        std::fs::set_permissions(&large_existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        open_rotating_log(&large_existing, 64, 3).unwrap();
         assert_eq!(
-            std::fs::metadata(home.join("large-legacy.log.1"))
+            std::fs::metadata(home.join("large-existing.log.1"))
                 .unwrap()
                 .mode()
                 & 0o7777,
             0o600
         );
         assert_eq!(
-            std::fs::metadata(&large_legacy).unwrap().mode() & 0o7777,
+            std::fs::metadata(&large_existing).unwrap().mode() & 0o7777,
             0o600
         );
 
-        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o666)).unwrap();
-        assert!(open_rotating_log(&legacy, 1024, 3).is_err());
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(open_rotating_log(&existing, 1024, 3).is_err());
 
         let large_world_writable = home.join("large-ww.log");
         std::fs::write(&large_world_writable, vec![b'y'; 128]).unwrap();
