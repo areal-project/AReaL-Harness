@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""发审前一键快检：按本次改动面自动路由格式化、静态门禁、公开卫生、协议与 GUI 校验。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+PROTOCOL_TRIGGERS = (
+    "schemas/areal-host-protocol-v1.json",
+    "core/host/src/gateway/control.rs",
+    "core/host/src/remote_commands.rs",
+    "clients/gui/packages/workbench/client/desktop-contract/",
+)
+
+DOC_PREFIXES = ("docs/",)
+DOC_FILES = frozenset(
+    {
+        "README.md",
+        "README.zh-CN.md",
+        "CONTRIBUTING.md",
+        "CONTRIBUTING.zh-CN.md",
+        "SECURITY.md",
+        "SECURITY.zh-CN.md",
+    }
+)
+
+CARGO_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def _git_lines(root: Path, *args: str) -> list[str]:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def detect_default_base(root: Path) -> str | None:
+    for ref in ("@{upstream}", "origin/main", "upstream-readonly/main", "main"):
+        proc = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", ref],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return ref
+    return None
+
+
+def collect_changed_files(root: Path, base: str | None = None) -> list[str]:
+    changed: set[str] = set()
+    # 未暂存、已暂存与未跟踪的新文件
+    changed.update(_git_lines(root, "diff", "--name-only"))
+    changed.update(_git_lines(root, "diff", "--cached", "--name-only"))
+    changed.update(_git_lines(root, "ls-files", "--others", "--exclude-standard"))
+    resolved_base = base or detect_default_base(root)
+    if resolved_base:
+        changed.update(_git_lines(root, "diff", "--name-only", f"{resolved_base}...HEAD"))
+    return sorted(changed)
+
+
+def crate_name_for_path(root: Path, rel_path: str) -> str | None:
+    current = (root / rel_path).parent
+    root_resolved = root.resolve()
+    while True:
+        manifest = current / "Cargo.toml"
+        if manifest.is_file():
+            text = manifest.read_text(encoding="utf-8", errors="ignore")
+            if "[package]" in text:
+                section = text.split("[package]", 1)[1].split("\n[", 1)[0]
+                match = CARGO_PKG_NAME_RE.search(section)
+                if match:
+                    return match.group(1)
+        if current.resolve() == root_resolved or current.parent == current:
+            break
+        current = current.parent
+    return None
+
+
+def build_steps(root: Path, changed: list[str]) -> list[dict[str, object]]:
+    steps: list[dict[str, object]] = [
+        {
+            "id": "public-hygiene",
+            "cmd": [sys.executable, "scripts/check-public-hygiene.py"],
+        }
+    ]
+
+    rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
+    gui_files = [p for p in changed if p.startswith("clients/gui/")]
+    py_files = [
+        p
+        for p in changed
+        if p.endswith(".py")
+        and (p.startswith("scripts/") or p.startswith("tests/"))
+        and (root / p).is_file()
+    ]
+    protocol_touched = any(
+        p == trigger or (trigger.endswith("/") and p.startswith(trigger))
+        for p in changed
+        for trigger in PROTOCOL_TRIGGERS
+    )
+    docs_touched = any(
+        p in DOC_FILES or any(p.startswith(prefix) for prefix in DOC_PREFIXES) for p in changed
+    )
+
+    if protocol_touched:
+        steps.append({"id": "host-protocol-fast", "cmd": ["make", "host-protocol-fast"]})
+
+    if rust_files:
+        steps.append({"id": "rust-fmt", "cmd": ["cargo", "fmt", "--all", "--", "--check"]})
+        crates = sorted(
+            {name for p in rust_files if (name := crate_name_for_path(root, p)) is not None}
+        )
+        if crates:
+            clippy_cmd = ["cargo", "clippy"]
+            for crate in crates:
+                clippy_cmd.extend(["-p", crate])
+            clippy_cmd.extend(["--tests", "--", "-D", "warnings"])
+            steps.append({"id": "rust-clippy", "cmd": clippy_cmd})
+        steps.append({"id": "rust-size", "cmd": [sys.executable, "scripts/check-rust-size.py"]})
+
+    if gui_files:
+        gui_rel = [p.removeprefix("clients/gui/") for p in gui_files if (root / p).is_file()]
+        if gui_rel:
+            steps.append(
+                {
+                    "id": "gui-vp-check",
+                    "cmd": ["pnpm", "--dir", "clients/gui", "exec", "vp", "check", *gui_rel],
+                }
+            )
+        steps.append(
+            {"id": "gui-copy-budget", "cmd": ["node", "clients/gui/scripts/copy-budget.mjs"]}
+        )
+        steps.append(
+            {"id": "gui-ui-honesty", "cmd": ["node", "clients/gui/scripts/ui-honesty-lint.mjs"]}
+        )
+
+    if py_files:
+        steps.append(
+            {
+                "id": "python-ruff-check",
+                "cmd": ["uv", "run", "--locked", "--only-group", "dev", "ruff", "check", *py_files],
+            }
+        )
+        steps.append(
+            {
+                "id": "python-ruff-format",
+                "cmd": [
+                    "uv",
+                    "run",
+                    "--locked",
+                    "--only-group",
+                    "dev",
+                    "ruff",
+                    "format",
+                    "--check",
+                    *py_files,
+                ],
+            }
+        )
+
+    if docs_touched:
+        steps.append({"id": "docs-check", "cmd": [sys.executable, "scripts/check-docs.py"]})
+
+    return steps
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", help="Base git ref used to compute branch diff.")
+    parser.add_argument("--files", nargs="*", help="Explicit relative paths instead of git diff.")
+    parser.add_argument(
+        "--plan", action="store_true", help="Print selected steps as JSON without running them."
+    )
+    args = parser.parse_args(argv)
+
+    changed = (
+        sorted(args.files) if args.files is not None else collect_changed_files(ROOT, args.base)
+    )
+    steps = build_steps(ROOT, changed)
+
+    if args.plan:
+        print(json.dumps({"changed": changed, "steps": steps}, ensure_ascii=False, indent=2))
+        return 0
+
+    for step in steps:
+        cmd = [str(part) for part in step["cmd"]]
+        print(f"[pre-review] {step['id']}: {' '.join(cmd)}", flush=True)
+        result = subprocess.run(cmd, cwd=ROOT, check=False)
+        if result.returncode != 0:
+            print(
+                f"[pre-review] FAILED at {step['id']} (exit {result.returncode})", file=sys.stderr
+            )
+            return result.returncode
+
+    print(f"[pre-review] passed ({len(steps)} checks for {len(changed)} changed files)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

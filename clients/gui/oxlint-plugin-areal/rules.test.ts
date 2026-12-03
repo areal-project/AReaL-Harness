@@ -530,3 +530,26 @@ describe("no-silent-idb-tx-abort", () => {
     expect(result.status, result.output).toBe(0);
   });
 });
+
+describe("no-functional-error-boundary", () => {
+  test.each([
+    "function LexicalErrorBoundary({ children }: { children: any }) { return <>{children}</>; }",
+    "export const PanelErrorBoundary = ({ children }: { children: any }) => <div>{children}</div>;",
+    "const MemoErrorBoundary = React.memo(function ({ children }: { children: any }) { return <>{children}</>; });",
+    "function RecursiveErrorBoundary({ children }: { children: any }) { return <RecursiveErrorBoundary>{children}</RecursiveErrorBoundary>; }",
+  ])("rejects functional ErrorBoundary shell: %s", (source) => {
+    const result = lint("no-functional-error-boundary", source, "fixture.tsx");
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("areal(no-functional-error-boundary)");
+  });
+
+  test.each([
+    "class AppErrorBoundary extends React.Component { render() { return this.props.children; } }",
+    "function LexicalErrorBoundary({ children }: { children: any }) { return <ErrorBoundary>{children}</ErrorBoundary>; }",
+    "const PanelErrorBoundary = ({ children }: { children: any }) => <Resilience.ErrorBoundary>{children}</Resilience.ErrorBoundary>;",
+    "function ErrorFallback({ message }: { message: string }) { return <div>{message}</div>; }",
+  ])("accepts class ErrorBoundary or delegating wrapper: %s", (source) => {
+    const result = lint("no-functional-error-boundary", source, "fixture.tsx");
+    expect(result.status, result.output).toBe(0);
+  });
+});

@@ -1,0 +1,51 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("pre_review", ROOT / "scripts/pre-review.py")
+pre_review = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(pre_review)
+
+
+class PreReviewRoutingTests(unittest.TestCase):
+    def test_routes_rust_gui_protocol_python_and_docs(self):
+        steps = pre_review.build_steps(
+            ROOT,
+            [
+                "core/host/src/updates.rs",
+                "clients/gui/renderer/src/Composer.tsx",
+                "schemas/areal-host-protocol-v1.json",
+                "scripts/pre-review.py",
+                "docs/features.md",
+            ],
+        )
+        ids = [step["id"] for step in steps]
+        self.assertEqual(
+            ids,
+            [
+                "public-hygiene",
+                "host-protocol-fast",
+                "rust-fmt",
+                "rust-clippy",
+                "rust-size",
+                "gui-vp-check",
+                "gui-copy-budget",
+                "gui-ui-honesty",
+                "python-ruff-check",
+                "python-ruff-format",
+                "docs-check",
+            ],
+        )
+        clippy = next(step for step in steps if step["id"] == "rust-clippy")
+        self.assertIn("areal-host", clippy["cmd"])
+        vp_check = next(step for step in steps if step["id"] == "gui-vp-check")
+        self.assertIn("renderer/src/Composer.tsx", vp_check["cmd"])
+
+    def test_empty_change_only_runs_public_hygiene(self):
+        steps = pre_review.build_steps(ROOT, [])
+        self.assertEqual([step["id"] for step in steps], ["public-hygiene"])
+
+
+if __name__ == "__main__":
+    unittest.main()

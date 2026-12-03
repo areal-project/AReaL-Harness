@@ -26,8 +26,8 @@ description: 为 AReaL Harness 的改动选择并运行合适的测试（Core/Ho
 2. 从最低能复现的一层验证，再覆盖必要的真实边界。
 3. 可复现的 bug 先证明旧代码因目标行为失败，再修；同类失败先核对共享边界、观察点与夹具。
 4. 等本次请求的权威事件、回执或退出；夹具入口见 [测试指南](../../../docs/development/testing.md)，保留权威结果与 UI 断言。
-5. 业务旅程跑 `pnpm --dir clients/gui run test:web-journeys`；Linux 无显示时用 `xvfb-run`。
-6. 推送运行仓库快检；完整验收入口见上述指南。
+5. 业务旅程跑 `pnpm --dir clients/gui run test:web-journeys`；GUI 单元测试跑 `pnpm --dir clients/gui run test:unit`（`vp test run`，非 `vitest`）；Linux 无显示时用 `xvfb-run`。
+6. 发审前跑 `make pre-review` 覆盖本次改动面快检；推送运行仓库快检，完整验收入口见上述指南。
 
 长验收按阶段记录 `firstFailure`、`reached`、`unreached` 和 `cleanup`。前置条件失败只能报告为前置阻断，不能算目标业务失败；未执行阶段不能算通过。跨层状态必须同时核对正确的 Core/Host 身份、Renderer 投影和用户可见结果，不能用旧 Main 快照或空的 `pending` 列表代替权威事件。
 

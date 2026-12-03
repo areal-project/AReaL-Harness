@@ -181,9 +181,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="Repository or staged snapshot root to scan."
     )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Scan all tracked repository files (default when no positional files are passed).",
+    )
     parser.add_argument("files", nargs="*", help="Optional relative file paths to scan.")
     args = parser.parse_args(argv)
-    errors = check_root(args.root.resolve(), args.files or None)
+    errors = check_root(
+        args.root.resolve(), None if args.all and not args.files else (args.files or None)
+    )
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
