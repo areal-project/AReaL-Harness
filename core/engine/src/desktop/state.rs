@@ -62,7 +62,13 @@ impl Engine {
                 ));
             }
             let source_cell = engine.raw_cell(&request.source_thread_id).await?;
+            if source_cell.archiving.load(Ordering::Acquire) {
+                return Err(Error::Conflict);
+            }
             let source_state = source_cell.state.lock().await;
+            if source_cell.archiving.load(Ordering::Acquire) {
+                return Err(Error::Conflict);
+            }
             if source_state.thread.parent_thread_id.is_some()
                 || source_state
                     .thread
@@ -268,6 +274,20 @@ impl Engine {
                 dynamic_tools: Vec::new(),
                 toolset_revision: 0,
             };
+            #[cfg(feature = "test-support")]
+            engine.test_derivation_barrier(method).await;
+            {
+                let source_state = source_cell.state.lock().await;
+                source_cell.ensure_unarchived(&source_state)?;
+            }
+            let mut thread = thread;
+            if !engine.accepting_work()
+                && let Some(d) = &mut thread.desktop
+            {
+                d.queue.paused = true;
+                d.queue.pause_reason = Some("serverDraining".into());
+                d.queue.revision += 1;
+            }
             let cell = Cell::new(
                 thread.clone(),
                 0,
@@ -278,8 +298,6 @@ impl Engine {
                 },
                 None,
             );
-            #[cfg(feature = "test-support")]
-            engine.test_derivation_barrier(method).await;
             if let Err(error) = engine.persist(&thread).await {
                 engine
                     .recover_derived_creation(

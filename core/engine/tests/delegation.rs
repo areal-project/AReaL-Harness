@@ -2274,3 +2274,82 @@ async fn public_delivery_respects_work_guard_but_can_inspect_an_existing_receipt
     fixture.model.reject_work.store(false, Ordering::SeqCst);
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn pre_start_isolated_workgroup_rejection_settles_failed_without_wedging_task_run() {
+    let f = Fixture::open(Some(true)).await;
+    f.worker.block_attempt.store(true, Ordering::SeqCst);
+    // Fixture 的 Service 配置了 active_groups=2；先占满两个活跃隔离组。
+    for idx in 0..2 {
+        let mut filler = f.request(&format!("filler-{idx}"), "modify", "patch");
+        filler.writes = vec!["result.txt".into()];
+        f.engine.delegate(filler).await.unwrap();
+    }
+    f.worker.attempt_started.acquire().await.unwrap().forget();
+
+    let accepted = f
+        .engine
+        .task_create(
+            "fixture".into(),
+            serde_json::from_value(json!({
+                "requestId":"task-isolated-prestart",
+                "mode":"background",
+                "objective":"TASK_SCOPE_ROOT",
+                "tokenBudget":100000,
+                "maxTurns":2,
+                "maxActiveSeconds":30
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), f.model.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let task_id = accepted["id"].as_str().unwrap().to_owned();
+    let current = f.engine.task_read(&task_id).await.unwrap();
+    let parent = current.runs.last().unwrap().thread_id.clone().unwrap();
+
+    // active_groups 已满：第 3 个隔离委派在 Service 创建任何目录/intent 前确定性失败。
+    let mut request = f.request("rejected-before-workgroup", "modify", "patch");
+    request.parent_thread_id = parent;
+    request.writes = vec!["result.txt".into()];
+    let rejected = f.engine.delegate(request).await.unwrap();
+    assert_eq!(
+        rejected["status"], "failed",
+        "pre-start rejection must settle as failed, not permanent unknown: {rejected}"
+    );
+    assert_eq!(rejected["settled"], true, "{rejected}");
+    assert_eq!(rejected["resourcesReleased"], true, "{rejected}");
+
+    let latest = f.engine.task_read(&task_id).await.unwrap();
+    f.engine
+        .task_control(
+            "fixture".into(),
+            "cancel".into(),
+            areal_protocol::tasks::TaskControl {
+                request_id: "cancel-after-prestart-reject".into(),
+                task_id: task_id.clone(),
+                expected_revision: latest.revision,
+                expected_run_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    f.worker.attempt_release.add_permits(8);
+    f.model.release.add_permits(32);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while f.engine.task_read(&task_id).await.unwrap().runs[0].status
+            != areal_protocol::tasks::RunStatus::Cancelled
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("TaskRun wedged on an unstarted isolated workgroup");
+    let settled_task = f.engine.task_read(&task_id).await.unwrap();
+    assert!(settled_task.runs[0].workers.iter().all(|w| w.settled));
+    f.close().await;
+}

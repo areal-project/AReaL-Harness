@@ -595,3 +595,53 @@ async fn restart_preserves_unknown_isolated_work_and_never_replays_it() {
     assert_eq!(worker.attempts.load(Ordering::SeqCst), 1);
     resumed.shutdown().await;
 }
+
+#[tokio::test]
+async fn goal_resume_and_clear_with_delegated_worker_do_not_self_deadlock() {
+    let (_root, _workspace, engine, _service, worker, task_id, _group_id) = fixture().await;
+    let current = engine.task_read(&task_id).await.unwrap();
+    let thread_id = current.runs[0].thread_id.clone().unwrap();
+    let goal_id = current.runs[0].goal_id.clone().unwrap();
+    let unrelated = engine.create("/unrelated".into()).await.unwrap();
+
+    // 让隔离 worker 正常结算，再暂停任务与 Goal，随后验证 goal_control("resume"/"clear") 不自锁。
+    worker.release.add_permits(1);
+    let done = until(&engine, &task_id, RunStatus::Completed).await;
+    assert!(done.runs[0].workers[0].settled);
+    assert_eq!(
+        done.runs[0].workers[0].execution_id.as_deref(),
+        Some("execution")
+    );
+
+    let view = engine.goal_get(&thread_id).await.unwrap();
+    assert_eq!(view["goal"]["status"], "completed");
+    let clear = tokio::time::timeout(
+        Duration::from_secs(2),
+        engine.goal_control(
+            "owner".into(),
+            "clear".into(),
+            GoalControl {
+                request_id: "clear-after-delegated-worker".into(),
+                thread_id: thread_id.clone(),
+                goal_id,
+                expected_revision: view["revision"].as_u64().unwrap(),
+            },
+            None,
+        ),
+    )
+    .await
+    .expect("goal_control(clear) self-deadlocked on coordinator cell.state while holding lifecycle.gate")
+    .unwrap();
+    assert!(clear["goal"].is_null());
+
+    // 无关会话仍须能正常开轮。
+    let turn = tokio::time::timeout(
+        Duration::from_secs(2),
+        engine.start(&unrelated.id, vec![Input::text("independent")]),
+    )
+    .await
+    .expect("unrelated Turn blocked by lifecycle.gate")
+    .unwrap();
+    engine.interrupt(&unrelated.id, &turn.id).await.unwrap();
+    engine.shutdown().await;
+}

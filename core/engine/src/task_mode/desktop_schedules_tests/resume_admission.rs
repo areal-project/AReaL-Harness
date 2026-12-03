@@ -106,3 +106,162 @@ async fn paused_run_resume_waiting_for_its_thread_does_not_block_an_unrelated_tu
         );
     }
 }
+
+#[tokio::test]
+async fn accepted_resume_run_blocks_idle_drain_rotation_and_model_reload() {
+    struct ResumeHost {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+    #[async_trait::async_trait]
+    impl tools::DynamicToolHost for ResumeHost {
+        fn id(&self) -> &str {
+            "resume-host"
+        }
+        fn identity(&self) -> &str {
+            "owner"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn prepare_schedule(
+            &self,
+            request: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<Value> {
+            if request["intent"] == "resume" {
+                self.entered.notify_one();
+                self.release.notified().await;
+            }
+            Ok(json!({}))
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+            anyhow::bail!("unexpected tool")
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default()).unwrap();
+    let host = Arc::new(ResumeHost {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    engine
+        .register_schedule_host_capabilities(host.clone(), false)
+        .await
+        .unwrap();
+    let anchor = engine.create("/workspace".into()).await.unwrap();
+    let target = engine.create("/workspace".into()).await.unwrap();
+    let goal_id = id();
+    {
+        let cell = engine.raw_cell(&target.id).await.unwrap();
+        let mut state = cell.state.lock().await;
+        state.thread.desktop = Some(Default::default());
+        state.thread.goals.goal = Some(
+            serde_json::from_value(json!({
+                "id": goal_id, "threadId": target.id, "status": "paused", "objective": "inspect",
+                "usage": GoalUsage::default(), "settling": false, "waitingForInput": false,
+                "waitingForCapacity": false, "unreportedTurns": 0
+            }))
+            .unwrap(),
+        );
+        engine.persist(&state.thread).await.unwrap();
+    }
+    engine.start_task_scheduler();
+
+    let created = engine
+        .task_create(
+            "owner".into(),
+            serde_json::from_value(json!({
+                "requestId":"create-scheduled","mode":"scheduled","objective":"inspect",
+                "threadId":anchor.id,"schedule":{"at":4_000_000_000i64}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let task_id = created["id"].as_str().unwrap().to_owned();
+    let mut run = new_run(Some(target.id.clone()), now());
+    run.goal_id = Some(goal_id.clone());
+    run.started_at = Some(now());
+    run.status = RunStatus::Paused;
+    let run_id = run.id.clone();
+    engine
+        .edit_task(&task_id, |task| task.runs.push(run))
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default()).unwrap();
+    engine
+        .register_schedule_host_capabilities(host.clone(), false)
+        .await
+        .unwrap();
+    engine.start_task_scheduler();
+    let task = engine.task_read(&task_id).await.unwrap();
+    let old = json!({"applied":{"revision":"old","sequence":1}});
+    *engine.configuration_status.write().unwrap() = old.clone();
+
+    engine
+        .task_control(
+            "owner".into(),
+            "resumeRun".into(),
+            TaskControl {
+                request_id: "accept-resume".into(),
+                task_id: task_id.clone(),
+                expected_revision: task.revision,
+                expected_run_id: Some(run_id.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), host.entered.notified())
+        .await
+        .expect("scheduler must enter Host resume preparation");
+
+    // resumeRun 已获持久受理、正在门外等待 Host：任何条件空闲动作都不得把实例判为空闲或关门。
+    assert!(matches!(
+        engine.drain("ifIdle".into(), 0).await,
+        Err(Error::Rejected(_))
+    ));
+    let rotation = engine.drain("runtimeRotation".into(), 0).await.unwrap();
+    assert_eq!(rotation["draining"], false);
+    assert_eq!(rotation["acceptingWork"], true);
+    let reload = engine
+        .apply_configured_models(
+            areal_protocol::desktop::AppliedModelConfiguration {
+                revision: "old".into(),
+                sequence: 1,
+            },
+            crate::desktop::PreparedModelConfiguration {
+                catalog: Default::default(),
+                credentials: Default::default(),
+                default_revision: "new".into(),
+                default_model: Arc::new(Pending),
+                default_name: "new".into(),
+                default_parameters: Default::default(),
+                archive: Default::default(),
+                status: json!({"applied":{"revision":"new","sequence":2}}),
+            },
+        )
+        .await;
+    assert!(
+        reload.is_err(),
+        "reload succeeded while resumeRun was in flight"
+    );
+    assert_eq!(*engine.configuration_status.read().unwrap(), old);
+
+    host.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while engine.task_read(&task_id).await.unwrap().runs[0].status != RunStatus::Running {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("accepted resumeRun must transition to Running after Host preparation");
+    engine.shutdown().await;
+}

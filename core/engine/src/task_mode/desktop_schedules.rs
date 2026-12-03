@@ -221,7 +221,7 @@ impl Engine {
                         return Ok(());
                     };
                     host.prepare_schedule(json!({"taskId":task.id,"runId":run.id,"threadId":thread_id,"scheduledAt":run.scheduled_at,"intent":"resume"}), self.shutdown.child_token()).await.map_err(invalid)?;
-                    if !self.host_current(&host).await {
+                    if !self.host_current(&host).await || !self.accepting_work() {
                         return Ok(());
                     }
                     let provider = self.schedule_tools(&task.owner).await;

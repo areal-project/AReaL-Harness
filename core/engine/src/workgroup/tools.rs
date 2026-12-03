@@ -210,13 +210,18 @@ impl Engine {
         budget: Option<Arc<crate::goals::Budget>>,
         workspace: tokio::sync::OwnedRwLockWriteGuard<()>,
     ) -> anyhow::Result<Value> {
+        let not_started = |msg: &'static str| -> anyhow::Error {
+            super::service::WorkgroupNotStarted(anyhow::anyhow!(msg)).into()
+        };
         let waiting = {
             let _gate = tokio::select! { biased;
-                _ = cancel.cancelled() => anyhow::bail!("Workgroup creation cancelled"),
-                _ = self.shutdown.cancelled() => anyhow::bail!("Core is shutting down"),
+                _ = cancel.cancelled() => return Err(not_started("Workgroup creation cancelled")),
+                _ = self.shutdown.cancelled() => return Err(not_started("Core is shutting down")),
                 guard = self.desktop.lifecycle.gate.lock() => guard,
             };
-            anyhow::ensure!(self.accepting_work(), "Core is shutting down");
+            if !self.accepting_work() {
+                return Err(not_started("Core is shutting down"));
+            }
             service.begin_start(owner, request, cancel, budget, Some(workspace))
         };
         waiting.await

@@ -59,9 +59,14 @@ pub(super) struct ThreadSlot<'a>(&'a Engine);
 
 impl Drop for ThreadSlot<'_> {
     fn drop(&mut self) {
-        self.0
+        if self
+            .0
             .pending_thread_creations
-            .fetch_sub(1, Ordering::Release);
+            .fetch_sub(1, Ordering::AcqRel)
+            == 1
+        {
+            self.0.thread_creations_settled.notify_waiters();
+        }
     }
 }
 
@@ -180,7 +185,14 @@ impl Engine {
         // 根创建没有其它执行 owner。与条件停服/配置切换原子登记；慢准备和写盘都在门外。
         let root_slot = if parent.is_none() {
             let _gate = self.desktop.lifecycle.gate.lock().await;
-            Some(self.reserve_thread_slot().await?)
+            let slot = self.reserve_thread_slot().await?;
+            // 配置热重载可能在门前切换模型目录；持生命周期门复核显式模型引用仍然有效。
+            if let Some(d) = &desktop
+                && d.configuration.model.is_some()
+            {
+                self.configured_model(&d.configuration)?;
+            }
+            Some(slot)
         } else {
             None
         };
@@ -302,6 +314,18 @@ impl Engine {
             })
             .map_err(|_| Error::Exhausted("thread capacity reached".into()))?;
         Ok(ThreadSlot(self))
+    }
+
+    pub(crate) async fn wait_thread_creations(&self) {
+        loop {
+            let notified = self.thread_creations_settled.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.pending_thread_creations.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
+        }
     }
 
     pub(super) async fn prepare_task_worker_thread(

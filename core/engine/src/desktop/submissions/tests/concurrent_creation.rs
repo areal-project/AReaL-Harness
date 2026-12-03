@@ -330,3 +330,69 @@ async fn original_derivation_waits_only_for_its_own_source_and_request() {
     );
     reopened.shutdown().await;
 }
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn drain_waits_within_timeout_for_inflight_fork_and_pauses_its_queue_while_archive_fences_source()
+ {
+    let home = tempfile::tempdir().unwrap();
+    let e = open(home.path());
+    let a = source(&e).await;
+    let method = "areal/thread/fork";
+    let (entered, release) = pause_derived(&e, method);
+    let fork_op = tokio::spawn({
+        let e = e.clone();
+        let id = a.id.clone();
+        async move { derive(&e, method, &id, "inflight-fork").await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .unwrap();
+
+    // timeout_ms > 0 时，drain("wait", 3000) 应等待已在途的派生提交完成，并对新发布的 Fork 应用队列排空暂停。
+    let drain_op = tokio::spawn({
+        let e = e.clone();
+        async move { e.drain("wait".into(), 3000).await }
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        !drain_op.is_finished(),
+        "drain(wait, 3000) returned prematurely while a reserved Fork was still committing"
+    );
+    release.notify_one();
+    let forked = fork_op.await.unwrap().unwrap();
+    let drained = tokio::time::timeout(Duration::from_secs(2), drain_op)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(drained["restartSafe"], true, "{drained}");
+    let reloaded = e.read(&forked.id, false).await.unwrap();
+    assert_eq!(
+        reloaded.desktop.as_ref().unwrap().queue.paused,
+        true,
+        "Fork published during server drain must have its queue paused"
+    );
+    e.shutdown().await;
+
+    // 归档与 Fork 并发：准备期归档完成后，尚未持久化的 Fork 必须在提交前复检来源归档并拒绝。
+    let home2 = tempfile::tempdir().unwrap();
+    let e2 = open(home2.path());
+    let b = source(&e2).await;
+    let (entered2, release2) = pause_derived(&e2, method);
+    let archived_fork = tokio::spawn({
+        let e2 = e2.clone();
+        let id = b.id.clone();
+        async move { derive(&e2, method, &id, "stale-fork").await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), entered2.notified())
+        .await
+        .unwrap();
+    assert_eq!(e2.archive_thread(b.id).await.unwrap()["archived"], true);
+    release2.notify_one();
+    assert!(
+        archived_fork.await.unwrap().is_err(),
+        "Fork must not publish after its source session was archived during snapshot preparation"
+    );
+    e2.shutdown().await;
+}

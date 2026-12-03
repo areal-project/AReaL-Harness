@@ -479,71 +479,34 @@ impl Engine {
             // 准入已关闭；仍持工作区租约的请求必须能取得准入门，观察 draining 并退出。
             drop(admission);
             engine.drain_task_modes().await?;
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
+            let mut cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
+            let mut seen: std::collections::HashSet<String> =
+                cells.iter().map(|cell| cell.id.clone()).collect();
             for cell in &cells {
-                if !cell.state.is_loaded()
-                    && cell
-                        .state
-                        .lock()
-                        .await
-                        .thread
-                        .desktop
-                        .as_ref()
-                        .is_some_and(|d| d.archived)
-                {
-                    continue;
-                }
-                engine.materialize_cell(cell).await?;
-                let mut state = cell.state.lock().await;
-                if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-                    continue;
-                }
-                let mut candidate = state.thread.clone();
-                if let Some(goal) = &mut candidate.goals.goal
-                    && goal.status == areal_protocol::goals::GoalStatus::Active
-                {
-                    goal.status = areal_protocol::goals::GoalStatus::Paused;
-                    goal.reason = Some("serverDraining".into());
-                    candidate.goals.revision += 1;
-                    candidate.goals.event_sequence += 1;
-                    if let Some(budget) = engine.goals.budget(&candidate) {
-                        budget.configure(
-                            candidate.goals.goal.as_ref().and_then(|g| g.token_budget),
-                            strategy == "wait",
-                        );
-                    }
-                }
-                if let Some(d) = &mut candidate.desktop {
-                    d.queue.paused = true;
-                    d.queue.pause_reason = Some("serverDraining".into());
-                    d.queue.revision += 1;
-                }
-                engine.persist(&candidate).await?;
-                state.thread = candidate;
-                engine.goal_emit(cell, &state.thread);
-                if strategy == "cancel"
-                    && let Some(active) = &state.active
-                {
-                    active.cancel.cancel();
-                }
-                if strategy == "cancel" {
-                    cell.hooks.cancel.cancel();
-                    if let Some(owner) = &state.compaction_owner {
-                        owner.cancellation.cancel();
-                    }
-                }
-                cell.emit(
-                    "areal/server/draining",
-                    json!({"threadId":state.thread.id,"strategy":strategy}),
-                );
+                engine.apply_drain_to_cell(cell, &strategy).await?;
             }
             let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
             if tokio::time::timeout_at(deadline, engine.wait_task_creations())
                 .await
                 .is_err()
+                || tokio::time::timeout_at(deadline, engine.wait_thread_creations())
+                    .await
+                    .is_err()
             {
                 return Ok(engine.server_status().await);
             }
+            let late_cells: Vec<_> = engine
+                .threads
+                .read()
+                .await
+                .values()
+                .filter(|cell| seen.insert(cell.id.clone()))
+                .cloned()
+                .collect();
+            for cell in &late_cells {
+                engine.apply_drain_to_cell(cell, &strategy).await?;
+            }
+            cells.extend(late_cells);
             for cell in &cells {
                 let mut settled = cell.settled.subscribe();
                 if tokio::time::timeout_at(deadline, settled.wait_for(|v| *v))
@@ -557,6 +520,19 @@ impl Engine {
                         return Ok(engine.server_status().await);
                     }
                     tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }
+            if strategy == "wait" {
+                for service in [engine.workgroups.get(), engine.automatic_workgroups.get()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if tokio::time::timeout_at(deadline, service.wait_settled())
+                        .await
+                        .is_err()
+                    {
+                        return Ok(engine.server_status().await);
+                    }
                 }
             }
             if strategy == "cancel" {
@@ -585,6 +561,64 @@ impl Engine {
         })
         .await
         .map_err(|_| invalid("drain task failed"))?
+    }
+    async fn apply_drain_to_cell(self: &Arc<Self>, cell: &Arc<Cell>, strategy: &str) -> Result<()> {
+        if !cell.state.is_loaded()
+            && cell
+                .state
+                .lock()
+                .await
+                .thread
+                .desktop
+                .as_ref()
+                .is_some_and(|d| d.archived)
+        {
+            return Ok(());
+        }
+        self.materialize_cell(cell).await?;
+        let mut state = cell.state.lock().await;
+        if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
+            return Ok(());
+        }
+        let mut candidate = state.thread.clone();
+        if let Some(goal) = &mut candidate.goals.goal
+            && goal.status == areal_protocol::goals::GoalStatus::Active
+        {
+            goal.status = areal_protocol::goals::GoalStatus::Paused;
+            goal.reason = Some("serverDraining".into());
+            candidate.goals.revision += 1;
+            candidate.goals.event_sequence += 1;
+            if let Some(budget) = self.goals.budget(&candidate) {
+                budget.configure(
+                    candidate.goals.goal.as_ref().and_then(|g| g.token_budget),
+                    strategy == "wait",
+                );
+            }
+        }
+        if let Some(d) = &mut candidate.desktop {
+            d.queue.paused = true;
+            d.queue.pause_reason = Some("serverDraining".into());
+            d.queue.revision += 1;
+        }
+        self.persist(&candidate).await?;
+        state.thread = candidate;
+        self.goal_emit(cell, &state.thread);
+        if strategy == "cancel"
+            && let Some(active) = &state.active
+        {
+            active.cancel.cancel();
+        }
+        if strategy == "cancel" {
+            cell.hooks.cancel.cancel();
+            if let Some(owner) = &state.compaction_owner {
+                owner.cancellation.cancel();
+            }
+        }
+        cell.emit(
+            "areal/server/draining",
+            json!({"threadId":state.thread.id,"strategy":strategy}),
+        );
+        Ok(())
     }
     pub async fn model_catalog(&self) -> Value {
         let last_accepted_model = self.last_accepted_model().await;

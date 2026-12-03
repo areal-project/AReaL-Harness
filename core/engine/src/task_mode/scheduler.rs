@@ -98,8 +98,8 @@ impl Engine {
                         let _lease = lease;
                         let engine = worker;
                         if let Err(error) = engine.advance_task(&task_id).await {
-                            // 用户控制或其他结算已推进 CAS；下一次唤醒重读，不能自行暂停新状态。
-                            if matches!(error, Error::Conflict) {
+                            // 用户控制、其他结算或显式排空关门已推进状态；不能把正常停服覆盖为任务受阻。
+                            if matches!(error, Error::Conflict | Error::Closed) {
                                 return;
                             }
                             tracing::error!(task_id=%task_id,%error,"task dispatch failed");

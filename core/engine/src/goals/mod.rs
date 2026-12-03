@@ -389,6 +389,19 @@ impl Engine {
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&request.thread_id).await?;
+            let method = format!("areal/goal/{action}");
+            let hash = desktop::digest(&(&request, &update))?;
+            // 先在全局准入门外核对原回执及已委派 worker 结算，避免慢子会话或 Workgroup 查询占用 lifecycle.gate。
+            if action != "pause" {
+                let preview = cell.state.lock().await.thread.clone();
+                if let Some(data) = preview.desktop.as_ref()
+                    && let Some(value) =
+                        desktop::receipt(data, &identity, &request.request_id, &method, &hash)?
+                {
+                    return Ok(value);
+                }
+                engine.task_workers_settled(&preview, false).await?;
+            }
             let (_gate, mut state) = engine.turn_admission(&cell).await;
             cell.ensure_unarchived(&state)?;
             // Task 和 Goal 的用户控制共享此锁；旧调度快照不能撤销刚受理的控制。

@@ -411,6 +411,7 @@ pub struct Engine {
     task_modes: task_mode::Tasks,
     threads: RwLock<catalog::ThreadCatalog>,
     pending_thread_creations: AtomicUsize,
+    thread_creations_settled: tokio::sync::Notify,
     #[cfg(feature = "test-support")]
     derivation_commit_barrier: std::sync::Mutex<Option<DerivationBarrier>>,
     store: store::Store,
@@ -781,6 +782,7 @@ impl Engine {
                 limits.session_catalog,
             )),
             pending_thread_creations: AtomicUsize::new(0),
+            thread_creations_settled: Default::default(),
             #[cfg(feature = "test-support")]
             derivation_commit_barrier: Default::default(),
             store,

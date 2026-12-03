@@ -340,6 +340,10 @@ struct Entry {
 }
 
 type StartOwners = BTreeMap<String, Vec<Arc<CancellationToken>>>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct WorkgroupNotStarted(pub anyhow::Error);
 #[cfg(test)]
 type SnapshotBarrier = (
     tokio::sync::oneshot::Sender<()>,
@@ -648,28 +652,33 @@ impl Service {
         parent: CancellationToken,
         budget: Option<Arc<crate::goals::Budget>>,
     ) -> Result<Value> {
-        ensure!(
-            !owner.is_empty()
-                && owner.len() <= 256
-                && !request.request_id.is_empty()
-                && request.request_id.len() <= 128,
-            "invalid owner/request ID"
-        );
-        self.validate_start(&request)?;
+        let not_started = |e: anyhow::Error| -> anyhow::Error { WorkgroupNotStarted(e).into() };
+        if owner.is_empty()
+            || owner.len() > 256
+            || request.request_id.is_empty()
+            || request.request_id.len() > 128
+        {
+            return Err(not_started(anyhow::anyhow!("invalid owner/request ID")));
+        }
+        self.validate_start(&request).map_err(not_started)?;
         let workers = request.workers.unwrap_or(2.min(self.policy.workers));
-        let bytes = serde_json::to_vec(&request)?;
+        let bytes = serde_json::to_vec(&request).map_err(|e| not_started(e.into()))?;
         let hash = format!("{:x}", Sha256::digest(&bytes));
         let id = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&owner, &request.request_id))?)
+            Sha256::digest(
+                serde_json::to_vec(&(&owner, &request.request_id))
+                    .map_err(|e| not_started(e.into()))?
+            )
         );
         let service = self;
         {
             let _admission = service.admission.lock().await;
-            ensure!(
-                !service.stop.is_cancelled() && !parent.is_cancelled(),
-                "workgroup service is stopping"
-            );
+            if service.stop.is_cancelled() || parent.is_cancelled() {
+                return Err(not_started(anyhow::anyhow!(
+                    "workgroup service is stopping"
+                )));
+            }
             {
                 let entries = service.entries.lock().await;
                 if let Some(entry) = entries.get(&id) {
@@ -679,13 +688,18 @@ impl Service {
                     );
                     return Ok(service.view(&id, &entry.control.read()));
                 }
-                ensure!(entries.len() < 1024, "workgroup history capacity exceeded");
+                if entries.len() >= 1024 {
+                    return Err(not_started(anyhow::anyhow!(
+                        "workgroup history capacity exceeded"
+                    )));
+                }
             }
             let active = service
                 .active
                 .clone()
                 .try_acquire_owned()
-                .context("active workgroup limit reached")?;
+                .context("active workgroup limit reached")
+                .map_err(not_started)?;
             let path = service.root.join(&id);
             let base_root = service.workspace.clone();
             let planned = request.plan.clone();
@@ -716,7 +730,12 @@ impl Service {
                 }))?)?;
                 Ok((group, base))
             })
-            .await??;
+            .await
+            .map_err(|e| not_started(e.into()))?
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&path);
+                not_started(e)
+            })?;
             let intent = Intent {
                 owner,
                 hash,
@@ -725,9 +744,14 @@ impl Service {
             let save_intent = intent.clone();
             let save_path = path.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
-                let mut file = tempfile::NamedTempFile::new_in(&save_path)?;
-                serde_json::to_writer(&mut file, &save_intent)?;
-                file.as_file().sync_all()?;
+                let mut file = tempfile::NamedTempFile::new_in(&save_path)
+                    .map_err(|e| WorkgroupNotStarted(e.into()))?;
+                serde_json::to_writer(&mut file, &save_intent)
+                    .map_err(|e| WorkgroupNotStarted(e.into()))?;
+                file.as_file()
+                    .sync_all()
+                    .map_err(|e| WorkgroupNotStarted(e.into()))?;
+                // rename 一旦启动就可能落盘成功；此后错误不再标为 WorkgroupNotStarted，保留 UNKNOWN。
                 file.persist(save_path.join("request.json"))?;
                 std::fs::File::open(save_path)?.sync_all()?;
                 Ok(())
@@ -1157,6 +1181,29 @@ impl Service {
     }
     pub(crate) fn request_stop(&self) {
         self.stop.cancel();
+    }
+    pub(crate) async fn wait_settled(&self) {
+        let _ = self
+            .starting
+            .subscribe()
+            .wait_for(|counts| counts.is_empty())
+            .await;
+        let controls: Vec<_> = self
+            .entries
+            .lock()
+            .await
+            .values()
+            .map(|e| e.control.clone())
+            .collect();
+        for control in controls {
+            loop {
+                let record = control.read();
+                if record.status != "running" {
+                    break;
+                }
+                control.wait(record.revision, Duration::from_secs(60)).await;
+            }
+        }
     }
     pub async fn shutdown(&self) {
         self.request_stop();

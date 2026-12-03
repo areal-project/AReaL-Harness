@@ -1815,3 +1815,128 @@ async fn serial_and_evicted_same_file_reads_distinguish_causal_progression_from_
     );
     close(engine_e, runtime_e).await;
 }
+
+#[tokio::test]
+async fn finite_parallel_read_fallback_retains_escaped_receipt_and_hands_off_like_serial() {
+    struct HandoffModel {
+        requests: AtomicUsize,
+        handoff_observed: std::sync::atomic::AtomicBool,
+    }
+    #[async_trait]
+    impl Model for HandoffModel {
+        fn name(&self) -> &str {
+            "finite-read-handoff-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(
+            &self,
+            messages: Vec<Message>,
+            definitions: Vec<Value>,
+        ) -> anyhow::Result<ModelStream> {
+            let round = self.requests.fetch_add(1, Ordering::SeqCst);
+            if round == 0 {
+                let mut first = call("fs_read", "escaped.json");
+                first.id = "r".repeat(16 * 1024);
+                return Ok(Box::pin(futures_util::stream::iter([
+                    Ok(ModelEvent::ToolCall(first)),
+                    Ok(ModelEvent::ToolCall(call("fs_stat", "second.txt"))),
+                ])));
+            }
+            assert!(
+                definitions.is_empty(),
+                "handoff round must disable further tools"
+            );
+            assert!(
+                messages.iter().any(|m| m.role == "tool"
+                    && m.tool_call_id
+                        .as_deref()
+                        .is_some_and(|id| id.len() == 16 * 1024)),
+                "first settled read receipt must be preserved for handoff"
+            );
+            self.handoff_observed.store(true, Ordering::SeqCst);
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("partial handoff delivered"),
+            )])))
+        }
+    }
+
+    for width in [1usize, 4usize] {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("repo");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut rt = runtime(dir.path()).await;
+        let model = Arc::new(HandoffModel {
+            requests: AtomicUsize::new(0),
+            handoff_observed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let engine = Engine::open_with_extensions(
+            dir.path(),
+            model.clone(),
+            Limits {
+                max_output_bytes: 46 * 1024,
+                ..Limits::default()
+            },
+            Some(RuntimeConfig {
+                client: rt.client.clone(),
+                workspace,
+                writable: true,
+                command_scope: None,
+                command_scratch: None,
+            }),
+            ToolExtensions {
+                policy: ToolPolicy {
+                    parallel_read_calls: width,
+                    ..ToolPolicy::default()
+                },
+                ..ToolExtensions::default()
+            },
+        )
+        .unwrap();
+        let thread = engine
+            .create(dir.path().join("repo").display().to_string())
+            .await
+            .unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("read two files")])
+            .await
+            .unwrap();
+
+        let first = rt.next().await;
+        let first_path = first.path().to_owned();
+        assert!(first_path.ends_with("/escaped.json"));
+        // 非重复转义文本不可被 ResultView 折叠，单次结果合法 <= 16 KiB，但写入 Item JSON（含快照与双重转义）后 > available（~38 KiB）且 <= bound。
+        let payload: String = (0..1850).map(|i| format!("\"{i:04x}\"")).collect();
+        first
+            .release
+            .send(json!({"result":{"path":first_path,"sha256":"b".repeat(64),"size":payload.len(),"dataBase64":STANDARD.encode(&payload)}}))
+            .unwrap();
+        rt.assert_no_dispatch().await;
+
+        let done = bounded(engine.wait(&thread.id)).await.unwrap();
+        assert_eq!(
+            done.turns[0].status,
+            TurnStatus::Completed,
+            "width={width} crashed Turn instead of handing off: {:?}",
+            done.turns[0].error
+        );
+        assert!(model.handoff_observed.load(Ordering::SeqCst));
+        let settled_calls: Vec<_> = done.turns[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::DynamicToolCall {
+                    call_id, execution, ..
+                } => Some((call_id.len(), execution.outcome.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            settled_calls,
+            vec![(16 * 1024, ToolOutcome::Succeeded)],
+            "width={width}"
+        );
+        close(engine, rt).await;
+    }
+}

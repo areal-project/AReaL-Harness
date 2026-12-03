@@ -190,7 +190,9 @@ impl Engine {
             Vec::new()
         };
         for worker in &workers {
-            let outcome = self.task_worker_outcome(&thread.id, worker, false).await?;
+            let outcome = self
+                .task_worker_outcome(Some(thread), &thread.id, worker, false)
+                .await?;
             if !worker.settled
                 || outcome.is_none_or(|(status, _)| successful && status != "completed")
             {
@@ -278,8 +280,9 @@ impl Engine {
                 self.finish_execution_delivery(owner_thread, execution_id)
                     .await?;
             }
-            let Some((status, report)) =
-                self.task_worker_outcome(owner_thread, worker, stop).await?
+            let Some((status, report)) = self
+                .task_worker_outcome(None, owner_thread, worker, stop)
+                .await?
             else {
                 continue;
             };
@@ -369,12 +372,17 @@ impl Engine {
 
     async fn task_worker_outcome(
         &self,
+        owner_snapshot: Option<&Thread>,
         owner_thread: &str,
         worker: &TaskWorker,
         stopped: bool,
     ) -> Result<Option<(String, String)>> {
         if let Some(execution_id) = &worker.execution_id {
-            let value = self.execution_read(owner_thread, execution_id).await?;
+            let value = match owner_snapshot {
+                // 调用方已持有协调者会话锁时直接从当前快照投影，禁止重入加锁同一 cell.state。
+                Some(thread) => self.execution_read_in_thread(thread, execution_id).await?,
+                None => self.execution_read(owner_thread, execution_id).await?,
+            };
             if stopped
                 && value["status"] == "awaitingDelivery"
                 && value["resourcesReleased"] == true

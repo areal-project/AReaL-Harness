@@ -607,9 +607,29 @@ impl Engine {
                     self.register_task_execution(&owner, &record.execution_id, &reference)
                         .await?;
                 }
-                self.admit_workgroup(&service, key, start, token, budget, workspace)
-                    .await
-                    .map_err(invalid)?;
+                let start_result = self
+                    .admit_workgroup(&service, key, start, token, budget, workspace)
+                    .await;
+                if let Err(error) = start_result {
+                    if error
+                        .downcast_ref::<crate::workgroup::service::WorkgroupNotStarted>()
+                        .is_some()
+                    {
+                        // 确定尚未持久化 workgroup intent 且零个 worker 启动时，回滚预挂接引用，避免遗留永久 UNKNOWN。
+                        record.execution = None;
+                        if let Some(active) = parent.state.lock().await.active.as_mut()
+                            && active.id == turn_id
+                        {
+                            active.isolated_children = active.isolated_children.saturating_sub(1);
+                        }
+                        if matches!(owner, ExecutionOwner::TaskRun { .. }) {
+                            let _ = self
+                                .unregister_unstarted_task_execution(&owner, &record.execution_id)
+                                .await;
+                        }
+                    }
+                    return Err(invalid(error));
+                }
                 if self
                     .execution_record(&request.parent_thread_id, &record.execution_id)
                     .await?
@@ -694,6 +714,18 @@ impl Engine {
 
     pub async fn execution_read(&self, parent: &str, execution_id: &str) -> Result<Value> {
         self.execution_read_page(parent, execution_id, 0).await
+    }
+    pub(crate) async fn execution_read_in_thread(
+        &self,
+        thread: &Thread,
+        execution_id: &str,
+    ) -> Result<Value> {
+        let record = thread
+            .desktop
+            .as_ref()
+            .and_then(|d| d.executions.iter().find(|r| r.execution_id == execution_id))
+            .ok_or(Error::NotFound)?;
+        self.project_execution(record).await
     }
     pub async fn execution_read_page(
         &self,

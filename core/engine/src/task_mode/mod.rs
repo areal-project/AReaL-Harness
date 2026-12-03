@@ -1202,7 +1202,9 @@ impl Engine {
                             | RunStatus::Running
                             | RunStatus::WaitingForInput
                             | RunStatus::WaitingForAgents
-                    )
+                    ) || (!t.cancelled
+                        && !r.status.terminal()
+                        && r.reason.as_deref() == Some("resumeRequested"))
                 });
                 match t.mode {
                     // Future triggers are durable configuration. Drain closes

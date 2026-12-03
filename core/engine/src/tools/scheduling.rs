@@ -322,8 +322,18 @@ impl Engine {
             if finite {
                 available = available.saturating_add(reservation).saturating_sub(size);
                 if size > reservation {
-                    error.get_or_insert_with(|| batch_error(rt::ErrorCode::ResourceExhausted, "trusted read receipt exceeded its output reservation; results retained, no further calls admitted"));
                     stopped = true;
+                    match owner {
+                        ReadOwner::Model { .. } => {
+                            // 顶层读取在预留越界时停止补位并保留已落盘结果，将未派发尾项交给未完成交接而非崩掉整轮。
+                            if unexecuted.is_none() {
+                                unexecuted = calls.peek().map(|c| c.name.clone());
+                            }
+                        }
+                        ReadOwner::Program { .. } => {
+                            error.get_or_insert_with(|| batch_error(rt::ErrorCode::ResourceExhausted, "trusted read receipt exceeded its output reservation; results retained, no further calls admitted"));
+                        }
+                    }
                 }
             }
             if let Err(e) = result {
