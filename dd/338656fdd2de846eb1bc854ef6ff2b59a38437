@@ -1,0 +1,67 @@
+docs/api/core.en.md
+  s_ce86bce3c70060::t_d39f8e1205d283 85-87
+  s_ce86bce3c70060::t_0257e1ed189be9 286-287
+  s_ce86bce3c70060::t_d69f0829e5228a 511
+core/engine/src/model/capacity.rs
+  s_ce86bce3c70060::t_f09699399faa00 58-66,68-71
+  s_ce86bce3c70060::t_2debdcdb8bd37c 67
+  s_ce86bce3c70060::t_0664488559f3ba 54-57
+  s_ce86bce3c70060::t_a51b13f8b9380d 72-73
+core/engine/tests/goals.rs
+  s_ce86bce3c70060::t_c80bb12c8ede59 275-277,838-839,851,856-857,890-892,897-899
+  s_ce86bce3c70060::t_6e2bc253a1560f 278-289,834-837,852-855,858-865,893-896
+core/engine/src/model.rs
+  s_ce86bce3c70060::t_2debdcdb8bd37c 1537
+  s_ce86bce3c70060::t_a51b13f8b9380d 1538
+core/engine/src/turns.rs
+  s_ce86bce3c70060::t_ed05b72173428b 545-555,561-570,574-581,650-652,661-662
+  s_ce86bce3c70060::t_6e2bc253a1560f 583-590
+  s_ce86bce3c70060::t_d0f6b39da34a45 556-560
+  s_ce86bce3c70060::t_0fe71417a33002 663
+core/engine/tests/reasoning.rs
+  s_ce86bce3c70060::t_682beaec375afa 13-20,110-115,117-122,153,220-221,249-250,254-256,267,271,284-288
+  s_ce86bce3c70060::t_e973a3fffe8204 108-109,116,131-132,137,139-141,171-174,217,219,222-228,240-241,246-247,251-253,258-266,268-270,272-274
+core/engine/tests/exact_interrupt.rs
+  s_ce86bce3c70060::t_9f3f868b0bbc9d 50,71-79,81-89,91-92,170-171,176-177
+  s_ce86bce3c70060::t_6e2bc253a1560f 172-175,178-181
+core/app-server/tests/contracts.rs
+  s_ce86bce3c70060::t_c80bb12c8ede59 1045-1052
+core/engine/tests/lifecycle.rs
+  s_ce86bce3c70060::t_d3df3358a1be7a 563,569,574-587,592-598
+  s_ce86bce3c70060::t_5e6f7bdb96a9b5 599-602
+core/engine/tests/provider_replay.rs
+  s_ce86bce3c70060::t_c9b86fdd86d29c 150-152,158-159,161,184-191,195-204,216-220,250,261,264-266,282,294,317-321,359-364
+  s_ce86bce3c70060::t_0257e1ed189be9 205-211,267,280-281,302-303,306,311-316,325-326,332,345-346,352-358
+  s_ce86bce3c70060::t_ce5ed5ac9337cf 160,162-174,181-183,212-213
+  s_ce86bce3c70060::t_f4718a1f0851b1 175-180,214-215,327-331
+  s_ce86bce3c70060::t_0664488559f3ba 304-305,307-310,333-344,347-351
+  s_ce86bce3c70060::t_682beaec375afa 153-157,192-194,221-249,251-260,262-263,268-279,283-293,295-301,322-324
+core/engine/src/model/audit.rs
+  s_ce86bce3c70060::t_0664488559f3ba 39-41
+  s_ce86bce3c70060::t_2debdcdb8bd37c 8-24,30,33-38,42-46,137,211-214
+core/engine/src/model/websocket.rs
+  s_ce86bce3c70060::t_2debdcdb8bd37c 209
+  s_ce86bce3c70060::t_0f30082f4715c2 263-264
+  s_ce86bce3c70060::t_a51b13f8b9380d 210,265
+  s_ce86bce3c70060::t_eb23d82898e620 266,268
+docs/api/core.md
+  s_ce86bce3c70060::t_0257e1ed189be9 281-282
+  s_ce86bce3c70060::t_d39f8e1205d283 80-82
+  s_ce86bce3c70060::t_d69f0829e5228a 520
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "dd338656fdd2de846eb1bc854ef6ff2b59a38437",
+  "prompts": {},
+  "sessions": {
+    "s_ce86bce3c70060": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23aa6-723b-7792-ba55-1dc012d5e563",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
