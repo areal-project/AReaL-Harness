@@ -69,6 +69,23 @@ export default defineConfig({
         files: ["renderer/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
         rules: { "areal/no-silent-idb-tx-abort": "error" },
       },
+      {
+        // 禁止在条件分支或早返回之后调用 React Hooks（见 6d909f009），同时保留经典 React 正确性检查。
+        files: ["renderer/src/**/*.{js,jsx,ts,tsx}", "packages/ui/src/**/*.{js,jsx,ts,tsx}"],
+        plugins: ["react"],
+        rules: {
+          "react/rules-of-hooks": "error",
+          // 尚未启用 React Compiler，关闭高存量编译器规则与旧依赖数组债务，保留核心 React 正确性门禁。
+          "react/exhaustive-deps": "off",
+          "react/immutability": "off",
+          "react/no-children-prop": "off",
+          "react/preserve-manual-memoization": "off",
+          "react/purity": "off",
+          "react/refs": "off",
+          "react/set-state-in-effect": "off",
+          "react/use-memo": "off",
+        },
+      },
     ],
     settings: {
       "jsx-a11y": {

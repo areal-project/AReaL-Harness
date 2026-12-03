@@ -55,12 +55,15 @@ const pending = {
   awaitingResponse: false,
 };
 const project = (): Data => ({ id: "project", pending: [pending], outcomes: {} });
+function RenderSideChatTabs(action: Action, projects: Data[]) {
+  return useSideChatTabs(action, projects);
+}
 function render(action: Action, projects: Data[]) {
   let result: ReturnType<typeof useSideChatTabs>;
   for (let turn = 0; turn < 10; turn++) {
     hooks.cursor = 0;
     hooks.dirty = false;
-    result = useSideChatTabs(action, projects);
+    result = RenderSideChatTabs(action, projects);
     for (const effect of hooks.effects.splice(0)) effect();
     if (!hooks.dirty) return result;
   }

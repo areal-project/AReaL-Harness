@@ -309,18 +309,18 @@ function makeMockService() {
 
 function mountWorkspace(service: BotServices) {
   let latest!: BotsWorkspaceModel;
-  const render = () => {
+  const RenderWorkspace = () => {
     hookRuntime.index = 0;
     latest = useBotsWorkspace(service, true);
     hookRuntime.flushEffects();
   };
-  hookRuntime.rerender = render;
-  render();
+  hookRuntime.rerender = RenderWorkspace;
+  RenderWorkspace();
   return {
     get current() {
       return latest;
     },
-    render,
+    render: RenderWorkspace,
   };
 }
 
