@@ -138,12 +138,21 @@ print('fixture reply')
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
 
+    def failure(self, stderr):
+        reports = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
+        return next(record for record in reports if record.get("state") == "failed")
+
+    def stopping(self):
+        lines = next(self.data.glob("launch-*.log")).read_text().splitlines()
+        reports = [json.loads(line) for line in lines if line.startswith("{")]
+        return next(record for record in reports if record.get("state") == "stopping")
+
     def test_local_success_forwards_args_and_reaps_services(self):
         child = self.start()
         out, err = child.communicate(timeout=10)
         self.assertEqual(child.returncode, 0, err)
         self.assertEqual(out.strip(), "fixture reply")
-        self.assertTrue(list(self.data.glob("launch-*.log")))
+        self.assertEqual(self.stopping()["observedExits"], [{"role": "tui", "exitCode": 0}])
         self.assert_reaped()
 
     def test_ssh_agent_environment_reaches_only_full_access_runtime(self):
@@ -192,6 +201,9 @@ sys.stdin.read()
         _, err = child.communicate(timeout=10)
         self.assertNotEqual(child.returncode, 0)
         self.assertIn("fixture startup failure", err)
+        report = self.failure(err)
+        self.assertEqual((report["phase"], report["trigger"]), ("startup", "childExit"))
+        self.assertIn({"role": "core", "exitCode": 7}, report["observedExits"])
         self.assertFalse((self.root / "interactive.pid").exists())
         self.assert_reaped()
 
@@ -205,8 +217,115 @@ sys.stdin.read()
     def test_client_failure_reaps_services(self):
         self.fixture("interactive", "sys.exit(3)")
         child = self.start()
-        child.communicate(timeout=10)
+        _, err = child.communicate(timeout=10)
         self.assertNotEqual(child.returncode, 0)
+        report = self.failure(err)
+        self.assertEqual(report["observedExits"], [{"role": "tui", "exitCode": 3}])
+        self.assertEqual((report["phase"], report["trigger"]), ("running", "childExit"))
+        self.assertEqual(self.stopping()["observedAtMs"], report["observedAtMs"])
+        self.assertIsInstance(report["observedAtMs"], int)
+        self.assertIsInstance(report["settledAtMs"], int)
+        core = next(row for row in report["cleanup"] if row["role"] == "core")
+        self.assertTrue(core["terminationRequested"])
+        self.assertNotIn("-hello with spaces", json.dumps(report))
+        self.assert_reaped()
+
+    def test_service_zero_before_active_tui_is_not_success(self):
+        self.fixture("interactive", "while True: time.sleep(0.02)")
+        self.fixture(
+            "areal-runtime",
+            f"while not Path({str(self.root / 'interactive.pid')!r}).exists(): time.sleep(0.01)",
+        )
+        child = self.start()
+        _, err = child.communicate(timeout=10)
+        self.assertNotEqual(child.returncode, 0, err)
+        report = self.failure(err)
+        self.assertEqual(report["observedExits"], [{"role": "runtime", "exitCode": 0}])
+        self.assertIn("runtime (exit 0)", report["reason"])
+        self.assertNotIn("tui (signal", report["reason"])
+        self.assert_reaped()
+
+    def test_runtime_signal_and_numeric_exit_137_stay_distinct(self):
+        self.fixture("interactive", "while True: time.sleep(0.02)")
+        for body, expected in (
+            ("os.kill(os.getpid(), signal.SIGKILL)", {"signal": int(signal.SIGKILL)}),
+            ("sys.exit(137)", {"exitCode": 137}),
+        ):
+            with self.subTest(expected=expected):
+                marker = self.root / "interactive.pid"
+                marker.unlink(missing_ok=True)
+                self.fixture(
+                    "areal-runtime",
+                    f"while not Path({str(marker)!r}).exists(): time.sleep(0.01)\n{body}",
+                )
+                child = self.start()
+                _, err = child.communicate(timeout=10)
+                self.assertNotEqual(child.returncode, 0, err)
+                self.assertEqual(
+                    self.failure(err)["observedExits"], [{"role": "runtime", **expected}]
+                )
+                self.assert_reaped()
+
+    def test_tui_success_does_not_hide_later_runtime_cleanup_failure(self):
+        self.fixture("areal-runtime", "sys.stdin.read(); sys.exit(19)")
+        child = self.start()
+        _, err = child.communicate(timeout=10)
+        self.assertNotEqual(child.returncode, 0, err)
+        report = self.failure(err)
+        self.assertEqual(report["observedExits"], [{"role": "tui", "exitCode": 0}])
+        self.assertIn("during cleanup: runtime (exit 19)", report["reason"])
+        runtime = next(row for row in report["cleanup"] if row["role"] == "runtime")
+        self.assertFalse(runtime["terminationRequested"])
+        self.assert_reaped()
+
+    def test_signal_and_exit_code_in_same_poll_have_no_implied_order(self):
+        # 暂停本次启动的 launcher，确认两个子进程都已退出才恢复观察。
+        self.fixture("interactive", "while True: time.sleep(0.02)")
+        child = self.start()
+        self.wait_for(self.root / "interactive.pid", child)
+        pids = [
+            int((self.root / (name + ".pid")).read_text()) for name in ["interactive", "app-server"]
+        ]
+        # macOS Rust launcher 还要等它拥有的中转进程收到真实子进程的退出回执。
+        native_parents = subprocess.check_output(
+            ["ps", "-o", "ppid=", "-p", ",".join(map(str, pids))], text=True
+        ).split()
+        observed_pids = set(pids) | {int(pid) for pid in native_parents if int(pid) != child.pid}
+        child.send_signal(signal.SIGSTOP)
+        try:
+            _, stopped = os.waitpid(child.pid, os.WUNTRACED)
+            self.assertTrue(os.WIFSTOPPED(stopped))
+            os.kill(pids[0], signal.SIGKILL)
+            os.kill(pids[1], signal.SIGTERM)
+            deadline = time.monotonic() + 5
+            while True:
+                processes = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", ",".join(map(str, observed_pids))],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertIn(processes.returncode, (0, 1))
+                if all(state.startswith("Z") for state in processes.stdout.split()):
+                    break
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+        finally:
+            child.send_signal(signal.SIGCONT)
+        _, err = child.communicate(timeout=10)
+        report = self.failure(err)
+        self.assertIn({"role": "tui", "signal": int(signal.SIGKILL)}, report["observedExits"])
+        self.assertIn({"role": "core", "exitCode": 0}, report["observedExits"])
+        self.assert_reaped()
+
+    def test_startup_timeout_has_no_invented_process_exit(self):
+        self.fixture("app-server", "while True: time.sleep(0.02)")
+        child = self.start([*self.command, "--startup-timeout", "0.2"])
+        _, err = child.communicate(timeout=10)
+        self.assertNotEqual(child.returncode, 0, err)
+        report = self.failure(err)
+        self.assertEqual((report["phase"], report["trigger"]), ("startup", "startupTimeout"))
+        self.assertEqual(report["observedExits"], [])
         self.assert_reaped()
 
     def test_signal_reaps_client_and_services(self):
@@ -214,7 +333,12 @@ sys.stdin.read()
         child = self.start()
         self.wait_for(self.root / "interactive.pid", child)
         child.terminate()
-        child.communicate(timeout=10)
+        _, err = child.communicate(timeout=10)
+        self.assertEqual(child.returncode, 0, err)
+        observed = self.stopping()
+        self.assertEqual((observed["phase"], observed["trigger"]), ("running", "launcherSignal"))
+        self.assertEqual(observed["launcherSignal"], signal.SIGTERM)
+        self.assertEqual(observed["observedExits"], [])
         self.assert_reaped()
 
     def test_signal_during_startup_reaps_services(self):
@@ -226,6 +350,28 @@ sys.stdin.read()
         self.assertFalse((self.root / "interactive.pid").exists())
         self.assert_reaped()
 
+    def test_lost_parent_during_startup_is_distinct_from_child_exit(self):
+        child = self.start([*self.command, "--parent-pid", "0"])
+        _, err = child.communicate(timeout=10)
+        self.assertEqual(child.returncode, 0, err)
+        observed = self.stopping()
+        self.assertEqual((observed["phase"], observed["trigger"]), ("startup", "ownerLost"))
+        self.assertEqual(observed["observedExits"], [])
+        self.assertFalse((self.root / "interactive.pid").exists())
+        self.assert_reaped()
+
+    def test_lost_parent_does_not_hide_an_already_expired_startup(self):
+        self.fixture("app-server", "while True: time.sleep(0.02)")
+        child = self.start([*self.command, "--parent-pid", "0", "--startup-timeout", "0.000000001"])
+        _, err = child.communicate(timeout=10)
+        self.assertNotEqual(child.returncode, 0, err)
+        report = self.failure(err)
+        self.assertEqual((report["phase"], report["trigger"]), ("startup", "startupTimeout"))
+        self.assertTrue(report["startupDeadlineReached"])
+        self.assertTrue(report["ownerLost"])
+        self.assertEqual(report["observedExits"], [])
+        self.assert_reaped()
+
     def test_explicit_server_mode_keeps_running_without_client(self):
         child = self.start(self.command[: self.command.index("--tui")])
         self.wait_for(self.root / "app-server.pid", child)
@@ -235,6 +381,19 @@ sys.stdin.read()
         child.terminate()
         _, err = child.communicate(timeout=10)
         self.assertEqual(child.returncode, 0, err)
+        self.assert_reaped()
+
+    def test_stderr_reader_closing_does_not_interrupt_owned_shutdown(self):
+        ready = self.root / "service-ready.json"
+        child = self.start(
+            [*self.command[: self.command.index("--tui")], "--ready-metadata-file", str(ready)]
+        )
+        self.wait_for(ready, child)
+        child.stderr.close()
+        child.stderr = None
+        child.terminate()
+        child.communicate(timeout=10)
+        self.assertEqual(child.returncode, 0)
         self.assert_reaped()
 
     def test_startup_cancellation_reaps_writer_before_removing_ready_directory(self):

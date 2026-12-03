@@ -321,16 +321,30 @@ impl Engine {
         &self,
         cell: &Cell,
         include_async: bool,
-    ) -> Result<bool> {
+    ) -> anyhow::Result<bool> {
         let mut state = cell.state.lock().await;
         if state.thread.desktop.as_ref().is_some_and(|d| {
             d.hook_runs
                 .iter()
                 .any(|r| r.outcome == "unknown" && r.inspection.is_none())
         }) {
+            if let Some(active) = &state.active
+                && state.thread.desktop.as_ref().is_some_and(|d| {
+                    d.hook_runs.iter().any(|r| {
+                        r.turn_id.as_deref() == Some(active.id.as_str())
+                            && r.outcome == "unknown"
+                            && r.inspection.is_none()
+                    })
+                })
+            {
+                return Err(crate::outcome::SettlementIssue::HookUnknown
+                    .failure()
+                    .into());
+            }
             return Err(Error::Invalid(
                 "UNKNOWN hook execution or cleanup; inspect before continuing, no replay".into(),
-            ));
+            )
+            .into());
         }
         if state.active.is_none() {
             return Ok(false);

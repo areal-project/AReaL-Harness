@@ -1,11 +1,14 @@
 //! 可信本地启动器；只管理独立 Core/Runtime 进程，不拥有其业务状态。
+mod lifecycle;
+
 use anyhow::{Context, Result, bail, ensure};
 use areal_local_service::native_process::{TrustedChild as Child, TrustedCommand};
 use clap::Parser;
+use lifecycle::{Lifecycle, Settlement};
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::Read,
+    io::{Read, Write},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     process::Stdio,
@@ -340,6 +343,7 @@ fn pipe() -> Result<(OwnedFd, OwnedFd)> {
     Ok((read, write))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RuntimeSettlement {
     CleanExit,
     OutputFailureAfterCleanup,
@@ -362,38 +366,35 @@ impl RuntimeSettlement {
     }
 }
 
-async fn finish(
-    child: &mut Child,
-    seconds: u64,
-    terminate: bool,
-    process_group: bool,
-) -> Result<std::process::ExitStatus> {
-    if terminate && child.try_wait()?.is_none() {
-        unsafe {
-            libc::kill(
-                child.id().context("missing child pid")? as i32,
-                libc::SIGTERM,
-            );
-        }
+fn write_stderr(args: std::fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr().lock(), "{args}");
+}
+
+async fn finish(child: &mut Child, seconds: u64, terminate: bool) -> Settlement {
+    let mut requested_signals = Vec::new();
+    if terminate
+        && matches!(child.try_wait(), Ok(None))
+        && let Some(pid) = child.id()
+        && unsafe { libc::kill(pid as i32, libc::SIGTERM) } == 0
+    {
+        requested_signals.push(libc::SIGTERM);
     }
-    match tokio::time::timeout(Duration::from_secs(seconds), child.wait()).await {
-        Ok(result) => Ok(result?),
+    let status = match tokio::time::timeout(Duration::from_secs(seconds), child.wait()).await {
+        Ok(result) => result.ok(),
         Err(_) => {
-            if process_group {
-                // 仅信号当前尚未回收的中转进程组；不能留下 Runtime 后释放实例锁。
-                if let Some(pid) = child.id()
-                    && unsafe { libc::kill(-(pid as i32), libc::SIGKILL) } != 0
-                {
-                    let error = std::io::Error::last_os_error();
-                    if error.raw_os_error() != Some(libc::ESRCH) {
-                        return Err(error).context("kill Runtime process group");
-                    }
-                }
-            } else {
-                child.start_kill()?;
+            if child.start_kill_owned_group().is_ok() {
+                requested_signals.push(libc::SIGKILL);
             }
-            Ok(child.wait().await?)
+            // 桥被强制终止时可能没有真实子进程回执，仍要继续回收其他子进程。
+            tokio::time::timeout(Duration::from_secs(5), child.wait())
+                .await
+                .ok()
+                .and_then(Result::ok)
         }
+    };
+    Settlement {
+        status,
+        requested_signals,
     }
 }
 
@@ -468,7 +469,9 @@ fn foreground_group(group: libc::pid_t) -> std::io::Result<()> {
 impl Drop for Terminal {
     fn drop(&mut self) {
         if let Err(error) = self.restore_foreground() {
-            eprintln!("Could not restore terminal foreground ownership: {error}");
+            write_stderr(format_args!(
+                "Could not restore terminal foreground ownership: {error}"
+            ));
         }
         if let Some(state) = &self.0 {
             unsafe {
@@ -564,23 +567,24 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         let (log, lease) = super::retention::create_log_async(data.clone()).await?;
         log_lease = Some(lease);
         if super::retention::logs_async(data.clone()).await.is_err() {
-            eprintln!("Could not clean retained launcher logs");
+            write_stderr(format_args!("Could not clean retained launcher logs"));
         }
-        eprintln!(
+        write_stderr(format_args!(
             "Local Harness: {}\nService log: {}",
             workspace.display(),
             log.display()
-        );
+        ));
         Some(log)
     } else {
         None
     };
-    let result = launch(&args, &binary, &workspace, &data, log.as_deref()).await;
+    let mut lifecycle = Lifecycle::new(log.as_deref())?;
+    let result = launch(&args, &binary, &workspace, &data, &mut lifecycle).await;
     if let Err(error) = &result {
-        eprintln!(
-            "{}",
-            serde_json::json!({"state":"failed","reason":format!("{error:#}"),"logFile":log})
-        );
+        let mut report = lifecycle.report("failed");
+        report["reason"] = format!("{error:#}").into();
+        report["logFile"] = serde_json::json!(log);
+        write_stderr(format_args!("{report}"));
         if let Some(path) = &log {
             let mut file = File::open(path)?;
             let length = file.metadata()?.len();
@@ -588,12 +592,12 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
             file.seek(SeekFrom::Start(length.saturating_sub(32_768)))?;
             let mut tail = Vec::new();
             file.read_to_end(&mut tail)?;
-            eprintln!("{}", String::from_utf8_lossy(&tail));
+            write_stderr(format_args!("{}", String::from_utf8_lossy(&tail)));
         }
     }
     drop(log_lease);
     if log.is_some() && super::retention::logs_async(data.clone()).await.is_err() {
-        eprintln!("Could not clean retained launcher logs");
+        write_stderr(format_args!("Could not clean retained launcher logs"));
     }
     result
 }
@@ -611,7 +615,7 @@ async fn launch(
     binary: &Path,
     workspace: &Path,
     data: &Path,
-    log: Option<&Path>,
+    lifecycle: &mut Lifecycle<'_>,
 ) -> Result<()> {
     #[cfg(target_os = "macos")]
     check_system_python().await?;
@@ -678,26 +682,15 @@ async fn launch(
     let (response_read, response_write) = pipe()?;
     let (supervisor, keepalive) = pipe()?;
     let supervisor_fd = supervisor.as_raw_fd();
-    let diagnostic = log
-        .map(|path| File::options().append(true).open(path))
-        .transpose()?;
+    let diagnostic = &lifecycle.output;
     let stderr = |file: &Option<File>| -> Result<Stdio> {
         match file {
             Some(file) => Ok(Stdio::from(file.try_clone()?)),
             None => Ok(Stdio::inherit()),
         }
     };
-    // 沿用现有 macOS Runtime 中转方式，避免 AMFI 在进入 main 前拒绝本地二进制。
-    // Python 等待 Runtime，二者共享独立进程组；Core 仍直接启动并拥有原生命周期管道。
-    #[cfg(target_os = "macos")]
-    let mut runtime_command = {
-        let mut command = tokio::process::Command::new("/usr/bin/python3");
-        command.args(["-I", "-S", "-c", "import os,subprocess,sys; p=subprocess.run(sys.argv[1:],pass_fds=(int(os.environ['AREAL_RUNTIME_CLEANUP_FD']),)); sys.exit(p.returncode if p.returncode>=0 else 128-p.returncode)"]);
-        command.arg(&runtime).process_group(0);
-        command
-    };
-    #[cfg(not(target_os = "macos"))]
-    let mut runtime_command = tokio::process::Command::new(&runtime);
+    // macOS 与 Core/TUI 使用相同受信中转和真实 wait 回执；桥自身终止不能归到 Runtime。
+    let mut runtime_command = TrustedCommand::supervised(&runtime, &[cleanup_fd])?;
     runtime_command
         .arg("--workspace")
         .arg(workspace)
@@ -748,31 +741,18 @@ async fn launch(
         args.sandbox_profile == "full-access",
     );
     runtime_command.env("AREAL_RUNTIME_CLEANUP_FD", cleanup_fd.to_string());
-    unsafe {
-        runtime_command.pre_exec(move || {
-            if libc::fcntl(cleanup_fd, libc::F_SETFD, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
     runtime_command
         .stdin(Stdio::from(request_read))
         .stdout(Stdio::from(response_write))
-        .stderr(stderr(&diagnostic)?);
+        .stderr(stderr(diagnostic)?);
     let mut core_command = TrustedCommand::supervised(binary, &[supervisor_fd])?;
-    let mut runtime_child = Child::direct(runtime_command.spawn().context("start Runtime")?);
+    let mut runtime_child = runtime_command.spawn().await.context("start Runtime")?;
     drop(runtime_command);
     drop(runtime_cleanup);
-    eprintln!(
-        "AReaL launcher {} PID: {}",
-        if cfg!(target_os = "macos") {
-            "Runtime supervisor"
-        } else {
-            "Runtime"
-        },
+    write_stderr(format_args!(
+        "AReaL launcher Runtime PID: {}",
         runtime_child.id().unwrap_or_default()
-    );
+    ));
     core_command
         .arg("app-server")
         .arg("--runtime-stdio")
@@ -819,30 +799,29 @@ async fn launch(
     core_command
         .stdin(Stdio::from(response_read))
         .stdout(Stdio::from(request_write))
-        .stderr(stderr(&diagnostic)?);
+        .stderr(stderr(diagnostic)?);
     // TrustedCommand 只转交专用生命周期描述符；父端仍由 launcher 持有至退出。
     let started_core = core_command.spawn().await;
     drop(core_command);
     match started_core {
         Ok(mut core_child) => {
             drop(supervisor);
-            eprintln!(
+            write_stderr(format_args!(
                 "AReaL launcher Core PID: {}",
                 core_child.id().unwrap_or_default()
-            );
+            ));
             let result = supervise(
                 args,
                 binary,
                 &ready,
                 &metadata,
-                log,
+                lifecycle,
                 &mut core_child,
                 &mut runtime_child,
             )
             .await;
-            let core_status = finish(&mut core_child, 15, true, false).await;
-            let runtime_status =
-                finish(&mut runtime_child, 20, false, cfg!(target_os = "macos")).await;
+            let core_status = finish(&mut core_child, 15, true).await;
+            let runtime_status = finish(&mut runtime_child, 20, false).await;
             drop(keepalive);
             if let Some(path) = &args.ready_file {
                 let _ = fs::remove_file(path);
@@ -850,12 +829,17 @@ async fn launch(
             if let Some(path) = &args.ready_metadata_file {
                 let _ = fs::remove_file(path);
             }
-            let (cancelled_during_startup, unexpected_core_exit) = result?;
-            let core_status = core_status?;
-            let runtime_status = runtime_status?;
-            let runtime_settlement =
-                RuntimeSettlement::classify(&runtime_status, &runtime_cleanup_path);
-            if runtime_settlement.cleanup_confirmed()
+            let runtime_settlement = runtime_status
+                .status
+                .map_or(RuntimeSettlement::Unconfirmed, |status| {
+                    RuntimeSettlement::classify(&status, &runtime_cleanup_path)
+                });
+            lifecycle.settled("core", core_status);
+            lifecycle.settled("runtime", runtime_status);
+            lifecycle.finish_observation(runtime_settlement);
+            result?;
+            if lifecycle.permits_cleanup_receipt()
+                && runtime_settlement.cleanup_confirmed()
                 && let Some(info) = &args.service_info
             {
                 let identity = areal_local_service::storage::read(info)?;
@@ -866,19 +850,22 @@ async fn launch(
                         .join("cleanup.json"),
                     &areal_local_service::storage::LauncherCleanup {
                         identity,
-                        unexpected_core_exit,
+                        unexpected_core_exit: lifecycle.unexpected_core_exit(),
                         runtime_cleanup_confirmed: true,
                     },
                 )?;
             }
-            ensure!(
-                cancelled_during_startup || (core_status.success() && runtime_status.success()),
-                "Core cleanup exited {core_status}; Runtime cleanup exited {runtime_status}"
-            );
+            if let Some(reason) = lifecycle.error(args.tui) {
+                if lifecycle.log.is_some() {
+                    lifecycle.record("settled");
+                }
+                bail!(reason);
+            }
+            lifecycle.record("stopped");
             Ok(())
         }
         Err(error) => {
-            let _ = finish(&mut runtime_child, 20, false, cfg!(target_os = "macos")).await;
+            let _ = finish(&mut runtime_child, 20, false).await;
             Err(error).context("start Core")
         }
     }
@@ -914,26 +901,40 @@ async fn supervise(
     binary: &Path,
     ready: &Path,
     metadata: &Path,
-    log: Option<&Path>,
+    lifecycle: &mut Lifecycle<'_>,
     core: &mut Child,
     runtime: &mut Child,
-) -> Result<(bool, bool)> {
+) -> Result<()> {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut launcher_signal = None;
     let deadline = Instant::now() + Duration::from_secs_f64(args.startup_timeout);
     let mut last_log_cleanup = Instant::now();
-    while !(ready.exists() && metadata.exists()) {
-        if let Some(status) = core.try_wait()? {
-            bail!("Core stopped before becoming ready: {status}");
+    let log = lifecycle.log;
+    loop {
+        let ready = ready.exists() && metadata.exists();
+        let owner_lost = !owner_alive(args.parent_pid);
+        if ready && launcher_signal.is_none() && !owner_lost {
+            break;
         }
-        if let Some(status) = runtime.try_wait()? {
-            bail!("Runtime stopped before becoming ready: {status}");
+        if lifecycle.observe(
+            "startup",
+            [
+                ("core", core.try_wait()),
+                ("runtime", runtime.try_wait()),
+                ("tui", Ok(None)),
+            ],
+            launcher_signal,
+            owner_lost,
+            !ready && Instant::now() >= deadline,
+        ) {
+            return Ok(());
         }
-        ensure!(Instant::now() < deadline, "local Harness startup timed out");
-        if !owner_alive(args.parent_pid) {
-            return Ok((true, false));
+        tokio::select! {
+            _ = terminate.recv() => launcher_signal = Some(libc::SIGTERM),
+            _ = interrupt.recv() => launcher_signal = Some(libc::SIGINT),
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
         }
-        tokio::select! { _ = terminate.recv() => return Ok((true, false)), _ = interrupt.recv() => return Ok((true, false)), _ = tokio::time::sleep(Duration::from_millis(50)) => {} }
         bound_log_async(log).await;
         if last_log_cleanup.elapsed() >= Duration::from_secs(60) {
             if let Some(path) = log {
@@ -997,21 +998,29 @@ async fn supervise(
     } else {
         None
     };
-    let unexpected_core_exit = loop {
-        let tui_exited = match tui.as_mut() {
-            Some(child) => child.try_wait()?.is_some(),
-            None => false,
+    loop {
+        let tui_status = match tui.as_mut() {
+            Some(child) => child.try_wait(),
+            None => Ok(None),
         };
-        if !owner_alive(args.parent_pid) {
-            break false;
+        if lifecycle.observe(
+            "running",
+            [
+                ("core", core.try_wait()),
+                ("runtime", runtime.try_wait()),
+                ("tui", tui_status),
+            ],
+            launcher_signal,
+            !owner_alive(args.parent_pid),
+            false,
+        ) {
+            break;
         }
-        if core.try_wait()?.is_some() {
-            break true;
+        tokio::select! {
+            _ = terminate.recv() => launcher_signal = Some(libc::SIGTERM),
+            _ = interrupt.recv() => launcher_signal = Some(libc::SIGINT),
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
         }
-        if runtime.try_wait()?.is_some() || tui_exited {
-            break false;
-        }
-        tokio::select! { _ = terminate.recv() => break false, _ = interrupt.recv() => break false, _ = tokio::time::sleep(Duration::from_millis(50)) => {} }
         bound_log_async(log).await;
         if last_log_cleanup.elapsed() >= Duration::from_secs(60) {
             if let Some(path) = log {
@@ -1019,15 +1028,15 @@ async fn supervise(
             }
             last_log_cleanup = Instant::now();
         }
-    };
+    }
     if let Some(mut child) = tui {
-        let status = finish(&mut child, 10, true, false).await?;
-        ensure!(status.success(), "TUI exited with {status}");
+        let status = finish(&mut child, 10, true).await;
+        lifecycle.settled("tui", status);
     }
     terminal
         .restore_foreground()
         .context("restore terminal foreground ownership")?;
-    Ok((false, unexpected_core_exit))
+    Ok(())
 }
 
 async fn bound_log_async(path: Option<&Path>) {

@@ -413,7 +413,14 @@ impl History {
         let open = self.open(&key);
         let (label, role, mut text, expandable) = match turn.status {
             TurnStatus::Failed => ("Turn failed", Role::Error, format!("{}\nInspect the error before continuing; confirmed tools are not replayed.", turn.error.as_ref().filter(|e| !e.message.trim().is_empty()).map_or_else(|| "Server supplied no error details.".into(), |e| short_text(&e.message, 180))), true),
-            TurnStatus::Interrupted => ("Interrupted · stopped", Role::Warning, "Partial output is retained.".into(), false),
+            TurnStatus::Interrupted => {
+                let cause = turn.error.as_ref().and_then(|e| {
+                    let reason = areal_protocol::diagnostic_turn_reason(e.outcome.as_ref()?.details.as_ref()?.get("reason")?)?;
+                    Some(format!("{} ({reason})", short_text(&e.message, 180)))
+                });
+                let text = cause.unwrap_or_else(|| "Cause not recorded. Partial output is retained.".into());
+                ("Interrupted · stopped", Role::Warning, text, false)
+            }
             TurnStatus::Completed if !turn.items.iter().any(|i| matches!(i, Item::AgentMessage { text, phase, .. } if !text.trim().is_empty() && *phase != Some(AgentMessagePhase::Commentary)) || matches!(i, Item::AgentMedia { .. })) => ("Turn completed · no final reply", Role::Muted, "Execution records are available above.".into(), false),
             _ => return None,
         };
@@ -1096,6 +1103,15 @@ mod tests {
         h.invalidate();
         h.prepare(&t, 80, 20);
         assert!(output(&h).contains("Interrupted · stopped"));
+        assert!(output(&h).contains("Cause not recorded"));
+        t.turns[0].error = serde_json::from_value(serde_json::json!({
+            "message":"Core was shutting down", "outcome":{"code":"HARNESS_INTERRUPTED",
+            "class":"interrupted","source":"core","details":{"reason":"core_shutdown_observed"}}
+        }))
+        .unwrap();
+        h.invalidate();
+        h.prepare(&t, 120, 20);
+        assert!(output(&h).contains("Core was shutting down (core_shutdown_observed)"));
     }
     #[test]
     fn long_history_reaches_tail_without_u16_truncation() {

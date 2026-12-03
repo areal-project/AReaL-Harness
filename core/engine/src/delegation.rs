@@ -726,7 +726,10 @@ impl Engine {
     ) -> Result<Value> {
         let mut value = json!({"executionId":record.execution_id,"requestId":record.request_id,"parentThreadId":parent_id(&record.owner),"owner":record.owner,
             "title":record.title,"strategy":record.strategy,"reason":record.reason,"status":"unknown","settled":false,"resourcesReleased":false,
-            "text":"","error":record.error,"stopRequested":record.cancel_requested,"verification":{"status":"notRun","kind":"none"},"delivery":{"status":"notRequired"}});
+            "text":"","error":record.error,"verification":{"status":"notRun","kind":"none"},"delivery":{"status":"notRequired"}});
+        if record.cancel_requested {
+            value["stopRequested"] = true.into();
+        }
         value["capabilities"] = json!({
             "sendInput":matches!(record.execution, Some(ExecutionRef::Thread { .. })),
             "readHandoff":true,
@@ -793,9 +796,14 @@ impl Engine {
                     "textBytes",
                     "maxModelRounds",
                     "threadStatus",
-                    "stopRequested",
                 ] {
                     value[key] = raw[key].clone();
+                }
+                // Execution 自身受理的取消不可撤销；旧子轮无证据时不生成布尔值。
+                if !record.cancel_requested
+                    && let Some(admitted) = raw.get("stopRequested").and_then(Value::as_bool)
+                {
+                    value["stopRequested"] = admitted.into();
                 }
                 if record.delivery == Delivery::Changes {
                     value["delivery"]["status"] = json!(if turn.status == TurnStatus::Completed
@@ -1070,7 +1078,7 @@ impl Engine {
                         pending.push(self.cell(&child).await?);
                     }
                 }
-                self.interrupt(thread_id, turn_id).await?;
+                self.interrupt_managed(thread_id, turn_id).await?;
             }
             Some(ExecutionRef::Workgroup {
                 workgroup_id,

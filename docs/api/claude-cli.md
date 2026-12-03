@@ -44,7 +44,7 @@ target/debug/areal -p 'Continue' --resume SESSION_ID --output-format json
 
 审批为 control_request/can_use_tool，宿主用 control_response 回答；updatedInput 必须与 Core 有效参数一致，问题答案必须来自用户。没有双向通道或 EOF 时中断，不伪造答案。迟到、重复和未知关联 ID 拒绝。
 
-成功使用 subtype=success/result；失败使用 error_during_execution 或 error_max_turns/errors。未知 usage/费用省略，不填零；完整计费/API 耗时和 Claude 产品元数据未提供，严格完整 SDK 消费者尚未验收。不能转换的媒体不是成功投影。
+成功使用 subtype=success/result；失败使用 error_during_execution 或 error_max_turns/errors。仅在 Core 的结构化 outcome.code 为 `AGENT_MAX_TURNS_EXCEEDED` 时使用 `error_max_turns`；错误文案相似或没有结构化码时保留一般失败。已入队 RPC 在失去回复时报告受理状态未知，断开后才提交的请求标明未入队。未知 usage/费用省略，不填零；完整计费/API 耗时和 Claude 产品元数据未提供，严格完整 SDK 消费者尚未验收。不能转换的媒体不是成功投影。
 
 成功退出 0，其余非 0；SIGINT/SIGTERM 等待 Core interrupt 和清理。已受理任务完成后无需等待 stdin EOF。断连不重放，消费者的恢复回退仍需单独测试。areal serve 是附加常驻管理入口。
 

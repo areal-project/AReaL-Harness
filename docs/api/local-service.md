@@ -170,6 +170,14 @@ Store 当前写入版本、`areal/server/status.stateVersion` 与发行 `manifes
 
 TUI 重连只读取共享 Host 状态，并连接已有 ready 服务；不启动新 Host 或 Core generation，不清除停止意图，也不应用配置变更。新开客户端或显式 ensure 可激活项目。恢复使用权威 thread/resume 快照，不重放请求；Goal 重启后暂停，工具 UNKNOWN 保持原有检查要求。
 
+### 如何定位本地中断
+
+Core 的 Turn 结算日志带 Thread ID、Turn ID 和已知中断原因。先读原 Thread/Turn 的终态，再对齐 TUI、Core 和启动器的本地观察。TUI 会先处理已收到的终态：匹配的 Turn 已完成时，随后断连不会把成功改成失败；缺少终态则不能凭最后一段模型输出判成功或重放请求。对已有共享 Host 的 TUI 断连只失去观察；直接使用 `serve --tui` 时，启动器在任一受监督进程退出后会收尾，可能因此关闭仍在执行的 Core。
+
+TUI 错误区分对端关闭帧、裸 EOF、读写 I/O、协议或接收大小错误、非法 JSON、事件队列已满和写超时。将 `AREAL_TRANSPORT_DIAGNOSTICS` 设为本次运行专用的文件，可尽力追加一行 `areal.transport-event/v1`（`code/operation/detail`、观察时刻 `observedAtMs`；可用时附数字关闭码、字节或容量）。正文、任意对端错误文本不进入记录。Core 按连接记录首次观察；若仍能发关闭帧，发送队列满与订阅落后分别报告 1013/`CORE_SEND_QUEUE_FULL` 与 1013/`SUBSCRIPTION_LAGGED`，订阅源关闭为 1011/`SUBSCRIPTION_CLOSED`，无法传送的过大通知为 1009/`RESPONSE_TOO_LARGE`。连接已经断开时应查 Core 日志，不能要求两端均有记录。
+
+启动器在清理前记录首次观察的 Unix 毫秒数 `observedAtMs`、`phase`、`trigger` 和同一次轮询已退出的 `observedExits`（角色、退出码或信号）；随后记录 `settledAtMs`，把主动发送的信号和最终状态写在独立的 `cleanup` 字段。同批观察不推断先后，清理信号也不代表首因。外部运行平台应为每次尝试单独归档 TUI/启动器/Core 日志和结构化回执，绑定 attempt、Thread、Turn 与请求标识；重试后仍应能取回首轮原件。旧版本未写下的首因无法事后补录。
+
 ### GUI 崩溃后的受保护替代
 
 `service status --instance ID --recovery --json` 是显式只读入口，返回 `{service,recovery:{version:1,generation,eligible,reason}}`。默认 status 仍返回严格 v1 Service；Capabilities 仍为 `{version:1,stopOperations:1}`。`eligible:true`、reason 为 `confirmedCoreCrash` 仅表示候选：存活 Host 已在 Core 意外退出后发布绑定原代际的正向清理证明，两把锁均释放，且原代际没有已受理停止意图。缺失、格式错误、过期或旧版证明均不可恢复。锁释放、PID 消失和非零退出码本身不证明清理成功。

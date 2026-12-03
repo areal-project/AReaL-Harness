@@ -303,3 +303,25 @@ async fn resume_keeps_stored_authorization_while_changing_route_or_narrowing_fil
         }
     }
 }
+
+#[test]
+fn terminal_subtype_takes_typed_max_turns_over_dynamic_message() {
+    assert_eq!(
+        terminal_subtype(
+            false,
+            &json!({"message":"customized", "outcome":{"code":"AGENT_MAX_TURNS_EXCEEDED"}})
+        ),
+        "error_max_turns"
+    );
+    assert_eq!(
+        terminal_subtype(
+            false,
+            &json!({"message":"mentions MAX_MODEL_ROUNDS", "outcome":{"code":"HARNESS_INTERRUPTED"}})
+        ),
+        "error_during_execution"
+    );
+    assert_eq!(
+        terminal_subtype(false, &json!({"message":"MAX_MODEL_ROUNDS"})),
+        "error_during_execution"
+    );
+}

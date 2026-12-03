@@ -92,7 +92,7 @@ pub(super) fn invoke<'a>(
                     .context("child has no turn")?
                     .id
                     .clone();
-                engine.interrupt(id, &turn).await?;
+                engine.interrupt_managed(id, &turn).await?;
                 return Ok((true, child_report(&child, true).await?));
             }
             anyhow::ensure!(name == "read_agent", "unknown agent operation");

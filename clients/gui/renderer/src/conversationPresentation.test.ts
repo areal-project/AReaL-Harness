@@ -11,10 +11,102 @@ import {
   timelineItems,
   statusTarget,
   toolPresentation,
+  additionalSettlementMessages,
+  turnSettlementMessage,
 } from "./conversationPresentation.js";
 
 const intl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] });
 const t: Translate = (id, values) => intl.formatMessage({ id }, values);
+
+describe("Turn settlement", () => {
+  const terminal = (status: string, code: string, source: string, reason: string) => ({
+    status,
+    interruption: "userPause",
+    error: {
+      message: "stop_requested",
+      outcome: {
+        code,
+        class: status === "failed" ? "infrastructure" : "interrupted",
+        source,
+        details: { reason },
+      },
+    },
+  });
+  it("distinguishes an admitted stop, a shutdown and a later recovery", () => {
+    for (const [source, reason, message] of [
+      ["core", "stop_requested", "chat.timeline.interruption.stop"],
+      ["core", "core_shutdown_observed", "chat.timeline.interruption.shutdown"],
+      ["core_recovery", "unfinished_turn_on_recovery", "chat.timeline.interruption.coreRecovery"],
+      ["provider_stream", "stop_requested", "chat.timeline.interruption.other"],
+      ["core", "future_reason", "chat.timeline.interruption.other"],
+    ])
+      expect(
+        turnSettlementMessage(terminal("interrupted", "HARNESS_INTERRUPTED", source, reason)),
+      ).toBe(message);
+    expect(turnSettlementMessage({ status: "interrupted", interruption: "userPause" })).toBe(
+      "chat.timeline.interruption.userPause",
+    );
+  });
+  it("shows unresolved cleanup alongside the original failure without trusting free text", () => {
+    const receipt = (issues: unknown) => ({
+      status: "failed",
+      error: {
+        outcome: {
+          code: "LLM_RESPONSE_TIMEOUT",
+          source: "core_model",
+          details: { settlementIssues: issues },
+        },
+      },
+    });
+    expect(additionalSettlementMessages(receipt(["runtime_scope_cleanup_unconfirmed"]))).toEqual([
+      "chat.timeline.interruption.cleanup",
+    ]);
+    expect(additionalSettlementMessages(receipt("runtime_scope_cleanup_unconfirmed"))).toEqual([]);
+  });
+  it("keeps a concurrent unknown hook visible alongside an unknown process", () => {
+    const turn = terminal(
+      "failed",
+      "HARNESS_INTERNAL_ERROR",
+      "core_recovery",
+      "unknown_process_outcome",
+    );
+    const receipt = (issues: string[]) => ({
+      ...turn,
+      error: {
+        ...turn.error,
+        outcome: {
+          ...turn.error.outcome,
+          details: { ...turn.error.outcome.details, settlementIssues: issues },
+        },
+      },
+    });
+    expect(additionalSettlementMessages(receipt(["unknown_process_outcome"]))).toEqual([]);
+    expect(
+      additionalSettlementMessages(
+        receipt([
+          "unknown_process_outcome",
+          "unknown_hook_outcome",
+          "unknown_hook_outcome",
+          "runtime_scope_cleanup_unconfirmed",
+          "workgroup_cleanup_unconfirmed",
+          "unlisted",
+        ]),
+      ),
+    ).toEqual(["chat.timeline.interruption.hookUnknown", "chat.timeline.interruption.cleanup"]);
+  });
+  it("keeps an unconfirmed side effect or provider failure visible despite a pause marker", () => {
+    expect(
+      turnSettlementMessage(
+        terminal("failed", "HARNESS_INTERNAL_ERROR", "core_recovery", "unknown_tool_outcome"),
+      ),
+    ).toBe("chat.timeline.interruption.toolUnknown");
+    expect(
+      turnSettlementMessage(
+        terminal("failed", "LLM_RESPONSE_FAILED", "provider_stream", "stop_requested"),
+      ),
+    ).toBeUndefined();
+  });
+});
 
 describe("history group identity", () => {
   it("keeps process settlement and all detail handles when command output is deferred", () => {

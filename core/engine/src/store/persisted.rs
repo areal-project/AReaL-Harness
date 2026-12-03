@@ -34,7 +34,7 @@ fn stamp(metadata: &std::fs::Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 }
 
 /// 调用方持有原服务与 Store 锁；拒绝符号链接、超限和读取期间的替换。
-fn read_file(root: &Path, relative: &Path, maximum: usize) -> Result<Vec<u8>> {
+pub(super) fn read_file(root: &Path, relative: &Path, maximum: usize) -> Result<Vec<u8>> {
     ensure!(
         relative
             .components()
@@ -47,9 +47,13 @@ fn read_file(root: &Path, relative: &Path, maximum: usize) -> Result<Vec<u8>> {
         root.canonicalize()? == root && parent.canonicalize()? == parent,
         "snapshot path changed"
     );
+    ensure!(
+        std::fs::symlink_metadata(&path)?.is_file(),
+        "snapshot is not a regular file"
+    );
     let mut file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(&path)?;
     let before = file.metadata()?;
     ensure!(

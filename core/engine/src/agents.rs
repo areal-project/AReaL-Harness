@@ -520,10 +520,8 @@ pub(crate) fn snapshot_turn(
     );
     let page = prefix(&text[offset..], bytes);
     let next = offset + page.len();
-    Ok(
-        json!({"threadId":state.thread.id,"turnId":turn.id,"status":turn.status,
+    let mut value = json!({"threadId":state.thread.id,"turnId":turn.id,"status":turn.status,
         "settled":active.is_none(),"threadStatus":if latest {state.thread.status.clone()} else {ThreadStatus::Idle},
-        "stopRequested":active.is_some_and(|a|a.cancel.is_cancelled()) || turn.status == TurnStatus::Interrupted,
         "resourcesReleased":active.is_none() && (!latest || state.quarantined_admission.is_none()),
         "capabilities":{"sendInput":active.is_some_and(|a| !a.sealed && !a.cancel.is_cancelled())},
         "activity":{"recordedItems":turn.items.len(),"toolCalls":turn.items.iter().filter(|i|matches!(i,Item::DynamicToolCall{..})).count(),"lastTool":turn.items.iter().rev().find_map(|i|if let Item::DynamicToolCall{id,tool,status,..}=i{Some(json!({"id":id,"tool":tool,"status":status}))}else{None})},
@@ -531,8 +529,14 @@ pub(crate) fn snapshot_turn(
         "source":source,"sourceItemId":source_item_id,
         "partial":turn.status != TurnStatus::Completed || source != "message",
         "maxModelRounds":turn.configuration.as_ref().and_then(|c|c.options.max_model_rounds),
-        "text":page,"offset":offset,"nextOffset":(next < text.len()).then_some(next),"textBytes":text.len()}),
-    )
+        "text":page,"offset":offset,"nextOffset":(next < text.len()).then_some(next),"textBytes":text.len()});
+    if let Some(admitted) = active
+        .map(|a| a.admitted_stop)
+        .or_else(|| crate::outcome::persisted_stop_requested(turn))
+    {
+        value["stopRequested"] = admitted.into();
+    }
+    Ok(value)
 }
 
 impl Engine {
@@ -565,7 +569,7 @@ impl Engine {
         args: &Value,
         cancel: &CancellationToken,
     ) -> anyhow::Result<Value> {
-        anyhow::ensure!(!cancel.is_cancelled(), "cancelled");
+        anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
         if name == "agent_spawn" && parent.exclusive_writer {
             anyhow::bail!("exclusive writers return handoffs instead of recursively delegating");
         }
@@ -655,7 +659,7 @@ impl Engine {
                             "nextAction":if all_settled {"Selected executions are settled; integrate the receipts already provided and complete remaining deliverables. Do not keep waiting on this set."} else {"Use new completed receipts while pending work continues; retain nextAfter to suppress unchanged terminal receipts."}}),
                     );
                 }
-                tokio::select! {biased;_=cancel.cancelled()=>anyhow::bail!("cancelled"),_=tokio::time::sleep_until(end.min(tokio::time::Instant::now()+Duration::from_millis(100)))=>{}}
+                tokio::select! {biased;_=cancel.cancelled()=>anyhow::bail!(crate::outcome::TurnCancelled),_=tokio::time::sleep_until(end.min(tokio::time::Instant::now()+Duration::from_millis(100)))=>{}}
             }
         }
         if name == "agent_report" {
@@ -701,7 +705,7 @@ impl Engine {
                 false
             } else {
                 tokio::select! { biased;
-                    _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                     result = tokio::time::timeout(Duration::from_millis(p.timeout_ms), wait_any(&children)) => {
                         match result { Ok(result) => { result?; false }, Err(_) => true }
                     }
@@ -741,7 +745,7 @@ impl Engine {
             "agent_wait" => {
                 let mut settled = child.settled.subscribe();
                 tokio::select! { biased;
-                    _ = cancel.cancelled() => anyhow::bail!("cancelled"),
+                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
                     result = tokio::time::timeout(Duration::from_millis(p.timeout_ms), settled.wait_for(|done|*done)) => {
                         match result { Ok(result) => { result?; }, Err(_) => timed_out = true }
                     }
@@ -782,7 +786,7 @@ impl Engine {
                             pending.push(self.cell(&id).await?);
                         }
                     }
-                    self.interrupt(&p.thread_id, &child_turn).await?;
+                    self.interrupt_managed(&p.thread_id, &child_turn).await?;
                 } else {
                     input_accepted = Some(
                         self.steer_child_input(

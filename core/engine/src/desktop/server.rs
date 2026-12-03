@@ -393,9 +393,9 @@ impl Engine {
                 state.thread = candidate;
                 engine.goal_emit(cell, &state.thread);
                 if strategy == "cancel"
-                    && let Some(active) = &state.active
+                    && let Some(active) = &mut state.active
                 {
-                    active.cancel.cancel();
+                    active.request_stop(crate::outcome::StopRequest::ServerDrain);
                 }
                 if strategy == "cancel" {
                     cell.hooks.cancel.cancel();

@@ -270,6 +270,10 @@ impl Engine {
                 let revision = data.interaction_revision;
                 let block_schedule = status == "expired"
                     && resolved.kind == "approval"
+                    && state
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.id == resolved.turn_id)
                     && if let Some(goal) = &candidate.goals.goal {
                         self.is_desktop_schedule_goal(&goal.id).await?
                     } else {
@@ -290,8 +294,8 @@ impl Engine {
                     json!({"revision":revision,"interaction":resolved}),
                 );
                 if block_schedule {
-                    if let Some(active) = &state.active {
-                        active.cancel.cancel();
+                    if let Some(active) = &mut state.active {
+                        active.request_stop(crate::outcome::StopRequest::ScheduledApprovalExpired);
                     }
                     self.wake_tasks();
                 }

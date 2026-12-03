@@ -12,6 +12,7 @@ pub(crate) mod archive;
 pub(crate) mod baseline;
 mod lazy;
 pub(crate) mod persisted;
+mod recovery;
 pub(crate) use archive::model::{ColdModelView, ModelArchiveLimit};
 pub(crate) use lazy::RestoredSession;
 
@@ -474,6 +475,31 @@ impl Store {
             );
         }
         let mut repaired = false;
+        let mut recovery_events = Vec::new();
+        let mut unconfirmed_hook_turns = std::collections::HashSet::new();
+        if let Some(desktop) = &mut record.thread.desktop {
+            for run in &mut desktop.hook_runs {
+                // 独立 hook 的持久准入状态是 running。无所有者的会话 hook 不映射到当前 Turn。
+                if run.outcome == "running" {
+                    run.outcome = "unknown".into();
+                    repaired = true;
+                }
+                if run.outcome == "unknown"
+                    && run.inspection.is_none()
+                    && let Some(owner) = &run.turn_id
+                {
+                    unconfirmed_hook_turns.insert(owner.clone());
+                }
+            }
+        }
+        let unconfirmed_process_turns: std::collections::HashSet<_> = record
+            .thread
+            .desktop
+            .iter()
+            .flat_map(|data| &data.processes)
+            .filter(|process| process.lifetime == "turn" && !process.cleanup_confirmed)
+            .filter_map(|process| process.turn_id.as_deref())
+            .collect();
         if let Some(goal) = &mut record.thread.goals.goal {
             if goal.status == areal_protocol::goals::GoalStatus::Active {
                 goal.status = areal_protocol::goals::GoalStatus::Paused;
@@ -490,9 +516,38 @@ impl Store {
             goal.waiting_for_agents = false;
             goal.waiting_for_capacity = false;
         }
-        for turn in &mut record.thread.turns {
-            if turn.status == TurnStatus::InProgress {
+        for (index, turn) in record.thread.turns.iter_mut().enumerate() {
+            let unfinished = turn.status == TurnStatus::InProgress;
+            let mut recovered = false;
+            let mut issues = crate::outcome::SettlementIssues::default();
+            if unfinished {
                 turn.status = TurnStatus::Interrupted;
+                // 仅给本次恢复的未结算轮写证据；旧终态缺失的原因不能事后推断。
+                turn.error = Some(crate::outcome::recovered_interruption());
+                let process_unknown = unconfirmed_process_turns.contains(turn.id.as_str())
+                    || self.native_process_unconfirmed(turn);
+                let hook_unknown = unconfirmed_hook_turns.contains(&turn.id);
+                if process_unknown {
+                    issues.observe(crate::outcome::SettlementIssue::ProcessUnknown);
+                    turn.status = TurnStatus::Failed;
+                    turn.error = Some(crate::outcome::infrastructure(
+                        "Core recovered an unconfirmed process outcome; inspection is required",
+                        "core_recovery",
+                        "unknown_process_outcome",
+                    ));
+                }
+                if hook_unknown {
+                    issues.observe(crate::outcome::SettlementIssue::HookUnknown);
+                    if !process_unknown {
+                        turn.status = TurnStatus::Failed;
+                        turn.error = Some(crate::outcome::infrastructure(
+                            "Core recovered an unconfirmed hook outcome; inspection is required",
+                            "core_recovery",
+                            "unknown_hook_outcome",
+                        ));
+                    }
+                }
+                recovered = true;
                 for activity in &mut turn.trace.activities {
                     if activity.status == "running" {
                         activity.status = "unknown".into();
@@ -545,10 +600,11 @@ impl Store {
                             recovered_hook = true;
                         }
                     }
-                    if execution.outcome != ToolOutcome::Running
-                        && !recovered_hook
-                        && !recovered_plugin
-                    {
+                    let needs_recovery = execution.outcome == ToolOutcome::Running
+                        || recovered_hook
+                        || recovered_plugin
+                        || unfinished && crate::outcome::tool_outcome_unknown(execution);
+                    if !needs_recovery {
                         continue;
                     }
                     if execution.outcome == ToolOutcome::Running || recovered_plugin {
@@ -559,15 +615,25 @@ impl Store {
                             serde_json::json!({"type":"inputText","text":"UNKNOWN: Core restarted before the tool result was confirmed; inspect the workspace; do not replay"}),
                         ]);
                     }
+                    let keep_failure = turn.status == TurnStatus::Failed
+                        && turn
+                            .error
+                            .as_ref()
+                            .and_then(|e| e.outcome.as_ref())
+                            .is_some_and(|outcome| outcome.code != "HARNESS_INTERRUPTED");
                     turn.status = TurnStatus::Failed;
                     if turn.interruption.is_none() {
                         turn.interruption = Some(areal_protocol::TurnInterruption::CoreRecovery);
                     }
-                    turn.error = Some(crate::outcome::infrastructure(
-                        "recovered an UNKNOWN tool outcome; inspection is required",
-                        "core_recovery",
-                        "unknown_tool_outcome",
-                    ));
+                    if !keep_failure {
+                        turn.error = Some(crate::outcome::infrastructure(
+                            "recovered an UNKNOWN tool outcome; inspection is required",
+                            "core_recovery",
+                            "unknown_tool_outcome",
+                        ));
+                    }
+                    issues.observe(crate::outcome::SettlementIssue::ToolUnknown);
+                    recovered = true;
                     repaired = true;
                 }
             }
@@ -577,6 +643,12 @@ impl Store {
                     *content_items = Some(content);
                     repaired = true;
                 }
+            }
+            if recovered {
+                if unfinished {
+                    issues.attach(turn.error.as_mut());
+                }
+                recovery_events.push(index);
             }
         }
         if let Some(data) = &mut record.thread.desktop {
@@ -625,6 +697,18 @@ impl Store {
                 atomic_write(&self.root, &record.thread)?;
                 if let Some(digest) = checksum.as_mut() {
                     **digest = format!("{:x}", Sha256::digest(encode(&record.thread)?));
+                }
+                // 这是本次恢复的事件，不继承旧 Trace；只有修复已落盘才发出，普通重开不会重报。
+                for index in recovery_events {
+                    let turn = &record.thread.turns[index];
+                    let outcome = turn.error.as_ref().and_then(|error| error.outcome.as_ref());
+                    tracing::info!(
+                        parent: None,
+                        areal.thread.id = %record.thread.id, areal.turn.id = %turn.id,
+                        outcome_code = outcome.map(|o| o.code.as_str()),
+                        recovery_reason = outcome.and_then(|o| o.details.as_ref()?.get("reason")?.as_str()),
+                        "recovered durable turn outcome"
+                    );
                 }
                 None
             } else {
@@ -1103,6 +1187,54 @@ pub(crate) fn write_metadata_after_replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_observes_only_new_repairs_after_their_durable_write() {
+        use tracing_subscriber::{Layer, layer::Context, prelude::*};
+        #[derive(Clone)]
+        struct WhenWritten(
+            std::path::PathBuf,
+            std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        );
+        impl<S: tracing::Subscriber> Layer<S> for WhenWritten {
+            fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+                if event.metadata().fields().field("recovery_reason").is_none() {
+                    return;
+                }
+                let durable: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&self.0).unwrap()).unwrap();
+                assert_eq!(durable["thread"]["turns"][0]["status"], "interrupted");
+                assert_eq!(
+                    durable["thread"]["turns"][0]["error"]["outcome"]["details"]["reason"],
+                    "unfinished_turn_on_recovery"
+                );
+                self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = directory.path().join(format!("{id}.json"));
+        let thread = serde_json::json!({"id":id,"sessionId":id,"parentThreadId":null,"preview":"test","modelProvider":"test","createdAt":0,"updatedAt":0,"status":{"type":"active","activeFlags":[]},"cwd":"/tmp","cliVersion":"test","source":"appServer","ephemeral":false,"turns":[{"id":"unfinished","status":"inProgress","items":[],"error":null},{"id":"historical","status":"interrupted","items":[],"error":null}]});
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"version":STATE_VERSION,"thread":thread}))
+                .unwrap(),
+        )
+        .unwrap();
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let _trace = crate::trajectory::test_support::capture(
+            tracing_subscriber::registry().with(WhenWritten(path, count.clone())),
+        );
+        for _ in 0..2 {
+            let store = Store::open(directory.path()).unwrap();
+            let threads = store.load(10, 1024 * 1024).unwrap();
+            assert!(
+                threads[0].turns[1].error.is_none(),
+                "do not backfill historical causes"
+            );
+        }
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn owner_handoff_waits_for_inherited_pre_exec_descriptor() {

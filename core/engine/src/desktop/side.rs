@@ -885,12 +885,12 @@ impl Engine {
                     json!({"requestId":request.request_id,"threadId":request.thread_id,"accepted":true,"cleanupConfirmed":false}));
                 if let Err(error) = engine.persist(&candidate).await {
                     state.poisoned = true;
-                    if let Some(active) = &state.active { active.cancel.cancel(); }
+                    if let Some(active) = &mut state.active { active.request_stop(crate::outcome::StopRequest::PersistenceFailed); }
                     return Err(error);
                 }
                 state.thread = candidate;
                 crate::prompt_prediction::invalidate(&mut state);
-                if let Some(active) = &state.active { active.cancel.cancel(); }
+                if let Some(active) = &mut state.active { active.request_stop(crate::outcome::StopRequest::SideClose); }
                 if let Some(owner) = &state.compaction_owner { owner.cancellation.cancel(); }
                 cell.emit("areal/queue/updated", json!({"threadId":request.thread_id,"queue":state.thread.desktop.as_ref().unwrap().queue}));
             }

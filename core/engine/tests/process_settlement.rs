@@ -105,6 +105,11 @@ async fn process_observation_does_not_hide_scope_cleanup_failure() {
 }
 
 #[tokio::test]
+async fn model_failure_keeps_primary_cause_and_unconfirmed_cleanup_quarantines_thread() {
+    assert_settlement("cleanup_failure", Ending::ModelError).await;
+}
+
+#[tokio::test]
 async fn observed_terminal_is_not_queried_again_or_marked_output_complete() {
     assert_settlement("observed", Ending::Complete).await;
 }
@@ -252,6 +257,17 @@ async fn assert_settlement(outcome: &'static str, ending: Ending) {
         "{outcome}: {:?}",
         turn.error
     );
+    if ending == Ending::Interrupt {
+        let diagnostic = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert_eq!(
+            diagnostic.details.as_ref().unwrap()["reason"],
+            if known {
+                "stop_requested"
+            } else {
+                "unknown_process_outcome"
+            }
+        );
+    }
     if ending == Ending::ModelError {
         let error = turn.error.as_ref().unwrap();
         assert_eq!(error.message, "model response timeout");
@@ -262,13 +278,21 @@ async fn assert_settlement(outcome: &'static str, ending: Ending) {
             done.status,
             areal_protocol::ThreadStatus::SystemError
         ));
-        assert!(
-            turn.error
-                .as_ref()
-                .unwrap()
-                .message
-                .starts_with("Runtime scope cleanup failed:")
+        let cause = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert_eq!(
+            cause.details.as_ref().unwrap()["settlementIssues"],
+            json!([
+                "runtime_scope_cleanup_unconfirmed",
+                "unknown_process_outcome"
+            ])
         );
+        if ending == Ending::Complete {
+            assert_eq!(cause.source, "core_cleanup");
+            assert_eq!(
+                cause.details.as_ref().unwrap()["reason"],
+                "runtime_scope_cleanup_unconfirmed"
+            );
+        }
     }
     assert_eq!(
         turn.process_receipts.len(),

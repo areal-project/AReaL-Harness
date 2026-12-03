@@ -708,7 +708,7 @@ impl Engine {
                 .create_inner(
                     request.cwd.unwrap_or_else(|| engine.default_cwd()),
                     None,
-                    request.first_input.map(|input| (input, engine.shutdown.child_token())),
+                    request.first_input.map(|input| (input, engine.shutdown.child_token(), None)),
                     request.dynamic_tools,
                     Some(host),
                     Some(data),

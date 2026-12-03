@@ -206,6 +206,8 @@ impl HttpModel {
             } else {
                 None
             };
+            RequestCapacity::check_dispatch(&mut audit, audit::DispatchStage::WebsocketHandshake)?;
+            audit.value["httpAttempts"] = json!(1);
             let result = tokio::time::timeout(
                 Duration::from_secs(10),
                 tokio_tungstenite::connect_async_tls_with_config(
@@ -256,15 +258,14 @@ impl HttpModel {
                 }
             }
         };
-        audit.value["httpAttempts"] = json!(1);
         let mut socket = socket;
         // 发送失败也可能已被接收；不在此处降级 HTTP 或重放。
+        let frame = WsMessage::Text(String::from_utf8(encoded)?.into());
+        RequestCapacity::check_dispatch(&mut audit, audit::DispatchStage::WebsocketResponseCreate)?;
+        audit.value["httpAttempts"] = json!(1);
+        let sent = socket.send(frame).await;
         crate::record_trajectory_json(&tracing::Span::current(), "areal.model.request.wire", &wire);
-        if socket
-            .send(WsMessage::Text(String::from_utf8(encoded)?.into()))
-            .await
-            .is_err()
-        {
+        if sent.is_err() {
             audit.value["outcome"] = json!("failed");
             audit.value["error"] = json!("websocket send failed");
             return Err(ModelFailure::Transport.into());

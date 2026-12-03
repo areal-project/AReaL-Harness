@@ -1,14 +1,41 @@
+use crate::transport::{Diagnostics, Failure};
 use anyhow::{Context, Result};
 use areal_protocol::notification;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::sync::mpsc;
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::mpsc,
+};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Error as WsError, Message},
+};
+
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct Client {
     pub(crate) tx: mpsc::Sender<Value>,
-    pub(crate) rx: mpsc::Receiver<Value>,
-    pub(crate) next: u64,
+    rx: mpsc::Receiver<Value>,
+    next: u64,
+    end: Arc<OnceLock<Failure>>,
+    diagnostics: Diagnostics,
+}
+
+async fn write_frame<W: Sink<Message, Error = WsError> + Unpin>(
+    sink: &mut W,
+    message: Message,
+    operation: &'static str,
+) -> Result<(), Failure> {
+    tokio::time::timeout(WRITE_TIMEOUT, sink.send(message))
+        .await
+        .map_err(|_| Failure::timeout(operation))?
+        .map_err(|e| Failure::websocket(operation, &e))
 }
 
 impl Client {
@@ -17,7 +44,10 @@ impl Client {
         auth_file: Option<&std::path::Path>,
     ) -> Result<Self> {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-        let mut request = endpoint.into_client_request()?;
+        let mut diagnostics = Diagnostics::from_env();
+        let mut request = endpoint
+            .into_client_request()
+            .map_err(|e| diagnostics.report(Failure::websocket("connect", &e)))?;
         if let Some(path) = auth_file {
             let config: Value = serde_json::from_slice(&std::fs::read(path)?)?;
             let token = config["principals"][0]["token"]
@@ -33,63 +63,136 @@ impl Client {
             Duration::from_secs(180),
             tokio_tungstenite::connect_async_with_config(request, Some(config), false),
         )
-        .await??;
-        let (mut sink, mut stream) = socket.split();
-        let (tx, mut requests) = mpsc::channel::<Value>(64);
-        let (events, rx) = mpsc::channel(256);
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    request = requests.recv() => {
-                        let Some(request) = request else { let _ = sink.close().await; break; };
-                        if !matches!(tokio::time::timeout(Duration::from_secs(5), sink.send(
-                            tokio_tungstenite::tungstenite::Message::Text(request.to_string().into()))).await, Ok(Ok(()))) { break; }
-                    }
-                    event = stream.next() => match event {
-                        Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text))) => {
-                            let Ok(value) = serde_json::from_str::<Value>(&text) else { break; };
-                            if value.get("id").is_some() && value.get("method").is_some() {
-                                let reply = areal_protocol::response(value["id"].clone(), Err(areal_protocol::RpcError::method()));
-                                if !matches!(tokio::time::timeout(Duration::from_secs(5), sink.send(
-                                    tokio_tungstenite::tungstenite::Message::Text(reply.to_string().into()))).await, Ok(Ok(()))) { break; }
-                                continue;
-                            }
-                            if events.try_send(value).is_err() { break; }
-                        }
-                        Some(Ok(tokio_tungstenite::tungstenite::Message::Ping(bytes))) => {
-                            if sink.send(tokio_tungstenite::tungstenite::Message::Pong(bytes)).await.is_err() { break; }
-                        }
-                        Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_)) => break,
-                        _ => {},
-                    }
-                }
-            }
-        });
-        let mut client = Self { tx, rx, next: 1 };
+        .await
+        .map_err(|_| diagnostics.report(Failure::timeout("connect")))?
+        .map_err(|e| diagnostics.report(Failure::websocket("connect", &e)))?;
+        let mut client = Self::from_socket(socket, diagnostics);
         let init = client.send(
             "initialize",
             json!({"clientInfo":{"name":"areal_tui","version":env!("CARGO_PKG_VERSION")}}),
         )?;
-        let reply = tokio::time::timeout(Duration::from_secs(10), client.rx.recv())
-            .await?
-            .context("connection closed during initialize")?;
+        let reply = tokio::time::timeout(Duration::from_secs(10), client.recv()).await??;
         anyhow::ensure!(
             reply["id"] == init && reply.get("result").is_some(),
-            "initialization failed: {reply}"
+            "invalid Core initialize reply"
         );
-        client
+        if client
             .tx
             .send(notification("initialized", json!({})))
-            .await?;
+            .await
+            .is_err()
+        {
+            return Err(client.disconnected().into());
+        }
         Ok(client)
     }
+
+    fn from_socket<S>(socket: WebSocketStream<S>, diagnostics: Diagnostics) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let (tx, mut requests) = mpsc::channel::<Value>(64);
+        let (events, rx) = mpsc::channel(256);
+        let end = Arc::<OnceLock<Failure>>::default();
+        let observed = end.clone();
+        tokio::spawn(async move {
+            let (mut sink, mut stream) = socket.split();
+            let mut last = None;
+            let failure = loop {
+                tokio::select! {
+                    request = requests.recv() => {
+                        let Some(request) = request else {
+                            let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
+                            return;
+                        };
+                        if let Err(e) = write_frame(&mut sink, Message::Text(request.to_string().into()), "request").await { break e; }
+                    }
+                    event = stream.next() => match event {
+                        Some(Ok(Message::Text(text))) => {
+                            let Ok(value) = serde_json::from_str::<Value>(&text) else { break Failure::new("invalid_json", "read", "invalid_message"); };
+                            if value.get("id").is_some() && value.get("method").is_some() {
+                                let reply = areal_protocol::response(value["id"].clone(), Err(areal_protocol::RpcError::method()));
+                                if let Err(e) = write_frame(&mut sink, Message::Text(reply.to_string().into()), "rpc_reply").await { break e; }
+                                continue;
+                            }
+                            match events.try_send(value) {
+                                Ok(()) => {}
+                                Err(mpsc::error::TrySendError::Closed(_)) => {
+                                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
+                                    return;
+                                }
+                                Err(mpsc::error::TrySendError::Full(value)) => {
+                                    last = Some(value);
+                                    break Failure::queue_full(events.max_capacity());
+                                }
+                            }
+                        }
+                        Some(Ok(Message::Ping(bytes))) => {
+                            if let Err(e) = write_frame(&mut sink, Message::Pong(bytes), "pong").await { break e; }
+                        }
+                        Some(Ok(Message::Close(frame))) => break Failure::peer_closed(frame.as_ref()),
+                        None => break Failure::new("stream_eof", "read", "stream_ended"),
+                        Some(Err(e)) => break Failure::websocket("read", &e),
+                        _ => {}
+                    }
+                }
+            };
+            // 先发布首因，再关闭请求通道；已从 socket 读出的最后一帧仍排在之前的事件之后。
+            let _ = observed.set(failure);
+            drop(requests);
+            drop(sink);
+            drop(stream);
+            if let Some(value) = last {
+                let _ = events.send(value).await;
+            }
+        });
+        Self {
+            tx,
+            rx,
+            next: 1,
+            end,
+            diagnostics,
+        }
+    }
+
+    pub(crate) async fn recv(&mut self) -> Result<Value, Failure> {
+        self.rx.recv().await.ok_or_else(|| self.disconnected())
+    }
+
+    pub(crate) async fn close(mut self) {
+        drop(self.tx);
+        // 让后台任务发出 Close；即使对端已经离开，也不能改变已经收到的 Turn 终态。
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+            while self.rx.recv().await.is_some() {}
+        })
+        .await;
+    }
+
+    fn disconnected(&mut self) -> Failure {
+        self.diagnostics.report(
+            self.end
+                .get()
+                .copied()
+                .unwrap_or_else(|| Failure::new("event_stream_closed", "dispatch", "worker_ended")),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(tx: mpsc::Sender<Value>, rx: mpsc::Receiver<Value>) -> Self {
+        Self {
+            tx,
+            rx,
+            next: 1,
+            end: Arc::default(),
+            diagnostics: Diagnostics::default(),
+        }
+    }
+
     pub(crate) async fn default_profile(
         &mut self,
     ) -> Result<Option<areal_protocol::desktop::VersionRef>> {
         let id = self.send("areal/profile/list", json!({}))?;
-        let reply = tokio::time::timeout(Duration::from_secs(10), self.rx.recv())
-            .await?
-            .context("connection closed while reading profiles")?;
+        let reply = tokio::time::timeout(Duration::from_secs(10), self.recv()).await??;
         anyhow::ensure!(
             reply["id"] == id && reply.get("error").is_none(),
             "cannot read remote Agent Profiles"
@@ -105,12 +208,42 @@ impl Client {
             "id":profile["id"],"revision":profile["revision"]
         }))?))
     }
-    pub(crate) fn send(&mut self, method: &str, params: Value) -> Result<u64> {
+
+    fn enqueue(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<u64, mpsc::error::TrySendError<Value>> {
         let id = self.next;
-        self.next += 1;
         self.tx
             .try_send(json!({"id":id,"method":method,"params":params}))?;
+        self.next += 1;
         Ok(id)
+    }
+
+    pub(crate) fn enqueue_if_available(&mut self, method: &str, params: Value) -> Option<u64> {
+        self.enqueue(method, params).ok()
+    }
+
+    // 观察期间的可选后续请求在连接已关闭时应先消费排队的权威回执。
+    pub(crate) fn send_if_open(&mut self, method: &str, params: Value) -> Result<Option<u64>> {
+        match self.enqueue(method, params) {
+            Ok(id) => Ok(Some(id)),
+            Err(mpsc::error::TrySendError::Closed(_)) => Ok(None),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(self
+                .diagnostics
+                .report(Failure::new(
+                    "request_send_failed",
+                    "request",
+                    "request_queue_full",
+                ))
+                .into()),
+        }
+    }
+
+    pub(crate) fn send(&mut self, method: &str, params: Value) -> Result<u64> {
+        self.send_if_open(method, params)?
+            .ok_or_else(|| self.disconnected().into())
     }
 }
 
@@ -130,7 +263,7 @@ mod tests {
         ] {
             let (tx, mut requests) = mpsc::channel::<Value>(1);
             let (events, rx) = mpsc::channel::<Value>(1);
-            let mut client = Client { tx, rx, next: 1 };
+            let mut client = Client::for_test(tx, rx);
             let server = tokio::spawn(async move {
                 let request = requests.recv().await.unwrap();
                 assert_eq!(request["method"], "areal/profile/list");
@@ -145,3 +278,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod transport_tests;

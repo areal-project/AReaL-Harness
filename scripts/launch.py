@@ -76,12 +76,14 @@ def core_arguments(args):
     ]
 
 
-def finish(child, timeout=10):
+def finish(child, timeout=10, requested_signals=None):
     """Wait for graceful shutdown, then bound cleanup even for a stuck child."""
     try:
         return child.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         child.kill()
+        if requested_signals is not None:
+            requested_signals.append(int(signal.SIGKILL))
         return child.wait()
 
 
@@ -90,6 +92,94 @@ def reap_children(children):
         if child.poll() is None:
             child.terminate()
             finish(child)
+
+
+def exit_status(role, code):
+    return {"role": role, "signal": -code} if code < 0 else {"role": role, "exitCode": code}
+
+
+def observe_stop(processes, phase, launcher_signal, owner_lost, timeout=False):
+    # 同一圈内逐个 poll 只能证明已经退出，不能证明谁先退出。
+    exits = [
+        exit_status(role, code)
+        for role, process in processes.items()
+        if (code := process.poll()) is not None
+    ]
+    if phase == "startup" and exits:
+        trigger = "childExit"
+    elif timeout:
+        trigger = "startupTimeout"
+    elif launcher_signal is not None:
+        trigger = "launcherSignal"
+    elif owner_lost:
+        trigger = "ownerLost"
+    elif exits:
+        trigger = "childExit"
+    else:
+        return None
+    report = {
+        "phase": phase,
+        "trigger": trigger,
+        "observedExits": exits,
+        "observedAtMs": time.time_ns() // 1_000_000,
+    }
+    if launcher_signal is not None:
+        report["launcherSignal"] = launcher_signal
+    if owner_lost:
+        report["ownerLost"] = True
+    if timeout:
+        report["startupDeadlineReached"] = True
+    return report
+
+
+def settle_child(role, child, terminate, timeout):
+    requested = []
+    if terminate and child.poll() is None:
+        child.terminate()
+        requested.append(int(signal.SIGTERM))
+    status = exit_status(role, finish(child, timeout, requested))
+    return {**status, "terminationRequested": bool(requested), "requestedSignals": requested}
+
+
+def describe_exits(exits):
+    return ", ".join(
+        f"{row['role']} (signal {row['signal']})"
+        if "signal" in row
+        else f"{row['role']} (exit {row['exitCode']})"
+        for row in exits
+    )
+
+
+def write_stderr(text):
+    # stderr 的读端可能已经退出；避免解释器在进程结算后再重刷坏管道。
+    with contextlib.suppress(OSError):
+        os.write(sys.stderr.fileno(), text.encode(errors="replace"))
+
+
+def stop_error(report, has_tui):
+    observed = report["observedExits"]
+    if report["trigger"] == "startupTimeout":
+        return "local Harness startup timed out"
+    if report["trigger"] == "childExit":
+        if report["phase"] == "startup":
+            return "stopped before becoming ready: " + describe_exits(observed)
+        if has_tui and not any(row["role"] == "tui" for row in observed):
+            return "service exit observed before a TUI exit: " + describe_exits(observed)
+    if failed := [row for row in observed if row.get("exitCode") != 0]:
+        return "observed child exit: " + describe_exits(failed)
+    # 主动停止时，子进程响应本次 SIGTERM 不是独立故障；被迫 SIGKILL 仍属清理失败。
+    owner_stop = report["trigger"] in ("launcherSignal", "ownerLost")
+    failed = [
+        row
+        for row in report["cleanup"]
+        if row.get("exitCode") != 0
+        and not (
+            owner_stop
+            and row.get("signal") == signal.SIGTERM
+            and int(signal.SIGTERM) in row["requestedSignals"]
+        )
+    ]
+    return "child failed during cleanup: " + describe_exits(failed) if failed else None
 
 
 def main():
@@ -265,14 +355,15 @@ def main():
                     "trusted binaries must exist outside the writable workspace and scratch"
                 )
     children = []
-    stopping = False
+    stop_signal = None
 
     def owner_alive():
         return args.parent_pid is None or os.getppid() == args.parent_pid
 
-    def stop(_signum, _frame):
-        nonlocal stopping
-        stopping = True
+    def stop(signum, _frame):
+        nonlocal stop_signal
+        if stop_signal is None:
+            stop_signal = signum
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -305,12 +396,26 @@ def main():
             terminal_state = None
             if args.prompt is None and args.goal is None and args.input_file is None:
                 # Restore even when the client died before ratatui could do so.
-                sys.stderr.write("\x1b[?1049l\x1b[?25h")
-                sys.stderr.flush()
+                write_stderr("\x1b[?1049l\x1b[?25h")
 
     log_lock = threading.Lock()
     log_reader = None
     log_pipe = None
+    observation = None
+
+    def record(event):
+        line = json.dumps(event)
+        if log is not None:
+            try:
+                with log_lock:
+                    log.write((line + "\n").encode())
+                    log.flush()
+                return
+            except OSError:
+                pass
+        # 诊断未持久化时仍要回收本次启动的子进程。
+        write_stderr(line + "\n")
+
     try:
         if args.tui or args.desktop:
             # Keep service diagnostics out of the full-screen terminal. Unique files avoid
@@ -319,11 +424,7 @@ def main():
             log = tempfile.NamedTemporaryFile(
                 prefix="launch-", suffix=".log", dir=data, delete=False
             )
-            print(
-                f"Local Harness: {workspace}\nService log: {log.name}",
-                file=sys.stderr,
-                flush=True,
-            )
+            write_stderr(f"Local Harness: {workspace}\nService log: {log.name}\n")
         diagnostics = sys.stderr
         if log is not None:
             log_read, log_write = os.pipe()
@@ -428,7 +529,7 @@ def main():
                 },
             )
             children.append(runtime)
-            print(f"AReaL launcher Runtime PID: {runtime.pid}", file=sys.stderr, flush=True)
+            write_stderr(f"AReaL launcher Runtime PID: {runtime.pid}\n")
             close(request_read, response_write)
             core = subprocess.Popen(
                 [
@@ -476,21 +577,28 @@ def main():
                 pass_fds=(lifetime_read,),
             )
             children.append(core)
-            print(f"AReaL launcher Core PID: {core.pid}", file=sys.stderr, flush=True)
+            write_stderr(f"AReaL launcher Core PID: {core.pid}\n")
             close(response_read, request_write, lifetime_read)
             # Neither parent retains an extra writer: Core death reaches Runtime as EOF.
             tui = None
-            client_code = 0
+            roles = {"core": core, "runtime": runtime}
             deadline = time.monotonic() + args.startup_timeout
-            while not (ready.exists() and metadata.exists()):
-                if stopping or not owner_alive():
-                    return 0
-                if core.poll() is not None or runtime.poll() is not None:
-                    raise RuntimeError("local Harness stopped before becoming ready")
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("local Harness startup timed out")
+            while True:
+                is_ready = ready.exists() and metadata.exists()
+                owner_lost = not owner_alive()
+                if is_ready and stop_signal is None and not owner_lost:
+                    break
+                observation = observe_stop(
+                    roles,
+                    "startup",
+                    stop_signal,
+                    owner_lost,
+                    not is_ready and time.monotonic() >= deadline,
+                )
+                if observation:
+                    break
                 time.sleep(0.05)
-            if args.tui:
+            if args.tui and observation is None:
                 if sys.stdin.isatty():
                     import termios
 
@@ -522,42 +630,47 @@ def main():
                     ]
                 )
                 children.append(tui)
-            while (
-                core.poll() is None
-                and runtime.poll() is None
-                and not stopping
-                and owner_alive()
-                and (tui is None or tui.poll() is None)
-            ):
+                roles["tui"] = tui
+            while observation is None:
+                observation = observe_stop(roles, "running", stop_signal, not owner_alive())
+                if observation:
+                    break
                 time.sleep(0.05)
+            # 先保存观测，再向仍活着的子进程发信号；后续退出不能覆盖这批证据。
+            record({"state": "stopping", **observation})
+            cleanup = []
             if tui is not None:
-                if tui.poll() is None:
-                    tui.terminate()
-                client_code = finish(tui)
+                cleanup.append(settle_child("tui", tui, True, 10))
                 restore_terminal()
-            if core.poll() is None:
-                core.terminate()
-            core_code = finish(core, 15)
+            cleanup.append(settle_child("core", core, True, 15))
             # A graceful Core closes its private pipes, allowing Runtime to clean up.
-            runtime_code = finish(runtime, 20)
-            if runtime_code:
-                print(f"Runtime cleanup failed (exit {runtime_code})", file=sys.stderr)
-            code = 0 if core_code == 0 and runtime_code == 0 and client_code == 0 else 1
-            if code and log is not None:
-                raise RuntimeError("local Harness or TUI failed")
-            return code
+            cleanup.append(settle_child("runtime", runtime, observation["phase"] == "startup", 20))
+            observation["cleanup"] = cleanup
+            observation["settledAtMs"] = time.time_ns() // 1_000_000
+            reason = stop_error(observation, tui is not None)
+            if reason:
+                if log is not None:
+                    record({"state": "settled", **observation})
+                raise RuntimeError(reason)
+            record({"state": "stopped", **observation})
+            return 0
     except (OSError, RuntimeError) as error:
-        print(
+        write_stderr(
             json.dumps(
-                {"state": "failed", "reason": str(error), "logFile": log.name if log else None}
-            ),
-            file=sys.stderr,
+                {
+                    "state": "failed",
+                    "reason": str(error),
+                    "logFile": log.name if log else None,
+                    **(observation or {}),
+                }
+            )
+            + "\n"
         )
         if log is not None:
             with log_lock:
                 log.seek(0, os.SEEK_END)
                 log.seek(max(0, log.tell() - 32768))
-                print(log.read().decode(errors="replace"), file=sys.stderr)
+                write_stderr(log.read().decode(errors="replace") + "\n")
                 log.seek(0, os.SEEK_END)
         return 1
     finally:
