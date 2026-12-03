@@ -27,11 +27,9 @@ export default defineConfig({
         rules: { "areal/no-async-wait-for-function": "error" },
       },
       {
-        files: [
-          "scripts/composer-files-acceptance.mjs",
-          "scripts/model-selection-smoke.mjs",
-          "scripts/conversation-derivation-smoke.mjs",
-        ],
+        // 所有验收脚本必须走共享 host-transport-barrier，不得自行 monkey-patch ServiceConnection/WebSocket 原型。
+        files: ["scripts/**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+        excludeFiles: ["scripts/support/host-transport-barrier.mjs", "scripts/history-smoke.mjs"],
         rules: { "areal/no-smoke-transport-patch": "error" },
       },
       {
@@ -68,6 +66,12 @@ export default defineConfig({
         // IndexedDB 写/删事务的 onabort/onerror 不得静默 resolve() 吞掉失败。
         files: ["renderer/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
         rules: { "areal/no-silent-idb-tx-abort": "error" },
+      },
+      {
+        // R-CHECK-022：restyle 基线已清零，直接前移到每次 vp check（pre-commit 与 CI gui-check）拦截对 @areal/ui 组件的样式改写。
+        files: ["renderer/src/**/*.{jsx,tsx}"],
+        excludeFiles: ["renderer/src/design-system/**", "renderer/src/**/*.test.{jsx,tsx}"],
+        rules: { "areal/no-restyle": "error" },
       },
       {
         // 禁止在条件分支或早返回之后调用 React Hooks（见 6d909f009），同时保留经典 React 正确性检查。
