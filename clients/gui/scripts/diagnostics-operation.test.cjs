@@ -351,6 +351,18 @@ test("operations isolate concurrent events and export only projected fields", as
   const offlineApplyCompact = await diagnostics.collect({ mainRoot, hostRoot });
   assert.equal(offlineApplyCompact.host.updateState, "pending");
 
+  // 4) 大写 URN:UUID: 前缀会被 Rust uuid 1.22.0 拒绝：即使 apply 回执仍合法，离线采集也必须返回 "unknown"。
+  await fs.writeFile(
+    path.join(hostRoot, "host", "update.json"),
+    JSON.stringify({
+      prepareRequestId: `URN:UUID:${hyphenPrepareId}`,
+      applyRequestId: compactApplyId,
+    }),
+    { mode: 0o600 },
+  );
+  const offlineUppercaseUrn = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.equal(offlineUppercaseUrn.host.updateState, "unknown");
+
   // P2 #6 回归：Host 不可达且 update.json / stop.json 损坏时，离线导出绝不可误报为 "none"，必须报 "unknown"。
   await fs.writeFile(path.join(hostRoot, "host", "update.json"), "{corrupt-update", {
     mode: 0o600,
