@@ -1,0 +1,85 @@
+{
+  "description": "Shared cross-language contract vectors for Host UUID parsing (Rust uuid::Uuid::parse_str authoritative semantics).",
+  "vectors": [
+    {
+      "name": "hyphenated-lowercase",
+      "input": "550e8400-e29b-41d4-a716-446655440000",
+      "valid": true
+    },
+    {
+      "name": "hyphenated-uppercase",
+      "input": "550E8400-E29B-41D4-A716-446655440000",
+      "valid": true
+    },
+    {
+      "name": "simple-32-hex-lowercase",
+      "input": "550e8400e29b41d4a716446655440000",
+      "valid": true
+    },
+    {
+      "name": "simple-32-hex-uppercase",
+      "input": "550E8400E29B41D4A716446655440000",
+      "valid": true
+    },
+    {
+      "name": "braced-hyphenated",
+      "input": "{550e8400-e29b-41d4-a716-446655440000}",
+      "valid": true
+    },
+    {
+      "name": "urn-lowercase-prefix",
+      "input": "urn:uuid:550e8400-e29b-41d4-a716-446655440000",
+      "valid": true
+    },
+    {
+      "name": "urn-lowercase-prefix-uppercase-hex",
+      "input": "urn:uuid:550E8400-E29B-41D4-A716-446655440000",
+      "valid": true
+    },
+    {
+      "name": "urn-uppercase-prefix-rejected-by-rust-uuid",
+      "input": "URN:UUID:550e8400-e29b-41d4-a716-446655440000",
+      "valid": false
+    },
+    {
+      "name": "urn-mixed-case-prefix-rejected",
+      "input": "Urn:Uuid:550e8400-e29b-41d4-a716-446655440000",
+      "valid": false
+    },
+    {
+      "name": "urn-simple-without-hyphens-rejected",
+      "input": "urn:uuid:550e8400e29b41d4a716446655440000",
+      "valid": false
+    },
+    {
+      "name": "braced-simple-without-hyphens-rejected",
+      "input": "{550e8400e29b41d4a716446655440000}",
+      "valid": false
+    },
+    {
+      "name": "leading-whitespace-rejected",
+      "input": " 550e8400-e29b-41d4-a716-446655440000",
+      "valid": false
+    },
+    {
+      "name": "trailing-whitespace-rejected",
+      "input": "550e8400-e29b-41d4-a716-446655440000 ",
+      "valid": false
+    },
+    {
+      "name": "non-hex-character-rejected",
+      "input": "550e8400-e29b-41d4-a716-44665544000g",
+      "valid": false
+    },
+    {
+      "name": "wrong-group-lengths-rejected",
+      "input": "550e840-ee29b-41d4-a716-446655440000",
+      "valid": false
+    },
+    {
+      "name": "empty-rejected",
+      "input": "",
+      "valid": false
+    }
+  ]
+}

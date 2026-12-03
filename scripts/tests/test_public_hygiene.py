@@ -42,6 +42,12 @@ class PublicHygieneTests(unittest.TestCase):
     def test_repository_passes_public_hygiene(self):
         self.assertEqual(hygiene.check_root(ROOT), [])
 
+    def test_cli_accepts_all_flag(self):
+        with tempfile.TemporaryDirectory(prefix="areal-hygiene-cli-") as tmp:
+            root = Path(tmp)
+            (root / "ok.md").write_text("clean content\n", encoding="utf-8")
+            self.assertEqual(hygiene.main(["--root", str(root), "--all"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,7 @@ endif
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene lazy-mcp-compare release-acceptance-summary \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene lazy-mcp-compare release-acceptance-summary \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -146,6 +146,9 @@ check-rust-size: ## 输出 Rust 文件体积优化信号（不作为失败门禁
 
 check-public-hygiene: ## 检查全仓不含内部域名/词汇、本机路径与高置信密钥
 	python3 scripts/check-public-hygiene.py
+
+pre-review: ## 发审前按本次改动面一键快检（公开卫生、格式、clippy、vp check、copy-budget、ui-honesty、协议与文档）
+	python3 scripts/pre-review.py $(ARGS)
 
 release-acceptance-summary: ## 汇总同一候选版本的发布验收矩阵（区分已验证、过期与未验证项）
 	python3 scripts/release-acceptance-summary.py $(ARGS)

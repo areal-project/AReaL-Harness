@@ -68,6 +68,12 @@ export default defineConfig({
         rules: { "areal/no-silent-idb-tx-abort": "error" },
       },
       {
+        // 禁止新增无法捕获 React 渲染异常的函数式 *ErrorBoundary 空壳；LexicalChatInput.tsx 的存量空壳随逃生舱分支合并清零。
+        files: ["renderer/src/**/*.{jsx,tsx}", "packages/ui/src/**/*.{jsx,tsx}"],
+        excludeFiles: ["renderer/src/LexicalChatInput.tsx"],
+        rules: { "areal/no-functional-error-boundary": "error" },
+      },
+      {
         // R-CHECK-022：restyle 基线已清零，直接前移到每次 vp check（pre-commit 与 CI gui-check）拦截对 @areal/ui 组件的样式改写。
         files: ["renderer/src/**/*.{jsx,tsx}"],
         excludeFiles: ["renderer/src/design-system/**", "renderer/src/**/*.test.{jsx,tsx}"],

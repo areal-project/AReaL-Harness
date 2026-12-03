@@ -16,6 +16,7 @@
     "./node": "./node/host-client.cjs",
     "./desktop-upgrade": "./node/desktop-upgrade.cjs",
     "./protocol": "./src/protocol.ts",
+    "./host-uuid": "./src/host-uuid.ts",
     "./gui-source": "./node/gui-source.cjs"
   }
 }
