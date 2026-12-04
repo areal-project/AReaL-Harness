@@ -165,9 +165,8 @@ impl HttpModel {
         } else {
             self.websocket_handshake(owner.as_ref(), purpose, &mut audit)
                 .await
-                .map_err(|error| {
-                    audit_http_error(&mut audit, &error);
-                    error
+                .inspect_err(|error| {
+                    audit_http_error(&mut audit, error);
                 })?
         };
         audit.value["httpAttempts"] = json!(1);

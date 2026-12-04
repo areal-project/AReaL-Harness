@@ -101,9 +101,9 @@ impl Engine {
             Ok(saved) => saved,
             Err(error) => {
                 // 读不到事实不等于未创建。只在已确认原路径不存在时允许本代静默放弃定位。
-                if !error
+                if error
                     .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    .is_none_or(|e| e.kind() != std::io::ErrorKind::NotFound)
                 {
                     self.desktop
                         .request_index

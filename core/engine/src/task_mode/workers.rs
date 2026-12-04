@@ -1,6 +1,11 @@
 use super::*;
 use areal_protocol::delegation::ExecutionRef;
 
+pub(crate) struct PrecheckedGoalWorkers {
+    goal_id: Option<String>,
+    workers: Vec<(Option<String>, String, String)>,
+}
+
 fn validate_worker_run(task: &Task, run: &TaskRun, limit: usize) -> Result<()> {
     if (task.paused && task.mode != TaskMode::Scheduled)
         || task.cancelled
@@ -210,13 +215,16 @@ impl Engine {
     pub(crate) async fn precheck_goal_workers_settled(
         &self,
         thread: &Thread,
-    ) -> Result<(Option<String>, Vec<(Option<String>, String, String)>)> {
+    ) -> Result<PrecheckedGoalWorkers> {
         self.task_workers_settled(thread, false).await?;
         let Some(goal) = thread.goals.goal.as_ref() else {
-            return Ok((None, Vec::new()));
+            return Ok(PrecheckedGoalWorkers {
+                goal_id: None,
+                workers: Vec::new(),
+            });
         };
         let snapshot = self.task_modes.state.lock().await;
-        let keys = snapshot
+        let workers = snapshot
             .tasks
             .values()
             .flat_map(|task| &task.runs)
@@ -234,16 +242,19 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default();
-        Ok((Some(goal.id.clone()), keys))
+        Ok(PrecheckedGoalWorkers {
+            goal_id: Some(goal.id.clone()),
+            workers,
+        })
     }
 
     pub(crate) async fn verify_prechecked_goal_workers(
         &self,
         thread: &Thread,
-        prechecked: &(Option<String>, Vec<(Option<String>, String, String)>),
+        prechecked: &PrecheckedGoalWorkers,
     ) -> Result<bool> {
         let Some(goal) = thread.goals.goal.as_ref() else {
-            return Ok(prechecked.0.is_none());
+            return Ok(prechecked.goal_id.is_none());
         };
         let snapshot = self.task_modes.state.lock().await;
         let workers = if let Some(run) = snapshot
@@ -257,7 +268,9 @@ impl Engine {
             if snapshot.cold_run(Some(&goal.id), None)?.is_some() {
                 return Err(Error::Conflict);
             }
-            return Ok(prechecked.0.as_deref() == Some(&goal.id) && prechecked.1.is_empty());
+            return Ok(
+                prechecked.goal_id.as_deref() == Some(&goal.id) && prechecked.workers.is_empty()
+            );
         };
         for worker in workers {
             if !worker.settled {
@@ -266,11 +279,11 @@ impl Engine {
                 ));
             }
         }
-        let matches = prechecked.0.as_deref() == Some(&goal.id)
-            && workers.len() == prechecked.1.len()
+        let matches = prechecked.goal_id.as_deref() == Some(&goal.id)
+            && workers.len() == prechecked.workers.len()
             && workers
                 .iter()
-                .zip(&prechecked.1)
+                .zip(&prechecked.workers)
                 .all(|(w, (exec_id, tid, turn_id))| {
                     &w.execution_id == exec_id && &w.thread_id == tid && &w.turn_id == turn_id
                 });

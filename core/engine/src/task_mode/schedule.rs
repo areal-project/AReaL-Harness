@@ -534,8 +534,8 @@ impl Engine {
             }
             let at = task.next_run_at.filter(|at| *at <= captured_now)?;
             let busy = task.runs.iter().any(|r| {
-                !r.status.terminal()
-                    && !(matches!(r.status, RunStatus::Paused | RunStatus::Blocked)
+                !(r.status.terminal()
+                    || matches!(r.status, RunStatus::Paused | RunStatus::Blocked)
                         && r.reason.as_deref() != Some("resumeRequested")
                         && r.workers.iter().all(|w| w.settled))
             });

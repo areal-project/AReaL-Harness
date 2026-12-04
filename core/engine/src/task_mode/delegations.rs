@@ -172,7 +172,7 @@ impl Engine {
         }
         let before = run.workers.len();
         run.workers.retain(|worker| {
-            !(worker.execution_id.as_deref() == Some(execution_id) && !worker.settled)
+            worker.execution_id.as_deref() != Some(execution_id) || worker.settled
         });
         if run.workers.len() == before {
             return Ok(());

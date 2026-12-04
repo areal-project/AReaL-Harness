@@ -430,6 +430,15 @@ impl ChatDecoder {
 }
 
 #[derive(Default)]
+struct ResponsesReasoning {
+    parts: std::collections::BTreeMap<(String, ReasoningKind, usize), String>,
+    confirmed_parts: std::collections::BTreeSet<(String, ReasoningKind, usize)>,
+    added_items: std::collections::BTreeMap<String, Value>,
+    added_bytes: usize,
+    bytes: usize,
+}
+
+#[derive(Default)]
 pub(super) struct ResponsesDecoder {
     usage_details: UsageDetails,
     frames: SseFrames,
@@ -443,11 +452,7 @@ pub(super) struct ResponsesDecoder {
     shape: ResponseStructure,
     retain_limit: Option<usize>,
     budget: ToolCallBudget,
-    reasoning: std::collections::BTreeMap<(String, ReasoningKind, usize), String>,
-    confirmed_reasoning_parts: std::collections::BTreeSet<(String, ReasoningKind, usize)>,
-    added_reasoning: std::collections::BTreeMap<String, Value>,
-    added_reasoning_bytes: usize,
-    reasoning_bytes: usize,
+    reasoning: Box<ResponsesReasoning>,
     pending_error: Option<anyhow::Error>,
 }
 
@@ -547,10 +552,11 @@ impl ResponsesDecoder {
                         "invalid reasoning snapshot"
                     );
                 }
-                let staged_added = self.added_reasoning.remove(id);
+                let staged_added = self.reasoning.added_items.remove(id);
                 if let Some(added) = &staged_added {
-                    self.added_reasoning_bytes = self
-                        .added_reasoning_bytes
+                    self.reasoning.added_bytes = self
+                        .reasoning
+                        .added_bytes
                         .saturating_sub(response_output::json_bytes(added).unwrap_or(0));
                     anyhow::ensure!(
                         added["encrypted_content"].is_null()
@@ -581,6 +587,7 @@ impl ResponsesDecoder {
                                         }
                                         let current_len = self
                                             .reasoning
+                                            .parts
                                             .get(&(id.to_owned(), rkind, index))
                                             .map_or(0, String::len);
                                         if current_len <= added_text.len() {
@@ -590,11 +597,12 @@ impl ResponsesDecoder {
                                         } else {
                                             anyhow::ensure!(
                                                 self.reasoning
+                                                    .parts
                                                     .get(&(id.to_owned(), rkind, index))
                                                     .is_some_and(|cur| cur.starts_with(added_text)),
                                                 "conflicting reasoning snapshot"
                                             );
-                                            self.confirmed_reasoning_parts.insert((
+                                            self.reasoning.confirmed_parts.insert((
                                                 id.to_owned(),
                                                 rkind,
                                                 index,
@@ -604,6 +612,7 @@ impl ResponsesDecoder {
                                 } else {
                                     anyhow::ensure!(
                                         self.reasoning
+                                            .parts
                                             .get(&(id.to_owned(), rkind, index))
                                             .is_none_or(String::is_empty),
                                         "conflicting reasoning snapshot"
@@ -652,6 +661,7 @@ impl ResponsesDecoder {
                         anyhow::ensure!(
                             !self
                                 .reasoning
+                                .parts
                                 .range(
                                     (id.to_owned(), rkind, parts.len())
                                         ..=(id.to_owned(), rkind, usize::MAX)
@@ -674,6 +684,7 @@ impl ResponsesDecoder {
                             } else {
                                 anyhow::ensure!(
                                     self.reasoning
+                                        .parts
                                         .get(&(id.to_owned(), rkind, index))
                                         .is_none_or(String::is_empty),
                                     "conflicting reasoning snapshot"
@@ -699,7 +710,8 @@ impl ResponsesDecoder {
                     if item[field].is_null()
                         && pos.is_none_or(|i| self.contexts.raw(i)[field].is_null())
                         && let Some((_, _, last)) = self
-                            .confirmed_reasoning_parts
+                            .reasoning
+                            .confirmed_parts
                             .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
                             .next_back()
                             .cloned()
@@ -710,6 +722,7 @@ impl ResponsesDecoder {
                                     "type": part_type,
                                     "text": self
                                         .reasoning
+                                        .parts
                                         .get(&(id.to_owned(), rkind, idx))
                                         .cloned()
                                         .unwrap_or_default()
@@ -829,14 +842,14 @@ impl ResponsesDecoder {
         );
         let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
         let bytes = response_output::json_bytes(item)?;
-        match self.added_reasoning.entry(id.to_owned()) {
+        match self.reasoning.added_items.entry(id.to_owned()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 anyhow::ensure!(
-                    bytes <= limit.saturating_sub(self.added_reasoning_bytes),
+                    bytes <= limit.saturating_sub(self.reasoning.added_bytes),
                     "model response byte limit exceeded"
                 );
                 self.shape.entry(id)?;
-                self.added_reasoning_bytes += bytes;
+                self.reasoning.added_bytes += bytes;
                 entry.insert(item.clone());
             }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
@@ -880,11 +893,12 @@ impl ResponsesDecoder {
                 }
                 let updated_bytes = response_output::json_bytes(&updated)?;
                 let next_total = self
-                    .added_reasoning_bytes
+                    .reasoning
+                    .added_bytes
                     .saturating_sub(old_bytes)
                     .saturating_add(updated_bytes);
                 anyhow::ensure!(next_total <= limit, "model response byte limit exceeded");
-                self.added_reasoning_bytes = next_total;
+                self.reasoning.added_bytes = next_total;
                 *entry.get_mut() = updated;
             }
         }
@@ -918,11 +932,12 @@ impl ResponsesDecoder {
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
         if snapshot || !text.is_empty() {
-            self.confirmed_reasoning_parts
+            self.reasoning
+                .confirmed_parts
                 .insert((item_id.to_owned(), kind, index));
         }
         let key = (item_id.to_owned(), kind, index);
-        let current = match self.reasoning.entry(key) {
+        let current = match self.reasoning.parts.entry(key) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 self.shape.entry(item_id)?;
                 entry.insert(String::new())
@@ -937,7 +952,7 @@ impl ResponsesDecoder {
             text
         };
         anyhow::ensure!(
-            self.reasoning_bytes + delta.len() <= 1024 * 1024,
+            self.reasoning.bytes + delta.len() <= 1024 * 1024,
             "reasoning exceeds 1 MiB"
         );
         anyhow::ensure!(
@@ -945,11 +960,11 @@ impl ResponsesDecoder {
                 <= self
                     .retain_limit
                     .unwrap_or(MAX_SSE_BYTES)
-                    .saturating_sub(self.reasoning_bytes),
+                    .saturating_sub(self.reasoning.bytes),
             "model response byte limit exceeded"
         );
         if !delta.is_empty() {
-            self.reasoning_bytes += delta.len();
+            self.reasoning.bytes += delta.len();
             current.push_str(delta);
             output.push(ModelEvent::ReasoningDelta {
                 item_id: item_id.into(),

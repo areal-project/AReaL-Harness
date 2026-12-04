@@ -368,9 +368,8 @@ async fn drain_waits_within_timeout_for_inflight_fork_and_pauses_its_queue_while
         .unwrap();
     assert_eq!(drained["restartSafe"], true, "{drained}");
     let reloaded = e.read(&forked.id, false).await.unwrap();
-    assert_eq!(
+    assert!(
         reloaded.desktop.as_ref().unwrap().queue.paused,
-        true,
         "Fork published during server drain must have its queue paused"
     );
     e.shutdown().await;
