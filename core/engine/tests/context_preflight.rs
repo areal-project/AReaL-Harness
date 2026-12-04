@@ -1059,3 +1059,134 @@ async fn large_steer_during_summary_commits_prefix_checkpoint_and_replans_second
     assert!(done.context_checkpoint.as_ref().unwrap().compactions >= 2);
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn stubborn_rl_summary_truncation_shrinks_quoted_evidence_on_retry() {
+    use axum::{Json, Router, routing::post};
+    let summary_payloads = Arc::new(Mutex::new(Vec::<(u64, String)>::new()));
+    let recorded_payloads = summary_payloads.clone();
+    let app = Router::new().route(
+        "/",
+        post(move |Json(request): Json<Value>| {
+            let recorded_payloads = recorded_payloads.clone();
+            async move {
+                let messages = request["messages"].as_array().unwrap();
+                let is_summary = messages
+                    .first()
+                    .and_then(|m| m["content"].as_str())
+                    .is_some_and(|text| {
+                        text.starts_with("Summarize this session prefix for continuation.")
+                    });
+                if is_summary {
+                    let max_completion = request["max_completion_tokens"].as_u64().unwrap_or(0);
+                    let evidence = messages[1]["content"].as_str().unwrap_or("").to_owned();
+                    let size = evidence.len();
+                    recorded_payloads
+                        .lock()
+                        .unwrap()
+                        .push((max_completion, evidence));
+                    // 模拟未做摘要对齐的 RL 长思考权重：首次喂入全量 >36 KiB JSON 且输出限 16384 时打满截断；
+                    // 第二次重试自动收缩证据至 <=36 KiB 并解锁模型配置的 max_output_tokens=32768 后顺利收敛。
+                    if size > 36_000 || max_completion < 32_768 {
+                        let body = "data: {\"id\":\"s-big\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"exhaustive audit over massive json\"},\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":18000,\"completion_tokens\":16384}}\n\ndata: [DONE]\n\n";
+                        return ([("content-type", "text/event-stream")], body.to_owned());
+                    }
+                    let body = "data: {\"id\":\"s-fit\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Checkpoint: HEAD_BINDING_CONSTRAINT preserved and PREFIX_TAIL_PROGRESS verified.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8500,\"completion_tokens\":90}}\n\ndata: [DONE]\n\n";
+                    return ([("content-type", "text/event-stream")], body.to_owned());
+                }
+                let turn_inputs = messages.iter().filter(|m| m["role"] == "user").count();
+                let content = match turn_inputs {
+                    1 => format!("HEAD_BINDING_CONSTRAINT {}", "initial analysis ".repeat(900)),
+                    2 => "middle exploration log ".repeat(1100),
+                    3 => format!("{} PREFIX_TAIL_PROGRESS", "prefix closing check ".repeat(900)),
+                    _ => "retained recent turn".to_owned(),
+                };
+                let body = format!(
+                    "data: {{\"id\":\"solve-{turn_inputs}\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{content:?}}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":4000,\"completion_tokens\":400}}}}\n\ndata: [DONE]\n\n"
+                );
+                ([("content-type", "text/event-stream")], body)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let data = tempfile::tempdir().unwrap();
+    let http = Arc::new(
+        areal_engine::model::HttpModel::new(endpoint, "custom-rl-step9".into(), None)
+            .unwrap()
+            .with_options(areal_engine::model::ModelOptions {
+                max_output_tokens: Some(32_768),
+                ..Default::default()
+            })
+            .unwrap(),
+    );
+    let engine = Engine::open(
+        data.path(),
+        http,
+        Limits {
+            context_auto_compaction: false,
+            context_recent_bytes: 256,
+            network_retry_mode: areal_config::NetworkRetryMode::Bounded,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    engine
+        .configure_thread(
+            serde_json::from_value(json!({
+                "threadId": thread.id,
+                "expectedRevision": 1,
+                "options": {"automaticSessionName": false}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    for idx in 0..4 {
+        engine
+            .start(&thread.id, vec![Input::text(format!("step-{idx}"))])
+            .await
+            .unwrap();
+        assert_eq!(
+            wait(&engine, &thread).await.turns.last().unwrap().status,
+            TurnStatus::Completed
+        );
+    }
+    engine
+        .context_compact(thread.id.clone())
+        .await
+        .expect("truncation retry must shrink large summary input, unlock model max_output_tokens, and succeed");
+    let payloads = summary_payloads.lock().unwrap().clone();
+    assert_eq!(payloads.len(), 2);
+    assert_eq!(payloads[0].0, 16_384);
+    assert!(
+        payloads[0].1.len() > 36_000,
+        "first payload len={}",
+        payloads[0].1.len()
+    );
+    assert_eq!(payloads[1].0, 32_768);
+    assert!(
+        payloads[1].1.len() <= 36_000,
+        "second payload len={}",
+        payloads[1].1.len()
+    );
+    assert!(
+        payloads[1].1.contains("HEAD_BINDING_CONSTRAINT")
+            && payloads[1].1.contains("PREFIX_TAIL_PROGRESS")
+            && payloads[1].1.contains("[omitted]"),
+        "shrunk retry evidence must preserve head and tail around omitted middle"
+    );
+    let after = engine.read(&thread.id, true).await.unwrap();
+    assert!(
+        after
+            .context_checkpoint
+            .as_ref()
+            .unwrap()
+            .summary
+            .contains("HEAD_BINDING_CONSTRAINT")
+    );
+    engine.shutdown().await;
+    server.abort();
+}

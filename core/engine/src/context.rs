@@ -1602,6 +1602,7 @@ impl Engine {
             let storage_only = storage_trigger && !token_trigger && !byte_trigger && !force;
             let mut attempt = 0;
             let mut network_retries: usize = 0;
+            let mut truncation_retry = false;
             let summary_logical_id = id();
             // 只有存储压力时使用已记录证据，不为不可回放的推理再次付费摘要。
             while attempt < 2 && !storage_only {
@@ -1698,7 +1699,15 @@ impl Engine {
                     let mut response_deadline = watchdog::ResponseDeadline::new(self.limits.model_request_timeout, self.limits.stream_idle_timeout);
                     let pending = tokio::time::timeout_at(response_deadline.deadline(), model::REQUEST_OWNER.scope((snapshot.id.clone(), snapshot.turns.last().map_or_else(String::new, |t| t.id.clone())), permit.scope(async {
                         let meter = crate::request_meter::RequestMeter::new(generation.clone());
-                        crate::execution_trace::REQUEST_TRACE.scope(trace_context.clone(), model::RESPONSE_BUFFER_LIMIT.scope(self.limits.max_response_bytes, model.chat_with_limits(input.clone(), summary_tools.clone(), model::RequestPurpose::Summary, model::ToolCallLimits { require_call: false, max_calls: 0, max_buffer_bytes: self.limits.max_tool_buffer_bytes }, summary_output_cap))).await.map(|stream| meter.wrap(stream))
+                        let call = model.chat_with_limits(input.clone(), summary_tools.clone(), model::RequestPurpose::Summary, model::ToolCallLimits { require_call: false, max_calls: 0, max_buffer_bytes: self.limits.max_tool_buffer_bytes }, summary_output_cap);
+                        let scoped = model::RESPONSE_BUFFER_LIMIT.scope(self.limits.max_response_bytes, async {
+                            if truncation_retry {
+                                model::SUMMARY_TRUNCATION_RETRY.scope((), call).await
+                            } else {
+                                call.await
+                            }
+                        });
+                        crate::execution_trace::REQUEST_TRACE.scope(trace_context.clone(), scoped).await.map(|stream| meter.wrap(stream))
                     })));
                     tokio::pin!(pending);
                     let mut stream = tokio::select! {
@@ -1832,10 +1841,42 @@ impl Engine {
                         summary_limit.map_or(shrunk_tokens, |limit| limit.min(shrunk_tokens)),
                     );
                     max_summary_bytes = max_summary_bytes.map(|limit| (limit / 2).max(4096));
-                } else if (output_truncated || model.supports_quoted_summary_retry())
-                    && preserved_prefix.take().is_some()
+                } else if output_truncated {
+                    truncation_retry = true;
+                    if preserved_prefix.take().is_some() {
+                        // 已观察到前缀摘要输出耗尽；改用有界引用证据，移除工具 schema 与不透明上下文。
+                        input = summary_input(&summary_history);
+                        input[0] = Message::text("system", &summary_instructions);
+                        summary_tools.clear();
+                    }
+                    // 若模型配置了高于首次 16384 的 max_output_tokens（如桌面端设为 32768），重试放开该上限并同步扣减输入窗口。
+                    if let Some(configured_max) = model.capabilities().max_output_tokens
+                        && configured_max > summary_output
+                    {
+                        summary_output = configured_max;
+                        if budget.window > 0 && summary_output >= budget.window {
+                            summary_output = (budget.window / 2).max(1);
+                            summary_output_cap = Some(summary_output as u64);
+                        }
+                        if budget.window > 0 {
+                            let window_left = budget.window - summary_output;
+                            summary_limit = Some(
+                                summary_limit.map_or(window_left, |limit| limit.min(window_left)),
+                            );
+                        }
+                    }
+                    // 对长历史同步收紧第二次摘要的引用证据规模（保留首尾核心摘录），降低长思维链模型的推理耗尽风险。
+                    let current_tokens = estimate_tokens(&input);
+                    if current_tokens > 8_192 {
+                        let concise_input_limit = (current_tokens / 2).clamp(6_144, 16_384);
+                        summary_limit = Some(
+                            summary_limit
+                                .map_or(concise_input_limit, |limit| limit.min(concise_input_limit)),
+                        );
+                    }
+                } else if model.supports_quoted_summary_retry() && preserved_prefix.take().is_some()
                 {
-                    // 已观察到前缀摘要格式失效或输出耗尽；在原有第二次额度内改用引用证据，避免继续诱发长思考或伪工具调用。
+                    // 已观察到前缀摘要格式失效；在原有第二次额度内改用引用证据，避免继续诱发历史工具调用。
                     input = summary_input(&summary_history);
                     input[0] = Message::text("system", &summary_instructions);
                     summary_tools.clear();

@@ -1069,7 +1069,7 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
             assert_eq!(actual_effort, effort);
             assert_eq!(actual_output, output);
         }
-        // 未显式配置摘要上限时沿用 min(max_output_tokens, 16384) 保护摘要输入空间；显式配置 >16k 时允许突破 16384，且始终受 Goal cap 约束。
+        // 未显式配置摘要上限时首次沿用 min(max_output_tokens, 16384) 保护摘要输入空间；显式配置 >16k 时直接突破 16384，且始终受 Goal cap 约束。
         for (max_out, summary_out, expected_cap, expected_wire, goal_cap) in [
             (Some(32768), None, 16384, 16384, None),
             (Some(16384), Some(32768), 32768, 32768, None),

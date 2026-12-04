@@ -622,6 +622,8 @@ tokio::task_local! {
     pub(crate) static RESPONSE_BUFFER_LIMIT: usize;
     // 已计量请求不能在传输内部隐式重试，否则单次预留无法覆盖未知消费。
     pub(crate) static GOAL_REQUEST: ();
+    // 摘要首次尝试已观测到输出截断时，允许第二次重试继承模型配置的更大 max_output_tokens（仍受 Goal cap 约束）。
+    pub(crate) static SUMMARY_TRUNCATION_RETRY: ();
 }
 
 /// Local admission measurements, not provider/GPU utilization or RPM/TPM.
@@ -1636,7 +1638,13 @@ impl Model for HttpModel {
         };
         let output_tokens = match purpose {
             RequestPurpose::Summary => {
-                let base = self.configured_summary_output_tokens();
+                let base = match self.options.summary_max_output_tokens {
+                    Some(summary_cap) => summary_cap,
+                    None if SUMMARY_TRUNCATION_RETRY.try_with(|()| ()).is_ok() => {
+                        self.options.max_output_tokens.unwrap_or(16384)
+                    }
+                    None => self.configured_summary_output_tokens(),
+                };
                 Some(cap.map_or(base, |cap| base.min(cap)))
             }
             RequestPurpose::PromptPrediction => Some(
