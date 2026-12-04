@@ -111,13 +111,13 @@ try {
   report.checks.push("nested and isolated worker");
   const search = page.getByRole("searchbox", { name: "搜索轨迹内容" });
   await search.fill("ancient-needle");
-  await page
-    .getByRole("button", { name: /old.*助手消息/ })
-    .first()
-    .click();
-  await page.locator('[data-entry-id*="old-message"]').waitFor();
+  await page.locator('[data-entry-id*="old-message"]').first().waitFor();
+  await page.locator('[data-entry-id*="old-message"] [data-trajectory-row-trigger="true"]').click();
+  await page.getByRole("complementary", { name: "记录详情检查器" }).waitFor();
+  await page.getByRole("button", { name: "关闭详情" }).click();
   report.checks.push("search and locate older history");
   await search.fill("");
+  await page.getByRole("button", { name: "筛选" }).click();
   await page.getByRole("combobox", { name: "轨迹状态筛选" }).click();
   await page.getByRole("option", { name: "发生过异常", exact: true }).click();
   await page
@@ -135,12 +135,40 @@ try {
   report.checks.push("exception and threshold filters");
   await page.getByRole("combobox", { name: "轨迹状态筛选" }).click();
   await page.getByRole("option", { name: "全部", exact: true }).click();
-  const raw = page.locator('[data-entry-id$="raw:result"]');
-  await raw.getByRole("button").first().click();
-  await raw.getByRole("button", { name: "查看原始结果" }).click();
-  await raw.getByLabel("搜索原始结果").fill("unique needle");
-  await raw.getByText("raw unique needle").waitFor();
-  report.checks.push("raw result read and search");
+  const rawRow = page.locator('[data-entry-id$="raw:call"]').first();
+  await rawRow.locator('[data-trajectory-row-trigger="true"]').click();
+  const inspector = page.getByRole("complementary", { name: "记录详情检查器" });
+  await inspector.waitFor();
+  await inspector.getByRole("tab", { name: "结果" }).click();
+  await inspector.getByRole("button", { name: "查看原始结果" }).click();
+  await inspector.getByLabel("搜索原始结果").fill("unique needle");
+  await inspector.getByText("raw unique needle").waitFor();
+  await inspector.getByRole("button", { name: "关闭详情" }).click();
+  report.checks.push("raw result read and search in inspector");
+  // DeepSeek-style timeline, folding, and split-inspector interactions
+  const durationBtn = page.getByRole("button", { name: "耗时", exact: true });
+  await durationBtn.click();
+  assert.equal(await durationBtn.getAttribute("aria-pressed"), "true");
+  await durationBtn.click();
+  assert.equal(await durationBtn.getAttribute("aria-pressed"), "false");
+  const turnsToggle = page.getByRole("button", { name: "轮次", exact: true });
+  await turnsToggle.click();
+  assert.equal(await turnsToggle.getAttribute("aria-pressed"), "true");
+  await page.locator('[data-collapsed-kind="turn"]').first().waitFor();
+  await turnsToggle.click();
+  assert.equal(await turnsToggle.getAttribute("aria-pressed"), "false");
+  const callsToggle = page.getByRole("button", { name: "调用", exact: true });
+  await callsToggle.click();
+  assert.equal(await callsToggle.getAttribute("aria-pressed"), "true");
+  await page.locator('[data-collapsed-kind="assistant"]').first().waitFor();
+  await callsToggle.click();
+  assert.equal(await callsToggle.getAttribute("aria-pressed"), "false");
+  await page.locator("[data-timeline-record-id]").first().click();
+  await inspector.waitFor();
+  await inspector.getByRole("button", { name: "关闭详情" }).click();
+  report.checks.push(
+    "timeline mode toggle, turn/call folding, and timeline-to-inspector selection",
+  );
   for (const [name, scope] of [
     ["复制本轮轨迹（含子代理）", "turnIncludingSubagents"],
     ["复制当前会话全部轨迹", "conversationIncludingSubagents"],
@@ -185,6 +213,15 @@ try {
   assert.equal(await search.evaluate((e) => document.activeElement === e), true);
   report.checks.push("narrow viewport keyboard focus");
   await page.screenshot({ path: join(evidence, "narrow.png"), fullPage: true });
+  // Capture wide split-inspector screenshots in both light and dark themes for visual review
+  await page.setViewportSize({ width: 1120, height: 760 });
+  await page.getByRole("button", { name: "筛选", exact: true }).click();
+  await rawRow.locator('[data-trajectory-row-trigger="true"]').click();
+  await inspector.waitFor();
+  await page.screenshot({ path: join(evidence, "wide-light.png") });
+  await page.evaluate(() => document.documentElement.classList.add("dark", "theme-areal-dark"));
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: join(evidence, "wide-dark.png") });
   assert.deepEqual(report.errors, []);
   report.passed = true;
 } catch (error) {

@@ -500,9 +500,15 @@ export function SidePane({
         <SidePaneFrame.Content
           fullHeight={
             active === "launcher" ||
-            ["preview", "terminal", "changes", "files", "side-chat", "image-annotation"].includes(
-              active,
-            ) ||
+            [
+              "preview",
+              "terminal",
+              "changes",
+              "files",
+              "side-chat",
+              "image-annotation",
+              "trajectory",
+            ].includes(active) ||
             active.startsWith("file:") ||
             active.startsWith("terminal:") ||
             active.startsWith("side:") ||
