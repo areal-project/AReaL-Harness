@@ -2437,11 +2437,12 @@ async fn unified_error_taxonomy_prioritizes_permanent_codes_recovers_bad_gateway
     ws_engine.shutdown().await;
     ws_server.abort();
 
-    // 6. 反例修复：SSE 同时含 server_error 与 unauthorized（嵌套对象 + 顶层/event 头）均必须 1 次即停。
+    // 6. 反例修复：SSE 同时含 server_error 与 unauthorized（嵌套对象、顶层/event 头，或携带 choices:[] / usage:null 的统一块格式）均必须 1 次即停。
     for mixed_sse in [
         "data: {\"error\":{\"type\":\"server_error\",\"code\":\"unauthorized\",\"message\":\"token rejected\"}}\n\n".to_owned(),
         "event: server_error\ndata: {\"code\":\"unauthorized\",\"message\":\"token rejected\"}\n\n".to_owned(),
         "data: {\"type\":\"server_error\",\"code\":\"unauthorized\",\"message\":\"token rejected\"}\n\n".to_owned(),
+        "event: error\ndata: {\"type\":\"invalid_request_error\",\"code\":\"invalid_api_key\",\"choices\":[],\"usage\":null}\n\n".to_owned(),
     ] {
         let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
             if attempt < 2 {
@@ -2462,13 +2463,13 @@ async fn unified_error_taxonomy_prioritizes_permanent_codes_recovers_bad_gateway
         );
     }
 
-    // 7. 反例修复：结构化暂态码 bad_gateway 应重试并在第 2 次恢复，且累计保留已观测用量。
+    // 7. 反例修复：结构化暂态码 bad_gateway（含标准 W3C `event: message` 帧头）应重试并在第 2 次恢复，且累计保留已观测用量。
     let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
         if attempt == 0 {
             (
                 200,
                 "text/event-stream",
-                "data: {\"id\":\"u1\",\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1}}\n\ndata: {\"error\":{\"code\":\"bad_gateway\",\"message\":\"upstream gateway reset\"}}\n\n".into(),
+                "data: {\"id\":\"u1\",\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1}}\n\nevent: message\ndata: {\"error\":{\"code\":\"bad_gateway\",\"message\":\"upstream gateway reset\"}}\n\n".into(),
             )
         } else {
             (200, "text/event-stream", ok_sse())

@@ -857,6 +857,30 @@ impl Engine {
         }
         Ok(())
     }
+    pub(crate) fn refresh_live_config_under_gate(
+        &self,
+        configuration: &mut EffectiveConfig,
+    ) -> Result<()> {
+        // 持生命周期门从当前目录重取活跃 provider 并复检模型与凭据，防止预解析的旧克隆越过配置热切换。
+        let _configuration = self.desktop.model_configuration.read().unwrap();
+        if let Some(model) = &configuration.model {
+            let provider = self.provider(&model.provider_id).map_err(|error| match error {
+                Error::NotFound => invalid(format!(
+                    "MODEL_NOT_CONFIGURED: provider '{}' is unavailable in this Core; select a configured API model or connect to a Core with this provider available",
+                    model.provider_id
+                )),
+                error => error,
+            })?;
+            configuration.context_window = Some(self.provider_context_window(
+                &provider,
+                &model.model_id,
+                configuration.parameters.context_window_tokens,
+            ));
+            configuration.provider = Some(provider);
+        }
+        self.pin_desktop_default(configuration);
+        self.validate_config_model(configuration)
+    }
     pub(crate) fn model_parameters(
         &self,
         model: &ModelRef,

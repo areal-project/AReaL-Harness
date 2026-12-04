@@ -744,13 +744,17 @@ impl Service {
             let save_intent = intent.clone();
             let save_path = path.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
-                let mut file = tempfile::NamedTempFile::new_in(&save_path)
-                    .map_err(|e| WorkgroupNotStarted(e.into()))?;
-                serde_json::to_writer(&mut file, &save_intent)
-                    .map_err(|e| WorkgroupNotStarted(e.into()))?;
-                file.as_file()
-                    .sync_all()
-                    .map_err(|e| WorkgroupNotStarted(e.into()))?;
+                let write_temp = || -> std::io::Result<tempfile::NamedTempFile> {
+                    let mut file = tempfile::NamedTempFile::new_in(&save_path)?;
+                    serde_json::to_writer(&mut file, &save_intent)
+                        .map_err(std::io::Error::other)?;
+                    file.as_file().sync_all()?;
+                    Ok(file)
+                };
+                let file = write_temp().map_err(|e| {
+                    let _ = std::fs::remove_dir_all(&save_path);
+                    WorkgroupNotStarted(e.into())
+                })?;
                 // rename 一旦启动就可能落盘成功；此后错误不再标为 WorkgroupNotStarted，保留 UNKNOWN。
                 file.persist(save_path.join("request.json"))?;
                 std::fs::File::open(save_path)?.sync_all()?;

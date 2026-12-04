@@ -396,3 +396,53 @@ async fn drain_waits_within_timeout_for_inflight_fork_and_pauses_its_queue_while
     );
     e2.shutdown().await;
 }
+
+#[tokio::test]
+async fn create_configured_revalidates_live_catalog_under_lifecycle_gate_without_unconfirmed_wedge()
+{
+    let home = tempfile::tempdir().unwrap();
+    let e = open(home.path());
+    let provider: areal_protocol::desktop::Provider = serde_json::from_value(json!({
+        "id": "ephemeral",
+        "revision": 0,
+        "protocol": "chatCompletions",
+        "endpoint": "http://127.0.0.1:9/v1",
+        "models": ["m1"]
+    }))
+    .unwrap();
+    e.upsert_provider(provider, 0).await.unwrap();
+    let gate = e.desktop.lifecycle.gate.lock().await;
+    let create_task = tokio::spawn({
+        let e = e.clone();
+        async move {
+            let start: ThreadStart = serde_json::from_value(json!({
+                "requestId": "gate-removed-provider",
+                "cwd": "/fixture",
+                "model": {"providerId": "ephemeral", "modelId": "m1"}
+            }))
+            .unwrap();
+            e.create_configured("owner".into(), start, Arc::new(Host))
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    // 在 create_configured 等候 lifecycle.gate 期间从当前目录移除 provider，放行后必须在写提交日志前确定性拒绝。
+    e.desktop.catalog.write().unwrap().providers.clear();
+    drop(gate);
+    let err = create_task.await.unwrap().unwrap_err();
+    assert!(
+        err.to_string().contains("MODEL_NOT_CONFIGURED"),
+        "expected deterministic MODEL_NOT_CONFIGURED, got: {err}"
+    );
+    assert_eq!(
+        e.find_request("owner", "gate-removed-provider")
+            .await
+            .unwrap()["data"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "pre-admission catalog rejection must not leave an unconfirmed submission entry"
+    );
+    e.shutdown().await;
+}

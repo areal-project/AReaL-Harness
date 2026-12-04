@@ -338,7 +338,16 @@ impl HttpModel {
                                 .filter(|items| !items.is_empty())
                             {
                                 if state.owner.is_some() && state.response_id.is_some() {
-                                    state.output = output.clone();
+                                    // 缓存与历史回放一致的合并后 ProviderContext 项，避免终态 summary/密文为 null 时同轮续接比对失配。
+                                    let merged = events.iter().find_map(|ev| match ev {
+                                        ModelEvent::ProviderContext(ctx)
+                                            if ctx["type"] == "areal_response_output" =>
+                                        {
+                                            ctx["items"].as_array().cloned()
+                                        }
+                                        _ => None,
+                                    });
+                                    state.output = merged.unwrap_or_else(|| output.clone());
                                 }
                             } else {
                                 // 没有完整输出基线时不能发送 delta，否则会重复回放已生成文本。

@@ -301,7 +301,9 @@ impl StreamError {
             }
         };
 
-        observe(sse_event, true);
+        if let Some(ev) = sse_event.and_then(known_error_label) {
+            observe(Some(ev), false);
+        }
         if let Some(s) = envelope.as_str() {
             observe(Some(s), false);
         }

@@ -190,18 +190,91 @@ impl Engine {
             Vec::new()
         };
         for worker in &workers {
+            if !worker.settled {
+                return Err(invalid(
+                    "TaskRun workers must settle successfully before completion",
+                ));
+            }
             let outcome = self
                 .task_worker_outcome(Some(thread), &thread.id, worker, false)
                 .await?;
-            if !worker.settled
-                || outcome.is_none_or(|(status, _)| successful && status != "completed")
-            {
+            if outcome.is_none_or(|(status, _)| successful && status != "completed") {
                 return Err(invalid(
                     "TaskRun workers must settle successfully before completion",
                 ));
             }
         }
         Ok(())
+    }
+
+    pub(crate) async fn precheck_goal_workers_settled(
+        &self,
+        thread: &Thread,
+    ) -> Result<(Option<String>, Vec<(Option<String>, String, String)>)> {
+        self.task_workers_settled(thread, false).await?;
+        let Some(goal) = thread.goals.goal.as_ref() else {
+            return Ok((None, Vec::new()));
+        };
+        let snapshot = self.task_modes.state.lock().await;
+        let keys = snapshot
+            .tasks
+            .values()
+            .flat_map(|task| &task.runs)
+            .find(|run| run.goal_id.as_deref() == Some(&goal.id))
+            .map(|run| {
+                run.workers
+                    .iter()
+                    .map(|w| {
+                        (
+                            w.execution_id.clone(),
+                            w.thread_id.clone(),
+                            w.turn_id.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok((Some(goal.id.clone()), keys))
+    }
+
+    pub(crate) async fn verify_prechecked_goal_workers(
+        &self,
+        thread: &Thread,
+        prechecked: &(Option<String>, Vec<(Option<String>, String, String)>),
+    ) -> Result<bool> {
+        let Some(goal) = thread.goals.goal.as_ref() else {
+            return Ok(prechecked.0.is_none());
+        };
+        let snapshot = self.task_modes.state.lock().await;
+        let workers = if let Some(run) = snapshot
+            .tasks
+            .values()
+            .flat_map(|task| &task.runs)
+            .find(|run| run.goal_id.as_deref() == Some(&goal.id))
+        {
+            &run.workers
+        } else {
+            if snapshot.cold_run(Some(&goal.id), None)?.is_some() {
+                return Err(Error::Conflict);
+            }
+            return Ok(prechecked.0.as_deref() == Some(&goal.id) && prechecked.1.is_empty());
+        };
+        for worker in workers {
+            if !worker.settled {
+                return Err(invalid(
+                    "TaskRun workers must settle successfully before completion",
+                ));
+            }
+        }
+        let matches = prechecked.0.as_deref() == Some(&goal.id)
+            && workers.len() == prechecked.1.len()
+            && workers
+                .iter()
+                .zip(&prechecked.1)
+                .all(|(w, (exec_id, tid, turn_id))| {
+                    &w.execution_id == exec_id && &w.thread_id == tid && &w.turn_id == turn_id
+                });
+        Ok(matches)
     }
 
     pub(super) async fn settle_task_workers(self: &Arc<Self>, task: &Task) -> Result<()> {

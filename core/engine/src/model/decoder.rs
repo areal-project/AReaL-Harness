@@ -242,8 +242,10 @@ impl ChatDecoder {
             })
         })?;
         telemetry::response(&event, ModelProtocol::ChatCompletions);
-        let top_level_error = event.get("choices").is_none()
-            && event.get("usage").is_none()
+        let has_choices = event["choices"].as_array().is_some_and(|c| !c.is_empty());
+        let has_usage = parse_usage(event.get("usage")).is_some();
+        let top_level_error = !has_choices
+            && !has_usage
             && (matches!(sse_event, Some("error"))
                 || sse_event.is_some_and(|ev| known_error_label(ev).is_some())
                 || event["type"]
@@ -444,6 +446,7 @@ pub(super) struct ResponsesDecoder {
     reasoning: std::collections::BTreeMap<(String, ReasoningKind, usize), String>,
     confirmed_reasoning_parts: std::collections::BTreeSet<(String, ReasoningKind, usize)>,
     added_reasoning: std::collections::BTreeMap<String, Value>,
+    added_reasoning_bytes: usize,
     reasoning_bytes: usize,
     pending_error: Option<anyhow::Error>,
 }
@@ -546,6 +549,9 @@ impl ResponsesDecoder {
                 }
                 let staged_added = self.added_reasoning.remove(id);
                 if let Some(added) = &staged_added {
+                    self.added_reasoning_bytes = self
+                        .added_reasoning_bytes
+                        .saturating_sub(response_output::json_bytes(added).unwrap_or(0));
                     anyhow::ensure!(
                         added["encrypted_content"].is_null()
                             || item["encrypted_content"].is_null()
@@ -557,28 +563,44 @@ impl ResponsesDecoder {
                         ("content", ReasoningKind::Text, "reasoning_text"),
                     ] {
                         if let Some(added_parts) = added[field].as_array() {
-                            if let Some(item_parts) = item[field].as_array() {
-                                anyhow::ensure!(
-                                    item_parts.len() >= added_parts.len()
-                                        && added_parts
-                                            .iter()
-                                            .zip(item_parts)
-                                            .all(|(a, b)| a["type"] == b["type"]),
-                                    "conflicting reasoning snapshot"
-                                );
-                            }
                             for (index, part) in added_parts.iter().enumerate() {
+                                ResponseStructure::part_len(index)?;
                                 if part["type"] == part_type {
-                                    self.reasoning_part(
-                                        id,
-                                        rkind,
-                                        index,
-                                        part["text"]
-                                            .as_str()
-                                            .context("reasoning text must be a string")?,
-                                        true,
-                                        output,
-                                    )?;
+                                    let added_text = part["text"]
+                                        .as_str()
+                                        .context("reasoning text must be a string")?;
+                                    // 空文本初始化占位不计作已确认摘要，也不与终态空数组冲突；非空片段与增量流及终态前缀双向校验。
+                                    if !added_text.is_empty() {
+                                        if let Some(item_parts) = item[field].as_array() {
+                                            anyhow::ensure!(
+                                                item_parts
+                                                    .get(index)
+                                                    .is_some_and(|p| p["type"] == part_type),
+                                                "conflicting reasoning snapshot"
+                                            );
+                                        }
+                                        let current_len = self
+                                            .reasoning
+                                            .get(&(id.to_owned(), rkind, index))
+                                            .map_or(0, String::len);
+                                        if current_len <= added_text.len() {
+                                            self.reasoning_part_inner(
+                                                id, rkind, index, added_text, true, output,
+                                            )?;
+                                        } else {
+                                            anyhow::ensure!(
+                                                self.reasoning
+                                                    .get(&(id.to_owned(), rkind, index))
+                                                    .is_some_and(|cur| cur.starts_with(added_text)),
+                                                "conflicting reasoning snapshot"
+                                            );
+                                            self.confirmed_reasoning_parts.insert((
+                                                id.to_owned(),
+                                                rkind,
+                                                index,
+                                            ));
+                                        }
+                                    }
                                 } else {
                                     anyhow::ensure!(
                                         self.reasoning
@@ -805,44 +827,65 @@ impl ResponsesDecoder {
             !id.is_empty() && id.len() <= 256,
             "invalid reasoning item ID"
         );
+        let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
         let bytes = response_output::json_bytes(item)?;
-        anyhow::ensure!(
-            bytes <= self.retain_limit.unwrap_or(MAX_SSE_BYTES),
-            "model response byte limit exceeded"
-        );
         match self.added_reasoning.entry(id.to_owned()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
+                anyhow::ensure!(
+                    bytes <= limit.saturating_sub(self.added_reasoning_bytes),
+                    "model response byte limit exceeded"
+                );
                 self.shape.entry(id)?;
+                self.added_reasoning_bytes += bytes;
                 entry.insert(item.clone());
             }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let old = entry.get_mut();
+                let old_bytes = response_output::json_bytes(entry.get())?;
+                let mut updated = entry.get().clone();
                 anyhow::ensure!(
-                    old["encrypted_content"].is_null()
+                    updated["encrypted_content"].is_null()
                         || item["encrypted_content"].is_null()
-                        || old["encrypted_content"] == item["encrypted_content"],
+                        || updated["encrypted_content"] == item["encrypted_content"],
                     "conflicting encrypted reasoning snapshot"
                 );
-                if old["encrypted_content"].is_null() && !item["encrypted_content"].is_null() {
-                    old["encrypted_content"] = item["encrypted_content"].clone();
+                if updated["encrypted_content"].is_null() && !item["encrypted_content"].is_null() {
+                    updated["encrypted_content"] = item["encrypted_content"].clone();
                 }
                 for field in ["summary", "content"] {
                     if let Some(after) = item[field].as_array() {
-                        if let Some(before) = old[field].as_array() {
-                            anyhow::ensure!(
-                                after.len() >= before.len()
-                                    && before
-                                        .iter()
-                                        .zip(after)
-                                        .all(|(a, b)| a["type"] == b["type"]),
-                                "conflicting reasoning snapshot"
-                            );
+                        if let Some(before) = updated[field].as_array() {
+                            for (idx, b) in before.iter().enumerate() {
+                                if b["text"].as_str().is_some_and(|s| !s.is_empty()) {
+                                    anyhow::ensure!(
+                                        after.get(idx).is_some_and(|a| a["type"] == b["type"]),
+                                        "conflicting reasoning snapshot"
+                                    );
+                                }
+                            }
                         }
-                        if !after.is_empty() || old[field].is_null() {
-                            old[field] = item[field].clone();
+                        let after_has_nonempty = after
+                            .iter()
+                            .any(|p| p["text"].as_str().is_some_and(|s| !s.is_empty()));
+                        let before_has_nonempty = updated[field].as_array().is_some_and(|b| {
+                            b.iter()
+                                .any(|p| p["text"].as_str().is_some_and(|s| !s.is_empty()))
+                        });
+                        if after_has_nonempty
+                            || updated[field].is_null()
+                            || (!after.is_empty() && !before_has_nonempty)
+                        {
+                            updated[field] = item[field].clone();
                         }
                     }
                 }
+                let updated_bytes = response_output::json_bytes(&updated)?;
+                let next_total = self
+                    .added_reasoning_bytes
+                    .saturating_sub(old_bytes)
+                    .saturating_add(updated_bytes);
+                anyhow::ensure!(next_total <= limit, "model response byte limit exceeded");
+                self.added_reasoning_bytes = next_total;
+                *entry.get_mut() = updated;
             }
         }
         Ok(())
@@ -862,31 +905,6 @@ impl ResponsesDecoder {
             "invalid reasoning item ID"
         );
         ResponseStructure::part_len(index)?;
-        // 若此前收到过同 item_id 的 output_item.added 非空片段，先在增量/完成帧前合入校验。
-        let (field, part_type) = match kind {
-            ReasoningKind::Summary => ("summary", "summary_text"),
-            ReasoningKind::Text => ("content", "reasoning_text"),
-        };
-        if let Some(added_parts) = self
-            .added_reasoning
-            .get_mut(item_id)
-            .and_then(|v| v.as_object_mut())
-            .and_then(|obj| obj.remove(field))
-            .and_then(|v| v.as_array().cloned())
-        {
-            for (added_idx, part) in added_parts.iter().enumerate() {
-                if part["type"] == part_type {
-                    let added_text = part["text"]
-                        .as_str()
-                        .context("reasoning text must be a string")?;
-                    if !added_text.is_empty() {
-                        self.reasoning_part_inner(
-                            item_id, kind, added_idx, added_text, true, output,
-                        )?;
-                    }
-                }
-            }
-        }
         self.reasoning_part_inner(item_id, kind, index, text, snapshot, output)
     }
 

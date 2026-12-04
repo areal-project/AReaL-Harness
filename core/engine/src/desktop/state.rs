@@ -183,7 +183,7 @@ impl Engine {
             } else {
                 anchor_config
             };
-            let config = engine.freeze_configuration(config);
+            let mut config = engine.freeze_configuration(config);
             if config
                 .profile
                 .as_ref()
@@ -204,10 +204,34 @@ impl Engine {
             let item_count = prefix.iter().map(|t| t.items.len()).sum();
             let turn_count = prefix.len();
             let snapshot_limit = engine.fork_snapshot_limit();
-            let slot = {
+            let (slot, replay_recheck) = {
                 let _gate = engine.desktop.lifecycle.gate.lock().await;
-                engine.reserve_thread_slot().await?
+                let slot = engine.reserve_thread_slot().await?;
+                let mut recheck = None;
+                if request.target.is_some() {
+                    let before = config.clone();
+                    engine.refresh_live_config_under_gate(&mut config)?;
+                    config = engine.freeze_configuration(config);
+                    if config != before {
+                        let refreshed = engine
+                            .configured_model(&config)
+                            .map_err(|_| invalid("MODEL_CONTEXT_INCOMPATIBLE"))?;
+                        if !refreshed
+                            .capabilities()
+                            .supports_input(areal_protocol::Modality::Text)
+                        {
+                            return Err(invalid("MODEL_CONTEXT_INCOMPATIBLE"));
+                        }
+                        recheck = Some(refreshed);
+                    }
+                }
+                (slot, recheck)
             };
+            if let Some(refreshed) = replay_recheck {
+                engine
+                    .validate_fork_replay(prefix, refreshed.as_ref())
+                    .await?;
+            }
             #[cfg(test)]
             engine
                 .store
@@ -667,6 +691,15 @@ impl Engine {
             } else {
                 None
             };
+            // 在写入 accepted 提交前持生命周期门预占名额并向当前目录复核配置，使停服、容量或已移除模型的确定性拒绝不落为永久 UNKNOWN。
+            let root_slot = {
+                let _gate = engine.desktop.lifecycle.gate.lock().await;
+                let slot = engine.reserve_thread_slot().await?;
+                engine
+                    .refresh_live_config_under_gate(&mut data.configuration)
+                    .map_err(|error| Error::Rejected(Box::new(error)))?;
+                slot
+            };
             #[cfg(test)]
             engine
                 .desktop
@@ -687,13 +720,14 @@ impl Engine {
                 })?;
             }
             let (thread, _) = engine
-                .create_inner(
+                .create_inner_with_slot(
                     request.cwd.unwrap_or_else(|| engine.default_cwd()),
                     None,
                     request.first_input.map(|input| (input, engine.shutdown.child_token())),
                     request.dynamic_tools,
                     Some(host),
                     Some(data),
+                    Some(root_slot),
                 )
                 .await.map_err(|error| {
                     tracing::warn!(%error, request_id = %request.request_id, "thread creation remains unconfirmed");

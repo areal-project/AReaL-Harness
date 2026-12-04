@@ -206,7 +206,14 @@ async fn late_null_reasoning_summary_preserves_prior_summary_across_http_replay(
 #[tokio::test]
 async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_without_promoting_orphans()
  {
-    for mode in ["done", "added", "summary_text_done", "genuinely_empty"] {
+    for mode in [
+        "done",
+        "added",
+        "added_then_restreamed_deltas",
+        "summary_text_done",
+        "genuinely_empty",
+        "added_empty_placeholder",
+    ] {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let app = Router::new().route(
             "/",
@@ -275,6 +282,36 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                                 "encrypted_content": "opaque-confirmed-cipher"
                             }
                         })),
+                        "added_then_restreamed_deltas" => {
+                            events.push(json!({
+                                "type": "response.output_item.added",
+                                "output_index": 0,
+                                "item": {
+                                    "type": "reasoning",
+                                    "id": "rs-confirmed",
+                                    "summary": [{"type": "summary_text", "text": "First confirmed"}],
+                                    "encrypted_content": "opaque-confirmed-cipher"
+                                }
+                            }));
+                            events.push(json!({
+                                "type": "response.reasoning_summary_text.delta",
+                                "item_id": "rs-confirmed",
+                                "summary_index": 0,
+                                "delta": "First "
+                            }));
+                            events.push(json!({
+                                "type": "response.reasoning_summary_text.delta",
+                                "item_id": "rs-confirmed",
+                                "summary_index": 0,
+                                "delta": "confirmed part"
+                            }));
+                            events.push(json!({
+                                "type": "response.reasoning_summary_text.done",
+                                "item_id": "rs-confirmed",
+                                "summary_index": 1,
+                                "text": "Second confirmed part"
+                            }));
+                        }
                         "summary_text_done" => {
                             events.push(json!({
                                 "type": "response.output_item.added",
@@ -310,6 +347,16 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                             "item_id": "rs-confirmed",
                             "summary_index": 0,
                             "part": {"type": "summary_text", "text": ""}
+                        })),
+                        "added_empty_placeholder" => events.push(json!({
+                            "type": "response.output_item.added",
+                            "output_index": 0,
+                            "item": {
+                                "type": "reasoning",
+                                "id": "rs-confirmed",
+                                "summary": [{"type": "summary_text", "text": ""}],
+                                "encrypted_content": "opaque-confirmed-cipher"
+                            }
                         })),
                         _ => unreachable!(),
                     }
@@ -402,7 +449,7 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
         );
         let confirmed = &input[confirmed_pos];
         assert_eq!(confirmed["encrypted_content"], "opaque-confirmed-cipher");
-        let expected = if mode == "genuinely_empty" {
+        let expected = if matches!(mode, "genuinely_empty" | "added_empty_placeholder") {
             json!([])
         } else {
             json!([
@@ -416,4 +463,176 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
             confirmed["summary"]
         );
     }
+}
+
+#[tokio::test]
+async fn websocket_continuation_reuses_previous_response_id_across_null_terminal_reasoning_summary()
+{
+    use axum::{
+        extract::ws::{Message as WsMessage, WebSocketUpgrade},
+        routing::get,
+    };
+    use futures_util::StreamExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let handshakes = Arc::new(AtomicUsize::new(0));
+    let seen_handshakes = handshakes.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new().route(
+        "/",
+        get(move |ws: WebSocketUpgrade| {
+            let seen_handshakes = seen_handshakes.clone();
+            let tx = tx.clone();
+            async move {
+                seen_handshakes.fetch_add(1, Ordering::SeqCst);
+                ws.on_upgrade(move |mut socket| async move {
+                    let mut step = 0usize;
+                    while let Some(Ok(WsMessage::Text(raw))) = socket.next().await {
+                        let req: Value = serde_json::from_str(&raw).unwrap();
+                        tx.send(req).unwrap();
+                        if step == 0 {
+                            step += 1;
+                            let added = json!({
+                                "type": "response.output_item.added",
+                                "output_index": 0,
+                                "item": {
+                                    "type": "reasoning",
+                                    "id": "rs-ws-1",
+                                    "summary": [{"type": "summary_text", "text": "Plan step 1"}],
+                                    "encrypted_content": "ws-cipher-1"
+                                }
+                            });
+                            let call = json!({
+                                "type": "function_call",
+                                "id": "fc-ws-1",
+                                "call_id": "call-ws-1",
+                                "name": "echo_probe",
+                                "arguments": "{}",
+                                "status": "completed"
+                            });
+                            let completed = json!({
+                                "type": "response.completed",
+                                "response": {
+                                    "id": "resp_ws_1",
+                                    "status": "completed",
+                                    "output": [
+                                        {
+                                            "type": "reasoning",
+                                            "id": "rs-ws-1",
+                                            "summary": null,
+                                            "encrypted_content": null
+                                        },
+                                        call
+                                    ],
+                                    "usage": {"input_tokens": 10, "output_tokens": 5}
+                                }
+                            });
+                            socket
+                                .send(WsMessage::Text(added.to_string().into()))
+                                .await
+                                .unwrap();
+                            socket
+                                .send(WsMessage::Text(completed.to_string().into()))
+                                .await
+                                .unwrap();
+                        } else {
+                            let completed = json!({
+                                "type": "response.completed",
+                                "response": {
+                                    "id": "resp_ws_2",
+                                    "status": "completed",
+                                    "output": [{
+                                        "type": "message",
+                                        "id": "msg-ws-2",
+                                        "role": "assistant",
+                                        "status": "completed",
+                                        "content": [{"type": "output_text", "text": "Done.", "annotations": []}]
+                                    }],
+                                    "usage": {"input_tokens": 12, "output_tokens": 3}
+                                }
+                            });
+                            socket
+                                .send(WsMessage::Text(completed.to_string().into()))
+                                .await
+                                .unwrap();
+                            break;
+                        }
+                    }
+                })
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let data = tempfile::tempdir().unwrap();
+    let model = Arc::new(
+        HttpModel::with_protocol(endpoint, "fixture".into(), None, ModelProtocol::Responses)
+            .unwrap()
+            .with_options(areal_engine::model::ModelOptions {
+                responses_websocket: true,
+                ..Default::default()
+            })
+            .unwrap(),
+    );
+    struct EchoHost;
+    #[async_trait::async_trait]
+    impl areal_engine::tools::DynamicToolHost for EchoHost {
+        fn id(&self) -> &str {
+            "echo-host"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+            Ok(areal_protocol::DynamicToolResponse {
+                raw_mcp_result: None,
+                content_items: vec![areal_protocol::ToolContent::InputText {
+                    text: "probe-ok".into(),
+                }],
+                structured_content: None,
+                success: true,
+            })
+        }
+    }
+    let engine = Engine::open(data.path(), model, Limits::default()).unwrap();
+    let thread = engine
+        .create_with_tools(
+            "/fixture".into(),
+            vec![areal_protocol::ToolDefinition {
+                name: "echo_probe".into(),
+                description: "echo probe".into(),
+                input_schema: json!({"type": "object", "properties": {}}),
+                output_schema: None,
+            }],
+            Arc::new(EchoHost),
+        )
+        .await
+        .unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("ws-continuity")])
+        .await
+        .unwrap();
+    let settled = engine.wait(&thread.id).await.unwrap();
+    assert_eq!(
+        settled.turns[0].status,
+        areal_protocol::TurnStatus::Completed
+    );
+    let _first = rx.recv().await.unwrap();
+    let second = rx.recv().await.unwrap();
+    assert_eq!(
+        handshakes.load(Ordering::SeqCst),
+        1,
+        "WebSocket dropped and reconnected instead of reusing same-Turn socket"
+    );
+    assert_eq!(
+        second["previous_response_id"], "resp_ws_1",
+        "WebSocket continuation lost previous_response_id: {second}"
+    );
+    engine.shutdown().await;
+    server.abort();
 }

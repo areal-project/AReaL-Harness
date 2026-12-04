@@ -55,7 +55,7 @@ pub(super) struct PreparedThread {
     scratch: PendingScratch,
 }
 
-pub(super) struct ThreadSlot<'a>(&'a Engine);
+pub(crate) struct ThreadSlot<'a>(&'a Engine);
 
 impl Drop for ThreadSlot<'_> {
     fn drop(&mut self) {
@@ -181,20 +181,34 @@ impl Engine {
         host: Option<Arc<dyn tools::DynamicToolHost>>,
         desktop: Option<areal_protocol::desktop::DesktopState>,
     ) -> Result<(Thread, Option<Turn>)> {
+        self.create_inner_with_slot(cwd, parent, initial, dynamic_tools, host, desktop, None)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_inner_with_slot<'a>(
+        self: &'a Arc<Self>,
+        cwd: String,
+        parent: Option<ChildPreparation>,
+        initial: Option<(Vec<Input>, CancellationToken)>,
+        dynamic_tools: Vec<areal_protocol::ToolDefinition>,
+        host: Option<Arc<dyn tools::DynamicToolHost>>,
+        mut desktop: Option<areal_protocol::desktop::DesktopState>,
+        pre_reserved_slot: Option<ThreadSlot<'a>>,
+    ) -> Result<(Thread, Option<Turn>)> {
         let _admission = self.tasks.token();
         // 根创建没有其它执行 owner。与条件停服/配置切换原子登记；慢准备和写盘都在门外。
-        let root_slot = if parent.is_none() {
-            let _gate = self.desktop.lifecycle.gate.lock().await;
-            let slot = self.reserve_thread_slot().await?;
-            // 配置热重载可能在门前切换模型目录；持生命周期门复核显式模型引用仍然有效。
-            if let Some(d) = &desktop
-                && d.configuration.model.is_some()
-            {
-                self.configured_model(&d.configuration)?;
+        let root_slot = match pre_reserved_slot {
+            Some(slot) => Some(slot),
+            None if parent.is_none() => {
+                let _gate = self.desktop.lifecycle.gate.lock().await;
+                let slot = self.reserve_thread_slot().await?;
+                if let Some(d) = &mut desktop {
+                    self.refresh_live_config_under_gate(&mut d.configuration)?;
+                }
+                Some(slot)
             }
-            Some(slot)
-        } else {
-            None
+            None => None,
         };
         let PreparedThread {
             mut thread,
