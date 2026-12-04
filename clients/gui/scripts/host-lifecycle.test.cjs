@@ -2698,3 +2698,44 @@ test("unified recovery state clears offline handoff even with settled stopHost w
   assert.equal(initCalled, 1);
   await assert.rejects(readFile(handoffPath, "utf8"), { code: "ENOENT" });
 });
+
+test("external stayStopped blocks automatic startup and explicit reconnect resumes only that generation", async (t) => {
+  const f = await fixture(t);
+  const stoppedOp = { requestId: randomUUID(), hostId: f.hostId, generation: f.generation };
+  /** @type {Array<Record<string, unknown> | undefined>} */
+  const seenUpgradeOptions = [];
+  f.backend.initialize = async ({ upgradeOptions } = {}) => {
+    seenUpgradeOptions.push(upgradeOptions);
+    if (
+      upgradeOptions?.stoppedGeneration?.hostId === stoppedOp.hostId &&
+      upgradeOptions?.stoppedGeneration?.generation === stoppedOp.generation
+    ) {
+      f.backend.status = { connected: true };
+      f.backend.connectionState = { state: "ready" };
+      f.backend.stayStoppedTarget = null;
+      return;
+    }
+    const error = Object.assign(new Error("后台服务已停止，可按需重新连接"), {
+      code: "HOST_STOP_UNSETTLED",
+      recovery: { status: "reconcile", reason: "stayStopped", operation: stoppedOp },
+    });
+    f.backend.stayStoppedTarget = { hostId: stoppedOp.hostId, generation: stoppedOp.generation };
+    throw error;
+  };
+  await assert.rejects(f.backend.init({ automatic: true }), /后台服务已停止/);
+  assert.deepEqual(seenUpgradeOptions, [undefined]);
+  assert.deepEqual(f.backend.stayStoppedTarget, {
+    hostId: stoppedOp.hostId,
+    generation: stoppedOp.generation,
+  });
+  // 二次自动启动仍不得自动唤醒已停止的 Host。
+  await assert.rejects(f.backend.init({ automatic: true }), /后台服务已停止/);
+  assert.deepEqual(seenUpgradeOptions, [undefined, undefined]);
+  // 用户显式重新连接时仅放行该已停止代际，并清空 stayStoppedTarget。
+  await f.backend.init({ automatic: false });
+  assert.deepEqual(seenUpgradeOptions[2], {
+    stoppedGeneration: { hostId: stoppedOp.hostId, generation: stoppedOp.generation },
+  });
+  assert.equal(f.backend.status.connected, true);
+  assert.equal(f.backend.stayStoppedTarget, null);
+});

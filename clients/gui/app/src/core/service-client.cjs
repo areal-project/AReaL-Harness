@@ -179,6 +179,8 @@ class SharedCoreBackend {
     this.hostStopInFlight = undefined;
     /** @type {Map<string,Receipt>} */
     this.lifecycleReceipts = new Map();
+    /** @type {{hostId:string,generation:string}|null} */
+    this.stayStoppedTarget = null;
   }
   get saved() {
     return this.value.projects;
@@ -676,9 +678,14 @@ class SharedCoreBackend {
         }
       }
       this.reconnectBlocked = false;
+      const effectiveStoppedGeneration =
+        stoppedGeneration ??
+        (!automatic && this.stayStoppedTarget ? this.stayStoppedTarget : undefined);
       await this.initialize({
         recover: automatic,
-        ...(stoppedGeneration ? { upgradeOptions: { stoppedGeneration } } : {}),
+        ...(effectiveStoppedGeneration
+          ? { upgradeOptions: { stoppedGeneration: effectiveStoppedGeneration } }
+          : {}),
       });
       if (reconnectHost) {
         this.hostReferences.clear();
@@ -862,6 +869,7 @@ class SharedCoreBackend {
       }
       this.lifecycleError = null;
       this.offlineHandoff = null;
+      this.stayStoppedTarget = null;
       this.backendUpdate = completeUpgrade.deferred
         ? {
             state: "pending",
@@ -890,6 +898,17 @@ class SharedCoreBackend {
       } else {
         this.offlineHandoff = null;
       }
+      const recovery = record(error) && record(error.recovery) ? error.recovery : null;
+      const stoppedOp =
+        recovery?.reason === "stayStopped" && record(recovery.operation)
+          ? recovery.operation
+          : null;
+      this.stayStoppedTarget =
+        stoppedOp &&
+        typeof stoppedOp.hostId === "string" &&
+        typeof stoppedOp.generation === "string"
+          ? { hostId: stoppedOp.hostId, generation: stoppedOp.generation }
+          : null;
       throw error;
     } finally {
       this.setStartupStage(undefined);

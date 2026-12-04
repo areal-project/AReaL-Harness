@@ -167,18 +167,23 @@ async function ensureDesktopHost(client, options) {
   }
   if (result.status !== "readyToAttach" && result.status !== "deferredAttach") {
     const offline = result.status === "decision" && result.reason === "offlineUnconfirmed";
+    const stayStopped = result.status === "reconcile" && result.reason === "stayStopped";
     throw Object.assign(
       new Error(
         offline
           ? "旧后台已离线，交接尚未确认"
-          : `后台交接尚未完成（${result.reason}），请核对原操作`,
+          : stayStopped
+            ? "后台服务已停止，可按需重新连接"
+            : `后台交接尚未完成（${result.reason}），请核对原操作`,
       ),
       {
         code: offline
           ? "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE"
           : result.reason === "activeTasks"
             ? "HOST_STOP_BLOCKED"
-            : "HOST_STOP_UNSETTLED",
+            : result.reason === "stopping"
+              ? "HOST_STOP_IN_PROGRESS"
+              : "HOST_STOP_UNSETTLED",
         handoff: "handoff" in result ? result.handoff : undefined,
         recovery: result,
       },
