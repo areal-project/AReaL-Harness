@@ -21,6 +21,7 @@ import {
   turnSettlementMessage,
 } from "./conversationPresentation.js";
 import { turnTimelineNotices } from "./conversationEvents.js";
+import { hasTraceProgressSteps } from "./ConversationTimeline.js";
 
 const intl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] });
 const t: Translate = (id, values) => intl.formatMessage({ id }, values);
@@ -828,5 +829,83 @@ describe("Timeline notice anchoring", () => {
         trace: { activities: [{ id: "c1", kind: "compaction", status: "running" }] },
       }),
     ).toBe("正在压缩上下文…");
+  });
+
+  it("formats built-in tool_program/tool_search cleanly, separates user approval denial from failures, and omits awaiting tools from past-tense summaries", () => {
+    const prog = {
+      type: "dynamicToolCall",
+      tool: "tool_program",
+      status: "completed",
+      success: true,
+    };
+    const search = {
+      type: "dynamicToolCall",
+      tool: "tool_search",
+      status: "completed",
+      success: true,
+    };
+    expect(toolActionText(prog, "done", t)).toBe("已批量执行操作");
+    expect(toolActionText(search, "done", t)).toBe("已查找工具");
+    expect(activityRunLabel({ key: "工具", items: [prog, search] }, t, "completed")).not.toContain(
+      "tool_program",
+    );
+
+    const awaitingEdit = {
+      type: "dynamicToolCall",
+      tool: "edit_file",
+      status: "inProgress",
+      awaitingApproval: true,
+      arguments: { path: "src/math.ts" },
+    };
+    expect(activityRunLabel({ key: "工具", items: [awaitingEdit] }, t, "inProgress")).toBe(
+      "等待你批准",
+    );
+    expect(activityRunLabel({ key: "工具", items: [search, awaitingEdit] }, t, "inProgress")).toBe(
+      "已探索",
+    );
+
+    const userDenied = {
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "failed",
+      success: false,
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            error: { code: "PERMISSION_DENIED", message: "tool approval denied" },
+          }),
+        },
+      ],
+    };
+    expect(toolPresentation(userDenied)).toMatchObject({
+      failed: false,
+      state: "denied",
+      status: "已拒绝",
+    });
+    expect(executionOutcome([userDenied], "completed").failures).toBe(0);
+    expect(activityRunLabel({ key: "工具", items: [userDenied] }, t, "completed")).toBe(
+      "已运行命令",
+    );
+  });
+
+  it("keeps an interrupted prose-only turn's partial commentary reply outside TurnProgress and uses settled stop copy", () => {
+    const groups = progressGroups(
+      [
+        { id: "u1", type: "userMessage" },
+        { id: "a1", type: "agentMessage", phase: "commentary", text: "部分输出" },
+      ],
+      "turn-interrupted",
+      undefined,
+      "a1",
+    );
+    expect(groups.some((group) => group.progress)).toBe(false);
+    expect(
+      hasTraceProgressSteps({
+        status: "interrupted",
+        trace: { activities: [{ id: "m1", kind: "model", label: "demo", status: "unknown" }] },
+      }),
+    ).toBe(false);
+    expect(t("chat.timeline.interruption.stop")).toBe("本轮已停止。");
   });
 });

@@ -57,8 +57,8 @@ export const timelineMessages = {
     en: "This turn was interrupted. No specific cause was recorded.",
   },
   "chat.timeline.interruption.stop": {
-    "zh-CN": "已收到本轮的停止请求。",
-    en: "A request to stop this turn was received.",
+    "zh-CN": "本轮已停止。",
+    en: "This turn was stopped.",
   },
   "chat.timeline.interruption.managed": {
     "zh-CN": "执行控制器请求停止本轮。",

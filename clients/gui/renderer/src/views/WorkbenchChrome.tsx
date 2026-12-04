@@ -28,6 +28,7 @@ import { type PlatformServices } from "../services.js";
 import { SettingsPluginIcon } from "../settings/settingsNavIcons.js";
 import { useLabsFeature } from "../settings/labsFeatures.js";
 import { useGuardedNavigation } from "../settings/UnsavedChanges.js";
+import { projectUserState } from "../state/userStates.js";
 import { useTaskWorkspace } from "../state/taskWorkspace.js";
 import { useSessionNavigation } from "../state/useSessionNavigation.js";
 import { useWorkbenchSurfaces } from "../state/useWorkbenchSurfaces.js";
@@ -325,11 +326,12 @@ export function ConversationHeader({
   const { requestReview: setReviewRequest, openFile } = documents;
   const [persistedSideIds, setPersistedSideIds] = useState<string[]>([]);
   const sideTabCount = panelTabs.filter((tabId) => tabId.startsWith("side:")).length;
+  const projectCanAct = project ? projectUserState(project).canAct : false;
   useEffect(() => {
     if (
       !project?.id ||
       !thread?.id ||
-      !project.state?.connected ||
+      !projectCanAct ||
       thread.parentThreadId ||
       thread.conversation?.kind === "side"
     ) {
@@ -358,7 +360,7 @@ export function ConversationHeader({
     };
   }, [
     project?.id,
-    project?.state?.connected,
+    projectCanAct,
     project?.core?.connectionGeneration,
     thread?.id,
     thread?.parentThreadId,

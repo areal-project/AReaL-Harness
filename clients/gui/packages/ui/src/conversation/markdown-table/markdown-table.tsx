@@ -928,7 +928,9 @@ export function MarkdownTable({
       >
         <div
           className={cn(
-            "min-w-full w-max",
+            // 默认按阅读列宽度排版，避免 3–5 列文字表因 w-max 强制单行撑宽裁切末列；
+            // 仅在用户主动开启增强宽表滚动时按内容自然宽展开至 contentViewportMaxWidth。
+            expandedScrollEnabled ? "min-w-full w-max" : "w-full",
             viewportLeftOffset <= 0 &&
               "transition-[max-width] duration-(--motion-normal) ease-(--ease-standard) motion-reduce:transition-none",
           )}
@@ -967,7 +969,8 @@ export function MarkdownTable({
               <table
                 ref={tableRef}
                 className={cn(
-                  "w-max min-w-full border-separate border-spacing-0 text-ui-base",
+                  expandedScrollEnabled ? "w-max min-w-full" : "w-full",
+                  "border-separate border-spacing-0 text-ui-base",
                   className,
                 )}
                 {...props}
@@ -1078,10 +1081,10 @@ function MarkdownTableEdgeShadow({
     <div
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute inset-y-0 z-10 w-6",
+        "pointer-events-none absolute inset-y-0 z-10 w-8",
         side === "left"
-          ? "left-0 rounded-l-xl shadow-[inset_12px_0_12px_-12px_color-mix(in_srgb,black_15%,transparent)]"
-          : "right-0 rounded-r-xl shadow-[inset_-12px_0_12px_-12px_color-mix(in_srgb,black_15%,transparent)]",
+          ? "left-0 rounded-l-xl bg-linear-to-r from-background/85 to-transparent"
+          : "right-0 rounded-r-xl bg-linear-to-l from-background/85 to-transparent",
       )}
       data-markdown-table-edge-shadow={side}
     />
