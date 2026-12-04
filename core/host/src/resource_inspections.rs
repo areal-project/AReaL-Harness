@@ -235,7 +235,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, request: &Value) -> Resu
         .unwrap_or(request["operation"] == "status");
     let bindings = host
         .migration
-        .remote_bindings(source, &host.registrations())?;
+        .workbench_bindings(source, &host.registrations())?;
     let mut rows = Vec::new();
     let mut safe = true;
     for (canonical, alias) in bindings {

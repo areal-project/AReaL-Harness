@@ -141,8 +141,8 @@ pub(super) async fn resolve_project_scope(
     let project_id = identifier(request.get("projectId"))?;
     let home = library_store::source_home(host, source)?;
     let saved = worktree_catalog::saved_projects(&home)?;
-    let (logical, alias) = if let Some(original) = saved.iter().find(|row| row["id"] == project_id)
-    {
+    let original = saved.iter().find(|row| row["id"] == project_id);
+    let (logical, alias) = if let Some(original) = original {
         let logical = original["logicalProjectId"]
             .as_str()
             .unwrap_or(project_id)
@@ -256,13 +256,22 @@ pub(super) async fn resolve_project_scope(
         }
         (logical, alias)
     } else {
-        ensure!(
-            source == "host",
-            crate::wire::error("COMMAND_FAILED", "未知工作区")
-        );
         (project_id.to_owned(), project_id.to_owned())
     };
     let registration = worktree_catalog::project(host, source, &alias)?;
+    if original.is_none() && source != "host" {
+        ensure!(
+            registration.project_id == project_id
+                && matches!(registration.source, crate::ProjectSource::Cli),
+            crate::wire::error("COMMAND_FAILED", "未知工作区")
+        );
+        for field in ["logicalProjectId", "executionProjectId"] {
+            ensure!(
+                request.get(field).is_none_or(|id| id == project_id),
+                crate::wire::error("COMMAND_FAILED", "执行工作区不属于此逻辑项目")
+            );
+        }
+    }
     if ensure_running {
         ensure_project(host, &registration.project_id).await?;
     }

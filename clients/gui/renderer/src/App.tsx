@@ -344,6 +344,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     initialReleased,
   ]);
   useEffect(session.synchronizeSelection, [
+    projectId,
     project?.id,
     selectionReady,
     snapshot.connection?.state,

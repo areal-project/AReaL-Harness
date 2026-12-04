@@ -188,6 +188,15 @@ pub(crate) struct Migration {
     guards: RefCell<BTreeMap<PathBuf, SourceGuard>>,
     pub vault: vault::Vault,
 }
+fn remote_fallback_id(registration: &ProjectRegistration) -> String {
+    storage::digest(format!("host:{}", registration.project_id).as_bytes())[..24].to_owned()
+}
+fn workbench_fallback_id(registration: &ProjectRegistration) -> String {
+    match registration.source {
+        ProjectSource::Cli => registration.project_id.clone(),
+        ProjectSource::Gui { .. } => remote_fallback_id(registration),
+    }
+}
 impl Migration {
     pub(crate) fn operation_offline(home: &Path, id: &str) -> Result<Option<Value>> {
         wire::request_id(id)?;
@@ -1492,10 +1501,26 @@ impl Migration {
         }
         Ok(projects)
     }
+    /// 工作台使用项目登记身份；远程配对授权另外保留已发出的设备别名。
+    pub(crate) fn workbench_bindings(
+        &self,
+        source_id: &str,
+        current: &[ProjectRegistration],
+    ) -> Result<Vec<(String, String)>> {
+        self.source_bindings(source_id, current, workbench_fallback_id)
+    }
     pub(crate) fn remote_bindings(
         &self,
         source_id: &str,
         current: &[ProjectRegistration],
+    ) -> Result<Vec<(String, String)>> {
+        self.source_bindings(source_id, current, remote_fallback_id)
+    }
+    fn source_bindings(
+        &self,
+        source_id: &str,
+        current: &[ProjectRegistration],
+        fallback: fn(&ProjectRegistration) -> String,
     ) -> Result<Vec<(String, String)>> {
         let mut selected = None;
         for record in self.records()? {
@@ -1535,9 +1560,7 @@ impl Migration {
                 .iter()
                 .any(|(id, _)| id == &registration.project_id)
             {
-                let alias = storage::digest(format!("host:{}", registration.project_id).as_bytes())
-                    [..24]
-                    .to_owned();
+                let alias = fallback(registration);
                 ensure!(!aliases.contains(&alias), "Host project alias collision");
                 aliases.push(alias.clone());
                 bindings.push((registration.project_id.clone(), alias));
@@ -1881,11 +1904,7 @@ impl Migration {
                 let alias = binding
                     .map(|binding| binding.alias.legacy_project_id.clone())
                     .or_else(|| own_alias.clone())
-                    .unwrap_or_else(|| {
-                        storage::digest(format!("host:{}", registration.project_id).as_bytes())
-                            [..24]
-                            .to_owned()
-                    });
+                    .unwrap_or_else(|| workbench_fallback_id(registration));
                 ensure!(
                     aliases.insert(alias.clone()),
                     "sourceConflict: navigation alias collision"
@@ -2864,10 +2883,7 @@ mod tests {
             Some(current[0].project_id.as_str())
         );
         assert!(!sources[0].bindings[2].owned);
-        assert_eq!(
-            sources[0].bindings[2].alias,
-            storage::digest(b"host:cli-project")[..24]
-        );
+        assert_eq!(sources[0].bindings[2].alias, current[2].project_id);
         assert!(
             f.migration.navigation_sources(&[]).unwrap()[0]
                 .bindings

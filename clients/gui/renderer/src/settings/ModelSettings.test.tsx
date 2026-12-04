@@ -1,8 +1,25 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactNode, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const credential = vi.hoisted(() => ({ state: "unavailable", selected: false }));
+const credential = vi.hoisted(() => ({
+  state: "unavailable",
+  selected: false,
+  application: "applied",
+  refresh: vi.fn(),
+  probe: undefined as (() => void) | undefined,
+}));
+vi.mock("../components/ui/button.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../components/ui/button.js")>();
+  return {
+    ...original,
+    Button: (props: ComponentProps<typeof original.Button>) => {
+      if (props.children === "settings.modelSettings.testConnection" && !props.disabled)
+        credential.probe = props.onClick as (() => void) | undefined;
+      return createElement(original.Button, props);
+    },
+  };
+});
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof import("react")>();
@@ -48,17 +65,18 @@ vi.mock("./common.js", async (importOriginal) => {
             name: "Provider",
             enabled: true,
             apiKeyEnv: "API_KEY",
-            models: [],
+            models: [{ id: "model", enabled: true }],
             parameters: {},
             protocol: "responses",
             baseUrl: "https://example.com",
           },
         ],
         credentialStates: { provider: credential.state },
+        application: { kind: credential.application, message: "old application failure" },
         credentialErrors: { provider: "storageLocked" },
       },
       loading: false,
-      refresh: vi.fn(),
+      refresh: credential.refresh,
       accept: vi.fn(),
     }),
   };
@@ -70,6 +88,10 @@ import { catalogs } from "../i18n/messages.js";
 
 beforeEach(() => {
   credential.selected = false;
+  credential.state = "unavailable";
+  credential.application = "applied";
+  credential.probe = undefined;
+  credential.refresh.mockReset();
 });
 
 it("defaults a new model to five thinking levels and enables vision input", () => {
@@ -96,9 +118,38 @@ it("defaults a new model to five thinking levels and enables vision input", () =
 describe("locked provider credential", () => {
   it("shows the recovery status in the provider and API key area", () => {
     const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
-    expect(markup.match(/settings\.modelSettings\.keychainLocked/g)).toHaveLength(2);
-    expect(markup).not.toContain("settings.modelSettings.missingCredentials");
+    expect(markup.match(/settings\.modelSettings\.keychainLocked/g)).toHaveLength(3);
+    expect(markup).not.toContain("settings.modelSettings.connectionConfigured");
+    expect(markup).toMatch(
+      /<button[^>]*disabled[^>]*>settings\.modelSettings\.testConnection<\/button>/,
+    );
   });
+});
+
+it("refreshes application status after a successful provider probe", async () => {
+  credential.state = "available";
+  credential.application = "failed";
+  credential.refresh.mockImplementation(async () => {
+    credential.application = "applied";
+  });
+  const action = vi.fn().mockResolvedValue({ networkRoute: "direct" });
+  const render = () => {
+    credential.selected = false;
+    return renderToStaticMarkup(createElement(ModelSettings, { action }));
+  };
+  expect(render()).toContain("settings.modelSettings.retryApply");
+  credential.probe!();
+  await vi.waitFor(() => expect(credential.refresh).toHaveBeenCalledOnce());
+  expect(action).toHaveBeenCalledWith("providers", {
+    operation: "probe",
+    id: "provider",
+    model: "model",
+  });
+  const recovered = render();
+  expect(recovered).toContain("settings.modelSettings.available");
+  expect(recovered).not.toContain("settings.modelSettings.retryApply");
+  expect(recovered).not.toContain("old application failure");
+  expect(recovered).not.toContain("settings.modelSettings.keychainLocked");
 });
 
 describe("unchecked provider credential", () => {

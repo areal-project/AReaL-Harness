@@ -196,30 +196,33 @@ export function ModelSettings({
   const baseline = items.find((item) => item.id === selected);
   const apiKeyConfigured =
     !!provider?.id && state.value?.credentialStates?.[provider.id] === "available";
+  const canProbe =
+    provider?.enabled &&
+    (authentication === "none" || (key === undefined ? apiKeyConfigured : !!key.trim()));
   // 开关与输入框是草稿；状态只投影 Core 的已保存目录和凭据诊断。
   const credentialErrors = (
     state.value as typeof state.value & { credentialErrors?: Record<string, string> }
   )?.credentialErrors;
-  const providerCredentialError =
-    provider?.id && state.value?.credentialStates?.[provider.id] !== "checking"
-      ? credentialErrors?.[provider.id]
-      : undefined;
+  const credentialError = (id: string) =>
+    state.value?.credentialStates?.[id] === "unavailable" ? credentialErrors?.[id] : undefined;
+  const providerCredentialError = provider?.id ? credentialError(provider.id) : undefined;
   const savedStatus = (item?: Data) =>
     !item
       ? t("settings.modelSettings.unsaved")
       : !item.enabled
         ? t("settings.modelSettings.disabled")
-        : state.value?.credentialStates?.[item.id] === "checking"
+        : state.value?.credentialStates?.[item.id] === "checking" ||
+            (item.apiKeyEnv && !state.value?.credentialStates?.[item.id])
           ? t("settings.modelSettings.checkingCredentials")
-          : credentialErrors?.[item.id] === "migrationPending"
+          : credentialError(item.id) === "migrationPending"
             ? t("settings.modelSettings.credentialMigrating")
-            : credentialErrors?.[item.id] === "storageAuthorizationRequired"
+            : credentialError(item.id) === "storageAuthorizationRequired"
               ? t("settings.modelSettings.keychainAuthorizationRequired")
-              : credentialErrors?.[item.id] === "checkUnavailable"
+              : credentialError(item.id) === "checkUnavailable"
                 ? t("settings.modelSettings.credentialCheckUnavailable")
-                : credentialErrors?.[item.id] === "storageLocked"
+                : credentialError(item.id) === "storageLocked"
                   ? t("settings.modelSettings.keychainLocked")
-                  : credentialErrors?.[item.id] === "storageMissing"
+                  : credentialError(item.id) === "storageMissing"
                     ? t("settings.modelSettings.storedCredentialMissing")
                     : state.value?.credentialStates?.[item.id] === "unavailable"
                       ? t("settings.modelSettings.missingCredentials")
@@ -267,6 +270,7 @@ export function ModelSettings({
   const testModel = (model: string) =>
     saveThen(async (saved) => {
       const result = await api({ operation: "probe", id: saved.id, model });
+      await state.refresh();
       setProbe((previous) => ({ ...previous, [model]: true }));
       setMessage({
         id:
@@ -701,15 +705,11 @@ export function ModelSettings({
                 <div className="provider-model-section">
                   <div className="provider-connection-summary">
                     <span>
-                      {dirty
-                        ? t("settings.modelSettings.unsavedChanges")
-                        : t("settings.modelSettings.connectionConfigured")}
+                      {dirty ? t("settings.modelSettings.unsavedChanges") : savedStatus(baseline)}
                     </span>
                     <Button
                       variant="outline"
-                      disabled={
-                        busy || !provider.enabled || !provider.models.some((m: Data) => m.enabled)
-                      }
+                      disabled={busy || !canProbe || !provider.models.some((m: Data) => m.enabled)}
                       onClick={() =>
                         void testModel(provider.models.find((model: Data) => model.enabled).id)
                       }
@@ -873,7 +873,7 @@ export function ModelSettings({
                                 aria-label={t("settings.modelSettings.testModelValue", {
                                   value0: model.id,
                                 })}
-                                disabled={busy || !provider.enabled || !model.enabled}
+                                disabled={busy || !canProbe || !model.enabled}
                                 onClick={() => void testModel(model.id)}
                               >
                                 <Unplug size={14} />

@@ -188,7 +188,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
         .collect();
     let matching: Vec<_> = host
         .migration
-        .remote_bindings(source, &registrations)?
+        .workbench_bindings(source, &registrations)?
         .into_iter()
         .filter(|(_, name)| name == &alias)
         .collect();
@@ -241,16 +241,21 @@ pub(super) fn project(host: &Host, source: &str, alias: &str) -> Result<ProjectR
         .values()
         .map(|slot| slot.registration.clone())
         .collect();
-    let matches: Vec<_> = host
-        .migration
-        .remote_bindings(source, &registrations)?
-        .into_iter()
-        .filter(|(_, name)| name == alias)
-        .collect();
-    ensure!(matches.len() == 1, "RESOURCE_UNAVAILABLE");
+    // 设备授权和已落盘的引用仍使用来源别名；原生 CLI 工作区同时可用其登记 ID 定位。
+    let bindings = if registrations
+        .iter()
+        .any(|r| r.project_id == alias && matches!(r.source, ProjectSource::Cli))
+    {
+        host.migration.workbench_bindings(source, &registrations)?
+    } else {
+        host.migration.remote_bindings(source, &registrations)?
+    };
+    let mut matches = bindings.iter().filter(|(_, name)| name == alias);
+    let (id, _) = matches.next().context("RESOURCE_UNAVAILABLE")?;
+    ensure!(matches.next().is_none(), "RESOURCE_UNAVAILABLE");
     registrations
         .into_iter()
-        .find(|registration| registration.project_id == matches[0].0)
+        .find(|r| &r.project_id == id)
         .context("RESOURCE_UNAVAILABLE")
 }
 

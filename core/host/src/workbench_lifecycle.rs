@@ -148,7 +148,14 @@ fn bindings(host: &Host, source: &str) -> Result<BTreeMap<String, String>> {
         .collect();
     let mut result = BTreeMap::new();
     for (canonical, alias) in host.migration.remote_bindings(source, &registrations)? {
-        ensure!(result.insert(alias, canonical).is_none(), "RESYNC_REQUIRED");
+        result.insert(alias, canonical);
+    }
+    for (canonical, alias) in host.migration.workbench_bindings(source, &registrations)? {
+        ensure!(
+            result.get(&alias).is_none_or(|id| id == &canonical),
+            "RESYNC_REQUIRED"
+        );
+        result.insert(alias, canonical);
     }
     Ok(result)
 }

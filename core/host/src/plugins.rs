@@ -461,7 +461,7 @@ pub(super) fn backend_project_id(host: &Host, alias: &str) -> Result<String> {
         .collect();
     let mut ids = host
         .migration
-        .remote_bindings(&source, &registrations)?
+        .workbench_bindings(&source, &registrations)?
         .into_iter()
         .filter(|(_, bound)| bound == alias);
     let (id, _) = ids.next().context("RESOURCE_UNAVAILABLE")?;

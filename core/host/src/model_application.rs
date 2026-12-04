@@ -130,6 +130,12 @@ struct Desired {
     document: areal_config::models::ModelConfiguration,
     stamp: Value,
 }
+impl Desired {
+    // 环境凭据可用性影响本代的重查；已持久化的配置意图和回执继续使用原输入标识。
+    fn check_stamp(&self) -> Value {
+        json!([self.stamp, self.document.credential_states])
+    }
+}
 fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
     let registration = host.slots.borrow()[&session.project_id]
         .registration
@@ -178,20 +184,27 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
     }))
 }
 
+fn credential_application(revision: &str, ready: bool) -> Value {
+    if ready {
+        json!({"kind":"applied","revision":revision})
+    } else {
+        json!({"kind":"failed","revision":revision,"message":"配置已载入，但 Core 尚未确认供应商凭据可用。"})
+    }
+}
+
 async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     session.require_current(host)?;
     let Some(desired) = desired(host, session)? else {
         return Ok(());
     };
     let target = &desired.document.revision;
+    let check_stamp = desired.check_stamp();
     if session
         .model_application
         .retry
         .borrow()
         .as_ref()
-        .is_some_and(|(stamp, at)| {
-            *stamp == desired.stamp && at.elapsed() < Duration::from_secs(30)
-        })
+        .is_some_and(|(stamp, at)| *stamp == check_stamp && at.elapsed() < Duration::from_secs(30))
     {
         return Ok(());
     }
@@ -207,7 +220,7 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
             let _ = reconcile_original(host, session, record).await?;
         }
     }
-    if session.model_application.settled.borrow().as_ref() == Some(&desired.stamp)
+    if session.model_application.settled.borrow().as_ref() == Some(&check_stamp)
         && matches!(
             session.model_application.read()["kind"].as_str(),
             Some("applied" | "failed")
@@ -279,7 +292,7 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     }
     session.require_current(host)?;
     ensure!(
-        self::desired(host, session)?.is_some_and(|current| current.stamp == desired.stamp),
+        self::desired(host, session)?.is_some_and(|current| current.check_stamp() == check_stamp),
         "RESYNC_REQUIRED"
     );
     let default_provider = desired
@@ -307,13 +320,24 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
                 !expected_available || proof["credentialStates"][&provider.id] == "available"
             })
     };
-    let ready = credentials_synced(&proof);
-    if proof["applied"]["revision"] == *target && ready {
-        *session.model_application.settled.borrow_mut() = Some(desired.stamp.clone());
-        session
-            .model_application
-            .publish(host, json!({"kind":"applied","revision":target}));
-        return Ok(());
+    if proof["applied"]["revision"] == *target {
+        let ready = credentials_synced(&proof);
+        // 同一版本只有补交缺失的存储凭据才需要 apply。空操作会再次广播目录变更。
+        let can_supply_key = desired.document.data.iter().any(|provider| {
+            provider.enabled
+                && provider
+                    .api_key_env
+                    .as_ref()
+                    .is_some_and(|key| credentials.contains_key(key))
+                && proof["credentialStates"][&provider.id] != "available"
+        });
+        if ready || !can_supply_key {
+            *session.model_application.settled.borrow_mut() = Some(check_stamp);
+            session
+                .model_application
+                .publish(host, credential_application(target, ready));
+            return Ok(());
+        }
     }
     if desired
         .document
@@ -350,7 +374,7 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
         return Ok(());
     }
     ensure!(
-        self::desired(host, session)?.is_some_and(|current| current.stamp == desired.stamp),
+        self::desired(host, session)?.is_some_and(|current| current.check_stamp() == check_stamp),
         "RESYNC_REQUIRED"
     );
     let id = uuid::Uuid::new_v4().to_string();
@@ -374,13 +398,8 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     } else if outcome["response"].get("result").is_some() {
         let proof = &outcome["response"]["result"];
         let ready = credentials_synced(proof);
-        if ready {
-            *session.model_application.settled.borrow_mut() = Some(desired.stamp.clone());
-            json!({"kind":"applied","revision":target})
-        } else {
-            *session.model_application.settled.borrow_mut() = Some(desired.stamp.clone());
-            json!({"kind":"failed","revision":target,"message":"配置已载入，但 Core 尚未确认供应商凭据可用。"})
-        }
+        *session.model_application.settled.borrow_mut() = Some(check_stamp);
+        credential_application(target, ready)
     } else if outcome["response"]["error"]["data"]["reason"] == "MODEL_CONFIGURATION_BUSY" {
         json!({"kind":"deferred","revision":target,"reason":"busy"})
     } else {
@@ -408,7 +427,7 @@ pub(super) async fn run(host: Rc<Host>, session: Rc<CoreSession>) {
                     json!({"kind":"unknown","revision":current.document.revision}),
                 );
                 *session.model_application.retry.borrow_mut() =
-                    Some((current.stamp, tokio::time::Instant::now()));
+                    Some((current.check_stamp(), tokio::time::Instant::now()));
             }
         }
         tokio::select! {

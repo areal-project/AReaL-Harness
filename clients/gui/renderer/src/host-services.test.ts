@@ -21,6 +21,7 @@ import { PlatformReadProvider } from "./PlatformReadContext.js";
 import { useConversationHistory } from "./ConversationHistory.js";
 import { draftModelOptions, draftModelSelection } from "./lib/draftModelSelection.js";
 import { resolveDraftProfile } from "./ProfileDetails.js";
+import { restoredCliProjectId } from "./state/useSessionNavigation.js";
 import { recoveredOutcome } from "./recoveryPresentation.js";
 import { ProjectMigrationNotice } from "./views/ProjectMigrationNotice.js";
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
@@ -2047,6 +2048,52 @@ describe("Host renderer read authority", () => {
       expect((await services.snapshot()).projects[0].state.threads.child).toBeUndefined();
     } finally {
       release();
+    }
+  });
+  it("reopens the live CLI selection with the same project ID after a full shell reload", async () => {
+    const id = crypto.randomUUID();
+    const cli = { ...project, projectId: id, alias: undefined };
+    const refreshed = {
+      ...navigation,
+      bindings: [...navigation.bindings, { projectId: id, alias: id, projectless: false }],
+    };
+    const live = transport();
+    const first = createHostReadServices(undefined, options(live.factory));
+    const reload = transport(observation, undefined, {
+      projects: [project, cli],
+      navigation: [refreshed],
+    });
+    const second = createHostReadServices(undefined, options(reload.factory));
+    try {
+      await until(first);
+      live.send({
+        ...connection,
+        event: "shell.updated",
+        subscriptionId: "shell",
+        sequence: 1,
+        delta: { projects: { upsert: [cli], remove: [] }, navigation: { upsert: [], remove: [] } },
+      });
+      const selection = (await first.snapshot()).projects.find(
+        (row) => row.hostProjectId === id,
+      )!.id;
+      expect(selection).toBe(id);
+      await until(second);
+      const bytes = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`host:${id}`)),
+      );
+      const oldSelection = Buffer.from(bytes).toString("hex").slice(0, 24);
+      expect(await restoredCliProjectId(oldSelection, (await second.snapshot()).projects)).toBe(
+        selection,
+      );
+      await second.reads!.selectSession({ projectId: selection, threadId: "thread" });
+      const restored = (await second.snapshot()).projects.find((row) => row.id === selection);
+      expect(restored?.state.threads.thread.executionProjectId).toBe(id);
+      expect(reload.requests.find((row) => row.method === "session.open")?.context?.projectId).toBe(
+        id,
+      );
+    } finally {
+      disposeHostReadServices(first);
+      disposeHostReadServices(second);
     }
   });
   it("uses the requested GUI source instead of another source's preferences", async () => {

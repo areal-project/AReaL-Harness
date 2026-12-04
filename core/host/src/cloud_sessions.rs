@@ -226,7 +226,14 @@ impl CloudSessions {
         let row = self.record(host, source, record)?;
         let alias = required(&row, "projectId")?;
         let logical = worktree_catalog::project(host, source, alias)?;
-        Ok((source.into(), logical.project_id, alias.into()))
+        let grant_alias = host
+            .migration
+            .remote_bindings(source, std::slice::from_ref(&logical))?
+            .into_iter()
+            .find(|(id, _)| id == &logical.project_id)
+            .context("RESOURCE_UNAVAILABLE")?
+            .1;
+        Ok((source.into(), logical.project_id, grant_alias))
     }
     pub(super) fn bound_thread(&self, host: &Host, id: &str, thread: &str) -> Result<()> {
         let (source, record) = parts(id)?;

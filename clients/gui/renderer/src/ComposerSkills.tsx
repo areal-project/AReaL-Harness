@@ -2,7 +2,7 @@ import { DelayedVisible } from "@areal/ui";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { Button } from "@areal/ui";
 import { composerDraftStorage } from "./composerDraftStorage.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
 import { CloseIcon } from "./interfaceIcons.js";
@@ -85,6 +85,28 @@ export function transferComposerSkills(from: string, to: string) {
   const value = composerDraftStorage.getItem(`${from}:skills`);
   if (value) composerDraftStorage.setItem(`${to}:skills`, value);
 }
+// 同一目录的连续配置失效只读最新版本。切换执行归属与手动刷新可立即读取。
+export function scheduleComposerSkillsRead(
+  previous: { owner: string; revision: number; started: number },
+  owner: string,
+  revision: number,
+  read: () => void,
+) {
+  const start = () => {
+    Object.assign(previous, { owner, revision, started: performance.now() });
+    read();
+  };
+  const remaining =
+    previous.owner === owner && previous.revision === revision
+      ? 1000 - (performance.now() - previous.started)
+      : 0;
+  if (remaining > 0) {
+    const timer = setTimeout(start, remaining);
+    return () => clearTimeout(timer);
+  }
+  start();
+  return () => {};
+}
 export function useComposerSkills({
   project,
   threadId,
@@ -108,6 +130,7 @@ export function useComposerSkills({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
+  const lastRead = useRef({ owner: "", revision: 0, started: 0 });
   useEffect(() => {
     const read = () => {
       try {
@@ -130,7 +153,7 @@ export function useComposerSkills({
     setLoading(false);
     if (!project.state?.connected || (!threadId && !profile)) return;
     const requestId = crypto.randomUUID();
-    let stage: "core" | "labels" | undefined = "core";
+    let stage: "core" | "labels" | undefined;
     let startedAt = performance.now();
     const trace = (
       outcome: "begin" | "ready" | "partial" | "failed" | "abandoned",
@@ -154,77 +177,90 @@ export function useComposerSkills({
       );
     };
     setLoading(true);
-    trace("begin");
-    void action("manage", {
-      projectId: project.id,
-      operation: "skills",
-      ...(threadId
-        ? { threadId }
-        : { agentProfile: { id: profile!.id, revision: profile!.revision } }),
-    })
-      .then((result) => {
-        if (!active) return;
-        const rows = (result.data ?? []).filter((row: Data) => row.available);
-        const show = (items: Data[]) =>
-          setCatalog(
-            items.map((row) => ({
-              id: row.id,
-              revision: row.revision,
-              name: row.name ?? row.id,
-              description: row.description ?? "",
-              source: row.pluginId ? "插件 · " + row.pluginId : `任务配置 · ${row.id}`,
-            })),
-          );
-        show(rows);
-        setError("");
-        setLoading(false);
-        trace("ready", rows.length);
-        stage = "labels";
-        startedAt = performance.now();
-        void Promise.allSettled([
-          action("resources", {
-            operation: "skills",
-            scope: "project",
-            projectId: project.id,
-            ...(useDefaultSelection ? { includeDefaultSelection: true } : {}),
-          }),
-          action("resources", { operation: "skills", scope: "user", projectId: project.id }),
-        ]).then((sources) => {
+    const owner = JSON.stringify([
+      project.id,
+      project.core?.instanceId,
+      project.core?.connectionGeneration,
+      threadId,
+      profile?.id,
+      useDefaultSelection,
+    ]);
+    const cancel = scheduleComposerSkillsRead(lastRead.current, owner, revision, () => {
+      stage = "core";
+      startedAt = performance.now();
+      trace("begin");
+      void action("manage", {
+        projectId: project.id,
+        operation: "skills",
+        ...(threadId
+          ? { threadId }
+          : { agentProfile: { id: profile!.id, revision: profile!.revision } }),
+      })
+        .then((result) => {
           if (!active) return;
-          const labels = new Map<string, string>();
-          const projected =
-            sources[0].status === "fulfilled" ? sources[0].value.defaultSelection : undefined;
-          const available = useDefaultSelection ? defaultCatalog(rows, projected) : rows;
-          if (useDefaultSelection && projected) show(available);
-          for (const row of available) {
-            if ("pluginId" in row && row.pluginId) continue;
-            const scope = sources.findIndex(
-              (value) =>
-                value.status === "fulfilled" &&
-                value.value.data?.some(
-                  (item: Data) => item.id === row.id && item.revision === row.revision,
-                ),
+          const rows = (result.data ?? []).filter((row: Data) => row.available);
+          const show = (items: Data[]) =>
+            setCatalog(
+              items.map((row) => ({
+                id: row.id,
+                revision: row.revision,
+                name: row.name ?? row.id,
+                description: row.description ?? "",
+                source: row.pluginId ? "插件 · " + row.pluginId : `任务配置 · ${row.id}`,
+              })),
             );
-            if (scope >= 0)
-              labels.set(identity(row), scope === 0 ? (project.name ?? "当前项目") : "个人");
-          }
-          setSourceLabels(labels);
-          const failures = sources.filter((value) => value.status === "rejected").length;
-          trace(
-            failures === sources.length ? "failed" : failures ? "partial" : "ready",
-            labels.size,
-          );
+          show(rows);
+          setError("");
+          setLoading(false);
+          trace("ready", rows.length);
+          stage = "labels";
+          startedAt = performance.now();
+          void Promise.allSettled([
+            action("resources", {
+              operation: "skills",
+              scope: "project",
+              projectId: project.id,
+              ...(useDefaultSelection ? { includeDefaultSelection: true } : {}),
+            }),
+            action("resources", { operation: "skills", scope: "user", projectId: project.id }),
+          ]).then((sources) => {
+            if (!active) return;
+            const labels = new Map<string, string>();
+            const projected =
+              sources[0].status === "fulfilled" ? sources[0].value.defaultSelection : undefined;
+            const available = useDefaultSelection ? defaultCatalog(rows, projected) : rows;
+            if (useDefaultSelection && projected) show(available);
+            for (const row of available) {
+              if ("pluginId" in row && row.pluginId) continue;
+              const scope = sources.findIndex(
+                (value) =>
+                  value.status === "fulfilled" &&
+                  value.value.data?.some(
+                    (item: Data) => item.id === row.id && item.revision === row.revision,
+                  ),
+              );
+              if (scope >= 0)
+                labels.set(identity(row), scope === 0 ? (project.name ?? "当前项目") : "个人");
+            }
+            setSourceLabels(labels);
+            const failures = sources.filter((value) => value.status === "rejected").length;
+            trace(
+              failures === sources.length ? "failed" : failures ? "partial" : "ready",
+              labels.size,
+            );
+            stage = undefined;
+          });
+        })
+        .catch((cause) => {
+          if (!active) return;
+          setError(`无法读取 Skills：${currentErrorText(cause)}`);
+          setLoading(false);
+          trace("failed");
           stage = undefined;
         });
-      })
-      .catch((cause) => {
-        if (!active) return;
-        setError(`无法读取 Skills：${currentErrorText(cause)}`);
-        setLoading(false);
-        trace("failed");
-        stage = undefined;
-      });
+    });
     return () => {
+      cancel();
       active = false;
       if (stage) trace("abandoned");
     };

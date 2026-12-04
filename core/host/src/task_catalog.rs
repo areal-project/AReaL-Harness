@@ -71,6 +71,10 @@ async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> 
             .map(|alias| alias.project_id.clone())
             .unwrap_or_else(|| project.project_id.clone())
     };
+    let navigation = view
+        .navigation
+        .iter()
+        .find(|nav| Some(nav.source_id.as_str()) == source);
     let mut result = Vec::new();
     for project in &view.projects {
         // 云端会话在 ShellView 中以虚拟项目呈现，仅承载远端对话，不拥有本地任务目录或执行槽位。
@@ -85,6 +89,11 @@ async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> 
                 .alias
                 .as_ref()
                 .is_none_or(|alias| Some(alias.source_id.as_str()) != source)
+            && !navigation.is_some_and(|nav| {
+                nav.bindings.iter().any(|binding| {
+                    binding.project_id == project.project_id && binding.alias == project.project_id
+                })
+            })
         {
             continue;
         }

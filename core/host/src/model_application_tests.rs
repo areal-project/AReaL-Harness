@@ -453,3 +453,55 @@ async fn stored_credentials_only_enter_private_core_apply_and_never_application_
         assert!(!std::fs::read_to_string(&f.path).unwrap().contains("synthetic-model-application-key"));
     }).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn missing_environment_key_does_not_reapply_the_loaded_revision_on_catalog_changes() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&f.path)
+                .and_then(|mut file| {
+                    use std::io::Write;
+                    writeln!(file, "api_key_env='MISSING_TEST_MODEL_CREDENTIAL'")
+                })
+                .unwrap();
+            let revision = desired(&f.host, &f.session)
+                .unwrap()
+                .unwrap()
+                .document
+                .revision;
+            let mut changes = f.host.changes.subscribe();
+            let read = f.call("areal/server/modelConfiguration/read").await;
+            read.reply(f.proof(&revision, 1));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while f.session.model_application.read()["kind"] != "failed" {
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+            f.session.model_revision.set(1);
+            f.host.changed();
+            let mut proof = f.proof(&revision, 1);
+            proof["credentialStates"]["fixture"] = json!("available");
+            f.call("areal/server/modelConfiguration/read")
+                .await
+                .reply(proof);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while f.session.model_application.read()["kind"] != "applied" {
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+            assert!(
+                f.host.journal.native_snapshot(&scope("project")).unwrap().1["outcomes"]
+                    .as_object()
+                    .unwrap()
+                    .is_empty()
+            );
+        })
+        .await;
+}

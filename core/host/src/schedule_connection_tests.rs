@@ -250,7 +250,7 @@ async fn lifecycle_completion(snapshot_only: bool, library_failure: bool) {
         assert_eq!(imported["kind"],"ready");
         let source_id = base.migration.source(source,&[]).unwrap()["sourceId"].as_str().unwrap().to_owned();
         let registration = base.slots.borrow()["project"].registration.clone();
-        let alias = base.migration.remote_bindings(&source_id,&[registration]).unwrap().remove(0).1;
+        let alias = base.migration.workbench_bindings(&source_id,&[registration]).unwrap().remove(0).1;
         let host = Rc::new(base);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service = service(&host,format!("ws://{}/",listener.local_addr().unwrap()));

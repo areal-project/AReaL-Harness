@@ -65,7 +65,7 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
         .collect();
     let aliases: BTreeMap<_, _> = host
         .migration
-        .remote_bindings(
+        .workbench_bindings(
             source,
             &registrations
                 .iter()

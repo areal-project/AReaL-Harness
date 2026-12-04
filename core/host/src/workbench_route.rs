@@ -122,7 +122,7 @@ pub(super) fn backend_project_alias(host: &Host, source: &str, project: &str) ->
         .collect();
     let mut aliases = host
         .migration
-        .remote_bindings(source, &registrations)?
+        .workbench_bindings(source, &registrations)?
         .into_iter()
         .filter(|(id, _)| id == project);
     let (_, alias) = aliases.next().context("RESOURCE_UNAVAILABLE")?;
@@ -337,7 +337,7 @@ impl Supervisor {
                 .collect();
             let matches: Vec<_> = host
                 .migration
-                .remote_bindings(source, &registrations)?
+                .workbench_bindings(source, &registrations)?
                 .into_iter()
                 .filter(|(_, alias)| alias == execution)
                 .collect();

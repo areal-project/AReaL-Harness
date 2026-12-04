@@ -15,7 +15,7 @@ fn bindings(host: &Host, source: &str) -> Result<Vec<(String, String)>> {
         .values()
         .map(|s| s.registration.clone())
         .collect();
-    host.migration.remote_bindings(source, &registrations)
+    host.migration.workbench_bindings(source, &registrations)
 }
 async fn rpc(host: &Host, project: &str, method: &str, params: Value) -> Result<Value> {
     let scope = host.schedules.connections.shared_identity(host, project)?;
@@ -165,6 +165,25 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
             );
         }
         context.summaries.insert(id.to_owned(), ids);
+    }
+    // CLI 登记没有 GUI 的 projects.json 行，侧栏沿用 Shell 发布的原生身份和会话目录。
+    for project in &shell.projects {
+        let id = &project.project_id;
+        if aliases
+            .iter()
+            .any(|(canonical, alias)| canonical == id && alias == id)
+            && !context.projects.iter().any(|row| row["id"] == *id)
+        {
+            context
+                .projects
+                .push(json!({"id":id,"root":project.workspace}));
+            if let crate::shell::Summaries::Fresh { items } = &project.summaries {
+                context.summaries.insert(
+                    id.clone(),
+                    items.iter().map(|item| item.id.clone()).collect(),
+                );
+            }
+        }
     }
     for cloud in host
         .gateway

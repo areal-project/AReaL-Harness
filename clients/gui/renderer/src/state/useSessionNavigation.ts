@@ -35,6 +35,20 @@ export function resolveInitialLocation(skipRestored: boolean): InitialLocation {
         };
 }
 
+// 旧网页把设备授权别名写进最近项目。只在它已不在导航目录时核对登记身份。
+export async function restoredCliProjectId(alias: string, projects: Snapshot["projects"]) {
+  for (const project of projects) {
+    if (project.id !== project.hostProjectId) continue;
+    const bytes = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`host:${project.id}`)),
+    );
+    const saved = Array.from(bytes.subarray(0, 12), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    if (saved === alias) return project.id as string;
+  }
+}
+
 /**
  * 解析项目同步时的默认线程：处于安全模式空态（`safeEmpty`）时绝不自动重开记忆中的坏会话，
  * 直至用户显式选择会话才解除。
@@ -625,16 +639,48 @@ export function useSessionNavigation(
       hasProject: !!project?.id,
       hasThread: !!safeReadString(`areal-gui:thread:${project?.id ?? ""}`),
     });
-    setSelectedProject(project?.id ?? "");
-    if (!project?.id) {
-      setProjectId("");
-      setThreadId("");
-      safeWritePreference("areal-gui:project", "");
-      return;
+    const selectCurrent = () => {
+      setSelectedProject(project?.id ?? "");
+      if (!project?.id) {
+        setProjectId("");
+        setThreadId("");
+        safeWritePreference("areal-gui:project", "");
+        return;
+      }
+      setProjectId(project.id);
+      safeWritePreference("areal-gui:project", project.id);
+      setThreadId(resolveSynchronizedThread(project.id, safeEmptyRef.current));
+    };
+    if (
+      selectedProject === undefined &&
+      initialLocation.kind === "project" &&
+      initialLocation.projectId === projectId &&
+      /^[a-f0-9]{24}$/.test(projectId) &&
+      !snapshot.projects.some((row) => row.id === projectId)
+    ) {
+      let active = true;
+      void restoredCliProjectId(projectId, snapshot.projects).then(
+        (id) => {
+          if (!active) return;
+          if (!id) {
+            selectCurrent();
+            return;
+          }
+          setProjectId(id);
+          setSelectedProject(id);
+          setThreadId(initialLocation.threadId);
+          safeWritePreference(`areal-gui:thread:${id}`, initialLocation.threadId);
+          safeWritePreference("areal-gui:project", id);
+        },
+        () => {
+          if (active) selectCurrent();
+        },
+      );
+      return () => {
+        active = false;
+      };
     }
-    setProjectId(project.id);
-    safeWritePreference("areal-gui:project", project.id);
-    setThreadId(resolveSynchronizedThread(project.id, safeEmptyRef.current));
+    selectCurrent();
   };
   const synchronizeRestoration = () => {
     if (

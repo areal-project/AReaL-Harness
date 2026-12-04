@@ -200,7 +200,7 @@ pub(super) async fn execute_with_options(
                 .map(|slot| slot.registration.clone())
                 .collect();
             let workspace = if let Some(alias) = params["projectId"].as_str() {
-                let bindings = host.migration.remote_bindings(source, &registrations)?;
+                let bindings = host.migration.workbench_bindings(source, &registrations)?;
                 let selected: Vec<_> = bindings.iter().filter(|(_, name)| name == alias).collect();
                 ensure!(selected.len() == 1, "RESOURCE_UNAVAILABLE");
                 Some(

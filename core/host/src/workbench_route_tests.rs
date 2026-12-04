@@ -122,6 +122,63 @@ fn resumable_host(root: &Path) -> (Rc<Host>, Ensure, String) {
     (Rc::new(host), input, source_id)
 }
 
+fn bind_cli_fixture_store(host: &Host) {
+    let registration = &host.slots.borrow()["project"].registration;
+    storage::private_dir(&registration.data_dir).unwrap();
+    storage::write(
+        &registration.data_dir.join("service-workspace"),
+        &registration.workspace,
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refreshed_cli_navigation_routes_sessions_and_tasks_to_the_registered_project() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (host, _, source) = resumable_host(&root);
+            bind_cli_fixture_store(&host);
+            let id = uuid::Uuid::new_v4().to_string();
+            let mut slot = host.slots.borrow_mut().remove("project").unwrap();
+            slot.registration.source = crate::ProjectSource::Cli;
+            slot.registration.project_id = id.clone();
+            host.slots.borrow_mut().insert(id.clone(), slot);
+            let shell = host.read_models.shell(&host).await.unwrap();
+            let binding = shell
+                .navigation
+                .iter()
+                .find(|nav| nav.source_id == source)
+                .unwrap()
+                .bindings
+                .iter()
+                .find(|b| b.project_id == id)
+                .unwrap();
+            assert_eq!(binding.alias, id);
+            let request =
+                json!({"sourceId":source,"projectId":binding.alias,"threadId":"existing-thread"});
+            let scope = super::super::session_commands::resolve_project_scope(
+                &host, &source, &request, false, false,
+            )
+            .await
+            .unwrap();
+            let listed = super::super::task_catalog::read(&host, "local", &request)
+                .await
+                .unwrap();
+            assert_eq!(listed["errors"], json!([]));
+            assert_eq!(listed["owners"][0]["projectId"], id);
+            assert_eq!(scope.canonical_id, id);
+            assert_eq!(
+                super::super::task_catalog::resolve_project(&host, &request)
+                    .await
+                    .unwrap(),
+                id
+            );
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn unused_subscription_reads_do_not_initialize_credentials() {
     tokio::task::LocalSet::new()
@@ -410,6 +467,7 @@ async fn native_catalog_reads_restore_saved_source_without_starting_workbench() 
             let root = tempfile::tempdir().unwrap();
             let root = root.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
+            bind_cli_fixture_store(&host);
             storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
             storage::write(&launch_record(&host), &input).unwrap();
 
@@ -776,7 +834,7 @@ async fn native_provider_settings_publish_credential_checks_and_invalidate_same_
         let mut changes = host.changes.subscribe();
         let initial = backend_read(&host,"web:fixture",&request).await.unwrap();
         assert_eq!(initial["credentialStates"]["fixture"], "checking");
-        assert_eq!(initial["projects"][0]["projectId"], storage::digest(b"host:project")[..24]);
+        assert_eq!(initial["projects"][0]["projectId"], "project");
         assert_eq!(initial["data"][0]["baseUrl"], "https://api.openai.com/v1");
         let raw = initial["data"].as_array().unwrap().iter().find(|row|row["id"]=="raw").unwrap();
         assert_eq!(raw["baseUrl"], "https://example.invalid/custom/");
@@ -1617,7 +1675,7 @@ async fn feedback_refinement_recovers_the_original_core_receipt_and_closes_witho
         storage::write(&launch_record(&host),&input).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         let registration=host.slots.borrow()["project"].registration.clone();
-        let alias=host.migration.remote_bindings(&source,std::slice::from_ref(&registration)).unwrap().remove(0).1;
+        let alias=host.migration.workbench_bindings(&source,std::slice::from_ref(&registration)).unwrap().remove(0).1;
         storage::write(&root.join("data/projects.json"),&json!([{"id":alias,"root":registration.workspace}])).unwrap();
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service=areal_protocol::service::Service {
@@ -3108,6 +3166,7 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
+        bind_cli_fixture_store(&host);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
             .unwrap()
             .vault = crate::vault::Vault::isolated_files(&host.home);
