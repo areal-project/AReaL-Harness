@@ -74,4 +74,4 @@ Explicit compact-tool and repeated-observation candidates, environment provenanc
 
 ## Local bug reports
 
-the upper-right actions menu provides a description, screenshots, optional privacy-filtered diagnostic preview, local history, JSON export, and optional anonymous submission when `AREAL_BUG_REPORT_URL` is configured. Confirmed submissions retain the report ID; unconfigured or failed submissions retain the local copy. See the [GUI guide](../clients/gui/README.en.md#local-bug-reports).
+The upper-right actions menu provides a description, screenshots, optional privacy-filtered diagnostic preview, local history, JSON export, and one-click GitHub Issues reporting (prefilled with only a minimal redacted summary, with no internal remote intake endpoint). See the [GUI guide](../clients/gui/README.en.md#local-bug-reports).

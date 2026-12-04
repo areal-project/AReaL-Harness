@@ -79,19 +79,13 @@ export function BugReportDialog({
       const code = rawText(cause) ?? "";
       setError(
         t(
-          code.includes("ENDPOINT_UNCONFIGURED")
-            ? "bugReport.endpointUnconfigured"
-            : code.includes("UPLOAD_TOO_LARGE")
-              ? "bugReport.uploadTooLarge"
-              : code.includes("UPLOAD_UNCONFIRMED")
-                ? "bugReport.uploadUnconfirmed"
-                : code.includes("CAPACITY")
-                  ? "bugReport.capacity"
-                  : code.includes("EXPIRED")
-                    ? "bugReport.expired"
-                    : code === "image" || code.includes("IMAGE_INVALID")
-                      ? "bugReport.imageError"
-                      : "bugReport.error",
+          code.includes("CAPACITY")
+            ? "bugReport.capacity"
+            : code.includes("EXPIRED")
+              ? "bugReport.expired"
+              : code === "image" || code.includes("IMAGE_INVALID")
+                ? "bugReport.imageError"
+                : "bugReport.error",
         ),
       );
     } finally {
@@ -114,11 +108,6 @@ export function BugReportDialog({
     });
   const images = saved?.screenshots ?? screenshots;
   const diagnosticText = saved ? saved.diagnostics : diagnostics?.text;
-  const submit = async (reportId: string) => {
-    const result = await command({ operation: "submit", id: reportId });
-    setSaved(result.report);
-    setNotice("");
-  };
   const copyMinimalSummary = () => {
     const summary = buildMinimalRedactedSummary({
       surface: services.capabilities?.native === false ? "web" : "desktop",
@@ -196,9 +185,6 @@ export function BugReportDialog({
                           ),
                         })}
                       </p>
-                      {report.submittedId && (
-                        <p>{t("bugReport.submitted", { id: report.submittedId })}</p>
-                      )}
                     </div>
                     <Button
                       variant="outline"
@@ -355,7 +341,6 @@ export function BugReportDialog({
                 )}
               </>
             )}
-            {saved?.submittedId && <p>{t("bugReport.submitted", { id: saved.submittedId })}</p>}
             {error && (
               <p role="alert" className="bug-report-error text-destructive">
                 {error}
@@ -431,9 +416,6 @@ export function BugReportDialog({
                   >
                     {t("bugReport.copySummary")}
                   </Button>
-                  <Button variant="outline" disabled={busy || deleting} onClick={openGithubIssue}>
-                    {t("bugReport.openGithubIssue")}
-                  </Button>
                   <Button
                     variant="outline"
                     disabled={busy || deleting}
@@ -446,20 +428,18 @@ export function BugReportDialog({
                   >
                     {t("bugReport.export")}
                   </Button>
-                  {saved.state !== "submitted" && (
-                    <Button
-                      disabled={busy || deleting}
-                      onClick={() => void run(() => submit(saved.id))}
-                    >
-                      {t("bugReport.submit")}
-                    </Button>
-                  )}
+                  <Button disabled={busy || deleting} onClick={openGithubIssue}>
+                    {t("bugReport.openGithubIssue")}
+                  </Button>
                 </>
               ) : (
                 !reports && (
                   <>
                     <Button variant="ghost" disabled={busy} onClick={onClose}>
                       {t("bugReport.close")}
+                    </Button>
+                    <Button variant="outline" disabled={busy} onClick={copyMinimalSummary}>
+                      {t("bugReport.copySummary")}
                     </Button>
                     <Button
                       variant="outline"
@@ -480,23 +460,8 @@ export function BugReportDialog({
                     >
                       {t("bugReport.save")}
                     </Button>
-                    <Button
-                      disabled={busy || !description.trim()}
-                      onClick={() =>
-                        void run(async () => {
-                          await command({
-                            operation: "save",
-                            id,
-                            description,
-                            screenshots,
-                            ...(diagnostics ? { diagnosticsToken: diagnostics.token } : {}),
-                          });
-                          setSaved((await command({ operation: "read", id })).report);
-                          await submit(id);
-                        })
-                      }
-                    >
-                      {t("bugReport.submit")}
+                    <Button disabled={busy} onClick={openGithubIssue}>
+                      {t("bugReport.openGithubIssue")}
                     </Button>
                   </>
                 )

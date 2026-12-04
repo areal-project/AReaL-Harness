@@ -30,6 +30,10 @@ const MAX_PANIC_FRAMES: usize = 16;
 const MAX_SCAN_RECORDS: usize = 256;
 const MAX_SCAN_ENTRIES: usize = 1024;
 const MAX_PRIVATE_JSON_BYTES: u64 = 256 * 1024;
+/// 与 `shell.rs::MAX_LIBRARY_BYTES` 对齐，避免项目/会话较多的合法 `library.json` 被误判损坏。
+const MAX_LIBRARY_JSON_BYTES: u64 = 8 * 1024 * 1024;
+/// `journal.rs` 使用 `read_large` 读写且软回收阈值为 1 MiB；在有界前提下覆盖合法大体积 journal。
+const MAX_JOURNAL_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_CA_CERT_BYTES: u64 = 256 * 1024;
 const MAX_CONCURRENT_DIAGNOSTICS_TASKS: usize = 4;
 const TOOL_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -84,6 +88,39 @@ fn read_bounded_private_json_optional<T: DeserializeOwned>(
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|_| "invalidJson")
+}
+
+/// 流式校验 0600 私有 JSON 文件语法与体积上限，避免为多 MiB 的 commit journal 分配完整 DOM 树。
+fn validate_bounded_private_json_file(path: &Path, max_bytes: u64) -> Result<(), &'static str> {
+    let lmeta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(_) => return Err("unreadable"),
+    };
+    if !lmeta.file_type().is_file() {
+        return Err("notRegularFile");
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|_| "openFailed")?;
+    let meta = file.metadata().map_err(|_| "statFailed")?;
+    if !meta.file_type().is_file()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || (meta.mode() & 0o7777) != 0o600
+    {
+        return Err("invalidFilePermissions");
+    }
+    if meta.len() > max_bytes {
+        return Err("fileTooLarge");
+    }
+    let mut limited = file.take(max_bytes + 1);
+    let parsed =
+        serde_json::from_reader::<_, serde::de::IgnoredAny>(std::io::BufReader::new(&mut limited));
+    if limited.limit() == 0 {
+        return Err("fileTooLarge");
+    }
+    parsed.map(|_| ()).map_err(|_| "invalidJson")
 }
 
 /// 非阻塞读取 `host/service-run.json` 快照，确保诊断路径绝不阻塞在 FIFO 上且仅接受闭合枚举 `LastExitKind`。
@@ -494,8 +531,12 @@ pub fn read_panic_summaries(home: &Path) -> Vec<PanicSummary> {
 }
 
 /// 流式有界扫描目录内的 `.json` 记录：不整目录收集排序，先限总条目与记录数，
-/// 并用非阻塞 `read_bounded_private_json_optional` 读取，防止 FIFO 或超大目录拖死诊断线程池。
+/// 并用非阻塞流式校验器读取，防止 FIFO、超大目录或大体积 journal 拖死诊断线程池。
 fn count_corrupt_json_records(dir: &Path) -> (u32, bool) {
+    count_corrupt_json_records_with_limit(dir, MAX_PRIVATE_JSON_BYTES)
+}
+
+fn count_corrupt_json_records_with_limit(dir: &Path, max_bytes: u64) -> (u32, bool) {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.file_type().is_dir() => {}
         Ok(_) => return (1, true),
@@ -524,10 +565,7 @@ fn count_corrupt_json_records(dir: &Path) -> (u32, bool) {
             continue;
         }
         inspected_records += 1;
-        if !matches!(
-            read_bounded_private_json_optional::<Value>(&path, MAX_PRIVATE_JSON_BYTES),
-            Ok(Some(_))
-        ) {
+        if validate_bounded_private_json_file(&path, max_bytes).is_err() {
             bad = bad.saturating_add(1);
         }
     }
@@ -671,7 +709,7 @@ fn read_bounded_ca_file(path: &str) -> Result<Vec<u8>, &'static str> {
 fn check_library_and_network(home: &Path, check_ca: bool) -> (Value, Value, u32) {
     let library_path = home.join("workbench/native/library.json");
     let doc =
-        match read_bounded_private_json_optional::<Value>(&library_path, MAX_PRIVATE_JSON_BYTES) {
+        match read_bounded_private_json_optional::<Value>(&library_path, MAX_LIBRARY_JSON_BYTES) {
             Ok(None) => {
                 return (
                     json!({"id": "libraryConfig", "status": "notConfigured"}),
@@ -817,8 +855,10 @@ pub fn collect_bundle(home: &Path, online: Option<OnlineContext<'_>>) -> Value {
     let update_state = inspect_update_state(home);
     let stop_state = inspect_stop_state(home);
     let (bad_projects, projects_dir_bad) = count_corrupt_json_records(&home.join("host/projects"));
-    let (bad_journals, journals_dir_bad) =
-        count_corrupt_json_records(&home.join("host/journals/records"));
+    let (bad_journals, journals_dir_bad) = count_corrupt_json_records_with_limit(
+        &home.join("host/journals/records"),
+        MAX_JOURNAL_JSON_BYTES,
+    );
     let (bad_operations, ops_dir_bad) = count_corrupt_json_records(&home.join("host/operations"));
     let (bad_vault_ops, vault_dir_bad) =
         count_corrupt_json_records(&home.join("host/vault-operations"));
@@ -1002,7 +1042,10 @@ pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) 
     let stop_unknown = inspect_stop_state(home) == "unknown";
 
     let (bad_projects, _) = count_corrupt_json_records(&home.join("host/projects"));
-    let (bad_journals, _) = count_corrupt_json_records(&home.join("host/journals/records"));
+    let (bad_journals, _) = count_corrupt_json_records_with_limit(
+        &home.join("host/journals/records"),
+        MAX_JOURNAL_JSON_BYTES,
+    );
     let (bad_ops, _) = count_corrupt_json_records(&home.join("host/operations"));
     let (bad_vault, _) = count_corrupt_json_records(&home.join("host/vault-operations"));
     let (bad_sub, _) = count_corrupt_json_records(&home.join("host/subscription-operations"));
@@ -1489,5 +1532,70 @@ mod tests {
         assert_eq!(scoped["stopUnknown"], false);
         assert_eq!(scoped["affectedProjectCount"], 1);
         assert_eq!(scoped["authorizedDegradedProjects"], json!(["proj-a"]));
+    }
+
+    #[test]
+    fn large_valid_commit_journal_and_library_do_not_trigger_false_corruption_or_recall() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        storage::private_dir(&home.join("host/journals/records")).unwrap();
+        storage::private_dir(&home.join("workbench/native")).unwrap();
+
+        // 超过 256 KiB 但合法的 commit journal 与 library.json 绝不能被误判为损坏并弹出召回提示。
+        let big_payload = "x".repeat(600 * 1024);
+        storage::write(
+            &home.join("host/journals/records/project-large.json"),
+            &json!({
+                "projectId": "proj-1",
+                "revision": 12,
+                "initialDigest": "abc",
+                "snapshot": { "version": 1, "pending": [], "outcomes": { "op-1": { "blob": big_payload } } },
+                "lastOperation": null
+            }),
+        )
+        .unwrap();
+        storage::write(
+            &home.join("workbench/native/library.json"),
+            &json!({
+                "projects": {},
+                "threads": { "t-1": { "title": "large-library", "meta": big_payload } },
+                "settings": {}
+            }),
+        )
+        .unwrap();
+
+        let bundle = collect_bundle(home, None);
+        assert_eq!(bundle["quarantines"]["journals"], 0);
+        assert_eq!(bundle["quarantines"]["total"], 0);
+        assert!(
+            bundle["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == "commitJournals" && c["status"] == "ok")
+        );
+        assert!(
+            bundle["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == "libraryConfig" && c["status"] == "ok")
+        );
+
+        let health = health_summary_local(home, vec![]);
+        assert_eq!(health["degraded"], false);
+        assert_eq!(health["shouldPromptRecall"], false);
+        assert_eq!(health["quarantinedCount"], 0);
+
+        // 真正损坏的 journal 仍必须检出并触发召回。
+        use std::os::unix::fs::PermissionsExt;
+        let corrupt = home.join("host/journals/records/project-corrupt.json");
+        std::fs::write(&corrupt, b"{truncated-journal").unwrap();
+        std::fs::set_permissions(&corrupt, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let health_after = health_summary_local(home, vec![]);
+        assert_eq!(health_after["degraded"], true);
+        assert_eq!(health_after["shouldPromptRecall"], true);
+        assert_eq!(health_after["quarantinedCount"], 1);
     }
 }

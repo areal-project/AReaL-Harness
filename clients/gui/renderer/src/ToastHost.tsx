@@ -38,11 +38,19 @@ export function ToastHost() {
           : undefined;
       const requestId =
         "requestId" in value && typeof value.requestId === "string" ? value.requestId : undefined;
+      const duration =
+        "duration" in value &&
+        typeof value.duration === "number" &&
+        Number.isFinite(value.duration) &&
+        value.duration > 0
+          ? value.duration
+          : undefined;
       const next: ToastMessage = {
         message: value.message,
         tone,
         key,
         requestId,
+        duration,
         actions,
         onDismiss,
       };
@@ -80,6 +88,7 @@ export function ToastHost() {
           key={active.id}
           message={active.message}
           tone={active.tone}
+          duration={active.duration}
           actions={active.actions}
           requestId={active.requestId}
           dismissLabel={t("recovery.dismiss")}

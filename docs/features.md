@@ -74,4 +74,4 @@ Remote 的 Direct 与 Relay 已接入共同 Host 授权和 PWA 协议，Direct �
 
 ## 本机问题反馈
 
-右上角更多菜单提供问题描述、截图、可选隐私诊断预览、本机记录、JSON 导出以及配置 `AREAL_BUG_REPORT_URL` 后的匿名远端提交；成功保存反馈编号，未配置或失败时保留本机副本。见 [GUI 指南](../clients/gui/README.md#本机问题反馈)。
+右上角更多菜单提供问题描述、截图、可选隐私诊断预览、本机记录、JSON 导出以及一键前往 GitHub Issues 反馈（仅预填最小脱敏摘要，不含内部远端上报接口）。见 [GUI 指南](../clients/gui/README.md#本机问题反馈)。

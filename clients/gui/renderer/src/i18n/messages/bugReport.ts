@@ -4,8 +4,8 @@ export const bugReportMessages = {
     en: "Report a bug",
   },
   "bugReport.local": {
-    "zh-CN": "反馈先存本机；配置远端服务后将上传描述、截图与诊断，本机留副本。",
-    en: "Reports are saved locally first. When a remote intake endpoint is configured, submitting sends your description, screenshots, and selected diagnostics while retaining a local copy.",
+    "zh-CN": "问题反馈统一通过 GitHub Issues 提交；本机仅保存或导出脱敏诊断包。",
+    en: "Bug reports are submitted through GitHub Issues. Local saves and exports stay on this device for you to review and attach.",
   },
   "bugReport.description": {
     "zh-CN": "问题描述",
@@ -49,8 +49,8 @@ export const bugReportMessages = {
     en: "Save locally",
   },
   "bugReport.saved": {
-    "zh-CN": "已保存到本机，尚未发送。可检查内容后提交或导出。",
-    en: "Saved locally, not sent. Review the contents before submitting or exporting.",
+    "zh-CN": "已保存到本机。可导出脱敏反馈包，并前往 GitHub Issues 提交。",
+    en: "Saved locally. Export the redacted report package and attach it to a GitHub Issue if needed.",
   },
   "bugReport.history": {
     "zh-CN": "本机反馈",
@@ -73,28 +73,8 @@ export const bugReportMessages = {
     en: "Export report",
   },
   "bugReport.exported": {
-    "zh-CN": "反馈包已导出；导出不会提交反馈。",
-    en: "Report exported. Exporting does not submit a report.",
-  },
-  "bugReport.submit": {
-    "zh-CN": "提交反馈",
-    en: "Submit report",
-  },
-  "bugReport.submitted": {
-    "zh-CN": "已提交，反馈编号：{id}",
-    en: "Submitted. Report ID: {id}",
-  },
-  "bugReport.endpointUnconfigured": {
-    "zh-CN": "未配置远端接收地址，反馈已存本机。可导出或用 AREAL_BUG_REPORT_URL 配置。",
-    en: "No remote bug-report intake endpoint is configured in this build. Your local copy is retained; export the report package or configure AREAL_BUG_REPORT_URL.",
-  },
-  "bugReport.uploadTooLarge": {
-    "zh-CN": "反馈超过 15 MiB 上报限制，已保留在本机。可导出反馈包，或减少附件后新建反馈。",
-    en: "The report exceeds the 15 MiB upload limit and remains on this device. Export it, or create a new report with fewer attachments.",
-  },
-  "bugReport.uploadUnconfirmed": {
-    "zh-CN": "未确认提交结果，本机反馈已保留。可再次提交同一条反馈，服务端会按反馈编号去重。",
-    en: "Submission was not confirmed. Your local copy is retained. Resubmit the same report; the server deduplicates by report ID.",
+    "zh-CN": "反馈包已导出，可在 GitHub Issues 中作为附件上传。",
+    en: "Report package exported. Attach it to your GitHub Issue if helpful.",
   },
   "bugReport.delete": {
     "zh-CN": "删除本机反馈",
@@ -157,20 +137,28 @@ export const bugReportMessages = {
     en: "Copied minimal redacted summary",
   },
   "bugReport.openGithubIssue": {
-    "zh-CN": "打开 GitHub 反馈",
+    "zh-CN": "前往 GitHub 反馈",
     en: "Open GitHub Issue",
   },
   "bugReport.recallBanner": {
-    "zh-CN": "上次运行出现异常，是否提交反馈？",
+    "zh-CN": "上次运行出现异常，可提交反馈",
     en: "The previous run encountered an issue. Report it?",
+  },
+  "bugReport.recallInterrupted": {
+    "zh-CN": "上次运行意外中断，可查看详情或反馈",
+    en: "The previous run ended unexpectedly. Report it?",
+  },
+  "bugReport.recallQuarantined": {
+    "zh-CN": "检测到本地异常记录已隔离，可提交反馈",
+    en: "Corrupt local records were isolated. Report it?",
+  },
+  "bugReport.recallPendingState": {
+    "zh-CN": "上次更新或停止状态未确认，可提交反馈",
+    en: "The previous update or stop did not finish cleanly. Report it?",
   },
   "bugReport.recallAction": {
     "zh-CN": "反馈问题",
     en: "Report issue",
-  },
-  "bugReport.recallDismiss": {
-    "zh-CN": "忽略",
-    en: "Dismiss",
   },
   "bugReport.noDiagnostics": {
     "zh-CN": "未附带诊断上下文",

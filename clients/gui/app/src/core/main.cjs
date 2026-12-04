@@ -222,7 +222,6 @@ function startDesktop() {
   const collectHostDiagnostics = () =>
     backend ? backend.collectHostDiagnostics() : Promise.resolve(null);
   const bugReports = new (require("./bug-reports.cjs").BugReports)({
-    endpoint: process.env.AREAL_BUG_REPORT_URL,
     root: join(applicationOwner.profile, "bug-reports"),
     collect: async () =>
       diagnostics.collect({
