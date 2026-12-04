@@ -139,10 +139,10 @@ const lifecycleMessage = (phase) =>
  * 统一的恢复状态分类器：lifecycleProjection() 与 recoverBackend() 共用同一优先级判定，
  * 彻底消除“UI 展示可恢复但后端分支被已结算引用短路”的状态分裂。
  *
- * 严格优先级：
+ * 严格优先级（与 init() 守卫顺序一致）：
  * 1. legacyBlock: 旧协议无身份停止
- * 2. pendingLifecycle: 未结算的 lifecycleReferences
- * 3. unconfirmedHostStop: 未结算的 hostReferences（必须先核对原 Host 停止）
+ * 2. unconfirmedHostStop: 未结算的 hostReferences（必须先核对原 Host 停止，阻断任何重连与离线清理）
+ * 3. pendingLifecycle: 未结算的 lifecycleReferences
  * 4. offlineHandoff: Host 已离线且存在未确认 desktop-upgrade.json（无论是否伴随已结算 hostReferences）
  * 5. settledHostStop: 无 offlineHandoff，仅余已结算 hostReferences
  * 6. idle: 无需恢复
@@ -153,11 +153,11 @@ function classifyRecoveryState() {
   const legacy =
     this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2);
   if (legacy) return { kind: /** @type {const} */ ("legacyBlock") };
+  if (this.hostReferences.size > 0 && this.hostRecoveryState().recovery === "check")
+    return { kind: /** @type {const} */ ("unconfirmedHostStop") };
   const pendingLifecycle = [...this.lifecycleReferences.values()];
   if (pendingLifecycle.length > 0)
     return { kind: /** @type {const} */ ("pendingLifecycle"), pending: pendingLifecycle };
-  if (this.hostReferences.size > 0 && this.hostRecoveryState().recovery === "check")
-    return { kind: /** @type {const} */ ("unconfirmedHostStop") };
   if (!this.status.connected && this.offlineHandoff)
     return { kind: /** @type {const} */ ("offlineHandoff"), handoff: this.offlineHandoff };
   if (this.hostReferences.size > 0) return { kind: /** @type {const} */ ("settledHostStop") };

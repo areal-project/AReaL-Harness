@@ -25,6 +25,7 @@ export function useBackendRecovery(
     snapshot.backendUpdate?.message,
     snapshot.desktopCapabilities?.currentCommands,
     snapshot.lifecycle?.phase,
+    snapshot.lifecycle?.requestId,
     snapshot.lifecycle?.recovery?.requestId,
   ]);
   const runBackendAction = async (kind: BackendStatusAction, requestId?: string) => {

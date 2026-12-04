@@ -627,6 +627,13 @@ async function ensureDesktopHost(client, options) {
   const checkOpen = () => {
     if (options.closed?.()) throw new Error("应用连接已关闭，交接将在下次启动继续");
   };
+  /** @param {{ hostId?: string | null, generation?: string | null }} target */
+  const isStoppedGeneration = (target) =>
+    Boolean(
+      options.stoppedGeneration &&
+      target.hostId === options.stoppedGeneration.hostId &&
+      target.generation === options.stoppedGeneration.generation,
+    );
   /** @param {string} reason @param {'busy'|'unresolved'} kind @returns {Promise<UpgradeCompletion | null>} */
   const tryDeferredAttach = async (reason, kind) => {
     if (!options.allowDeferred) return null;
@@ -636,6 +643,7 @@ async function ensureDesktopHost(client, options) {
         await client.connect(options.home);
       }
       if (!client.hello || !client.identity || !client.hostId || !client.generation) return null;
+      if (isStoppedGeneration(client)) return null;
       const runningOrder = order(client.hello.executableVersion);
       const different = targetOrder.findIndex((part, i) => part !== runningOrder[i]);
       if (different >= 0 && targetOrder[different] < runningOrder[different]) return null;
@@ -681,7 +689,8 @@ async function ensureDesktopHost(client, options) {
         !client.identity ||
         client.hostId !== expectedHostId ||
         client.generation !== expectedGeneration ||
-        client.hello?.executableDigest !== targetDigest
+        client.hello?.executableDigest !== targetDigest ||
+        isStoppedGeneration(client)
       )
         throw new Error("应用启动身份尚未确认");
       await publish(
@@ -766,11 +775,13 @@ async function ensureDesktopHost(client, options) {
       }
       let connectedNow = Boolean(client.socket && !client.socket.destroyed);
       if (!receipt && !preAdmissionRefused && !connectedNow && !hostOffline) {
-        // 若在发送 stop 途中连接断开，复探当前 Host 是否已离线或由继任者接管，确保离线自愈与错误码判断一致。
+        // 先清空已被销毁但仍挂载在 client.socket 上的旧引用，再复探当前 Host 是否已离线或由继任者接管。
+        client.close();
         try {
           await client.connect(options.home);
           connectedNow = Boolean(client.socket && !client.socket.destroyed);
         } catch (cause) {
+          client.close();
           if (isOfflineConnectError(cause)) hostOffline = true;
         }
       }
@@ -827,6 +838,15 @@ async function ensureDesktopHost(client, options) {
           }
         }
       }
+      if (!receipt && !preAdmissionRefused && connectedNow && isStoppedGeneration(client)) {
+        // 已由上一步 host.stop 停止的代际仍在退出中：先等待其释放锁，再按离线/新代际继续结算原交接。
+        client.close();
+        stoppingWaitDeadline ??= Date.now() + 30000;
+        if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
+        waitForLockNext = true;
+        await delay(100);
+        continue;
+      }
       if (
         !receipt &&
         !preAdmissionRefused &&
@@ -834,7 +854,8 @@ async function ensureDesktopHost(client, options) {
         record.phase === "stopping" &&
         client.hostId === record.hostId &&
         client.generation !== record.generation &&
-        client.hello?.executableDigest === targetDigest
+        client.hello?.executableDigest === targetDigest &&
+        !isStoppedGeneration(client)
       ) {
         // 继任 Host 已运行目标二进制且同代干净退出证据完整（或前次接入已持久化结算证明）：不执行无锁删除，写入 settledHandoff 供后续离线时在锁内清理。
         const cleanSuccessorStop =
@@ -959,7 +980,7 @@ async function ensureDesktopHost(client, options) {
           await client.connectOrStart(options.home, binary, { waitForLock: true });
         if (client.hostId !== record.hostId)
           throw new Error("应用交接的 Host 身份已变化，原记录已保留");
-        if (client.generation !== record.generation) break;
+        if (client.generation !== record.generation && !isStoppedGeneration(client)) break;
         client.close();
         if (Date.now() >= deadline)
           throw new Error("应用正在完成退出，请稍后重新打开；原交接记录已保留");
@@ -989,11 +1010,7 @@ async function ensureDesktopHost(client, options) {
       }
     }
     if (!client.hello || !client.identity) throw new Error("无法确认应用后台身份");
-    if (
-      options.stoppedGeneration &&
-      client.hostId === options.stoppedGeneration.hostId &&
-      client.generation === options.stoppedGeneration.generation
-    ) {
+    if (isStoppedGeneration(client)) {
       // 上一步已完成 host.stop 的旧代际仍在收尾退出：等待其释放锁，绝不对其再次发起交接或附着。
       client.close();
       stoppingWaitDeadline ??= Date.now() + 30000;
@@ -1062,14 +1079,17 @@ async function ensureDesktopHost(client, options) {
     }
     if ((await digest(binary)) !== targetDigest)
       throw new Error("应用文件在准备期间发生变化，请重新打开应用");
-    // 在写入新的 desktop-upgrade.json 前确认当前 Host 并未已在停止，避免向正在退出的旧代际落盘无回执记录。
-    const preStopStatus = await client.status().catch(() => null);
-    if (
-      !client.socket ||
-      client.socket.destroyed ||
-      preStopStatus?.stopIntent === true ||
-      (preStopStatus?.state && preStopStatus.state !== "running")
-    ) {
+    // 通过有界大小的磁盘权威文件 host/stop.json（而非全量 host.status RPC）确认当前代际并未已在停止，
+    // 避免大项目列表触发 1 MiB 帧上限，也杜绝向正在退出的旧代际落盘无回执交接记录。
+    const persistedStop = await readPrivate(join(options.home, "host", "stop.json")).catch(
+      () => null,
+    );
+    const generationAlreadyStopping =
+      isObject(persistedStop) &&
+      persistedStop.hostId === client.hostId &&
+      persistedStop.generation === client.generation &&
+      (persistedStop.state === "acceptedPending" || persistedStop.state === "completed");
+    if (generationAlreadyStopping) {
       client.close();
       stoppingWaitDeadline ??= Date.now() + 30000;
       if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");

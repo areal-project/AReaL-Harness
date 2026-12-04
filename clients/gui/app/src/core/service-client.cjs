@@ -1535,7 +1535,9 @@ class SharedCoreBackend {
           );
         if (completedStop) {
           await this.init();
-          return { recovered: true };
+          return this.status.connected || this.connectionState.state !== "unavailable"
+            ? { recovered: true }
+            : { recovered: false, lifecycle: this.lifecycleProjection() };
         }
         // Other current-protocol operations retain their explicit stop/update
         // actions. A resource inspection must not introduce a new update intent.
@@ -1575,11 +1577,15 @@ class SharedCoreBackend {
           this.onChange();
         }
         await this.init();
-        return { recovered: true };
+        return this.status.connected || this.connectionState.state !== "unavailable"
+          ? { recovered: true }
+          : { recovered: false, lifecycle: this.lifecycleProjection() };
       }
       if (recoveryState.kind === "settledHostStop") {
         await this.init();
-        return { recovered: true };
+        return this.status.connected || this.connectionState.state !== "unavailable"
+          ? { recovered: true }
+          : { recovered: false, lifecycle: this.lifecycleProjection() };
       }
       return { recovered: false };
     })().finally(() => {

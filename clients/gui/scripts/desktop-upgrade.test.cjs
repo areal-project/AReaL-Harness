@@ -1146,13 +1146,14 @@ test("blocked original receipt stays consistent between ensureDesktopHost and in
   assert.notEqual(f.client.generation, f.original.generation);
 });
 
-test("ensureDesktopHost waits for stoppedGeneration or stopIntent Host to exit without writing desktop-upgrade.json", async (t) => {
+test("ensureDesktopHost enforces stoppedGeneration across existing records, uses bounded stop.json preflight, and resets destroyed socket before offline re-probe", async (t) => {
   const f = await fixture(t);
   await f.client.connect(f.home);
   const hostId = f.client.hostId;
   const oldGeneration = f.original.generation;
   const oldPid = f.original.pid;
   const path = join(f.home, "host/desktop-upgrade.json");
+  const stopPath = join(f.home, "host/stop.json");
 
   // 1. 传入 stoppedGeneration 时，即使在旧 Host 退出前连上旧代际，也只等待释放锁而不写入新的 desktop-upgrade.json。
   const nextClient = new HostClient();
@@ -1172,35 +1173,131 @@ test("ensureDesktopHost waits for stoppedGeneration or stopIntent Host to exit w
   assert.notEqual(nextClient.generation, oldGeneration);
   await assert.rejects(access(path), { code: "ENOENT" });
 
-  // 2. 未传 stoppedGeneration 但旧 Host 已处于 stopIntent=true 时，同样等待其退出而不落盘无回执交接记录。
-  const secondGeneration = nextClient.generation;
-  const secondPid = nextClient.identity.pid;
+  // 2. 即使存在旧 G0 已完成回执的交接记录，只要 G1 匹配 stoppedGeneration，也不得直接附着返回 G1。
+  const g1 = nextClient.generation;
+  const g1Pid = nextClient.identity.pid;
+  const g0StopRecord = JSON.parse(await readFile(stopPath, "utf8"));
+  await writeFile(
+    path,
+    JSON.stringify({
+      version: 1,
+      requestId: g0StopRecord.requestId,
+      hostId,
+      generation: oldGeneration,
+      pid: oldPid,
+      targetDigest: nextClient.hello.executableDigest,
+      targetIdentity: f.options.buildIdentity,
+      phase: "starting",
+      strategy: "cancel",
+    }),
+    { mode: 0o600 },
+  );
+  const existingRecordClient = new HostClient();
+  t.after(() => existingRecordClient.close());
+  const g1StopTimer = setTimeout(() => {
+    void nextClient.stop(randomUUID(), g1, "cancel").catch(() => {});
+  }, 120);
+  t.after(() => clearTimeout(g1StopTimer));
+  const g2Complete = await ensureDesktopHost(existingRecordClient, {
+    ...f.options,
+    stoppedGeneration: { hostId, generation: g1 },
+  });
+  await waitFor(() => !alive(g1Pid), "G1 Host did not exit");
+  await g2Complete();
+  assert.equal(existingRecordClient.hostId, hostId);
+  assert.notEqual(existingRecordClient.generation, g1);
+  assert.notEqual(existingRecordClient.generation, oldGeneration);
+  await assert.rejects(access(path), { code: "ENOENT" });
+
+  // 3. 预检只读本地有界 stop.json，不依赖可能超帧的全量 host.status；若当前代际 stop.json 已为 acceptedPending 则等待退出。
+  const g2 = existingRecordClient.generation;
+  const g2Pid = existingRecordClient.identity.pid;
+  await writeFile(
+    stopPath,
+    JSON.stringify({
+      version: 1,
+      requestId: randomUUID(),
+      hostId,
+      generation: g2,
+      state: "acceptedPending",
+      strategy: "cancel",
+      projects: [],
+    }),
+    { mode: 0o600 },
+  );
   const probeClient = new HostClient();
   t.after(() => probeClient.close());
-  let sawStopIntent = false;
-  let stopTriggered = false;
-  const originalStatus = probeClient.status.bind(probeClient);
   probeClient.status = async () => {
-    const status = await originalStatus();
-    if (!sawStopIntent && probeClient.generation === secondGeneration) {
-      sawStopIntent = true;
-      if (!stopTriggered) {
-        stopTriggered = true;
-        void nextClient.stop(randomUUID(), secondGeneration, "cancel").catch(() => {});
-      }
-      return { ...status, stopIntent: true };
-    }
-    return status;
+    throw new Error("host.status oversized frame must not block preflight");
   };
-  const thirdComplete = await ensureDesktopHost(probeClient, {
+  const g2StopTimer = setTimeout(() => {
+    void existingRecordClient.stop(randomUUID(), g2, "cancel").catch(() => {});
+  }, 120);
+  t.after(() => clearTimeout(g2StopTimer));
+  const g3Complete = await ensureDesktopHost(probeClient, {
     ...f.options,
-    buildIdentity: "changed-identity-after-stop-intent",
+    buildIdentity: "changed-identity-bounded-preflight",
     allowDeferred: false,
   });
-  await waitFor(() => !alive(secondPid), "second fixture Host did not exit");
-  await thirdComplete();
-  assert.equal(sawStopIntent, true);
+  await waitFor(() => !alive(g2Pid), "G2 Host did not exit");
+  await g3Complete();
   assert.equal(probeClient.hostId, hostId);
-  assert.notEqual(probeClient.generation, secondGeneration);
+  assert.notEqual(probeClient.generation, g2);
   await assert.rejects(access(path), { code: "ENOENT" });
+
+  // 4. 发送 stop 途中连接断开且旧 socket 对象仍挂载（destroyed=true）时，复探前先 close() 清理旧连接，准确返回 DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE。
+  const g3 = probeClient.generation;
+  const g3Pid = probeClient.identity.pid;
+  const failClient = new HostClient();
+  t.after(() => failClient.close());
+  await failClient.connect(f.home);
+  const strayRequestId = randomUUID();
+  await writeFile(
+    path,
+    JSON.stringify({
+      version: 1,
+      requestId: strayRequestId,
+      hostId,
+      generation: g3,
+      pid: g3Pid,
+      targetDigest: failClient.hello.executableDigest,
+      targetIdentity: "changed-identity-bounded-preflight",
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+  const origOp = failClient.operation.bind(failClient);
+  failClient.operation = async (id) => {
+    // 模拟查询期间旧 Host 异常退出，socket 被销毁但未置 null（与 HostClient.fail() 一致）。
+    process.kill(g3Pid, "SIGKILL");
+    await waitFor(() => !alive(g3Pid), "G3 Host did not terminate");
+    failClient.socket?.destroy();
+    return origOp(id);
+  };
+  await assert.rejects(
+    ensureDesktopHost(failClient, {
+      ...f.options,
+      buildIdentity: "changed-identity-bounded-preflight",
+      allowDeferred: true,
+    }),
+    (error) =>
+      error?.code === "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE" &&
+      error?.handoff?.requestId === strayRequestId,
+  );
+  // 清理该异常交接并拉起新代际，同时让 fixture(t) 清理钩子正常收尾。
+  await clearOfflineDesktopHandoff(
+    f.home,
+    { requestId: strayRequestId, hostId, generation: g3 },
+    { binary },
+  );
+  const recoveredClient = new HostClient();
+  t.after(() => recoveredClient.close());
+  await (
+    await ensureDesktopHost(recoveredClient, {
+      ...f.options,
+      buildIdentity: "changed-identity-bounded-preflight",
+    })
+  )();
+  assert.notEqual(recoveredClient.generation, g3);
 });

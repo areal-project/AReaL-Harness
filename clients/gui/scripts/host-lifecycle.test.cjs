@@ -2626,7 +2626,26 @@ test("unified recovery state clears offline handoff even with settled stopHost w
     return { stopped: hostStopState === "completed", receipt };
   };
 
-  // 1. 原 stopHost 未确认时：checkLifecycle 发现 offlineHandoff，但投影与 recoverBackend 均阻止清理。
+  // 1. 原 stopHost 未确认时：即便同时存在已完成的 stopDesktop 引用，投影与 recoverBackend 均必须以未确认 stopHost 为准并阻断恢复。
+  const completedDesktopStopId = randomUUID();
+  f.backend.lifecycleReferences.set(completedDesktopStopId, {
+    requestId: completedDesktopStopId,
+    desktopGeneration: randomUUID(),
+    kind: "stopDesktop",
+    mode: "cancel",
+    targets: [],
+    desktop: { pid: 999999, identity: "test" },
+  });
+  f.backend.lifecycleReceipts.set(completedDesktopStopId, {
+    version: 1,
+    requestId: completedDesktopStopId,
+    desktopGeneration: f.backend.lifecycleReferences.get(completedDesktopStopId).desktopGeneration,
+    kind: "stopDesktop",
+    mode: "cancel",
+    phase: "completed",
+    targets: [],
+  });
+  f.backend.readLifecycle = async (ref) => f.backend.lifecycleReceipts.get(ref.requestId);
   await f.backend.checkLifecycle();
   assert.equal(f.backend.offlineHandoff?.requestId, handoffRequestId);
   assert.equal(f.backend.lifecycleProjection().recovery, undefined);
@@ -2638,6 +2657,9 @@ test("unified recovery state clears offline handoff even with settled stopHost w
     /原 Host 操作仍待确认/,
   );
   assert.equal(clearedIds.length, 0);
+  f.backend.lifecycleReferences.delete(completedDesktopStopId);
+  f.backend.lifecycleReceipts.delete(completedDesktopStopId);
+  await f.backend.persistReferences();
 
   // 2. 原 stopHost 已 completed 结算时：投影暴露离线恢复，确认后先清理 desktop-upgrade.json 再重连。
   hostStopState = "completed";
