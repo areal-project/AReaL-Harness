@@ -270,7 +270,8 @@ export function editFileEntries(args: Data | undefined): Data[] {
 function missingFileProbe(item: Data, turnStatus?: string): boolean {
   if (turnStatus !== "completed" || item.tool !== "fs_stat" || item.success !== false) return false;
   const [part] = recordItems(item.contentItems);
-  if (part?.type !== "inputText" || typeof part.text !== "string") return false;
+  if ((part?.type !== "inputText" && part?.type !== "text") || typeof part.text !== "string")
+    return false;
   try {
     return JSON.parse(part.text)?.error?.code === "NOT_FOUND";
   } catch {

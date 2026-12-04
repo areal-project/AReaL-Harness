@@ -99,6 +99,58 @@ describe("TurnProgress heading", () => {
     expect(markup).toContain("Worked for 0m 44s · 1 failed");
   });
 
+  it("omits fs_stat NOT_FOUND probes from a completed turn heading while keeping real failures", () => {
+    const missingStat = (id: string, code = "NOT_FOUND") => ({
+      id,
+      type: "dynamicToolCall",
+      tool: "fs_stat",
+      status: "failed",
+      success: false,
+      arguments: { path: "src/AGENTS.md" },
+      contentItems: [{ type: "inputText", text: JSON.stringify({ error: { code } }) }],
+    });
+    const cleanMarkup = renderToStaticMarkup(
+      createElement(TurnProgress, {
+        settled: true,
+        summaryAvailable: true,
+        connected: true,
+        turn: {
+          id: "turn-clean",
+          status: "completed",
+          durationMs: 57000,
+          items: [
+            missingStat("s1"),
+            {
+              id: "s2",
+              type: "historyDeferred",
+              originalType: "dynamicToolCall",
+              preview: missingStat("s2"),
+            },
+          ],
+        },
+        children: "Activity content",
+      }),
+    );
+    expect(cleanMarkup).toContain("Worked for 0m 57s");
+    expect(cleanMarkup).not.toContain("failed");
+
+    const deniedMarkup = renderToStaticMarkup(
+      createElement(TurnProgress, {
+        settled: true,
+        summaryAvailable: true,
+        connected: true,
+        turn: {
+          id: "turn-denied",
+          status: "completed",
+          durationMs: 57000,
+          items: [missingStat("s1"), missingStat("s2", "PERMISSION_DENIED")],
+        },
+        children: "Activity content",
+      }),
+    );
+    expect(deniedMarkup).toContain("Worked for 0m 57s · 1 failed");
+  });
+
   it("omits task status from continuation headings too", () => {
     const facts = { failures: 1, unfinished: true };
     const markup = renderToStaticMarkup(

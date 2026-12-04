@@ -1431,4 +1431,88 @@ mod tests {
                 .any(|item| item.get("preview").is_none())
         );
     }
+
+    #[tokio::test]
+    async fn deferred_fs_stat_preview_preserves_structured_error_code_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut hot = thread();
+        let long_message = format!(
+            "filesystem operation failed: No such file or directory ({})",
+            "x".repeat(40 * 1024)
+        );
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "turn-1",
+                "status": "completed",
+                "items": [
+                    {"id": "u1", "type": "userMessage", "content": [{"type": "text", "text": "check"}]},
+                    {
+                        "id": "stat-missing",
+                        "type": "dynamicToolCall",
+                        "callId": "call-missing",
+                        "tool": "fs_stat",
+                        "arguments": {"path": "src/AGENTS.md"},
+                        "status": "failed",
+                        "success": false,
+                        "contentItems": [{
+                            "type": "inputText",
+                            "text": json!({
+                                "error": {
+                                    "code": "NOT_FOUND",
+                                    "message": long_message
+                                },
+                                "turnElapsedSeconds": 13
+                            }).to_string()
+                        }],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op1", "outcome": "failed"}
+                    },
+                    {
+                        "id": "stat-ok",
+                        "type": "dynamicToolCall",
+                        "callId": "call-ok",
+                        "tool": "fs_stat",
+                        "arguments": {"path": "src/math.ts"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "{\"exists\":true}"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op2", "outcome": "succeeded"}
+                    },
+                    {"id": "a1", "type": "agentMessage", "text": "done"}
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        let observed = store
+            .own_history_page(
+                hot,
+                "owner".into(),
+                None,
+                32 * 1024,
+                Some(envelope),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        let items = observed["thread"]["turns"][0]["items"].as_array().unwrap();
+        let missing = items
+            .iter()
+            .find(|item| item["id"] == "stat-missing")
+            .unwrap();
+        assert_eq!(missing["type"], "historyDeferred");
+        assert_eq!(missing["preview"]["tool"], "fs_stat");
+        assert_eq!(missing["preview"]["success"], false);
+        let text = missing["preview"]["contentItems"][0]["text"]
+            .as_str()
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(parsed, json!({"error": {"code": "NOT_FOUND"}}));
+
+        let ok = items.iter().find(|item| item["id"] == "stat-ok").unwrap();
+        assert_eq!(ok["type"], "historyDeferred");
+        assert!(ok["preview"]["contentItems"].is_null());
+    }
 }

@@ -774,6 +774,22 @@ fn build_tool_preview(item_value: &Value, max_bytes: usize) -> Option<Value> {
                 }
             }
         }
+    } else if preview["tool"].as_str() == Some("fs_stat") && preview["success"] == json!(false) {
+        // 仅保留结构化错误码（如 NOT_FOUND），让折叠态预览与展开态在探测摘要计数上保持一致。
+        let code = preview["contentItems"]
+            .as_array()
+            .and_then(|parts| parts.first())
+            .filter(|part| matches!(part["type"].as_str(), Some("inputText" | "text")))
+            .and_then(|part| part["text"].as_str())
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|value| value["error"]["code"].as_str().map(str::to_owned));
+        preview["contentItems"] = match code {
+            Some(code) => json!([{
+                "type": "inputText",
+                "text": json!({"error": {"code": code}}).to_string()
+            }]),
+            None => Value::Null,
+        };
     } else {
         preview["contentItems"] = Value::Null;
     }

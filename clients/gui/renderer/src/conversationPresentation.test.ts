@@ -372,6 +372,37 @@ describe("built-in file activities", () => {
     expect(executionOutcome(items, "completed").failures).toBe(2);
     expect(activityRunLabel({ key: "工具", items }, t, "completed")).toBe("已探索 · 2 个失败");
   });
+  it("ignores deferred fs_stat NOT_FOUND previews on completed turns while counting other failures", () => {
+    const deferred = (id: string, code: string) => ({
+      id,
+      type: "historyDeferred",
+      originalType: "dynamicToolCall",
+      preview: {
+        id,
+        type: "dynamicToolCall",
+        tool: "fs_stat",
+        status: "failed",
+        success: false,
+        arguments: { path: "src/AGENTS.md" },
+        contentItems: [{ type: "inputText", text: JSON.stringify({ error: { code } }) }],
+      },
+    });
+    const segments = executionSegments(
+      [deferred("stat-1", "NOT_FOUND"), deferred("stat-2", "NOT_FOUND")],
+      "completed",
+    );
+    const items = segments.flatMap((segment) => segment.items ?? []);
+    expect(executionOutcome(items, "completed").failures).toBe(0);
+    expect(activityRunLabel({ key: "工具", items }, t, "completed")).toBe("已探索");
+    const withDenied = executionSegments(
+      [deferred("stat-1", "NOT_FOUND"), deferred("stat-denied", "PERMISSION_DENIED")],
+      "completed",
+    ).flatMap((segment) => segment.items ?? []);
+    expect(executionOutcome(withDenied, "completed").failures).toBe(1);
+    expect(activityRunLabel({ key: "工具", items: withDenied }, t, "completed")).toBe(
+      "已探索 · 1 个失败",
+    );
+  });
   it("counts distinct paths across a batch and its native child calls", () => {
     const items = [
       {
