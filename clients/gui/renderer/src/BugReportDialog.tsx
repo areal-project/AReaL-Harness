@@ -3,6 +3,7 @@ import { rawText } from "./errors/errorCopy.js";
 import {
   buildMinimalRedactedSummary,
   buildPrefilledGithubIssueUrl,
+  type RuntimeSnapshotHints,
 } from "./resilience/feedbackLinks.js";
 import { Input, Switch, Textarea } from "@areal/ui";
 import { ImagePlus, Trash2 } from "lucide-react";
@@ -47,10 +48,12 @@ export function BugReportDialog({
   open,
   onClose,
   services,
+  runtime,
 }: {
   open: boolean;
   onClose: () => void;
   services: PlatformServices;
+  runtime?: RuntimeSnapshotHints;
 }) {
   const { t, intl } = useI18n();
   const [id, setId] = useState(() => crypto.randomUUID());
@@ -112,6 +115,8 @@ export function BugReportDialog({
     const summary = buildMinimalRedactedSummary({
       surface: services.capabilities?.native === false ? "web" : "desktop",
       reportId: saved?.id ?? id,
+      runtime,
+      diagnosticsJson: diagnosticText,
     });
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(summary).then(
@@ -121,10 +126,13 @@ export function BugReportDialog({
     }
   };
   const openGithubIssue = () => {
-    // URL 仅携带最小脱敏摘要，绝不塞入完整诊断包或用户描述原文。
+    // 预填用户主动输入的描述与经白名单提炼的脱敏排查摘要，绝不通过 URL 发送完整诊断 JSON 或私密路径。
     const url = buildPrefilledGithubIssueUrl({
       surface: services.capabilities?.native === false ? "web" : "desktop",
       reportId: saved?.id ?? id,
+      userDescription: saved?.description ?? description,
+      runtime,
+      diagnosticsJson: diagnosticText,
     });
     if (services.openExternal) {
       void services.openExternal(url).catch(() => {});

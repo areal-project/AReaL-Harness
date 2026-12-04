@@ -277,6 +277,116 @@ describe("Slice 2 Renderer resilience", () => {
     expect(url).not.toContain("acme");
   });
 
+  it("extracts high-signal redacted Host/Main/Model diagnostics and user description into GitHub Issue URL without leaking free text", () => {
+    clearRendererErrorRecords();
+    const preparedDiagnostics = JSON.stringify({
+      format: "areal-harness-diagnostics-v1",
+      runs: [
+        {
+          header: {
+            role: "main",
+            startedAt: "2026-12-04T02:00:00.000Z",
+            appVersion: "0.1.26",
+            platform: "darwin",
+            arch: "arm64",
+            osRelease: "25.6.0",
+            electron: "44.9.3",
+            packaged: true,
+          },
+          status: "recording",
+          events: [
+            {
+              type: "operation",
+              name: "startup",
+              outcome: "failed",
+              code: "HOST_CONNECT_TIMEOUT",
+              secretNote: "confidential customer prompt should never leak",
+            },
+            { type: "renderer-gone", reason: "crashed" },
+          ],
+        },
+      ],
+      host: {
+        mode: "online",
+        hostVersion: "0.1.26",
+        os: "macos",
+        arch: "aarch64",
+        serviceRun: { active: true, crashCount: 2, crashLoopStopped: false, lastExitKind: "crash" },
+        updateState: "pending",
+        stopState: "unknown",
+        quarantines: { journals: 1, projectRegistrations: 0, total: 1 },
+        checks: [
+          { id: "homePermissions", status: "ok" },
+          { id: "commitJournals", status: "error", code: "commitJournalsCorrupt" },
+          { id: "proxyCaCert", status: "error", code: "caCertMissing" },
+        ],
+        faultEvents: [{ code: "journalRecordCorrupt", scope: "host.journal" }],
+        panics: [
+          {
+            role: "host",
+            location: "core/host/src/server.rs:412:9",
+            frames: [{ file: "core/host/src/server.rs", line: 412 }],
+            rawPayload: "secret panic body must be ignored",
+          },
+        ],
+      },
+      modelRequests: [
+        {
+          outcome: "failed",
+          httpStatus: 429,
+          error: { code: "rate_limit_exceeded" },
+          endpoint: { origin: "https://private-corp.internal" },
+          model: "secret-internal-model-v9",
+        },
+        { outcome: "failed", httpStatus: 429, error: { code: "rate_limit_exceeded" } },
+      ],
+    });
+
+    const summary = buildMinimalRedactedSummary({
+      surface: "desktop",
+      runtime: {
+        connectionState: "ready",
+        hostVersion: "0.1.26",
+        serviceState: "running",
+        networkPolicyStatus: "blocked",
+        networkPolicyReason: "ca_cert_invalid",
+        recallReasons: ["quarantinedRecords"],
+      },
+      diagnosticsJson: preparedDiagnostics,
+    });
+
+    expect(summary).toContain("Platform: darwin/arm64 os/25.6.0 electron/44.9.3 packaged");
+    expect(summary).toContain("Host: v0.1.26, mode=online, conn=ready, service=running");
+    expect(summary).toContain("NetworkPolicy: blocked (ca_cert_invalid)");
+    expect(summary).toContain("UpdateState: pending");
+    expect(summary).toContain("StopState: unknown");
+    expect(summary).toContain("HostService: active,crashes=2,lastExit=crash");
+    expect(summary).toContain(
+      "HostChecks: commitJournals:error:commitJournalsCorrupt, proxyCaCert:error:caCertMissing",
+    );
+    expect(summary).toContain("Quarantines: journals=1");
+    expect(summary).toContain("FaultEvents: journalRecordCorrupt@host.journal");
+    expect(summary).toContain("HostPanics: host@core/host/src/server.rs:412:9");
+    expect(summary).toContain("MainEvents: renderer-gone:crashed, startup:HOST_CONNECT_TIMEOUT");
+    expect(summary).toContain("ModelFailures: http_429/rate_limit_exceeded x2");
+    expect(summary).not.toContain("confidential customer prompt");
+    expect(summary).not.toContain("secret panic body");
+    expect(summary).not.toContain("private-corp.internal");
+    expect(summary).not.toContain("secret-internal-model-v9");
+
+    const url = buildPrefilledGithubIssueUrl({
+      surface: "desktop",
+      userDescription: "启动后连接超时\n复现步骤：打开应用即可触发。",
+      diagnosticsJson: preparedDiagnostics,
+    });
+    const parsed = new URL(url);
+    expect(parsed.searchParams.get("title")).toBe("[Bug] 启动后连接超时 (0.1.26, darwin/arm64)");
+    const body = parsed.searchParams.get("body") ?? "";
+    expect(body).toContain("启动后连接超时\n复现步骤：打开应用即可触发。");
+    expect(body).toContain("HostChecks: commitJournals:error:commitJournalsCorrupt");
+    expect(url.length).toBeLessThan(6500);
+  });
+
   it("openFeedbackUrl routes desktop external links through registered opener instead of blocked window.open", () => {
     const openedViaBridge: string[] = [];
     const openedViaWindow: string[] = [];

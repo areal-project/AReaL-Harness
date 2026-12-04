@@ -439,8 +439,22 @@ function AppContent({ services }: { services: PlatformServices }) {
     !(thread && (admitting || pendingMessage)) &&
     thread?.conversation?.kind !== "fork" &&
     !thread?.turns?.some((turn: Data) => turn.items?.length || turn.status === "inProgress");
+  const feedbackRuntime = {
+    connectionState: snapshot.connection?.state,
+    serviceState: snapshot.serviceSummary?.state,
+    lifecyclePhase: snapshot.lifecycle?.phase,
+    networkPolicyStatus: snapshot.networkPolicy?.blocked ? "blocked" : undefined,
+    networkPolicyReason: snapshot.networkPolicy?.code ?? undefined,
+    updateState: snapshot.backendUpdate?.state,
+    recallReasons: snapshot.diagnosticsRecall?.reasons,
+  };
   const taskActions = (
-    <WorkspaceTaskActions session={session} workspacePanels={workspacePanels} services={services} />
+    <WorkspaceTaskActions
+      session={session}
+      workspacePanels={workspacePanels}
+      services={services}
+      runtime={feedbackRuntime}
+    />
   );
   const pluginCenterActive = surfaces.pluginCenterActive;
   const applicationRail = (
@@ -514,6 +528,7 @@ function AppContent({ services }: { services: PlatformServices }) {
           open={recallBugReportOpen}
           onClose={() => setRecallBugReportOpen(false)}
           services={services}
+          runtime={feedbackRuntime}
         />
         <UpgradeGuide
           services={services}

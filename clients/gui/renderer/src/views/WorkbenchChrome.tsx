@@ -2,6 +2,7 @@ import { useReadOnly } from "../PlatformReadContext.js";
 import React, { useState } from "react";
 import { TitleTooltip } from "@areal/ui";
 import { BugReportDialog } from "../BugReportDialog.js";
+import type { RuntimeSnapshotHints } from "../resilience/feedbackLinks.js";
 import { Bot, Bug, Cloud, Route } from "lucide-react";
 import { ApplicationRail } from "../app-shell/ApplicationNavigation.js";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
@@ -226,10 +227,12 @@ export function WorkspaceTaskActions({
   session,
   workspacePanels,
   services,
+  runtime,
 }: {
   session: Session;
   workspacePanels: Panels;
   services: PlatformServices;
+  runtime?: RuntimeSnapshotHints;
 }) {
   const { t } = useI18n();
   const { project, thread } = session;
@@ -242,6 +245,7 @@ export function WorkspaceTaskActions({
         open={bugReportOpen}
         onClose={() => setBugReportOpen(false)}
         services={services}
+        runtime={runtime}
       />
       <DropdownMenu>
         <DropdownMenuTrigger
