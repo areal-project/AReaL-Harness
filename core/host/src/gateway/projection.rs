@@ -138,6 +138,116 @@ fn item(item: &Value, thread_id: &Value, turn_id: &Value) -> Option<Value> {
     }
     Some(result)
 }
+fn project_turn_trace(turn: &Value) -> Option<Value> {
+    let raw = rows(&turn["trace"]["activities"]);
+    if raw.is_empty() {
+        return None;
+    }
+    let in_progress = turn["status"].as_str() == Some("inProgress");
+    // 仅保留压缩、进行中模型步骤，以及真正经历过重试/耗尽的请求轨迹，避免普通已完成轮次的冗余 model 活动占满远程预算。
+    let retry_logical_ids: std::collections::HashSet<&str> = raw
+        .iter()
+        .filter(|activity| {
+            activity["kind"].as_str() == Some("retryWait")
+                || activity["retryDisposition"].as_str() == Some("exhausted")
+        })
+        .filter_map(|activity| activity["logicalId"].as_str())
+        .collect();
+    let public_activities: Vec<&Value> = raw
+        .iter()
+        .filter(|activity| {
+            let Some(kind) = activity["kind"].as_str() else {
+                return false;
+            };
+            if activity["id"].as_str().is_none() || activity["status"].as_str().is_none() {
+                return false;
+            }
+            match kind {
+                "compaction" | "retryWait" => true,
+                "model" => {
+                    in_progress
+                        || activity["logicalId"]
+                            .as_str()
+                            .is_some_and(|logical| retry_logical_ids.contains(logical))
+                }
+                _ => false,
+            }
+        })
+        .collect();
+    if public_activities.is_empty() {
+        return None;
+    }
+    let mut last_public: Option<&str> = None;
+    let mut hidden_anchors = std::collections::HashMap::<&str, Option<&str>>::new();
+    for item in rows(&turn["items"]) {
+        let Some(id) = item["id"].as_str() else {
+            continue;
+        };
+        if item["type"] == "modelContext" {
+            hidden_anchors.insert(id, last_public);
+        } else {
+            last_public = Some(id);
+        }
+    }
+    let mut projected = Vec::new();
+    for activity in public_activities.iter().rev().take(64).rev() {
+        let (Some(id), Some(kind), Some(status)) = (
+            activity["id"].as_str(),
+            activity["kind"].as_str(),
+            activity["status"].as_str(),
+        ) else {
+            continue;
+        };
+        let mut entry = json!({"id": id, "kind": kind, "status": status});
+        if let Some(logical_id) = activity.get("logicalId") {
+            entry["logicalId"] = logical_id.clone();
+        }
+        if let Some(after) = activity.get("afterItemId") {
+            entry["afterItemId"] = match after.as_str() {
+                Some(after_id) => match hidden_anchors.get(after_id) {
+                    Some(Some(public_id)) => json!(public_id),
+                    Some(None) => Value::Null,
+                    None => json!(after_id),
+                },
+                None => Value::Null,
+            };
+        }
+        if let Some(delay) = activity.get("retryDelayMs") {
+            entry["retryDelayMs"] = delay.clone();
+        }
+        if let Some(disposition) = activity.get("retryDisposition") {
+            entry["retryDisposition"] = disposition.clone();
+        }
+        projected.push(entry);
+    }
+    if projected.is_empty() {
+        None
+    } else {
+        Some(json!({"activities": projected}))
+    }
+}
+/// 可选 trace 服从 192 KiB 远程快照总预算：超限时从最旧轮次开始逐轮裁掉可选 trace，确保不因附带轨迹导致原本可打开的会话失败。
+fn trim_optional_traces_to_budget(snapshot: &mut Value) -> Result<()> {
+    if serde_json::to_vec(snapshot)?.len() <= 192 * 1024 {
+        return Ok(());
+    }
+    let total = snapshot
+        .get("turns")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    for index in 0..total {
+        let removed = snapshot
+            .get_mut("turns")
+            .and_then(Value::as_array_mut)
+            .and_then(|turns| turns.get_mut(index))
+            .and_then(Value::as_object_mut)
+            .is_some_and(|obj| obj.remove("trace").is_some());
+        if removed && serde_json::to_vec(snapshot)?.len() <= 192 * 1024 {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
 fn turn(turn: &Value, items: Vec<Value>) -> Value {
     let mut result = pick(
         turn,
@@ -146,6 +256,9 @@ fn turn(turn: &Value, items: Vec<Value>) -> Value {
     result["items"] = json!(items);
     if turn.get("goal").is_some() {
         result["goal"] = pick(&turn["goal"], &["origin", "sequence"]);
+    }
+    if let Some(trace) = project_turn_trace(turn) {
+        result["trace"] = trace;
     }
     result
 }
@@ -331,7 +444,8 @@ pub(super) fn snapshot(
         .cloned()
         .collect::<Vec<_>>();
     page.as_object_mut().unwrap().remove("turns");
-    let snapshot = json!({"threadId":thread["id"],"title":prefix(thread["preview"].as_str().unwrap_or_default(),512),"configRevision":native_config["revision"],"configuration":if native_config.is_null(){Value::Null}else{configuration},"goals":goals,"goalControlAllowed":false,"ownership":pick(ownership,&["kind","taskId","runId"]),"activeTurnId":rows(&thread["turns"]).iter().rev().find(|turn|turn["status"]=="inProgress").map(|turn|turn["id"].clone()),"status":thread["status"]["type"].as_str().unwrap_or("unavailable"),"turns":turns,"attentionRefs":refs.iter().take(32).collect::<Vec<_>>(),"attentionComplete":refs.len()<=32,"queue":{"pendingCount":rows(&queue["items"]).iter().filter(|item|item["status"]=="pending").count(),"paused":queue["paused"]==true,"revision":queue.get("revision").cloned().unwrap_or(json!(0)),"complete":rows(&queue["items"]).len()<=128,"items":queued},"history":page,"permissionCapabilities":{"supported":features["permissionPresets"]==true,"fullAccessAvailable":features["permissionFullAccess"]==true}});
+    let mut snapshot = json!({"threadId":thread["id"],"title":prefix(thread["preview"].as_str().unwrap_or_default(),512),"configRevision":native_config["revision"],"configuration":if native_config.is_null(){Value::Null}else{configuration},"goals":goals,"goalControlAllowed":false,"ownership":pick(ownership,&["kind","taskId","runId"]),"activeTurnId":rows(&thread["turns"]).iter().rev().find(|turn|turn["status"]=="inProgress").map(|turn|turn["id"].clone()),"status":thread["status"]["type"].as_str().unwrap_or("unavailable"),"turns":turns,"attentionRefs":refs.iter().take(32).collect::<Vec<_>>(),"attentionComplete":refs.len()<=32,"queue":{"pendingCount":rows(&queue["items"]).iter().filter(|item|item["status"]=="pending").count(),"paused":queue["paused"]==true,"revision":queue.get("revision").cloned().unwrap_or(json!(0)),"complete":rows(&queue["items"]).len()<=128,"items":queued},"history":page,"permissionCapabilities":{"supported":features["permissionPresets"]==true,"fullAccessAvailable":features["permissionFullAccess"]==true}});
+    trim_optional_traces_to_budget(&mut snapshot)?;
     ensure!(
         serde_json::to_vec(&snapshot)?.len() <= 192 * 1024,
         "RESOURCE_UNAVAILABLE"
@@ -341,6 +455,7 @@ pub(super) fn snapshot(
 
 pub(super) fn with_models(mut snapshot: Value, models: &Value) -> Result<Value> {
     snapshot["models"] = models.clone();
+    trim_optional_traces_to_budget(&mut snapshot)?;
     ensure!(
         serde_json::to_vec(&snapshot)?.len() <= 192 * 1024,
         "RESOURCE_UNAVAILABLE"
@@ -375,5 +490,127 @@ mod snapshot_tests {
             with_models(empty, &models).unwrap_err().to_string(),
             "RESOURCE_UNAVAILABLE"
         );
+    }
+
+    #[test]
+    fn remote_session_snapshot_projects_bounded_compaction_trace_and_remaps_model_context() {
+        let scope = vec![
+            "project".into(),
+            "service".into(),
+            "generation".into(),
+            "thread".into(),
+        ];
+        let make_thread = |compaction_status: &str| {
+            json!({
+                "id": "thread",
+                "preview": "remote compaction",
+                "status": {"type": "active"},
+                "turns": [{
+                    "id": "turn-1",
+                    "status": if compaction_status == "running" { "inProgress" } else { "completed" },
+                    "items": [
+                        {"id": "u1", "type": "userMessage", "content": [{"type": "text", "text": "go"}]},
+                        {"id": "a1", "type": "agentMessage", "phase": "final_answer", "text": "ok"},
+                        {"id": "mc-1", "type": "modelContext", "provider": "responses", "value": {}}
+                    ],
+                    "trace": {
+                        "activities": [{
+                            "id": "cmp-1",
+                            "kind": "compaction",
+                            "status": compaction_status,
+                            "afterItemId": "mc-1",
+                            "logicalId": null,
+                            "error": "internal detail should not leak"
+                        }]
+                    }
+                }],
+                "desktop": {"configuration": {"revision": 1}, "queue": {"items": []}}
+            })
+        };
+        let ownership = json!({"kind": "ordinary"});
+        for status in ["running", "completed"] {
+            let projected = snapshot(&make_thread(status), &ownership, &scope, &json!({})).unwrap();
+            let turn = &projected["turns"][0];
+            let activity = &turn["trace"]["activities"][0];
+            assert_eq!(activity["id"], "cmp-1");
+            assert_eq!(activity["kind"], "compaction");
+            assert_eq!(activity["status"], status);
+            assert_eq!(activity["afterItemId"], "a1");
+            assert!(activity.get("error").is_none());
+        }
+    }
+
+    #[test]
+    fn remote_projection_filters_before_capping_and_trims_optional_trace_to_budget() {
+        let scope = vec![
+            "project".into(),
+            "service".into(),
+            "generation".into(),
+            "thread".into(),
+        ];
+        let ownership = json!({"kind": "ordinary"});
+
+        // 1. 先过滤公开活动再截断 64 条：1 条 compaction 后跟 65 条 subagentWait 不会被挤掉。
+        let mut noisy = vec![json!({
+            "id": "cmp-keep",
+            "kind": "compaction",
+            "status": "completed",
+            "afterItemId": "a1"
+        })];
+        for i in 0..65 {
+            noisy.push(json!({
+                "id": format!("wait-{i}"),
+                "kind": "subagentWait",
+                "status": "completed"
+            }));
+        }
+        let noisy_thread = json!({
+            "id": "thread",
+            "preview": "noisy",
+            "status": {"type": "idle"},
+            "turns": [{
+                "id": "turn-1",
+                "status": "completed",
+                "items": [{"id": "a1", "type": "agentMessage", "text": "ok"}],
+                "trace": {"activities": noisy}
+            }],
+            "desktop": {"configuration": {"revision": 1}, "queue": {"items": []}}
+        });
+        let noisy_snap = snapshot(&noisy_thread, &ownership, &scope, &json!({})).unwrap();
+        assert_eq!(
+            noisy_snap["turns"][0]["trace"]["activities"][0]["id"],
+            "cmp-keep"
+        );
+
+        // 2. 接近 192 KiB 上限的长会话不会因附带可选 trace 失败，旧轮次 trace 会按预算裁剪。
+        let turns: Vec<Value> = (0..50)
+            .map(|i| {
+                json!({
+                    "id": format!("turn-{i}"),
+                    "status": "completed",
+                    "items": [
+                        {"id": format!("u-{i}"), "type": "userMessage", "content": [{"type": "text", "text": "q".repeat(1600)}]},
+                        {"id": format!("a-{i}"), "type": "agentMessage", "text": "a".repeat(1600)}
+                    ],
+                    "trace": {
+                        "activities": [{
+                            "id": format!("cmp-{i}"),
+                            "kind": "compaction",
+                            "status": "completed",
+                            "afterItemId": format!("a-{i}")
+                        }]
+                    }
+                })
+            })
+            .collect();
+        let big_thread = json!({
+            "id": "thread",
+            "preview": "big",
+            "status": {"type": "idle"},
+            "turns": turns,
+            "desktop": {"configuration": {"revision": 1}, "queue": {"items": []}}
+        });
+        let big_snap = snapshot(&big_thread, &ownership, &scope, &json!({})).unwrap();
+        assert!(serde_json::to_vec(&big_snap).unwrap().len() <= 192 * 1024);
     }
 }

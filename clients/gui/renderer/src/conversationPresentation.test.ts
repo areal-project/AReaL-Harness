@@ -4,11 +4,14 @@ import type { Translate } from "./i18n/IntlProvider.js";
 import { describe, expect, it } from "vite-plus/test";
 import type { Data } from "./services.js";
 import {
+  activityLabel,
   activityRunLabel,
   executionOutcome,
   toolActionText,
   executionSegments,
+  hasForkPreTurnCompaction,
   progressGroups,
+  splitTurnTrailingNotices,
   activityRuns,
   timelineItems,
   statusTarget,
@@ -16,6 +19,7 @@ import {
   additionalSettlementMessages,
   turnSettlementMessage,
 } from "./conversationPresentation.js";
+import { turnTimelineNotices } from "./conversationEvents.js";
 
 const intl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] });
 const t: Translate = (id, values) => intl.formatMessage({ id }, values);
@@ -414,5 +418,391 @@ describe("built-in file activities", () => {
       { tool: "fs_apply_patches", status: "completed", success: true, arguments: { path: "a.md" } },
     ];
     expect(activityRunLabel({ key: "工具", items }, t)).toBe("已修改 2 个文件");
+  });
+});
+
+describe("Timeline notice anchoring", () => {
+  const tool = (id: string, name = "run_command", extra: Data = {}) => ({
+    id,
+    type: "dynamicToolCall",
+    tool: name,
+    status: "completed",
+    success: true,
+    arguments: { command: `echo ${id}` },
+    contentItems: [],
+    ...extra,
+  });
+
+  it("places mid-turn compaction inline inside TurnProgress without drifting to the tail", () => {
+    const turn = {
+      id: "turn-1",
+      status: "inProgress",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+        tool("t1"),
+        tool("t2"),
+      ],
+      trace: {
+        activities: [{ id: "c1", kind: "compaction", status: "completed", afterItemId: "t1" }],
+      },
+    };
+    const segments = executionSegments(turn.items, turn.status, turnTimelineNotices(turn));
+    expect(segments.map((s) => s.id)).toEqual([
+      "u1",
+      "execution:t1",
+      "compaction:c1",
+      "execution:t2",
+    ]);
+    const groups = progressGroups(segments, turn.id);
+    expect(groups.map((g) => [g.progress, g.entries.map((e) => e.item.id)])).toEqual([
+      [false, ["u1"]],
+      [true, ["execution:t1", "compaction:c1", "execution:t2"]],
+    ]);
+  });
+
+  it("keeps pre-progress compaction outside TurnProgress and snaps hidden/merged anchors", () => {
+    const runStart = tool("run-1", "run_command", {
+      contentItems: [
+        { type: "inputText", text: JSON.stringify({ processId: "p1", state: "running" }) },
+      ],
+    });
+    const runPoll = tool("poll-1", "read_process", {
+      arguments: { processId: "p1" },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({ processId: "p1", state: "exited", exitCode: 0 }),
+        },
+      ],
+    });
+    const turn = {
+      id: "turn-2",
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+        runStart,
+        runPoll,
+        { id: "mc-1", type: "modelContext", value: {} },
+        tool("t2"),
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace: {
+        activities: [
+          { id: "c0", kind: "compaction", status: "completed", afterItemId: "u1" },
+          { id: "c1", kind: "compaction", status: "completed", afterItemId: "poll-1" },
+          { id: "c2", kind: "compaction", status: "completed", afterItemId: "mc-1" },
+        ],
+      },
+    };
+    const segments = executionSegments(turn.items, turn.status, turnTimelineNotices(turn));
+    expect(segments.map((s) => s.id)).toEqual([
+      "u1",
+      "compaction:c0",
+      "execution:run-1",
+      "compaction:c1",
+      "compaction:c2",
+      "execution:t2",
+      "a1",
+    ]);
+    const groups = progressGroups(segments, turn.id);
+    expect(groups.map((g) => [g.progress, g.entries.map((e) => e.item.id)])).toEqual([
+      [false, ["u1"]],
+      [false, ["compaction:c0"]],
+      [true, ["execution:run-1", "compaction:c1", "compaction:c2", "execution:t2"]],
+      [false, ["a1"]],
+    ]);
+  });
+
+  it("omits notices anchored to unloaded or historyOmitted pages and waits for the true first userMessage on legacy notices", () => {
+    const turn = {
+      id: "turn-3",
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+        { id: "omitted-1", type: "dynamicToolCall", historyOmitted: true },
+        tool("t2"),
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace: {
+        activities: [
+          {
+            id: "c-unloaded",
+            kind: "compaction",
+            status: "completed",
+            afterItemId: "older-page-item",
+          },
+          { id: "c-omitted", kind: "compaction", status: "completed", afterItemId: "omitted-1" },
+          { id: "c-legacy", kind: "compaction", status: "completed" },
+        ],
+      },
+    };
+    const segments = executionSegments(turn.items, turn.status, turnTimelineNotices(turn));
+    expect(segments.map((s) => s.id)).toEqual([
+      "u1",
+      "compaction:c-legacy",
+      "execution:omitted-1",
+      "a1",
+    ]);
+
+    const withSecondUserOnly = {
+      id: "turn-3b",
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", historyOmitted: true },
+        { id: "u2", type: "userMessage", content: [{ type: "text", text: "steer" }] },
+        tool("t2"),
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace: {
+        activities: [{ id: "c-legacy", kind: "compaction", status: "completed" }],
+      },
+    };
+    expect(
+      executionSegments(
+        withSecondUserOnly.items,
+        withSecondUserOnly.status,
+        turnTimelineNotices(withSecondUserOnly),
+      ).map((s) => s.id),
+    ).toEqual(["u1", "u2", "execution:t2", "a1"]);
+
+    const gapBeforeSecondUser = {
+      id: "turn-3c",
+      status: "completed",
+      items: [
+        { id: "gap-1", type: "historyPageGap", topologyKnown: false },
+        { id: "u2", type: "userMessage", content: [{ type: "text", text: "steer" }] },
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace: {
+        activities: [{ id: "c-legacy", kind: "compaction", status: "completed" }],
+      },
+    };
+    expect(
+      executionSegments(
+        gapBeforeSecondUser.items,
+        gapBeforeSecondUser.status,
+        turnTimelineNotices(gapBeforeSecondUser),
+      ).map((s) => s.id),
+    ).toEqual(["gap-1", "u2", "a1"]);
+
+    const deferredFirstUser = {
+      id: "turn-3d",
+      status: "completed",
+      items: [
+        { id: "u1", type: "historyDeferred", originalType: "userMessage", totalBytes: 200000 },
+        { id: "u2", type: "userMessage", content: [{ type: "text", text: "steer" }] },
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace: {
+        activities: [{ id: "c-legacy", kind: "compaction", status: "completed" }],
+      },
+    };
+    expect(
+      executionSegments(
+        deferredFirstUser.items,
+        deferredFirstUser.status,
+        turnTimelineNotices(deferredFirstUser),
+      ).map((s) => s.id),
+    ).toEqual(["u1", "compaction:c-legacy", "u2", "a1"]);
+
+    // 首次打开截断在同一轮中间时（complete=false、尚未产生 historyPageGap），无锚点旧提示等待回读，不挂到第二条输入。
+    const initialTruncatedMidTurn = {
+      id: "turn-3e",
+      status: "completed",
+      items: [
+        { id: "u2", type: "userMessage", content: [{ type: "text", text: "steer" }] },
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace: {
+        activities: [{ id: "c-legacy", kind: "compaction", status: "completed" }],
+      },
+    };
+    expect(
+      executionSegments(
+        initialTruncatedMidTurn.items,
+        initialTruncatedMidTurn.status,
+        turnTimelineNotices(initialTruncatedMidTurn),
+        { turnStartIncomplete: true },
+      ).map((s) => s.id),
+    ).toEqual(["u2", "a1"]);
+  });
+
+  it("shows fork pre-turn compaction only when checkpoint evidence precedes local turns and never misplaces legacy post-turn compactions", () => {
+    const forkBase = { conversation: { kind: "fork" } };
+    expect(hasForkPreTurnCompaction({ ...forkBase, turns: [] })).toBe(false);
+    expect(
+      hasForkPreTurnCompaction({
+        ...forkBase,
+        contextCheckpoint: { compactions: 1, throughItemId: "parent-a1" },
+        turns: [],
+      }),
+    ).toBe(true);
+    // 本地轮次发起第二次压缩处于 running 或 failed 时，checkpoint 仍停在继承项 parent-a1，前置压缩提示保持可见。
+    expect(
+      hasForkPreTurnCompaction({
+        ...forkBase,
+        contextCheckpoint: { compactions: 1, throughItemId: "parent-a1" },
+        turns: [
+          {
+            id: "local-1",
+            status: "inProgress",
+            items: [{ id: "local-u1", type: "userMessage" }],
+            trace: { activities: [{ id: "c2", kind: "compaction", status: "running" }] },
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      hasForkPreTurnCompaction({
+        ...forkBase,
+        contextCheckpoint: { compactions: 1, throughItemId: "parent-a1" },
+        turns: [
+          {
+            id: "local-1",
+            status: "completed",
+            items: [{ id: "local-u1", type: "userMessage" }],
+            trace: { activities: [{ id: "c2", kind: "compaction", status: "failed" }] },
+          },
+        ],
+      }),
+    ).toBe(true);
+    // 升级回归：旧版分支在首个本地轮次结束后做过无 trace 的手动压缩（throughItemId 指向本地消息），绝不误报在首次本地发言之前。
+    expect(
+      hasForkPreTurnCompaction({
+        ...forkBase,
+        contextCheckpoint: { compactions: 1, throughItemId: "local-a1" },
+        turns: [
+          {
+            id: "local-1",
+            status: "completed",
+            items: [
+              { id: "local-u1", type: "userMessage" },
+              { id: "local-a1", type: "agentMessage", phase: "final_answer", text: "done" },
+            ],
+            trace: { activities: [] },
+          },
+        ],
+      }),
+    ).toBe(false);
+    // 已有本地压缩推进了 checkpoint（throughItemId 在本地轮次内）时不重复在前置位置展示。
+    expect(
+      hasForkPreTurnCompaction({
+        ...forkBase,
+        contextCheckpoint: { compactions: 1, throughItemId: "local-t1" },
+        turns: [
+          {
+            id: "local-1",
+            status: "completed",
+            items: [{ id: "local-t1", type: "dynamicToolCall" }],
+            trace: { activities: [{ id: "c1", kind: "compaction", status: "completed" }] },
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps TurnProgress group id stable when a page holding userMessage and outer compaction is evicted", () => {
+    const trace = {
+      activities: [{ id: "c0", kind: "compaction", status: "completed", afterItemId: "u1" }],
+    };
+    const loadedTurn = {
+      id: "turn-evict",
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+        tool("t1"),
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      trace,
+    };
+    const evictedTurn = {
+      ...loadedTurn,
+      items: [
+        { id: "u1", type: "userMessage", historyOmitted: true },
+        tool("t1"),
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+    };
+    const loadedGroups = progressGroups(
+      executionSegments(loadedTurn.items, loadedTurn.status, turnTimelineNotices(loadedTurn)),
+      loadedTurn.id,
+    );
+    const evictedGroups = progressGroups(
+      executionSegments(evictedTurn.items, evictedTurn.status, turnTimelineNotices(evictedTurn)),
+      evictedTurn.id,
+    );
+    const loadedProgressId = loadedGroups.find((g) => g.progress)?.id;
+    const evictedProgressId = evictedGroups.find((g) => g.progress)?.id;
+    expect(loadedProgressId).toBe("progress:u1");
+    expect(evictedProgressId).toBe(loadedProgressId);
+  });
+
+  it("splits post-delivery compaction into trailingNotices for text, deferred long reply, and media-only turns", () => {
+    const compactAfter = (afterItemId: string) => ({
+      trace: {
+        activities: [{ id: "c-manual", kind: "compaction", status: "completed", afterItemId }],
+      },
+    });
+    const textTurn = {
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "done" },
+      ],
+      ...compactAfter("a1"),
+    };
+    const textAll = executionSegments(
+      textTurn.items,
+      textTurn.status,
+      turnTimelineNotices(textTurn),
+    );
+    const textSplit = splitTurnTrailingNotices(textAll, textTurn.status, textTurn.items[1]);
+    expect(textSplit.segments.map((s) => s.id)).toEqual(["u1", "a1"]);
+    expect(textSplit.trailingNotices.map((s) => s.id)).toEqual(["compaction:c-manual"]);
+
+    const deferredTurn = {
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+        { id: "a-long", type: "historyDeferred", originalType: "agentMessage", totalBytes: 200000 },
+      ],
+      ...compactAfter("a-long"),
+    };
+    const deferredAll = executionSegments(
+      deferredTurn.items,
+      deferredTurn.status,
+      turnTimelineNotices(deferredTurn),
+    );
+    const deferredSplit = splitTurnTrailingNotices(deferredAll, deferredTurn.status);
+    expect(deferredSplit.segments.map((s) => s.id)).toEqual(["u1", "a-long"]);
+    expect(deferredSplit.trailingNotices.map((s) => s.id)).toEqual(["compaction:c-manual"]);
+
+    const mediaTurn = {
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "draw" }] },
+        { id: "m1", type: "agentMedia", modality: "image", media: { uri: "areal://blob/1" } },
+      ],
+      ...compactAfter("m1"),
+    };
+    const mediaAll = executionSegments(
+      mediaTurn.items,
+      mediaTurn.status,
+      turnTimelineNotices(mediaTurn),
+    );
+    const mediaSplit = splitTurnTrailingNotices(mediaAll, mediaTurn.status);
+    expect(mediaSplit.segments.map((s) => s.id)).toEqual(["u1", "m1"]);
+    expect(mediaSplit.trailingNotices.map((s) => s.id)).toEqual(["compaction:c-manual"]);
+  });
+
+  it("reports running compaction in activityLabel", () => {
+    const project = { state: { connected: true, threads: { t: { executionConnected: true } } } };
+    expect(
+      activityLabel(project, "t", {
+        status: "inProgress",
+        items: [{ id: "r1", type: "reasoning", summary: ["thinking"] }],
+        trace: { activities: [{ id: "c1", kind: "compaction", status: "running" }] },
+      }),
+    ).toBe("正在压缩上下文…");
   });
 });

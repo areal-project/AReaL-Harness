@@ -389,6 +389,25 @@ impl Engine {
         let item_count = turns.iter().map(|turn| turn.items.len()).sum::<usize>();
         // 只为当前页和一个有界前瞻条目构造 JSON 投影；整段解析仍由 Store 校验。
         let entries = turns.into_iter().zip(source_ids).flat_map(|(mut turn, source_thread_id)| {
+            // 冻结分支快照与对话视图共用同一可见锚点语义：把指向 ModelContext 的 after_item_id 映射到最近的前置公开条目。
+            let mut last_public: Option<String> = None;
+            let mut hidden_anchors = std::collections::HashMap::new();
+            for item in &turn.items {
+                if matches!(item, Item::ModelContext { .. }) {
+                    hidden_anchors.insert(item.id().to_owned(), last_public.clone());
+                } else {
+                    last_public = Some(item.id().to_owned());
+                }
+            }
+            if !hidden_anchors.is_empty() {
+                for activity in &mut turn.trace.activities {
+                    if let Some(after) = activity.after_item_id.as_deref()
+                        && let Some(mapped) = hidden_anchors.get(after)
+                    {
+                        activity.after_item_id = mapped.clone();
+                    }
+                }
+            }
             let items = std::mem::take(&mut turn.items);
             let turn = Arc::new(turn);
             items.into_iter().map(move |item| (turn.clone(), source_thread_id.clone(), item))
@@ -405,7 +424,7 @@ impl Engine {
         for (position, (turn, source_thread_id, item)) in entries.enumerate().skip(index) {
             let presentation = json!({"id":turn.id,"status":turn.status,"error":turn.error,
                 "startedAt":turn.started_at,"completedAt":turn.completed_at,
-                "durationMs":turn.duration_ms,"goal":turn.goal,"usage":turn.usage,"generation":turn.generation});
+                "durationMs":turn.duration_ms,"goal":turn.goal,"usage":turn.usage,"generation":turn.generation,"trace":turn.trace});
             let entry = json!({"sourceThreadId":source_thread_id,
                 "sourceTurnId":turn.id,"sourceItemId":item.id(),"sourceTurnStatus":turn.status,"turn":presentation,"item":item});
             let serialized = serde_json::to_string(&entry).map_err(invalid)?;

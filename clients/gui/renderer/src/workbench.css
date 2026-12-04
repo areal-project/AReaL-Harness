@@ -3538,7 +3538,8 @@ button[aria-label="停止"] {
 @scope (:root[data-reduced-motion="true"]) {
   .execution-chevron,
   .tool-chevron,
-  .turn-progress-summary > svg {
+  .turn-progress-summary > svg,
+  .turn-progress-label button > svg {
     transition: none;
   }
 }
@@ -3572,6 +3573,7 @@ button[aria-label="停止"] {
   font-size: var(--text-conversation);
   font-weight: 400;
   line-height: var(--conversation-line);
+  font-variant-numeric: tabular-nums;
 }
 .turn-progress-summary {
   display: inline-flex;
@@ -3605,11 +3607,13 @@ button[aria-label="停止"] {
 .turn-progress:not(:has(> .turn-progress-heading)) {
   margin: 0;
 }
-.turn-progress-summary > svg {
+.turn-progress-summary > svg,
+.turn-progress-label button > svg {
   flex-shrink: 0;
   transition: transform var(--motion-normal) var(--ease-standard);
 }
-.turn-progress-summary > svg.open {
+.turn-progress-summary > svg.open,
+.turn-progress-label button > svg.open {
   transform: rotate(90deg);
 }
 .turn-progress-summary .execution-failures {

@@ -20,6 +20,7 @@ pub(crate) struct TraceTimer(Arc<std::sync::Mutex<TimerState>>);
 struct TimerState {
     finished: bool,
     id: String,
+    turn_id: String,
     started: Instant,
     first_content: bool,
 }
@@ -86,11 +87,27 @@ impl Engine {
         logical_id: Option<&str>,
     ) -> anyhow::Result<Option<TraceTimer>> {
         let mut state = cell.state.lock().await;
-        let Some(active) = &state.active else {
+        let idle_compaction = state.active.is_none() && kind == "compaction";
+        let turn_id = if let Some(active) = &state.active {
+            active.id.clone()
+        } else if idle_compaction {
+            // 空闲时手动压缩复用最后一轮的 trace.activities，在时间线末尾呈现而不改协议/存储格式。
+            let Some(last_turn) = state.thread.turns.last() else {
+                return Ok(None);
+            };
+            last_turn.id.clone()
+        } else {
             return Ok(None);
         };
-        let turn_id = active.id.clone();
         let mut candidate = state.thread.clone();
+        let archive_tail = idle_compaction
+            .then(|| {
+                candidate
+                    .history_archive
+                    .as_ref()
+                    .map(|archive| archive.through_item_id.clone())
+            })
+            .flatten();
         let turn = candidate
             .turns
             .iter_mut()
@@ -98,13 +115,43 @@ impl Engine {
             .ok_or_else(|| anyhow::anyhow!("active turn missing"))?;
         let timer = TimerState {
             id: id(),
+            turn_id: turn_id.clone(),
             started: Instant::now(),
             first_content: false,
             finished: false,
         };
-        let after_item_id = call_id.and_then(|call| turn.items.iter().find(|item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == call)).map(|item| item.id().to_owned()))
-            .or_else(|| (matches!(kind, "model" | "retryWait")).then(|| turn.trace.activities.iter().rev().find(|a| a.logical_id.as_deref() == logical_id).and_then(|a| a.after_item_id.clone())).flatten())
-            .or_else(|| turn.items.last().map(|item| item.id().to_owned()));
+        let after_item_id = call_id
+            .and_then(|call| {
+                turn.items
+                    .iter()
+                    .find(|item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == call))
+                    .map(|item| item.id().to_owned())
+            })
+            .or_else(|| {
+                (matches!(kind, "model" | "retryWait"))
+                    .then(|| {
+                        turn.trace
+                            .activities
+                            .iter()
+                            .rev()
+                            .find(|a| a.logical_id.as_deref() == logical_id)
+                            .and_then(|a| a.after_item_id.clone())
+                    })
+                    .flatten()
+            })
+            // 公开对话投影会过滤 ModelContext，这里跳过它以锚定到最近一条可见条目。
+            .or_else(|| {
+                turn.items
+                    .iter()
+                    .rev()
+                    .find(|item| !matches!(item, Item::ModelContext { .. }))
+                    .map(|item| item.id().to_owned())
+            })
+            .or_else(|| {
+                (turn.items.is_empty() && turn.status != TurnStatus::InProgress)
+                    .then_some(archive_tail)
+                    .flatten()
+            });
         turn.trace.activities.push(TraceActivity {
             retry_delay_ms: None,
             retry_disposition: None,
@@ -124,12 +171,14 @@ impl Engine {
         });
         self.persist(&candidate).await?;
         state.thread = candidate;
-        if matches!(kind, "model" | "retryWait") {
-            let activity = state
+        if matches!(kind, "model" | "retryWait" | "compaction")
+            && let Some(activity) = state
                 .thread
                 .turns
-                .last()
-                .and_then(|turn| turn.trace.activities.last());
+                .iter()
+                .find(|turn| turn.id == turn_id)
+                .and_then(|turn| turn.trace.activities.iter().find(|a| a.id == timer.id))
+        {
             cell.emit(
                 "areal/turn/traceActivity",
                 json!({"threadId":state.thread.id,"turnId":turn_id,"activity":activity}),
@@ -160,7 +209,8 @@ impl Engine {
         let mut candidate = state.thread.clone();
         if let Some(activity) = candidate
             .turns
-            .last_mut()
+            .iter_mut()
+            .find(|t| t.id == measured.turn_id)
             .and_then(|t| t.trace.activities.iter_mut().find(|a| a.id == measured.id))
         {
             if content && !measured.first_content {
@@ -199,7 +249,8 @@ impl Engine {
         let mut candidate = state.thread.clone();
         if let Some(activity) = candidate
             .turns
-            .last_mut()
+            .iter_mut()
+            .find(|t| t.id == measured.turn_id)
             .and_then(|t| t.trace.activities.iter_mut().find(|a| a.id == measured.id))
         {
             activity.completed_at_ms = Some(now_ms());
@@ -215,10 +266,14 @@ impl Engine {
         }
         self.persist(&candidate).await?;
         state.thread = candidate;
-        if let Some(turn) = state.thread.turns.last()
+        if let Some(turn) = state
+            .thread
+            .turns
+            .iter()
+            .find(|turn| turn.id == measured.turn_id)
             && let Some(activity) = turn.trace.activities.iter().find(|activity| {
                 activity.id == measured.id
-                    && matches!(activity.kind.as_str(), "model" | "retryWait")
+                    && matches!(activity.kind.as_str(), "model" | "retryWait" | "compaction")
             })
         {
             cell.emit(
@@ -760,5 +815,315 @@ mod tests {
                 .iter()
                 .all(|v| v["turn"]["status"] != "inProgress")
         );
+    }
+
+    #[tokio::test]
+    async fn compaction_trace_emits_live_events_and_records_idle_manual_compaction() {
+        struct EchoModel;
+        #[async_trait::async_trait]
+        impl Model for EchoModel {
+            fn name(&self) -> &str {
+                "echo-compaction-trace"
+            }
+            async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+                Ok(Box::pin(stream::iter(vec![Ok(
+                    model::ModelEvent::TextDelta("done".into()),
+                )])))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(EchoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let mut events = engine.subscribe(&thread.id).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("hello")])
+            .await
+            .unwrap();
+        let completed = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let last_turn = completed.turns.last().unwrap();
+        let last_item_id = last_turn.items.last().unwrap().id().to_owned();
+        // 排空首轮事件，只断言空闲手动压缩期间的 traceActivity 通知。
+        while events.try_recv().is_ok() {}
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let mut timer = engine
+            .trace_begin(&cell, "compaction", "上下文压缩", None, None)
+            .await
+            .unwrap();
+        assert!(timer.is_some());
+        let begin_event = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event["method"] == "areal/turn/traceActivity"
+                    && event["params"]["activity"]["kind"] == "compaction"
+                {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(begin_event["params"]["turnId"], last_turn.id);
+        assert_eq!(begin_event["params"]["activity"]["status"], "running");
+        assert_eq!(
+            begin_event["params"]["activity"]["afterItemId"],
+            last_item_id
+        );
+
+        engine.trace_finish(&cell, &mut timer, None).await.unwrap();
+        let finish_event = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event["method"] == "areal/turn/traceActivity"
+                    && event["params"]["activity"]["kind"] == "compaction"
+                {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(finish_event["params"]["turnId"], last_turn.id);
+        assert_eq!(finish_event["params"]["activity"]["status"], "completed");
+        assert_eq!(
+            finish_event["params"]["activity"]["afterItemId"],
+            last_item_id
+        );
+
+        let reloaded = engine.read(&thread.id, true).await.unwrap();
+        let persisted = reloaded
+            .turns
+            .last()
+            .unwrap()
+            .trace
+            .activities
+            .iter()
+            .find(|activity| activity.kind == "compaction")
+            .unwrap();
+        assert_eq!(persisted.status, "completed");
+        assert_eq!(
+            persisted.after_item_id.as_deref(),
+            Some(last_item_id.as_str())
+        );
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn compaction_trace_skips_model_context_and_projections_remap_hidden_anchors() {
+        struct EchoModel;
+        #[async_trait::async_trait]
+        impl Model for EchoModel {
+            fn name(&self) -> &str {
+                "echo-model-context"
+            }
+            fn replay_protocol(&self) -> Option<crate::model::ModelProtocol> {
+                Some(crate::model::ModelProtocol::Responses)
+            }
+            async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+                Ok(Box::pin(stream::iter(vec![Ok(
+                    model::ModelEvent::TextDelta("final answer".into()),
+                )])))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(EchoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("hello")])
+            .await
+            .unwrap();
+        let completed = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let turn_id = completed.turns[0].id.clone();
+        let visible_reply_id = completed.turns[0].items.last().unwrap().id().to_owned();
+
+        // 模拟 Responses 解码器在可见最终回答之后追加隐藏的 ModelContext，同时保留一条旧快照中直接锚定到该 ModelContext 的历史压缩记录。
+        let cell = engine.cell(&thread.id).await.unwrap();
+        {
+            let mut state = cell.state.lock().await;
+            let mut candidate = state.thread.clone();
+            let turn = candidate
+                .turns
+                .iter_mut()
+                .find(|turn| turn.id == turn_id)
+                .unwrap();
+            turn.items.push(
+                serde_json::from_value(json!({
+                    "type": "dynamicToolCall",
+                    "id": "tool-defer",
+                    "callId": "call-defer",
+                    "tool": "fs_read",
+                    "arguments": {"path": "README.md"},
+                    "status": "completed",
+                    "contentItems": [{"type": "inputText", "text": "file body"}],
+                    "success": true,
+                    "execution": {
+                        "runtimeEpoch": "ep",
+                        "scopeId": "sc",
+                        "operationId": "op-defer",
+                        "outcome": "succeeded"
+                    }
+                }))
+                .unwrap(),
+            );
+            turn.items.push(Item::ModelContext {
+                id: "mc-tail".into(),
+                value: json!({"type": "reasoning", "encrypted_content": "opaque"}),
+            });
+            turn.trace.activities.push(TraceActivity {
+                retry_delay_ms: None,
+                retry_disposition: None,
+                after_item_id: Some("mc-tail".into()),
+                id: "legacy-mc-compact".into(),
+                kind: "compaction".into(),
+                label: "上下文压缩".into(),
+                call_id: None,
+                logical_id: None,
+                started_at_ms: 1000,
+                completed_at_ms: Some(1500),
+                duration_ms: Some(500),
+                first_content_ms: None,
+                usage: None,
+                status: "completed".into(),
+                error: None,
+            });
+            turn.trace.activities.push(TraceActivity {
+                retry_delay_ms: None,
+                retry_disposition: None,
+                after_item_id: Some("unloaded-public-item".into()),
+                id: "unloaded-compact".into(),
+                kind: "compaction".into(),
+                label: "上下文压缩".into(),
+                call_id: None,
+                logical_id: None,
+                started_at_ms: 1100,
+                completed_at_ms: Some(1200),
+                duration_ms: Some(100),
+                first_content_ms: None,
+                usage: None,
+                status: "completed".into(),
+                error: None,
+            });
+            engine.persist(&candidate).await.unwrap();
+            state.thread = candidate;
+        }
+
+        // 1. 新发起的空闲压缩在写入阶段即跳过 ModelContext，直接锚定到前一条公开回答。
+        let mut timer = engine
+            .trace_begin(&cell, "compaction", "上下文压缩", None, None)
+            .await
+            .unwrap();
+        assert!(timer.is_some());
+        engine.trace_finish(&cell, &mut timer, None).await.unwrap();
+        let saved = engine.read(&thread.id, true).await.unwrap();
+        let new_compact = saved.turns[0].trace.activities.last().unwrap();
+        assert_eq!(new_compact.kind, "compaction");
+        assert_eq!(new_compact.after_item_id.as_deref(), Some("tool-defer"));
+
+        // 2. 生产 conversation/observe 投影会把历史指向 ModelContext 的锚点映射到前一条公开条目，且不误改真正未加载的公开锚点。
+        let template = json!({"thread": {"id": thread.id, "turns": []}});
+        let observed = engine
+            .store
+            .own_history_page(
+                saved.clone(),
+                "test".into(),
+                None,
+                65536,
+                Some(template),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        let observed_turn = &observed["thread"]["turns"][0];
+        let observed_items = observed_turn["items"].as_array().unwrap();
+        assert!(
+            observed_items
+                .iter()
+                .all(|item| item["type"] != "modelContext")
+        );
+        let observed_activities = observed_turn["trace"]["activities"].as_array().unwrap();
+        let remapped = observed_activities
+            .iter()
+            .find(|a| a["id"] == "legacy-mc-compact")
+            .unwrap();
+        assert_eq!(remapped["afterItemId"], "tool-defer");
+        let unloaded = observed_activities
+            .iter()
+            .find(|a| a["id"] == "unloaded-compact")
+            .unwrap();
+        assert_eq!(unloaded["afterItemId"], "unloaded-public-item");
+
+        // 2b. historyDeferred.version 与分片详情读取使用同一未改写版本依据，展开详情不触发 HISTORY_ITEM_CHANGED。
+        let deferred_tool = observed_items
+            .iter()
+            .find(|item| item["id"] == "tool-defer" && item["type"] == "historyDeferred")
+            .unwrap();
+        let detail_cursor = deferred_tool["cursor"].as_str().unwrap().to_owned();
+        let detail = engine
+            .store
+            .own_history_page(
+                saved.clone(),
+                "test".into(),
+                Some(detail_cursor),
+                65536,
+                None,
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(detail["data"][0]["sourceItemId"], "tool-defer");
+
+        // 2c. 轻量首屏元数据保留 checkpoint 计数与边界，但不带长摘要正文。
+        let mut with_cp = saved.clone();
+        with_cp.context_checkpoint = Some(areal_protocol::ContextCheckpoint {
+            through_item_id: visible_reply_id.clone(),
+            summary: "long summary".into(),
+            compactions: 2,
+            total_duration_ms: 400,
+            usage: Default::default(),
+            retained_inputs: None,
+            app_reference_seen: None,
+            evidence: vec!["ev".into()],
+        });
+        let meta = crate::store::archive::own::thread_metadata_without_turns(&with_cp, true);
+        let cp = meta.context_checkpoint.unwrap();
+        assert_eq!(cp.compactions, 2);
+        assert_eq!(cp.through_item_id, visible_reply_id);
+        assert!(cp.summary.is_empty());
+        assert!(cp.evidence.is_empty());
+
+        // 3. 从该会话创建 fork 后，继承页 Turn 头保留压缩 trace 且同样完成 ModelContext 锚点映射。
+        let forked = engine
+            .fork_thread(
+                "test".into(),
+                areal_protocol::desktop::ForkThread {
+                    request_id: "fork-req-1".into(),
+                    source_thread_id: thread.id.clone(),
+                    anchor: areal_protocol::desktop::ForkAnchor {
+                        turn_id: turn_id.clone(),
+                        boundary: "after".into(),
+                    },
+                    workspace_mode: "sharedCurrent".into(),
+                    target: None,
+                },
+            )
+            .await
+            .unwrap();
+        let inherited = engine.fork_history(&forked.id, None, None).await.unwrap();
+        let inherited_activities = inherited["data"][0]["turn"]["trace"]["activities"]
+            .as_array()
+            .unwrap();
+        let inherited_remapped = inherited_activities
+            .iter()
+            .find(|a| a["id"] == "legacy-mc-compact")
+            .unwrap();
+        assert_eq!(inherited_remapped["afterItemId"], "tool-defer");
+        engine.shutdown().await;
     }
 }

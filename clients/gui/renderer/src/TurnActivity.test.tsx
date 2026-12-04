@@ -5,6 +5,7 @@ import { TurnActivity, TurnExecution } from "./TurnExecution.js";
 import {
   hasTraceProgressSteps,
   traceProgressSteps,
+  TurnTimelineNoticeItem,
   TurnTraceSteps,
 } from "./ConversationTimeline.js";
 
@@ -83,6 +84,23 @@ describe("TurnActivity", () => {
     expect(markup).toContain("正在运行命令… python3 - &lt;&lt;&#x27;PY&#x27;");
     expect(markup).not.toContain("import pathlib");
     expect(markup).not.toContain("projects.json");
+  });
+
+  it("shows sweeping compaction status while compaction runs even after reasoning summary", () => {
+    const compactingTurn = {
+      id: "turn-compact",
+      status: "inProgress",
+      items: [{ id: "r1", type: "reasoning", summary: ["Planning next step"] }],
+      trace: {
+        activities: [{ id: "cmp-1", kind: "compaction", status: "running", afterItemId: "r1" }],
+      },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(TurnActivity, { turn: compactingTurn, project, threadId: "thread" }),
+    );
+    expect(markup).toContain('data-lines="single"');
+    expect(markup).toContain("chat.timeline.compaction.running");
+    expect(markup).not.toContain("Planning next step");
   });
 });
 
@@ -259,5 +277,32 @@ describe("TurnTraceSteps", () => {
     expect(markup).toContain("chat.activity.status(state=running)");
     expect(markup).not.toContain("LLM_RESPONSE_FAILED");
     expect(markup).not.toContain("retryWait");
+  });
+
+  it("omits compaction from trace steps so timeline notices do not duplicate it", () => {
+    const compactOnly = {
+      id: "turn-compact-trace",
+      status: "inProgress",
+      trace: {
+        activities: [{ id: "cmp-1", kind: "compaction", status: "completed", durationMs: 3000 }],
+      },
+    };
+    expect(traceProgressSteps(compactOnly)).toEqual([]);
+    expect(hasTraceProgressSteps(compactOnly)).toBe(false);
+  });
+
+  it("renders unknown recovered compaction distinctly from failed compaction", () => {
+    const unknownMarkup = renderToStaticMarkup(
+      createElement(TurnTimelineNoticeItem, {
+        notice: {
+          id: "compaction:c-unk",
+          type: "timelineNotice",
+          noticeKind: "compaction",
+          activity: { id: "c-unk", kind: "compaction", status: "unknown" },
+        },
+      }),
+    );
+    expect(unknownMarkup).toContain("chat.timeline.compaction.unknown");
+    expect(unknownMarkup).not.toContain("chat.timeline.compaction.failed");
   });
 });

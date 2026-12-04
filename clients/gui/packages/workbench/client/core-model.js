@@ -250,8 +250,20 @@ export class CoreTaskModel {
       return;
     }
     if (method === "areal/context/compacted") {
+      const previous = modelRecord(thread.contextCheckpoint) ? thread.contextCheckpoint : {};
+      const compactions =
+        typeof previous.compactions === "number" && Number.isSafeInteger(previous.compactions)
+          ? previous.compactions + 1
+          : 1;
       this.replace({
         ...thread,
+        contextCheckpoint: {
+          ...previous,
+          compactions,
+          ...(typeof params.throughItemId === "string"
+            ? { throughItemId: params.throughItemId }
+            : {}),
+        },
         turns: turns.map((turn) =>
           turn.modelRetry?.purpose === "summary" ? { ...turn, modelRetry: undefined } : turn,
         ),
@@ -285,11 +297,12 @@ export class CoreTaskModel {
       const turn = { ...turns[index], items: [...(turns[index].items ?? [])] };
       if (method === "areal/turn/traceActivity") {
         const activity = params.activity;
+        const kind = modelRecord(activity) ? String(activity.kind) : "";
         if (
           !modelRecord(activity) ||
           typeof activity.id !== "string" ||
-          typeof activity.logicalId !== "string" ||
-          !["model", "retryWait"].includes(String(activity.kind))
+          !["model", "retryWait", "compaction"].includes(kind) ||
+          (kind !== "compaction" && typeof activity.logicalId !== "string")
         )
           return;
         const trace = modelRecord(turn.trace) ? turn.trace : {};

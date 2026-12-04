@@ -1,6 +1,44 @@
 // @ts-check
 "use strict";
 const { modelRecord } = require("@areal/workbench/core-model-contract");
+/**
+ * 合并跨页加载的同轮 trace：保留当前实时状态与新增活动，
+ * 同时采纳旧页回读时由 Core 把隐藏 ModelContext 锚点修正后的公开 afterItemId。
+ * @param {import('@areal/workbench/core-model-contract').CoreTurn['trace']} olderTrace
+ * @param {import('@areal/workbench/core-model-contract').CoreTurn['trace']} currentTrace
+ * @param {import('@areal/workbench/core-model-contract').CoreItem[]} items
+ * @returns {import('@areal/workbench/core-model-contract').CoreTurn['trace']}
+ */
+function mergeTurnTrace(olderTrace, currentTrace, items) {
+  if (!modelRecord(currentTrace)) return olderTrace;
+  if (!modelRecord(olderTrace) || !Array.isArray(olderTrace.activities)) return currentTrace;
+  if (!Array.isArray(currentTrace.activities)) return currentTrace;
+  const residentIds = new Set(items.map((item) => item.id));
+  /** @type {Map<string, Record<string, unknown>>} */
+  const olderById = new Map();
+  for (const entry of olderTrace.activities) {
+    if (modelRecord(entry) && typeof entry.id === "string") olderById.set(entry.id, entry);
+  }
+  let changed = false;
+  const activities = currentTrace.activities.map((entry) => {
+    if (!modelRecord(entry) || typeof entry.id !== "string") return entry;
+    const currentAfter = typeof entry.afterItemId === "string" ? entry.afterItemId : null;
+    if (currentAfter && residentIds.has(currentAfter)) return entry;
+    const older = olderById.get(entry.id);
+    if (!older || !Object.prototype.hasOwnProperty.call(older, "afterItemId")) return entry;
+    const olderAfter = typeof older.afterItemId === "string" ? older.afterItemId : null;
+    if (
+      (olderAfter && residentIds.has(olderAfter)) ||
+      (olderAfter === null && currentAfter !== null)
+    ) {
+      changed = true;
+      return { ...entry, afterItemId: olderAfter };
+    }
+    return entry;
+  });
+  return changed ? { ...currentTrace, activities } : currentTrace;
+}
+
 /** @param {import('@areal/workbench/core-model-contract').CoreThread} thread @param {Array<Pick<import('./desktop-contract/conversation-history.cjs').HistoryEntry,'sourceTurnId'|'sourceItemId'|'turn'|'item'> & {sourceTurnStatus?:string}>} entries */
 function mergeHistory(thread, entries) {
   /** @type {Map<string,import('./desktop-contract/conversation-history.cjs').HistoryTurn>} */
@@ -36,7 +74,10 @@ function mergeHistory(thread, entries) {
       }
     }
     items.push(...currentItems.slice(position));
-    return { ...older, ...current, items };
+    const trace = mergeTurnTrace(older.trace, current.trace, items);
+    return trace !== undefined
+      ? { ...older, ...current, trace, items }
+      : { ...older, ...current, items };
   });
   return {
     ...thread,

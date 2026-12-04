@@ -1,4 +1,5 @@
 import type { MessageId, Translate } from "./i18n/IntlProvider.js";
+import { runningCompaction, type TurnTimelineNotice } from "./conversationEvents.js";
 import type { Data } from "./services.js";
 
 const recordItems = (value: unknown): Data[] =>
@@ -305,6 +306,7 @@ export function activityLabel(project: Data, threadId: string, turn: Data) {
       turn.modelRetry.purpose === "summary" ? "上下文整理遇到网络问题" : "模型连接遇到网络问题";
     return `${subject}，正在重试（第 ${turn.modelRetry.retry} 次）…`;
   }
+  if (runningCompaction(turn)) return "正在压缩上下文…";
   const items = processItems(turn.items ?? [], turn.status);
   const activeProcess = items.findLast(
     (item: Data) => item.type === "dynamicToolCall" && toolPresentation(item).running,
@@ -581,10 +583,15 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
 }
 
 /** Compose readable conversation nodes from Core items without changing their identity or order. */
-export function executionSegments(items: Data[], turnStatus: string): Data[] {
+export function executionSegments(
+  items: Data[],
+  turnStatus: string,
+  notices: readonly TurnTimelineNotice[] = [],
+  options: { turnStartIncomplete?: boolean } = {},
+): Data[] {
   const result: Data[] = [];
   let group: Data | undefined;
-  for (const item of processItems(
+  const projected = processItems(
     items.map((item) =>
       item.type === "historyDeferred" && item.originalType === "dynamicToolCall"
         ? {
@@ -599,18 +606,70 @@ export function executionSegments(items: Data[], turnStatus: string): Data[] {
         : item,
     ),
     turnStatus,
-  )) {
+  );
+  const residentIds = new Set<string>();
+  let firstUser: Data | undefined;
+  for (const item of projected) {
+    if (
+      !firstUser &&
+      (item.type === "userMessage" ||
+        (item.type === "historyDeferred" && item.originalType === "userMessage"))
+    ) {
+      firstUser = item;
+    }
+    if (item.historyOmitted) continue;
+    if (typeof item.id === "string" && item.id) residentIds.add(item.id);
+  }
+  const firstItem = projected[0];
+  const turnStartOmitted =
+    options.turnStartIncomplete === true ||
+    (!!firstItem && (firstItem.historyOmitted === true || firstItem.type === "historyPageGap"));
+  const anchoredNotices = new Map<string, TurnTimelineNotice[]>();
+  const leadingNotices: TurnTimelineNotice[] = [];
+  for (const notice of notices) {
+    if (typeof notice.afterItemId === "string" && notice.afterItemId) {
+      // 有明确锚点但尚未加载到当前页（或属于 historyOmitted）时暂不渲染，绝不掉到末尾。
+      if (!residentIds.has(notice.afterItemId)) continue;
+      const list = anchoredNotices.get(notice.afterItemId) ?? [];
+      list.push(notice);
+      anchoredNotices.set(notice.afterItemId, list);
+    } else if (turnStartOmitted) {
+      // 轮次开头尚未驻留（存在未知缺页或首条占位被驱逐）时，无锚点旧提示等待回读，不借挂到后续输入或提前出现在页首。
+      continue;
+    } else if (firstUser) {
+      if (firstUser.historyOmitted || typeof firstUser.id !== "string" || !firstUser.id) continue;
+      const list = anchoredNotices.get(firstUser.id) ?? [];
+      list.push(notice);
+      anchoredNotices.set(firstUser.id, list);
+    } else {
+      leadingNotices.push(notice);
+    }
+  }
+  if (leadingNotices.length) result.push(...leadingNotices);
+  const flushAnchored = (itemId: unknown) => {
+    if (typeof itemId !== "string") return;
+    const attached = anchoredNotices.get(itemId);
+    if (!attached?.length) return;
+    result.push(...attached);
+    group = undefined;
+  };
+  for (const item of projected) {
     if (item.type === "historyPageGap" && item.topologyKnown) {
       if (group) group.items.push(item);
       else result.push(item);
       continue;
     }
-    if (item.processOwnerId) continue;
+    if (item.processOwnerId) {
+      flushAnchored(item.id);
+      continue;
+    }
     if (
       item.type === "modelContext" ||
       (item.type === "agentMessage" && !item.text?.trim() && !item.historyOmitted)
-    )
+    ) {
+      flushAnchored(item.id);
       continue;
+    }
     if (
       item.type === "userMessage" ||
       item.type === "agentMessage" ||
@@ -621,6 +680,7 @@ export function executionSegments(items: Data[], turnStatus: string): Data[] {
     ) {
       result.push(item);
       group = undefined;
+      flushAnchored(item.id);
       continue;
     }
     if (!group) {
@@ -658,6 +718,7 @@ export function executionSegments(items: Data[], turnStatus: string): Data[] {
         break;
       }
     }
+    flushAnchored(item.id);
   }
   return result;
 }
@@ -669,6 +730,16 @@ export function progressGroups(segments: Data[], turnId: string, legacyReplyId?:
     if (item.type === "historyPageGap" && item.topologyKnown) {
       if (group) group.entries.push({ item, index });
       else groups.push({ id: item.id, progress: false, entries: [{ item, index }] });
+      return;
+    }
+    if (item.type === "timelineNotice") {
+      // 过程组已经开启时留在同一总组内按真实顺序呈现，完成后随过程折叠；过程之前或最终回复之后则留在外层。
+      // 外层提示不覆盖语义边界（boundary），避免分页驱逐改变后续 TurnProgress 的身份与人工展开状态。
+      if (group) {
+        group.entries.push({ item, index });
+      } else {
+        groups.push({ id: item.id, progress: false, entries: [{ item, index }] });
+      }
       return;
     }
     const progress =
@@ -693,6 +764,71 @@ export function progressGroups(segments: Data[], turnId: string, legacyReplyId?:
     if (!progress) boundary = item.id;
   });
   return groups;
+}
+
+/**
+ * 拆分最终交付之后发生的尾部时间线事件（例如回合完成后空闲触发的手动压缩），
+ * 使其落在最终回复与操作栏之后、与模型切换提示同级；覆盖文本回复、延期长回复和纯媒体交付。
+ */
+export function splitTurnTrailingNotices(
+  allSegments: Data[],
+  turnStatus: string,
+  finalMessage?: Data,
+  legacyReply?: Data,
+): { segments: Data[]; trailingNotices: Data[] } {
+  if (turnStatus === "inProgress") {
+    return { segments: allSegments, trailingNotices: [] };
+  }
+  const tail = allSegments.findLast((item) => item.type !== "timelineNotice");
+  const boundaryReply =
+    finalMessage ??
+    legacyReply ??
+    (turnStatus === "completed" &&
+    (tail?.type === "agentMedia" ||
+      (tail?.type === "historyDeferred" &&
+        (tail.originalType === "agentMessage" || tail.originalType === "agentMedia")))
+      ? tail
+      : undefined);
+  const responseIndex = boundaryReply
+    ? allSegments.findIndex((item) => item.id === boundaryReply.id)
+    : -1;
+  if (responseIndex < 0) return { segments: allSegments, trailingNotices: [] };
+  let trailingStart = allSegments.length;
+  while (
+    trailingStart > responseIndex + 1 &&
+    allSegments[trailingStart - 1]?.type === "timelineNotice"
+  ) {
+    trailingStart -= 1;
+  }
+  return trailingStart < allSegments.length
+    ? {
+        segments: allSegments.slice(0, trailingStart),
+        trailingNotices: allSegments.slice(trailingStart),
+      }
+    : { segments: allSegments, trailingNotices: [] };
+}
+
+/**
+ * 判断分支子会话是否存在权威证据证明在首个本地轮次之前发生过独立压缩：
+ * 子会话 fork 初始化时 contextCheckpoint 为空；当尚无本地轮次，或 checkpoint 的 throughItemId
+ * 仍落在继承历史（不属于任何本地轮次）时，说明压缩发生在首次本地发言之前；
+ * 旧版在本地轮次结束后执行的无 trace 手动压缩其 throughItemId 属于本地轮次，绝不误报在首次发言前。
+ */
+export function hasForkPreTurnCompaction(localThread: Data): boolean {
+  if (localThread.conversation?.kind !== "fork") return false;
+  const checkpoint = localThread.contextCheckpoint;
+  if (typeof checkpoint?.compactions !== "number" || checkpoint.compactions <= 0) return false;
+  const localTurns: Data[] = Array.isArray(localThread.turns) ? localThread.turns : [];
+  if (localTurns.length === 0) return true;
+  if (localThread.displayHistory?.complete === false) return false;
+  const throughItemId =
+    typeof checkpoint.throughItemId === "string" ? checkpoint.throughItemId : "";
+  if (!throughItemId) return false;
+  const throughInLocal = localTurns.some((turn) => {
+    const items = Array.isArray(turn?.items) ? turn.items : [];
+    return items.some((item: Data) => item?.id === throughItemId);
+  });
+  return !throughInLocal;
 }
 
 /** Only Core's explicit continuation origin identifies scheduler-authored input. */

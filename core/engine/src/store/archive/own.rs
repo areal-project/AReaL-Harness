@@ -113,6 +113,34 @@ pub(crate) fn sealed_item(turn: &Turn, item: &Item) -> bool {
                 }
         )
 }
+fn remap_trace_anchors(
+    turn: &mut Value,
+    turn_id: &str,
+    hidden_anchors: &std::collections::HashMap<(String, String), Option<String>>,
+) {
+    if hidden_anchors.is_empty() {
+        return;
+    }
+    let Some(activities) = turn
+        .get_mut("trace")
+        .and_then(|trace| trace.get_mut("activities"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for activity in activities {
+        let Some(after) = activity.get("afterItemId").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(mapped) = hidden_anchors.get(&(turn_id.to_owned(), after.to_owned())) {
+            activity["afterItemId"] = match mapped {
+                Some(public_id) => json!(public_id),
+                None => Value::Null,
+            };
+        }
+    }
+}
+
 fn entry(thread: &Thread, turn: &Turn, item: &Item) -> Value {
     let presentation = json!({"id":turn.id,"status":turn.status,"error":turn.error,
         "interruption":turn.interruption,"continuedFromTurnId":turn.continued_from_turn_id,
@@ -222,6 +250,22 @@ fn hash_and_count(value: &Value) -> (String, usize) {
     writer.finish()
 }
 
+/// 保留不含长摘要与证据正文的轻量 checkpoint 元数据，供首屏/分支时间线与上下文用量刷新读取。
+pub(crate) fn checkpoint_header(
+    checkpoint: Option<&areal_protocol::ContextCheckpoint>,
+) -> Option<areal_protocol::ContextCheckpoint> {
+    checkpoint.map(|cp| areal_protocol::ContextCheckpoint {
+        through_item_id: cp.through_item_id.clone(),
+        summary: String::new(),
+        compactions: cp.compactions,
+        total_duration_ms: cp.total_duration_ms,
+        usage: Default::default(),
+        retained_inputs: None,
+        app_reference_seen: None,
+        evidence: Vec::new(),
+    })
+}
+
 /// 剥离 turns 与非历史运行态，不深拷贝整个长会话的 turns。
 pub(crate) fn thread_metadata_without_turns(thread: &Thread, sanitize_controls: bool) -> Thread {
     let mut desktop = thread.desktop.clone();
@@ -250,7 +294,7 @@ pub(crate) fn thread_metadata_without_turns(thread: &Thread, sanitize_controls: 
         source: thread.source.clone(),
         ephemeral: thread.ephemeral,
         turns: Vec::new(),
-        context_checkpoint: None,
+        context_checkpoint: checkpoint_header(thread.context_checkpoint.as_ref()),
         dynamic_tools: thread.dynamic_tools.clone(),
         toolset_revision: thread.toolset_revision,
         conversation: thread.conversation.clone(),
@@ -887,7 +931,34 @@ fn assemble_page(
     let mut next = None;
     let mut next_before = None;
     let mut truncated = false;
+    // 对话投影会过滤 ModelContext；按倒序扫描把指向隐藏 ModelContext 的 afterItemId 映射到同轮最近的前置公开条目。
+    let mut pending_hidden: Option<(String, Vec<String>)> = None;
+    let mut hidden_anchors: std::collections::HashMap<(String, String), Option<String>> =
+        std::collections::HashMap::new();
     walk_scoped(root, thread, walk_archive, |turn, item, at_segment_end| {
+        if cursor.conversation {
+            if let Some((prev_turn_id, _)) = &pending_hidden
+                && prev_turn_id != &turn.id
+            {
+                let (prev_turn_id, ids) = pending_hidden.take().unwrap();
+                for hidden_id in ids {
+                    hidden_anchors.insert((prev_turn_id.clone(), hidden_id), None);
+                }
+            }
+            if matches!(item, Item::ModelContext { .. }) {
+                pending_hidden
+                    .get_or_insert_with(|| (turn.id.clone(), Vec::new()))
+                    .1
+                    .push(item.id().to_owned());
+            } else if let Some((prev_turn_id, ids)) = pending_hidden.take() {
+                for hidden_id in ids {
+                    hidden_anchors.insert(
+                        (prev_turn_id.clone(), hidden_id),
+                        Some(item.id().to_owned()),
+                    );
+                }
+            }
+        }
         if !sealed {
             sealed = cursor.upper.as_deref() == Some(item.id());
         }
@@ -901,6 +972,8 @@ fn assemble_page(
         if cursor.conversation && matches!(item, Item::ModelContext { .. }) {
             return Ok(false);
         }
+        // 此处保持原始 turn 头不变，确保 defer_entry 计算的 historyDeferred.version 与分片回读一致；
+        // 隐藏锚点重映射延后到全部折叠/预算裁剪完成后再应用到返回的公开 turn 头。
         let mut value = entry(thread, turn, item);
         let mut after = cursor.clone();
         let before_id = sealed.then(|| item.id().to_owned());
@@ -1153,6 +1226,20 @@ fn assemble_page(
         } else {
             next = None;
             next_before = None;
+        }
+    }
+    if cursor.conversation {
+        if !truncated && let Some((prev_turn_id, ids)) = pending_hidden.take() {
+            for hidden_id in ids {
+                hidden_anchors.insert((prev_turn_id.clone(), hidden_id), None);
+            }
+        }
+        if !hidden_anchors.is_empty() {
+            for row in &mut data {
+                if let Some(turn_id) = row["sourceTurnId"].as_str().map(str::to_owned) {
+                    remap_trace_anchors(&mut row["turn"], &turn_id, &hidden_anchors);
+                }
+            }
         }
     }
     let has_next_page = next.is_some();

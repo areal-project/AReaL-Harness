@@ -5,7 +5,7 @@ import { ActivityIcon } from "./ActivityIcon.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Data } from "./services.js";
-import { retryProgress } from "./conversationEvents.js";
+import type { TurnTimelineNotice } from "./conversationEvents.js";
 import type { ComponentProps } from "react";
 
 export function TimelineNotice({ children, className = "", ...props }: ComponentProps<"div">) {
@@ -16,21 +16,41 @@ export function TimelineNotice({ children, className = "", ...props }: Component
   );
 }
 
-export function CompactionNotices({ turn }: { turn: Data }) {
+export function TurnTimelineNoticeItem({ notice }: { notice: TurnTimelineNotice }) {
   const { t } = useI18n();
-  return (turn.trace?.activities ?? [])
-    .filter((activity: Data) => activity.kind === "compaction")
-    .map((activity: Data) => (
-      <TimelineNotice key={activity.id} data-compaction={activity.id} role="status">
+  if (notice.noticeKind === "compaction") {
+    const { activity } = notice;
+    return (
+      <TimelineNotice data-compaction={activity.id} role="status">
         {t(
           activity.status === "completed"
             ? "chat.timeline.compaction.completed"
             : activity.status === "running"
               ? "chat.timeline.compaction.running"
-              : "chat.timeline.compaction.failed",
+              : activity.status === "unknown"
+                ? "chat.timeline.compaction.unknown"
+                : "chat.timeline.compaction.failed",
         )}
       </TimelineNotice>
-    ));
+    );
+  }
+  const { retry } = notice;
+  return (
+    <TimelineNotice className="turn-retry-notice" data-retry-state={retry.state} role="status">
+      {retry.state === "recovered" ? (
+        <Check size={14} aria-hidden="true" />
+      ) : retry.state === "exhausted" ? (
+        <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
+      ) : (
+        <CircleMinus size={14} aria-hidden="true" />
+      )}
+      <span>
+        {t(`chat.timeline.retry.${retry.state}.label`)}
+        {" · "}
+        {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
+      </span>
+    </TimelineNotice>
+  );
 }
 
 export function MessageTime({ createdAt }: { createdAt?: number }) {
@@ -86,39 +106,12 @@ export function ModelChanges({ changes, afterTurnId }: { changes?: Data[]; after
     ));
 }
 
-export function TurnRetries({ turn }: { turn: Data }) {
-  const { t } = useI18n();
-  return retryProgress(turn).flatMap((retry) => {
-    if (retry.state === "waiting" || retry.state === "retrying") return [];
-    return (
-      <TimelineNotice
-        className="turn-retry-notice"
-        data-retry-state={retry.state}
-        key={retry.id}
-        role="status"
-      >
-        {retry.state === "recovered" ? (
-          <Check size={14} aria-hidden="true" />
-        ) : retry.state === "exhausted" ? (
-          <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
-        ) : (
-          <CircleMinus size={14} aria-hidden="true" />
-        )}
-        <span>
-          {t(`chat.timeline.retry.${retry.state}.label`)}
-          {" · "}
-          {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
-        </span>
-      </TimelineNotice>
-    );
-  });
-}
-
-const TRACE_STEP_KINDS = new Set(["model", "compaction", "modelCapacityWait"]);
+// 压缩事件由时间线锚点（TurnTimelineNoticeItem）与底部实时状态行（TurnActivity）统一表达，避免与轨迹步骤重复。
+const TRACE_STEP_KINDS = new Set(["model", "modelCapacityWait"]);
 
 export type TraceProgressStep = {
   id: string;
-  kind: "model" | "compaction" | "modelCapacityWait";
+  kind: "model" | "modelCapacityWait";
   status: string;
   label?: string;
   durationMs?: number;
@@ -186,13 +179,11 @@ function traceStepDuration(
 }
 
 function traceStepActionKey(kind: TraceProgressStep["kind"]) {
-  if (kind === "compaction") return "chat.trace.compaction";
   if (kind === "modelCapacityWait") return "chat.trace.capacityWait";
   return "chat.trace.model";
 }
 
 function traceStepIcon(kind: TraceProgressStep["kind"]) {
-  if (kind === "compaction") return "list";
   if (kind === "modelCapacityWait") return "wait";
   return "globe";
 }

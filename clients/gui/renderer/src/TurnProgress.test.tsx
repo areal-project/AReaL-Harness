@@ -163,6 +163,8 @@ describe("TurnProgress heading", () => {
       }),
     );
     expect(markup).toContain("Working");
+    expect(markup).toContain('aria-expanded="true"');
+    expect(markup).toMatch(/<svg[^>]*class="[^"]*\bopen\b/);
     expect(markup).not.toContain("chat.progress.unconfirmed");
     expect(markup).not.toContain("turn-failure-indicator");
   });

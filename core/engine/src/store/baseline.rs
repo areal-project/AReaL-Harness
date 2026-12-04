@@ -25,7 +25,8 @@ use std::{
 
 const APPLICATION_ID: i64 = 0x4152_4c42; // "ARLB"
 const SCHEMA_VERSION: i64 = 1;
-const PROJECTION_VERSION: i64 = 1;
+// v2：首屏投影包含 ModelContext 隐藏锚点重映射与轻量 contextCheckpoint 元数据；升级后自动重建旧投影。
+const PROJECTION_VERSION: i64 = 2;
 pub const BASELINE_MAX_BYTES: usize = 128 * 1024 - 256;
 /// Host 默认实时观察预算上限（128 KiB）；超过该值才视为调用方显式要求更大预算，需要重排首屏。
 const DEFAULT_LIVE_PAGE_BYTES: usize = 128 * 1024;
@@ -973,6 +974,7 @@ pub(crate) fn materialize_for_live(
         return None;
     }
     let stored_archive = stored.payload["thread"].get("historyArchive").cloned();
+    let stored_checkpoint = stored.payload["thread"].get("contextCheckpoint").cloned();
     envelope["cwd"] = serde_json::json!(live_metadata.cwd);
     envelope["thread"] = serde_json::json!(live_metadata);
     envelope["thread"]["turns"] = turns.take();
@@ -981,6 +983,12 @@ pub(crate) fn materialize_for_live(
         && !archive.is_null()
     {
         envelope["thread"]["historyArchive"] = archive;
+    }
+    if live_metadata.context_checkpoint.is_none()
+        && let Some(checkpoint) = stored_checkpoint
+        && !checkpoint.is_null()
+    {
+        envelope["thread"]["contextCheckpoint"] = checkpoint;
     }
     if let Some(count) = deferred_dynamic_tool_count
         && let Some(obj) = envelope["thread"].as_object_mut()
@@ -1812,6 +1820,72 @@ mod tests {
         );
         assert!(
             PersistedBaseline::read_readonly(&root, &ws_b, &id, true)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn baseline_v1_is_invalidated_and_archived_live_fast_path_restores_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ws = root.join("ws");
+        std::fs::create_dir(&ws).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+
+        let mut thread = write_fixture_thread(&root, &ws, &id, "archived fork");
+        thread.context_checkpoint = Some(areal_protocol::ContextCheckpoint {
+            through_item_id: "parent-a1".into(),
+            summary: "big summary".into(),
+            compactions: 1,
+            total_duration_ms: 120,
+            usage: Default::default(),
+            retained_inputs: None,
+            app_reference_seen: None,
+            evidence: vec!["ev".into()],
+        });
+        let baseline_store = BaselineStore::default();
+        baseline_store.publish(&root, &thread).unwrap();
+
+        // 模拟归档后驻留线程已清空 context_checkpoint；在线首屏快路径必须从 SQLite 投影补回轻量 checkpoint。
+        let stored = baseline_store
+            .read_for_live(&root, &id, None)
+            .unwrap()
+            .expect("baseline should hit");
+        let mut archived_live = thread.clone();
+        archived_live.turns.clear();
+        archived_live.context_checkpoint = None;
+        let materialized = materialize_for_live(
+            &stored,
+            serde_json::json!({}),
+            &archived_live,
+            serde_json::json!({"kind": "ordinary"}),
+            "test",
+            DEFAULT_LIVE_PAGE_BYTES,
+        )
+        .expect("fast path should materialize");
+        assert_eq!(
+            materialized["thread"]["contextCheckpoint"]["compactions"],
+            1
+        );
+        assert_eq!(
+            materialized["thread"]["contextCheckpoint"]["throughItemId"],
+            "parent-a1"
+        );
+        assert_eq!(materialized["thread"]["contextCheckpoint"]["summary"], "");
+
+        // 模拟升级前遗留的 projection_version = 1 的 SQLite 头：只读首屏必须视为失效并回退重算。
+        let db = root.join("baselines").join("baseline.sqlite3");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "UPDATE header SET projection_version = 1 WHERE singleton = 1",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        assert!(
+            PersistedBaseline::read_readonly(&root, &ws, &id, false)
                 .unwrap()
                 .is_none()
         );

@@ -599,15 +599,17 @@ impl Store {
                     }
                 }
                 recovered = true;
-                for activity in &mut turn.trace.activities {
-                    if activity.status == "running" {
-                        activity.status = "unknown".into();
-                    }
-                }
                 if turn.interruption.is_none() {
                     turn.interruption = Some(areal_protocol::TurnInterruption::CoreRecovery);
                 }
                 repaired = true;
+            }
+            // 未完成轮次以及空闲手动压缩残留的 running 轨迹均在恢复时结算为 unknown，不改写已完成轮次终态。
+            for activity in &mut turn.trace.activities {
+                if activity.status == "running" {
+                    activity.status = "unknown".into();
+                    repaired = true;
+                }
             }
             let interrupted_programs: Vec<String> = turn
                 .items
@@ -1528,5 +1530,55 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), directory.path().join("goals")).unwrap();
         cleanup_temps(directory.path()).unwrap();
         assert!(sentinel.exists());
+    }
+
+    #[test]
+    fn recovery_settles_orphaned_running_compaction_on_completed_turn() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = "01955555-5555-7555-8555-555555555555";
+        let turn = serde_json::json!({
+            "id": "turn-1",
+            "status": "completed",
+            "items": [
+                {"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": "hi"}]},
+                {"type": "agentMessage", "id": "a1", "text": "hello", "phase": "final_answer"}
+            ],
+            "trace": {
+                "activities": [{
+                    "id": "compact-1",
+                    "kind": "compaction",
+                    "label": "上下文压缩",
+                    "afterItemId": "a1",
+                    "startedAtMs": 1000,
+                    "status": "running"
+                }]
+            }
+        });
+        let thread = serde_json::json!({
+            "id": id,
+            "sessionId": id,
+            "parentThreadId": null,
+            "preview": "hi",
+            "modelProvider": "test",
+            "createdAt": 0,
+            "updatedAt": 0,
+            "status": {"type": "idle"},
+            "cwd": "/tmp",
+            "cliVersion": "test",
+            "source": "appServer",
+            "ephemeral": false,
+            "turns": [turn]
+        });
+        let record = serde_json::json!({"version": 5, "thread": thread});
+        std::fs::write(
+            directory.path().join(format!("{id}.json")),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let threads = store.load(10, 1024 * 1024).unwrap();
+        assert_eq!(threads[0].turns[0].status, TurnStatus::Completed);
+        assert!(threads[0].turns[0].interruption.is_none());
+        assert_eq!(threads[0].turns[0].trace.activities[0].status, "unknown");
     }
 }

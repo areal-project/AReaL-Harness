@@ -480,15 +480,18 @@ impl Engine {
         };
         project_side_capacity(&mut thread, state.active.as_ref());
         self.refresh_goal_usage(&mut thread);
-        // 首屏外壳不包含历史正文；移动后归还，避免为了清空 turns 再复制整个长会话。
+        // 首屏外壳不包含历史正文与摘要长文，仅保留轻量的 checkpoint 计数/边界元数据。
         let turns = std::mem::take(&mut thread.turns);
-        thread.context_checkpoint = None;
+        let full_checkpoint = std::mem::take(&mut thread.context_checkpoint);
+        thread.context_checkpoint =
+            crate::store::archive::own::checkpoint_header(full_checkpoint.as_ref());
         if let Some(desktop) = thread.desktop.as_mut() {
             desktop.receipts.clear();
         }
         envelope["cwd"] = json!(thread.cwd);
         envelope["thread"] = json!(thread);
         thread.turns = turns;
+        thread.context_checkpoint = full_checkpoint;
         envelope["ownership"] = json!(ownership);
         let empty_active_turn = thread
             .turns

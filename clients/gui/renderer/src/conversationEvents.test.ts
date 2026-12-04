@@ -1,5 +1,7 @@
 import { expect, test } from "vite-plus/test";
-import { retryProgress } from "./conversationEvents.js";
+import { mergeHistory } from "@areal/workbench/history-projection";
+import { retryProgress, runningCompaction, turnTimelineNotices } from "./conversationEvents.js";
+import { executionSegments } from "./conversationPresentation.js";
 import { CoreTaskModel } from "../../packages/workbench/client/core-model.js";
 
 const activity = (id: string, kind: string, status: string, more = {}) => ({
@@ -139,4 +141,123 @@ test("CoreTaskModel clears transient modelRetry once a new model request begins 
     activity: activity("m2", "model", "running"),
   });
   expect(model.state.threads.thread.turns?.[0].modelRetry).toBeUndefined();
+});
+
+test("CoreTaskModel accepts live compaction traceActivity without logicalId", () => {
+  const model = new CoreTaskModel();
+  model.replace({
+    id: "thread",
+    turns: [
+      { id: "turn", status: "inProgress", items: [{ id: "tool-1", type: "dynamicToolCall" }] },
+    ],
+  });
+  model.event("areal/turn/traceActivity", {
+    threadId: "thread",
+    turnId: "turn",
+    activity: {
+      id: "cmp-1",
+      kind: "compaction",
+      label: "上下文压缩",
+      afterItemId: "tool-1",
+      logicalId: null,
+      status: "running",
+    },
+  });
+  expect(runningCompaction(model.state.threads.thread.turns![0])).toBe(true);
+  expect(turnTimelineNotices(model.state.threads.thread.turns![0])).toEqual([]);
+  model.event("areal/turn/traceActivity", {
+    threadId: "thread",
+    turnId: "turn",
+    activity: {
+      id: "cmp-1",
+      kind: "compaction",
+      label: "上下文压缩",
+      afterItemId: "tool-1",
+      logicalId: null,
+      status: "completed",
+    },
+  });
+  expect(runningCompaction(model.state.threads.thread.turns![0])).toBe(false);
+  expect(turnTimelineNotices(model.state.threads.thread.turns![0])).toMatchObject([
+    { id: "compaction:cmp-1", noticeKind: "compaction", afterItemId: "tool-1" },
+  ]);
+});
+
+test("turnTimelineNotices preserves trace order and retry afterItemId", () => {
+  const turn = {
+    status: "completed",
+    trace: {
+      activities: [
+        { id: "m1", logicalId: "req-1", kind: "model", status: "failed", afterItemId: "t1" },
+        { id: "w1", logicalId: "req-1", kind: "retryWait", status: "completed", afterItemId: "t1" },
+        { id: "m2", logicalId: "req-1", kind: "model", status: "completed", afterItemId: "t1" },
+        { id: "cmp-1", kind: "compaction", status: "completed", afterItemId: "t1" },
+      ],
+    },
+  };
+  expect(retryProgress(turn)).toMatchObject([
+    { id: "req-1", state: "recovered", afterItemId: "t1" },
+  ]);
+  expect(turnTimelineNotices(turn).map((notice) => [notice.id, notice.afterItemId])).toEqual([
+    ["retry:req-1", "t1"],
+    ["compaction:cmp-1", "t1"],
+  ]);
+});
+
+test("mergeHistory adopts Core's remapped public afterItemId from older pages while preserving live activity status", () => {
+  const baseline = {
+    id: "thread",
+    turns: [
+      {
+        id: "turn-1",
+        status: "inProgress",
+        items: [{ id: "t2", type: "dynamicToolCall", tool: "run_command", status: "completed" }],
+        trace: {
+          activities: [
+            { id: "c1", kind: "compaction", status: "completed", afterItemId: "mc-hidden" },
+            { id: "c2", kind: "compaction", status: "running", afterItemId: "t2" },
+          ],
+        },
+      },
+    ],
+  };
+  const merged = mergeHistory(baseline as never, [
+    {
+      sourceTurnId: "turn-1",
+      sourceItemId: "u1",
+      sourceTurnStatus: "inProgress",
+      turn: {
+        id: "turn-1",
+        status: "inProgress",
+        trace: {
+          activities: [
+            { id: "c1", kind: "compaction", status: "completed", afterItemId: "u1" },
+            { id: "c2", kind: "compaction", status: "completed", afterItemId: "t2" },
+          ],
+        },
+      },
+      item: { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+    } as never,
+  ]);
+  const turn = merged.turns?.[0];
+  expect(turn?.trace?.activities).toEqual([
+    { id: "c1", kind: "compaction", status: "completed", afterItemId: "u1" },
+    { id: "c2", kind: "compaction", status: "running", afterItemId: "t2" },
+  ]);
+  const segments = executionSegments(
+    turn?.items ?? [],
+    turn?.status ?? "",
+    turnTimelineNotices(turn!),
+  );
+  expect(segments.map((s) => s.id)).toEqual(["u1", "compaction:c1", "execution:t2"]);
+});
+
+test("CoreTaskModel updates contextCheckpoint metadata on live areal/context/compacted", () => {
+  const model = new CoreTaskModel();
+  model.replace({ id: "fork-child", turns: [] });
+  model.event("areal/context/compacted", { threadId: "fork-child", throughItemId: "parent-a1" });
+  expect(model.state.threads["fork-child"].contextCheckpoint).toEqual({
+    compactions: 1,
+    throughItemId: "parent-a1",
+  });
 });

@@ -1,4 +1,4 @@
-import { retryProgress } from "./conversationEvents.js";
+import { retryProgress, runningCompaction } from "./conversationEvents.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ActivityGroup, ThinkingStatus } from "@areal/ui/compositions";
@@ -88,10 +88,12 @@ export function TurnActivity({
     (entry) => entry.state === "waiting" && (entry.delayMs ?? 0) >= 1000,
   );
   const modelRetry = visibleModelRetry(turn);
+  const compacting = runningCompaction(turn);
   const animate = canAnimateTurn(project, threadId, turn) && !retry;
   const items = processItems(dataItems(turn.items), turn.status);
   const currentTool =
     animate &&
+    !compacting &&
     items.findLast((item) => item.type === "dynamicToolCall" && toolPresentation(item).running);
   const detail = currentTool ? statusTarget(toolPresentation(currentTool).detail) : undefined;
   const unconfirmed = items.some(
@@ -99,7 +101,7 @@ export function TurnActivity({
   );
   const last = items.filter((item) => item.type !== "modelContext").at(-1);
   const summary =
-    last?.type === "reasoning"
+    !compacting && last?.type === "reasoning"
       ? stringItems(last.summary)
           .filter((part) => part.trim())
           .at(-1)
@@ -108,7 +110,9 @@ export function TurnActivity({
     retry && (project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected);
   const label = retrying
     ? `${t("chat.timeline.retry.waiting", { attempts: retry.attempts })}${retry.delayMs != null ? ` ${t("chat.timeline.retry.delay", { seconds: retry.delayMs / 1000 })}` : ""}`
-    : activityLabel(project, threadId, modelRetry ? turn : { ...turn, modelRetry: undefined });
+    : compacting && animate
+      ? t("chat.timeline.compaction.running")
+      : activityLabel(project, threadId, modelRetry ? turn : { ...turn, modelRetry: undefined });
   // 需要你注意的状态只在这一行表达：图标着色、文字加深，不再在过程标题或其他位置重复。
   const tone =
     !(project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected) ||
@@ -214,41 +218,11 @@ export function TurnExecution({
         };
         const grouped = run.key !== null && activities.items.length > 1;
         const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
-        const activeRun =
-          grouped &&
-          activities.items.some(
-            (item) => item.type === "activity" && item.activity?.status === "running",
-          );
-        const totalDurationMs = grouped
-          ? activities.items.reduce((sum, item) => {
-              if (item.type !== "activity") return sum;
-              const entry = item.activity;
-              if (typeof entry?.durationMs === "number" && entry.durationMs > 0) {
-                return sum + entry.durationMs;
-              }
-              if (
-                typeof entry?.startedAt === "number" &&
-                typeof entry?.completedAt === "number" &&
-                entry.completedAt > entry.startedAt
-              ) {
-                return sum + (entry.completedAt - entry.startedAt);
-              }
-              return sum;
-            }, 0)
-          : 0;
-        const duration =
-          !activeRun && totalDurationMs >= 1000
-            ? totalDurationMs >= 60_000
-              ? `${Math.floor(totalDurationMs / 60_000)}m ${Math.round((totalDurationMs % 60_000) / 1000)}s`
-              : `${(totalDurationMs / 1000).toFixed(1)}s`
-            : undefined;
         return (
           <ReadingActivityGroup
             key={run.id}
             readingKey={readingKey && JSON.stringify([readingKey, run.id, "activity"])}
             presentation={grouped ? "collapsible" : "inline"}
-            active={activeRun}
-            duration={duration}
             label={
               run.key !== null
                 ? activityRunLabel(activities, t, turn.status)

@@ -8,12 +8,16 @@ import * as readingDom from "./conversationReadingDom.js";
 import {
   MessageTime,
   ModelChanges,
-  TurnRetries,
   TurnTraceSteps,
   TimelineNotice,
-  CompactionNotices,
+  TurnTimelineNoticeItem,
   hasTraceProgressSteps,
 } from "./ConversationTimeline.js";
+import {
+  isTurnTimelineNotice,
+  turnTimelineNotices,
+  type TurnTimelineNotice,
+} from "./conversationEvents.js";
 import {
   beginReadingRestore,
   changeReadingIntent,
@@ -50,7 +54,9 @@ import { TurnNavigation } from "./TurnNavigation.js";
 import {
   executionOutcome,
   executionSegments,
+  hasForkPreTurnCompaction,
   progressGroups,
+  splitTurnTrailingNotices,
   goalContinuationLabel,
   turnFailureMessage,
   turnSettlementMessage,
@@ -776,7 +782,7 @@ export function Messages({
       );
       if (!item) return;
       const control = event.target.querySelector<HTMLElement>(
-        '[data-testid="turn-elapsed"] button, .turn-progress-summary',
+        '[data-testid="turn-elapsed"] button, .turn-progress-label button[aria-expanded], .turn-progress-summary',
       );
       if (!control) return;
       reading.current = changeReadingIntent(reading.current, {
@@ -1074,6 +1080,17 @@ export function Messages({
           )}
           {(thread.turns ?? []).map((turn: Data, turnIndex: number) => {
             const isInherited = inheritedIds.has(turn.id);
+            const forkPreTurnCompaction =
+              isInherited &&
+              turnIndex === inherited.turns.length - 1 &&
+              hasForkPreTurnCompaction(localThread);
+            const firstLocalTurnId = Array.isArray(localThread.turns)
+              ? localThread.turns[0]?.id
+              : undefined;
+            const turnStartIncomplete =
+              !isInherited &&
+              localThread.displayHistory?.complete === false &&
+              turn.id === firstLocalTurnId;
             const earlierIssue = earlierIssues[turnIndex];
             const currentIssue = prefixIssue[turnIndex];
             const inspectTurn = earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
@@ -1081,7 +1098,7 @@ export function Messages({
               <MemoTurn
                 key={JSON.stringify([owner, turn.id])}
                 turn={turn}
-                stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, turn.id === latestTurnId, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
+                stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
                 render={() => {
                   const forkReason = inspectTurn
                     ? "历史包含未结算或未核查的操作；请在来源核查或选择更早轮次"
@@ -1141,14 +1158,19 @@ export function Messages({
                       )}
                     </>
                   );
-                  const segments = executionSegments(turn.items ?? [], turn.status);
-                  const hasFinal = segments.some(
+                  const allSegments = executionSegments(
+                    turn.items ?? [],
+                    turn.status,
+                    turnTimelineNotices(turn),
+                    { turnStartIncomplete },
+                  );
+                  const hasFinal = allSegments.some(
                     (item: Data) =>
                       item.type === "agentMessage" &&
                       item.phase === "final_answer" &&
                       item.text?.trim(),
                   );
-                  const finalMessage = segments.findLast(
+                  const finalMessage = allSegments.findLast(
                     (item: Data) =>
                       item.type === "agentMessage" &&
                       item.phase === "final_answer" &&
@@ -1157,7 +1179,7 @@ export function Messages({
                   // Old snapshots have no phases. A completed text-tail allows a purely
                   // chronological disclosure; it does not classify or rewrite any message.
                   // Unsettled work, pending input and terminal exceptions stay inspectable.
-                  const tail = segments.at(-1);
+                  const tail = allSegments.findLast((item: Data) => item.type !== "timelineNotice");
                   const pendingInput = project.state?.interactions?.[thread.id]?.data?.some(
                     (item: Data) => item.status === "pending" && item.turnId === turn.id,
                   );
@@ -1165,10 +1187,10 @@ export function Messages({
                   const legacyReply =
                     turn.status === "completed" &&
                     tail?.type === "agentMessage" &&
-                    segments.every(
+                    allSegments.every(
                       (item: Data) => item.type !== "agentMessage" || item.phase == null,
                     ) &&
-                    !executionOutcome(segments.flatMap((item: Data) => item.items ?? []))
+                    !executionOutcome(allSegments.flatMap((item: Data) => item.items ?? []))
                       .unfinished &&
                     !pendingInput
                       ? tail
@@ -1176,9 +1198,13 @@ export function Messages({
                   const responseMessage =
                     finalMessage ??
                     legacyReply ??
-                    segments.findLast(
+                    allSegments.findLast(
                       (item: Data) => item.type === "agentMessage" && item.text?.trim(),
                     );
+                  const { segments, trailingNotices: rawTrailingNotices } =
+                    splitTurnTrailingNotices(allSegments, turn.status, finalMessage, legacyReply);
+                  const trailingNotices: TurnTimelineNotice[] =
+                    rawTrailingNotices.filter(isTurnTimelineNotice);
                   const hasReadingSummary = hasFinal || !!legacyReply;
                   // 带phase与旧快照共用同一过程总组；从运行期起保留挂载，
                   // 完成收敛只隐藏内容，不重置工具详情或改变历史顺序。
@@ -1226,6 +1252,8 @@ export function Messages({
                         );
                         const contents = group.entries.map(({ item }) => {
                           if (item.historyOmitted) return null;
+                          if (isTurnTimelineNotice(item))
+                            return <TurnTimelineNoticeItem key={item.id} notice={item} />;
                           if (item.type === "historyPageGap")
                             return (
                               <div key={item.id} className="notice" data-history-page-id={item.id}>
@@ -1601,8 +1629,14 @@ export function Messages({
                           {t(notice)}
                         </TimelineNotice>
                       ))}
-                      <CompactionNotices turn={turn} />
-                      <TurnRetries turn={turn} />
+                      {trailingNotices.map((notice) => (
+                        <TurnTimelineNoticeItem key={notice.id} notice={notice} />
+                      ))}
+                      {forkPreTurnCompaction && (
+                        <TimelineNotice data-compaction="fork-checkpoint" role="status">
+                          {t("chat.timeline.compaction.completed")}
+                        </TimelineNotice>
+                      )}
                       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />
                       {canFork && forkReason && turn.status !== "inProgress" && (
                         <p id={`fork-reason-${turn.id}`} className="notice">
