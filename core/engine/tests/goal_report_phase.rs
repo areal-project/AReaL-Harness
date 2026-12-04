@@ -324,8 +324,7 @@ async fn report_phase_confirms_pending_limits_without_inventing_new_budgets() {
     engine.shutdown().await;
 }
 
-#[path = "support/solve_only_http.rs"]
-mod solve_only_http;
+use crate::solve_only_http;
 
 #[tokio::test]
 async fn required_http_report_works_after_generic_recovery_is_exhausted_and_keeps_final_usage() {

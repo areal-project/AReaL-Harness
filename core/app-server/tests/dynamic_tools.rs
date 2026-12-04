@@ -427,5 +427,4 @@ async fn cancellation_notifies_client_and_does_not_claim_remote_cleanup() {
     server.await.unwrap().unwrap();
 }
 
-#[path = "dynamic_tools/update.rs"]
 mod update;

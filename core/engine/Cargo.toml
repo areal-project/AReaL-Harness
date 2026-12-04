@@ -5,6 +5,32 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# 合并常规集成测试为单入口二进制，保留 Makefile 单独点名的测试目标。
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "integration_heavy"
+path = "tests/integration_heavy.rs"
+
+[[test]]
+name = "concurrency"
+path = "tests/concurrency.rs"
+
+[[test]]
+name = "workgroup"
+path = "tests/workgroup.rs"
+
+[[test]]
+name = "provider_replay"
+path = "tests/provider_replay.rs"
+
+[[test]]
+name = "capacity"
+path = "tests/capacity.rs"
 
 [features]
 test-support = []

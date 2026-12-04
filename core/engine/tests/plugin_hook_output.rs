@@ -2,8 +2,7 @@
 // Distinguish fail-open invalid decisions from effective controls, stderr exit2
 // from stdout, strict wire shape from permissive known event-name enum, and
 // async informational output from synchronous effects. This does not execute hooks.
-#[path = "../src/plugin_hooks/output.rs"]
-mod output;
+use crate::plugin_hook_output_src as output;
 use output::{PermissionDecision, parse};
 use serde_json::json;
 const EVENTS: &[&str] = &[

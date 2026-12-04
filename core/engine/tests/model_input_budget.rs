@@ -1,5 +1,4 @@
-#[path = "support/solve_only_http.rs"]
-mod solve_only_http;
+use crate::solve_only_http;
 
 use areal_engine::{Engine, Limits, model::HttpModel, tools::DynamicToolHost};
 use areal_protocol::{DynamicToolResponse, Input, TurnStatus, desktop::ThreadStart};

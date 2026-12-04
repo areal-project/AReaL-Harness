@@ -9,8 +9,7 @@ use std::{
 use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-#[path = "../../../tests/support/proxy.rs"]
-mod proxy;
+use crate::proxy_support as proxy;
 
 #[tokio::test]
 async fn mcp_search_uses_proxy_environment() {
@@ -84,7 +83,7 @@ async fn mcp_search_uses_proxy_environment() {
         });
         let output = timeout(
             Duration::from_secs(20),
-            proxy::child("mcp_search_uses_proxy_environment")
+            proxy::child("proxy::mcp_search_uses_proxy_environment")
                 .env(
                     "AREAL_TEST_PROXY_ENDPOINT",
                     format!("http://{hostname}:{}/mcp", address.port()),
@@ -153,7 +152,7 @@ async fn mcp_http_transport_supports_tls_proxies_and_tunnels() {
         });
         let output = timeout(
             Duration::from_secs(20),
-            proxy::child("mcp_http_transport_supports_tls_proxies_and_tunnels")
+            proxy::child("proxy::mcp_http_transport_supports_tls_proxies_and_tunnels")
                 .env(
                     "AREAL_TEST_TLS_ENDPOINT",
                     format!(

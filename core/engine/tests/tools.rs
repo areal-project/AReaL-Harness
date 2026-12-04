@@ -1,5 +1,4 @@
-#[path = "support/solve_only_http.rs"]
-mod solve_only_http;
+use crate::solve_only_http;
 use solve_only_http::SolveOnlyHttpModel;
 
 use areal_engine::{

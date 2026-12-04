@@ -5,6 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# 合并集成测试为单入口二进制，避免每个测试文件重复链接。
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
 [dependencies]
 areal-mcp.workspace = true
 anyhow.workspace = true

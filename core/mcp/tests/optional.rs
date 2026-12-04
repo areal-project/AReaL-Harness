@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use areal_mcp::{Connections, normalize_plugin_document};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ffi::OsString, path::Path, time::Duration};
