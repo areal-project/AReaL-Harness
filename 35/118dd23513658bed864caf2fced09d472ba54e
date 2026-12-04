@@ -1,0 +1,33 @@
+core/engine/src/context.rs
+  s_7290bf32645d4f::t_50f7e2ebe9dda2 1605,1702-1710,1844-1877,1879
+core/engine/src/model.rs
+  s_7290bf32645d4f::t_dcc46758e32260 625-626,1641-1647
+core/engine/tests/context_preflight.rs
+  s_7290bf32645d4f::t_5abaee55531b3b 1062-1192
+core/engine/tests/http_model.rs
+  s_7290bf32645d4f::t_65673e8cd82ea8 1072
+docs/design/context-management.en.md
+  s_7290bf32645d4f::t_19b4065b5e3bac 61
+docs/design/context-management.md
+  s_7290bf32645d4f::t_22375d625b524b 61
+docs/guides/configuration.en.md
+  s_7290bf32645d4f::t_f3b15525c7d208 200
+docs/guides/configuration.md
+  s_7290bf32645d4f::t_44543a172bb6e1 200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "35118dd23513658bed864caf2fced09d472ba54e",
+  "prompts": {},
+  "sessions": {
+    "s_7290bf32645d4f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24037-614f-7960-9930-63136e102eed",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
