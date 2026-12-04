@@ -2900,3 +2900,36 @@ fn startup_isolates_fifo_project_registration_without_blocking_healthy_project()
     handle.join().unwrap();
     assert_eq!(listed, vec![registration]);
 }
+
+#[test]
+fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions() {
+    for method in [
+        "desktop.core.call",
+        "desktop.command",
+        "host.status",
+        "lifecycle.read",
+        "tasks.read",
+        "worktree.read",
+    ] {
+        assert!(
+            is_concurrent_local_method(method),
+            "{method} should dispatch concurrently on control.sock"
+        );
+    }
+    for method in [
+        "hello",
+        "host.subscribe",
+        "remote.gateway.subscribe",
+        "desktop.core.subscribe",
+        "desktop.core.callback",
+        "desktop.core.terminals.close",
+        "host.stop",
+        "gui.attach",
+        "gui.importSecret",
+    ] {
+        assert!(
+            !is_concurrent_local_method(method),
+            "{method} must stay inline on the connection loop"
+        );
+    }
+}

@@ -988,3 +988,24 @@ async fn manage_read_does_not_wake_stopped_or_idle_stopping_project() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn system_terminal_profile_cache_hits_and_invalidates_on_file_update() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let kitty_dir = home.join(".config/kitty");
+    std::fs::create_dir_all(&kitty_dir).unwrap();
+    let kitty_conf = kitty_dir.join("kitty.conf");
+    std::fs::write(&kitty_conf, "font_family JetBrains Mono\n").unwrap();
+
+    let first = resolve_system_terminal_profile(&home).await;
+    assert_eq!(first.0.as_deref(), Some("JetBrains Mono"));
+
+    let cached = resolve_system_terminal_profile(&home).await;
+    assert_eq!(cached.0.as_deref(), Some("JetBrains Mono"));
+
+    // 修改配置文件长度，确认元数据戳失效并重新解析。
+    std::fs::write(&kitty_conf, "font_family Maple Mono NF CN\n").unwrap();
+    let updated = resolve_system_terminal_profile(&home).await;
+    assert_eq!(updated.0.as_deref(), Some("Maple Mono NF CN"));
+}

@@ -1072,8 +1072,60 @@ fn request_lane(method: &str, params: &Value) -> Option<RemoteMethodLane> {
             params["request"]["operation"].as_str(),
         ) {
             (Some("reconcile"), _) => return Some(RemoteMethodLane::Control),
-            (Some("manage"), Some("inspect" | "context" | "mcpForms"))
-            | (Some("workspace"), Some("info"))
+            // 终端长轮询与只读面板查询走 Query 通道，避免占满单并发 Mutation 队列阻塞终端创建和输入。
+            (
+                Some("manage"),
+                Some(
+                    "inspect"
+                    | "context"
+                    | "mcpForms"
+                    | "plan"
+                    | "goal"
+                    | "permissions"
+                    | "interactions"
+                    | "processes"
+                    | "process"
+                    | "processOutput"
+                    | "processWait"
+                    | "processSubmission"
+                    | "skills"
+                    | "skill"
+                    | "providers"
+                    | "profile"
+                    | "workflows"
+                    | "workflow"
+                    | "workgroups"
+                    | "workgroup"
+                    | "workgroupPolicy"
+                    | "workgroupArtifact"
+                    | "workgroupArtifactStatus"
+                    | "workgroupCapabilities"
+                    | "workgroupSubmission"
+                    | "executions"
+                    | "execution"
+                    | "executionTrace"
+                    | "executionTraceResult"
+                    | "executionArtifact"
+                    | "agents"
+                    | "agentSubmission",
+                ),
+            )
+            | (
+                Some("workspace"),
+                Some(
+                    "info"
+                    | "status"
+                    | "list"
+                    | "search"
+                    | "read"
+                    | "review"
+                    | "reviewCommits"
+                    | "reviewBranches"
+                    | "turnReview"
+                    | "gitState"
+                    | "localDirectoryReference",
+                ),
+            )
             | (Some("resources"), Some("skills"))
             | (Some("chatgpt"), Some("status"))
             | (Some("prediction"), Some("request" | "cancel")) => {

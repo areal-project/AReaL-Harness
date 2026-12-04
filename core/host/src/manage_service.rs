@@ -1410,6 +1410,92 @@ fn read_kitty_profile(home: &Path) -> Option<String> {
     None
 }
 
+type SystemTerminalProfile = (
+    Option<String>,
+    Option<f64>,
+    Option<BTreeMap<String, String>>,
+);
+
+type ProfileFileStamp = Option<(u64, u128)>;
+
+#[derive(Clone, PartialEq, Eq)]
+struct SystemProfileStamp([ProfileFileStamp; 4]);
+
+#[derive(Clone)]
+struct CachedSystemProfile {
+    stamp: SystemProfileStamp,
+    profile: SystemTerminalProfile,
+}
+
+static SYSTEM_TERMINAL_PROFILE_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, CachedSystemProfile>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn profile_file_stamp(path: &Path) -> ProfileFileStamp {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+fn system_terminal_profile_stamp(user_home: &Path) -> SystemProfileStamp {
+    SystemProfileStamp([
+        profile_file_stamp(&user_home.join("Library/Preferences/com.googlecode.iterm2.plist")),
+        profile_file_stamp(&user_home.join("Library/Preferences/com.apple.Terminal.plist")),
+        profile_file_stamp(&user_home.join(".config/kitty/kitty.conf")),
+        profile_file_stamp(&user_home.join("Library/Application Support/kitty/kitty.conf")),
+    ])
+}
+
+async fn resolve_system_terminal_profile(user_home: &Path) -> SystemTerminalProfile {
+    let stamp = system_terminal_profile_stamp(user_home);
+    if let Some(cached) = SYSTEM_TERMINAL_PROFILE_CACHE.lock().ok().and_then(|cache| {
+        cache
+            .get(user_home)
+            .filter(|entry| entry.stamp == stamp)
+            .map(|entry| entry.profile.clone())
+    }) {
+        return cached;
+    }
+
+    #[cfg(target_os = "macos")]
+    let (mut detected_family, detected_size, detected_theme) = tokio::time::timeout(
+        std::time::Duration::from_millis(2500),
+        read_mac_terminal_profile(user_home),
+    )
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or((None, None, None));
+    #[cfg(not(target_os = "macos"))]
+    let (mut detected_family, detected_size, detected_theme): SystemTerminalProfile =
+        (None, None, None);
+
+    if detected_family.is_none() && detected_size.is_none() && detected_theme.is_none() {
+        detected_family = read_kitty_profile(user_home);
+    }
+
+    let profile = (detected_family, detected_size, detected_theme);
+    if let Ok(mut cache) = SYSTEM_TERMINAL_PROFILE_CACHE.lock() {
+        // 限制缓存容量，避免多路径测试无限增长。
+        if cache.len() >= 16 && !cache.contains_key(user_home) {
+            cache.clear();
+        }
+        cache.insert(
+            user_home.to_path_buf(),
+            CachedSystemProfile {
+                stamp,
+                profile: profile.clone(),
+            },
+        );
+    }
+    profile
+}
+
 async fn resolve_terminal_presentation(home: &Path, host: &Host, source: &str) -> Value {
     let settings = library_store::read_source(host, source)
         .ok()
@@ -1429,37 +1515,14 @@ async fn resolve_terminal_presentation(home: &Path, host: &Host, source: &str) -
         .or_else(|| current_posix_user().ok().and_then(|(_, _, h)| h))
         .or_else(|| Some(home.to_path_buf()));
 
-    #[cfg(target_os = "macos")]
-    let (mut detected_family, detected_size, detected_theme) = if settings["terminalInheritSystemProfile"]
+    let (detected_family, detected_size, detected_theme) = if settings["terminalInheritSystemProfile"]
         != false
         && let Some(user_home) = user_home.as_deref().filter(|p| p.is_absolute())
     {
-        tokio::time::timeout(
-            std::time::Duration::from_millis(2500),
-            read_mac_terminal_profile(user_home),
-        )
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or((None, None, None))
+        resolve_system_terminal_profile(user_home).await
     } else {
         (None, None, None)
     };
-    #[cfg(not(target_os = "macos"))]
-    let (mut detected_family, detected_size, detected_theme): (
-        Option<String>,
-        Option<f64>,
-        Option<BTreeMap<String, String>>,
-    ) = (None, None, None);
-
-    if settings["terminalInheritSystemProfile"] != false
-        && detected_family.is_none()
-        && detected_size.is_none()
-        && detected_theme.is_none()
-        && let Some(user_home) = user_home.as_deref().filter(|p| p.is_absolute())
-    {
-        detected_family = read_kitty_profile(user_home);
-    }
 
     let chosen = custom
         .as_deref()
@@ -2659,6 +2722,11 @@ impl ManageService {
         }
         wire["requestId"] = json!(req_id);
 
+        // 交互式终端击键与窗口尺寸变化无需落盘 Host journal，也不需要触发全客户端 host.changed 广播。
+        if matches!(operation, "processWrite" | "processResize") {
+            return shared_rpc(host, &scope.canonical_id, method, wire).await;
+        }
+
         let remember_outcome =
             method.starts_with("areal/plugin/") || method == "areal/hook/acknowledge";
         let result = workbench_submissions::submit_shared(
@@ -2984,6 +3052,32 @@ impl ManageService {
         if operation == "processStart" {
             // GUI 的 turn/thread 只决定页面回收时机，Core 资源始终归原窗口连接。
             params["lifetime"] = json!("connection");
+        }
+        // 交互式终端击键与窗口尺寸变化直接经连接租约转发给 Core，跳过两次 Host journal 落盘与广播。
+        if matches!(operation, "processWrite" | "processResize") {
+            let response = host
+                .schedules
+                .connections
+                .workbench_request(host, &scope.canonical_id, lease, method, params)
+                .await?;
+            if let Some(error) = response.get("error") {
+                if matches!(
+                    error["data"]["outcome"]["kind"].as_str(),
+                    Some("rejected" | "noMutation")
+                ) {
+                    return Err(crate::wire::error(
+                        "COMMAND_FAILED",
+                        error["message"]
+                            .as_str()
+                            .unwrap_or("Core rejected terminal operation")
+                            .chars()
+                            .take(512)
+                            .collect::<String>(),
+                    ));
+                }
+                anyhow::bail!("SUBMISSION_UNKNOWN");
+            }
+            return response.get("result").cloned().context("INVALID_RESPONSE");
         }
         let response = workbench_submissions::submit(
             host,

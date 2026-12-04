@@ -239,12 +239,17 @@ impl Engine {
                     return Err(invalid(error));
                 }};
                 engine.edit_process(&cell,&record.id,|p|p.scope_id=Some(scope.scope_id.clone())).await?;
-                let process=runtime.client.start(rt::StartProcess{required_read_path:None,operation_id:record.operation_id.clone(),scope_id:scope.scope_id,argv:request.argv,cwd,env:BTreeMap::new(),tty:request.tty,pipe_stdin:!request.tty,limits:rt::LimitRequest{wall_time_ms:request.timeout_ms,..Default::default()}}).await.map_err(invalid)?;
+                let is_tty = request.tty;
+                let process=runtime.client.start(rt::StartProcess{required_read_path:None,operation_id:record.operation_id.clone(),scope_id:scope.scope_id,argv:request.argv,cwd,env:BTreeMap::new(),tty:is_tty,pipe_stdin:!is_tty,limits:rt::LimitRequest{wall_time_ms:request.timeout_ms,..Default::default()}}).await.map_err(invalid)?;
                 engine.edit_process(&cell,&record.id,|p|{p.process_id=Some(process.process_id.clone());p.state="running".into();}).await?;
+                if is_tty {
+                    engine.desktop.mark_tty_process(&record.id);
+                }
                 if let (Some(cols),Some(rows))=(request.cols,request.rows){runtime.client.resize(rt::ResizeProcess{operation_id:runtime.client.operation_id(),process_id:process.process_id,cols,rows}).await.map_err(invalid)?;}
                 Ok::<_,Error>(())
             }.await;
             if let Err(error)=result{
+                engine.desktop.unmark_tty_process(&record.id);
                 engine.edit_process(&cell,&record.id,|p|{if !p.cleanup_confirmed{p.state="unknown".into();}p.error=Some(error.to_string());}).await?;
                 let _=engine.close_process_scope(&cell,&record.id).await;
                 return Err(error);
@@ -422,8 +427,48 @@ impl Engine {
             let process = engine.managed_process(&thread_id, &id).await?;
             let process_id = process.process_id.as_ref().ok_or(Error::Conflict)?;
             let client = &engine.runtime.as_ref().unwrap().client;
-            let hash = digest(&json!({"id":id,"action":action,"arguments":args}))?;
             let operation_id = client.operation_id();
+            // 交互式 TTY 的击键与窗口尺寸变化属于瞬时流 I/O，不复制并落盘整份 Thread JSON，也不受 256 条非交互日志上限约束。
+            if matches!(action.as_str(), "write" | "resize") && engine.desktop.is_tty_process(&id) {
+                if process.state == "closed" || process.cleanup_confirmed {
+                    return Err(Error::Conflict);
+                }
+                let result = match action.as_str() {
+                    "write" => {
+                        client
+                            .write(rt::ProcessInput {
+                                operation_id: operation_id.clone(),
+                                process_id: process_id.clone(),
+                                data_base64: args["dataBase64"]
+                                    .as_str()
+                                    .ok_or_else(|| invalid("dataBase64 required"))?
+                                    .into(),
+                            })
+                            .await
+                    }
+                    "resize" => {
+                        client
+                            .resize(rt::ResizeProcess {
+                                operation_id: operation_id.clone(),
+                                process_id: process_id.clone(),
+                                cols: args["cols"]
+                                    .as_u64()
+                                    .and_then(|n| u16::try_from(n).ok())
+                                    .ok_or_else(|| invalid("cols must be 1..65535"))?,
+                                rows: args["rows"]
+                                    .as_u64()
+                                    .and_then(|n| u16::try_from(n).ok())
+                                    .ok_or_else(|| invalid("rows must be 1..65535"))?,
+                            })
+                            .await
+                    }
+                    _ => unreachable!(),
+                };
+                return result
+                    .map(|_| json!({"accepted":true,"operationId":operation_id}))
+                    .map_err(invalid);
+            }
+            let hash = digest(&json!({"id":id,"action":action,"arguments":args}))?;
             {
                 let mut state = cell.state.lock().await;
                 let mut candidate = state.thread.clone();
@@ -534,6 +579,7 @@ impl Engine {
                     if action == "terminate" && result.is_ok() {
                         p.cleanup_confirmed = true;
                         p.state = "closed".into();
+                        engine.desktop.unmark_tty_process(&id);
                     }
                 })
                 .await?;
@@ -622,6 +668,7 @@ impl Engine {
                         p.state = "closed".into();
                     })
                     .await?;
+                    self.desktop.unmark_tty_process(&process.id);
                 }
                 Ok(())
             }
