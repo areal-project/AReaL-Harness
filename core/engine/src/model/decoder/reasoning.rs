@@ -45,64 +45,129 @@ pub(super) fn merge_added_parts(before: &mut Value, after: &Value) -> Result<()>
 }
 
 #[derive(Default)]
+struct Pending {
+    prefix: String,
+    deltas: String,
+    // (此前连续 delta 的累计字节数，本次原点快照的字节数)。同一位置可有相互一致但长短不同的快照。
+    anchors: Vec<(usize, usize)>,
+}
+
+impl Pending {
+    fn resolve(&self, published: &str, terminal: Option<&str>, limit: usize) -> Result<String> {
+        let prefix = if self.prefix.len() > published.len() {
+            &self.prefix
+        } else {
+            published
+        };
+        let known = terminal.unwrap_or(prefix);
+        anyhow::ensure!(known.starts_with(prefix), conflict());
+        check_growth(0, known.len(), limit)?;
+        let mut text = known.to_owned();
+        let mut positions = vec![0, published.len()];
+        let mut anchors = self.anchors.iter().copied().peekable();
+        let mut offset = 0;
+        let mut fallback = None;
+        // 不枚举各个起点的组合。若异常重复文本仍产生过多相同可达位置，比较成本按保留的输入线性封顶。
+        let mut work = 64 * (1 + known.len() + self.deltas.len() + self.anchors.len());
+        while offset < self.deltas.len() {
+            while let Some((_, pos)) = anchors.next_if(|(at, _)| *at == offset) {
+                positions.push(pos);
+                positions.push(0);
+            }
+            positions.sort_unstable();
+            positions.dedup();
+            let end = anchors.peek().map_or(self.deltas.len(), |(at, _)| *at);
+            let run = &self.deltas[offset..end];
+            let mut extension = None;
+            let mut next = Vec::new();
+            for pos in positions.drain(..) {
+                let rest = &text.as_bytes()[pos..];
+                let overlap = rest.len().min(run.len());
+                work = work.checked_sub(1 + overlap).ok_or(ProviderProtocolError {
+                    message: "reasoning alignment exceeds work budget",
+                    reason: "reasoning_alignment_limit",
+                })?;
+                if rest[..overlap] != run.as_bytes()[..overlap] {
+                    continue;
+                }
+                if overlap == run.len() {
+                    next.push(pos + run.len());
+                } else if terminal.is_none() {
+                    // 缺少终态原文时优先采用已有字节，不凭相同前缀额外制造一份正文。
+                    extension = Some(extension.map_or(overlap, |prior: usize| prior.max(overlap)));
+                }
+            }
+            if let Some(common) = extension {
+                if next.is_empty() {
+                    check_growth(text.len(), run.len() - common, limit)?;
+                    text.push_str(&run[common..]);
+                    next.push(text.len());
+                } else {
+                    // 暂优先短解释，但从此处连续续写也已被证明可行；以后若短解释失败，仍有完整见证。
+                    fallback = Some((text.len(), offset + common));
+                }
+            } else if next.is_empty() {
+                let (length, start) = fallback.ok_or_else(conflict)?;
+                let tail = &self.deltas[start..];
+                check_growth(length, tail.len(), limit)?;
+                text.truncate(length);
+                text.push_str(tail);
+                return Ok(text);
+            }
+            positions = next;
+            offset = end;
+        }
+        Ok(text)
+    }
+}
+
+#[derive(Default)]
 pub(super) struct ReasoningPart {
     pub(super) text: String,
     pub(super) confirmed: bool,
-    pending: String,
+    anchored: bool,
+    pending: Pending,
+}
+
+impl ReasoningPart {
+    pub(super) fn has_text(&self) -> bool {
+        !self.text.is_empty() || !self.pending.prefix.is_empty() || !self.pending.deltas.is_empty()
+    }
 }
 
 #[derive(Default)]
 pub(super) struct ReasoningParts {
     pub(super) items: BTreeMap<(String, ReasoningKind, usize), ReasoningPart>,
     bytes: usize,
+    prefix_bytes: usize,
+    delta_bytes: usize,
 }
 
 pub(super) enum Update<'a> {
+    Added(&'a str),
     Delta(&'a str),
+    PartDone(&'a str),
     Snapshot(&'a str),
     Confirm,
 }
 
-impl ReasoningParts {
-    pub(super) fn advance_prefix(
-        &mut self,
-        key: (String, ReasoningKind, usize),
-        before: &str,
-        after: &str,
-    ) -> Result<()> {
-        let Some(part) = self.items.get_mut(&key) else {
-            return Ok(());
-        };
-        if before == after || part.pending.is_empty() {
-            return Ok(());
-        }
-        // 新的 added 快照可能已经包含上一个快照之后的待定增量。只保留快照以后的字节，仍等 item 确认才发布。
-        let tails = [part.text.as_str(), before].map(|base| after.strip_prefix(base));
-        let count = if tails
-            .iter()
-            .flatten()
-            .any(|tail| tail.starts_with(&part.pending))
-        {
-            part.pending.len()
-        } else {
-            tails
-                .iter()
-                .flatten()
-                .filter(|tail| part.pending.starts_with(**tail))
-                .map(|tail| tail.len())
-                .max()
-                .ok_or_else(conflict)?
-        };
-        part.pending.drain(..count);
-        self.bytes -= count;
-        Ok(())
-    }
+fn check_growth(used: usize, additional: usize, limit: usize) -> Result<()> {
+    anyhow::ensure!(
+        additional <= (1024usize * 1024).saturating_sub(used),
+        "reasoning exceeds 1 MiB"
+    );
+    anyhow::ensure!(
+        additional <= limit.saturating_sub(used),
+        "model response byte limit exceeded"
+    );
+    Ok(())
+}
 
+impl ReasoningParts {
     pub(super) fn accept(
         &mut self,
         (id, kind, index): (&str, ReasoningKind, usize),
         update: Update<'_>,
-        prefix: Option<&str>,
         shape: &mut ResponseStructure,
         limit: usize,
         output: &mut Vec<ModelEvent>,
@@ -112,6 +177,9 @@ impl ReasoningParts {
             "invalid reasoning item ID"
         );
         ResponseStructure::part_len(index)?;
+        if matches!(update, Update::Added("") | Update::Delta("")) {
+            return Ok(());
+        }
         let part = match self.items.entry((id.to_owned(), kind, index)) {
             Entry::Vacant(entry) => {
                 shape.entry(id)?;
@@ -119,74 +187,94 @@ impl ReasoningParts {
             }
             Entry::Occupied(entry) => entry.into_mut(),
         };
-        let check_growth = |used: usize, additional: usize| -> Result<()> {
-            anyhow::ensure!(
-                additional <= (1024usize * 1024).saturating_sub(used),
-                "reasoning exceeds 1 MiB"
-            );
-            anyhow::ensure!(
-                additional <= limit.saturating_sub(used),
-                "model response byte limit exceeded"
-            );
-            Ok(())
-        };
-        if let Update::Delta(text) = update
-            && prefix.is_some()
-        {
-            // 初始快照之后的增量可以从头重流，也可以只续写。未及完整快照时，不能把不确定的后缀先发给用户。
-            check_growth(self.bytes, text.len())?;
-            part.pending.push_str(text);
-            self.bytes += text.len();
-            return Ok(());
-        }
-        let observed = part.text.as_str();
-        let pending = std::mem::take(&mut part.pending);
-        self.bytes -= pending.len();
-        let prefix = prefix.unwrap_or_default();
-        let extra = if let Some(rest) = prefix.strip_prefix(observed) {
-            rest
-        } else {
-            anyhow::ensure!(observed.starts_with(prefix), conflict());
-            ""
-        };
-        let (left, right) = match update {
-            Update::Delta(delta) => ("", delta),
-            Update::Snapshot(snapshot) => {
-                let suffix = snapshot.strip_prefix(observed).ok_or_else(conflict)?;
-                let after_prefix = suffix.strip_prefix(extra).ok_or_else(conflict)?;
-                anyhow::ensure!(
-                    suffix.starts_with(&pending) || after_prefix.starts_with(&pending),
-                    conflict()
-                );
-                ("", suffix)
+        let update = match update {
+            // part.done 可以先于更完整的 item 快照到达。已有起点或待定增量时，它是新的绝对前缀和续写起点。
+            Update::PartDone(s)
+                if !part.pending.anchors.is_empty()
+                    || !part.pending.deltas.is_empty()
+                    || part.text.starts_with(s) && part.text != s =>
+            {
+                Update::Added(s)
             }
-            Update::Confirm => {
-                // 没有终态正文时，通过 item 身份确认已有证据。相同前缀只保留一次，其余按实际到达顺序追加。
-                let tail = pending.strip_prefix(extra).unwrap_or_else(|| {
-                    if extra.starts_with(&pending) {
-                        ""
-                    } else {
-                        &pending
-                    }
-                });
-                (extra, tail)
-            }
+            Update::PartDone(s) => Update::Snapshot(s),
+            other => other,
         };
-        let added = left.len().saturating_add(right.len());
-        check_growth(self.bytes, added)?;
-        part.confirmed |= !matches!(update, Update::Delta(""));
-        if added > 0 {
-            let mut delta = String::with_capacity(added);
-            delta.push_str(left);
-            delta.push_str(right);
-            part.text.push_str(&delta);
-            self.bytes += added;
-            output.push(ModelEvent::ReasoningDelta {
-                item_id: id.into(),
-                kind,
-                index,
-                delta,
-            });
+        match update {
+            Update::Added(s) => {
+                // added 是绝对前缀观察，不能结束上一条连续 delta 流，也不能被当作已确认原生项。
+                let p = &mut part.pending;
+                let longest = if p.prefix.len() > part.text.len() {
+                    p.prefix.as_str()
+                } else {
+                    &part.text
+                };
+                anyhow::ensure!(s.starts_with(longest) || longest.starts_with(s), conflict());
+                if s.len() > longest.len() {
+                    let added = s.len() - p.prefix.len();
+                    check_growth(self.prefix_bytes, added, limit)?;
+                    self.prefix_bytes += added;
+                    p.prefix.clear();
+                    p.prefix.push_str(s);
+                }
+                let anchor = (p.deltas.len(), s.len());
+                if p.anchors.last() != Some(&anchor) {
+                    shape.grow_parts(p.anchors.len(), p.anchors.len() + 1)?;
+                    p.anchors.push(anchor);
+                }
+                part.anchored = true;
+            }
+            Update::Delta(s) => {
+                if part.anchored {
+                    check_growth(self.delta_bytes, s.len(), limit)?;
+                    self.delta_bytes += s.len();
+                    part.pending.deltas.push_str(s);
+                } else {
+                    check_growth(self.bytes, s.len(), limit)?;
+                    self.bytes += s.len();
+                    part.text.push_str(s);
+                    part.confirmed = true;
+                    output.push(ModelEvent::ReasoningDelta {
+                        item_id: id.into(),
+                        kind,
+                        index,
+                        delta: s.into(),
+                    });
+                }
+            }
+            Update::PartDone(_) => unreachable!(),
+            Update::Snapshot(_) | Update::Confirm => {
+                let terminal = match update {
+                    Update::Snapshot(s) => Some(s),
+                    _ => None,
+                };
+                let pending = std::mem::take(&mut part.pending);
+                self.prefix_bytes -= pending.prefix.len();
+                self.delta_bytes -= pending.deltas.len();
+                if pending.prefix.is_empty()
+                    && pending.deltas.is_empty()
+                    && terminal.is_none_or(|s| s == part.text)
+                {
+                    part.confirmed |= terminal.is_some();
+                    part.anchored |= !part.text.is_empty();
+                    return Ok(());
+                }
+                let other = self.bytes - part.text.len();
+                let text = pending.resolve(&part.text, terminal, limit.saturating_sub(other))?;
+                let delta = &text[part.text.len()..];
+                check_growth(self.bytes, delta.len(), limit)?;
+                if !delta.is_empty() {
+                    self.bytes += delta.len();
+                    output.push(ModelEvent::ReasoningDelta {
+                        item_id: id.into(),
+                        kind,
+                        index,
+                        delta: delta.into(),
+                    });
+                }
+                part.confirmed |= terminal.is_some() || !text.is_empty();
+                part.anchored |= !text.is_empty();
+                part.text = text;
+            }
         }
         Ok(())
     }

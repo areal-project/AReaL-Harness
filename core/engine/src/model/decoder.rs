@@ -561,53 +561,6 @@ impl ResponsesDecoder {
                             || added["encrypted_content"] == item["encrypted_content"],
                         reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
                     );
-                    for (field, rkind, part_type) in [
-                        ("summary", ReasoningKind::Summary, "summary_text"),
-                        ("content", ReasoningKind::Text, "reasoning_text"),
-                    ] {
-                        if let Some(added_parts) = added[field].as_array() {
-                            for (index, part) in added_parts.iter().enumerate() {
-                                ResponseStructure::part_len(index)?;
-                                if part["type"] == part_type {
-                                    let added_text = part["text"]
-                                        .as_str()
-                                        .context("reasoning text must be a string")?;
-                                    // 空文本初始化占位不计作已确认摘要，也不与终态空数组冲突；非空片段与增量流及终态前缀双向校验。
-                                    if !added_text.is_empty() {
-                                        let terminal = item[field]
-                                            .as_array()
-                                            .map(|parts| -> Result<&str> {
-                                                let p = parts
-                                                    .get(index)
-                                                    .filter(|p| p["type"] == part_type)
-                                                    .ok_or_else(reasoning::conflict)?;
-                                                p["text"]
-                                                    .as_str()
-                                                    .context("reasoning text must be a string")
-                                            })
-                                            .transpose()?;
-                                        self.reasoning.stream.accept(
-                                            (id, rkind, index),
-                                            terminal.map_or(Update::Confirm, Update::Snapshot),
-                                            Some(added_text),
-                                            &mut self.shape,
-                                            self.retain_limit.unwrap_or(MAX_SSE_BYTES),
-                                            output,
-                                        )?;
-                                    }
-                                } else {
-                                    anyhow::ensure!(
-                                        self.reasoning
-                                            .stream
-                                            .items
-                                            .get(&(id.to_owned(), rkind, index))
-                                            .is_none_or(|part| part.text.is_empty()),
-                                        reasoning::conflict()
-                                    );
-                                }
-                            }
-                        }
-                    }
                 }
                 if let Some(i) = pos {
                     let old = self.contexts.raw(i);
@@ -654,7 +607,7 @@ impl ResponsesDecoder {
                                     (id.to_owned(), rkind, parts.len())
                                         ..=(id.to_owned(), rkind, usize::MAX)
                                 )
-                                .any(|(_, part)| !part.text.is_empty()),
+                                .any(|(_, part)| part.has_text()),
                             reasoning::conflict_detail(
                                 "streamed reasoning part absent from completed snapshot"
                             )
@@ -665,10 +618,11 @@ impl ResponsesDecoder {
                                     id,
                                     rkind,
                                     index,
-                                    part["text"]
-                                        .as_str()
-                                        .context("reasoning text must be a string")?,
-                                    true,
+                                    Update::Snapshot(
+                                        part["text"]
+                                            .as_str()
+                                            .context("reasoning text must be a string")?,
+                                    ),
                                     output,
                                 )?;
                             } else {
@@ -677,7 +631,7 @@ impl ResponsesDecoder {
                                         .stream
                                         .items
                                         .get(&(id.to_owned(), rkind, index))
-                                        .is_none_or(|part| part.text.is_empty()),
+                                        .is_none_or(|part| !part.has_text()),
                                     reasoning::conflict()
                                 );
                             }
@@ -698,30 +652,44 @@ impl ResponsesDecoder {
                     ("summary", ReasoningKind::Summary, "summary_text"),
                     ("content", ReasoningKind::Text, "reasoning_text"),
                 ] {
-                    if item[field].is_null()
-                        && pos.is_none_or(|i| self.contexts.raw(i)[field].is_null())
-                        && let Some(last) = self
-                            .reasoning
-                            .stream
-                            .items
-                            .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
-                            .rev()
-                            .find_map(|((_, _, idx), part)| part.confirmed.then_some(*idx))
+                    if !item[field].is_null() {
+                        continue;
+                    }
+                    // 终态只确认 item 身份时，也要结算来自独立 part.added 的正文，不依赖 item.added。
+                    let indices: Vec<_> = self
+                        .reasoning
+                        .stream
+                        .items
+                        .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
+                        .map(|((_, _, idx), _)| *idx)
+                        .collect();
+                    for idx in indices {
+                        self.reasoning_part(id, rkind, idx, Update::Confirm, output)?;
+                    }
+                    let old = pos.and_then(|i| self.contexts.raw(i)[field].as_array());
+                    let mut rebuilt: Option<Vec<Value>> = None;
+                    for ((_, _, idx), part) in self
+                        .reasoning
+                        .stream
+                        .items
+                        .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
+                        .filter(|(_, part)| part.confirmed)
                     {
-                        let rebuilt: Vec<Value> = (0..=last)
-                            .map(|idx| {
-                                json!({
-                                    "type": part_type,
-                                    "text": self
-                                        .reasoning
-                                        .stream.items
-                                        .get(&(id.to_owned(), rkind, idx))
-                                        .map(|part| part.text.as_str())
-                                        .unwrap_or_default()
-                                })
-                            })
-                            .collect();
-                        effective_item.to_mut()[field] = Value::Array(rebuilt);
+                        let prior = old.and_then(|parts| parts.get(*idx));
+                        if let Some(prior) = prior {
+                            anyhow::ensure!(prior["type"] == part_type, reasoning::conflict());
+                            if prior["text"].as_str() == Some(part.text.as_str()) {
+                                continue;
+                            }
+                        }
+                        let parts = rebuilt.get_or_insert_with(|| old.cloned().unwrap_or_default());
+                        if parts.len() <= *idx {
+                            parts.resize_with(*idx + 1, || json!({"type":part_type,"text":""}));
+                        }
+                        parts[*idx]["text"] = json!(part.text);
+                    }
+                    if let Some(parts) = rebuilt {
+                        effective_item.to_mut()[field] = Value::Array(parts);
                     }
                 }
             }
@@ -815,7 +783,7 @@ impl ResponsesDecoder {
         Ok(())
     }
 
-    fn stage_added_reasoning(&mut self, item: &Value) -> Result<()> {
+    fn stage_added_reasoning(&mut self, item: &Value, output: &mut Vec<ModelEvent>) -> Result<()> {
         if item["type"] != "reasoning" {
             return Ok(());
         }
@@ -834,6 +802,28 @@ impl ResponsesDecoder {
         );
         let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
         let bytes = response_output::json_bytes(item)?;
+        for kind in [ReasoningKind::Summary, ReasoningKind::Text] {
+            let (field, part_type) = reasoning::fields(kind);
+            if let Some(parts) = item[field].as_array() {
+                for (index, part) in parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p["type"] == part_type)
+                {
+                    self.reasoning_part(
+                        id,
+                        kind,
+                        index,
+                        Update::Added(
+                            part["text"]
+                                .as_str()
+                                .context("reasoning text must be a string")?,
+                        ),
+                        output,
+                    )?;
+                }
+            }
+        }
         match self.reasoning.added_items.entry(id.to_owned()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 anyhow::ensure!(
@@ -857,26 +847,9 @@ impl ResponsesDecoder {
                     updated["encrypted_content"] = item["encrypted_content"].clone();
                 }
                 for kind in [ReasoningKind::Summary, ReasoningKind::Text] {
-                    let (field, part_type) = reasoning::fields(kind);
-                    if let Some(parts) = item[field].as_array() {
+                    let (field, _) = reasoning::fields(kind);
+                    if item[field].is_array() {
                         reasoning::merge_added_parts(&mut updated[field], &item[field])?;
-                        for (index, part) in parts
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| p["type"] == part_type)
-                        {
-                            if let (Some(before), Some(after)) = (
-                                entry.get()[field][index]["text"].as_str(),
-                                part["text"].as_str(),
-                            ) && after.len() > before.len()
-                            {
-                                self.reasoning.stream.advance_prefix(
-                                    (id.to_owned(), kind, index),
-                                    before,
-                                    after,
-                                )?;
-                            }
-                        }
                     }
                 }
                 let updated_bytes = response_output::json_bytes(&updated)?;
@@ -898,30 +871,16 @@ impl ResponsesDecoder {
         item_id: &str,
         kind: ReasoningKind,
         index: usize,
-        text: &str,
-        snapshot: bool,
+        update: Update<'_>,
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
-        let (field, part_type) = reasoning::fields(kind);
-        let prefix = self
-            .reasoning
-            .added_items
-            .get(item_id)
-            .and_then(|item| item[field].get(index))
-            .filter(|part| part["type"] == part_type)
-            .and_then(|part| part["text"].as_str())
-            .filter(|text| !text.is_empty());
-        if prefix.is_some() && !snapshot && !text.is_empty() {
+        if matches!(update, Update::Delta(s) | Update::Added(s) | Update::PartDone(s) if !s.is_empty())
+        {
             self.progress = true;
         }
         self.reasoning.stream.accept(
             (item_id, kind, index),
-            if snapshot {
-                Update::Snapshot(text)
-            } else {
-                Update::Delta(text)
-            },
-            prefix,
+            update,
             &mut self.shape,
             self.retain_limit.unwrap_or(MAX_SSE_BYTES),
             output,
@@ -1036,9 +995,13 @@ impl ResponsesDecoder {
                     &event["delta"]
                 };
                 let text = text.as_str().context("reasoning text must be a string")?;
-                // 初始化帧可为空占位且可能晚于首个增量到达，不将空占位当作终态快照覆盖校验。
-                let snapshot =
-                    !(kind.ends_with(".delta") || kind.ends_with(".added") && text.is_empty());
+                let update = if kind.ends_with(".added") {
+                    Update::Added(text)
+                } else if kind.ends_with(".delta") {
+                    Update::Delta(text)
+                } else {
+                    Update::PartDone(text)
+                };
                 self.reasoning_part(
                     event["item_id"]
                         .as_str()
@@ -1056,14 +1019,13 @@ impl ResponsesDecoder {
                     .as_u64()
                     .and_then(|i| usize::try_from(i).ok())
                     .context("invalid reasoning part index")?,
-                    text,
-                    snapshot,
+                    update,
                     output,
                 )?;
             }
             "response.output_item.added" => {
                 self.progress |= item_has_output(&event["item"]);
-                self.stage_added_reasoning(&event["item"])?;
+                self.stage_added_reasoning(&event["item"], output)?;
                 self.visible.output_item(
                     &event["item"],
                     event["output_index"].as_u64(),
@@ -2047,6 +2009,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn incompatible_restream_preserves_terminal_usage_without_dispatching_the_staged_tool() {
+        let call = json!({"type":"function_call","id":"tool","call_id":"call","name":"echo","arguments":"{}","status":"completed"});
+        let mut decoder = Decoder::Responses(ResponsesDecoder::default());
+        let mut seen = Vec::new();
+        for frame in [
+            json!({"type":"response.output_item.done","output_index":1,"item":call}),
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"r","summary":[{"type":"summary_text","text":"First confirmed"}]}}),
+            json!({"type":"response.reasoning_summary_part.added","item_id":"r","summary_index":0,"part":{"type":"summary_text","text":"First "}}),
+            json!({"type":"response.reasoning_summary_text.delta","item_id":"r","summary_index":0,"delta":"absent from the confirmed reasoning"}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[
+                {"type":"reasoning","id":"r","summary":[{"type":"summary_text","text":"First confirmed part"}]},call
+            ],"usage":{"input_tokens":5,"output_tokens":2}}}),
+        ] {
+            seen.extend(decoder.feed(response_frame(frame).as_bytes()).unwrap());
+        }
+        let err = decoder.finish().unwrap_err();
+        assert_eq!(terminal_outcome(&err).unwrap().source, "provider_stream");
+        assert!(seen.iter().any(
+            |e| matches!(e, ModelEvent::Usage(u) if u.input_tokens == 5 && u.output_tokens == 2)
+        ));
+        assert!(
+            !seen
+                .iter()
+                .any(|e| matches!(e, ModelEvent::ToolCall(_) | ModelEvent::ProviderContext(_)))
+        );
     }
 
     #[test]

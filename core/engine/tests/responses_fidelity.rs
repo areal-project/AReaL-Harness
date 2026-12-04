@@ -205,10 +205,62 @@ async fn late_null_reasoning_summary_preserves_prior_summary_across_http_replay(
     server.abort();
 }
 
+fn progressive_summary_frames(mode: &str) -> Vec<Value> {
+    let item = |text: &str| {
+        json!({"type":"response.output_item.added","item":{
+        "type":"reasoning","id":"rs-confirmed","summary":[{"type":"summary_text","text":text}],
+        "encrypted_content":"opaque-confirmed-cipher"}})
+    };
+    let part = |text: &str| {
+        json!({"type":"response.reasoning_summary_part.added",
+        "item_id":"rs-confirmed","summary_index":0,"part":{"type":"summary_text","text":text}})
+    };
+    let delta = |text: &str| {
+        json!({"type":"response.reasoning_summary_text.delta",
+        "item_id":"rs-confirmed","summary_index":0,"delta":text})
+    };
+    let mut frames = match mode {
+        "growing_item_during_delta" => vec![
+            item("First "),
+            delta("First "),
+            item("First confirmed"),
+            delta("confirmed part"),
+        ],
+        "shorter_part_snapshot" => vec![
+            item("First confirmed"),
+            part("First "),
+            delta("confirmed part"),
+        ],
+        "replayed_part_snapshot" => vec![
+            item("First confirmed"),
+            part("First confirmed"),
+            delta("First "),
+            delta("confirmed part"),
+        ],
+        "empty_item_before_part" => vec![
+            item(""),
+            part("First confirmed"),
+            delta("First "),
+            delta("confirmed part"),
+        ],
+        "part_without_item_added" => vec![
+            part("First confirmed"),
+            delta("First "),
+            delta("confirmed part"),
+        ],
+        _ => unreachable!(),
+    };
+    frames.push(
+        json!({"type":"response.reasoning_summary_text.done","item_id":"rs-confirmed",
+        "summary_index":1,"text":"Second confirmed part"}),
+    );
+    frames
+}
+
 #[tokio::test]
 async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_without_promoting_orphans()
  {
-    for mode in [
+    let ordinary = [
         "done",
         "added",
         "added_then_restreamed_deltas",
@@ -217,7 +269,20 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
         "summary_text_done",
         "genuinely_empty",
         "added_empty_placeholder",
-    ] {
+    ];
+    let progressive = [
+        "growing_item_during_delta",
+        "shorter_part_snapshot",
+        "replayed_part_snapshot",
+        "empty_item_before_part",
+        "part_without_item_added",
+    ];
+    // 两种终态都必须能在重启后的实际请求中重建同一份摘要，包括中途快照早于/晚于文本游标的情形。
+    for (mode, terminal_has_text) in ordinary.into_iter().map(|mode| (mode, false)).chain(
+        progressive
+            .into_iter()
+            .flat_map(|mode| [false, true].map(|full| (mode, full))),
+    ) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let app = Router::new().route(
             "/",
@@ -261,7 +326,7 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                     let terminal_reasoning = json!({
                         "type": "reasoning",
                         "id": "rs-confirmed",
-                        "summary": null,
+                        "summary": if terminal_has_text { expected_summary.clone() } else { Value::Null },
                         "encrypted_content": "opaque-confirmed-cipher"
                     });
                     let mut events = vec![orphan_added, orphan_stream];
@@ -367,6 +432,7 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                                 "encrypted_content": "opaque-confirmed-cipher"
                             }
                         })),
+                        mode if progressive.contains(&mode) => events.extend(progressive_summary_frames(mode)),
                         _ => unreachable!(),
                     }
                     events.push(json!({
@@ -425,7 +491,12 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(settled.turns.last().unwrap().status, TurnStatus::Completed);
+            assert_eq!(
+                settled.turns.last().unwrap().status,
+                TurnStatus::Completed,
+                "{mode}, full terminal={terminal_has_text}, round={round}: {:?}",
+                settled.turns.last().unwrap().error
+            );
             let req = tokio::time::timeout(Duration::from_secs(10), rx.recv())
                 .await
                 .unwrap()
