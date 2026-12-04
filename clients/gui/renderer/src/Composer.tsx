@@ -1518,6 +1518,7 @@ export function Composer({
                   variant="secondary"
                   size="icon"
                   mode="stop"
+                  emphasis={activePendingRequest ? "secondary" : "primary"}
                   aria-label={ordinary ? "暂停执行" : "停止"}
                   disabled={executionBlocked}
                   onClick={() => {

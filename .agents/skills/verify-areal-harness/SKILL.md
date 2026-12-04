@@ -133,7 +133,7 @@ Do not rely solely on UI text. Verify mutations against authoritative Core state
   --session /tmp/areal-v-<runId>/session.json
 ```
 
-### 5. P0 Conversation & Composer UX Scorecard
+### 5. P0 Conversation & Composer UX Scorecard & Live Exploratory GUI Hunter
 
 For P0 conversation and Composer changes, run the one-shot UX Scorecard helper to evaluate functional facts + Core authority, response latency (`clients/gui/scripts/ux-checks.mjs`), editor DOM continuity, state honesty, `@axe-core/playwright` accessibility scans, and wide/narrow + dark/light visual captures in a single isolated run:
 
@@ -144,6 +144,17 @@ For P0 conversation and Composer changes, run the one-shot UX Scorecard helper t
 ```
 
 Pass `--strict-a11y` to fail on `serious` axe-core findings as well as `critical` ones. Outputs `p0-ux-scorecard.json`, `p0-ux-scorecard.md`, `core-thread.json`, `model-log.json`, screenshots, and ARIA snapshots inside `<evidenceDir>`, then automatically runs `verify-env.mjs cleanup`.
+
+For broader **exploratory GUI bug discovery** beyond P0 happy paths (all Settings tabs, Scheduled Tasks + editor, Plugins, double-queue + approval, long unbroken text stress, Side Chat narrow-mode 960px visibility/hit-test, real light-theme switch, Core reconciliation, plus neutral screenshots for zero-context L4 blind cognitive review via `areal-ui-critique`), run the Always-On Oracle live hunter:
+
+```sh
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/live-gui-hunter.mjs \
+  --name <runId> \
+  --evidence /tmp/areal-gui-hunter-<runId> \
+  --strict
+```
+
+Outputs `hunter-report.json`, per-step screenshots, Core thread snapshots, and `<evidenceDir>/blind-screens/blind-review-manifest.json` (pass only `<evidenceDir>/blind-screens/screen-*.png` + each `blindGoal` to a zero-context read-only subagent for L4 review). Automatically runs `verify-env.mjs cleanup` when launched without `--session`.
 
 ### 6. Existing repo regression harnesses (do not duplicate)
 
@@ -200,6 +211,7 @@ All shipped helper commands live in `.agents/skills/verify-areal-harness/scripts
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs model-log --session <session.json>` | Read outbound local model request metadata |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cleanup --session <session.json>` | Stop owned processes by original identity/PID, delete scratch, preserve evidence |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs [--name <id>] [--evidence <dir>] [--strict-a11y]` | Run end-to-end P0 Conversation & Composer UX Scorecard (functional + Core authority + latency + honesty + axe a11y + visual matrix + cleanup) |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/live-gui-hunter.mjs [--name <id>] [--evidence <dir>] [--session <session.json>] [--strict]` | Run Always-On Oracle exploratory live GUI sweep across Settings/Schedules/Plugins/Approval+Queue/Side Chat 960px hit-test + neutral blind-review screenshots |
 
 ## Feature Map
 

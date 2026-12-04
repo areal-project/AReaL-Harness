@@ -2026,7 +2026,7 @@ export function TaskCenter({
             onClick={() => void beginCreate()}
           >
             <Plus size={18} />
-            {t("operations.schedules.newTitle")}
+            {t("operations.schedules.newLabel")}
           </Button>
 
           <div className="task-list-subheading">

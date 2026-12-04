@@ -27,24 +27,31 @@ export function ComposerToolbar({
 }
 
 // 输入区主动作（发送/继续）的外观属于对话组合，不进入基础 Button 的变体表。
-// 发送、停止与禁用条件仍由宿主决定；这里只固定胶囊形与前景色反转。
+// 发送、停止与禁用条件仍由宿主决定；当上方已有审批/提问卡承担主按钮时，可降权为 secondary 避免单屏双实心主按钮争抢焦点。
 const composerActionClasses =
   "composer-primary-action rounded-pill gap-1 bg-foreground text-ui-base text-background hover:bg-foreground/90 disabled:bg-secondary disabled:text-foreground-subtlest disabled:opacity-100";
+const composerSecondaryActionClasses =
+  "composer-secondary-action rounded-pill gap-1 border border-border bg-secondary text-ui-base text-foreground-subtle hover:bg-hover hover:text-foreground disabled:opacity-50";
 
 /** Primary composer action (send/continue/stop). Behavior stays with the host. */
 export function ComposerActionButton({
   className,
   size = "icon",
   mode,
+  emphasis = "primary",
   children,
   ...props
-}: ComponentProps<typeof Button> & { mode?: "send" | "stop" }) {
+}: ComponentProps<typeof Button> & { mode?: "send" | "stop"; emphasis?: "primary" | "secondary" }) {
   return (
     <Button
       {...props}
       size={size}
       data-action-mode={mode}
-      className={cn(composerActionClasses, className)}
+      data-action-emphasis={emphasis}
+      className={cn(
+        emphasis === "secondary" ? composerSecondaryActionClasses : composerActionClasses,
+        className,
+      )}
     >
       {children ??
         (mode ? (

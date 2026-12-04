@@ -149,7 +149,11 @@ export function SettingsNavigation({
 
   if (variant === "modal") {
     return (
-      <aside className="settings-sidebar settings-modal-sidebar" data-settings-variant="modal">
+      <aside
+        className="settings-sidebar settings-modal-sidebar"
+        data-settings-variant="modal"
+        aria-label={labels.title}
+      >
         {navigationBody}
       </aside>
     );

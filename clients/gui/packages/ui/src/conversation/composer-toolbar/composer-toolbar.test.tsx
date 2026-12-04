@@ -34,4 +34,17 @@ describe("ComposerToolbar contract (R-COMPOSERTOOLBAR-002, R-COMPOSERTOOLBAR-004
     expect(stopHtml).toContain('data-action-mode="stop"');
     expect(stopHtml).toContain("<rect");
   });
+
+  it("supports secondary emphasis for stop actions when an approval card already owns primary focus", () => {
+    const html = renderToStaticMarkup(
+      createElement(ComposerActionButton, {
+        mode: "stop",
+        emphasis: "secondary",
+        "aria-label": "暂停执行",
+      }),
+    );
+    expect(html).toContain('data-action-emphasis="secondary"');
+    expect(html).toContain("composer-secondary-action");
+    expect(html).not.toContain("composer-primary-action");
+  });
 });

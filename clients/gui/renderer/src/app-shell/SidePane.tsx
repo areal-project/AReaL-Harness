@@ -380,7 +380,6 @@ export function SidePane({
                         <span className="truncate">{workspaceView.title}</span>
                       </TabsTrigger>
                     )}
-                    {fullView && workspaceView.actions}
                     {tabs.map((tab) => (
                       <SortableSidePaneTabTrigger
                         key={tab.id}
@@ -410,6 +409,8 @@ export function SidePane({
             </Tabs>
           </div>
         )}
+        {/* 任务操作菜单按钮放在 .side-pane-tabbar 同行内且在 role="tablist" 之外，避免换行与 ARIA 违规。 */}
+        {!transient && fullView && workspaceView.actions}
         {!transient && tabs.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger

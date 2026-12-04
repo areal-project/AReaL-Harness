@@ -133,3 +133,30 @@ it("keeps the original queue request locked after automatic checks give up", () 
   expect(action).not.toHaveBeenCalled();
   localStorage.removeItem(key);
 });
+
+it("wraps the reorder grip button inside .composer-queue-grip so index numbers do not bleed past the handle", () => {
+  const project = {
+    id: crypto.randomUUID(),
+    state: {
+      connected: true,
+      queues: { thread: queue(1, ["first", "second"]) },
+    },
+  };
+  hooks.cursor = 0;
+  const tree = ComposerQueue({
+    project,
+    thread: { id: "thread", turns: [] },
+    disabled: false,
+    action: vi.fn<Action>() as Action,
+    onEdit: vi.fn(),
+  });
+  const findByClass = (node: ReactNode, className: string): ReactNode[] => {
+    if (Array.isArray(node)) return node.flatMap((child) => findByClass(child, className));
+    if (!isValidElement<{ className?: string; children?: ReactNode }>(node)) return [];
+    const own = node.props.className === className ? [node] : [];
+    return [...own, ...findByClass(node.props.children, className)];
+  };
+  const gripWrappers = findByClass(tree, "composer-queue-grip");
+  expect(gripWrappers).toHaveLength(2);
+  expect(grips(gripWrappers)).toHaveLength(2);
+});

@@ -534,6 +534,9 @@
   pointer-events: none;
 }
 .work-area[data-workspace-view="panel"] > .work-surface {
+  /* 单栏面板态下 .work-surface 仍占 grid-area 1/1（用于承载浮动的通知与主输入区），
+     必须透出底层的 .workspace-side-panel，不能用不透明背景遮死侧边内容。 */
+  background: transparent;
   pointer-events: none;
 }
 .work-area[data-workspace-view] > .work-surface > :is(.notice, .error-banner) {

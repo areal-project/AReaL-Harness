@@ -28,4 +28,23 @@ describe("ScheduledWorkspace contract (R-SCHEDULEDWORKSPACE-001, R-SCHEDULEDWORK
     expect(html).toContain('data-state="attention"');
     expect(html).toContain("需要关注");
   });
+
+  it("renders Welcome as a labeled section instead of a nested main landmark", () => {
+    const html = renderToStaticMarkup(
+      <ScheduledWorkspace.Welcome
+        icon={<span aria-hidden="true">*</span>}
+        title="安排任务"
+        description="按计划执行任务"
+      >
+        <ScheduledWorkspace.Template
+          icon={<span aria-hidden="true">+</span>}
+          title="每日汇总"
+          description="整理进展"
+        />
+      </ScheduledWorkspace.Welcome>,
+    );
+
+    expect(html).toContain('<section class="scheduled-welcome" aria-label="安排任务"');
+    expect(html).not.toContain("<main");
+  });
 });

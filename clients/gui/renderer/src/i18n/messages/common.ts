@@ -1074,6 +1074,14 @@ export const commonMessages = {
     "zh-CN": "在右侧新建聊天",
     en: "Start a new chat in the side pane",
   },
+  "chat.side.emptyTitle": {
+    "zh-CN": "侧边聊天",
+    en: "Side Chat",
+  },
+  "chat.side.emptyDescription": {
+    "zh-CN": "独立讨论或验证改动，不打断主对话；关闭标签后历史仍会保留。",
+    en: "Discuss or verify changes without interrupting the main thread. History stays saved after closing this tab.",
+  },
   "chat.side.unavailable": {
     "zh-CN": "当前会话不支持侧边聊天。",
     en: "Side Chat is unavailable for this conversation.",

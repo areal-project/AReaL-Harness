@@ -200,3 +200,7 @@ test("expectFeedback observes DOM mutations that already occurred during a slow 
   assert.equal(waitCalled, false);
   assert.deepEqual(result.problems, []);
 });
+
+test("CONTENT_OWNED_SELECTORS excludes model-generated composer prediction text from app chrome checks", () => {
+  assert.ok(CONTENT_OWNED_SELECTORS.includes(".composer-prediction"));
+});

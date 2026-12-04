@@ -273,52 +273,54 @@ export function ComposerQueue({
               <span className="composer-queue-index" aria-hidden="true">
                 {index + 1}
               </span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                disabled={locked}
-                aria-label={`调整顺序 ${queueLabel(item)}`}
-                title="拖动调整顺序，或按上下方向键"
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              <span className="composer-queue-grip">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  disabled={locked}
+                  aria-label={`调整顺序 ${queueLabel(item)}`}
+                  title="拖动调整顺序，或按上下方向键"
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                      event.preventDefault();
+                      move(item.id, event.key === "ArrowUp" ? -1 : 1);
+                    }
+                  }}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return;
                     event.preventDefault();
-                    move(item.id, event.key === "ArrowUp" ? -1 : 1);
-                  }
-                }}
-                onPointerDown={(event) => {
-                  if (event.button !== 0) return;
-                  event.preventDefault();
-                  event.currentTarget.focus();
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  setDrag({
-                    id: item.id,
-                    ids: items.map((row) => row.id),
-                    revision: queue.revision,
-                  });
-                }}
-                onPointerMove={(event) => {
-                  if (!drag) return;
-                  const row = document
-                    .elementFromPoint(event.clientX, event.clientY)
-                    ?.closest<HTMLElement>("[data-queue-id]");
-                  setOver(row?.dataset.queueId ?? null);
-                }}
-                onPointerUp={(event) => {
-                  const row = document
-                    .elementFromPoint(event.clientX, event.clientY)
-                    ?.closest<HTMLElement>("[data-queue-id]");
-                  drop(row?.dataset.queueId);
-                  if (event.currentTarget.hasPointerCapture(event.pointerId))
-                    event.currentTarget.releasePointerCapture(event.pointerId);
-                }}
-                onPointerCancel={() => {
-                  setDrag(null);
-                  setOver(null);
-                }}
-              >
-                <GripVertical size={13} />
-              </Button>
+                    event.currentTarget.focus();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    setDrag({
+                      id: item.id,
+                      ids: items.map((row) => row.id),
+                      revision: queue.revision,
+                    });
+                  }}
+                  onPointerMove={(event) => {
+                    if (!drag) return;
+                    const row = document
+                      .elementFromPoint(event.clientX, event.clientY)
+                      ?.closest<HTMLElement>("[data-queue-id]");
+                    setOver(row?.dataset.queueId ?? null);
+                  }}
+                  onPointerUp={(event) => {
+                    const row = document
+                      .elementFromPoint(event.clientX, event.clientY)
+                      ?.closest<HTMLElement>("[data-queue-id]");
+                    drop(row?.dataset.queueId);
+                    if (event.currentTarget.hasPointerCapture(event.pointerId))
+                      event.currentTarget.releasePointerCapture(event.pointerId);
+                  }}
+                  onPointerCancel={() => {
+                    setDrag(null);
+                    setOver(null);
+                  }}
+                >
+                  <GripVertical size={13} />
+                </Button>
+              </span>
             </span>
             <TitleTooltip title={queueLabel(item)}>
               <span className="composer-queue-copy">{queueLabel(item)}</span>

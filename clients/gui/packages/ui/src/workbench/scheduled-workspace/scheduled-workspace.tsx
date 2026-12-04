@@ -39,14 +39,14 @@ function Welcome({
   children: ReactNode;
 }) {
   return (
-    <main className="scheduled-welcome">
+    <section className="scheduled-welcome" aria-label={title}>
       <div className="scheduled-intro">
         <span>{icon}</span>
         <h2>{title}</h2>
         <p>{description}</p>
       </div>
       <div className="scheduled-templates">{children}</div>
-    </main>
+    </section>
   );
 }
 function Template({

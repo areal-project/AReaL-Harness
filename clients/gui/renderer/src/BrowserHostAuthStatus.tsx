@@ -56,7 +56,10 @@ function BrowserHostAuthStatus({ state }: { state: ReturnType<typeof getBrowserH
       data-testid="browser-host-auth-status"
       aria-live="polite"
     >
-      <section className="w-full max-w-xl space-y-4 rounded-xl border border-border bg-card p-6 shadow-sm">
+      <section
+        className="w-full max-w-xl space-y-4 rounded-xl border border-border bg-card p-6 shadow-sm"
+        data-ux-region="pairing"
+      >
         <FeedbackNotice
           transient={false}
           tone={state.state === "pairing" ? "info" : "error"}

@@ -27,6 +27,9 @@ import { PlanPane } from "./PlanPane.js";
 import { SavedPermissionsPane } from "./SavedPermissionsPane.js";
 import { ImageAnnotationPane } from "./ImageAnnotationViews.js";
 import { setImageAnnotationEditing, type ImageAnnotationTarget } from "./imageAnnotations.js";
+import { EmptyState } from "@areal/ui";
+import { SideChatIcon } from "./interfaceIcons.js";
+import { usePendingMessage } from "./pendingMessage.js";
 import { Button } from "./components/ui/button.js";
 import { call, type Action, type Data, type PlatformServices } from "./services.js";
 import type { SideChatTab, SideResourceBinding } from "./useSideChatTabs.js";
@@ -62,6 +65,7 @@ export function ExecutableSideChatPane({
   onInspectClose: () => void;
 }) {
   const { t } = useI18n();
+  const pending = usePendingMessage(`areal-gui:draft:${project.id}:${tab.childId}`);
   const action: Action = useCallback<Action>(
     (name, params) =>
       call(
@@ -359,33 +363,44 @@ export function ExecutableSideChatPane({
       ) : owned ? (
         <>
           <div className="side-chat-transcript">
-            <Messages
-              project={project}
-              thread={thread}
-              action={action}
-              decisionShown
-              dark={dark}
-              onLink={onLink}
-              onFile={onFile}
-              fileOpen={fileOpen}
-              onReview={onReview}
-              readTurnReview={readTurnReview}
-              onAgent={(id) => setResource(`agent:${id}`)}
-              onAddSelection={(reference) => {
-                const key = `areal-gui:draft:${project.id}:${tab.childId}`;
-                if (
-                  sending.has(key) ||
-                  composerDraftStorage.getItem(`${key}:pending`) ||
-                  composerDraftStorage.getItem(`${key}:queue-edit`)
-                )
-                  return;
-                const result = addConversationSelection(
-                  conversationSelectionScope(project.id, tab.childId),
-                  reference,
-                );
-                if (!result.ok) setError(selectionLimitMessage(t, result.reason));
-              }}
-            />
+            {!thread?.turns?.length && !pending ? (
+              <div className="side-chat-empty">
+                <EmptyState
+                  size="compact"
+                  icon={<SideChatIcon size={20} />}
+                  title={t("chat.side.emptyTitle")}
+                  description={t("chat.side.emptyDescription")}
+                />
+              </div>
+            ) : (
+              <Messages
+                project={project}
+                thread={thread}
+                action={action}
+                decisionShown
+                dark={dark}
+                onLink={onLink}
+                onFile={onFile}
+                fileOpen={fileOpen}
+                onReview={onReview}
+                readTurnReview={readTurnReview}
+                onAgent={(id) => setResource(`agent:${id}`)}
+                onAddSelection={(reference) => {
+                  const key = `areal-gui:draft:${project.id}:${tab.childId}`;
+                  if (
+                    sending.has(key) ||
+                    composerDraftStorage.getItem(`${key}:pending`) ||
+                    composerDraftStorage.getItem(`${key}:queue-edit`)
+                  )
+                    return;
+                  const result = addConversationSelection(
+                    conversationSelectionScope(project.id, tab.childId),
+                    reference,
+                  );
+                  if (!result.ok) setError(selectionLimitMessage(t, result.reason));
+                }}
+              />
+            )}
           </div>
           <Composer
             inputTestId="side-chat-input"

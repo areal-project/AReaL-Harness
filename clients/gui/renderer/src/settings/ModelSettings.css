@@ -124,7 +124,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-field);
-  margin-bottom: var(--spacing-field);
+  margin-bottom: var(--spacing-inline);
 }
 .model-settings .provider-detail-heading h2 {
   font-size: var(--text-ui-lg);
@@ -151,7 +151,7 @@
   background: transparent;
 }
 .model-settings .provider-connection-form > * + * {
-  margin-top: var(--spacing-section);
+  margin-top: var(--spacing-field);
 }
 .model-settings .provider-name-control,
 .model-settings .provider-save-actions,
@@ -166,10 +166,10 @@
 }
 .model-settings .provider-connection-summary {
   justify-content: space-between;
-  padding: var(--spacing-field);
+  padding: var(--spacing-inline) var(--spacing-field);
   border: var(--border-width-default) solid var(--color-border);
   border-radius: var(--radius-panel);
-  margin-bottom: var(--spacing-section);
+  margin-bottom: var(--spacing-field);
   font-size: var(--text-ui-base);
 }
 .model-settings .provider-connection-summary > span {

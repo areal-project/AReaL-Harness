@@ -108,10 +108,11 @@ export function recordToasts() {
   );
 }
 
-// 按内容所有者排除用户/模型正文与输入控件，保留应用自己的告警（如 .messages / .messages-embedded-content 内的 role="alert"）。
+// 按内容所有者排除用户/模型正文、输入控件与模型预测占位提示，保留应用自己的告警（如 .messages / .messages-embedded-content 内的 role="alert"）。
 export const CONTENT_OWNED_SELECTORS = [
   ".user-message-content",
   ".assistant-message",
+  ".composer-prediction",
   "[contenteditable]",
   "textarea",
   ".sr-only",
