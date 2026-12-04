@@ -348,27 +348,104 @@ export function ModelTrajectoryPane({
 
   const jumpExecution = useCallback(
     (executionId: string) => {
-      // 耗时降序平铺模式没有子代理折叠块，跳转子代理时切回按时间顺序以呈现目标位置。
+      // 1. 若当前为耗时降序，切回时间序以挂载子代理块。
       if (sort === "duration") {
         setSort("chronological");
       }
-      setOpenExecutions((prev) => ({ ...prev, [executionId]: true }));
+      // 2. 收集通往该子代理的全部祖先执行与所属轮次/助手，确保目标块不会被折叠隐藏。
+      const ancestorExecutions: Record<string, boolean> = { [executionId]: true };
+      const ancestorTurnKeys = new Set<string>();
+      const ancestorAssistantIds = new Set<string>();
+      let targetHasVisibleRecords = filteredIdSet === null;
+      const collectDescendantMatch = (node: TraceNode): boolean => {
+        if (filteredIdSet === null) return true;
+        if (
+          projection.allRecords.some(
+            (record) => record.node.threadId === node.threadId && filteredIdSet.has(record.id),
+          )
+        ) {
+          return true;
+        }
+        return node.children.some((child) => child.nodes.some(collectDescendantMatch));
+      };
+      const locateExecution = (node: TraceNode): boolean => {
+        for (const child of node.children) {
+          const isMatch = child.execution.executionId === executionId;
+          const nested = !isMatch && child.nodes.some(locateExecution);
+          if (isMatch || nested) {
+            ancestorExecutions[child.execution.executionId] = true;
+            if (isMatch) {
+              targetHasVisibleRecords = child.nodes.some(collectDescendantMatch);
+            }
+            const ownerRecord = projection.allRecords.find(
+              (record) =>
+                record.node.threadId === node.threadId &&
+                record.createdChildren.some(
+                  (c) => c.execution.executionId === child.execution.executionId,
+                ),
+            );
+            if (ownerRecord) {
+              ancestorTurnKeys.add(ownerRecord.turnKey);
+              if (ownerRecord.assistantRecordId) {
+                ancestorAssistantIds.add(ownerRecord.assistantRecordId);
+              }
+            } else if (typeof child.execution.owner?.turnId === "string") {
+              ancestorTurnKeys.add(`${node.threadId}:${child.execution.owner.turnId}`);
+            }
+            return true;
+          }
+        }
+        return false;
+      };
+      locateExecution(tree);
+
+      // 3. 若当前筛选条件把目标子代理全部隐藏，先清空筛选，确保目标可挂载滚动。
+      if (!targetHasVisibleRecords && (query || filter !== "all")) {
+        setQuery("");
+        setFilter("all");
+      }
+      if (ancestorTurnKeys.size > 0) {
+        setCollapsedTurns((prev) => {
+          const next = new Set(prev);
+          for (const key of ancestorTurnKeys) next.delete(key);
+          return next;
+        });
+      }
+      if (ancestorAssistantIds.size > 0) {
+        setCollapsedAssistants((prev) => {
+          const next = new Set(prev);
+          for (const id of ancestorAssistantIds) next.delete(id);
+          return next;
+        });
+      }
+      setOpenExecutions((prev) => ({ ...prev, ...ancestorExecutions }));
       setPendingJumpExecutionId(executionId);
     },
-    [sort],
+    [sort, filteredIdSet, projection.allRecords, tree, query, filter],
   );
 
   useEffect(() => {
     if (!pendingJumpExecutionId || sort === "duration") return;
     const targetId = pendingJumpExecutionId;
     const raf = requestAnimationFrame(() => {
-      paneRef.current
-        ?.querySelector(`[data-execution-id="${CSS.escape(targetId)}"]`)
-        ?.scrollIntoView({ block: "nearest" });
-      setPendingJumpExecutionId(null);
+      const target = paneRef.current?.querySelector(
+        `[data-execution-id="${CSS.escape(targetId)}"]`,
+      );
+      if (target) {
+        target.scrollIntoView({ block: "nearest" });
+        setPendingJumpExecutionId(null);
+      }
     });
     return () => cancelAnimationFrame(raf);
-  }, [pendingJumpExecutionId, sort, openExecutions]);
+  }, [
+    pendingJumpExecutionId,
+    sort,
+    query,
+    filter,
+    openExecutions,
+    collapsedTurns,
+    collapsedAssistants,
+  ]);
 
   const resetFilters = useCallback(() => {
     setQuery("");

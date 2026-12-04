@@ -175,4 +175,74 @@ describe("TrajectoryLedger", () => {
     expect(fastPos).toBeGreaterThan(-1);
     expect(slowPos).toBeLessThan(fastPos);
   });
+
+  it("renders a matching child whose owner.turnId is absent from an empty root node", () => {
+    const emptyRootTree: TraceNode = {
+      threadId: "root-empty",
+      title: "Empty Parent",
+      readAtMs: 10_000,
+      errors: [],
+      turns: [],
+      children: [
+        {
+          execution: {
+            executionId: "exec-orphan-1",
+            title: "Orphan Worker",
+            status: "completed",
+            owner: { turnId: "missing-parent-turn" },
+            durationMs: 200,
+          },
+          nodes: [
+            {
+              threadId: "orphan-sub",
+              title: "Orphan Worker",
+              readAtMs: 10_000,
+              errors: [],
+              children: [],
+              turns: [
+                {
+                  id: "ot1",
+                  status: "completed",
+                  items: [{ id: "oa1", type: "agentMessage", text: "orphan-child-hit" }],
+                  trace: { startedAtMs: 2_000, activities: [] },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const projection = buildLedgerProjection(emptyRootTree, makeOptions());
+    const matched = filterLedgerRecords(projection.allRecords, {
+      query: "orphan-child-hit",
+      statusFilter: "all",
+      thresholdMs: 0,
+      sort: "chronological",
+    });
+    expect(matched.map((r) => r.id)).toEqual(["orphan-sub:ot1:oa1"]);
+    const html = renderToStaticMarkup(
+      createElement(TrajectoryLedger, {
+        rootModel: projection.root,
+        title: "Empty Parent",
+        now: 10_000,
+        readErrors: [],
+        turnsByKey: projection.turnsByKey,
+        collapsedTurns: new Set<string>(),
+        collapsedAssistants: new Set<string>(),
+        openExecutions: {},
+        expandedSubagentsDefault: true,
+        selectedTarget: null,
+        activeTurnKey: null,
+        timelineFocusIds: null,
+        visibleRecordIds: new Set(matched.map((r) => r.id)),
+        onSelectTarget: () => {},
+        onToggleTurn: () => {},
+        onToggleAssistant: () => {},
+        onToggleExecution: () => {},
+        onClearTimelineSelection: () => {},
+      }),
+    );
+    expect(html).toContain('data-execution-id="exec-orphan-1"');
+    expect(html).toContain("orphan-child-hit");
+  });
 });

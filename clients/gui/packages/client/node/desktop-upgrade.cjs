@@ -277,14 +277,13 @@ function isValidUpgradeRecord(record) {
   );
 }
 /**
- * 核实同一 (hostId, generation) 是否已由另一笔权威完成的停止请求干净退出。
+ * 核实同一 (hostId, generation) 是否已由另一笔权威完成的停止请求干净退出（离线状态）。
  * 仅在 stopping 阶段、stop.json 全项目完成且具备显式无未知结果证明、且 service-run.json 持有同代干净退出身份时返回。
  * @param {string} home
  * @param {Upgrade} record
- * @param {{liveSuccessor?:boolean}} [options]
  * @returns {Promise<Receipt|null>}
  */
-async function readCleanGenerationStop(home, record, { liveSuccessor = false } = {}) {
+async function readCleanGenerationStop(home, record) {
   if (record.phase !== "stopping") return null;
   let stop;
   let serviceRun;
@@ -349,19 +348,14 @@ async function readCleanGenerationStop(home, record, { liveSuccessor = false } =
     )
       return null;
   }
-  // 退出证据必须绑定到同一 (hostId, generation)，防止沿用更早一代的 lastExitKind=clean。
+  // 退出证据必须绑定到同一 (hostId, generation) 且当前已非活动状态。
   if (
+    serviceRun.active !== false ||
     serviceRun.lastExitKind !== "clean" ||
     serviceRun.lastCleanExitHostId !== record.hostId ||
     serviceRun.lastCleanExitGeneration !== record.generation
   )
     return null;
-  if (liveSuccessor) {
-    if (serviceRun.active !== true || serviceRun.acknowledgedStopRequestId !== stop.requestId)
-      return null;
-  } else if (serviceRun.active !== false) {
-    return null;
-  }
   return /** @type {Receipt} */ (stop);
 }
 /** @param {string} home */
@@ -419,7 +413,7 @@ async function inspectOfflineDesktopHandoff(home, options = {}) {
   if (connected) return null;
   const receipt = await readOfflineOperationReceipt(home, record.requestId, options.binary);
   if (!receipt) {
-    if (await readCleanGenerationStop(home, record, { liveSuccessor: false })) return null;
+    if (await readCleanGenerationStop(home, record)) return null;
     return {
       requestId: record.requestId,
       hostId: record.hostId,
@@ -451,10 +445,10 @@ async function inspectOfflineDesktopHandoff(home, options = {}) {
   };
 }
 /**
- * 仅在用户明确确认或同代权威干净退出自动自愈时调用：通过 Host 二进制在排他锁内重读核对身份并原子移除阻塞记录。
+ * 仅在用户明确确认或离线干净退出自动自愈时调用：通过 Host 二进制在排他 host.lock 与交接锁内核对身份并原子移除阻塞记录。
  * @param {string} home
  * @param {{requestId:string,hostId:string,generation:string}} expected
- * @param {{binary:string,allowLiveSuccessor?:boolean}} options
+ * @param {{binary:string}} options
  * @returns {Promise<{cleared:boolean}>}
  */
 async function clearOfflineDesktopHandoff(home, expected, options) {
@@ -473,7 +467,6 @@ async function clearOfflineDesktopHandoff(home, expected, options) {
     expected.hostId,
     "--generation",
     expected.generation,
-    ...(options.allowLiveSuccessor ? ["--allow-live-successor"] : []),
     "--json",
   ];
   const result = await executeHost(resolved, args, {
@@ -567,6 +560,7 @@ async function ensureDesktopHost(client, options) {
   // 区分本次新建待派发的交接记录与磁盘恢复的未知记录；恢复记录绝不重发停止。
   let freshlyCreated = false;
   let waitForLockNext = false;
+  let cleanStopRetryCount = 0;
   const checkOpen = () => {
     if (options.closed?.()) throw new Error("应用连接已关闭，交接将在下次启动继续");
   };
@@ -701,41 +695,54 @@ async function ensureDesktopHost(client, options) {
         receipt = JSON.parse(result.stdout).operation;
       }
       const connectedNow = Boolean(client.socket && !client.socket.destroyed);
-      if (!receipt && !preAdmissionRefused && record.phase === "stopping") {
-        const liveSuccessor =
-          connectedNow &&
-          client.hostId === record.hostId &&
-          client.generation !== record.generation;
-        if (hostOffline || liveSuccessor) {
-          const cleanStop = await readCleanGenerationStop(options.home, record, {
-            liveSuccessor,
-          });
-          if (cleanStop) {
-            // 同代 Host 已由另一笔权威完成的停止请求干净退出；在排他锁内核对身份并清理失效的 stopping 记录，
-            // 避免多桌面配置文件并发替换时误删新交接记录。
-            try {
-              await clearOfflineDesktopHandoff(
-                options.home,
-                {
-                  requestId: record.requestId,
-                  hostId: record.hostId,
-                  generation: record.generation,
-                },
-                { binary, allowLiveSuccessor: liveSuccessor },
-              );
-              record = null;
-              waitForLockNext = hostOffline;
-            } catch (clearError) {
-              const code = errorCode(clearError);
-              if (code !== "DESKTOP_HANDOFF_HOST_ALIVE" && code !== "DESKTOP_HANDOFF_CHANGED")
-                throw clearError;
-              // 期间已有其他进程拉起 Host 或发布替代交接记录：重读磁盘最新记录再继续。
-              client.close();
-              const latest = await readPrivate(path);
-              if (latest && !isValidUpgradeRecord(latest)) throw new Error("应用交接记录无效");
-              record = latest;
-            }
+      if (
+        !receipt &&
+        !preAdmissionRefused &&
+        hostOffline &&
+        !connectedNow &&
+        record.phase === "stopping"
+      ) {
+        const cleanStop = await readCleanGenerationStop(options.home, record);
+        if (cleanStop) {
+          // 仅在离线且能取得排他 host.lock 时自动清理失效的 stopping 记录，彻底杜绝并发误删替代记录。
+          try {
+            await clearOfflineDesktopHandoff(
+              options.home,
+              {
+                requestId: record.requestId,
+                hostId: record.hostId,
+                generation: record.generation,
+              },
+              { binary },
+            );
+            record = null;
+            waitForLockNext = true;
+            cleanStopRetryCount = 0;
             continue;
+          } catch (clearError) {
+            const code = errorCode(clearError);
+            if (code !== "DESKTOP_HANDOFF_HOST_ALIVE" && code !== "DESKTOP_HANDOFF_CHANGED")
+              throw clearError;
+            client.close();
+            const latest = await readPrivate(path);
+            if (latest && !isValidUpgradeRecord(latest)) throw new Error("应用交接记录无效");
+            const unchanged =
+              latest &&
+              latest.requestId === record.requestId &&
+              latest.generation === record.generation;
+            if (unchanged && code === "DESKTOP_HANDOFF_HOST_ALIVE") {
+              // host.lock 仍被持有（可能正在启动或清理），做有限次退避后交还调用方，避免无限重试。
+              if (cleanStopRetryCount < 3) {
+                cleanStopRetryCount += 1;
+                await delay(200);
+                continue;
+              }
+              hostOffline = false;
+            } else {
+              record = latest;
+              cleanStopRetryCount = 0;
+              continue;
+            }
           }
         }
       }

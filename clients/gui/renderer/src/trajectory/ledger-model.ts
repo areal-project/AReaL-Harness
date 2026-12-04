@@ -1052,11 +1052,13 @@ export function buildLedgerProjection(
       turnsByKey.set(tKey, turnMeta);
     });
 
+    const nodeTurnIds = new Set(node.turns.map((turn) => turn.id));
     for (const child of node.children) {
       if (!projectedChildIds.has(child.execution.executionId)) {
         const creationTurnId = childCreationTurnById.get(child.execution.executionId);
         const attachment = ensureSubagentProjected(child, creationTurnId);
-        if (!creationTurnId) {
+        // 若子代理没有所属轮次，或所属父轮次在当前节点中缺席，必须归入 unattachedChildren 以便账本呈现。
+        if (!creationTurnId || !nodeTurnIds.has(creationTurnId)) {
           unattachedChildren.push(attachment);
         }
       }

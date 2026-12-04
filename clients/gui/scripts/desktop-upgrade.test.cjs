@@ -791,7 +791,7 @@ test("stopping handoff with missing receipt auto-heals when same generation comp
   await assert.rejects(access(path), { code: "ENOENT" });
 });
 
-test("stopping handoff with missing receipt auto-heals when a successor Host already acknowledged the clean stop", async (t) => {
+test("stopping handoff with missing receipt defers safely when a live successor holds host.lock without unlocked unlink", async (t) => {
   const f = await fixture(t);
   await f.client.connect(f.home);
   const hostId = f.client.hostId;
@@ -801,34 +801,31 @@ test("stopping handoff with missing receipt auto-heals when a successor Host alr
   f.client.close();
   await waitFor(() => !alive(f.original.pid), "original fixture Host did not exit");
 
-  // 模拟另一入口（如定时任务或 CLI）已拉起继任 Host。
+  // 模拟另一入口（如定时任务或 CLI）已拉起继任 Host 并持有 host.lock。
   await f.client.connectOrStart(f.home, binary, { waitForLock: true });
   const successorGeneration = f.client.generation;
   assert.notEqual(successorGeneration, f.original.generation);
   f.client.close();
 
   const path = join(f.home, "host/desktop-upgrade.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      version: 1,
-      requestId: randomUUID(),
-      hostId,
-      generation: f.original.generation,
-      pid: f.original.pid,
-      targetDigest: executableDigest,
-      targetIdentity: f.options.buildIdentity,
-      phase: "stopping",
-      strategy: "ifIdle",
-    }),
-    { mode: 0o600 },
-  );
-  await (
-    await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
-  )();
-  assert.equal(f.client.hostId, hostId);
-  assert.equal(f.client.generation, successorGeneration);
-  await assert.rejects(access(path), { code: "ENOENT" });
+  const persisted = JSON.stringify({
+    version: 1,
+    requestId: randomUUID(),
+    hostId,
+    generation: f.original.generation,
+    pid: f.original.pid,
+    targetDigest: executableDigest,
+    targetIdentity: f.options.buildIdentity,
+    phase: "stopping",
+    strategy: "ifIdle",
+  });
+  await writeFile(path, persisted, { mode: 0o600 });
+  // 存在存活继任 Host 时绝不执行无 host.lock 的删除，改为只读延后接入并保留记录。
+  const deferred = await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true });
+  assert.equal(deferred.deferred, true);
+  assert.equal(deferred.hostId, hostId);
+  assert.equal(deferred.generation, successorGeneration);
+  assert.equal(await readFile(path, "utf8"), persisted);
 });
 
 test("offline unconfirmed handoff without clean stop or with missing UNKNOWN/generation proof refuses auto-heal and supports locked recovery", async (t) => {
