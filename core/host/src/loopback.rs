@@ -1209,21 +1209,7 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
             value["retryable"] = json!(retryable);
         }
     }
-    let log_cause = if error.downcast_ref::<serde_json::Error>().is_some() {
-        "invalid_json_params".to_owned()
-    } else if let Some(err) = wire_err {
-        err.detail
-            .as_deref()
-            .map(wire::sanitize_detail)
-            .unwrap_or_else(|| err.code.to_owned())
-    } else if matches!(
-        code,
-        "INVALID_PARAMS" | "FORBIDDEN" | "RESYNC_REQUIRED" | "RESOURCE_UNAVAILABLE"
-    ) {
-        code.to_owned()
-    } else {
-        wire::sanitize_detail(&message)
-    };
+    let log_cause = loopback_log_cause(error, wire_err, code, &message);
     let log_method = request["method"]
         .as_str()
         .filter(|name| known_loopback_method(name))
@@ -1326,21 +1312,7 @@ fn read_error_for_host(
     if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
         value["coreError"] = native.0.clone();
     }
-    let log_cause = if error.downcast_ref::<serde_json::Error>().is_some() {
-        "invalid_json_params".to_owned()
-    } else if let Some(err) = wire_err {
-        err.detail
-            .as_deref()
-            .map(wire::sanitize_detail)
-            .unwrap_or_else(|| err.code.to_owned())
-    } else if matches!(
-        code,
-        "INVALID_PARAMS" | "FORBIDDEN" | "RESYNC_REQUIRED" | "RESOURCE_UNAVAILABLE"
-    ) {
-        code.to_owned()
-    } else {
-        wire::sanitize_detail(&message)
-    };
+    let log_cause = loopback_log_cause(error, wire_err, code, &message);
     let log_method = if known_loopback_method(method) {
         method
     } else {
@@ -1354,6 +1326,49 @@ fn read_error_for_host(
         value["stage"].as_str().unwrap_or("-"),
     );
     value
+}
+
+fn loopback_log_cause(
+    error: &anyhow::Error,
+    wire_err: Option<&wire::Error>,
+    code: &str,
+    message: &str,
+) -> String {
+    if error.downcast_ref::<serde_json::Error>().is_some() {
+        return "invalid_json_params".to_owned();
+    }
+    if let Some(err) = wire_err {
+        return err
+            .detail
+            .as_deref()
+            .map(wire::sanitize_detail)
+            .unwrap_or_else(|| err.code.to_owned());
+    }
+    if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
+        if let Some(reason) = native.0["data"]["reason"]
+            .as_str()
+            .filter(|reason| !reason.is_empty())
+        {
+            return wire::sanitize_detail(reason);
+        }
+        let rpc_message = native.0["message"]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(wire::sanitize_detail);
+        return match (native.0["code"].as_i64(), rpc_message) {
+            (Some(rpc_code), Some(rpc_message)) => format!("rpc({rpc_code}): {rpc_message}"),
+            (Some(rpc_code), None) => format!("rpc({rpc_code})"),
+            (None, Some(rpc_message)) => rpc_message,
+            (None, None) => wire::sanitize_detail(message),
+        };
+    }
+    if matches!(
+        code,
+        "INVALID_PARAMS" | "FORBIDDEN" | "RESYNC_REQUIRED" | "RESOURCE_UNAVAILABLE"
+    ) {
+        return code.to_owned();
+    }
+    wire::sanitize_detail(message)
 }
 async fn notify(socket: &mut Socket, event: Value) -> Result<()> {
     let method = event["event"].as_str().context("invalid event")?;

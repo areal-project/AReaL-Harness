@@ -1105,4 +1105,330 @@ mod tests {
         assert_eq!(items[4]["type"], "dynamicToolCall");
         assert_eq!(items[4]["tool"], "scheduled_task_control");
     }
+
+    #[tokio::test]
+    async fn conversation_observation_defers_overflowing_unsealed_in_progress_items() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut hot = thread();
+        // 复现真实故障：进行中回合内父子并发 tool call（edit_files + fs_create）各自小于 128 KiB，
+        // 但二者加上会话元数据超过 128 KiB 页面预算；均未封存，不能因无法在未封存条目间分页而返回 HISTORY_BUDGET_TOO_SMALL。
+        let edit_payload = "e".repeat(52 * 1024);
+        let create_payload = "c".repeat(90 * 1024);
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "turn-active",
+                "status": "inProgress",
+                "items": [
+                    {"type": "userMessage", "id": "u0", "content": [{"type": "text", "text": "build popup book"}]},
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-done",
+                        "callId": "call-done",
+                        "tool": "fs_create",
+                        "arguments": {"path": "index.html"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "ok"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op0", "outcome": "succeeded"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-parent",
+                        "callId": "call-parent",
+                        "tool": "edit_files",
+                        "arguments": {"path": "scene.js", "content": edit_payload},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op1", "outcome": "running", "startedAtMs": 1000, "backend": "native"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-child",
+                        "callId": "call-child",
+                        "tool": "fs_create",
+                        "arguments": {"path": "scene.js", "content": create_payload},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op2", "outcome": "running", "startedAtMs": 2000, "backend": "runtime"}
+                    }
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        let budget = 128 * 1024;
+        let observed = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                None,
+                budget,
+                Some(envelope),
+                None,
+                true,
+            )
+            .await
+            .expect("concurrent in-progress items exceeding page budget must still be observable");
+        assert!(serde_json::to_vec(&observed).unwrap().len() <= budget);
+        let items = observed["thread"]["turns"][0]["items"].as_array().unwrap();
+        // 两个未封存的进行中工具调用必须都保留在首屏中（不可丢失），体积超限时最大项折叠为带预览的 historyDeferred。
+        assert!(items.iter().any(|item| item["id"] == "tc-parent"));
+        let child = items.iter().find(|item| item["id"] == "tc-child").unwrap();
+        assert_eq!(child["type"], "historyDeferred");
+        assert_eq!(child["originalType"], "dynamicToolCall");
+        assert_eq!(child["preview"]["tool"], "fs_create");
+        assert_eq!(child["preview"]["status"], "inProgress");
+        assert_eq!(child["preview"]["arguments"]["path"], "scene.js");
+
+        // 折叠后的未封存条目必须支持通过 fragment cursor 按原样读回完整正文。
+        let fragment_cursor = child["cursor"].as_str().unwrap().to_owned();
+        let mut cursor = Some(fragment_cursor);
+        let mut assembled = String::new();
+        while let Some(next) = cursor {
+            let page = store
+                .own_history_page(
+                    hot.clone(),
+                    "owner".into(),
+                    Some(next),
+                    budget,
+                    None,
+                    None,
+                    true,
+                )
+                .await
+                .unwrap();
+            let frag = &page["data"][0]["fragment"];
+            assembled.push_str(frag["text"].as_str().unwrap());
+            cursor = page["nextCursor"].as_str().map(str::to_owned);
+        }
+        let decoded: serde_json::Value = serde_json::from_str(&assembled).unwrap();
+        assert_eq!(decoded["item"]["id"], "tc-child");
+        assert_eq!(decoded["item"]["arguments"]["content"], create_payload);
+    }
+
+    #[tokio::test]
+    async fn unsealed_prefix_overflow_paginates_older_sealed_items_and_strips_preview_when_tight() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut hot = thread();
+        let sealed_blob_a = "s".repeat(12 * 1024);
+        let sealed_blob_b = "t".repeat(12 * 1024);
+        let msg_blob = "m".repeat(12 * 1024);
+        let tool_a_blob = "a".repeat(12 * 1024);
+        let tool_b_blob = "b".repeat(12 * 1024);
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "turn-0",
+                "status": "completed",
+                "items": [
+                    {"type": "userMessage", "id": "u-old", "content": [{"type": "text", "text": sealed_blob_a}]},
+                    {"type": "agentMessage", "id": "a-old", "text": sealed_blob_b}
+                ]
+            }))
+            .unwrap(),
+        );
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "turn-1",
+                "status": "inProgress",
+                "items": [
+                    {"type": "userMessage", "id": "u-active", "content": [{"type": "text", "text": "active prompt"}]},
+                    {"type": "agentMessage", "id": "a-live", "text": msg_blob},
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-live-a",
+                        "callId": "call-a",
+                        "tool": "edit_files",
+                        "arguments": {"path": "a.js", "content": tool_a_blob},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op-a", "outcome": "running"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-live-b",
+                        "callId": "call-b",
+                        "tool": "fs_create",
+                        "arguments": {"path": "b.js", "content": tool_b_blob},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op-b", "outcome": "running"}
+                    }
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        // 预算足够容纳单个未封存项，但不足以容纳 3 个未封存项合集，也不足以放进旧的已封存项。
+        let budget = 20 * 1024;
+        let observed = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                None,
+                budget,
+                Some(envelope.clone()),
+                None,
+                true,
+            )
+            .await
+            .expect("multi-item unsealed prefix must shrink and paginate cleanly");
+        assert!(serde_json::to_vec(&observed).unwrap().len() <= budget);
+        let first_page_ids: Vec<&str> = observed["thread"]["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|turn| turn["items"].as_array().unwrap())
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        for unsealed_id in ["a-live", "tc-live-a", "tc-live-b"] {
+            assert!(
+                first_page_ids.contains(&unsealed_id),
+                "unsealed item {unsealed_id} must stay in page 0: {first_page_ids:?}"
+            );
+        }
+        // 沿 nextCursor 续读剩余全部已封存历史，不得丢失也不得重复。
+        let mut cursor = observed["history"]["nextCursor"]
+            .as_str()
+            .map(str::to_owned);
+        assert!(
+            cursor.is_some(),
+            "older sealed items must be paginated via nextCursor"
+        );
+        let mut seen: Vec<String> = first_page_ids.iter().map(|s| (*s).to_owned()).collect();
+        while let Some(next) = cursor {
+            let page = store
+                .own_history_page(
+                    hot.clone(),
+                    "owner".into(),
+                    Some(next),
+                    budget,
+                    None,
+                    None,
+                    true,
+                )
+                .await
+                .unwrap();
+            assert!(serde_json::to_vec(&page).unwrap().len() <= budget);
+            for row in page["data"].as_array().unwrap() {
+                let id = row["sourceItemId"].as_str().unwrap().to_owned();
+                assert!(!seen.contains(&id), "duplicate item across pages: {id}");
+                seen.push(id);
+            }
+            cursor = page["nextCursor"].as_str().map(str::to_owned);
+        }
+        for expected in [
+            "u-old",
+            "a-old",
+            "u-active",
+            "a-live",
+            "tc-live-a",
+            "tc-live-b",
+        ] {
+            assert!(
+                seen.iter().any(|id| id == expected),
+                "missing {expected} in {seen:?}"
+            );
+        }
+
+        // bounded 模式（conversation = false）同样不得报错，且不附带 preview。
+        let bounded = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                None,
+                budget,
+                Some(envelope.clone()),
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        for item in bounded["thread"]["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|turn| turn["items"].as_array().unwrap())
+        {
+            if item["type"] == "historyDeferred" {
+                assert!(item.get("preview").is_none());
+            }
+        }
+
+        // 极限预算：3 个带 preview 的 historyDeferred 放不下，剥离 preview 后可成功返回。
+        let long_path = "p".repeat(500);
+        let mut tight = thread();
+        tight.turns.push(
+            serde_json::from_value(json!({
+                "id": "turn-tight",
+                "status": "inProgress",
+                "items": [
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-tight-1",
+                        "callId": "c1",
+                        "tool": "fs_create",
+                        "arguments": {"path": long_path, "content": "x".repeat(4000)},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op1", "outcome": "running"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-tight-2",
+                        "callId": "c2",
+                        "tool": "fs_create",
+                        "arguments": {"path": long_path, "content": "y".repeat(4000)},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op2", "outcome": "running"}
+                    },
+                    {
+                        "type": "dynamicToolCall",
+                        "id": "tc-tight-3",
+                        "callId": "c3",
+                        "tool": "fs_create",
+                        "arguments": {"path": long_path, "content": "z".repeat(4000)},
+                        "status": "inProgress",
+                        "contentItems": [],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op3", "outcome": "running"}
+                    }
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut tight_envelope = json!({"thread": tight});
+        tight_envelope["thread"]["turns"] = json!([]);
+        let envelope_bytes = serde_json::to_vec(&tight_envelope).unwrap().len();
+        // 给足够容纳 3 个裸 historyDeferred 但放不下 3 个带 500B path preview 的预算。
+        let tight_budget = envelope_bytes + 3200;
+        let shrunk = store
+            .own_history_page(
+                tight,
+                "owner".into(),
+                None,
+                tight_budget,
+                Some(tight_envelope),
+                None,
+                true,
+            )
+            .await
+            .expect("tight budget must fall back to stripping preview on unsealed deferred items");
+        assert!(serde_json::to_vec(&shrunk).unwrap().len() <= tight_budget);
+        let shrunk_items = shrunk["thread"]["turns"][0]["items"].as_array().unwrap();
+        assert_eq!(shrunk_items.len(), 3);
+        assert!(
+            shrunk_items
+                .iter()
+                .all(|item| item["type"] == "historyDeferred")
+        );
+        assert!(
+            shrunk_items
+                .iter()
+                .any(|item| item.get("preview").is_none())
+        );
+    }
 }

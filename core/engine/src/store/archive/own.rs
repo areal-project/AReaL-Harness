@@ -720,6 +720,133 @@ pub(crate) fn stamp_baseline_cursors(
     snapshot_id
 }
 
+fn build_tool_preview(item_value: &Value, max_bytes: usize) -> Option<Value> {
+    if item_value["type"].as_str() != Some("dynamicToolCall") {
+        return None;
+    }
+    let mut preview = item_value.clone();
+    if let Some(arguments) = preview["arguments"].as_object_mut() {
+        arguments.retain(|key, value| {
+            matches!(
+                key.as_str(),
+                "path"
+                    | "file_path"
+                    | "command"
+                    | "argv"
+                    | "cwd"
+                    | "query"
+                    | "pattern"
+                    | "processId"
+                    | "skill"
+                    | "resource"
+                    | "operation"
+                    | "url"
+            ) && bytes(value) <= 4096
+        });
+    }
+    if let Some(execution) = preview["execution"].as_object_mut() {
+        execution.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "runtimeEpoch"
+                    | "scopeId"
+                    | "operationId"
+                    | "outcome"
+                    | "startedAtMs"
+                    | "durationMs"
+                    | "backend"
+                    | "interactiveResult"
+            )
+        });
+    }
+    if matches!(
+        preview["tool"].as_str(),
+        Some("run_command" | "verify_command" | "read_process" | "terminate_process")
+    ) {
+        if let Some(parts) = preview["contentItems"].as_array_mut() {
+            for part in parts {
+                if let Some(text) = part["text"].as_str()
+                    && let Ok(Value::Object(mut result)) = serde_json::from_str::<Value>(text)
+                {
+                    result.remove("stdout");
+                    result.remove("stderr");
+                    part["text"] = json!(serde_json::to_string(&result).unwrap());
+                }
+            }
+        }
+    } else {
+        preview["contentItems"] = Value::Null;
+    }
+    (bytes(&preview) < max_bytes / 4).then_some(preview)
+}
+
+fn defer_entry(value: &mut Value, cursor: &Cursor, max_bytes: usize, include_preview: bool) {
+    let preview = include_preview
+        .then(|| build_tool_preview(&value["item"], max_bytes))
+        .flatten();
+    let (version, total_bytes) = hash_and_count(value);
+    let item_id = value["sourceItemId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let original_type = value["item"]["type"].clone();
+    let mut fragment = cursor.clone();
+    fragment.item = Some(item_id.clone());
+    fragment.before = None;
+    fragment.version = Some(version.clone());
+    fragment.offset = 0;
+    value["item"] = json!({
+        "type": "historyDeferred",
+        "id": item_id,
+        "originalType": original_type,
+        "cursor": fragment.encoded(),
+        "version": version,
+        "totalBytes": total_bytes
+    });
+    if let Some(preview) = preview {
+        value["item"]["preview"] = preview;
+    }
+}
+
+/// 当进行中回合的未封存尾部条目合计超过页预算时，不能在未封存条目间切页（下一页游标仅扫描已封存条目），
+/// 改为优先将最大的未封存条目折叠为 `historyDeferred`，必要时再剥离 `preview`，直至未封存前缀可放入页预算。
+fn shrink_unsealed_prefix(
+    data: &mut [Value],
+    checkpoints: &mut [(Option<String>, Option<String>, bool, bool)],
+    unsealed_end: usize,
+    cursor: &Cursor,
+    max_bytes: usize,
+    fits_unsealed: impl Fn(&[Value]) -> bool,
+) -> bool {
+    if unsealed_end == 0 {
+        return false;
+    }
+    while !fits_unsealed(&data[..unsealed_end]) {
+        if let Some((index, _)) = (0..unsealed_end)
+            .filter(|&i| data[i]["item"]["type"].as_str() != Some("historyDeferred"))
+            .map(|i| (i, bytes(&data[i]["item"])))
+            .max_by_key(|&(_, size)| size)
+        {
+            defer_entry(&mut data[index], cursor, max_bytes, cursor.conversation);
+            checkpoints[index].3 = true;
+            continue;
+        }
+        if let Some((index, _)) = (0..unsealed_end)
+            .filter(|&i| data[i]["item"].get("preview").is_some())
+            .map(|i| (i, bytes(&data[i]["item"])))
+            .max_by_key(|&(_, size)| size)
+        {
+            if let Some(object) = data[index]["item"].as_object_mut() {
+                object.remove("preview");
+            }
+            checkpoints[index].3 = true;
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 fn assemble_page(
     root: &Path,
@@ -763,7 +890,7 @@ fn assemble_page(
         let before_id = sealed.then(|| item.id().to_owned());
         after.before = before_id.clone();
         let candidate_next = Some(after.encoded());
-        let single_bytes = if observing {
+        let (single_bytes, single_overhead) = if observing {
             let cursor_bytes = serde_json::to_vec(&candidate_next).unwrap().len();
             let overhead = match singleton_overhead.as_ref() {
                 Some((id, overhead)) if id == &turn.id => *overhead,
@@ -782,15 +909,21 @@ fn assemble_page(
                     overhead
                 }
             };
-            overhead + bytes(&value["item"]) + cursor_bytes
+            (
+                overhead + bytes(&value["item"]) + cursor_bytes,
+                Some((overhead, cursor_bytes)),
+            )
         } else {
-            bytes(&projected(
-                template,
-                empty_active_turn,
-                &snapshot,
-                std::slice::from_ref(&value),
-                candidate_next.clone(),
-            ))
+            (
+                bytes(&projected(
+                    template,
+                    empty_active_turn,
+                    &snapshot,
+                    std::slice::from_ref(&value),
+                    candidate_next.clone(),
+                )),
+                None,
+            )
         };
         if at_segment_end {
             singleton_overhead = None;
@@ -811,72 +944,30 @@ fn assemble_page(
                             | "scheduled_task_control"));
         let budget_deferred = single_bytes > max_bytes && !deferred_detail;
         if single_bytes > max_bytes || deferred_detail {
-            let preview = if deferred_detail {
-                let mut preview = value["item"].clone();
-                if let Some(arguments) = preview["arguments"].as_object_mut() {
-                    arguments.retain(|key, value| {
-                        matches!(
-                            key.as_str(),
-                            "path"
-                                | "file_path"
-                                | "command"
-                                | "argv"
-                                | "cwd"
-                                | "query"
-                                | "pattern"
-                                | "processId"
-                                | "skill"
-                                | "resource"
-                                | "operation"
-                                | "url"
-                        ) && bytes(value) <= 4096
-                    });
-                }
-                if let Some(execution) = preview["execution"].as_object_mut() {
-                    execution.retain(|key, _| {
-                        matches!(
-                            key.as_str(),
-                            "runtimeEpoch"
-                                | "scopeId"
-                                | "operationId"
-                                | "outcome"
-                                | "startedAtMs"
-                                | "durationMs"
-                                | "backend"
-                                | "interactiveResult"
-                        )
-                    });
-                }
-                if matches!(item, Item::DynamicToolCall { tool, .. } if matches!(tool.as_str(), "run_command" | "verify_command" | "read_process" | "terminate_process"))
-                {
-                    if let Some(parts) = preview["contentItems"].as_array_mut() {
-                        for part in parts {
-                            if let Some(text) = part["text"].as_str()
-                                && let Ok(Value::Object(mut result)) =
-                                    serde_json::from_str::<Value>(text)
-                            {
-                                result.remove("stdout");
-                                result.remove("stderr");
-                                part["text"] = json!(serde_json::to_string(&result).unwrap());
-                            }
-                        }
+            defer_entry(
+                &mut value,
+                cursor,
+                max_bytes,
+                deferred_detail || cursor.conversation,
+            );
+            if value["item"].get("preview").is_some() {
+                let deferred_single_bytes = match single_overhead {
+                    Some((overhead, cursor_bytes)) => {
+                        overhead + bytes(&value["item"]) + cursor_bytes
                     }
-                } else {
-                    preview["contentItems"] = Value::Null;
+                    None => bytes(&projected(
+                        template,
+                        empty_active_turn,
+                        &snapshot,
+                        std::slice::from_ref(&value),
+                        candidate_next.clone(),
+                    )),
+                };
+                if deferred_single_bytes > max_bytes
+                    && let Some(object) = value["item"].as_object_mut()
+                {
+                    object.remove("preview");
                 }
-                (bytes(&preview) < max_bytes / 4).then_some(preview)
-            } else {
-                None
-            };
-            let (version, total_bytes) = hash_and_count(&value);
-            let mut fragment = cursor.clone();
-            fragment.item = Some(item.id().into());
-            fragment.before = None;
-            fragment.version = Some(version.clone());
-            fragment.offset = 0;
-            value["item"] = json!({"type":"historyDeferred","id":item.id(),"originalType":value["item"]["type"],"cursor":fragment.encoded(),"version":version,"totalBytes":total_bytes});
-            if let Some(preview) = preview {
-                value["item"]["preview"] = preview;
             }
         }
         data.push(value);
@@ -885,21 +976,51 @@ fn assemble_page(
         if data.len() < check_at && !at_segment_end && !hit_item_limit {
             return Ok(false);
         }
-        let fits = |count: usize| {
-            max_items.is_none_or(|limit| count <= limit)
+        let fits_slice = |slice: &[Value], next_cursor: Option<String>| {
+            max_items.is_none_or(|limit| slice.len() <= limit)
                 && bytes(&projected(
                     template,
                     empty_active_turn,
                     &snapshot,
-                    &data[..count],
-                    checkpoints[count - 1].0.clone(),
+                    slice,
+                    next_cursor,
                 )) <= max_bytes
         };
-        if !fits(data.len()) {
+        if !fits_slice(&data, checkpoints[data.len() - 1].0.clone()) {
+            let unsealed_end = checkpoints
+                .iter()
+                .position(|checkpoint| checkpoint.2)
+                .unwrap_or(data.len());
+            if unsealed_end > 0
+                && max_items.is_none_or(|limit| unsealed_end <= limit)
+                && !fits_slice(
+                    &data[..unsealed_end],
+                    checkpoints[unsealed_end - 1].0.clone(),
+                )
+            {
+                let unsealed_next = checkpoints[unsealed_end - 1].0.clone();
+                if shrink_unsealed_prefix(
+                    &mut data,
+                    &mut checkpoints,
+                    unsealed_end,
+                    cursor,
+                    max_bytes,
+                    |slice| fits_slice(slice, unsealed_next.clone()),
+                ) {
+                    if fits_slice(&data, checkpoints[data.len() - 1].0.clone()) {
+                        fitted = data.len();
+                        check_at = fitted.saturating_mul(2);
+                        next = checkpoints[fitted - 1].0.clone();
+                        next_before = checkpoints[fitted - 1].1.clone();
+                        return Ok(false);
+                    }
+                    fitted = fitted.max(unsealed_end);
+                }
+            }
             let mut overflow = data.len();
             while overflow - fitted > 1 {
                 let middle = fitted + (overflow - fitted) / 2;
-                if fits(middle) {
+                if fits_slice(&data[..middle], checkpoints[middle - 1].0.clone()) {
                     fitted = middle;
                 } else {
                     overflow = middle;
@@ -931,33 +1052,52 @@ fn assemble_page(
     }
     // 某些回合最旧条目为被过滤的 ModelContext 时，循环末尾可能未触发 at_segment_end 的预算检查。
     if !truncated && !data.is_empty() && data.len() > fitted {
-        let fits = |count: usize| {
-            max_items.is_none_or(|limit| count <= limit)
+        let fits_slice = |slice: &[Value], next_cursor: Option<String>| {
+            max_items.is_none_or(|limit| slice.len() <= limit)
                 && bytes(&projected(
                     template,
                     empty_active_turn,
                     &snapshot,
-                    &data[..count],
-                    checkpoints[count - 1].0.clone(),
+                    slice,
+                    next_cursor,
                 )) <= max_bytes
         };
-        let tail_fits_as_is = if has_older_outside_slice {
-            fits(data.len())
-        } else {
-            max_items.is_none_or(|limit| data.len() <= limit)
-                && bytes(&projected(
-                    template,
-                    empty_active_turn,
-                    &snapshot,
-                    &data,
-                    None,
-                )) <= max_bytes
-        };
+        let full_tail_next = has_older_outside_slice
+            .then(|| checkpoints[data.len() - 1].0.clone())
+            .flatten();
+        let mut tail_fits_as_is = fits_slice(&data, full_tail_next.clone());
+        if !tail_fits_as_is {
+            let unsealed_end = checkpoints
+                .iter()
+                .position(|checkpoint| checkpoint.2)
+                .unwrap_or(data.len());
+            let unsealed_next = (unsealed_end > 0
+                && (unsealed_end < data.len() || has_older_outside_slice))
+                .then(|| checkpoints[unsealed_end - 1].0.clone())
+                .flatten();
+            if unsealed_end > 0
+                && max_items.is_none_or(|limit| unsealed_end <= limit)
+                && !fits_slice(&data[..unsealed_end], unsealed_next.clone())
+                && shrink_unsealed_prefix(
+                    &mut data,
+                    &mut checkpoints,
+                    unsealed_end,
+                    cursor,
+                    max_bytes,
+                    |slice| fits_slice(slice, unsealed_next.clone()),
+                )
+            {
+                tail_fits_as_is = fits_slice(&data, full_tail_next.clone());
+                if !tail_fits_as_is {
+                    fitted = fitted.max(unsealed_end);
+                }
+            }
+        }
         if !tail_fits_as_is {
             let mut overflow = data.len();
             while overflow - fitted > 1 {
                 let middle = fitted + (overflow - fitted) / 2;
-                if fits(middle) {
+                if fits_slice(&data[..middle], checkpoints[middle - 1].0.clone()) {
                     fitted = middle;
                 } else {
                     overflow = middle;

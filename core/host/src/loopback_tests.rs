@@ -2112,3 +2112,51 @@ async fn loopback_pending_cloud_open_does_not_block_status_and_cancels_upstream_
         })
         .await;
 }
+
+#[test]
+fn loopback_log_cause_surfaces_sanitized_rpc_failure_reason() {
+    let with_reason: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32603,
+        "message": "history budget too small",
+        "data": { "reason": "HISTORY_BUDGET_TOO_SMALL" }
+    }))
+    .into();
+    assert_eq!(
+        super::loopback_log_cause(
+            &with_reason,
+            None,
+            "CORE_UNAVAILABLE",
+            "Core request failed"
+        ),
+        "HISTORY_BUDGET_TOO_SMALL"
+    );
+
+    let with_code_message: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32001,
+        "message": "subscription limit reached"
+    }))
+    .into();
+    assert_eq!(
+        super::loopback_log_cause(
+            &with_code_message,
+            None,
+            "CORE_UNAVAILABLE",
+            "Core request failed"
+        ),
+        "rpc(-32001): subscription limit reached"
+    );
+
+    let with_secret: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32603,
+        "message": "Authorization: Bearer super-secret-value"
+    }))
+    .into();
+    let redacted = super::loopback_log_cause(
+        &with_secret,
+        None,
+        "CORE_UNAVAILABLE",
+        "Core request failed",
+    );
+    assert!(!redacted.contains("super-secret-value"));
+    assert!(redacted.contains("redacted transport error"));
+}

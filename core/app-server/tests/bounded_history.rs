@@ -1409,3 +1409,129 @@ async fn bounded_resume_binds_host_without_hydration_and_preserves_subscription_
     other.close(None).await.unwrap();
     running.close().await;
 }
+
+#[tokio::test]
+async fn conversation_observe_survives_overflowing_live_unsealed_items() {
+    const BUDGET: usize = 128 * 1024;
+    let dir = tempfile::tempdir().unwrap();
+    let (sender, receiver) = tokio::sync::mpsc::channel(8);
+    let model = StreamingModel(tokio::sync::Mutex::new(Some(receiver)));
+    let engine = Engine::open(dir.path(), Arc::new(model), Limits::default()).unwrap();
+    let thread = engine.create("/live-unsealed".into()).await.unwrap();
+    engine
+        .start(&thread.id, vec![areal_protocol::Input::text("generate")])
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(areal_app_server::serve(
+        listener,
+        engine.clone(),
+        stop.clone(),
+    ));
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+        .await
+        .unwrap();
+    socket_call(
+        &mut socket,
+        1,
+        "initialize",
+        json!({"clientInfo":{"name":"live-unsealed-test","version":"1"}}),
+    )
+    .await;
+    socket
+        .send(Wire::Text(
+            json!({"method":"initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+
+    // 同一进行中回合内两条未封存条目各自小于 128 KiB，但合集超过 128 KiB 页面预算。
+    let reasoning_body = "r".repeat(75 * 1024);
+    let reply_body = "a".repeat(80 * 1024);
+    sender
+        .send(ModelEvent::reasoning(reasoning_body.clone()))
+        .await
+        .unwrap();
+    sender
+        .send(ModelEvent::TextDelta(reply_body.clone()))
+        .await
+        .unwrap();
+
+    // 等待引擎把两条未封存 delta 都写入热状态后再观察。
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let observed = loop {
+        let (response, _) = socket_call(
+            &mut socket,
+            2,
+            "areal/thread/observe",
+            json!({"threadId": thread.id, "mode": "conversation", "maxBytes": BUDGET}),
+        )
+        .await;
+        assert!(
+            response.get("error").is_none(),
+            "areal/thread/observe must not fail with HISTORY_BUDGET_TOO_SMALL while unsealed items exceed budget: {response}"
+        );
+        let serialized = serde_json::to_vec(&response).unwrap();
+        assert!(
+            serialized.len() <= BUDGET,
+            "response {} > {}",
+            serialized.len(),
+            BUDGET
+        );
+        let items = response["result"]["thread"]["turns"][0]["items"]
+            .as_array()
+            .unwrap();
+        if items.iter().any(|item| item["type"] == "historyDeferred") {
+            break response;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for live unsealed overflow to materialize: {response}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+
+    let items = observed["result"]["thread"]["turns"][0]["items"]
+        .as_array()
+        .unwrap();
+    let deferred = items
+        .iter()
+        .find(|item| item["type"] == "historyDeferred")
+        .expect("largest unsealed item should be deferred");
+    let mut fragment_cursor = deferred["cursor"].as_str().map(str::to_owned);
+    let mut full = String::new();
+    let mut seq = 10u64;
+    while let Some(cursor) = fragment_cursor {
+        let (page, _) = socket_call(
+            &mut socket,
+            seq,
+            "areal/conversation/history",
+            json!({"threadId": thread.id, "view": "own", "cursor": cursor, "maxBytes": BUDGET}),
+        )
+        .await;
+        seq += 1;
+        assert!(page.get("error").is_none(), "{page}");
+        full.push_str(
+            page["result"]["data"][0]["fragment"]["text"]
+                .as_str()
+                .unwrap(),
+        );
+        fragment_cursor = page["result"]["nextCursor"].as_str().map(str::to_owned);
+    }
+    let expanded: Value = serde_json::from_str(&full).unwrap();
+    assert_eq!(expanded["item"]["text"], reply_body);
+
+    drop(sender);
+    loop {
+        let event = receive(&mut socket).await;
+        if event["method"] == "turn/completed" {
+            break;
+        }
+    }
+    socket.close(None).await.unwrap();
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    engine.shutdown().await;
+}
