@@ -25,8 +25,8 @@ use std::{
 
 const APPLICATION_ID: i64 = 0x4152_4c42; // "ARLB"
 const SCHEMA_VERSION: i64 = 1;
-// v2：首屏投影包含 ModelContext 隐藏锚点重映射与轻量 contextCheckpoint 元数据；升级后自动重建旧投影。
-const PROJECTION_VERSION: i64 = 2;
+// v3：首屏对话投影裁剪无关的批量 model/approvalWait 轨迹，避免长周期轮次占满 128 KiB 预算；升级后自动重建旧投影。
+const PROJECTION_VERSION: i64 = 3;
 pub const BASELINE_MAX_BYTES: usize = 128 * 1024 - 256;
 /// Host 默认实时观察预算上限（128 KiB）；超过该值才视为调用方显式要求更大预算，需要重排首屏。
 const DEFAULT_LIVE_PAGE_BYTES: usize = 128 * 1024;
@@ -1875,19 +1875,21 @@ mod tests {
         );
         assert_eq!(materialized["thread"]["contextCheckpoint"]["summary"], "");
 
-        // 模拟升级前遗留的 projection_version = 1 的 SQLite 头：只读首屏必须视为失效并回退重算。
+        // 模拟升级前遗留的旧版本 projection_version（v1 / v2）SQLite 头：只读首屏必须视为失效并回退重算。
         let db = root.join("baselines").join("baseline.sqlite3");
-        let conn = rusqlite::Connection::open(&db).unwrap();
-        conn.execute(
-            "UPDATE header SET projection_version = 1 WHERE singleton = 1",
-            [],
-        )
-        .unwrap();
-        drop(conn);
-        assert!(
-            PersistedBaseline::read_readonly(&root, &ws, &id, false)
-                .unwrap()
-                .is_none()
-        );
+        for stale_version in [1_i64, PROJECTION_VERSION - 1] {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute(
+                "UPDATE header SET projection_version = ?1 WHERE singleton = 1",
+                params![stale_version],
+            )
+            .unwrap();
+            drop(conn);
+            assert!(
+                PersistedBaseline::read_readonly(&root, &ws, &id, false)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 }

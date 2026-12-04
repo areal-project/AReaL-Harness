@@ -141,11 +141,97 @@ fn remap_trace_anchors(
     }
 }
 
-fn entry(thread: &Thread, turn: &Turn, item: &Item) -> Value {
+const MAX_CONVERSATION_TRACE_ACTIVITIES: usize = 64;
+const MAX_CONVERSATION_IN_PROGRESS_MODELS: usize = 16;
+const MAX_CONVERSATION_SHORT_TURN_MODELS: usize = 4;
+
+/// 对话阅读投影只保留时间线提示与无过程项回退步骤所需的轻量 trace，
+/// 避免长周期轮次上百条 model/approvalWait 活动占满 128 KiB 页预算（执行轨迹视图 conversation=false 保留全量）。
+fn conversation_turn_trace(turn: &Turn) -> Value {
+    let raw = &turn.trace.activities;
+    let retry_logical_ids: std::collections::HashSet<&str> = raw
+        .iter()
+        .filter(|activity| {
+            activity.kind == "retryWait"
+                || activity.retry_disposition.as_deref() == Some("exhausted")
+        })
+        .filter_map(|activity| activity.logical_id.as_deref())
+        .collect();
+    let model_count = raw
+        .iter()
+        .filter(|activity| activity.kind == "model")
+        .count();
+    let keep_short_models =
+        turn.status != TurnStatus::InProgress && model_count <= MAX_CONVERSATION_SHORT_TURN_MODELS;
+    let mut kept_indices: Vec<usize> = Vec::new();
+    let mut in_progress_model_indices: Vec<usize> = Vec::new();
+    for (index, activity) in raw.iter().enumerate() {
+        match activity.kind.as_str() {
+            "compaction" | "retryWait" | "modelCapacityWait" => kept_indices.push(index),
+            "model" => {
+                if activity
+                    .logical_id
+                    .as_deref()
+                    .is_some_and(|logical| retry_logical_ids.contains(logical))
+                    || keep_short_models
+                {
+                    kept_indices.push(index);
+                } else if turn.status == TurnStatus::InProgress {
+                    in_progress_model_indices.push(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !in_progress_model_indices.is_empty() {
+        let start = in_progress_model_indices
+            .len()
+            .saturating_sub(MAX_CONVERSATION_IN_PROGRESS_MODELS);
+        kept_indices.extend_from_slice(&in_progress_model_indices[start..]);
+        kept_indices.sort_unstable();
+    }
+    if kept_indices.len() > MAX_CONVERSATION_TRACE_ACTIVITIES {
+        let mut essential: Vec<usize> = kept_indices
+            .iter()
+            .copied()
+            .filter(|&index| raw[index].kind == "compaction")
+            .collect();
+        if essential.len() > MAX_CONVERSATION_TRACE_ACTIVITIES {
+            essential = essential[essential.len() - MAX_CONVERSATION_TRACE_ACTIVITIES..].to_vec();
+        }
+        let essential_set: std::collections::HashSet<usize> = essential.iter().copied().collect();
+        let remaining = MAX_CONVERSATION_TRACE_ACTIVITIES - essential.len();
+        let mut other: Vec<usize> = kept_indices
+            .into_iter()
+            .filter(|index| !essential_set.contains(index))
+            .collect();
+        if other.len() > remaining {
+            other = other[other.len() - remaining..].to_vec();
+        }
+        essential.extend(other);
+        essential.sort_unstable();
+        kept_indices = essential;
+    }
+    let activities: Vec<&areal_protocol::TraceActivity> =
+        kept_indices.into_iter().map(|index| &raw[index]).collect();
+    json!({
+        "startedAtMs": turn.trace.started_at_ms,
+        "queuedAtMs": turn.trace.queued_at_ms,
+        "queueDurationMs": turn.trace.queue_duration_ms,
+        "activities": activities,
+    })
+}
+
+fn entry(thread: &Thread, turn: &Turn, item: &Item, conversation: bool) -> Value {
+    let trace = if conversation {
+        conversation_turn_trace(turn)
+    } else {
+        json!(turn.trace)
+    };
     let presentation = json!({"id":turn.id,"status":turn.status,"error":turn.error,
         "interruption":turn.interruption,"continuedFromTurnId":turn.continued_from_turn_id,
         "startedAt":turn.started_at,"completedAt":turn.completed_at,"durationMs":turn.duration_ms,
-        "goal":turn.goal,"usage":turn.usage,"generation":turn.generation,"trace":turn.trace,"configuration":turn.configuration});
+        "goal":turn.goal,"usage":turn.usage,"generation":turn.generation,"trace":trace,"configuration":turn.configuration});
     json!({"sourceThreadId":thread.id,"sourceTurnId":turn.id,"sourceItemId":item.id(),
         "sourceTurnStatus":turn.status,"turn":presentation,"item":item})
 }
@@ -460,7 +546,7 @@ pub(crate) fn page(
         let mut selected = None;
         walk(root, thread, |turn, item, _| {
             if cursor.item.as_deref() == Some(item.id()) {
-                selected = Some(entry(thread, turn, item));
+                selected = Some(entry(thread, turn, item, cursor.conversation));
                 return Ok(true);
             }
             Ok(false)
@@ -974,7 +1060,7 @@ fn assemble_page(
         }
         // 此处保持原始 turn 头不变，确保 defer_entry 计算的 historyDeferred.version 与分片回读一致；
         // 隐藏锚点重映射延后到全部折叠/预算裁剪完成后再应用到返回的公开 turn 头。
-        let mut value = entry(thread, turn, item);
+        let mut value = entry(thread, turn, item, cursor.conversation);
         let mut after = cursor.clone();
         let before_id = sealed.then(|| item.id().to_owned());
         after.before = before_id.clone();

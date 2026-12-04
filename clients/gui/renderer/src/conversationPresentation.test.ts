@@ -10,6 +10,7 @@ import {
   toolActionText,
   executionSegments,
   hasForkPreTurnCompaction,
+  hasVisibleProgressEntries,
   progressGroups,
   splitTurnTrailingNotices,
   activityRuns,
@@ -215,6 +216,29 @@ describe("history group identity", () => {
     expect(executionSegments(missing, "completed")[0].id).toBe(
       executionSegments(full, "completed")[0].id,
     );
+  });
+  it("detects when a progress group has only historyOmitted entries so empty disclosures are suppressed", () => {
+    const boundary = {
+      id: "qa",
+      type: "questionAnswer",
+      historyOmitted: true,
+    };
+    const groups = progressGroups(
+      executionSegments(
+        [
+          { id: "c1", type: "agentMessage", phase: "commentary", historyOmitted: true },
+          { id: "t1", type: "dynamicToolCall", historyOmitted: true },
+          boundary,
+          commentary("c2"),
+        ],
+        "interrupted",
+      ),
+      "t",
+    );
+    const progress = groups.filter((group) => group.progress);
+    expect(progress).toHaveLength(2);
+    expect(hasVisibleProgressEntries(progress[0].entries)).toBe(false);
+    expect(hasVisibleProgressEntries(progress[1].entries)).toBe(true);
   });
 });
 

@@ -1515,4 +1515,161 @@ mod tests {
         assert_eq!(ok["type"], "historyDeferred");
         assert!(ok["preview"]["contentItems"].is_null());
     }
+
+    #[tokio::test]
+    async fn conversation_page_trims_bulk_model_trace_while_preserving_compaction_retry_and_execution_trace()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut hot = thread();
+        let mut activities = Vec::new();
+        for index in 0..450 {
+            activities.push(json!({
+                "id": format!("model-{index}"),
+                "kind": "model",
+                "label": "qwen38-individual-rl-multiview107-r5-s9-mtp",
+                "callId": null,
+                "logicalId": format!("logical-{index}"),
+                "afterItemId": "tool-ok",
+                "startedAtMs": 1_796_362_700_000_u64 + index as u64 * 1000,
+                "completedAtMs": 1_796_362_700_500_u64 + index as u64 * 1000,
+                "durationMs": 500,
+                "firstContentMs": 100,
+                "usage": {"inputTokens": 90000, "cachedInputTokens": 80000, "outputTokens": 500},
+                "status": "completed",
+                "error": null
+            }));
+        }
+        activities.push(json!({
+            "id": "approval-1",
+            "kind": "approvalWait",
+            "label": "等待用户响应",
+            "afterItemId": "tool-ok",
+            "startedAtMs": 1_796_363_000_000_u64,
+            "completedAtMs": 1_796_363_005_000_u64,
+            "durationMs": 5000,
+            "status": "completed"
+        }));
+        activities.push(json!({
+            "id": "compact-1",
+            "kind": "compaction",
+            "label": "上下文压缩",
+            "afterItemId": "tool-ok",
+            "startedAtMs": 1_796_363_100_000_u64,
+            "completedAtMs": 1_796_363_120_000_u64,
+            "durationMs": 20000,
+            "status": "completed"
+        }));
+        activities.push(json!({
+            "id": "retry-wait-1",
+            "kind": "retryWait",
+            "label": "等待重试",
+            "logicalId": "logical-retry",
+            "afterItemId": "tool-ok",
+            "startedAtMs": 1_796_363_200_000_u64,
+            "completedAtMs": 1_796_363_202_000_u64,
+            "durationMs": 2000,
+            "retryDelayMs": 2000,
+            "status": "completed"
+        }));
+        activities.push(json!({
+            "id": "retry-model-1",
+            "kind": "model",
+            "label": "qwen38-individual-rl-multiview107-r5-s9-mtp",
+            "logicalId": "logical-retry",
+            "afterItemId": "tool-ok",
+            "startedAtMs": 1_796_363_202_000_u64,
+            "completedAtMs": 1_796_363_205_000_u64,
+            "durationMs": 3000,
+            "status": "completed"
+        }));
+        hot.turns.clear();
+        hot.turns.push(
+            serde_json::from_value(json!({
+                "id": "long-turn",
+                "status": "interrupted",
+                "startedAt": 1_796_362_700,
+                "completedAt": 1_796_368_437,
+                "durationMs": 5_737_370,
+                "trace": {
+                    "startedAtMs": 1_796_362_700_000_u64,
+                    "queuedAtMs": 1_796_362_699_900_u64,
+                    "queueDurationMs": 100,
+                    "activities": activities
+                },
+                "items": [
+                    {"id": "u1", "type": "userMessage", "content": [{"type": "text", "text": "go"}]},
+                    {
+                        "id": "tool-ok",
+                        "type": "dynamicToolCall",
+                        "callId": "call-ok",
+                        "tool": "read_file",
+                        "arguments": {"path": "README.md"},
+                        "status": "completed",
+                        "success": true,
+                        "contentItems": [{"type": "inputText", "text": "hello world"}],
+                        "execution": {"runtimeEpoch": "e", "scopeId": "s", "operationId": "op1", "outcome": "succeeded"}
+                    },
+                    {"id": "c1", "type": "agentMessage", "phase": "commentary", "text": "progress"}
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut envelope = json!({"thread": hot});
+        envelope["thread"]["turns"] = json!([]);
+        // 350 条原始 model trace 超过 128 KiB；对话视图裁剪无关 model/approvalWait 后必须能正常放入 128 KiB 首屏。
+        let observed = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                None,
+                128 * 1024,
+                Some(envelope),
+                None,
+                true,
+            )
+            .await
+            .expect("conversation baseline must succeed even with 350 raw model trace activities");
+        let kept: Vec<&str> = observed["thread"]["turns"][0]["trace"]["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|activity| activity["id"].as_str())
+            .collect();
+        assert_eq!(kept, vec!["compact-1", "retry-wait-1", "retry-model-1"]);
+
+        // 展开被折叠的 tool-ok 分片详情仍能命中同一 version，不触发 HISTORY_ITEM_CHANGED。
+        let deferred = observed["thread"]["turns"][0]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "tool-ok" && item["type"] == "historyDeferred")
+            .unwrap();
+        let detail = store
+            .own_history_page(
+                hot.clone(),
+                "owner".into(),
+                Some(deferred["cursor"].as_str().unwrap().into()),
+                128 * 1024,
+                None,
+                None,
+                false,
+            )
+            .await
+            .expect("deferred tool fragment read must match version");
+        assert_eq!(detail["data"][0]["sourceItemId"], "tool-ok");
+
+        // 执行轨迹视图（conversation=false）继续保留完整的原始 trace 活动。
+        let trace_page = store
+            .own_history_page(hot, "owner".into(), None, 512 * 1024, None, None, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            trace_page["data"][0]["turn"]["trace"]["activities"]
+                .as_array()
+                .unwrap()
+                .len(),
+            454
+        );
+    }
 }

@@ -14,20 +14,47 @@ const merged = new WeakMap<Data, { topology: string; turn: Data }>();
 
 /** 把分页拓扑里的省略项与缺页提示并入本地轮次；投影保留未变轮次的引用，按轮次缓存后旧轮次不重算。 */
 export function withHistoryTopology(localThread: Data): Data[] {
-  const pages: Data[] | undefined = localThread.displayHistory?.pageTopology;
-  const gaps: Data[] | undefined = localThread.displayHistory?.gaps;
-  // 线程头随每个增量重建，拓扑按内容比较。
-  const topology = JSON.stringify([pages, gaps]);
-  return (localThread.turns ?? []).map((turn: Data) => {
+  const pages: Data[] = localThread.displayHistory?.pageTopology ?? [];
+  const gaps: Data[] = localThread.displayHistory?.gaps ?? [];
+  const turns: Data[] = localThread.turns ?? [];
+  const residentTurnIds = new Set(turns.map((turn) => turn.id));
+  const itemTurn = new Map<string, string>();
+  for (const turn of turns) {
+    for (const item of turn.items ?? []) {
+      if (typeof item?.id === "string") itemTurn.set(item.id, turn.id);
+    }
+  }
+  const inlineGaps: Data[] = [];
+  const tailGapsByTurn = new Map<string, Data[]>();
+  for (const gap of gaps) {
+    // 缺页尾项归属的旧轮次仍驻留、且 beforeItemId 落在下一轮时，把缺页留在原轮次末尾，避免落到下一轮“继续执行”之前。
+    const targetTurnId =
+      gap.topologyKnown === true && typeof gap.turnId === "string" ? gap.turnId : undefined;
+    if (
+      targetTurnId &&
+      residentTurnIds.has(targetTurnId) &&
+      itemTurn.get(gap.beforeItemId) !== targetTurnId
+    ) {
+      const list = tailGapsByTurn.get(targetTurnId) ?? [];
+      list.push(gap);
+      tailGapsByTurn.set(targetTurnId, list);
+    } else {
+      inlineGaps.push(gap);
+    }
+  }
+  return turns.map((turn: Data) => {
+    const tailGaps = tailGapsByTurn.get(turn.id) ?? [];
+    // 线程头随每个增量重建，拓扑按内容比较。
+    const topology = JSON.stringify([pages, inlineGaps, tailGaps]);
     const cached = merged.get(turn);
     if (cached?.topology === topology) return cached.turn;
-    const result = mergeTurn(turn, pages ?? [], gaps ?? []);
+    const result = mergeTurn(turn, pages, inlineGaps, tailGaps);
     merged.set(turn, { topology, turn: result });
     return result;
   });
 }
 
-function mergeTurn(turn: Data, pages: Data[], gaps: Data[]): Data {
+function mergeTurn(turn: Data, pages: Data[], inlineGaps: Data[], tailGaps: Data[]): Data {
   const items: Data[] = turn.items ?? [];
   const records: Data[] = [...pages]
     .reverse()
@@ -38,9 +65,13 @@ function mergeTurn(turn: Data, pages: Data[], gaps: Data[]): Data {
     if (shown.has(record.itemId)) return [shown.get(record.itemId)!];
     const slot = {
       id: record.itemId,
-      type: record.type,
+      type:
+        record.type === "historyDeferred" && record.originalType === "dynamicToolCall"
+          ? "dynamicToolCall"
+          : record.type,
       phase: record.phase,
       historyActivityBreak: record.activityBreak,
+      ...(record.failed === true ? { historyFailed: true } : {}),
       historyOmitted: true,
     };
     return record.answers
@@ -63,18 +94,24 @@ function mergeTurn(turn: Data, pages: Data[], gaps: Data[]): Data {
     ordered.push(item);
   }
   ordered.push(...topology.slice(cursor).filter((item) => !shown.has(item.id)));
+  const withInline = ordered.flatMap((item) => [
+    ...inlineGaps
+      .filter((gap: Data) => gap.beforeItemId === item.id)
+      .map((gap: Data) => ({
+        ...gap,
+        type: "historyPageGap",
+        topologyKnown: gap.topologyKnown === true,
+      })),
+    item,
+  ]);
+  const trailing = tailGaps.map((gap: Data) => ({
+    ...gap,
+    type: "historyPageGap",
+    topologyKnown: true,
+  }));
   return {
     ...turn,
-    items: ordered.flatMap((item) => [
-      ...gaps
-        .filter((gap: Data) => gap.beforeItemId === item.id)
-        .map((gap: Data) => ({
-          ...gap,
-          type: "historyPageGap",
-          topologyKnown: gap.topologyKnown === true,
-        })),
-      item,
-    ]),
+    items: trailing.length ? [...withInline, ...trailing] : withInline,
   };
 }
 

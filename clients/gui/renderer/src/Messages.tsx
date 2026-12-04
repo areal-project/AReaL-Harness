@@ -55,6 +55,7 @@ import {
   executionOutcome,
   executionSegments,
   hasForkPreTurnCompaction,
+  hasVisibleProgressEntries,
   progressGroups,
   splitTurnTrailingNotices,
   goalContinuationLabel,
@@ -1209,7 +1210,9 @@ export function Messages({
                   // 带phase与旧快照共用同一过程总组；从运行期起保留挂载，
                   // 完成收敛只隐藏内容，不重置工具详情或改变历史顺序。
                   const groups = progressGroups(segments, turn.id, legacyReply?.id);
-                  const firstProgress = groups.findIndex((group) => group.progress);
+                  const firstProgress = groups.findIndex(
+                    (group) => group.progress && hasVisibleProgressEntries(group.entries),
+                  );
                   const initialUser = segments.find((item) => item.type === "userMessage");
                   const queue = project.state?.queues?.[thread.id];
                   const stopAccepted =
@@ -1246,6 +1249,8 @@ export function Messages({
                         <TimelineNotice role="status">{resourceLabel}</TimelineNotice>
                       )}
                       {groups.map((group, groupIndex) => {
+                        if (group.progress && !hasVisibleProgressEntries(group.entries))
+                          return null;
                         const outcome = executionOutcome(
                           group.entries.flatMap(({ item }) => item.items ?? []),
                           turn.status,

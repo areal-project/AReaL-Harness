@@ -594,15 +594,23 @@ export function executionSegments(
   const projected = processItems(
     items.map((item) =>
       item.type === "historyDeferred" && item.originalType === "dynamicToolCall"
-        ? {
-            ...(item.preview ?? {
+        ? item.historyOmitted
+          ? {
               id: item.id,
               type: "dynamicToolCall",
-              tool: "tool",
-              arguments: {},
-            }),
-            deferredHistory: item,
-          }
+              historyActivityBreak: item.historyActivityBreak,
+              ...(item.historyFailed === true ? { historyFailed: true } : {}),
+              historyOmitted: true,
+            }
+          : {
+              ...(item.preview ?? {
+                id: item.id,
+                type: "dynamicToolCall",
+                tool: "tool",
+                arguments: {},
+              }),
+              deferredHistory: item,
+            }
         : item,
     ),
     turnStatus,
@@ -764,6 +772,22 @@ export function progressGroups(segments: Data[], turnId: string, legacyReplyId?:
     if (!progress) boundary = item.id;
   });
   return groups;
+}
+
+/** 判断过程组内是否存在实际可渲染内容；全为 historyOmitted 的分组保留边界身份但不渲染空“本轮过程”外壳。 */
+export function hasVisibleProgressEntries(entries: readonly { item: Data }[]): boolean {
+  return entries.some(({ item }) => {
+    if (item.historyOmitted) return false;
+    if (item.type === "historyPageGap" || item.type === "timelineNotice") return true;
+    if (item.type === "executionGroup") {
+      return timelineItems(recordItems(item.items)).some((row) =>
+        row.type === "reasoningGroup"
+          ? recordItems(row.items).some((entry) => !entry.historyOmitted)
+          : !row.historyOmitted,
+      );
+    }
+    return true;
+  });
 }
 
 /**

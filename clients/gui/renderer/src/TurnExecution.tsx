@@ -195,6 +195,7 @@ export function TurnExecution({
       }),
     }))
     .filter((run) => run.items.length);
+  if (!runs.length) return null;
   const row = (item: Data) => (
     <div key={item.id} className="execution-row">
       {item.type === "reasoningGroup" ? (

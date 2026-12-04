@@ -130,6 +130,21 @@ describe("TurnExecution reading identity", () => {
     );
     expect(markup).not.toContain('role="status"');
   });
+  it("returns empty markup when every execution item in the segment is historyOmitted", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [
+          { id: "r1", type: "reasoning", historyOmitted: true },
+          { id: "t1", type: "dynamicToolCall", historyOmitted: true },
+        ],
+        turn: { id: "turn", status: "interrupted" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, item.id),
+      }),
+    );
+    expect(markup).toBe("");
+  });
   it("keeps a settled-agent boundary after its body is omitted", () => {
     const settled = {
       ...read("wait"),

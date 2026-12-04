@@ -19,7 +19,11 @@ export function completedTimeLabel(
       ? item.preview
       : item,
   );
-  const { failures } = executionOutcome(processItems(items, turn.status), turn.status);
+  const omittedFailures = rawItems.filter(
+    (item) => item.historyOmitted === true && item.historyFailed === true,
+  ).length;
+  const failures =
+    executionOutcome(processItems(items, turn.status), turn.status).failures + omittedFailures;
   const label = t("chat.progress.worked", { duration: durationText(turn.durationMs, t) });
   return failures ? `${label} · ${t("chat.activity.part.failures", { count: failures })}` : label;
 }
