@@ -209,7 +209,7 @@ function AppContent({ services }: { services: PlatformServices }) {
   ]);
   useEffect(() => {
     workspacePanels.reconcileBrowser(panelOwner, browserWorkspace);
-  }, [browserWorkspace.workspace, panelOwner]);
+  }, [browserWorkspace.workspace, browserWorkspace.resolved, panelOwner]);
   useEffect(() => {
     workspacePanels.reconcileTerminals(terminalState.ids);
   }, [terminalState.ids]);

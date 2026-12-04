@@ -245,7 +245,7 @@ class HumanBrowserCommands {
       page = this.workspace.page(request.projectId, request.threadId);
       key = page && pageKey(page.coreInstanceId, request.projectId, request.threadId, page.id);
     }
-    if (request.pageId && !page && !["state", "endRegion"].includes(request.operation))
+    if (request.pageId && !page && !["state", "release", "endRegion"].includes(request.operation))
       throw new Error("页面已关闭");
     if (request.operation === "subscribe")
       return this.workspace.snapshot(request.projectId, request.threadId);
@@ -267,11 +267,19 @@ class HumanBrowserCommands {
     )
       throw new Error("请先撤销嵌入站点授权并关闭页面，再导航或打开开发者工具");
     if (request.operation === "release") {
-      if (!page) return this.presentation.state(null);
-      if (page.origin !== "agent" && request.userIntent !== true)
-        throw new Error("关闭人工页面需要明确用户操作");
-      this.lifecycle.release(key);
-      return this.presentation.state(this.workspace.page(request.projectId, request.threadId));
+      if (page) {
+        if (page.origin !== "agent" && request.userIntent !== true)
+          throw new Error("关闭人工页面需要明确用户操作");
+        this.lifecycle.release(key);
+      }
+      const next = this.workspace.page(request.projectId, request.threadId);
+      if (next) return this.presentation.state(next);
+      return this.workspace.owns(request.projectId, request.threadId)
+        ? {
+            ...this.presentation.state(null),
+            workspace: this.workspace.snapshot(request.projectId, request.threadId),
+          }
+        : this.presentation.state(null);
     }
     if (request.operation === "allowNextDownload") {
       const c = page?.view?.webContents;

@@ -336,3 +336,108 @@ test("device bitmap coordinates follow the measured native scale rather than str
     /target_unavailable/,
   );
 });
+
+test("releasing an already-closed or unowned browser page is idempotent and returns updated workspace state", async () => {
+  const { HumanBrowserCommands } = require("../app/src/core/preview-native/ui-commands.cjs");
+  const { PreviewPresentation } = require("../app/src/core/preview-native/presentation.cjs");
+  const { pageKey } = require("../app/src/core/preview-native/identity.cjs");
+  let owned = true;
+  let releasedKeys = [];
+  const humanKey = pageKey("core", "project", "thread", "human-1");
+  const pages = new Map([
+    [
+      humanKey,
+      {
+        id: "human-1",
+        coreInstanceId: "core",
+        projectId: "project",
+        threadId: "thread",
+        origin: "human",
+        url: "https://example.com",
+        title: "Example",
+        control: "human",
+      },
+    ],
+  ]);
+  const workspace = {
+    profile: {
+      assertAvailable() {
+        throw new Error("release must not require an available profile");
+      },
+    },
+    pages,
+    coreIdentity: () => (owned ? "core" : null),
+    owns: () => owned,
+    page: (_projectId, _threadId, pageId) => {
+      if (!owned) return null;
+      if (pageId) return pages.get(pageKey("core", "project", "thread", pageId)) ?? null;
+      return pages.values().next().value ?? null;
+    },
+    snapshot: () => ({
+      sequence: 2,
+      workspaceId: "core::project::thread",
+      selectedPageId: pages.values().next().value?.id ?? null,
+      pages: [...pages.values()].map((p) => ({
+        pageId: p.id,
+        title: p.title,
+        url: p.url,
+        resource: "ready",
+      })),
+      fileReceipts: [],
+    }),
+  };
+  const presentation = new PreviewPresentation(workspace, () => {}, {});
+  const lifecycle = {
+    release(key) {
+      releasedKeys.push(key);
+      pages.delete(key);
+    },
+  };
+  const commands = new HumanBrowserCommands(
+    null,
+    null,
+    null,
+    null,
+    lifecycle,
+    presentation,
+    null,
+    workspace,
+    () => ({}),
+    () => [],
+  );
+
+  // 1. 已存在的页面关闭后，若无剩余页面应返回带空 workspace 快照的状态。
+  const closedLast = await commands.command({
+    operation: "release",
+    projectId: "project",
+    threadId: "thread",
+    pageId: "human-1",
+    userIntent: true,
+  });
+  assert.deepEqual(releasedKeys, [humanKey]);
+  assert.equal(closedLast.browser, null);
+  assert.deepEqual(closedLast.workspace?.pages, []);
+
+  // 2. 再次 release 已关闭的 pageId 不应抛出“页面已关闭”，而应幂等返回。
+  const closedAgain = await commands.command({
+    operation: "release",
+    projectId: "project",
+    threadId: "thread",
+    pageId: "human-1",
+    userIntent: true,
+  });
+  assert.equal(closedAgain.browser, null);
+  assert.deepEqual(closedAgain.workspace?.pages, []);
+
+  // 3. 线程已失去归属（!owns）时，关闭失效标签页也应幂等返回而不是报错阻塞关闭。
+  owned = false;
+  const closedUnowned = await commands.command({
+    operation: "release",
+    projectId: "project",
+    threadId: "thread",
+    pageId: "stale-page",
+    userIntent: true,
+  });
+  assert.equal(closedUnowned.browser, null);
+  assert.equal(closedUnowned.workspace, undefined);
+});

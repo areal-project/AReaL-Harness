@@ -156,16 +156,23 @@ export function useWorkspacePanels() {
       reconcileBrowser(
         panelOwner: string,
         browserWorkspace: {
+          resolved?: boolean;
           workspace?: { selectedPageId?: string };
           pages: readonly { pageId: string }[];
         },
       ) {
-        if (!browserWorkspace.workspace || activePanelOwner.current !== panelOwner) return;
+        if (
+          (!browserWorkspace.workspace && !browserWorkspace.resolved) ||
+          activePanelOwner.current !== panelOwner
+        )
+          return;
         const workspace = browserWorkspace.workspace;
         const ids = browserWorkspace.pages.map((page) => browserTabId(page.pageId));
         setPanelTabs((tabs) => {
           const next = [
-            ...tabs.filter((id) => id !== "preview" && (!isBrowserTab(id) || ids.includes(id))),
+            ...tabs.filter(
+              (id) => (!workspace || id !== "preview") && (!isBrowserTab(id) || ids.includes(id)),
+            ),
             ...ids.filter((id) => !tabs.includes(id)),
           ];
           return next.length === tabs.length && next.every((id, index) => id === tabs[index])
@@ -175,7 +182,7 @@ export function useWorkspacePanels() {
         // A removed/closed native page must never keep a stale UI tab alive.
         setPanel((current) => {
           if (!isBrowserTab(current)) return current;
-          const selected = workspace.selectedPageId;
+          const selected = workspace?.selectedPageId;
           // Native popups and other Main-side selection changes share the same strip.
           if (selected && ids.includes(browserTabId(selected))) return browserTabId(selected);
           return ids.includes(current) ? current : "launcher";

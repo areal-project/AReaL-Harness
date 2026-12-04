@@ -130,7 +130,7 @@ export function useBrowserWorkspace(
       if (current.current.owner === owner) {
         if (
           result.workspace?.workspaceId &&
-          result.browser?.pageId === current.current.activePageId
+          (result.browser === null || result.browser?.pageId === current.current.activePageId)
         )
           publish(result);
         await refreshRef.current();
@@ -140,6 +140,8 @@ export function useBrowserWorkspace(
     [services, projectId, threadId, owner, publish],
   );
   const value = projection.owner === owner ? projection.value : {};
+  const resolved =
+    projection.owner === owner && (value.workspace !== undefined || value.browser === null);
   const state =
     !activePageId || value.browser?.pageId === activePageId
       ? value
@@ -148,6 +150,7 @@ export function useBrowserWorkspace(
     state,
     pages: (value.workspace?.pages ?? []) as BrowserPage[],
     workspace: value.workspace,
+    resolved,
     request,
   };
 }
