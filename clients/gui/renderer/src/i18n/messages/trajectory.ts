@@ -46,6 +46,7 @@ export const trajectoryMessages = {
   "trace.incompleteTime": { "zh-CN": "耗时未完整记录", en: "Duration incompletely recorded" },
   "trace.unconfirmed": { "zh-CN": "状态待确认", en: "State unconfirmed" },
   "trace.completed": { "zh-CN": "已完成", en: "Completed" },
+  "trace.statusFailed": { "zh-CN": "失败", en: "Failed" },
   "trace.cancelled": { "zh-CN": "已取消", en: "Canceled" },
   "trace.queue": { "zh-CN": "排队", en: "Queue" },
   "trace.execution": { "zh-CN": "执行", en: "Execution" },
@@ -86,4 +87,15 @@ export const trajectoryMessages = {
   "trace.continued": { "zh-CN": "继续自轮次", en: "Continues turn" },
   "trace.recovery": { "zh-CN": "中断原因", en: "Interruption reason" },
   "trace.seconds": { "zh-CN": "秒", en: "seconds" },
+  "trace.clearFilters": { "zh-CN": "清除筛选", en: "Clear filters" },
+  "trace.clearSearch": { "zh-CN": "清除搜索", en: "Clear search" },
+  "trace.copyEntry": { "zh-CN": "本条记录", en: "this entry" },
+  "trace.entryEmpty": { "zh-CN": "（尚无内容）", en: "(No content yet)" },
+  "trace.emptyDescription": {
+    "zh-CN": "发送消息后，每轮的模型调用、工具执行与耗时分布会实时记录在这里。",
+    en: "Model calls, tool runs, and timing breakdowns for each turn will appear here once execution starts.",
+  },
+  "trace.collapseTurn": { "zh-CN": "收起本轮", en: "Collapse turn" },
+  "trace.expandTurn": { "zh-CN": "展开本轮", en: "Expand turn" },
+  "trace.retryDelay": { "zh-CN": "退避等待", en: "Backoff delay" },
 } as const satisfies Record<string, MessagePair>;

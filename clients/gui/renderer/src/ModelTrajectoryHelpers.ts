@@ -1,0 +1,185 @@
+import type { Data } from "./services.js";
+import type { TrajectoryEntry } from "./trajectory.js";
+import type { TraceNode } from "./trajectory-inspection.js";
+
+export type TraceStatusTone = "neutral" | "info" | "success" | "warning" | "danger";
+
+export function traceStatusTone(status?: string): TraceStatusTone {
+  switch (status) {
+    case "inProgress":
+    case "running":
+      return "info";
+    case "completed":
+    case "succeeded":
+      return "success";
+    case "failed":
+      return "danger";
+    case "interrupted":
+    case "unknown":
+      return "warning";
+    default:
+      return "neutral";
+  }
+}
+
+/** 超过 1 分钟的耗时自动换算为分/小时，避免出现“2,166.3秒”这类难以心算的数字。 */
+export function formatTraceDuration(
+  ms: number | undefined,
+  locale: string,
+  unrecordedLabel: string,
+): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return unrecordedLabel;
+  const totalSeconds = ms / 1000;
+  const isZh = locale.toLocaleLowerCase().startsWith("zh");
+  if (totalSeconds < 60) {
+    return new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit: "second",
+      maximumFractionDigits: totalSeconds < 10 ? 1 : 0,
+    }).format(totalSeconds);
+  }
+  const roundedSeconds = Math.round(totalSeconds);
+  const hours = Math.floor(roundedSeconds / 3600);
+  const minutes = Math.floor((roundedSeconds % 3600) / 60);
+  const seconds = roundedSeconds % 60;
+  if (hours > 0) {
+    if (isZh) return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  if (isZh) return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+export function isQuietTraceEntry(entry: TrajectoryEntry): boolean {
+  return entry.activity?.kind === "retryWait";
+}
+
+function compactText(text: string, maxLength = 120): string | undefined {
+  const singleLine = text.replace(/\s+/g, " ").trim();
+  if (!singleLine) return undefined;
+  return singleLine.length > maxLength ? `${singleLine.slice(0, maxLength)}…` : singleLine;
+}
+
+function summarizeToolArguments(args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const record = args as Record<string, unknown>;
+  for (const key of [
+    "command",
+    "path",
+    "filePath",
+    "file",
+    "url",
+    "query",
+    "pattern",
+    "prompt",
+    "title",
+    "name",
+  ]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return compactText(value, 96);
+  }
+  const keys = Object.keys(record);
+  return keys.length ? keys.slice(0, 3).join(", ") : undefined;
+}
+
+function summarizeToolResult(text: string): string | undefined {
+  try {
+    const parsed = JSON.parse(text) as Data;
+    const items = Array.isArray(parsed?.contentItems) ? parsed.contentItems : [];
+    for (const item of items) {
+      if (typeof item?.text === "string" && item.text.trim()) {
+        return compactText(item.text, 96);
+      }
+    }
+  } catch {
+    return compactText(text, 96);
+  }
+  return undefined;
+}
+
+/**
+ * 为折叠态轨迹行生成单行人类可读摘要，绝不在折叠行里直接拼接活动对象的原始 JSON。
+ */
+export function traceEntryPreview(
+  entry: TrajectoryEntry,
+  options: {
+    locale: string;
+    firstContentLabel: string;
+    noContentLabel: string;
+    unrecordedLabel: string;
+  },
+): string | undefined {
+  if (entry.activity) {
+    if (entry.activity.kind === "retryWait") {
+      return typeof entry.activity.retryDelayMs === "number"
+        ? formatTraceDuration(entry.activity.retryDelayMs, options.locale, options.unrecordedLabel)
+        : undefined;
+    }
+    if (entry.activity.kind === "model") {
+      if (typeof entry.activity.firstContentMs === "number") {
+        return `${options.firstContentLabel} ${formatTraceDuration(
+          entry.activity.firstContentMs,
+          options.locale,
+          options.unrecordedLabel,
+        )}`;
+      }
+      if (entry.status === "failed" || entry.status === "completed") {
+        return options.noContentLabel;
+      }
+      return undefined;
+    }
+    return undefined;
+  }
+  if (entry.role === "tool-call") {
+    try {
+      const parsed = JSON.parse(entry.text) as Data;
+      return summarizeToolArguments(parsed?.arguments);
+    } catch {
+      return compactText(entry.text, 96);
+    }
+  }
+  if (entry.role === "tool-result") {
+    return summarizeToolResult(entry.text);
+  }
+  return compactText(entry.text, 120);
+}
+
+/** 仅当存在进行中的轮次、未结算子代理、排队项或读取异常时才维持后台轮询。 */
+export function traceNeedsPolling(node: TraceNode | undefined): boolean {
+  if (!node) return true;
+  if (node.errors.length > 0 || node.stateConfirmed === false) return true;
+  if (node.turns.some((turn) => turn.status === "inProgress")) return true;
+  const queued = Array.isArray(node.queue?.items) ? node.queue.items : [];
+  if (queued.some((item: Data) => item?.status === "pending")) return true;
+  return node.children.some(
+    (child) =>
+      !child.execution?.settled ||
+      Boolean(child.error) ||
+      child.nodes.some((childNode) => traceNeedsPolling(childNode)),
+  );
+}
+
+export type HighlightSegment = { text: string; match: boolean };
+
+/** 对展开详情中的搜索词分段高亮；超大文本超过上限时跳过切分以保护渲染性能。 */
+export function splitHighlightSegments(text: string, query: string): HighlightSegment[] {
+  const needle = query.trim();
+  if (!needle || !text || text.length > 60_000) return [{ text, match: false }];
+  const lowerText = text.toLocaleLowerCase();
+  const lowerNeedle = needle.toLocaleLowerCase();
+  const segments: HighlightSegment[] = [];
+  let cursor = 0;
+  let index = lowerText.indexOf(lowerNeedle, cursor);
+  while (index >= 0) {
+    if (index > cursor) {
+      segments.push({ text: text.slice(cursor, index), match: false });
+    }
+    segments.push({ text: text.slice(index, index + needle.length), match: true });
+    cursor = index + needle.length;
+    index = lowerText.indexOf(lowerNeedle, cursor);
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), match: false });
+  }
+  return segments.length ? segments : [{ text, match: false }];
+}
