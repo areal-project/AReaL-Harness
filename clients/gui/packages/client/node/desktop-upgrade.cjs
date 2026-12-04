@@ -835,6 +835,7 @@ async function ensureDesktopHost(client, options) {
           (await readSettledDesktopHandoff(options.home, record));
         if (cleanStop) {
           // 仅在离线且能取得排他 host.lock 时自动清理失效的 stopping 记录，彻底杜绝并发误删替代记录。
+          let cleared = false;
           try {
             await clearOfflineDesktopHandoff(
               options.home,
@@ -845,10 +846,7 @@ async function ensureDesktopHost(client, options) {
               },
               { binary },
             );
-            record = null;
-            waitForLockNext = true;
-            cleanStopRetryCount = 0;
-            continue;
+            cleared = true;
           } catch (clearError) {
             const code = errorCode(clearError);
             if (code !== "DESKTOP_HANDOFF_HOST_ALIVE" && code !== "DESKTOP_HANDOFF_CHANGED")
@@ -873,6 +871,12 @@ async function ensureDesktopHost(client, options) {
               cleanStopRetryCount = 0;
               continue;
             }
+          }
+          if (cleared) {
+            record = null;
+            waitForLockNext = true;
+            cleanStopRetryCount = 0;
+            continue;
           }
         }
       }
