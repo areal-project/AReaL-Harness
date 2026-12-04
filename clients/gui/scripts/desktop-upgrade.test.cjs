@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { join, resolve } = require("node:path");
-const { readFile, writeFile, mkdir, access } = require("node:fs/promises");
+const { readFile, writeFile, mkdir, access, rm } = require("node:fs/promises");
 const { createHash, randomUUID } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -808,9 +808,11 @@ test("stopping handoff with missing receipt defers safely when a live successor 
   f.client.close();
 
   const path = join(f.home, "host/desktop-upgrade.json");
+  const activePath = join(f.home, "host/desktop-build.json");
+  const requestId = randomUUID();
   const persisted = JSON.stringify({
     version: 1,
-    requestId: randomUUID(),
+    requestId,
     hostId,
     generation: f.original.generation,
     pid: f.original.pid,
@@ -820,7 +822,22 @@ test("stopping handoff with missing receipt defers safely when a live successor 
     strategy: "ifIdle",
   });
   await writeFile(path, persisted, { mode: 0o600 });
-  // 存在存活目标继任 Host 时：既不执行无 host.lock 的删除，也允许待迁移配置正常完成接入。
+
+  // 损坏的 desktop-build.json 不得被当作缺失并覆盖放行。
+  await writeFile(activePath, "{malformed", { mode: 0o600 });
+  await assert.rejects(
+    ensureDesktopHost(f.client, {
+      ...f.options,
+      allowDeferred: true,
+      source: { profile: "p", coreHome: f.home, legacyServiceHome: f.home },
+    }),
+    SyntaxError,
+  );
+  assert.equal(await readFile(activePath, "utf8"), "{malformed");
+  await rm(activePath);
+  f.client.close();
+
+  // 存在存活目标继任 Host 时：既不执行无 host.lock 的删除，也允许待迁移配置正常完成接入并持久化已结算证明。
   f.client.sourceState = async () => ({
     sourceId: "pending-source",
     migration: { state: "pending" },
@@ -835,6 +852,33 @@ test("stopping handoff with missing receipt defers safely when a live successor 
   assert.equal(f.client.hostId, hostId);
   assert.equal(f.client.generation, successorGeneration);
   assert.equal(await readFile(path, "utf8"), persisted);
+  const activeAfterAttach = JSON.parse(await readFile(activePath, "utf8"));
+  assert.deepEqual(activeAfterAttach.settledHandoff, {
+    requestId,
+    hostId,
+    generation: f.original.generation,
+  });
+
+  // 继任 Host 后续干净退出后（覆盖 stop.json 与 service-run.json），下次离线启动仍能识别已结算交接并在排他锁内清理旧记录。
+  const successorPid = f.client.identity.pid;
+  const successorStop = await f.client.stop(randomUUID(), successorGeneration, "cancel");
+  assert.equal(successorStop.state, "completed");
+  f.client.close();
+  await waitFor(() => !alive(successorPid), "successor Host did not exit");
+
+  assert.equal(await inspectOfflineDesktopHandoff(f.home, { binary }), null);
+  const nextComplete = await ensureDesktopHost(f.client, {
+    ...f.options,
+    allowDeferred: true,
+  });
+  assert.notEqual(nextComplete.deferred, true);
+  await nextComplete();
+  assert.equal(f.client.hostId, hostId);
+  assert.notEqual(f.client.generation, f.original.generation);
+  assert.notEqual(f.client.generation, successorGeneration);
+  await assert.rejects(access(path), { code: "ENOENT" });
+  const activeAfterCleanRestart = JSON.parse(await readFile(activePath, "utf8"));
+  assert.equal(activeAfterCleanRestart.settledHandoff, undefined);
 });
 
 test("offline unconfirmed handoff without clean stop or with missing UNKNOWN/generation proof refuses auto-heal and supports locked recovery", async (t) => {

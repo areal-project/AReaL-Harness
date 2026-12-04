@@ -364,6 +364,26 @@ async function readCleanGenerationStop(home, record, { liveSuccessor = false } =
   }
   return /** @type {Receipt} */ (stop);
 }
+/**
+ * 核对前次已认证继任接入持久化写入的已结算交接证明（仅用于停止阶段无回执的旧记录）。
+ * @param {string} home
+ * @param {Upgrade} record
+ */
+async function readSettledDesktopHandoff(home, record) {
+  if (!record || record.phase !== "stopping") return null;
+  const active = await readPrivate(join(home, "host", "desktop-build.json")).catch(() => null);
+  if (!isObject(active) || typeof active.generation !== "string" || !active.generation) return null;
+  if (active.generation === record.generation) return null;
+  const settled = active.settledHandoff;
+  if (
+    !isObject(settled) ||
+    settled.requestId !== record.requestId ||
+    settled.hostId !== record.hostId ||
+    settled.generation !== record.generation
+  )
+    return null;
+  return settled;
+}
 /** @param {string} home */
 function hostCommandEnv(home) {
   return {
@@ -419,7 +439,11 @@ async function inspectOfflineDesktopHandoff(home, options = {}) {
   if (connected) return null;
   const receipt = await readOfflineOperationReceipt(home, record.requestId, options.binary);
   if (!receipt) {
-    if (await readCleanGenerationStop(home, record)) return null;
+    if (
+      (await readCleanGenerationStop(home, record)) ||
+      (await readSettledDesktopHandoff(home, record))
+    )
+      return null;
     return {
       requestId: record.requestId,
       hostId: record.hostId,
@@ -614,7 +638,11 @@ async function ensureDesktopHost(client, options) {
   /** @type {Upgrade|null} */ let record = initialRecord;
   if (record && !isValidUpgradeRecord(record)) throw new Error("应用交接记录无效");
   const makeComplete =
-    (/** @type {string} */ expectedHostId, /** @type {string} */ expectedGeneration) =>
+    (
+      /** @type {string} */ expectedHostId,
+      /** @type {string} */ expectedGeneration,
+      /** @type {{ settledHandoff?: { requestId: string, hostId: string, generation: string } }} */ completeOptions = {},
+    ) =>
     async () => {
       if (
         !client.identity ||
@@ -628,6 +656,9 @@ async function ensureDesktopHost(client, options) {
         {
           generation: expectedGeneration,
           identity: options.buildIdentity,
+          ...(completeOptions.settledHandoff
+            ? { settledHandoff: completeOptions.settledHandoff }
+            : {}),
         },
         true,
       );
@@ -708,7 +739,9 @@ async function ensureDesktopHost(client, options) {
         !connectedNow &&
         record.phase === "stopping"
       ) {
-        const cleanStop = await readCleanGenerationStop(options.home, record);
+        const cleanStop =
+          (await readCleanGenerationStop(options.home, record)) ??
+          (await readSettledDesktopHandoff(options.home, record));
         if (cleanStop) {
           // 仅在离线且能取得排他 host.lock 时自动清理失效的 stopping 记录，彻底杜绝并发误删替代记录。
           try {
@@ -761,21 +794,26 @@ async function ensureDesktopHost(client, options) {
         client.generation !== record.generation &&
         client.hello?.executableDigest === targetDigest
       ) {
-        // 继任 Host 已运行目标二进制且同代干净退出证据完整：不执行无锁删除，直接允许该继任者完成正常接入与配置迁移。
-        const cleanSuccessorStop = await readCleanGenerationStop(options.home, record, {
-          liveSuccessor: true,
-        });
+        // 继任 Host 已运行目标二进制且同代干净退出证据完整（或前次接入已持久化结算证明）：不执行无锁删除，写入 settledHandoff 供后续离线时在锁内清理。
+        const cleanSuccessorStop =
+          (await readCleanGenerationStop(options.home, record, { liveSuccessor: true })) ??
+          (await readSettledDesktopHandoff(options.home, record));
         if (cleanSuccessorStop) {
           const backend = await client.request("backend.status", {}).catch(() => null);
-          const active = await readPrivate(activePath).catch(() => null);
+          const active = await readPrivate(activePath);
           if (
             backend?.owned === false &&
             (!active ||
               active.generation !== client.generation ||
               active.identity === options.buildIdentity)
           ) {
+            const settledHandoff = {
+              requestId: record.requestId,
+              hostId: record.hostId,
+              generation: record.generation,
+            };
             record = null;
-            return makeComplete(client.hostId, client.generation);
+            return makeComplete(client.hostId, client.generation, { settledHandoff });
           }
         }
       }
