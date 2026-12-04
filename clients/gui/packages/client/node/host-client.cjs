@@ -210,6 +210,11 @@ class HostClient {
   status() {
     return this.request("host.status", {});
   }
+  /** @returns {Promise<import("@areal/client/protocol").LocalHostStopStateResult>} */
+  stopState() {
+    this.requireCapability("stopStateV1");
+    return this.request("host.stopState", {});
+  }
   /** @returns {Promise<HostActivity>} */
   activity() {
     this.requireCapability("activity");
@@ -641,9 +646,7 @@ function executeHost(binary, args, options) {
     !(
       (args.length === 1 && args[0] === "--version") ||
       (args[0] === "host" &&
-        ["install", "uninstall", "service-status", "operation", "clear-offline-handoff"].includes(
-          args[1] ?? "",
-        ))
+        ["install", "uninstall", "service-status", "operation", "handoff"].includes(args[1] ?? ""))
     ) ||
     !isAbsolute(binary)
   )

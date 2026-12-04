@@ -247,3 +247,5 @@ Core 仅在已授权 MCP 连接边界解析秘密引用，敏感值只绑定声�
 回复中的本地 HTML 文件链接使用此操作，兼容历史 `file:///` 和 `file://localhost/` URI。Markdown 链接边界仅为 HTML 链接规范化本地 URI，保留文件名中的空格、非 ASCII 字符、百分号、`#` 和 `?`，不接受远程 authority；图片继续禁用 `file:` 协议。URI 中的查询与片段不参与文件路径解析，仅打开对应文档。
 
 service-host 在收到精确代际的 launcher 与 Runtime 清理证明后，将一般清理回执保存到私有服务目录的 `cleanup.json`。该回执也覆盖 owner 生命期 EOF，包含 `version`、`identity`、`owner`、`components` 和 `cleanupConfirmed`。共享 Host 核查代际、owner 及两个生命周期锁释放后才能启动后继。`crash.json` 仍仅授权既有意外 Core 退出恢复；一般清理回执不扩大该自动恢复条件。
+
+桌面交接由 Rust 在 `host/desktop-upgrade.json` 保存当前意图、旧 Host 与目标构建、原停止 ID 和已接入构建证明。每次写入持有短事务锁 `host/desktop-upgrade.lock`，原子替换后同步目录。在派发停止前保存原请求，随后在锁外执行 RPC 和等待退出。解除离线阻塞时先持交接锁，再尝试独占 `host.lock` 并重读原身份。旧交接记录及运行时 `host/desktop-build.json` 在首次提交时并入新记录。用户停止与已批准的构建替换分别恢复。继任已认证、桌面尚未确认接入时保留 `awaitingDesktopAttach`，Main 重开后核对同一交接并补交接入证明。见 [Host API](host.md)。

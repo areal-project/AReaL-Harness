@@ -1,6 +1,42 @@
 // 错误码对应的用户文案。只写一次：发生了什么、工作有没有受影响、现在能做什么。
 // 登记与动作见 renderer/src/errors/errorCopy.ts。
 export const errorMessages = {
+  "errors.DESKTOP_HANDOFF_CAPABILITY": {
+    "zh-CN": "当前后台需要用原版本安全停止，然后才能打开新版应用。",
+    en: "Stop the running background service with its original app, then open the new version.",
+  },
+  "errors.DESKTOP_HANDOFF_DEADLINE": {
+    "zh-CN": "等待后台超时。请检查原操作的进度。",
+    en: "The background service timed out. Check the progress of the original operation.",
+  },
+  "errors.DESKTOP_HANDOFF_DOWNGRADE": {
+    "zh-CN": "后台正在使用更新的版本，请打开新版应用。",
+    en: "The background service is running a newer version. Open the newer app.",
+  },
+  "errors.DESKTOP_HANDOFF_LOCKED": {
+    "zh-CN": "另一项后台操作正在保存，请稍后刷新。",
+    en: "Another background operation is saving its state. Refresh shortly.",
+  },
+  "errors.DESKTOP_HANDOFF_START_FAILED": {
+    "zh-CN": "后台启动失败。请查看诊断详情。",
+    en: "The background service could not start. Check the diagnostic details.",
+  },
+  "errors.DESKTOP_HANDOFF_PRECONDITION": {
+    "zh-CN": "无法核实后台更新条件。请查看诊断详情。",
+    en: "The app could not verify that the background service is ready to update. Check the diagnostic details.",
+  },
+  "errors.HOST_IDENTITY_CHANGED": {
+    "zh-CN": "确认期间后台已更换，请刷新后重新确认。",
+    en: "The background service changed during confirmation. Refresh and confirm again.",
+  },
+  "errors.HOST_STOP_UNSETTLED": {
+    "zh-CN": "上一次停止尚未确认，请检查原操作的进度。",
+    en: "The previous stop is unconfirmed. Check the progress of the original operation.",
+  },
+  "errors.HOST_STOP_IN_PROGRESS": {
+    "zh-CN": "后台正在停止，请稍后刷新。",
+    en: "The background service is stopping. Refresh shortly.",
+  },
   "errors.generic": {
     "zh-CN": "操作没有完成，请重试。",
     en: "That didn't work. Please try again.",

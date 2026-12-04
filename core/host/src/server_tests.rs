@@ -176,6 +176,101 @@ fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
 use crate::{Client, ProjectSource};
 
 #[tokio::test(flavor = "current_thread")]
+async fn stop_state_stays_bounded_on_authenticated_connection_with_large_status_and_stop() {
+    async fn query(reader: &mut BufReader<UnixStream>, method: &str, params: Value) -> Value {
+        wire::write(
+            reader.get_mut(),
+            &json!({"version":1,"id":method,"method":method,"params":params}),
+        )
+        .await
+        .unwrap();
+        wire::read(reader).await.unwrap().unwrap()["result"].take()
+    }
+    async fn scenario() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(schedules::tests::fixture(root.path()));
+        let (server, peer) = UnixStream::pair().unwrap();
+        let task = tokio::task::spawn_local(connection_loop(host.clone(), server));
+        let mut reader = BufReader::new(peer);
+        let hello = query(
+            &mut reader,
+            "hello",
+            json!({"authToken":host.token,"protocolVersions":[1],"capabilities":[]}),
+        )
+        .await;
+        assert!(
+            hello["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("stopStateV1"))
+        );
+        let expected = |state: &str| json!({"hostId":host.identity.host_id,"generation":host.identity.generation,"state":state});
+        assert_eq!(
+            query(&mut reader, "host.stopState", json!({})).await,
+            expected("attachable")
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        let gate = host.gate("project").unwrap().write_owned().await;
+        let input: Stop = serde_json::from_value(json!({"requestId":id,"expectedGeneration":host.identity.generation,"strategy":"ifIdle"})).unwrap();
+        let stopping = host.stop_host(input);
+        tokio::pin!(stopping);
+        assert!(futures_util::poll!(&mut stopping).is_pending());
+        assert_eq!(
+            query(&mut reader, "host.stopState", json!({})).await,
+            expected("stopping")
+        );
+        drop(gate);
+        assert_eq!(stopping.await.unwrap()["state"], "completed");
+        let mut receipt = host.receipt(&id).unwrap().unwrap();
+        receipt.receipt["state"] = json!("settlementIncomplete");
+        let registration = host.slots.borrow()["project"].registration.clone();
+        let mut targets = Vec::new();
+        for index in 0..4096 {
+            let project_id = format!("project-{index}");
+            let registered = ProjectRegistration {
+                project_id: project_id.clone(),
+                workspace: root.path().join("workspaces").join(&project_id),
+                data_dir: host.home.join("data").join(&project_id),
+                ..registration.clone()
+            };
+            targets.push(json!({"projectId":project_id,"serviceId":Host::service_id(&registered),"serviceGeneration":uuid::Uuid::new_v4().to_string(),"requestId":uuid::Uuid::new_v4().to_string(),"dispatch":"started"}));
+            host.slots
+                .borrow_mut()
+                .insert(project_id, Slot::imported(registered));
+        }
+        receipt.receipt["projects"] = json!(targets);
+        assert!(serde_json::to_vec(&host.status().await).unwrap().len() > wire::MAX_FRAME);
+        host.save_host_stop(&id, &receipt.digest, &receipt.receipt)
+            .unwrap();
+        for path in [
+            wire::operation_path(&host.home, &id),
+            host.home.join("host/stop.json"),
+        ] {
+            assert!(std::fs::metadata(path).unwrap().len() > 256 * 1024);
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                query(&mut reader, "host.stopState", json!({})).await,
+                expected("unsettled")
+            );
+        }
+        let other = uuid::Uuid::new_v4().to_string();
+        let input = serde_json::from_value(json!({"requestId":other,"expectedGeneration":host.identity.generation,"strategy":"ifIdle"})).unwrap();
+        assert!(
+            host.stop_host(input)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("stopInProgress")
+        );
+        assert!(host.receipt(&other).unwrap().is_none());
+        drop(reader);
+        task.await.unwrap().unwrap();
+    }
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn concurrent_activity_observations_do_not_make_an_idle_project_unknown() {
     Box::pin(tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
@@ -389,6 +484,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         )])),
         stop: RefCell::new(None),
         host_stop_gate: Mutex::new(()),
+        stop_admission: Default::default(),
         clients: Default::default(),
         changes,
         exit: Notify::new(),
@@ -1210,7 +1306,7 @@ async fn host_stop_waits_for_live_activation_before_classifying_pending_admissio
         for path in [&home,&home.join("host/operations"),&home.join("host/projects")] {storage::private_dir(path).unwrap();}
         let mut slots=BTreeMap::new();
         slots.insert("project".into(),Slot::imported(ProjectRegistration {project_id:"project".into(),workspace:root.path().into(),data_dir:home.join("data"),source:ProjectSource::Cli,default_binding:false}));
-        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),host_stop_gate:Mutex::new(()),clients: Default::default(),changes,exit:Notify::new(),migration:crate::migration::Migration::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
+        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),migration:crate::migration::Migration::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let activation=uuid::Uuid::new_v4().to_string();
         let mut record=Operation {digest:"fixture".into(),receipt:json!({"requestId":activation,"method":"project.ensure","projectId":"project","state":"acceptedPending"}),evidence:Value::Null};
         storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
@@ -1235,7 +1331,7 @@ async fn stop_barrier_closes_pre_admission_awaits_and_reconciliation_observes_bu
         let workspace=root.path().join("workspace");std::fs::create_dir(&workspace).unwrap();let workspace=workspace.canonicalize().unwrap();
         let mut slots=BTreeMap::new();
         for id in ["a","b","c"] {slots.insert(id.into(),Slot::imported(ProjectRegistration {project_id:id.into(),workspace:workspace.clone(),data_dir:home.join(id),source:ProjectSource::Cli,default_binding:false}));}
-        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),host_stop_gate:Mutex::new(()),clients: Default::default(),changes,exit:Notify::new(),migration:crate::migration::Migration::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
+        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),migration:crate::migration::Migration::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let registration=host.slots.borrow()["b"].registration.clone();storage::private_dir(&registration.data_dir).unwrap();let instance=Host::service_id(&registration);let directory=storage::registry(&home,&instance).unwrap();storage::private_dir(&directory).unwrap();
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","owner":host.owner(),"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();storage::write(&directory.join("service.json"),&service).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:service.identity.clone(),owner:service.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
         let activation=uuid::Uuid::new_v4().to_string();let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":activation,"method":"project.ensure","projectId":"b","state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":host.owner(),"registration":registration,"previousService":null})};storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
@@ -1478,6 +1574,7 @@ async fn restored_host_does_not_settle_an_old_relay_without_original_exit_eviden
         slots: RefCell::new(BTreeMap::new()),
         stop: RefCell::new(None),
         host_stop_gate: Mutex::new(()),
+        stop_admission: Default::default(),
         clients: Default::default(),
         changes,
         exit: Notify::new(),
@@ -1528,6 +1625,7 @@ async fn interrupted_host_stop_preparation_recovers_without_replaying_stop() {
         slots: RefCell::new(BTreeMap::new()),
         stop: RefCell::new(None),
         host_stop_gate: Mutex::new(()),
+        stop_admission: Default::default(),
         clients: Default::default(),
         changes,
         exit: Notify::new(),
@@ -1750,6 +1848,7 @@ async fn reconcile_preserves_settled_blocked_and_closes_not_started_crash_window
                 slots: RefCell::new(BTreeMap::new()),
                 stop: RefCell::new(None),
                 host_stop_gate: Mutex::new(()),
+                stop_admission: Default::default(),
                 clients: Default::default(),
                 changes,
                 exit: Notify::new(),

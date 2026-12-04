@@ -46,6 +46,14 @@ pub enum WebCommand {
         device_id: String,
     },
 }
+#[derive(Clone, clap::ValueEnum)]
+pub enum HandoffAction {
+    Advance,
+    Complete,
+    InspectAttach,
+    InspectOffline,
+    ClearOffline,
+}
 #[derive(Subcommand)]
 pub enum HostCommand {
     /// 冻结原项目的只读历史并导出离线 HTML；不启动 Host、Core 或 Runtime。
@@ -75,6 +83,16 @@ pub enum HostCommand {
         /// 等待旧 Host 释放独占锁，供已结算的桌面交接启动使用。
         #[arg(long, hide = true, conflicts_with = "managed")]
         wait_for_lock: bool,
+    },
+    /// 推进桌面交接，或确认 Electron 实际附着的 Host 代际。
+    Handoff {
+        action: HandoffAction,
+        #[arg(long, default_value = "{}")]
+        input: String,
+        #[arg(long, default_value_t = 30000)]
+        deadline_ms: u64,
+        #[arg(long)]
+        json: bool,
     },
     /// 在排他 host.lock 内核对身份后清理离线桌面交接阻塞记录。
     #[command(hide = true)]
@@ -316,6 +334,24 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 )
                 .await?
         }
+        HostCommand::Handoff {
+            action,
+            input,
+            deadline_ms,
+            ..
+        } => match serde_json::from_str(&input) {
+            Ok(params) if input.len() <= 16 * 1024 => {
+                areal_host::handoff::execute(
+                    action.to_possible_value().unwrap().get_name(),
+                    params,
+                    deadline_ms,
+                )
+                .await
+            }
+            _ => {
+                serde_json::json!({"status":"error","code":"DESKTOP_HANDOFF_PRECONDITION","message":"Expected a JSON input of at most 16 KiB"})
+            }
+        },
         HostCommand::ClearOfflineHandoff {
             request_id,
             host_id,

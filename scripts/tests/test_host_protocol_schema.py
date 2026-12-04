@@ -60,6 +60,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
                 "plugins.rs",
                 "bots.rs",
                 "loopback.rs",
+                "diagnostics.rs",
             ):
                 target = root / "core/host/src" / name
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +105,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
                 GEN.SCHEMA,
                 Path("core/host/src/server.rs"),
                 Path("core/host/src/loopback.rs"),
+                Path("core/host/src/diagnostics.rs"),
                 Path("core/host/src/subscription/host.rs"),
                 Path("core/host/src/gateway/session.rs"),
                 Path("core/host/src/gateway/shared_reads.rs"),
@@ -190,6 +192,11 @@ for (const transport of ['local','remote','loopback']) {
   }
 }
 const canonicalUuid = '01234567-89ab-cdef-0123-456789abcdef';
+const stopState = {hostId:canonicalUuid,generation:canonicalUuid,state:'attachable'};
+for (const state of ['attachable','stopping','unsettled']) validate('#/$defs/LocalHostStopStateResult',{...stopState,state});
+for (const override of [{projects:[]},{state:'other'},{hostId:'x'.repeat(37)},{generation:''}]) {
+  validate('#/$defs/LocalHostStopStateResult',{...stopState,...override},false);
+}
 const projectStatus = {registration:{projectId:'project',workspace:'/isolated/project',dataDir:'/isolated/data',source:{kind:'cli'},defaultBinding:true},state:'stopped'};
 validate('#/$defs/ProjectStatus', {...projectStatus,usesSharedModelConfig:true});
 validate('#/$defs/ProjectStatus', {...projectStatus,usesSharedModelConfig:false});

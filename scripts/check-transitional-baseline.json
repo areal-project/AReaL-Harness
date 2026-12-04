@@ -4,7 +4,6 @@
   "clients/gui/app/src/core/main.cjs": 1,
   "clients/gui/app/src/core/relay-legacy-guard.cjs": 5,
   "clients/gui/app/src/core/service-client.cjs": 1,
-  "clients/gui/app/src/core/service-control.cjs": 3,
   "clients/gui/app/src/main.cjs": 3,
   "clients/gui/packages/browser-automation/acceptance/navigation-benchmark.cjs": 6,
   "clients/gui/packages/browser-automation/src/upstream/browser/browserCommandPageHandlers.ts": 1,

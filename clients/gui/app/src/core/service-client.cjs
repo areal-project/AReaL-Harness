@@ -3,7 +3,7 @@
 const { commandSemantics, desktopError } = require("@areal/workbench/desktop-contract");
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const { createHash, randomUUID } = require("node:crypto");
-const { mkdir, open, readFile, realpath, rm } = require("node:fs/promises");
+const { mkdir, open, realpath } = require("node:fs/promises");
 const { constants: fsConstants } = require("node:fs");
 const { join } = require("node:path");
 const { HostClient, executeHost } = require("@areal/client/node");
@@ -26,7 +26,7 @@ const {
   readGuiProcessResponse,
 } = require("./gui-resource-contract.cjs");
 const lifecycleControl = require("./service-control.cjs");
-const { desktopKind, needsOriginalCheck } = lifecycleControl;
+const { needsOriginalCheck } = lifecycleControl;
 const { checkHostPrerequisites } = require("./host-prerequisites.cjs");
 /** @param {number} ms */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -91,11 +91,12 @@ class SharedCoreBackend {
     this.disposed = undefined;
     /** @type {string|undefined} */
     this.identity = undefined;
-    /** @type {unknown} */
-    this.controlState = undefined;
-    this.controlCorrupt = false;
-    this.controlForeign = false;
-    this.unidentifiedStop = false;
+    this.referencesLoaded = false;
+    this.stoppedByUser = false;
+    /** @type {(Error & {code:string})|null} */
+    this.controlIssue = null;
+    /** @type {Promise<Record<string,unknown>|null>|undefined} */
+    this.controlRead = undefined;
     /** @type {{requestId:string,hostId:string,generation:string,phase?:string}|null} */
     this.offlineHandoff = null;
     /** @type {string|null|undefined} */
@@ -179,6 +180,8 @@ class SharedCoreBackend {
     this.hostStopInFlight = undefined;
     /** @type {Map<string,Receipt>} */
     this.lifecycleReceipts = new Map();
+    /** @type {{hostId:string,generation:string}|null} */
+    this.stayStoppedTarget = null;
   }
   get saved() {
     return this.value.projects;
@@ -347,7 +350,7 @@ class SharedCoreBackend {
   }
   /** @param {string} projectId @param {string} threadId */
   async ensureBrowserThread(projectId, threadId) {
-    if (!this.nativeBrowserEpoch) await this.init();
+    if (!this.nativeBrowserEpoch) await this.init({ resumeStopped: false });
     const epoch = this.nativeBrowserEpoch;
     const scope = await this.nativeBrowserCall("browser.scope", { projectId, threadId });
     if (!epoch || this.nativeBrowserEpoch !== epoch || this.disposed)
@@ -480,8 +483,8 @@ class SharedCoreBackend {
       !this.hostReferences.size &&
       !this.status.connected &&
       !this.serviceExited &&
-      !["stopped", "unconfirmed"].some((state) => state === this.controlState) &&
-      !this.status.stopReport
+      !this.stoppedByUser &&
+      !this.controlIssue
     );
   }
   scheduleReconnect() {
@@ -518,43 +521,44 @@ class SharedCoreBackend {
   get controlPath() {
     return join(this.app.getPath("userData"), "service-control.json");
   }
-  /**
-   * 显式区分四种控制文件状态：
-   * - 缺失（ENOENT）：返回 `null`
-   * - 有效当前 home：返回合法控制对象（含 `references` / `state`）
-   * - 有效他目录 home：返回 `{ foreignControl: true, home }`
-   * - 损坏（含 `{}`、缺少 `home`、字段结构非法或 JSON 语法错误）：返回 `{ corruptControl: true }`
-   * @returns {Promise<Record<string,unknown>|null>}
-   */
-  async readControl() {
+  readControl() {
+    return (this.controlRead ??= this.readControlFile().finally(() => {
+      this.controlRead = undefined;
+    }));
+  }
+  /** @returns {Promise<Record<string,unknown>|null>} */
+  async readControlFile() {
+    let control;
     try {
-      /** @type {unknown} */
-      const control = JSON.parse(await readFile(this.controlPath, "utf8"));
-      if (
-        !record(control) ||
-        typeof control.home !== "string" ||
-        !control.home.trim() ||
-        !lifecycleControl.isValidCurrentControlRecord(control)
-      ) {
-        return { corruptControl: true };
-      }
-      let currentHome = this.home;
-      try {
-        currentHome = await realpath(this.home);
-      } catch {
-        currentHome = this.home;
-      }
-      if (control.home !== currentHome) {
-        return { foreignControl: true, home: control.home };
-      }
-      return control;
+      control = await lifecycleControl.readControlJson(this.controlPath);
     } catch (error) {
-      if (desktopError(error).code === "ENOENT") return null;
+      return desktopError(error).code === "ENOENT" ? null : { corruptControl: true };
+    }
+    try {
+      if (!record(control)) return { corruptControl: true };
+      const home = await realpath(this.home).catch(() => this.home);
+      return await lifecycleControl.importControl(this, control, home);
+    } catch {
       return { corruptControl: true };
     }
   }
-  /** @param {{automatic?:boolean}} [options] @returns {Promise<void>} */
-  async init({ automatic = false } = {}) {
+  assertDesktopAvailable() {
+    if (this.controlIssue) throw this.controlIssue;
+    if (this.stoppedByUser)
+      throw Object.assign(new Error("后台已停止，请先显式重新连接。"), {
+        code: "LIFECYCLE_INCOMPLETE",
+      });
+    const pending = [...this.lifecycleReferences.values()].find(
+      (ref) => ref.kind === "originalRequest",
+    );
+    if (pending)
+      throw Object.assign(new Error("原后台操作仍待确认，请检查原请求。"), {
+        code: "LIFECYCLE_INCOMPLETE",
+        requestId: pending.requestId,
+      });
+  }
+  /** @param {{automatic?:boolean,resumeStopped?:boolean}} [options] @returns {Promise<void>} */
+  async init({ automatic = false, resumeStopped = !automatic } = {}) {
     if (this.disposed) throw new Error("GUI 连接已关闭");
     if (this.updateInFlight) {
       if (automatic) return;
@@ -571,19 +575,17 @@ class SharedCoreBackend {
     this.connecting = (async () => {
       const control = await this.readControl();
       if (this.disposed) throw new Error("GUI 连接已关闭");
-      if (control && "corruptControl" in control && control.corruptControl === true) {
-        this.controlCorrupt = true;
+      this.loadReferences(control);
+      if (this.controlIssue) {
         this.connectionState = {
           state: "unavailable",
           recovery: "check",
-          message: lifecycleControl.corruptControlMessage,
+          message: this.controlIssue.message,
         };
         this.onChange();
         return;
       }
-      this.controlCorrupt = false;
-      this.loadReferences(control);
-      if (automatic && this.controlState === "stopped") {
+      if (!resumeStopped && this.stoppedByUser) {
         this.connectionState = {
           state: "unavailable",
           message: "后台服务已停止，可按需重新连接",
@@ -593,9 +595,9 @@ class SharedCoreBackend {
       }
       if (
         this.status.connected &&
+        !this.stoppedByUser &&
         !this.lifecycleReferences.size &&
-        !this.hostReferences.size &&
-        !this.unidentifiedStop
+        !this.hostReferences.size
       )
         return;
       this.clearReconnect();
@@ -603,14 +605,6 @@ class SharedCoreBackend {
       this.verifiedDesktopHost = undefined;
       this.connectionState = { state: "connecting" };
       this.onChange();
-      if (this.unidentifiedStop) {
-        this.connectionState = {
-          state: "unavailable",
-          recovery: "check",
-          message: lifecycleControl.originalDesktopMessage,
-        };
-        return;
-      }
       let reconnectHost = false;
       /** @type {{hostId:string,generation:string}|undefined} */
       let stoppedGeneration;
@@ -643,57 +637,33 @@ class SharedCoreBackend {
       }
       if (this.lifecycleReferences.size) {
         await this.checkLifecycle();
-        const completedStop =
-          this.lifecycleReferences.size > 0 &&
-          [...this.lifecycleReferences.values()].every(
-            (reference) =>
-              reference.kind === "stopDesktop" &&
-              this.lifecycleReceipts.get(reference.requestId)?.phase === "completed",
-          );
-        const completedUpdate =
-          this.lifecycleReferences.size > 0 &&
-          [...this.lifecycleReferences.values()].every(
-            (reference) =>
-              reference.kind === "updateDesktop" &&
-              this.lifecycleReceipts.get(reference.requestId)?.phase === "completed",
-          );
-        // 更新意图包含新界面重开；本次启动失败和明确停止仍须用户主动重试。
-        if (
-          (completedUpdate && (!automatic || this.backendUpdate?.state !== "failed")) ||
-          (!automatic && completedStop)
-        ) {
-          this.lifecycleReferences.clear();
-          this.lifecycleReceipts.clear();
-          await this.persistReferences();
-        } else {
-          if (!this.status.connected)
-            this.connectionState = {
-              state: "unavailable",
-              recovery: "check",
-              message: "原后台暂不可连接，操作引用已保留。请检查原请求，不会自动启动或重发。",
-            };
+        if (!resumeStopped && this.stoppedByUser) {
+          this.connectionState = {
+            state: "unavailable",
+            message: "后台服务已停止，可按需重新连接",
+          };
           return;
         }
+        if (this.status.connected) return;
       }
       this.reconnectBlocked = false;
+      const effectiveStoppedGeneration =
+        stoppedGeneration ??
+        (!automatic && this.stayStoppedTarget ? this.stayStoppedTarget : undefined);
       await this.initialize({
         recover: automatic,
-        ...(stoppedGeneration ? { upgradeOptions: { stoppedGeneration } } : {}),
+        ...(effectiveStoppedGeneration
+          ? { upgradeOptions: { stoppedGeneration: effectiveStoppedGeneration } }
+          : {}),
       });
       if (reconnectHost) {
         this.hostReferences.clear();
         this.hostReceipts.clear();
         this.hostStopResources.clear();
-        await this.persistReferences();
       }
-      if (
-        !this.lifecycleReferences.size &&
-        !this.hostUpdateReference &&
-        !this.controlCorrupt &&
-        !this.controlForeign
-      ) {
-        await rm(this.controlPath, { force: true });
-        this.controlState = null;
+      if (reconnectHost || this.stoppedByUser) {
+        this.stoppedByUser = false;
+        await this.persistReferences();
       }
     })()
       .catch(
@@ -818,17 +788,18 @@ class SharedCoreBackend {
     try {
       this.setStartupStage("host");
       trace?.advance("ensure_host");
-      const completeUpgrade = await ensureDesktopHost(source.client, {
-        home: options.hostHome,
-        binary: options.binary,
-        buildIdentity,
-        closed: () => this.disposed === true,
-        allowDeferred: true,
-        reconcileOnly: recover === true,
-        ...(sourceSpec ? { source: sourceSpec } : {}),
-        ...upgradeOptions,
-      });
-      source.client.close();
+      const completeUpgrade = this.lifecycleReferences.size
+        ? await this.attachForRecovery(source.client, options.hostHome, binary)
+        : await ensureDesktopHost(source.client, {
+            home: options.hostHome,
+            binary: options.binary,
+            buildIdentity,
+            closed: () => this.disposed === true,
+            allowDeferred: true,
+            reconcileOnly: recover === true,
+            ...(sourceSpec ? { source: sourceSpec } : {}),
+            ...upgradeOptions,
+          });
       if (completeUpgrade.deferred) {
         if (!completeUpgrade.hostId || !completeUpgrade.generation)
           throw new Error("延后接入缺少原后台身份");
@@ -847,11 +818,12 @@ class SharedCoreBackend {
       await this.connectNativeBrowser(source, prepared.options);
       await this.connectNativeShell(source);
       if (
-        completeUpgrade.deferred &&
-        (this.verifiedDesktopHost?.hostId !== completeUpgrade.hostId ||
-          this.verifiedDesktopHost?.generation !== completeUpgrade.generation)
+        this.verifiedDesktopHost?.hostId !== completeUpgrade.hostId ||
+        this.verifiedDesktopHost?.generation !== completeUpgrade.generation
       )
-        throw new Error("延后接入期间后台代际发生变化，请重新连接");
+        throw new Error("接入期间后台代际发生变化，请重新连接");
+      trace?.advance("complete_upgrade");
+      await completeUpgrade();
       this.status = { connected: true };
       this.connectionState = { state: "ready" };
       this.clearReconnect();
@@ -862,8 +834,7 @@ class SharedCoreBackend {
       }
       this.lifecycleError = null;
       this.offlineHandoff = null;
-      trace?.advance("complete_upgrade");
-      await completeUpgrade();
+      this.stayStoppedTarget = null;
       this.backendUpdate = completeUpgrade.deferred
         ? {
             state: "pending",
@@ -872,6 +843,7 @@ class SharedCoreBackend {
           }
         : undefined;
     } catch (error) {
+      if (record(error) && error.code === "DESKTOP_HANDOFF_CANCELED") throw error;
       this.closeNativeBrowser();
       this.status.connected = false;
       if (
@@ -891,11 +863,41 @@ class SharedCoreBackend {
       } else {
         this.offlineHandoff = null;
       }
+      const recovery = record(error) && record(error.recovery) ? error.recovery : null;
+      const stoppedOp =
+        recovery?.reason === "stayStopped" && record(recovery.operation)
+          ? recovery.operation
+          : null;
+      this.stayStoppedTarget =
+        stoppedOp &&
+        typeof stoppedOp.hostId === "string" &&
+        typeof stoppedOp.generation === "string"
+          ? { hostId: stoppedOp.hostId, generation: stoppedOp.generation }
+          : null;
       throw error;
     } finally {
       this.setStartupStage(undefined);
       source.close();
     }
+  }
+  /** 未决引用只准入已运行且可接入的 Host，禁止启动、切代或重新派发旧操作。
+   * @param {InstanceType<typeof HostClient>} client @param {string} home @param {string} binary */
+  async attachForRecovery(client, home, binary) {
+    await client.connect(home);
+    const { hostId, generation } = client;
+    const check = async () => {
+      if (client.hostId !== hostId || client.generation !== generation)
+        throw new Error("接入期间后台代际发生变化");
+      await require("@areal/client/desktop-upgrade").requireDesktopHostAttachable(client, binary);
+    };
+    await check();
+    return Object.assign(check, {
+      hostId,
+      generation,
+      deferred: true,
+      kind: /** @type {const} */ ("unresolved"),
+      reason: "原后台操作仍待核对。",
+    });
   }
   /** @param {string} sourceId @param {{isEncryptionAvailable:()=>boolean,decryptString:(value:Buffer)=>string,getSelectedStorageBackend?:()=>string}} [encryption] */
   // 过渡：到 0.2.0 删（Cloud 旧密文一次导入完成后移除）。
@@ -955,7 +957,7 @@ class SharedCoreBackend {
   }
   /** @param {string} path @returns {Promise<unknown>} */
   async addProject(path) {
-    if (!this.nativeBrowserEpoch) await this.init();
+    if (!this.nativeBrowserEpoch) await this.init({ resumeStopped: false });
     const epoch = this.nativeBrowserEpoch;
     const result = await this.nativeBrowserCall("worktree.project.add", { root: path });
     if (!epoch || this.nativeBrowserEpoch !== epoch || this.disposed)
@@ -973,7 +975,7 @@ class SharedCoreBackend {
   }
   /** @param {Record<string,unknown>} identity */
   async browserClaim(identity) {
-    this.assertLifecycleScope("browserClaim");
+    this.assertLifecycleScope("browserClaim", identity);
     if (typeof identity.projectId === "string" && typeof identity.threadId === "string") {
       const scope = this.nativeBrowserScope(identity.projectId, identity.threadId);
       if (scope) {
@@ -1135,6 +1137,7 @@ class SharedCoreBackend {
     if (!this.options.binary || !this.options.hostHome) throw new Error("Host 程序尚未配置");
     if (operation !== "status") {
       if (!this.hostUpdateReference) this.loadReferences(await this.readControl());
+      this.assertDesktopAvailable();
       if (this.hostUpdateInFlight || this.hostUpdateReference)
         throw new Error("请先核查原升级请求，再更改登录自启");
       for (const reference of this.hostReferences.values()) {
@@ -1359,6 +1362,7 @@ class SharedCoreBackend {
   /** @param {'ifIdle'|'cancel'} strategy @param {string} [requestId] @param {{home:string,hostId:string,generation:string}} [expectedTarget] @returns {Promise<HostLifecycleResult>} */
   async submitHostStop(strategy, requestId, expectedTarget) {
     this.loadReferences(await this.readControl());
+    if (this.controlIssue) throw this.controlIssue;
     if (requestId && !uuid(requestId)) throw new Error("Host 请求身份无效");
     const latest = [...this.hostReferences.values()].at(-1);
     const original = requestId
@@ -1385,6 +1389,7 @@ class SharedCoreBackend {
         current.close();
       }
     }
+    this.assertDesktopAvailable();
     if (
       requestId &&
       (this.lifecycleReferences.has(requestId) || this.lifecycleReceipts.has(requestId))
@@ -1406,6 +1411,10 @@ class SharedCoreBackend {
         throw Object.assign(new Error("后台身份在确认期间发生变化，请重新确认后再操作"), {
           code: "HOST_IDENTITY_CHANGED",
         });
+      await require("@areal/client/desktop-upgrade").requireDesktopHostAttachable(
+        client,
+        this.options.binary,
+      );
       const reference = {
         kind: /** @type {const} */ ("stopHost"),
         requestId: requestId ?? randomUUID(),
@@ -1472,7 +1481,7 @@ class SharedCoreBackend {
   loadReferences(control) {
     return lifecycleControl.loadReferences.call(this, control);
   }
-  /** @param {Reference} reference @param {boolean} [reconcile] @returns {Promise<Receipt>} */
+  /** @param {Reference} reference @param {boolean} [reconcile] @returns {Promise<Receipt|null>} */
 
   readLifecycle(reference, reconcile = true) {
     return lifecycleControl.readLifecycle.call(this, reference, reconcile);
@@ -1507,10 +1516,7 @@ class SharedCoreBackend {
       }
       await this.checkLifecycle();
       const recoveryState = lifecycleControl.classifyRecoveryState.call(this);
-      if (recoveryState.kind === "legacyBlock")
-        throw Object.assign(new Error(lifecycleControl.originalDesktopMessage), {
-          code: "LIFECYCLE_INCOMPLETE",
-        });
+      if (recoveryState.kind === "blockedControl") throw recoveryState.issue;
       if (recoveryState.kind === "unconfirmedHostStop")
         throw new Error("原 Host 操作仍待确认，请继续检查原请求；不会重发");
       if (recoveryState.kind === "pendingLifecycle") {
@@ -1526,21 +1532,6 @@ class SharedCoreBackend {
           )
         )
           throw new Error("原后台操作仍待确认，请继续检查原请求；不会重发");
-        const completedStop =
-          pending.length &&
-          pending.every(
-            (reference) =>
-              reference.kind === "stopDesktop" &&
-              this.lifecycleReceipts.get(reference.requestId)?.phase === "completed",
-          );
-        if (completedStop) {
-          await this.init();
-          return this.status.connected || this.connectionState.state !== "unavailable"
-            ? { recovered: true }
-            : { recovered: false, lifecycle: this.lifecycleProjection() };
-        }
-        // Other current-protocol operations retain their explicit stop/update
-        // actions. A resource inspection must not introduce a new update intent.
         return { recovered: false, lifecycle: this.lifecycleProjection() };
       }
       if (recoveryState.kind === "offlineHandoff" || (!this.status.connected && confirmedTarget)) {
@@ -1597,6 +1588,7 @@ class SharedCoreBackend {
   async checkLifecycle() {
     this.loadReferences(await this.readControl());
     this.clearReconnect();
+    if (this.controlIssue) return this.lifecycleProjection();
     for (const reference of Array.from(this.hostReferences.values()))
       await this.readHostStop(reference);
     if (
@@ -1635,20 +1627,10 @@ class SharedCoreBackend {
             code: "LIFECYCLE_BLOCKED",
           });
         this.loadReferences(await this.readControl());
-        const pending = [...this.lifecycleReferences.values()].find(
-          (reference) =>
-            reference.kind === "updateDesktop" &&
-            this.lifecycleReceipts.get(reference.requestId)?.phase !== "blocked",
-        );
+        this.assertDesktopAvailable();
         let result;
-        if (pending) {
-          await this.checkLifecycle();
-          const operation = this.lifecycleReceipts.get(pending.requestId);
-          if (operation?.phase === "completed" || (operation && needsOriginalCheck(operation)))
-            result = { stopped: operation?.phase === "completed", operation };
-        }
         // 优先核对既有 Host 停止引用，避免在同一代际发起并发停止。
-        if (!result && this.hostReferences.size) {
+        if (this.hostReferences.size) {
           const latestHostRef = [...this.hostReferences.values()].at(-1);
           if (
             latestHostRef &&
@@ -1672,152 +1654,48 @@ class SharedCoreBackend {
             }
           }
         }
-        // 若磁盘上已存在未结算的 desktop-upgrade.json，直接交回同一交接协调器恢复，绝不另起停止。
-        if (!result && this.options.hostHome) {
-          const hasUpgradeRecord = await readFile(
-            join(this.options.hostHome, "host", "desktop-upgrade.json"),
-            "utf8",
-          )
-            .then(() => true)
-            .catch(() => false);
-          if (hasUpgradeRecord) {
-            this.backendUpdate = { state: "applying" };
-            this.reconnectBlocked = true;
-            this.connectionState = { state: "connecting" };
-            this.onChange();
-            await this.initialize({
-              recover: false,
-              upgradeOptions: { allowDeferred: false },
-            });
-            this.controlState = null;
-            this.reconnectBlocked = false;
-            if (this.backendUpdate?.state !== "pending") this.backendUpdate = undefined;
-            this.onChange();
-            return { stopped: true };
-          }
-        }
         if (!result) {
-          if (!this.options.binary) throw new Error("Core 程序路径不可用");
-          // 先只读探测当前 Host 身份与活动；确认空闲时走静默 ifIdle，无需弹窗打扰用户。
-          /** @type {{home:string,hostId:string,generation:string}|undefined} */
-          let observed;
-          /** @type {import('@areal/client/node').HostActivity|null} */
-          let activity = null;
-          if (this.options.hostHome) {
-            const probeClient = new HostClient();
-            try {
-              await probeClient.connect(this.options.hostHome);
-              observed = {
-                home: probeClient.home,
-                hostId: probeClient.hostId,
-                generation: probeClient.generation,
-              };
-              if (probeClient.capabilities.includes("activity")) {
-                activity = await probeClient.activity().catch(() => null);
-              }
-            } catch {
-              observed = undefined;
-              activity = null;
-            } finally {
-              probeClient.close();
-            }
-          }
-          const { isIdleActivity } = require("@areal/client/desktop-upgrade");
-          if (observed && isIdleActivity(activity)) {
-            this.backendUpdate = { state: "applying" };
-            this.onChange();
-            const idleResult = await this.requestHostStop({
-              strategy: "ifIdle",
-              expectedTarget: observed,
-            });
-            if (idleResult.stopped && idleResult.operation.phase === "completed") {
-              result = idleResult;
-            } else if (isSettledHostRefusal(idleResult.receipt)) {
-              // 探测与 ifIdle 之间新进了任务且已结算拒绝：清理该已结算引用并平滑降级到确认弹窗。
-              this.hostReferences.delete(idleResult.operation.requestId);
-              this.hostReceipts.delete(idleResult.operation.requestId);
-              await this.persistReferences();
-              activity = await this.readHostActivity().catch(() => null);
-            } else {
-              throw Object.assign(
-                new Error(
-                  require("@areal/workbench/node/native-i18n").nativeText(
-                    "lifecycle.stopIncomplete",
-                  ),
-                ),
-                {
-                  code: "LIFECYCLE_INCOMPLETE",
-                  operation: idleResult.operation,
-                },
-              );
-            }
-          }
-          if (!result) {
-            if (!notify)
-              throw Object.assign(
-                new Error(
-                  require("@areal/workbench/node/native-i18n").nativeText(
-                    "lifecycle.confirmationRequired",
-                  ),
-                ),
-                { code: "LIFECYCLE_CONFIRMATION_REQUIRED" },
-              );
-            result = await require("./host-quit.cjs").confirmHostStop(
-              this,
-              notify,
-              () => {
-                this.backendUpdate = { state: "applying" };
-                this.onChange();
-              },
-              {
-                expectedTarget: observed,
-                activity,
-                mode: "update",
-              },
-            );
-          }
-        }
-        if (!("stopped" in result) || !result.stopped) {
-          this.backendUpdate = previousUpdate ?? { state: "pending", kind: "busy" };
+          this.backendUpdate = { state: "applying" };
           this.onChange();
-          return result;
+          try {
+            await this.initialize({
+              upgradeOptions: {
+                allowDeferred: false,
+                confirmActiveTasks: async () => {
+                  if (!notify)
+                    throw Object.assign(new Error("更新后台需要确认"), {
+                      code: "LIFECYCLE_CONFIRMATION_REQUIRED",
+                    });
+                  return require("./host-quit.cjs").askHostStop(notify, {
+                    mode: "update",
+                    activity: await this.readHostActivity().catch(() => null),
+                  });
+                },
+              },
+            });
+          } catch (error) {
+            if (!record(error) || error.code !== "DESKTOP_HANDOFF_CANCELED") throw error;
+            this.backendUpdate = previousUpdate;
+            this.onChange();
+            return { canceled: true };
+          }
+          this.backendUpdate = undefined;
+          this.onChange();
+          return { stopped: true };
         }
         this.reconnectBlocked = true;
         this.connectionState = { state: "connecting" };
         this.onChange();
-        const stoppedRef =
-          result.operation.kind === "stopHost"
-            ? this.hostReferences.get(result.operation.requestId)
-            : undefined;
-        await this.initialize(
-          stoppedRef
-            ? {
-                upgradeOptions: {
-                  stoppedGeneration: {
-                    hostId: stoppedRef.hostId,
-                    generation: stoppedRef.generation,
-                  },
-                },
-              }
-            : {},
-        );
-        if (result.operation.kind === "stopHost") {
-          // 后继连接已就绪。原回执由 Host 保留，Main 结束这一次停止的写入限制。
-          this.hostReferences.delete(result.operation.requestId);
-          this.hostReceipts.delete(result.operation.requestId);
-        }
-        for (const [requestId, reference] of this.lifecycleReferences) {
-          if (
-            desktopKind(reference.kind) &&
-            "desktopGeneration" in result.operation &&
-            reference.desktopGeneration === result.operation.desktopGeneration
-          ) {
-            this.lifecycleReferences.delete(requestId);
-            this.lifecycleReceipts.delete(requestId);
-          }
-        }
+        const stoppedRef = this.hostReferences.get(result.operation.requestId);
+        if (!stoppedRef) throw new Error("原 Host 停止引用已变化");
+        await this.initialize({
+          upgradeOptions: {
+            stoppedGeneration: { hostId: stoppedRef.hostId, generation: stoppedRef.generation },
+          },
+        });
+        this.hostReferences.delete(stoppedRef.requestId);
+        this.hostReceipts.delete(stoppedRef.requestId);
         await this.persistReferences();
-        this.controlState = null;
         this.reconnectBlocked = false;
         if (this.backendUpdate?.state !== "pending") this.backendUpdate = undefined;
         this.onChange();
@@ -1876,8 +1754,9 @@ class SharedCoreBackend {
   }
   /** @param {{keepBackground?:boolean}} [options] */
   async completeApplicationQuit({ keepBackground = false } = {}) {
+    this.loadReferences(await this.readControl());
     if (keepBackground) {
-      if (!this.options.hostHome) return;
+      if (!this.options.hostHome || this.controlIssue || this.stoppedByUser) return;
       if (
         [...this.hostReferences.values()].some(
           (reference) => this.hostReceipts.get(reference.requestId)?.state !== "completed",
@@ -1929,7 +1808,6 @@ class SharedCoreBackend {
     }
     this.lifecycleReferences.clear();
     await this.persistReferences();
-    this.controlState = null;
   }
   async waitForApplicationReady() {
     if (this.connecting) await this.connecting.catch(() => {});

@@ -646,11 +646,6 @@ export const commonMessages = {
     "zh-CN": "操作结果尚未确认，请先查看原操作状态。",
     en: "The result is not confirmed yet. Check the original action's status.",
   },
-  "backend.updateStopped": {
-    "zh-CN": "后台已退出，可在设置中继续更新。",
-    en: "The backend has exited. Continue the update in settings.",
-  },
-  "backend.stoppedConfirmed": { "zh-CN": "后台已停止。", en: "The backend has stopped." },
   "backend.operationPending": {
     "zh-CN": "正在确认后台操作的完成状态。",
     en: "Checking whether the backend action has completed.",

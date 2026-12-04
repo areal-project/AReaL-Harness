@@ -212,6 +212,62 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
     ProtectedUpdateRefs { ids, complete }
 }
 
+pub(crate) fn desktop_stop_reserved(home: &Path) -> Result<bool> {
+    Ok(!matches!(
+        reservation(home, |id| storage::read_optional(&wire::operation_path(
+            home, id
+        )))?,
+        UpdateStopReservation::None
+    ))
+}
+fn reservation(
+    home: &Path,
+    receipt: impl Fn(&str) -> Result<Option<Operation>>,
+) -> Result<UpdateStopReservation> {
+    let pending = match pending(home) {
+        Ok(Some(pending)) => pending,
+        Ok(None) => return Ok(UpdateStopReservation::None),
+        Err(_) => {
+            // 指针文件损坏时冻结冲突更新与停止，绝不放行任何 ID 进入新建停止。
+            return Ok(UpdateStopReservation::BlockedUnknown);
+        }
+    };
+    let Some(id) = pending.apply_request_id else {
+        // prepare-only 指针仍须核验原 prepare 回执结构有效，防止回执缺失或结构损坏时被静默覆盖。
+        return match receipt(&pending.prepare_request_id) {
+            Ok(Some(record))
+                if is_valid_update_receipt(&record, &pending.prepare_request_id, "prepare") =>
+            {
+                Ok(UpdateStopReservation::None)
+            }
+            Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+        };
+    };
+    let record = match receipt(&id) {
+        Ok(Some(record)) if is_valid_update_receipt(&record, &id, "apply") => record,
+        Ok(_) | Err(_) => {
+            // 原 apply 回执缺失、损坏或结构不合法时严格冻结冲突更新/停止，绝不放行给 stop_host_new()。
+            return Ok(UpdateStopReservation::BlockedUnknown);
+        }
+    };
+    if matches!(
+        record.receipt["state"].as_str(),
+        Some("completed" | "blocked")
+    ) {
+        return Ok(UpdateStopReservation::None);
+    }
+    let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
+        return Ok(UpdateStopReservation::BlockedUnknown);
+    };
+    // 仅当关联 stop 回执本身存在且结构合法时，才允许以该 stop ID 进入原回执核对路径。
+    match receipt(stop_id) {
+        Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id) => {
+            Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned()))
+        }
+        Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum UpdateStopReservation {
     /// 无未决更新占用，允许新更新与新停止。
@@ -612,52 +668,24 @@ impl Host {
         )
     }
 
+    pub(super) fn refresh_update_stop_reservation(&self) {
+        self.stop_admission.update_reserved.set(!matches!(
+            self.reserved_update_stop(),
+            Ok(UpdateStopReservation::None)
+        ));
+    }
+
     pub(super) fn reserved_update_stop(&self) -> Result<UpdateStopReservation> {
-        let pending = match pending(&self.home) {
-            Ok(Some(pending)) => pending,
-            Ok(None) => return Ok(UpdateStopReservation::None),
-            Err(_) => {
-                // 指针文件损坏时冻结冲突更新与停止，绝不放行任何 ID 进入新建停止。
-                return Ok(UpdateStopReservation::BlockedUnknown);
-            }
-        };
-        let Some(id) = pending.apply_request_id else {
-            // prepare-only 指针仍须核验原 prepare 回执结构有效，防止回执缺失或结构损坏时被静默覆盖。
-            return match self.receipt(&pending.prepare_request_id) {
-                Ok(Some(record))
-                    if is_valid_update_receipt(&record, &pending.prepare_request_id, "prepare") =>
-                {
-                    Ok(UpdateStopReservation::None)
-                }
-                Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
-            };
-        };
-        let record = match self.receipt(&id) {
-            Ok(Some(record)) if is_valid_update_receipt(&record, &id, "apply") => record,
-            Ok(_) | Err(_) => {
-                // 原 apply 回执缺失、损坏或结构不合法时严格冻结冲突更新/停止，绝不放行给 stop_host_new()。
-                return Ok(UpdateStopReservation::BlockedUnknown);
-            }
-        };
-        if matches!(
-            record.receipt["state"].as_str(),
-            Some("completed" | "blocked")
-        ) {
-            return Ok(UpdateStopReservation::None);
-        }
-        let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
-            return Ok(UpdateStopReservation::BlockedUnknown);
-        };
-        // 仅当关联 stop 回执本身存在且结构合法时，才允许以该 stop ID 进入原回执核对路径。
-        match self.receipt(stop_id) {
-            Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id) => {
-                Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned()))
-            }
-            Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
-        }
+        reservation(&self.home, |id| self.receipt(id))
     }
 
     pub(super) async fn update(&self, input: Request) -> Result<Value> {
+        let result = self.update_inner(input).await;
+        self.refresh_update_stop_reservation();
+        result
+    }
+
+    async fn update_inner(&self, input: Request) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         wire::request_id(&input.request_id)?;
         let digest = storage::digest(&serde_json::to_vec(
@@ -703,6 +731,7 @@ impl Host {
                 "reconcile original update before new intent"
             )
         );
+        let _active = matches!(input.action, Action::Apply).then(|| self.stop_admission.begin());
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"method":"host.update","hostId":self.identity.host_id,"generation":self.identity.generation,"targetVersion":input.target_version,"action":input.action,"state":"acceptedPending"});
         let target = match input.action {
             Action::Prepare => {
@@ -780,6 +809,7 @@ impl Host {
             Action::Apply => {
                 let mut pending = pending(&self.home)?.context("missing preparation")?;
                 pending.apply_request_id = Some(input.request_id.clone());
+                self.stop_admission.update_reserved.set(true);
                 storage::write(&self.home.join("host/update.json"), &pending)?;
                 let strategy = input.strategy.unwrap();
                 if !strategy.cancel() {
@@ -842,6 +872,12 @@ impl Host {
     }
 
     pub(super) async fn reconcile_update(&self, id: &str) -> Result<Value> {
+        let result = self.reconcile_update_inner(id).await;
+        self.refresh_update_stop_reservation();
+        result
+    }
+
+    async fn reconcile_update_inner(&self, id: &str) -> Result<Value> {
         let mut record = self.receipt(id)?.context("missing update receipt")?;
         if record.receipt["action"] == "prepare"
             && matches!(

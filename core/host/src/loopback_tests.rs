@@ -132,6 +132,7 @@ impl Fixture {
             slots: RefCell::new(BTreeMap::new()),
             stop: RefCell::new(None),
             host_stop_gate: Mutex::new(()),
+            stop_admission: Default::default(),
             clients: Default::default(),
             changes,
             exit: Notify::new(),

@@ -105,6 +105,7 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 | ------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`             | `protocolVersions:number[]`、`capabilities:string[]`、`authToken:string`                                         | `{version,hostId,generation,capabilities,executableVersion,executableDigest?}`                                                | `versionMismatch`                                                                     | 只读握手。重连后重做，不按可执行版本推断能力。 `executableDigest` 是启动时实际可执行文件的 SHA-256，供桌面升级核对构建身份。                                                                                                                                                       |
 | `host.status`       | `{}`                                                                                                             | `{hostId,generation,state,projects:ProjectStatus[],restartPending,stopIntent,capabilities}`                 | 无                                                                                    | 只读快照，不激活项目。                                                                                                                                                                               |
+| `host.stopState` | `{}` | `{hostId,generation,state}` | — | 需要 `stopStateV1` 能力。只读本机接入判定。 |
 | `host.activity` | `{}` | `{complete,projects:ProjectActivity[],totalActiveTasks}` | 无 | 需要 `activity` 能力。只读观察全部登记项目，不启动或停止 Core。 |
 | `host.release` | `{requestId,expectedGeneration}` | `{requestId,generation,state:"armed"}` | `generationMismatch`、`requestConflict` | 需要 `idleReleaseV1`。登记最后一个客户端断开后的按需回收策略；返回不证明后台已退出。 |
 | `projects.list`     | `{}`                                                                                                             | `{projects:ProjectRegistration[]}`                                                                          | 无                                                                                    | 只读持久登记，包含已停止项目。                                                                                                                                                                       |
@@ -116,6 +117,8 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 | `host.subscribe`    | `{}`                                                                                                             | `{subscriptionId,generation,sequence:0,status:<host.status result>}`                                        | 无                                                                                    | 每次请求在当前连接建立观察，断连释放，不停止工作。                                                                                                                                                   |
 | `host.update`       | `{requestId,expectedGeneration,action:"prepare"\|"apply",targetVersion,strategy?:"ifIdle"\|"cancel"}`            | `UpdateReceipt`                                                                                             | `updateUnavailable`、`invalidUpdateTarget`、`requestConflict`、`generationMismatch`   | `prepare` 登记已在本机安装且验证的目标。`apply` 必须携带 strategy，且目标与准备记录匹配，排空前持久化。回复丢失后只查询。不下载或执行客户端任意路径。                                                |
 | `host.updateStatus` | `{}` | `{restartPending,targetVersion,prepareRequestId,operation:UpdateReceipt\|null}` | 无 | 只读当前准备记录与原升级回执；不重新提交排空或重启。 |
+
+`host.stopState` 返回已认证连接的 `hostId`、`generation` 和 `state`。`attachable` 表示可接入，`stopping` 表示当前 Host 正在执行停止或退出，`unsettled` 表示原停止或更新停止预约仍须核对。响应仅含两个 UUID 和状态枚举，读取不刷新项目，也不展开回执。客户端在接入和发布完成前核对同一代际；新停止仍由 Host 在代际锁内重验。旧 Host 只在同代 `host.status` 明确报告 `running`、`stopIntent:false`、`restartPending:false` 且私有停止记录允许接入时放行。
 
 `host.status.state` 为 `running`、`stopping`、`stopped` 或 `crashLoopStopped`。`restartPending` 与 `stopIntent` 均为布尔值。能力是可加性的字符串，包括 `projects`、`activity`、`stopOperations`、`subscriptions`、`updates`、`legacyMigration`，只声明已实现的契约。缺少 `updates` 的 Host 在副作用前拒绝 `host.update`。Host socket 关闭后，本机发现层通过 `areal host operation` 读取持久终态回执，不启动或恢复停止操作。
 
@@ -196,7 +199,7 @@ Host 换代后，没有原子进程退出证明的未完成 Relay 目标保持 `
 
 Host 在排空前保存并 fsync 汇总目标集合与各子操作身份。停止意图禁止停止过程中的新激活。Core drain 仍负责权威空闲检查、取消与结算。Host 在冻结项目准入后取得目标集合，不承诺跨 Core 原子 drain。一个项目可能已结算，另一个才报告忙碌；Host 保持可查询并返回部分结果。空闲停止被拒绝后，只有所有已受理目标核查完成才可解除激活屏障。显式 Host 停止成功后保留耐久停止意图，防止服务管理器重启；后续显式本机启动可清除该意图。
 
-完成要求现有 Runtime 清理证明以及服务锁和 Store 锁释放，或在这些锁下核验后继代际。PID 退出和 socket 消失不足以证明。回执位于私有 home 中，不随代际清理。已知拒绝或已结算的不完整操作后可显式发起新意图；不能靠重发解决前次受理未知。
+完成要求现有 Runtime 清理证明以及服务锁和 Store 锁释放，或在这些锁下核验后继代际。PID 退出和 socket 消失不足以证明。回执位于私有 home 中，不随代际清理。Host 核对原回执并解除停止屏障后，客户端可显式发起新意图。未结算时继续查询原操作。
 
 `UpdateReceipt` 包含 `version:1`、`requestId`、`hostId`、`generation`、`targetVersion`、`action`、`state`，以及可选 `stopRequestId`、`message`。状态为 `prepared`、`acceptedPending`、`blocked`、`partial`、`admissionUnknown`、`settlementIncomplete` 或 `completed`。apply 沿用逐项目停止回执与证明要求。新 Host 保留稳定 `hostId`、更新 `generation`，并暴露原升级回执。运行中的 Turn 不原地切换二进制。
 
@@ -433,3 +436,17 @@ Host 离线时，`areal host status` 读取持久服务状态，标记 `live:fal
 `areal host run` 全生命周期持有 `host.lock`。并发竞争的输家在 macOS 退出 0，在 Linux 退出 73，systemd 配置 `RestartPreventExitStatus=73`。正常显式停止退出 0；异常失败退出非零并消耗有界重启预算。macOS 使用 `KeepAlive.SuccessfulExit=false`。持久显式停止意图禁止自动重启，新的显式本机启动可清除它。五分钟最多自动重启五次，退避 1、2、4、8、16 秒；用尽后持久化 `crashLoopStopped`。
 
 Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、Core、Runtime 清理链仍是权威。后继等待清理证明与旧锁。上述保证仅适用于 Host-owned generation，不适用于 `legacyPending`。注销、关机与休眠不保证可达。安装包、launchd、systemd、真机验收均需独立证据。
+
+## 桌面构建交接
+
+`areal host handoff advance --input '<JSON>' --deadline-ms 30000 --json` 在指定 Host home 内发现并认证当前代际。输入包含 `buildIdentity`，可选 `strategy`（`ifIdle` 或 `cancel`）、`allowDeferred`、已发布的 `source`、`reconcileOnly`、确认时的 `expectedTarget` 或显式重连的 `stoppedGeneration`。两个代际参数均包含 `hostId` 和 `generation`。总期限上限为 120 秒。每次命令输出一份 JSON。
+
+| `status` | 调用方动作 |
+| --- | --- |
+| `readyToAttach` | 核对 `hostId`、`generation`、`targetDigest`、`targetIdentity`，保留 `handoffId` 供实际附着后完成。 |
+| `deferredAttach` | 按 `kind`（`busy` 或 `unresolved`）和 `reason` 展示原因，只读附着到已发布且无待迁移凭据的旧来源。 |
+| `decision` | `activeTasks` 需要用户确认，随后以原 `expectedTarget` 和 `cancel` 调用。`offlineUnconfirmed` 需核对具体离线引用。 |
+| `reconcile` | 按原操作核对。`operation` 携带已知停止身份，`projects` 最多列 12 个子目标。受控更新可携带 `updateRequestId` 和 `stopRequestId`。 |
+| `error` | 根据 `code` 与 `message` 诊断身份冲突、版本、能力、锁、期限或启动错误。 |
+
+Electron 完成来源、工作台、原生浏览器和 Shell 附着后，通过 `areal host handoff complete --input '<JSON>' --json` 提交实际核验的 `hostId`、`generation` 和 `handoffId`。本机认证方法 `host.handoffComplete` 使用相同参数，在停止准入门内检查当前状态并提交接入证明。成功返回 `{}`，CLI 返回 `status:"completed"`。`inspect-offline` 与 `clear-offline` 分别检查和解除离线阻塞，后者接收用户确认的 `requestId`、`hostId`、`generation`。当前协议缺少原停止回执时保留 `admissionUnknown`，只允许核对原请求。

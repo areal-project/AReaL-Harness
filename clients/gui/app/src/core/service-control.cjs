@@ -2,13 +2,13 @@
 "use strict";
 const { hostReference } = require("./host-lifecycle.cjs");
 const { isDeepStrictEqual } = require("node:util");
-const { KINDS, isLifecycleReceipt } = require("@areal/workbench/desktop-contract/shared");
+const { KINDS, isLifecycleReceiptBody } = require("@areal/workbench/desktop-contract/shared");
 /** @typedef {import('@areal/workbench/desktop-contract/shared').LifecycleKind} Kind */
 /** @typedef {import('@areal/workbench/desktop-contract/shared').LifecycleMode} Mode */
 /** @typedef {{projectId:string,serviceId:string|null,generation:string|null,phase?:import('@areal/workbench/desktop-contract/shared').TargetPhase,error?:unknown}} ReferenceTarget */
 /** @typedef {{pid:number,identity:string}} DesktopIdentity */
-/** @typedef {{requestId:string,desktopGeneration:string,kind:Kind,mode:Mode,targets:ReferenceTarget[],desktop:DesktopIdentity,threadId?:string,turnId?:string,logicalProjectId?:string}} LifecycleReference */
-/** @typedef {import('@areal/workbench/desktop-contract/shared').LifecycleReceipt} LifecycleResponse */
+/** @typedef {{requestId:string,desktopGeneration:string,kind:Kind|"originalRequest",hostId?:string,generation?:string,originalKind?:string,afterExit?:"stayStopped"|"release",mode:Mode,targets:ReferenceTarget[],desktop:DesktopIdentity,threadId?:string,turnId?:string,logicalProjectId?:string}} LifecycleReference */
+/** @typedef {Omit<import('@areal/workbench/desktop-contract/shared').LifecycleReceipt,'kind'> & {kind:LifecycleReference['kind']}} LifecycleResponse */
 
 /** @param {unknown} value @returns {value is Record<string,unknown>} */
 function record(value) {
@@ -49,7 +49,10 @@ function reference(value) {
     record(value) &&
     uuid(value.requestId) &&
     uuid(value.desktopGeneration) &&
-    kind(value.kind) &&
+    (kind(value.kind) ||
+      (value.kind === "originalRequest" &&
+        typeof value.originalKind === "string" &&
+        (value.afterExit === "stayStopped" || value.afterExit === "release"))) &&
     (value.mode === "ifIdle" || value.mode === "cancel") &&
     Array.isArray(value.targets) &&
     value.targets.every(referenceTarget) &&
@@ -76,7 +79,7 @@ function readReferences(value) {
 /** @param {LifecycleReference} reference @param {unknown} value @returns {value is LifecycleResponse} */
 function lifecycleResponse(reference, value) {
   return (
-    isLifecycleReceipt(value) &&
+    isLifecycleReceiptBody(value) &&
     value.requestId === reference.requestId &&
     value.desktopGeneration === reference.desktopGeneration &&
     value.kind === reference.kind &&
@@ -85,7 +88,9 @@ function lifecycleResponse(reference, value) {
       value.targets
         .map(({ projectId, serviceId, generation }) => ({ projectId, serviceId, generation }))
         .sort((a, b) => a.projectId.localeCompare(b.projectId)),
-      reference.targets,
+      reference.targets
+        .map(({ projectId, serviceId, generation }) => ({ projectId, serviceId, generation }))
+        .sort((a, b) => a.projectId.localeCompare(b.projectId)),
     ) &&
     (reference.kind !== "interruptTurn" ||
       (value.threadId === reference.threadId && value.turnId === reference.turnId))
@@ -101,9 +106,9 @@ function readLifecycleResponse(reference, value) {
   return value;
 }
 
-const { lstat, mkdir, open, rename, rm } = require("node:fs/promises");
+const { lstat, mkdir, open, realpath, rename, rm } = require("node:fs/promises");
 const { constants } = require("node:fs");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { HostClient } = require("@areal/client/node");
 const { hostUpdateReceipt } = require("@areal/workbench/desktop-contract/desktop-control");
@@ -112,10 +117,6 @@ const { projectHostReceipt } = require("./host-lifecycle.cjs");
 /** @typedef {InstanceType<typeof import('./service-client.cjs').SharedCoreBackend>} Backend */
 /** @typedef {import('./service-control.cjs').LifecycleReference} Reference */
 /** @typedef {import('./service-control.cjs').LifecycleResponse} Receipt */
-/** @param {unknown} kind */
-const desktopKind = (kind) => kind === "stopDesktop" || kind === "updateDesktop";
-const originalDesktopMessage =
-  "旧停止记录缺少可核查的操作身份。请在原版本检查并结束后台，再打开当前版本。";
 const offlineHandoffMessage = "旧后台已停止，上次切换未完成。可重启后台继续，项目和历史不变。";
 /** @param {Pick<import("./service-control.cjs").LifecycleResponse,"phase"|"targets"> & {desktopExit?:unknown}} operation */
 const needsOriginalCheck = (operation) =>
@@ -135,24 +136,10 @@ const lifecycleMessage = (phase) =>
     completed: "后台操作已完成。",
   })[phase];
 
-/**
- * 统一的恢复状态分类器：lifecycleProjection() 与 recoverBackend() 共用同一优先级判定，
- * 彻底消除“UI 展示可恢复但后端分支被已结算引用短路”的状态分裂。
- *
- * 严格优先级（与 init() 守卫顺序一致）：
- * 1. legacyBlock: 旧协议无身份停止
- * 2. unconfirmedHostStop: 未结算的 hostReferences（必须先核对原 Host 停止，阻断任何重连与离线清理）
- * 3. pendingLifecycle: 未结算的 lifecycleReferences
- * 4. offlineHandoff: Host 已离线且存在未确认 desktop-upgrade.json（无论是否伴随已结算 hostReferences）
- * 5. settledHostStop: 无 offlineHandoff，仅余已结算 hostReferences
- * 6. idle: 无需恢复
- *
- * @this {Backend}
- */
+/** @this {Backend} */
 function classifyRecoveryState() {
-  const legacy =
-    this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2);
-  if (legacy) return { kind: /** @type {const} */ ("legacyBlock") };
+  if (this.controlIssue)
+    return { kind: /** @type {const} */ ("blockedControl"), issue: this.controlIssue };
   if (this.hostReferences.size > 0 && this.hostRecoveryState().recovery === "check")
     return { kind: /** @type {const} */ ("unconfirmedHostStop") };
   const pendingLifecycle = [...this.lifecycleReferences.values()];
@@ -200,13 +187,13 @@ function lifecycleProjection() {
     operations.push(projectHostReceipt(reference, this.hostReceipts.get(reference.requestId)));
   const latest = operations.at(-1);
   const recoveryState = classifyRecoveryState.call(this);
-  const legacy = recoveryState.kind === "legacyBlock";
+  const issue = this.controlIssue;
   const recovery =
-    recoveryState.kind === "legacyBlock"
+    recoveryState.kind === "blockedControl"
       ? {
           canRecover: false,
           projects: [],
-          message: originalDesktopMessage,
+          message: recoveryState.issue.message,
         }
       : recoveryState.kind === "offlineHandoff"
         ? {
@@ -220,13 +207,7 @@ function lifecycleProjection() {
     supported: this.status.lifecycle?.version === 2,
     operations,
     ...(recovery ? { recovery } : {}),
-    ...((latest ?? legacy)
-      ? (latest ?? {
-          phase: "admissionUnconfirmed",
-          targets: [],
-          message: originalDesktopMessage,
-        })
-      : {}),
+    ...(issue ? { phase: "admissionUnconfirmed", targets: [], message: issue.message } : latest),
     ...(this.lifecycleError ? { error: this.lifecycleError, message: this.lifecycleError } : {}),
   };
 }
@@ -234,139 +215,187 @@ function lifecycleProjection() {
 const corruptControlMessage =
   "后台控制记录（service-control.json）已损坏，已保留原文件并阻止自动启动或覆盖；请检查后台状态或导出诊断后再显式恢复。";
 
-function corruptControlError() {
-  return Object.assign(new Error(corruptControlMessage), { code: "CONTROL_CORRUPT" });
+const unidentifiedMessage = "旧停止记录缺少可核查的操作身份。请检查原后台，原文件已保留。";
+/** @param {Record<string, unknown>|null} control */
+function controlIssue(control) {
+  if (control?.corruptControl)
+    return Object.assign(new Error(corruptControlMessage), { code: "CONTROL_CORRUPT" });
+  if (control?.foreignControl)
+    return Object.assign(new Error("后台控制记录属于其他工作目录，已保留原文件。"), {
+      code: "CONTROL_FOREIGN",
+    });
+  if (control?.blockedControl)
+    return Object.assign(new Error(unidentifiedMessage), { code: "LIFECYCLE_INCOMPLETE" });
+  return null;
 }
-
-/** 校验当前 home 对应的控制文件结构是否合法，防止空对象或损坏字段绕过损坏守卫。 @param {Record<string,unknown>} control */
-function isValidCurrentControlRecord(control) {
-  if (control.version === 2 || control.version === 3) {
-    if (control.hostUpdate != null) {
-      const update = control.hostUpdate;
-      if (
-        !record(update) ||
-        !["requestId", "hostId", "generation", "targetVersion"].every(
-          (key) => typeof update[key] === "string",
-        ) ||
-        !["prepare", "apply"].includes(String(update.action))
-      )
-        return false;
+/** @param {unknown} update @returns {update is NonNullable<Backend['hostUpdateReference']>} */
+function updateReference(update) {
+  return (
+    record(update) &&
+    ["requestId", "hostId", "generation", "targetVersion"].every(
+      (key) => typeof update[key] === "string",
+    ) &&
+    (update.action === "prepare" || update.action === "apply")
+  );
+}
+const maxControlBytes = 64 * 1024 * 1024;
+/** @param {string} path */
+async function readControlJson(path) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (
+      !info.isFile() ||
+      info.size > maxControlBytes ||
+      (process.geteuid && info.uid !== process.geteuid())
+    )
+      throw new Error("无效的后台记录文件");
+    const bytes = Buffer.alloc(info.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
     }
-    try {
-      readReferences(control.references);
-    } catch {
-      return false;
-    }
-    return true;
+    if (length !== info.size) throw new Error("读取时后台记录发生变化");
+    return JSON.parse(bytes.toString("utf8", 0, length));
+  } finally {
+    await file.close();
   }
-  return control.state === "stopped" || control.state === "unconfirmed";
 }
-
+/** @param {string} path @param {Record<string,unknown>} value @param {boolean} [importing] */
+async function writeControl(path, value, importing = false) {
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const temporary = importing ? `${path}.importing` : `${path}.${randomUUID()}.tmp`;
+  if (importing) await rm(temporary, { force: true });
+  try {
+    const bytes = Buffer.from(JSON.stringify(value));
+    if (bytes.length > maxControlBytes) throw new Error("后台控制记录超过读取上限");
+    const file = await open(temporary, "wx", 0o600);
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    if (importing && !isDeepStrictEqual(await readControlJson(temporary), value))
+      throw new Error("后台控制记录未完整落盘");
+    await rename(temporary, path);
+    if (process.platform !== "win32") {
+      const dir = await open(directory, "r");
+      try {
+        await dir.sync();
+      } finally {
+        await dir.close();
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
 /** @this {Backend} */
 async function persistReferences() {
   const write = async () => {
-    if (this.controlCorrupt) throw corruptControlError();
-    let existingForeign = this.controlForeign;
-    if (typeof this.readControl === "function") {
-      const existing = await this.readControl();
-      if (existing && typeof existing === "object" && existing.corruptControl === true) {
-        this.controlCorrupt = true;
-        throw corruptControlError();
-      }
-      existingForeign = Boolean(
-        existing && typeof existing === "object" && existing.foreignControl === true,
-      );
-      this.controlForeign = existingForeign;
-    }
-    if (this.unidentifiedStop)
-      throw Object.assign(new Error(originalDesktopMessage), { code: "LIFECYCLE_INCOMPLETE" });
-    await mkdir(this.app.getPath("userData"), { recursive: true, mode: 0o700 });
-    if (!this.lifecycleReferences.size && !this.hostReferences.size && !this.hostUpdateReference) {
-      if (!existingForeign) await rm(this.controlPath, { force: true });
+    this.loadReferences(await this.readControl());
+    if (this.controlIssue) throw this.controlIssue;
+    const references = [...this.lifecycleReferences.values(), ...this.hostReferences.values()];
+    if (!references.length && !this.hostUpdateReference && !this.stoppedByUser) {
+      await rm(this.controlPath, { force: true });
       return;
     }
-    if (existingForeign) {
-      throw Object.assign(new Error("后台控制记录属于其他工作目录，已保留原文件并阻止覆盖。"), {
-        code: "CONTROL_FOREIGN",
-      });
-    }
-    const temporary = `${this.controlPath}.${randomUUID()}.tmp`;
-    try {
-      const file = await open(temporary, "wx", 0o600);
-      try {
-        await file.writeFile(
-          JSON.stringify({
-            version: 3,
-            home: this.home,
-            references: [...this.lifecycleReferences.values(), ...this.hostReferences.values()],
-            hostUpdate: this.hostUpdateReference,
-          }),
-        );
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-      await rename(temporary, this.controlPath);
-      if (process.platform !== "win32") {
-        const directory = await open(this.app.getPath("userData"), "r");
-        try {
-          await directory.sync();
-        } finally {
-          await directory.close();
-        }
-      }
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writeControl(this.controlPath, {
+      version: 4,
+      home: await realpath(this.home).catch(() => this.home),
+      references,
+      stoppedByUser: this.stoppedByUser,
+      hostUpdate: this.hostUpdateReference,
+    });
   };
   const pending = (this.referenceWrite ?? Promise.resolve()).catch(() => {}).then(write);
   this.referenceWrite = pending;
   return pending;
 }
-
-/** @this {Backend} @param {Record<string,unknown>|null} rawControl */
-function loadReferences(rawControl) {
-  if (rawControl && "corruptControl" in rawControl && rawControl.corruptControl === true) {
-    this.controlCorrupt = true;
-    throw corruptControlError();
+/** @this {Backend} @param {Record<string,unknown>|null} control */
+function loadReferences(control) {
+  this.controlIssue = controlIssue(control);
+  if (this.controlIssue || this.referencesLoaded) return;
+  this.referencesLoaded = true;
+  this.stoppedByUser = control?.stoppedByUser === true;
+  if (!control) return;
+  if (updateReference(control.hostUpdate)) this.hostUpdateReference = control.hostUpdate;
+  for (const reference of readReferences(control.references)) {
+    if (hostReference(reference)) this.hostReferences.set(reference.requestId, reference);
+    else this.lifecycleReferences.set(reference.requestId, reference);
   }
-  this.controlCorrupt = false;
-  if (rawControl && "foreignControl" in rawControl && rawControl.foreignControl === true) {
-    this.controlForeign = true;
-    this.unidentifiedStop = false;
-    this.controlState = null;
-    return;
+}
+/** 过渡：到 0.2.0 删。仅在旧文件首次读取时转换，保留 Host 导入调度抑制使用的原始回执。
+ * @param {Backend} backend @param {Record<string,unknown>} control @param {string} home
+ */
+async function importControl(backend, control, home) {
+  const invalid = { corruptControl: true };
+  if (typeof control.home !== "string" || !control.home.trim()) return invalid;
+  if (control.version === 4) {
+    if (
+      typeof control.stoppedByUser !== "boolean" ||
+      (control.hostUpdate != null && !updateReference(control.hostUpdate))
+    )
+      return invalid;
+    readReferences(control.references);
+    return control.home === home ? control : { foreignControl: true };
   }
-  this.controlForeign = false;
-  const control = record(rawControl) ? rawControl : null;
-  this.unidentifiedStop = control?.state === "unconfirmed";
-  if (control?.version === 2 || control?.version === 3) {
-    if (control.hostUpdate != null) {
-      const update = control.hostUpdate;
-      if (
-        !record(update) ||
-        !["requestId", "hostId", "generation", "targetVersion"].every(
-          (key) => typeof update[key] === "string",
-        ) ||
-        !["prepare", "apply"].includes(String(update.action))
-      )
-        throw new Error("保存的升级请求引用无效，请保留原记录并检查");
-      this.hostUpdateReference = /** @type {NonNullable<Backend['hostUpdateReference']>} */ (
-        update
-      );
+  const versioned = control.version === 2 || control.version === 3;
+  if (
+    !versioned &&
+    ((control.version !== undefined && control.version !== 1) ||
+      !["stopped", "unconfirmed"].includes(String(control.state)))
+  )
+    return invalid;
+  if (control.home !== home) return { foreignControl: true };
+  if (control.state === "unconfirmed") return { blockedControl: true };
+  if (!versioned && (control.references !== undefined || control.hostUpdate != null))
+    return invalid;
+  if (control.hostUpdate != null && !updateReference(control.hostUpdate)) return invalid;
+  let stoppedByUser = control.state === "stopped";
+  const references = [];
+  const entries = versioned ? control.references : [];
+  if (!Array.isArray(entries)) return invalid;
+  const ids = new Set();
+  for (const item of entries) {
+    if (!record(item) || ids.has(item.requestId)) return invalid;
+    ids.add(item.requestId);
+    if (item.kind !== "stopDesktop" && item.kind !== "updateDesktop") {
+      if (!(hostReference(item) || (reference(item) && kind(item.kind)))) return invalid;
+      references.push(item);
+      continue;
     }
-    for (const reference of readReferences(control.references)) {
-      if (hostReference(reference)) this.hostReferences.set(reference.requestId, reference);
-      else this.lifecycleReferences.set(reference.requestId, reference);
-    }
-    this.controlState = null;
-  } else if (control?.state === "unconfirmed") {
-    this.controlState = null;
-  } else this.controlState = control?.state ?? null;
+    const original = {
+      ...item,
+      kind: "originalRequest",
+      originalKind: item.kind,
+      afterExit: item.kind === "stopDesktop" ? "stayStopped" : "release",
+    };
+    if (!reference(original)) return invalid;
+    const receipt = await readOfflineDesktopReceipt(home, original, backend.options.hostHome).catch(
+      () => null,
+    );
+    if (receipt?.phase === "blocked") continue;
+    if (receipt?.phase === "completed") stoppedByUser ||= original.afterExit === "stayStopped";
+    else references.push(original);
+  }
+  const imported = {
+    version: 4,
+    home,
+    references,
+    hostUpdate: control.hostUpdate ?? null,
+    stoppedByUser,
+  };
+  await writeControl(backend.controlPath, imported, true);
+  return imported;
 }
 
-/** @param {string} home @param {Reference} reference */
-async function readOfflineDesktopReceipt(home, reference) {
+/** @param {string} home @param {Reference} reference @param {string} [hostHome] */
+async function readOfflineDesktopReceipt(home, reference, hostHome) {
   if (!uuid(reference.requestId)) throw new Error("原后台操作身份无效");
   const directory = join(home, "lifecycle-operations");
   try {
@@ -374,30 +403,51 @@ async function readOfflineDesktopReceipt(home, reference) {
     const dir = await lstat(directory);
     if (!dir.isDirectory() || (owner !== undefined && dir.uid !== owner))
       throw new Error("原后台回执目录不属于当前用户");
-    const file = await open(
-      join(directory, reference.requestId + ".json"),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const raw = await readControlJson(join(directory, reference.requestId + ".json"));
+    if (reference.kind !== "originalRequest") return readLifecycleResponse(reference, raw);
+    if (
+      raw?.kind !== reference.originalKind ||
+      (raw.harnessHome && raw.harnessHome !== hostHome) ||
+      (reference.hostId !== undefined && raw.hostId !== reference.hostId) ||
+      (reference.generation !== undefined && raw.generation !== reference.generation)
+    )
+      return null;
+    const receipt = readLifecycleResponse(reference, { ...raw, kind: reference.kind });
+    if (receipt.phase === "blocked" && receipt.targets.some((target) => target.phase !== "blocked"))
+      return null;
+    if (receipt.desktopError)
+      return { ...receipt, phase: /** @type {const} */ ("settlementIncomplete") };
+    if (
+      (receipt.phase !== "completed" && receipt.desktopExit !== "requested") ||
+      !["acceptedPending", "completed", "settlementIncomplete"].includes(receipt.phase) ||
+      !receipt.targets.every((target) => target.phase === "completed")
+    )
+      return receipt;
+    // 旧聚合回执只证明项目清理；原桌面进程退出才结算整个请求。
     try {
-      const stat = await file.stat();
-      if (!stat.isFile() || (owner !== undefined && stat.uid !== owner))
-        throw new Error("原后台回执不属于当前用户");
-      return readLifecycleResponse(reference, JSON.parse(await file.readFile("utf8")));
-    } finally {
-      await file.close();
+      process.kill(reference.desktop.pid, 0);
+    } catch (error) {
+      if (desktopError(error).code === "ESRCH")
+        return { ...receipt, phase: /** @type {const} */ ("completed") };
+      throw error;
     }
+    return { ...receipt, phase: /** @type {const} */ ("acceptedPending") };
   } catch (error) {
     if (desktopError(error).code === "ENOENT") return null;
     throw error;
   }
 }
 
-/** @this {Backend}  @param {Reference} reference @param {boolean} [reconcile] @returns {Promise<Receipt>} */
+/** @this {Backend}  @param {Reference} reference @param {boolean} [reconcile] @returns {Promise<Receipt|null>} */
 async function readLifecycle(reference, reconcile = true) {
   let receipt;
   const native = this.nativeBrowserEpoch;
   const profile = this.options.guiProfile;
-  if (native) {
+  if (reference.kind === "originalRequest") {
+    receipt = await readOfflineDesktopReceipt(this.home, reference, this.options.hostHome).catch(
+      () => null,
+    );
+  } else if (native) {
     const source = this.nativeBrowserSource;
     receipt = await this.nativeBrowserCall("lifecycle.read", {
       sourceId: source,
@@ -436,6 +486,10 @@ async function readLifecycle(reference, reconcile = true) {
   } else {
     receipt = await readOfflineDesktopReceipt(this.home, reference);
   }
+  if (!receipt && reference.kind === "originalRequest") {
+    this.lifecycleReceipts.delete(reference.requestId);
+    return null;
+  }
   if (!receipt)
     receipt = {
       version: 1,
@@ -457,50 +511,13 @@ async function readLifecycle(reference, reconcile = true) {
 /** @this {Backend}  @param {import('./service-control.cjs').LifecycleReference} reference @param {unknown} value @returns {Promise<Receipt>} */
 async function acceptLifecycleReceipt(reference, value) {
   const receipt = readLifecycleResponse(reference, value);
-  /** @type {Receipt} */
-  let operation =
-    desktopKind(reference.kind) && receipt.phase === "completed"
-      ? { ...receipt, phase: "acceptedPending" }
-      : receipt;
-  if (
-    desktopKind(reference.kind) &&
-    ["acceptedPending", "settlementIncomplete", "completed"].includes(receipt.phase) &&
-    receipt.targets.every((target) => target.phase === "completed")
-  ) {
-    let exited = false;
-    try {
-      process.kill(reference.desktop.pid, 0);
-    } catch (error) {
-      if (desktopError(error).code === "ESRCH") exited = true;
-      else throw error;
-    }
-    if (!exited && receipt.desktopExit === "requested") {
-      try {
-        await require("./service-client.cjs").waitForProcessExit(reference.desktop.pid);
-        exited = true;
-      } catch (error) {
-        operation = {
-          ...receipt,
-          phase: "acceptedPending",
-          message: desktopError(error).message,
-        };
-      }
-    }
-    if (exited) {
-      operation = { ...receipt, phase: "completed" };
-      if (!this.status.connected) {
-        this.reconnectBlocked = true;
-        this.clearReconnect();
-      }
-    }
-  }
-  if (reference.logicalProjectId)
-    operation = { ...operation, logicalProjectId: reference.logicalProjectId };
+  const operation = reference.logicalProjectId
+    ? { ...receipt, logicalProjectId: reference.logicalProjectId }
+    : receipt;
   this.lifecycleReceipts.set(reference.requestId, operation);
-  if (
-    operation.phase === "blocked" ||
-    (operation.phase === "completed" && !desktopKind(reference.kind))
-  ) {
+  if (operation.phase === "blocked" || operation.phase === "completed") {
+    if (operation.phase === "completed" && reference.afterExit === "stayStopped")
+      this.stoppedByUser = true;
     this.lifecycleReferences.delete(reference.requestId);
     await this.persistReferences();
   }
@@ -517,10 +534,7 @@ function assertLifecycleScope(name, request = {}) {
     (name !== "browserClaim" && commandSemantics(name, request).effect === "read")
   )
     return;
-  if (this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2))
-    throw Object.assign(new Error("请先检查并恢复原后台，再继续工作。输入和历史已保留。"), {
-      code: "LIFECYCLE_INCOMPLETE",
-    });
+  if (this.controlIssue) throw this.controlIssue;
   for (const reference of this.hostReferences.values()) {
     if (this.hostReceipts.get(reference.requestId)?.state === "blocked") continue;
     throw Object.assign(new Error("原 Host 停止操作尚未恢复，请检查原请求或明确重新连接"), {
@@ -564,8 +578,7 @@ async function hostUpdate(request) {
       return empty;
     }
     if (!this.hostUpdateReference) this.loadReferences(await this.readControl());
-    if (this.unidentifiedStop && ["prepare", "apply"].includes(request.operation))
-      throw Object.assign(new Error(originalDesktopMessage), { code: "LIFECYCLE_INCOMPLETE" });
+    if (this.controlIssue) throw this.controlIssue;
     const original = this.hostUpdateReference;
     if (original) {
       if (original.hostId !== client.hostId) throw new Error("Host 身份已变化，原升级请求仍需核查");
@@ -603,6 +616,7 @@ async function hostUpdate(request) {
       }
     }
     if (request.operation === "prepare" || request.operation === "apply") {
+      this.assertDesktopAvailable();
       this.hostUpdateReference = {
         requestId: request.requestId,
         hostId: client.hostId,
@@ -662,10 +676,8 @@ async function hostUpdate(request) {
   }
 }
 module.exports = {
-  corruptControlMessage,
-  corruptControlError,
-  isValidCurrentControlRecord,
-  originalDesktopMessage,
+  readControlJson,
+  importControl,
   hostUpdate,
   persistReferences,
   loadReferences,
@@ -674,7 +686,6 @@ module.exports = {
   assertLifecycleScope,
   classifyRecoveryState,
   lifecycleProjection,
-  desktopKind,
   needsOriginalCheck,
   readReferences,
   readLifecycleResponse,

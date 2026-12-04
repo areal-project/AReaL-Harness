@@ -99,7 +99,7 @@ use areal_protocol::service::{Owner, Service, State, StopOperation, StopOperatio
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
@@ -266,6 +266,26 @@ struct Slot {
     #[cfg(test)]
     last_prepared_inputs: Option<LaunchInputs>,
 }
+#[derive(Default)]
+struct StopAdmission {
+    stopping: Cell<bool>,
+    exiting: Cell<bool>,
+    update_reserved: Cell<bool>,
+}
+
+// 停止可能在首个回执落盘前等待项目锁，future 被取消时也要释放进行中标记。
+struct ActiveStop<'a>(&'a Cell<bool>);
+impl Drop for ActiveStop<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+impl StopAdmission {
+    fn begin(&self) -> ActiveStop<'_> {
+        self.stopping.set(true);
+        ActiveStop(&self.stopping)
+    }
+}
 struct Host {
     clients: RefCell<BTreeMap<String, Option<u32>>>,
     home: PathBuf,
@@ -275,6 +295,7 @@ struct Host {
     slots: RefCell<BTreeMap<String, Slot>>,
     stop: RefCell<Option<Value>>,
     host_stop_gate: Mutex<()>,
+    stop_admission: StopAdmission,
     changes: watch::Sender<u64>,
     exit: Notify,
     migration: Rc<crate::migration::Migration>,
@@ -591,6 +612,7 @@ async fn run_local_mode_inner(
         slots: RefCell::new(slots),
         stop: RefCell::new(stop),
         host_stop_gate: Mutex::new(()),
+        stop_admission: Default::default(),
         clients: Default::default(),
         changes,
         exit: Notify::new(),
@@ -684,6 +706,7 @@ async fn run_local_mode_inner(
     storage::write(&directory.join("host.json"), &host.identity)?;
     discovery_guard.mark_discovery_written();
     host.settle_update_start()?;
+    host.refresh_update_stop_reservation();
     let active_stop_id = host
         .stop
         .borrow()
@@ -762,6 +785,7 @@ async fn run_local_mode_inner(
             }
         }
     };
+    host.stop_admission.exiting.set(true);
     discovery_guard.disarm();
     drop(loopback);
     host.gateway.workbench.cloud.sessions.close_all(&host);
@@ -842,6 +866,13 @@ pub(super) fn prune_expired_operations(
         } else {
             protected_host_ops.insert(id.to_owned());
         }
+    }
+    match crate::handoff::protected_stop(home) {
+        Ok(Some(id)) => {
+            protected_host_ops.insert(id.to_string());
+        }
+        Ok(None) => {}
+        Err(_) => host_ops_refs_complete = false,
     }
     let stop_pointer = host_dir.join("stop.json");
     if stop_pointer.exists() {
@@ -1556,7 +1587,7 @@ impl Host {
         Ok(())
     }
     fn admission(&self) -> Result<()> {
-        if self.stop.borrow().is_some() {
+        if self.stop_admission.exiting.get() || self.stop.borrow().is_some() {
             return Err(error(
                 "stopInProgress",
                 "Host stop intent prevents activation",
@@ -2121,6 +2152,37 @@ impl Host {
         // 将大分支分发状态机移至堆上，避免每个调用方内联几十 KiB 的异步帧。
         Box::pin(self.dispatch_inner(method, params)).await
     }
+    fn attachment_state(&self) -> Result<areal_protocol::host::LocalHostStopStateResult> {
+        use areal_protocol::host::{
+            LocalHostStopStateResult,
+            LocalHostStopStateResultFieldState::{
+                Value1 as Attachable, Value2 as Stopping, Value3 as Unsettled,
+            },
+        };
+        ensure!(
+            self.identity.host_id.len() == 36
+                && uuid::Uuid::parse_str(&self.identity.host_id).is_ok(),
+            "invalid stable Host identity"
+        );
+        let stop = self.stop.borrow();
+        let state = if self.stop_admission.exiting.get()
+            || self.stop_admission.stopping.get()
+            || stop
+                .as_ref()
+                .is_some_and(|v| ReceiptState::is(v, ReceiptState::Completed))
+        {
+            Stopping
+        } else if stop.is_some() || self.stop_admission.update_reserved.get() {
+            Unsettled
+        } else {
+            Attachable
+        };
+        Ok(LocalHostStopStateResult {
+            host_id: self.identity.host_id.clone(),
+            generation: self.identity.generation.clone(),
+            state,
+        })
+    }
     async fn dispatch_inner(&self, method: &str, params: Value) -> Result<Value> {
         match method {
             "providers.revealKey" => {
@@ -2142,6 +2204,24 @@ impl Host {
             "host.status" => {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.status().await)?)
+            }
+            "host.stopState" => {
+                serde_json::from_value::<Empty>(params)?;
+                Ok(serde_json::to_value(self.attachment_state()?)?)
+            }
+            "host.handoffComplete" => {
+                let input = serde_json::from_value(params)?;
+                let _gate = self
+                    .host_stop_gate
+                    .try_lock()
+                    .context("HOST_STOP_IN_PROGRESS")?;
+                crate::handoff::commit_attachment(&self.home, &self.identity, &input, || {
+                    Ok(matches!(
+                        self.attachment_state()?.state,
+                        areal_protocol::host::LocalHostStopStateResultFieldState::Value1
+                    ))
+                })?;
+                Ok(json!({}))
             }
             "host.activity" => {
                 serde_json::from_value::<Empty>(params)?;
@@ -3727,37 +3807,11 @@ impl Host {
                 .await?
                 .context("missing stop operation");
         }
+        let _active = self.stop_admission.begin();
         self.stop_host_new(input).await
     }
     async fn stop_host_new(&self, input: Stop) -> Result<Value> {
-        if let Some(existing) = self.stop.borrow().as_ref() {
-            if !matches!(
-                ReceiptState::of(existing),
-                Some(
-                    ReceiptState::Blocked
-                        | ReceiptState::Partial
-                        | ReceiptState::SettlementIncomplete
-                )
-            ) {
-                return Err(error(
-                    "stopInProgress",
-                    "reconcile existing stop before new intent",
-                ));
-            }
-            if existing["projects"].as_array().is_some_and(|targets| {
-                targets.iter().any(|t| {
-                    matches!(
-                        ReceiptState::of(&t["receipt"]),
-                        Some(ReceiptState::AdmissionUnknown | ReceiptState::AcceptedPending)
-                    )
-                })
-            }) {
-                return Err(error(
-                    "stopInProgress",
-                    "previous target admission is unresolved",
-                ));
-            }
-        }
+        self.admission()?;
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
             if self
@@ -3776,7 +3830,6 @@ impl Host {
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"hostId":self.identity.host_id,"generation":self.identity.generation,"strategy":input.strategy,"state":"acceptedPending","projects":[],"localRelay":{"state":"acceptedPending"}});
         receipt["preparationPending"] = json!(true);
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
-        *self.stop.borrow_mut() = Some(receipt.clone());
         self.gateway.local_relay.quiesce(true);
         self.changed();
         if matches!(input.strategy, StopStrategy::IfIdle) && self.bots.in_flight_commands() > 0 {
