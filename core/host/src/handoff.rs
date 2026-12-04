@@ -177,6 +177,19 @@ fn offline_error(e: &anyhow::Error) -> bool {
         )
     })
 }
+fn transient_teardown_error(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::UnexpectedEof
+        )
+    }) || {
+        let msg = format!("{e:#}");
+        msg.contains("Host closed handshake") || msg.contains("Host generation changed")
+    }
+}
 async fn discover(home: &Path) -> Result<Option<Client>> {
     match Client::connect_at(home.into()).await {
         Ok(client) => Ok(Some(client)),
@@ -473,8 +486,17 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
     let strategy = options.strategy.unwrap_or(StopStrategy::IfIdle);
     loop {
         let ledger = load(home)?;
-        let mut live = discover(home).await?;
         let mut active = ledger.active.clone();
+        let expecting_exit = active.is_some() || options.stopped_generation.is_some();
+        let mut live = match discover(home).await {
+            Ok(live) => live,
+            Err(e) if expecting_exit && transient_teardown_error(&e) => {
+                // 旧代 Host 正在退出关 socket 时可能中断握手；按总期限重试等待退出收敛，绝不提前中止交接。
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         if let Some(handoff) = &mut active
             && handoff.phase == Phase::Stopping
         {
@@ -525,7 +547,14 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
         {
             ensure!(*expected == observed, "HOST_IDENTITY_CHANGED");
         }
-        let (_, hello) = client.handshake().await?;
+        let (_, hello) = match client.handshake().await {
+            Ok(result) => result,
+            Err(e) if expecting_exit && transient_teardown_error(&e) => {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         check_version(&hello)?;
         let stop_state = state(&client, &observed, &hello).await?;
         if stop_state != "attachable" {

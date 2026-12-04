@@ -114,3 +114,27 @@ fn stop_receipt_binds_child_dispatch_generation_and_strategy_before_releasing_in
     r["projects"][0]["dispatch"] = json!("notStarted");
     assert!(receipt_state(&r, &a).is_err());
 }
+#[test]
+fn transient_teardown_error_matches_only_dying_host_disconnects() {
+    assert!(transient_teardown_error(&anyhow::anyhow!(
+        "Host closed handshake"
+    )));
+    assert!(transient_teardown_error(&anyhow::anyhow!(
+        "Host generation changed; reconnect before a new operation"
+    )));
+    for kind in [
+        std::io::ErrorKind::ConnectionReset,
+        std::io::ErrorKind::BrokenPipe,
+        std::io::ErrorKind::UnexpectedEof,
+    ] {
+        assert!(transient_teardown_error(&anyhow::Error::new(
+            std::io::Error::new(kind, "peer closing")
+        )));
+    }
+    assert!(!transient_teardown_error(&anyhow::anyhow!(
+        "invalid Host socket permissions"
+    )));
+    assert!(!transient_teardown_error(&anyhow::Error::new(
+        std::io::Error::new(std::io::ErrorKind::TimedOut, "unresponsive")
+    )));
+}
