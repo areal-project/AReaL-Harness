@@ -55,7 +55,7 @@ function safeToken(value: string | undefined): string | undefined {
 export function buildMinimalRedactedSummary(context: MinimalFeedbackContext = {}): string {
   const surface =
     context.surface && ALLOWED_SURFACE.has(context.surface) ? context.surface : "desktop";
-  const version = safeToken(context.clientVersion) ?? "0.1.25";
+  const version = safeToken(context.clientVersion) ?? "0.1.26";
   const platform =
     typeof navigator !== "undefined" && typeof navigator.platform === "string"
       ? (safeToken(navigator.platform.replace(/\s+/g, "_")) ?? "unknown")
