@@ -931,6 +931,39 @@ async function main() {
       );
     }
 
+    // 校验 4 列及以内 Markdown 表格在 1440px 桌面视口内完整换行、不裁切末列（LIVE-ORC-001 回归探针）
+    const tableClipCheck = await page.evaluate(() => {
+      const tables = [...document.querySelectorAll('[data-testid="chat-view"] [data-streamdown="table"]')];
+      const measured = tables.map((table) => {
+        const cols =
+          table.querySelectorAll("thead th").length ||
+          table.querySelectorAll("tr:first-child td, tr:first-child th").length;
+        const viewport = table.parentElement;
+        const tableRect = table.getBoundingClientRect();
+        const vpRect = viewport ? viewport.getBoundingClientRect() : tableRect;
+        return {
+          cols,
+          tableWidth: Math.round(tableRect.width),
+          viewportWidth: Math.round(vpRect.width),
+          overflowPx: Math.max(0, Math.round(tableRect.width - vpRect.width)),
+        };
+      });
+      const narrowTables = measured.filter((m) => m.cols > 0 && m.cols <= 4);
+      return {
+        tested: narrowTables.length > 0,
+        allFit: narrowTables.every((m) => m.overflowPx <= 2),
+        tables: measured,
+      };
+    });
+    if (tableClipCheck.tested) {
+      recordInvariant(
+        "slow-stream-concurrency",
+        "markdown-table-4col-no-horizontal-clip",
+        tableClipCheck.allFit,
+        tableClipCheck,
+      );
+    }
+
     await captureEvidencePack({
       routeKey: "real-model-rich-post-reload",
       stepName: "02c-rich-markdown-post-reload",
@@ -1029,11 +1062,14 @@ async function main() {
       });
       let rejectedClicks = 0;
       while (rejectedClicks < 3) {
-        const visible = await s3RejectApproval.isVisible().catch(() => false);
-        if (!visible) break;
-        await s3RejectApproval.getByRole("button", { name: /拒绝/ }).first().click();
+        const rejectBtn = s3RejectApproval.getByRole("button", { name: /拒绝/ }).first();
+        const clickable =
+          (await s3RejectApproval.isVisible().catch(() => false)) &&
+          (await rejectBtn.isEnabled().catch(() => false));
+        if (!clickable) break;
+        await rejectBtn.click();
         rejectedClicks += 1;
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(1200);
         const settled = await page.evaluate(
           (minTurns) =>
             !document.querySelector('[role="img"][aria-label="运行中"]') &&
@@ -1042,7 +1078,18 @@ async function main() {
           turnsBeforeS3 + 1,
         );
         if (settled) break;
-        await s3RejectApproval.waitFor({ timeout: 5_000 }).catch(() => {});
+        await page
+          .waitForFunction(
+            () => {
+              const card = document.querySelector('.decision-card[data-interaction="approval"]');
+              if (!card) return false;
+              const btn = [...card.querySelectorAll("button")].find((b) => /拒绝/.test(b.textContent || ""));
+              return Boolean(btn && !btn.disabled);
+            },
+            undefined,
+            { timeout: 5_000 },
+          )
+          .catch(() => {});
       }
     }
     await page.waitForFunction(
@@ -1098,11 +1145,14 @@ async function main() {
     if (sawApproveCard) {
       let approvedClicks = 0;
       while (approvedClicks < 3) {
-        const visible = await s3ApproveCard.isVisible().catch(() => false);
-        if (!visible) break;
-        await s3ApproveCard.getByRole("button", { name: /允许/ }).first().click();
+        const approveBtn = s3ApproveCard.getByRole("button", { name: /允许/ }).first();
+        const clickable =
+          (await s3ApproveCard.isVisible().catch(() => false)) &&
+          (await approveBtn.isEnabled().catch(() => false));
+        if (!clickable) break;
+        await approveBtn.click();
         approvedClicks += 1;
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(1200);
         const settled = await page.evaluate(
           (minTurns) =>
             !document.querySelector('[role="img"][aria-label="运行中"]') &&
@@ -1111,7 +1161,18 @@ async function main() {
           turnsBeforeApprove + 1,
         );
         if (settled) break;
-        await s3ApproveCard.waitFor({ timeout: 5_000 }).catch(() => {});
+        await page
+          .waitForFunction(
+            () => {
+              const card = document.querySelector('.decision-card[data-interaction="approval"]');
+              if (!card) return false;
+              const btn = [...card.querySelectorAll("button")].find((b) => /允许/.test(b.textContent || ""));
+              return Boolean(btn && !btn.disabled);
+            },
+            undefined,
+            { timeout: 5_000 },
+          )
+          .catch(() => {});
       }
     }
     await page.waitForFunction(
@@ -1211,6 +1272,32 @@ async function main() {
       !snapshotLater.hasRunning && snapshotLater.textLength === snapshotAfterPause.textLength,
       { snapshotAfterPause, snapshotLater },
     );
+    // 校验纯文本中断轮次不残留空展开箭头（LIVE-ORC-002）且中断文案使用终态表达（LIVE-ORC-003）
+    const interruptedUiCheck = await page.evaluate(() => {
+      const turns = [...document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]')];
+      const latest = turns[turns.length - 1];
+      if (!latest) return { checked: false };
+      const expandedProgressButtons = [...latest.querySelectorAll('button[aria-expanded="true"]')].map(
+        (btn) => (btn.textContent || "").trim(),
+      );
+      const stopNotice = (latest.querySelector(".turn-stop-heading")?.textContent || "").trim();
+      return {
+        checked: true,
+        expandedProgressButtons,
+        stopNotice,
+        hasEmptyExpandedChevron: expandedProgressButtons.length > 0,
+        hasInFlightStopCopy: stopNotice.includes("已收到本轮的停止请求"),
+      };
+    });
+    if (interruptedUiCheck.checked) {
+      recordInvariant(
+        "live-midstream-pause-and-resume",
+        "interrupted-turn-honest-settled-ui",
+        !interruptedUiCheck.hasEmptyExpandedChevron && !interruptedUiCheck.hasInFlightStopCopy,
+        interruptedUiCheck,
+      );
+    }
+
     await captureEvidencePack({
       routeKey: "real-model-midstream-paused",
       stepName: "04a-midstream-paused",
