@@ -79,6 +79,39 @@ async function readActiveBuildRecord(path) {
   }
 }
 
+/**
+ * 读取并校验 host/stop.json；仅文件不存在（ENOENT）返回 null，
+ * JSON null、空对象 {}、或缺少非空 hostId/generation/state 字段均视为无效记录并抛错。
+ * @param {string} path
+ */
+async function readPersistedStopRecord(path) {
+  let file;
+  try {
+    file = await open(path, PRIVATE_READ_FLAGS);
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
+      throw new Error("应用交接记录权限无效");
+    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error("应用交接记录超出大小限制");
+    const stop = JSON.parse(await file.readFile("utf8"));
+    if (
+      !isObject(stop) ||
+      typeof stop.hostId !== "string" ||
+      !stop.hostId ||
+      typeof stop.generation !== "string" ||
+      !stop.generation ||
+      typeof stop.state !== "string" ||
+      !stop.state
+    )
+      throw new Error("旧后台停止记录无效，已保留原记录并阻止新交接");
+    return stop;
+  } catch (error) {
+    if (hasCode(error, "ENOENT")) return null;
+    throw error;
+  } finally {
+    await file?.close();
+  }
+}
+
 /** @param {string} binary */
 async function digest(binary) {
   const hash = createHash("sha256");
@@ -96,8 +129,8 @@ async function optionalDigest(path) {
   }
 }
 
-/** @param {string} path @param {unknown} value @param {boolean} [replace] */
-async function publish(path, value, replace = false) {
+/** @param {string} path @param {unknown} value @param {boolean} [replace] @param {()=>boolean} [beforePublish] */
+async function publish(path, value, replace = false, beforePublish = undefined) {
   const temporary = `${path}.${randomUUID()}`;
   const file = await open(temporary, "wx", 0o600);
   try {
@@ -107,10 +140,13 @@ async function publish(path, value, replace = false) {
     await file.close();
   }
   try {
+    if (beforePublish && !beforePublish()) return false;
     if (replace) await rename(temporary, path);
     else await link(temporary, path);
+    return true;
   } catch (error) {
     if (!hasCode(error, "EEXIST")) throw error;
+    return false;
   } finally {
     await unlink(temporary).catch((error) => {
       if (!hasCode(error, "ENOENT")) throw error;
@@ -237,7 +273,8 @@ function validateReceipt(record, receipt) {
 /** @param {Receipt} receipt */
 function isSettledRefusal(receipt) {
   if (!Array.isArray(receipt.projects)) return false;
-  if (receipt.state === "blocked" && receipt.projects.length === 0) return true;
+  if (receipt.state === "blocked" && receipt.hostBlocked === true && receipt.projects.length === 0)
+    return true;
   if (
     receipt.state === "blocked" &&
     receipt.preparationInterrupted === true &&
@@ -1085,10 +1122,10 @@ async function ensureDesktopHost(client, options) {
     if ((await digest(binary)) !== targetDigest)
       throw new Error("应用文件在准备期间发生变化，请重新打开应用");
     // 通过有界大小的磁盘权威文件 host/stop.json（非阻塞打开且限 256 KiB）确认当前代际并未已在停止或残留未结算停止，
-    // 避免全量 host.status 触发 1 MiB 帧上限，也绝不覆盖 settlementIncomplete 等未结算停止。
-    const persistedStop = await readPrivate(join(options.home, "host", "stop.json"));
+    // 避免全量 host.status 触发 1 MiB 帧上限，也绝不覆盖 settlementIncomplete 或结构无效的 stop.json。
+    const persistedStop = await readPersistedStopRecord(join(options.home, "host", "stop.json"));
     if (
-      isObject(persistedStop) &&
+      persistedStop &&
       persistedStop.hostId === client.hostId &&
       persistedStop.generation === client.generation
     ) {
@@ -1124,7 +1161,18 @@ async function ensureDesktopHost(client, options) {
       phase: "stopping",
       strategy: requestedStrategy,
     };
-    await publish(path, nextRecord);
+    const published = await publish(path, nextRecord, false, () =>
+      Boolean(client.socket && !client.socket.destroyed),
+    );
+    if (!published && (!client.socket || client.socket.destroyed)) {
+      // 若在临时文件 write/sync 期间连接断开，beforePublish 阻止 link 发布，直接等待并重连。
+      client.close();
+      stoppingWaitDeadline ??= Date.now() + 30000;
+      if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
+      waitForLockNext = true;
+      await delay(100);
+      continue;
+    }
     record = await readPrivate(path);
     freshlyCreated = Boolean(record && record.requestId === nextRecord.requestId);
   }

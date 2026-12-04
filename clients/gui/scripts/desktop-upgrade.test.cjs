@@ -1209,35 +1209,52 @@ test("ensureDesktopHost enforces stoppedGeneration across existing records, uses
   assert.notEqual(existingRecordClient.generation, oldGeneration);
   await assert.rejects(access(path), { code: "ENOENT" });
 
-  // 3a. 若当前代际 stop.json 处于 settlementIncomplete 等未结算状态，不得落盘新的 desktop-upgrade.json 覆盖原停止。
+  // 3a. 若当前代际 stop.json 处于 settlementIncomplete、缺少 hostBlocked/preparationInterrupted 的空 blocked 或结构无效（{}/null），均不得落盘新的 desktop-upgrade.json。
   const g2 = existingRecordClient.generation;
   const g2Pid = existingRecordClient.identity.pid;
-  await writeFile(
-    stopPath,
-    JSON.stringify({
-      version: 1,
-      requestId: randomUUID(),
-      hostId,
-      generation: g2,
-      state: "settlementIncomplete",
-      strategy: "cancel",
-      projects: [],
-      localRelay: { state: "settlementIncomplete" },
-    }),
-    { mode: 0o600 },
-  );
-  const unsettledClient = new HostClient();
-  t.after(() => unsettledClient.close());
-  await assert.rejects(
-    ensureDesktopHost(unsettledClient, {
-      ...f.options,
-      buildIdentity: "changed-identity-unsettled-stop",
-      allowDeferred: false,
-    }),
-    /未结算的停止操作/,
-  );
-  await assert.rejects(access(path), { code: "ENOENT" });
-  unsettledClient.close();
+  for (const [rawStop, expectedError] of [
+    [
+      JSON.stringify({
+        version: 1,
+        requestId: randomUUID(),
+        hostId,
+        generation: g2,
+        state: "settlementIncomplete",
+        strategy: "cancel",
+        projects: [],
+        localRelay: { state: "settlementIncomplete" },
+      }),
+      /未结算的停止操作/,
+    ],
+    [
+      JSON.stringify({
+        version: 1,
+        requestId: randomUUID(),
+        hostId,
+        generation: g2,
+        state: "blocked",
+        strategy: "ifIdle",
+        projects: [],
+      }),
+      /未结算的停止操作/,
+    ],
+    ["{}", /旧后台停止记录无效/],
+    ["null", /旧后台停止记录无效/],
+  ]) {
+    await writeFile(stopPath, rawStop, { mode: 0o600 });
+    const unsettledClient = new HostClient();
+    t.after(() => unsettledClient.close());
+    await assert.rejects(
+      ensureDesktopHost(unsettledClient, {
+        ...f.options,
+        buildIdentity: "changed-identity-unsettled-stop",
+        allowDeferred: false,
+      }),
+      expectedError,
+    );
+    await assert.rejects(access(path), { code: "ENOENT" });
+    unsettledClient.close();
+  }
 
   // 3a-2. 超大（>256 KiB）stop.json 在非阻塞有界读取中直接拒绝，不写 desktop-upgrade.json。
   await writeFile(stopPath, " ".repeat(256 * 1024 + 8), { mode: 0o600 });
