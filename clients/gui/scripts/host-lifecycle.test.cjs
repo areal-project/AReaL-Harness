@@ -2552,3 +2552,109 @@ test("offline unconfirmed handoff binds confirmation identity, blocks unconfirme
   assert.equal(f.backend.lifecycleProjection().recovery, undefined);
   await assert.rejects(readFile(handoffPath, "utf8"), { code: "ENOENT" });
 });
+
+test("unified recovery state clears offline handoff even with settled stopHost while blocking unconfirmed stopHost", async (t) => {
+  const f = await fixture(t);
+  const desktopUpgrade = require("../packages/client/node/desktop-upgrade.cjs");
+  const handoffRequestId = randomUUID();
+  const stopHostRequestId = randomUUID();
+  const handoffPath = join(f.hostHome, "host/desktop-upgrade.json");
+  await writeFile(
+    handoffPath,
+    JSON.stringify({
+      version: 1,
+      requestId: handoffRequestId,
+      hostId: f.hostId,
+      generation: f.generation,
+      pid: 999999,
+      targetDigest: "a".repeat(64),
+      targetIdentity: "test-build",
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+  await rm(join(f.hostHome, "host/host.json"), { force: true });
+
+  const originalClear = desktopUpgrade.clearOfflineDesktopHandoff;
+  const originalInspect = desktopUpgrade.inspectOfflineDesktopHandoff;
+  t.after(() => {
+    desktopUpgrade.clearOfflineDesktopHandoff = originalClear;
+    desktopUpgrade.inspectOfflineDesktopHandoff = originalInspect;
+  });
+  const clearedIds = [];
+  desktopUpgrade.clearOfflineDesktopHandoff = async (_home, expected) => {
+    clearedIds.push(expected.requestId);
+    await rm(handoffPath, { force: true });
+    return { cleared: true };
+  };
+  desktopUpgrade.inspectOfflineDesktopHandoff = async (home) => originalInspect(home, {});
+
+  f.backend.options = {
+    ...f.backend.options,
+    binary: "/synthetic/areal",
+    guiProfile: f.profile,
+    harnessHome: f.hostHome,
+  };
+  f.backend.status = { connected: false };
+  // 初始 offlineHandoff 为 null，验证 checkLifecycle 离线时主动发现磁盘上的 desktop-upgrade.json。
+  f.backend.offlineHandoff = null;
+  const stopRef = {
+    kind: "stopHost",
+    requestId: stopHostRequestId,
+    home: f.hostHome,
+    hostId: f.hostId,
+    generation: f.generation,
+    strategy: "cancel",
+    pid: 999999,
+  };
+  f.backend.hostReferences.set(stopHostRequestId, stopRef);
+  await f.backend.persistReferences();
+
+  let hostStopState = "acceptedPending";
+  f.backend.readHostStop = async (reference) => {
+    const receipt = {
+      version: 1,
+      requestId: reference.requestId,
+      hostId: reference.hostId,
+      generation: reference.generation,
+      strategy: reference.strategy,
+      state: hostStopState,
+      projects: [],
+    };
+    f.backend.hostReceipts.set(reference.requestId, receipt);
+    return { stopped: hostStopState === "completed", receipt };
+  };
+
+  // 1. 原 stopHost 未确认时：checkLifecycle 发现 offlineHandoff，但投影与 recoverBackend 均阻止清理。
+  await f.backend.checkLifecycle();
+  assert.equal(f.backend.offlineHandoff?.requestId, handoffRequestId);
+  assert.equal(f.backend.lifecycleProjection().recovery, undefined);
+  await assert.rejects(
+    f.backend.recoverBackend({
+      allowOfflineHandoffClear: true,
+      expectedRequestId: handoffRequestId,
+    }),
+    /原 Host 操作仍待确认/,
+  );
+  assert.equal(clearedIds.length, 0);
+
+  // 2. 原 stopHost 已 completed 结算时：投影暴露离线恢复，确认后先清理 desktop-upgrade.json 再重连。
+  hostStopState = "completed";
+  await f.backend.checkLifecycle();
+  assert.equal(f.backend.lifecycleProjection().recovery?.canRecover, true);
+  assert.equal(f.backend.lifecycleProjection().recovery?.requestId, handoffRequestId);
+  let initCalled = 0;
+  f.backend.init = async () => {
+    initCalled++;
+    f.backend.status = { connected: true };
+  };
+  const recovered = await f.backend.recoverBackend({
+    allowOfflineHandoffClear: true,
+    expectedRequestId: handoffRequestId,
+  });
+  assert.deepEqual(recovered, { recovered: true });
+  assert.deepEqual(clearedIds, [handoffRequestId]);
+  assert.equal(initCalled, 1);
+  await assert.rejects(readFile(handoffPath, "utf8"), { code: "ENOENT" });
+});

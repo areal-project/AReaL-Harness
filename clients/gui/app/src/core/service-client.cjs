@@ -612,6 +612,8 @@ class SharedCoreBackend {
         return;
       }
       let reconnectHost = false;
+      /** @type {{hostId:string,generation:string}|undefined} */
+      let stoppedGeneration;
       if (this.hostReferences.size) {
         for (const reference of this.hostReferences.values()) await this.readHostStop(reference);
         if (
@@ -629,6 +631,15 @@ class SharedCoreBackend {
           return;
         }
         reconnectHost = true;
+        const latestStopped = [...this.hostReferences.values()]
+          .reverse()
+          .find((reference) => this.hostReceipts.get(reference.requestId)?.state === "completed");
+        if (latestStopped) {
+          stoppedGeneration = {
+            hostId: latestStopped.hostId,
+            generation: latestStopped.generation,
+          };
+        }
       }
       if (this.lifecycleReferences.size) {
         await this.checkLifecycle();
@@ -665,7 +676,10 @@ class SharedCoreBackend {
         }
       }
       this.reconnectBlocked = false;
-      await this.initialize({ recover: automatic });
+      await this.initialize({
+        recover: automatic,
+        ...(stoppedGeneration ? { upgradeOptions: { stoppedGeneration } } : {}),
+      });
       if (reconnectHost) {
         this.hostReferences.clear();
         this.hostReceipts.clear();
@@ -1492,19 +1506,44 @@ class SharedCoreBackend {
         });
       }
       await this.checkLifecycle();
-      if (this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2))
+      const recoveryState = lifecycleControl.classifyRecoveryState.call(this);
+      if (recoveryState.kind === "legacyBlock")
         throw Object.assign(new Error(lifecycleControl.originalDesktopMessage), {
           code: "LIFECYCLE_INCOMPLETE",
         });
-      const pending = [...this.lifecycleReferences.values()];
-      if (!pending.length && this.hostReferences.size) {
-        if (this.hostRecoveryState().recovery === "check")
-          throw new Error("原 Host 操作仍待确认，请继续检查原请求；不会重发");
-        await this.init();
-        return { recovered: true };
+      if (recoveryState.kind === "unconfirmedHostStop")
+        throw new Error("原 Host 操作仍待确认，请继续检查原请求；不会重发");
+      if (recoveryState.kind === "pendingLifecycle") {
+        const pending = recoveryState.pending;
+        if (
+          pending.some((reference) =>
+            needsOriginalCheck(
+              this.lifecycleReceipts.get(reference.requestId) ?? {
+                phase: "admissionUnconfirmed",
+                targets: [],
+              },
+            ),
+          )
+        )
+          throw new Error("原后台操作仍待确认，请继续检查原请求；不会重发");
+        const completedStop =
+          pending.length &&
+          pending.every(
+            (reference) =>
+              reference.kind === "stopDesktop" &&
+              this.lifecycleReceipts.get(reference.requestId)?.phase === "completed",
+          );
+        if (completedStop) {
+          await this.init();
+          return { recovered: true };
+        }
+        // Other current-protocol operations retain their explicit stop/update
+        // actions. A resource inspection must not introduce a new update intent.
+        return { recovered: false, lifecycle: this.lifecycleProjection() };
       }
-      if (!pending.length && !this.status.connected && (this.offlineHandoff || confirmedTarget)) {
-        const currentTarget = this.offlineHandoff;
+      if (recoveryState.kind === "offlineHandoff" || (!this.status.connected && confirmedTarget)) {
+        const currentTarget =
+          recoveryState.kind === "offlineHandoff" ? recoveryState.handoff : null;
         if (
           confirmedTarget &&
           currentTarget &&
@@ -1538,32 +1577,11 @@ class SharedCoreBackend {
         await this.init();
         return { recovered: true };
       }
-      if (!pending.length) return { recovered: false };
-      if (
-        pending.some((reference) =>
-          needsOriginalCheck(
-            this.lifecycleReceipts.get(reference.requestId) ?? {
-              phase: "admissionUnconfirmed",
-              targets: [],
-            },
-          ),
-        )
-      )
-        throw new Error("原后台操作仍待确认，请继续检查原请求；不会重发");
-      const completedStop =
-        pending.length &&
-        pending.every(
-          (reference) =>
-            reference.kind === "stopDesktop" &&
-            this.lifecycleReceipts.get(reference.requestId)?.phase === "completed",
-        );
-      if (completedStop) {
+      if (recoveryState.kind === "settledHostStop") {
         await this.init();
         return { recovered: true };
       }
-      // Other current-protocol operations retain their explicit stop/update
-      // actions. A resource inspection must not introduce a new update intent.
-      return { recovered: false, lifecycle: this.lifecycleProjection() };
+      return { recovered: false };
     })().finally(() => {
       if (this.recoveryInFlight?.promise === promise) this.recoveryInFlight = null;
     });
@@ -1583,7 +1601,7 @@ class SharedCoreBackend {
       this.connectionState = this.hostRecoveryState();
     for (const reference of Array.from(this.lifecycleReferences.values()))
       await this.readLifecycle(reference);
-    if (this.offlineHandoff && !this.status.connected && this.options.hostHome) {
+    if (!this.status.connected && this.options.hostHome) {
       const { inspectOfflineDesktopHandoff } = require("@areal/client/desktop-upgrade");
       this.offlineHandoff = await inspectOfflineDesktopHandoff(
         this.options.hostHome,
@@ -1761,7 +1779,22 @@ class SharedCoreBackend {
         this.reconnectBlocked = true;
         this.connectionState = { state: "connecting" };
         this.onChange();
-        await this.initialize();
+        const stoppedRef =
+          result.operation.kind === "stopHost"
+            ? this.hostReferences.get(result.operation.requestId)
+            : undefined;
+        await this.initialize(
+          stoppedRef
+            ? {
+                upgradeOptions: {
+                  stoppedGeneration: {
+                    hostId: stoppedRef.hostId,
+                    generation: stoppedRef.generation,
+                  },
+                },
+              }
+            : {},
+        );
         if (result.operation.kind === "stopHost") {
           // 后继连接已就绪。原回执由 Host 保留，Main 结束这一次停止的写入限制。
           this.hostReferences.delete(result.operation.requestId);

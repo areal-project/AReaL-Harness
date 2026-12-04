@@ -1145,3 +1145,62 @@ test("blocked original receipt stays consistent between ensureDesktopHost and in
   assert.equal(f.client.hostId, hostId);
   assert.notEqual(f.client.generation, f.original.generation);
 });
+
+test("ensureDesktopHost waits for stoppedGeneration or stopIntent Host to exit without writing desktop-upgrade.json", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  const hostId = f.client.hostId;
+  const oldGeneration = f.original.generation;
+  const oldPid = f.original.pid;
+  const path = join(f.home, "host/desktop-upgrade.json");
+
+  // 1. 传入 stoppedGeneration 时，即使在旧 Host 退出前连上旧代际，也只等待释放锁而不写入新的 desktop-upgrade.json。
+  const nextClient = new HostClient();
+  t.after(() => nextClient.close());
+  await nextClient.connect(f.home);
+  const stopTimer = setTimeout(() => {
+    void f.client.stop(randomUUID(), oldGeneration, "cancel").catch(() => {});
+  }, 120);
+  t.after(() => clearTimeout(stopTimer));
+  const complete = await ensureDesktopHost(nextClient, {
+    ...f.options,
+    stoppedGeneration: { hostId, generation: oldGeneration },
+  });
+  await waitFor(() => !alive(oldPid), "original fixture Host did not exit");
+  await complete();
+  assert.equal(nextClient.hostId, hostId);
+  assert.notEqual(nextClient.generation, oldGeneration);
+  await assert.rejects(access(path), { code: "ENOENT" });
+
+  // 2. 未传 stoppedGeneration 但旧 Host 已处于 stopIntent=true 时，同样等待其退出而不落盘无回执交接记录。
+  const secondGeneration = nextClient.generation;
+  const secondPid = nextClient.identity.pid;
+  const probeClient = new HostClient();
+  t.after(() => probeClient.close());
+  let sawStopIntent = false;
+  let stopTriggered = false;
+  const originalStatus = probeClient.status.bind(probeClient);
+  probeClient.status = async () => {
+    const status = await originalStatus();
+    if (!sawStopIntent && probeClient.generation === secondGeneration) {
+      sawStopIntent = true;
+      if (!stopTriggered) {
+        stopTriggered = true;
+        void nextClient.stop(randomUUID(), secondGeneration, "cancel").catch(() => {});
+      }
+      return { ...status, stopIntent: true };
+    }
+    return status;
+  };
+  const thirdComplete = await ensureDesktopHost(probeClient, {
+    ...f.options,
+    buildIdentity: "changed-identity-after-stop-intent",
+    allowDeferred: false,
+  });
+  await waitFor(() => !alive(secondPid), "second fixture Host did not exit");
+  await thirdComplete();
+  assert.equal(sawStopIntent, true);
+  assert.equal(probeClient.hostId, hostId);
+  assert.notEqual(probeClient.generation, secondGeneration);
+  await assert.rejects(access(path), { code: "ENOENT" });
+});

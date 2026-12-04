@@ -12,17 +12,20 @@ export function useBackendRecovery(
   const [backendActionPending, setBackendActionPending] = useState(false);
   const [backendActionError, setBackendActionError] = useState("");
   useEffect(() => {
+    if (snapshot.connection?.state === "ready") {
+      setBackendActionError("");
+    }
+  }, [snapshot.connection?.state]);
+  useEffect(() => {
     setBackendActionError("");
   }, [
-    snapshot.connection?.state,
-    snapshot.connection?.message,
     snapshot.connection?.recovery,
     snapshot.backendUpdate?.state,
     snapshot.backendUpdate?.kind,
     snapshot.backendUpdate?.message,
     snapshot.desktopCapabilities?.currentCommands,
     snapshot.lifecycle?.phase,
-    snapshot.lifecycle?.message,
+    snapshot.lifecycle?.recovery?.requestId,
   ]);
   const runBackendAction = async (kind: BackendStatusAction, requestId?: string) => {
     if (backendActionInFlight.current) return;

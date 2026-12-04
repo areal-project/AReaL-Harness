@@ -135,6 +135,35 @@ const lifecycleMessage = (phase) =>
     completed: "后台操作已完成。",
   })[phase];
 
+/**
+ * 统一的恢复状态分类器：lifecycleProjection() 与 recoverBackend() 共用同一优先级判定，
+ * 彻底消除“UI 展示可恢复但后端分支被已结算引用短路”的状态分裂。
+ *
+ * 严格优先级：
+ * 1. legacyBlock: 旧协议无身份停止
+ * 2. pendingLifecycle: 未结算的 lifecycleReferences
+ * 3. unconfirmedHostStop: 未结算的 hostReferences（必须先核对原 Host 停止）
+ * 4. offlineHandoff: Host 已离线且存在未确认 desktop-upgrade.json（无论是否伴随已结算 hostReferences）
+ * 5. settledHostStop: 无 offlineHandoff，仅余已结算 hostReferences
+ * 6. idle: 无需恢复
+ *
+ * @this {Backend}
+ */
+function classifyRecoveryState() {
+  const legacy =
+    this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2);
+  if (legacy) return { kind: /** @type {const} */ ("legacyBlock") };
+  const pendingLifecycle = [...this.lifecycleReferences.values()];
+  if (pendingLifecycle.length > 0)
+    return { kind: /** @type {const} */ ("pendingLifecycle"), pending: pendingLifecycle };
+  if (this.hostReferences.size > 0 && this.hostRecoveryState().recovery === "check")
+    return { kind: /** @type {const} */ ("unconfirmedHostStop") };
+  if (!this.status.connected && this.offlineHandoff)
+    return { kind: /** @type {const} */ ("offlineHandoff"), handoff: this.offlineHandoff };
+  if (this.hostReferences.size > 0) return { kind: /** @type {const} */ ("settledHostStop") };
+  return { kind: /** @type {const} */ ("idle") };
+}
+
 /** @this {Backend} */
 function lifecycleProjection() {
   /** @type {Map<string,Receipt|Reference>} */
@@ -170,23 +199,23 @@ function lifecycleProjection() {
   for (const reference of this.hostReferences.values())
     operations.push(projectHostReceipt(reference, this.hostReceipts.get(reference.requestId)));
   const latest = operations.at(-1);
-  const legacy =
-    this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2);
-  const offlineHandoff = !legacy && !this.status.connected && this.offlineHandoff;
-  const recovery = legacy
-    ? {
-        canRecover: false,
-        projects: [],
-        message: originalDesktopMessage,
-      }
-    : offlineHandoff
+  const recoveryState = classifyRecoveryState.call(this);
+  const legacy = recoveryState.kind === "legacyBlock";
+  const recovery =
+    recoveryState.kind === "legacyBlock"
       ? {
-          canRecover: true,
-          requestId: offlineHandoff.requestId,
+          canRecover: false,
           projects: [],
-          message: offlineHandoffMessage,
+          message: originalDesktopMessage,
         }
-      : undefined;
+      : recoveryState.kind === "offlineHandoff"
+        ? {
+            canRecover: true,
+            requestId: recoveryState.handoff.requestId,
+            projects: [],
+            message: offlineHandoffMessage,
+          }
+        : undefined;
   return {
     supported: this.status.lifecycle?.version === 2,
     operations,
@@ -643,6 +672,7 @@ module.exports = {
   readLifecycle,
   acceptLifecycleReceipt,
   assertLifecycleScope,
+  classifyRecoveryState,
   lifecycleProjection,
   desktopKind,
   needsOriginalCheck,

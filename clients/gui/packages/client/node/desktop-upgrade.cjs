@@ -576,7 +576,7 @@ async function unlinkIfMatching(path, requestId, generation) {
 /**
  * 桌面单实例持有者在接入业务前调用；同一次交接跨应用重启复用原停止回执。
  * @param {InstanceType<typeof import("./host-client.cjs").HostClient>} client
- * @param {{home:string,binary:string,buildIdentity:string,closed?:()=>boolean,allowDeferred?:boolean,reconcileOnly?:boolean,strategy?:StopStrategy,expectedTarget?:{hostId:string,generation:string},source?:GuiSource}} options
+ * @param {{home:string,binary:string,buildIdentity:string,closed?:()=>boolean,allowDeferred?:boolean,reconcileOnly?:boolean,strategy?:StopStrategy,expectedTarget?:{hostId:string,generation:string},stoppedGeneration?:{hostId:string,generation:string},source?:GuiSource}} options
  * @returns {Promise<UpgradeCompletion>}
  */
 async function ensureDesktopHost(client, options) {
@@ -622,6 +622,8 @@ async function ensureDesktopHost(client, options) {
   let freshlyCreated = false;
   let waitForLockNext = false;
   let cleanStopRetryCount = 0;
+  /** @type {number | null} */
+  let stoppingWaitDeadline = null;
   const checkOpen = () => {
     if (options.closed?.()) throw new Error("应用连接已关闭，交接将在下次启动继续");
   };
@@ -762,7 +764,16 @@ async function ensureDesktopHost(client, options) {
         );
         receipt = JSON.parse(result.stdout).operation;
       }
-      const connectedNow = Boolean(client.socket && !client.socket.destroyed);
+      let connectedNow = Boolean(client.socket && !client.socket.destroyed);
+      if (!receipt && !preAdmissionRefused && !connectedNow && !hostOffline) {
+        // 若在发送 stop 途中连接断开，复探当前 Host 是否已离线或由继任者接管，确保离线自愈与错误码判断一致。
+        try {
+          await client.connect(options.home);
+          connectedNow = Boolean(client.socket && !client.socket.destroyed);
+        } catch (cause) {
+          if (isOfflineConnectError(cause)) hostOffline = true;
+        }
+      }
       if (
         !receipt &&
         !preAdmissionRefused &&
@@ -978,6 +989,19 @@ async function ensureDesktopHost(client, options) {
       }
     }
     if (!client.hello || !client.identity) throw new Error("无法确认应用后台身份");
+    if (
+      options.stoppedGeneration &&
+      client.hostId === options.stoppedGeneration.hostId &&
+      client.generation === options.stoppedGeneration.generation
+    ) {
+      // 上一步已完成 host.stop 的旧代际仍在收尾退出：等待其释放锁，绝不对其再次发起交接或附着。
+      client.close();
+      stoppingWaitDeadline ??= Date.now() + 30000;
+      if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
+      waitForLockNext = true;
+      await delay(100);
+      continue;
+    }
     let runningOrder;
     try {
       runningOrder = order(client.hello.executableVersion);
@@ -1038,6 +1062,21 @@ async function ensureDesktopHost(client, options) {
     }
     if ((await digest(binary)) !== targetDigest)
       throw new Error("应用文件在准备期间发生变化，请重新打开应用");
+    // 在写入新的 desktop-upgrade.json 前确认当前 Host 并未已在停止，避免向正在退出的旧代际落盘无回执记录。
+    const preStopStatus = await client.status().catch(() => null);
+    if (
+      !client.socket ||
+      client.socket.destroyed ||
+      preStopStatus?.stopIntent === true ||
+      (preStopStatus?.state && preStopStatus.state !== "running")
+    ) {
+      client.close();
+      stoppingWaitDeadline ??= Date.now() + 30000;
+      if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
+      waitForLockNext = true;
+      await delay(100);
+      continue;
+    }
     const nextRecord = {
       version: 1,
       requestId: randomUUID(),
