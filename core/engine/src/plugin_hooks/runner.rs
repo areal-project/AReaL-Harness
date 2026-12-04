@@ -369,6 +369,7 @@ async fn command_run(
         };
         let process = client
             .start(rt::StartProcess {
+                required_read_path: None,
                 operation_id: operation.clone(),
                 scope_id: scope.scope_id.clone(),
                 argv,

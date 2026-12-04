@@ -239,7 +239,7 @@ impl Engine {
                     return Err(invalid(error));
                 }};
                 engine.edit_process(&cell,&record.id,|p|p.scope_id=Some(scope.scope_id.clone())).await?;
-                let process=runtime.client.start(rt::StartProcess{operation_id:record.operation_id.clone(),scope_id:scope.scope_id,argv:request.argv,cwd,env:BTreeMap::new(),tty:request.tty,pipe_stdin:!request.tty,limits:rt::LimitRequest{wall_time_ms:request.timeout_ms,..Default::default()}}).await.map_err(invalid)?;
+                let process=runtime.client.start(rt::StartProcess{required_read_path:None,operation_id:record.operation_id.clone(),scope_id:scope.scope_id,argv:request.argv,cwd,env:BTreeMap::new(),tty:request.tty,pipe_stdin:!request.tty,limits:rt::LimitRequest{wall_time_ms:request.timeout_ms,..Default::default()}}).await.map_err(invalid)?;
                 engine.edit_process(&cell,&record.id,|p|{p.process_id=Some(process.process_id.clone());p.state="running".into();}).await?;
                 if let (Some(cols),Some(rows))=(request.cols,request.rows){runtime.client.resize(rt::ResizeProcess{operation_id:runtime.client.operation_id(),process_id:process.process_id,cols,rows}).await.map_err(invalid)?;}
                 Ok::<_,Error>(())

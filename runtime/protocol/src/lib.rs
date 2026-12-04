@@ -199,6 +199,8 @@ pub struct OwnerRevocation {
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartProcess {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_read_path: Option<String>,
     pub operation_id: String,
     pub scope_id: String,
     pub argv: Vec<String>,

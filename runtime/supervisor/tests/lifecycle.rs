@@ -1269,6 +1269,7 @@ async fn explicitly_concurrent_commands_can_overlap_and_are_reclaimed() {
 }
 fn process(runtime: &Supervisor, scope: &str) -> StartProcess {
     StartProcess {
+        required_read_path: None,
         operation_id: op(runtime),
         scope_id: scope.into(),
         argv: vec!["fixture".into()],
@@ -1910,10 +1911,13 @@ async fn replaced_authorization_roots_are_rejected_before_executor_admission() {
         }
         let mut request = process(&runtime, &scope.scope_id);
         request.cwd = "workspace://repo/cwd".into();
+        request.required_read_path = Some("workspace://repo/allowed/input".into());
         let result = runtime.start(request).await;
         let inherited = runtime.create_scope(child(&runtime, &scope.scope_id));
         bounded(runtime.shutdown()).await.unwrap();
-        assert_eq!(result.unwrap_err().code, ErrorCode::PermissionDenied);
+        let error = result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(error.details.is_none());
         assert_eq!(inherited.unwrap_err().code, ErrorCode::PermissionDenied);
         assert_eq!(executor.starts.load(Ordering::SeqCst), 0);
     }
@@ -2758,5 +2762,146 @@ async fn image_preprocessing_cancellation_keeps_one_operation_and_no_success() {
         ErrorCode::ScopeClosed
     );
     assert_eq!(executor.starts.load(Ordering::SeqCst), 1);
+    bounded(runtime.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
+async fn permission_root_failures_locate_each_item_without_creating_scopes() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("file"), b"").unwrap();
+    let runtime = Supervisor::new(
+        Config::read_only(directory.path().into()),
+        Executor::new(false),
+    )
+    .unwrap();
+    let root = runtime.connection_info().root_scope_id;
+    let before = runtime.status()["scopes"].clone();
+    for (uri, field, code) in [
+        ("workspace://repo/missing", "readRoots", ErrorCode::NotFound),
+        (
+            "workspace://repo/file",
+            "readRoots",
+            ErrorCode::InvalidArgument,
+        ),
+        (
+            "workspace://repo",
+            "writeRoots",
+            ErrorCode::PermissionDenied,
+        ),
+    ] {
+        let mut create = child(&runtime, &root);
+        create.permissions.read_roots = Some(vec!["workspace://repo".into(), uri.into()]);
+        if field == "writeRoots" {
+            create.permissions.write_roots = Some(vec![uri.into()]);
+        }
+        let check = CheckScope {
+            parent_scope_id: root.clone(),
+            permissions: create.permissions.clone(),
+        };
+        for error in [
+            runtime.check_scope(check).unwrap_err(),
+            runtime.create_scope(create).unwrap_err(),
+        ] {
+            assert_eq!(error.code, code);
+            let details = error.details.unwrap();
+            assert_eq!(details["rootField"], field);
+            assert_eq!(details["rootIndex"], usize::from(field == "readRoots"));
+            assert!(
+                !details
+                    .to_string()
+                    .contains(directory.path().to_str().unwrap())
+            );
+            assert_eq!(runtime.status()["scopes"], before);
+        }
+    }
+    bounded(runtime.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
+async fn process_read_precheck_uses_file_scope_and_keeps_revocation_authoritative() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = Config::read_only(directory.path().into());
+    config.file_helper = Some(std::env::current_exe().unwrap());
+    let executor = Executor::new(false);
+    let runtime = Supervisor::new(config, executor.clone()).unwrap();
+    let info = runtime.connection_info();
+    assert_eq!(info.capabilities["processReadPathPrecheck"], true);
+    std::fs::create_dir(directory.path().join("repo")).unwrap();
+    let mut request = child(&runtime, &info.root_scope_id);
+    request.permissions.read_roots = Some(vec!["workspace://repo/repo".into()]);
+    let scope = runtime.create_scope(request).unwrap().scope_id;
+    let path = "workspace://repo/repo-other/unknown";
+    let process = || {
+        let mut req = process(&runtime, &scope);
+        req.cwd = "workspace://repo/repo".into();
+        req.required_read_path = Some(path.into());
+        req
+    };
+    let list = || FileRequest {
+        operation_id: op(&runtime),
+        scope_id: scope.clone(),
+        command: FileCommand::List {
+            path: path.into(),
+            after: None,
+            limit: 1,
+        },
+    };
+    for error in [
+        runtime.start_queued(process()).await.unwrap_err(),
+        runtime.filesystem(list()).await.unwrap_err(),
+    ] {
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(
+            error.details,
+            Some(serde_json::json!({"reason":"OUTSIDE_READ_ROOTS"}))
+        );
+    }
+    runtime.revoke(&scope).unwrap();
+    assert_eq!(
+        runtime.start(process()).await.unwrap_err().code,
+        ErrorCode::ScopeClosed
+    );
+    assert_eq!(executor.starts.load(Ordering::SeqCst), 0);
+    bounded(runtime.shutdown()).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn permission_root_under_unsearchable_directory_preserves_permission_denied() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let locked = directory.path().join("locked");
+    std::fs::create_dir_all(locked.join("child")).unwrap();
+    let runtime = Supervisor::new(
+        Config::read_only(directory.path().into()),
+        Executor::new(false),
+    )
+    .unwrap();
+    let root = runtime.connection_info().root_scope_id;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let mut req = child(&runtime, &root);
+    req.permissions.read_roots = Some(vec![
+        "workspace://repo".into(),
+        "workspace://repo/locked/child".into(),
+    ]);
+    let blocked = locked
+        .join("child")
+        .canonicalize()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    let before = runtime.status()["scopes"].clone();
+    let check = runtime.check_scope(CheckScope {
+        parent_scope_id: root,
+        permissions: req.permissions.clone(),
+    });
+    let create = runtime.create_scope(req);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // 特权测试用户可能绕过 POSIX 的目录搜索权限。
+    if blocked {
+        for error in [check.unwrap_err(), create.unwrap_err()] {
+            assert_eq!(error.code, ErrorCode::PermissionDenied);
+            assert_eq!(error.details.unwrap()["rootIndex"], 1);
+        }
+        assert_eq!(runtime.status()["scopes"], before);
+    }
     bounded(runtime.shutdown()).await.unwrap();
 }

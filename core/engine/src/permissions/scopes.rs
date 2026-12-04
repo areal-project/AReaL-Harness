@@ -49,6 +49,60 @@ fn unknown(error: impl std::fmt::Display) -> rt::Error {
     rt::Error::new(rt::ErrorCode::Unavailable, error.to_string())
 }
 
+struct RequestedRoot {
+    uri: String,
+    field: &'static str,
+    index: usize,
+    input: String,
+}
+
+fn root_error(
+    mut error: rt::Error,
+    permissions: &rt::PermissionRequest,
+    origins: &[RequestedRoot],
+) -> rt::Error {
+    let Some(details) = error
+        .details
+        .as_ref()
+        .filter(|d| d["reason"] == "PERMISSION_ROOT")
+    else {
+        return error;
+    };
+    let field = details["rootField"].as_str();
+    let roots = match field {
+        Some("readRoots") => &permissions.read_roots,
+        Some("writeRoots") => &permissions.write_roots,
+        _ => return error,
+    };
+    let Some(uri) = details["rootIndex"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .and_then(|n| roots.as_ref()?.get(n))
+    else {
+        return error;
+    };
+    // 写根也参与读取预检；同一字段重复填写时定位到第一次出现的位置。
+    let origin = origins
+        .iter()
+        .filter(|root| {
+            &root.uri == uri && (field == Some("readRoots") || field == Some(root.field))
+        })
+        .min_by_key(|root| field != Some(root.field));
+    if let Some(root) = origin {
+        error.message = format!(
+            "permissionRequest.{}[{}]: {}",
+            root.field, root.index, error.message
+        );
+        error.details = Some(
+            json!({"reason":"PERMISSION_ROOT", "source":"permissionRequest", "rootField":root.field, "rootIndex":root.index, "input":root.input}),
+        );
+    } else {
+        error.message = format!("effective scope configuration: {}", error.message);
+        error.details.as_mut().unwrap()["source"] = json!("effectiveScope");
+    }
+    error
+}
+
 impl Engine {
     pub(crate) async fn permission_journal(
         &self,
@@ -294,17 +348,39 @@ impl Engine {
             .runtime
             .as_ref()
             .ok_or_else(|| unknown("Runtime unavailable"))?;
-        for root in requested
-            .read_roots
-            .iter_mut()
-            .chain(requested.write_roots.iter_mut())
-        {
-            if root.is_empty() || root.len() > 4096 || root.contains('\0') {
-                return Err(invalid("invalid requested root"));
-            }
-            *root = crate::tools::resource_uri(root, runtime).map_err(invalid)?;
-            if root == "workspace://host" {
-                return Err(invalid("a permission request must name a bounded root"));
+        let mut origins = Vec::new();
+        for (field, roots) in [
+            ("readRoots", &mut requested.read_roots),
+            ("writeRoots", &mut requested.write_roots),
+        ] {
+            for (index, root) in roots.iter_mut().enumerate() {
+                if root.is_empty() || root.len() > 4096 || root.contains('\0') {
+                    return Err(invalid(format!(
+                        "permissionRequest.{field}[{index}]: invalid requested root"
+                    )));
+                }
+                let uri = crate::tools::resource_uri(root, runtime).map_err(|error| {
+                    invalid(format!("permissionRequest.{field}[{index}]: {error}"))
+                })?;
+                if uri == "workspace://host" {
+                    return Err(invalid(format!(
+                        "permissionRequest.{field}[{index}] must name a bounded root"
+                    )));
+                }
+                // 摘要只保留调用方输入的末级名称，不回显解析后的宿主目录。
+                let name = root
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default();
+                let input = name.chars().flat_map(char::escape_debug).take(96).collect();
+                origins.push(RequestedRoot {
+                    uri: uri.clone(),
+                    field,
+                    index,
+                    input,
+                });
+                *root = uri;
             }
         }
         requested
@@ -347,7 +423,8 @@ impl Engine {
                 "scope.check",
                 json!({"parentScopeId":authority,"permissions":permissions}),
             )
-            .await?;
+            .await
+            .map_err(|error| root_error(error, &permissions, &origins))?;
         if !check.available {
             return Err(rt::Error::new(
                 rt::ErrorCode::Unsupported,
@@ -466,6 +543,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_root_errors_identify_the_effective_configuration() {
+        let permissions = rt::PermissionRequest {
+            read_roots: Some(vec!["workspace://repo/old".into()]),
+            ..Default::default()
+        };
+        let mut error = rt::Error::new(rt::ErrorCode::NotFound, "workspace path does not exist");
+        error.details =
+            Some(json!({"reason":"PERMISSION_ROOT","rootField":"readRoots","rootIndex":0}));
+        let error = root_error(error, &permissions, &[]);
+        assert_eq!(error.details.unwrap()["source"], "effectiveScope");
+        assert!(error.message.starts_with("effective scope configuration"));
+    }
 
     #[test]
     fn read_permission_admission_rejects_write_and_network_fields() {

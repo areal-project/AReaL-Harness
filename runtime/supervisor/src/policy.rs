@@ -96,7 +96,13 @@ impl Workspace {
         let path = root
             .join(relative)
             .canonicalize()
-            .map_err(|_| Error::new(ErrorCode::NotFound, "workspace path does not exist"))?;
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => {
+                    Error::new(ErrorCode::NotFound, "workspace path does not exist")
+                }
+                std::io::ErrorKind::PermissionDenied => denied("workspace path access denied"),
+                _ => invalid("cannot resolve workspace path"),
+            })?;
         if !path.starts_with(root) {
             return Err(denied("resolved path escapes the configured workspace"));
         }
@@ -159,6 +165,7 @@ impl Workspace {
     }
     pub fn roots(
         &self,
+        field: &str,
         requested: &Option<Vec<String>>,
         parent: &[PathBuf],
     ) -> Result<Vec<PathBuf>> {
@@ -169,10 +176,18 @@ impl Workspace {
             return Err(invalid("at most 16 permission roots"));
         }
         let mut roots = Vec::new();
-        for uri in requested {
-            let path = self.resolve(uri)?;
+        for (index, uri) in requested.iter().enumerate() {
+            let locate = |mut error: Error| {
+                error.details = Some(
+                    serde_json::json!({"reason":"PERMISSION_ROOT", "rootField":field, "rootIndex":index}),
+                );
+                error
+            };
+            let path = self.resolve(uri).map_err(locate)?;
             if !within(&path, parent) {
-                return Err(denied("child permissions exceed parent permissions"));
+                return Err(locate(denied(
+                    "child permissions exceed parent permissions",
+                )));
             }
             if !roots.contains(&path) {
                 roots.push(path);
@@ -229,13 +244,21 @@ mod scratch_tests {
         assert_eq!(workspace.uri(&outside), host_uri);
         assert_eq!(
             workspace
-                .roots(&Some(vec![host_uri.clone()]), &[PathBuf::from("/")])
+                .roots(
+                    "readRoots",
+                    &Some(vec![host_uri.clone()]),
+                    &[PathBuf::from("/")]
+                )
                 .unwrap(),
             vec![outside.clone()]
         );
         assert!(
             workspace
-                .roots(&Some(vec![host_uri]), &[workspace.root.clone()])
+                .roots(
+                    "readRoots",
+                    &Some(vec![host_uri]),
+                    &[workspace.root.clone()]
+                )
                 .is_err()
         );
         for uri in [

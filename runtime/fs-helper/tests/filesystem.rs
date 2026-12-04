@@ -579,3 +579,65 @@ fn image_view_uses_read_permissions_and_binds_source_without_modification() {
     fs::hard_link(&path, f.0.path().join("hard.png")).unwrap();
     assert!(f.run(command("hard.png")).is_err());
 }
+
+#[test]
+fn scoped_search_starts_at_the_granted_external_root() {
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join("external");
+    std::fs::create_dir_all(root.join("selected")).unwrap();
+    for name in ["keep.rs", "ignored.rs", "other.txt"] {
+        std::fs::write(root.join("selected").join(name), "needle").unwrap();
+    }
+    std::fs::write(root.join(".ignore"), "ignored.rs\n").unwrap();
+    std::fs::write(root.join("sibling.rs"), "needle").unwrap();
+    std::fs::write(outer.path().join(".ignore"), "keep.rs\n").unwrap();
+    let run = |glob| {
+        areal_runtime_fs::execute(areal_runtime_protocol::FileHelperRequest {
+            root: root.to_str().unwrap().into(),
+            command: areal_runtime_protocol::FileCommand::Search {
+                path: "selected".into(),
+                pattern: "needle".into(),
+                glob,
+                context: 0,
+                limit: 10,
+            },
+        })
+        .unwrap()
+    };
+    let result = run(None);
+    assert_eq!(result["matches"].as_array().unwrap().len(), 2);
+    let filtered = run(Some("!*.txt".into()));
+    assert_eq!(filtered["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        filtered["matches"][0]["path"],
+        root.join("selected/keep.rs").to_str().unwrap()
+    );
+}
+
+#[test]
+fn scoped_search_directory_error_omits_host_paths() {
+    let fixture = Fixture::new();
+    let locked = fixture.0.path().join("unreadable");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let blocked =
+        fs::read_dir(&locked).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    let result = fixture.run(FileCommand::Search {
+        path: String::new(),
+        pattern: "needle".into(),
+        glob: None,
+        context: 0,
+        limit: 1,
+    });
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    if blocked {
+        let error = result.unwrap_err();
+        assert!(
+            error
+                .message
+                .to_ascii_lowercase()
+                .contains("permission denied")
+        );
+        assert!(!error.message.contains(fixture.0.path().to_str().unwrap()));
+    }
+}

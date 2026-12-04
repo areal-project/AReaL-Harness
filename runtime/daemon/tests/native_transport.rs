@@ -85,6 +85,7 @@ async fn desktop_path_runs_installed_tools_in_parent_and_read_only_child() {
             async move {
                 let process = client
                     .start(StartProcess {
+                        required_read_path: None,
                         operation_id: client.operation_id(),
                         scope_id: scope,
                         argv: vec!["/bin/sh".into(), "-c".into(), code.clone()],
@@ -175,6 +176,7 @@ async fn trusted_launch_inherits_only_granted_network_and_child_scopes_can_deny_
                 .unwrap();
             let process = client
                 .start(StartProcess {
+                    required_read_path: None,
                     operation_id: client.operation_id(),
                     scope_id: scope.scope_id,
                     argv: vec![
@@ -383,6 +385,7 @@ async fn git_identity_and_ssh_agent_follow_effective_scope_permissions() {
             };
             let process = client
                 .start(StartProcess {
+                    required_read_path: None,
                     operation_id: client.operation_id(),
                     scope_id,
                     argv: vec!["/bin/sh".into(), "-c".into(), code.into()],
@@ -490,6 +493,7 @@ async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion()
         .await
         .unwrap();
     let command = |scope: String, text: &str| StartProcess {
+        required_read_path: None,
         operation_id: client.operation_id(),
         scope_id: scope,
         argv: vec!["/bin/sh".into(), "-c".into(), text.into()],

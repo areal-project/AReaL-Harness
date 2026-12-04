@@ -826,9 +826,15 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
         json!({"exitCode":137,"signal":null,"sandboxDenied":false}),
     ] {
         for yield_ms in [None, Some(0)] {
-            let client =
-                process_fixture_exit(100, None, None, false, String::new(), Some(facts.clone()))
-                    .await;
+            let client = process_fixture_exit(
+                100,
+                Some(100),
+                None,
+                false,
+                "getcwd: Operation not permitted".into(),
+                Some(facts.clone()),
+            )
+            .await;
             let (mut success, mut result) = command(&client, yield_ms, false).await;
             if yield_ms == Some(0) {
                 assert!(success);
@@ -855,8 +861,65 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
             for key in ["exitCode", "signal", "sandboxDenied"] {
                 assert_eq!(result[key], facts[key]);
             }
+            let raw = result.clone();
+            permission_guidance("run_command", &mut result, false);
+            assert_eq!(result, raw);
+            permission_guidance(
+                if yield_ms.is_some() {
+                    "read_process"
+                } else {
+                    "run_command"
+                },
+                &mut result,
+                true,
+            );
+            assert!(
+                result
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("guidance")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .contains("partial effects")
+            );
+            assert_eq!(result, raw);
             assert_eq!(result["outputReadComplete"], true);
             client.shutdown().await.unwrap();
+        }
+    }
+}
+
+#[test]
+fn permission_guidance_requires_a_matching_failure_and_extensible_turn() {
+    for (complete, exit, stderr, permitted, expected) in [
+        (false, None, "Permission denied", true, false),
+        (true, Some(0), "Permission denied", true, false),
+        (true, Some(2), "not found", true, false),
+        (true, Some(1), "Permission denied", false, false),
+        (true, Some(1), "Permission denied", true, true),
+    ] {
+        let mut value = json!({"processComplete":complete,"exitCode":exit,"stdout":"","stderr":stderr,"sandboxDenied":false});
+        permission_guidance("read_process", &mut value, permitted);
+        assert_eq!(value.get("guidance").is_some(), expected);
+    }
+    for name in [
+        "read_file",
+        "search_files",
+        "fs_read",
+        "fs_list",
+        "fs_stat",
+        "image_read",
+    ] {
+        for (code, reason, permitted, expected) in [
+            ("PERMISSION_DENIED", "OUTSIDE_READ_ROOTS", true, true),
+            ("PERMISSION_DENIED", "OUTSIDE_READ_ROOTS", false, false),
+            ("PERMISSION_DENIED", "", true, false),
+            ("SCOPE_CLOSED", "OUTSIDE_READ_ROOTS", true, false),
+        ] {
+            let mut value = json!({"error":{"code":code,"details":{"reason":reason}}});
+            permission_guidance(name, &mut value, permitted);
+            assert_eq!(value.get("guidance").is_some(), expected);
         }
     }
 }
@@ -2553,3 +2616,6 @@ async fn unknown_process_keeps_collected_bytes_and_cursor() {
     assert_eq!(error.details.as_ref().unwrap()["state"], "unknown");
     client.shutdown().await.unwrap();
 }
+
+#[cfg(all(unix, feature = "native-tests"))]
+mod native_permissions;

@@ -41,6 +41,7 @@ export interface ScopeInfo {
   cleanupError: string | null;
 }
 export interface StartProcess {
+  requiredReadPath?: string;
   operationId: string;
   scopeId: string;
   argv: string[];

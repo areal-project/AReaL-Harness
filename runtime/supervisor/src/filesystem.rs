@@ -4,6 +4,24 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 // Leave room for RPC IDs and operation.get's retained-result metadata.
 pub(super) const MAX_HELPER_RESPONSE_BYTES: usize = MAX_FRAME_BYTES - 4096;
 
+pub(super) fn covering_root<'a>(
+    path: &std::path::Path,
+    roots: &'a [PathBuf],
+    writes: bool,
+) -> Result<&'a PathBuf> {
+    roots
+        .iter()
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.components().count())
+        .ok_or_else(|| {
+            let mut error = denied("file path is outside scope permissions");
+            if !writes {
+                error.details = Some(json!({"reason":"OUTSIDE_READ_ROOTS"}));
+            }
+            error
+        })
+}
+
 impl Supervisor {
     pub async fn filesystem(self: &Arc<Self>, request: FileRequest) -> Result<Value> {
         self.validate_operation(&request.operation_id)?;
@@ -36,11 +54,7 @@ impl Supervisor {
                 } else {
                     &scope.reads
                 };
-                let root = roots
-                    .iter()
-                    .filter(|root| path.starts_with(root))
-                    .max_by_key(|root| root.components().count())
-                    .ok_or_else(|| denied("file path is outside scope permissions"))?;
+                let root = covering_root(&path, roots, request.command.writes())?;
                 let mut command = request.command.clone();
                 *command.path_mut() = path
                     .strip_prefix(root)
@@ -56,6 +70,7 @@ impl Supervisor {
                     command,
                 };
                 let process = StartProcess {
+                    required_read_path: None,
                     operation_id: handle(&self.epoch, "op"),
                     scope_id: request.scope_id.clone(),
                     argv: vec![

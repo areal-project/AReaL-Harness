@@ -218,6 +218,7 @@ impl FileBroker for Broker<'_, '_> {
                 } else {
                     client
                         .start(rt::StartProcess {
+                            required_read_path: None,
                             operation_id: operation.clone(),
                             scope_id: self.scope.into(),
                             argv,

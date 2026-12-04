@@ -84,6 +84,7 @@ async fn bounded<T>(future: impl Future<Output = T>) -> T {
 fn request(runtime: &Supervisor) -> StartProcess {
     let connection = runtime.connection_info();
     StartProcess {
+        required_read_path: None,
         operation_id: format!("{}:op:{}", connection.runtime_epoch, uuid::Uuid::new_v4()),
         scope_id: connection.root_scope_id,
         argv: vec!["fixture".into()],

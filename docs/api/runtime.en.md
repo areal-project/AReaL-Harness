@@ -74,7 +74,7 @@ The native backend selects admission, command sandbox and syscall policy from th
 | scope.createParticipant | `{authorityScopeId,scope,participation}` |
 | scope.get / revoke / waitClosed | `{scopeId}` |
 | owner.revoke | `{pluginInstanceId}` |
-| process.start / startQueued | `{operationId,scopeId,argv,cwd,env?,tty?,pipeStdin?,limits?}` |
+| process.start / startQueued | `{operationId,scopeId,argv,cwd,env?,tty?,pipeStdin?,requiredReadPath?,limits?}` |
 | process.get / terminate / wait | `{processId}` |
 | process.write | `{operationId,processId,dataBase64}` |
 | process.resize / closeStdin | `{operationId,processId,cols,rows}` / `{operationId,processId}` |
@@ -82,6 +82,8 @@ The native backend selects admission, command sandbox and syscall policy from th
 | output.read | `{processId,after?,maxBytes,waitMs?}` |
 | operation.get | `{operationId}` |
 | runtime.status | `{}` |
+
+With `processReadPathPrecheck: true`, a client can supply `requiredReadPath` as a workspace URI. Before starting the process, Runtime checks that a read root covers the path. An uncovered path returns `PERMISSION_DENIED` with `details.reason` set to `OUTSIDE_READ_ROOTS`. The same check applies to read-only `fs.execute` commands. Scope root errors identify the submitted `rootField` and zero-based `rootIndex`.
 
 Up to 32 long requests may wait; revocation, termination and synchronous queries retain control access. connection.close returns closed=true only after confirmed cleanup. Scope states are active/revoking/closed; operation states accepted/running/succeeded/failed/cancelled/unknown; process states starting/running/exited/unknown.
 

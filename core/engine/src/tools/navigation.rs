@@ -41,6 +41,23 @@ pub(super) async fn invoke(
     let started = runtime
         .client
         .start_queued(rt::StartProcess {
+            required_read_path: if name == "read_file"
+                && runtime.client.info().capabilities["processReadPathPrecheck"] == true
+            {
+                Some(
+                    args["path"]
+                        .as_str()
+                        .ok_or_else(|| {
+                            rt::Error::new(
+                                rt::ErrorCode::InvalidArgument,
+                                "read_file requires path",
+                            )
+                        })?
+                        .to_owned(),
+                )
+            } else {
+                None
+            },
             operation_id: operation.into(),
             scope_id: scope.into(),
             argv,
@@ -113,11 +130,12 @@ pub(super) async fn invoke(
     })
 }
 
-fn add_search_guidance(name: &str, value: &mut Value) {
+pub(super) fn add_search_guidance(name: &str, value: &mut Value) {
     if name == "search_files"
-        && value["error"]
+        && (value["error"]
             .as_str()
-            .is_some_and(|s| s.contains("regex parse error:"))
+            .or_else(|| value["error"]["message"].as_str()))
+        .is_some_and(|s| s.contains("regex parse error:"))
     {
         // 仅补充已知正则语法错误的用法提示；不改错误、不重试，也不掩盖权限或 IO 失败。
         value["guidance"] = json!(

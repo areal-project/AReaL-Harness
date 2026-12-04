@@ -238,7 +238,7 @@ impl Supervisor {
             capabilities: json!({
                 "transport": "privateStdio", "authentication": "inheritedPipe", "reconnect": false,
                 "failureIsolationV1":true,"runtimeImageViewsV1":self.config.file_helper.is_some(),
-                "sandbox": self.backend.sandbox_profile(), "restrictedScopeIsolation": self.backend.restricted_scope_isolation() && restricted.is_ok(), "processCleanup": "executorManagedProcesses",
+                "processReadPathPrecheck": true, "sandbox": self.backend.sandbox_profile(), "restrictedScopeIsolation": self.backend.restricted_scope_isolation() && restricted.is_ok(), "processCleanup": "executorManagedProcesses",
                 "processTreeCleanupVerified": false, "coreHostIsolated": false,
                 "directoryObjectIsolation": false, "sandboxDenialAttribution": false,
                 "processLimits": self.config.limits,
@@ -375,12 +375,16 @@ impl Supervisor {
                 .get(&request.parent_scope_id)
                 .ok_or_else(not_found)?;
             ensure_active(parent)?;
-            let reads = self
-                .workspace
-                .roots(&request.permissions.read_roots, &parent.reads)?;
-            let writes = self
-                .workspace
-                .roots(&request.permissions.write_roots, &parent.writes)?;
+            let reads = self.workspace.roots(
+                "readRoots",
+                &request.permissions.read_roots,
+                &parent.reads,
+            )?;
+            let writes = self.workspace.roots(
+                "writeRoots",
+                &request.permissions.write_roots,
+                &parent.writes,
+            )?;
             if writes.iter().any(|path| !within(path, &reads)) {
                 return Err(denied(
                     "write roots must also be included in child read roots",
@@ -470,12 +474,14 @@ impl Supervisor {
             .get(&request.parent_scope_id)
             .ok_or_else(not_found)?;
         ensure_active(parent)?;
-        let reads = self
-            .workspace
-            .roots(&request.permissions.read_roots, &parent.reads)?;
-        let writes = self
-            .workspace
-            .roots(&request.permissions.write_roots, &parent.writes)?;
+        let reads =
+            self.workspace
+                .roots("readRoots", &request.permissions.read_roots, &parent.reads)?;
+        let writes = self.workspace.roots(
+            "writeRoots",
+            &request.permissions.write_roots,
+            &parent.writes,
+        )?;
         if writes.iter().any(|path| !within(path, &reads)) {
             return Err(denied(
                 "write roots must also be included in child read roots",
@@ -731,6 +737,13 @@ impl Supervisor {
                 let cwd = self.workspace.resolve(&request.cwd)?;
                 let scope = state.scopes.get(&request.scope_id).ok_or_else(not_found)?;
                 ensure_active(scope)?;
+                if let Some(uri) = &request.required_read_path {
+                    filesystem::covering_root(
+                        &self.workspace.file_path(uri)?,
+                        &scope.reads,
+                        false,
+                    )?;
+                }
                 if !within(&cwd, &scope.reads) {
                     return Err(denied("cwd is outside scope read roots"));
                 }

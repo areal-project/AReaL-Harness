@@ -124,9 +124,21 @@ fn search(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         .heap_limit(Some(8 * 1024 * 1024))
         .build();
     for entry in walk.build() {
-        let entry = entry?;
+        // 遍历器会把规范化宿主路径附在错误链上，调用方只需要 I/O 类别。
+        let entry = entry.map_err(|error| {
+            error.io_error().map_or_else(
+                || io::Error::other("search traversal failed"),
+                |io| io::Error::from(io.kind()),
+            )
+        })?;
         if let Some(error) = entry.error() {
-            return Err(error.clone().into());
+            return Err(error
+                .io_error()
+                .map_or_else(
+                    || io::Error::other("cannot apply search ignore rules"),
+                    |io| io::Error::from(io.kind()),
+                )
+                .into());
         }
         if !entry.file_type().is_some_and(|t| t.is_file()) || !entry.path().starts_with(&selected) {
             continue;

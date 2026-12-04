@@ -1789,6 +1789,7 @@ async fn execute(
             let command_argv = command.argv.clone();
             let started = client
                 .start(rt::StartProcess {
+                    required_read_path: None,
                     operation_id: operation.into(),
                     scope_id: scope.into(),
                     argv: command.argv,
@@ -1893,6 +1894,7 @@ pub(crate) async fn verify_command(
     // running. Verification must consume the stream and observe the final exit.
     let process = client
         .start(rt::StartProcess {
+            required_read_path: None,
             operation_id: client.operation_id(),
             scope_id: client.info().root_scope_id.clone(),
             argv,
@@ -2219,6 +2221,33 @@ async fn process_output(
         result["stderrBase64"] = json!(STANDARD.encode(stderr));
     }
     Ok((success, result))
+}
+
+fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
+    if !can_request {
+        return;
+    }
+    if crate::permissions::read_permission_tool(name)
+        && value["error"]["code"] == "PERMISSION_DENIED"
+        && value["error"]["details"]["reason"] == "OUTSIDE_READ_ROOTS"
+    {
+        value["guidance"] = json!(
+            "To read outside the workspace, include the smallest necessary permissionRequest.readRoots and justification. Each call, including a continuation with offset, needs its own permissionRequest."
+        );
+    } else if matches!(name, "run_command" | "read_process")
+        && value["processComplete"] == true
+        && value["exitCode"] != 0
+        && ["stdout", "stderr"]
+            .into_iter()
+            .filter_map(|field| value[field].as_str())
+            .any(|output| {
+                output.contains("Operation not permitted") || output.contains("Permission denied")
+            })
+    {
+        value["guidance"] = json!(
+            "Check the target path and current grants. Ordinary file permissions can also cause this error. If external access is needed, use a new run_command with minimal permissionRequest.readRoots or writeRoots and a justification. Inspect possible partial effects before deciding whether to retry."
+        );
+    }
 }
 
 fn apply_output_view(result: &mut Value, argv: &[String]) {

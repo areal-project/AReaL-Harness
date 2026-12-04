@@ -207,17 +207,31 @@ impl Invocation<'_> {
             self.edit(|execution, _| execution.effective_arguments = Some(arguments.clone()))
                 .await?;
         }
-        let explicit_preset = self
-            .cell
-            .state
-            .lock()
-            .await
-            .thread
-            .turns
-            .last()
-            .and_then(|turn| turn.configuration.as_ref())
-            .and_then(|c| c.options.permission_preset)
-            .is_some();
+        let (explicit_preset, can_request) = {
+            let state = self.cell.state.lock().await;
+            let config = state
+                .thread
+                .turns
+                .last()
+                .and_then(|turn| turn.configuration.as_ref());
+            let preset = config.and_then(|c| c.options.permission_preset);
+            let explicit = preset.is_some();
+            let restricted_preset = matches!(
+                preset,
+                Some(
+                    areal_protocol::desktop::PermissionPreset::Ask
+                        | areal_protocol::desktop::PermissionPreset::AutoReview
+                )
+            );
+            (
+                explicit,
+                restricted_preset
+                    && !self.cell.research
+                    && !state.thread.is_read_only_side()
+                    && state.thread.parent_thread_id.is_none()
+                    && !config.is_some_and(|c| c.read_only),
+            )
+        };
         let browser_plan = if self.call.name == "browser_v1"
             && matches!(self.entry.backend, Backend::Client)
             && ((explicit_preset && arguments["operation"] == "describe")
@@ -415,11 +429,17 @@ impl Invocation<'_> {
         }) {
             return result;
         }
-        let (success, value) = match result {
+        let (success, mut value) = match result {
             Ok(result) => result,
             Err(error) => (false, self.failure(&arguments, error)),
         };
 
+        if matches!(self.entry.backend, Backend::Builtin) {
+            permission_guidance(&self.call.name, &mut value, can_request);
+            if value["error"]["code"] == "INVALID_ARGUMENT" {
+                navigation::add_search_guidance(&self.call.name, &mut value);
+            }
+        }
         let event = if success {
             HookEvent::PostToolUse
         } else {
@@ -652,8 +672,12 @@ impl Invocation<'_> {
                     name: self.call.name.clone(),
                     arguments: effective.to_string(),
                 };
+                let ordinary_search =
+                    call.name == "search_files" && !state.thread.is_read_only_side();
                 if matches!(call.name.as_str(), "read_file" | "environment_info")
-                    || call.name == "search_files" && !state.thread.is_read_only_side()
+                    || ordinary_search
+                        && runtime.client.info().capabilities["filesystem"]["search"]
+                            != "scopedNativeV1"
                 {
                     drop(state);
                     // 导航辅助进程只读文件，不能继承普通命令的写租约并排队等待后台作者。
@@ -777,10 +801,21 @@ impl Invocation<'_> {
                 if file_write {
                     file_before::check_cancel(self.cancel).map_err(file_before::not_sent)?;
                 }
+                let navigation_scope = if ordinary_search {
+                    Some(
+                        self.engine
+                            .navigation_scope(self.cell, &call.id, self.execution_scope())
+                            .await?,
+                    )
+                } else {
+                    None
+                };
                 let invocation = execute(
                     &runtime.client,
                     request,
-                    self.execution_scope(),
+                    navigation_scope
+                        .as_deref()
+                        .unwrap_or(self.execution_scope()),
                     self.operation,
                     &self.engine.extensions.policy,
                     command_argv.as_deref(),
@@ -1179,6 +1214,7 @@ impl Invocation<'_> {
             .await?;
         let started = client
             .start(rt::StartProcess {
+                required_read_path: None,
                 operation_id: operation.into(),
                 scope_id: self.scope.into(),
                 argv: argv.to_vec(),

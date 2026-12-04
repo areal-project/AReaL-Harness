@@ -74,7 +74,7 @@ Rust Client 的 `launch_with_limits` 投影可信 PATH 并向 Runtime 传递上�
 | scope.createParticipant | `{authorityScopeId,scope,participation}` |
 | scope.get / revoke / waitClosed | `{scopeId}` |
 | owner.revoke | `{pluginInstanceId}` |
-| process.start / startQueued | `{operationId,scopeId,argv,cwd,env?,tty?,pipeStdin?,limits?}` |
+| process.start / startQueued | `{operationId,scopeId,argv,cwd,env?,tty?,pipeStdin?,requiredReadPath?,limits?}` |
 | process.get / terminate / wait | `{processId}` |
 | process.write | `{operationId,processId,dataBase64}` |
 | process.resize / closeStdin | `{operationId,processId,cols,rows}` / `{operationId,processId}` |
@@ -82,6 +82,8 @@ Rust Client 的 `launch_with_limits` 投影可信 PATH 并向 Runtime 传递上�
 | output.read | `{processId,after?,maxBytes,waitMs?}` |
 | operation.get | `{operationId}` |
 | runtime.status | `{}` |
+
+当 Runtime 声明 `processReadPathPrecheck: true` 时，客户端可用 `requiredReadPath` 指定 workspace URI。启动进程前，Runtime 检查读取根是否覆盖该路径；未覆盖时返回 `PERMISSION_DENIED`，且 `details.reason` 为 `OUTSIDE_READ_ROOTS`。只读 `fs.execute` 使用同一检查。权限根错误通过 `rootField` 和从零开始的 `rootIndex` 定位到请求项。
 
 最多 32 个长请求等待，撤销、终止和同步查询保留控制通道。connection.close 仅在清理确认后返回 closed=true，否则错误。Scope 状态 active/revoking/closed；操作 accepted/running/succeeded/failed/cancelled/unknown；进程 starting/running/exited/unknown。
 

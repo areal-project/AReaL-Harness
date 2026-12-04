@@ -119,5 +119,7 @@ if __name__ == "__main__":
     try:
         result = read_file(request)
         print(json.dumps({"result": result}, ensure_ascii=False))
-    except (OSError, ValueError) as error:
+    except OSError as error:
+        print(json.dumps({"error": error.strerror or "file access failed"}, ensure_ascii=False))
+    except ValueError as error:
         print(json.dumps({"error": str(error)}, ensure_ascii=False))
