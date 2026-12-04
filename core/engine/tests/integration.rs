@@ -20,6 +20,7 @@ mod conversation_references;
 mod development_service;
 mod exact_interrupt;
 mod failure_recovery;
+mod fault_isolation;
 mod git_guidance;
 mod goal_report_phase;
 mod goal_unknown_recovery;
