@@ -828,7 +828,6 @@ class SharedCoreBackend {
         ...(sourceSpec ? { source: sourceSpec } : {}),
         ...upgradeOptions,
       });
-      source.client.close();
       if (completeUpgrade.deferred) {
         if (!completeUpgrade.hostId || !completeUpgrade.generation)
           throw new Error("延后接入缺少原后台身份");
@@ -847,11 +846,12 @@ class SharedCoreBackend {
       await this.connectNativeBrowser(source, prepared.options);
       await this.connectNativeShell(source);
       if (
-        completeUpgrade.deferred &&
-        (this.verifiedDesktopHost?.hostId !== completeUpgrade.hostId ||
-          this.verifiedDesktopHost?.generation !== completeUpgrade.generation)
+        this.verifiedDesktopHost?.hostId !== completeUpgrade.hostId ||
+        this.verifiedDesktopHost?.generation !== completeUpgrade.generation
       )
-        throw new Error("延后接入期间后台代际发生变化，请重新连接");
+        throw new Error("接入期间后台代际发生变化，请重新连接");
+      trace?.advance("complete_upgrade");
+      await completeUpgrade();
       this.status = { connected: true };
       this.connectionState = { state: "ready" };
       this.clearReconnect();
@@ -862,8 +862,6 @@ class SharedCoreBackend {
       }
       this.lifecycleError = null;
       this.offlineHandoff = null;
-      trace?.advance("complete_upgrade");
-      await completeUpgrade();
       this.backendUpdate = completeUpgrade.deferred
         ? {
             state: "pending",
@@ -1406,6 +1404,7 @@ class SharedCoreBackend {
         throw Object.assign(new Error("后台身份在确认期间发生变化，请重新确认后再操作"), {
           code: "HOST_IDENTITY_CHANGED",
         });
+      await require("@areal/client/desktop-upgrade").requireDesktopHostAttachable(client);
       const reference = {
         kind: /** @type {const} */ ("stopHost"),
         requestId: requestId ?? randomUUID(),

@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { createServer } = require("node:net");
 const { once } = require("node:events");
 const { mkdir, realpath, writeFile, readFile, chmod, rm } = require("node:fs/promises");
@@ -16,7 +16,7 @@ const {
 const {
   isLifecycleProjection,
 } = require("../packages/workbench/client/desktop-contract/shared.cjs");
-async function fixture(t, extraCapabilities = []) {
+async function fixture(t, extraCapabilities = [], helloFields = {}) {
   const root = await realpath(await trackedMkdtemp("/tmp/ah-host-stop-"));
   const home = join(root, "desktop"),
     hostHome = join(root, "host"),
@@ -54,6 +54,7 @@ async function fixture(t, extraCapabilities = []) {
           if (request.method === "hello") {
             assert.equal(request.params.authToken, "test-token");
             result = {
+              ...helloFields,
               version: 1,
               hostId,
               generation,
@@ -70,6 +71,14 @@ async function fixture(t, extraCapabilities = []) {
             };
           } else if (request.method === "host.release")
             result = { requestId: request.params.requestId, generation, state: "armed" };
+          else if (request.method === "host.status")
+            result = {
+              hostId,
+              generation,
+              state: "running",
+              stopIntent: false,
+              restartPending: false,
+            };
           else if (handler) result = await handler(request, socket);
           else result = { operation: operations.get(request.params.requestId) ?? null };
           if (!socket.destroyed)
@@ -2349,6 +2358,87 @@ test("applyUpdate falls back to confirmed cancel after settled ifIdle refusal an
   assert.deepEqual(strategies, ["ifIdle", "cancel"]);
   assert.equal(result.stopped, true);
   assert.equal(starts, 1);
+});
+
+test("desktop admission follows the external client's same-generation stop through reuse, deferred attach, and an existing handoff", async (t) => {
+  const { HostClient } = require("../packages/client/node/host-client.cjs");
+  const { ensureDesktopHost } = require("../packages/client/node/desktop-upgrade.cjs");
+  const program = "#!/bin/sh\necho 'areal 1.0.0'\n";
+  const digest = createHash("sha256").update(program).digest("hex");
+  const f = await fixture(t, ["stopStateV1"], {
+    executableVersion: "1.0.0",
+    executableDigest: digest,
+  });
+  const binary = join(f.root, "areal");
+  await writeFile(binary, program, { mode: 0o700 });
+  const options = { binary, home: f.hostHome, buildIdentity: "new-build", allowDeferred: true };
+  const activePath = join(f.hostHome, "host/desktop-build.json");
+  const handoffPath = join(f.hostHome, "host/desktop-upgrade.json");
+  await writeFile(join(f.hostHome, "host/stop.json"), "x".repeat(256 * 1024 + 1), { mode: 0o600 });
+  const desktop = new HostClient(),
+    other = new HostClient();
+  t.after(() => {
+    desktop.close();
+    other.close();
+  });
+  let state = "attachable";
+  const externalId = randomUUID();
+  f.setHandler(async (q) => {
+    if (q.method === "host.stopState") return { hostId: f.hostId, generation: f.generation, state };
+    if (q.method === "backend.status") return { owned: false };
+    if (q.method === "host.activity") return { complete: true, totalActiveTasks: 1, projects: [] };
+    if (q.method === "host.operation") return { operation: f.operations.get(q.params.requestId) };
+    if (q.method === "host.stop") {
+      assert.equal(q.params.requestId, externalId);
+      state = "stopping";
+      return f.receipt(externalId, "acceptedPending");
+    }
+    assert.fail(q.method);
+  });
+  await desktop.connect(f.hostHome);
+  await other.connect(f.hostHome);
+  const reuse = await ensureDesktopHost(desktop, options);
+  await writeFile(activePath, JSON.stringify({ generation: f.generation, identity: "old-build" }), {
+    mode: 0o600,
+  });
+  const deferred = await ensureDesktopHost(desktop, options);
+  assert.equal(deferred.deferred, true);
+  await other.stop(externalId, f.generation, "cancel");
+  await assert.rejects(f.backend.requestHostStop({ strategy: "cancel" }), /正在完成退出/);
+  assert.equal(f.backend.hostReferences.size, 0);
+  await assert.rejects(reuse(), /正在完成退出/);
+  await assert.rejects(deferred(), /正在完成退出/);
+  assert.equal(JSON.parse(await readFile(activePath)).identity, "old-build");
+  await assert.rejects(ensureDesktopHost(desktop, options), /正在完成退出/);
+  await rm(activePath);
+  await assert.rejects(ensureDesktopHost(desktop, options), /正在完成退出/);
+  await assert.rejects(readFile(handoffPath), { code: "ENOENT" });
+  state = "unsettled";
+  const originalId = randomUUID();
+  const handoff = {
+    version: 1,
+    requestId: originalId,
+    hostId: f.hostId,
+    generation: f.generation,
+    pid: process.pid,
+    targetDigest: digest,
+    targetIdentity: "new-build",
+    phase: "stopping",
+    strategy: "ifIdle",
+  };
+  f.operations.set(originalId, {
+    ...f.receipt(originalId, "blocked"),
+    strategy: "ifIdle",
+    hostBlocked: true,
+  });
+  await writeFile(handoffPath, JSON.stringify(handoff), { mode: 0o600 });
+  await assert.rejects(ensureDesktopHost(desktop, options), /未结算的停止操作/);
+  assert.deepEqual(JSON.parse(await readFile(handoffPath)), handoff);
+  assert.deepEqual(
+    f.calls.filter((q) => q.method === "host.stop").map((q) => q.params.requestId),
+    [externalId],
+  );
+  assert.equal(f.calls.filter((q) => q.method === "host.status").length, 0);
 });
 
 test("deferred startup uses read-only attachExisting without running source init or Cloud import", async (t) => {

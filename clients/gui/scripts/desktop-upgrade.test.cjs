@@ -132,6 +132,36 @@ test("a versioned Host without backend.status is replaced using its stop receipt
   await complete();
 });
 
+test("same-digest reuse on older Hosts requires explicit same-generation evidence", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  f.client.capabilities = f.client.capabilities.filter((cap) => cap !== "stopStateV1");
+  const options = { ...f.options, buildIdentity: "previous-build" };
+  const status = await f.client.status();
+  await (
+    await ensureDesktopHost(f.client, options)
+  )();
+  let stops = 0;
+  f.client.stop = async () => {
+    stops++;
+    throw new Error("unexpected stop");
+  };
+  for (const unreliable of [
+    { ...status, stopIntent: undefined },
+    { ...status, restartPending: true },
+    { ...status, generation: randomUUID() },
+  ]) {
+    f.client.status = async () => unreliable;
+    await assert.rejects(ensureDesktopHost(f.client, options), /停止/);
+  }
+  f.client.status = async () => {
+    throw new Error("frame exceeds 1 MiB");
+  };
+  await assert.rejects(ensureDesktopHost(f.client, options), /缺少 stopStateV1/);
+  await assert.rejects(access(join(f.home, "host/desktop-upgrade.json")), { code: "ENOENT" });
+  assert.equal(stops, 0);
+});
+
 test("a versioned Host without stop operations is not replaced", async (t) => {
   const f = await fixture(t);
   await f.client.connect(f.home);
@@ -1146,7 +1176,7 @@ test("blocked original receipt stays consistent between ensureDesktopHost and in
   assert.notEqual(f.client.generation, f.original.generation);
 });
 
-test("ensureDesktopHost enforces stoppedGeneration across existing records, uses bounded stop.json preflight, and resets destroyed socket before offline re-probe", async (t) => {
+test("ensureDesktopHost enforces stoppedGeneration across existing records, uses bounded stop.json preflight for older Hosts, and resets destroyed socket before offline re-probe", async (t) => {
   const f = await fixture(t);
   await f.client.connect(f.home);
   const hostId = f.client.hostId;
@@ -1244,6 +1274,10 @@ test("ensureDesktopHost enforces stoppedGeneration across existing records, uses
     await writeFile(stopPath, rawStop, { mode: 0o600 });
     const unsettledClient = new HostClient();
     t.after(() => unsettledClient.close());
+    await unsettledClient.connect(f.home);
+    unsettledClient.capabilities = unsettledClient.capabilities.filter(
+      (cap) => cap !== "stopStateV1",
+    );
     await assert.rejects(
       ensureDesktopHost(unsettledClient, {
         ...f.options,
@@ -1260,6 +1294,10 @@ test("ensureDesktopHost enforces stoppedGeneration across existing records, uses
   await writeFile(stopPath, " ".repeat(256 * 1024 + 8), { mode: 0o600 });
   const oversizedClient = new HostClient();
   t.after(() => oversizedClient.close());
+  await oversizedClient.connect(f.home);
+  oversizedClient.capabilities = oversizedClient.capabilities.filter(
+    (cap) => cap !== "stopStateV1",
+  );
   await assert.rejects(
     ensureDesktopHost(oversizedClient, {
       ...f.options,
@@ -1287,6 +1325,8 @@ test("ensureDesktopHost enforces stoppedGeneration across existing records, uses
   );
   const probeClient = new HostClient();
   t.after(() => probeClient.close());
+  await probeClient.connect(f.home);
+  probeClient.capabilities = probeClient.capabilities.filter((cap) => cap !== "stopStateV1");
   probeClient.status = async () => {
     throw new Error("host.status oversized frame must not block preflight");
   };

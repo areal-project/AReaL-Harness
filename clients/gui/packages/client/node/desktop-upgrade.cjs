@@ -615,6 +615,58 @@ async function unlinkIfMatching(path, requestId, generation) {
   }
 }
 
+/** @param {InstanceType<typeof import("./host-client.cjs").HostClient>} client */
+async function readDesktopStopState(client) {
+  const { socket, hostId, generation } = client;
+  if (!socket || socket.destroyed || !hostId || !generation) throw new Error("后台连接已失效");
+  let reply;
+  if (client.capabilities.includes("stopStateV1")) {
+    reply = await client.stopState();
+  } else {
+    // 旧协议的磁盘指针能否决接入；放行还需要同一认证连接明确报告运行且无停止意图。
+    const stop = await readPersistedStopRecord(join(client.home, "host", "stop.json"));
+    if (
+      stop?.hostId === hostId &&
+      stop.generation === generation &&
+      !isSettledRefusal(/** @type {Receipt} */ (stop))
+    ) {
+      return ["acceptedPending", "completed"].includes(String(stop.state))
+        ? "stopping"
+        : "unsettled";
+    }
+    const status = await client.status().catch((cause) => {
+      throw new Error("旧后台缺少 stopStateV1，无法确认停止状态，请用原版本核对", { cause });
+    });
+    if (
+      status?.state === "running" &&
+      status.stopIntent === false &&
+      status.restartPending !== false
+    )
+      throw new Error("旧后台的更新停止预约尚未确认，请先核对原更新");
+    reply = {
+      hostId: status?.hostId,
+      generation: status?.generation,
+      state:
+        status?.state === "running" && status.stopIntent === false ? "attachable" : "unsettled",
+    };
+  }
+  if (
+    client.socket !== socket ||
+    socket.destroyed ||
+    reply?.hostId !== hostId ||
+    reply.generation !== generation ||
+    !["attachable", "stopping", "unsettled"].includes(reply.state)
+  )
+    throw new Error("无法确认当前后台代际的停止状态");
+  return reply.state;
+}
+/** @param {InstanceType<typeof import("./host-client.cjs").HostClient>} client */
+async function requireDesktopHostAttachable(client) {
+  const state = await readDesktopStopState(client);
+  if (state === "stopping") throw new Error("旧后台正在完成退出，请稍后重试");
+  if (state !== "attachable") throw new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试");
+}
+
 /**
  * 桌面单实例持有者在接入业务前调用；同一次交接跨应用重启复用原停止回执。
  * @param {InstanceType<typeof import("./host-client.cjs").HostClient>} client
@@ -676,6 +728,22 @@ async function ensureDesktopHost(client, options) {
       target.hostId === options.stoppedGeneration.hostId &&
       target.generation === options.stoppedGeneration.generation,
     );
+  /** @param {UpgradeCompletion} complete @returns {Promise<UpgradeCompletion>} */
+  const guardCompletion = async (complete) => {
+    const { hostId, generation } = client;
+    if (isStoppedGeneration(client)) throw new Error("应用启动身份尚未确认");
+    await requireDesktopHostAttachable(client);
+    return Object.assign(
+      async () => {
+        if (client.hostId !== hostId || client.generation !== generation)
+          throw new Error("应用启动身份尚未确认");
+        await requireDesktopHostAttachable(client);
+        await complete();
+      },
+      complete,
+      { hostId, generation },
+    );
+  };
   /** @param {string} reason @param {'busy'|'unresolved'} kind @returns {Promise<UpgradeCompletion | null>} */
   const tryDeferredAttach = async (reason, kind) => {
     if (!options.allowDeferred) return null;
@@ -695,8 +763,6 @@ async function ensureDesktopHost(client, options) {
         )
       )
         return null;
-      const hostStatus = await client.status();
-      if (hostStatus?.state !== "running" || hostStatus?.stopIntent === true) return null;
       const backend = await client.request("backend.status", {});
       if (backend?.owned !== false) return null;
       if (options.source) {
@@ -709,10 +775,8 @@ async function ensureDesktopHost(client, options) {
       deferred.deferred = true;
       deferred.kind = kind;
       deferred.reason = reason;
-      deferred.hostId = client.hostId;
-      deferred.generation = client.generation;
       deferred.targetDigest = targetDigest;
-      return deferred;
+      return guardCompletion(deferred);
     } catch {
       client.close();
       return null;
@@ -720,13 +784,12 @@ async function ensureDesktopHost(client, options) {
   };
   /** @type {Upgrade|null} */ let record = initialRecord;
   if (record && !isValidUpgradeRecord(record)) throw new Error("应用交接记录无效");
-  const makeComplete =
-    (
-      /** @type {string} */ expectedHostId,
-      /** @type {string} */ expectedGeneration,
-      /** @type {{ settledHandoff?: { requestId: string, hostId: string, generation: string } }} */ completeOptions = {},
-    ) =>
-    async () => {
+  const makeComplete = (
+    /** @type {string} */ expectedHostId,
+    /** @type {string} */ expectedGeneration,
+    /** @type {{ settledHandoff?: { requestId: string, hostId: string, generation: string } }} */ completeOptions = {},
+  ) =>
+    guardCompletion(async () => {
       if (
         !client.identity ||
         client.hostId !== expectedHostId ||
@@ -747,7 +810,7 @@ async function ensureDesktopHost(client, options) {
         true,
       );
       if (record) await unlinkIfMatching(path, record.requestId, record.generation);
-    };
+    });
 
   for (;;) {
     checkOpen();
@@ -769,9 +832,17 @@ async function ensureDesktopHost(client, options) {
             throw cause;
           }
         }
-        if (client.generation === record.generation) {
+        if (client.hostId === record.hostId && client.generation === record.generation) {
           receipt = (await client.operation(record.requestId)).operation;
           if (!receipt && dispatchFresh) {
+            try {
+              await requireDesktopHostAttachable(client);
+            } catch (cause) {
+              // 本次新建、尚未派发，撤回自己的记录，不影响另一客户端的停止。
+              await unlinkIfMatching(path, record.requestId, record.generation);
+              preAdmissionRefused = true;
+              throw cause;
+            }
             try {
               receipt = await client.stop(record.requestId, record.generation, strategy);
             } catch (cause) {
@@ -839,6 +910,7 @@ async function ensureDesktopHost(client, options) {
           (await readSettledDesktopHandoff(options.home, record));
         if (cleanStop) {
           // 仅在离线且能取得排他 host.lock 时自动清理失效的 stopping 记录，彻底杜绝并发误删替代记录。
+          let cleared = false;
           try {
             await clearOfflineDesktopHandoff(
               options.home,
@@ -849,10 +921,7 @@ async function ensureDesktopHost(client, options) {
               },
               { binary },
             );
-            record = null;
-            waitForLockNext = true;
-            cleanStopRetryCount = 0;
-            continue;
+            cleared = true;
           } catch (clearError) {
             const code = errorCode(clearError);
             if (code !== "DESKTOP_HANDOFF_HOST_ALIVE" && code !== "DESKTOP_HANDOFF_CHANGED")
@@ -877,6 +946,12 @@ async function ensureDesktopHost(client, options) {
               cleanStopRetryCount = 0;
               continue;
             }
+          }
+          if (cleared) {
+            record = null;
+            waitForLockNext = true;
+            cleanStopRetryCount = 0;
+            continue;
           }
         }
       }
@@ -967,21 +1042,12 @@ async function ensureDesktopHost(client, options) {
       }
       if (["blocked", "partial", "settlementIncomplete"].includes(receipt.state)) {
         if (strategy === "ifIdle" && isSettledRefusal(receipt)) {
-          let stopIntentReleased = false;
-          try {
-            if (
-              client.socket &&
-              !client.socket.destroyed &&
-              client.hostId === record.hostId &&
-              client.generation === record.generation
-            ) {
-              const hostStatus = await client.status();
-              stopIntentReleased =
-                hostStatus?.state === "running" && hostStatus?.stopIntent !== true;
-            }
-          } catch {
-            stopIntentReleased = false;
-          }
+          const stopIntentReleased =
+            client.socket &&
+            !client.socket.destroyed &&
+            client.hostId === record.hostId &&
+            client.generation === record.generation &&
+            (await readDesktopStopState(client)) === "attachable";
           if (stopIntentReleased) {
             await unlinkIfMatching(path, record.requestId, record.generation);
             const reason =
@@ -1121,28 +1187,11 @@ async function ensureDesktopHost(client, options) {
     }
     if ((await digest(binary)) !== targetDigest)
       throw new Error("应用文件在准备期间发生变化，请重新打开应用");
-    // 通过有界大小的磁盘权威文件 host/stop.json（非阻塞打开且限 256 KiB）确认当前代际并未已在停止或残留未结算停止，
-    // 避免全量 host.status 触发 1 MiB 帧上限，也绝不覆盖 settlementIncomplete 或结构无效的 stop.json。
-    const persistedStop = await readPersistedStopRecord(join(options.home, "host", "stop.json"));
-    if (
-      persistedStop &&
-      persistedStop.hostId === client.hostId &&
-      persistedStop.generation === client.generation
-    ) {
-      if (persistedStop.state === "acceptedPending" || persistedStop.state === "completed") {
-        client.close();
-        stoppingWaitDeadline ??= Date.now() + 30000;
-        if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
-        waitForLockNext = true;
-        await delay(100);
-        continue;
-      }
-      if (!isSettledRefusal(/** @type {Receipt} */ (persistedStop))) {
-        throw new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试");
-      }
-    }
-    if (!client.socket || client.socket.destroyed) {
-      // 若在计算指纹或预检期间连接已断开，绝不基于缓存身份写入无回执的 desktop-upgrade.json。
+    const state =
+      client.socket && !client.socket.destroyed ? await readDesktopStopState(client) : "stopping";
+    if (state === "unsettled")
+      throw new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试");
+    if (state === "stopping") {
       client.close();
       stoppingWaitDeadline ??= Date.now() + 30000;
       if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
@@ -1179,6 +1228,7 @@ async function ensureDesktopHost(client, options) {
 }
 
 module.exports = {
+  requireDesktopHostAttachable,
   ensureDesktopHost,
   desktopBuildIdentity,
   isIdleActivity,

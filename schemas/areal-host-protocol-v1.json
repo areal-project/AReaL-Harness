@@ -12559,6 +12559,9 @@
         },
         {
           "$ref": "#/$defs/LocalDiagnosticsHealthSummaryRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalHostStopStateRequest"
         }
       ]
     },
@@ -12698,6 +12701,9 @@
         },
         {
           "$ref": "#/$defs/DiagnosticsHealthSummaryResult"
+        },
+        {
+          "$ref": "#/$defs/LocalHostStopStateResult"
         }
       ]
     },
@@ -51773,6 +51779,79 @@
           "params": {}
         }
       ]
+    },
+    "LocalHostStopStateRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.stopState"
+        },
+        "params": {
+          "$ref": "#/$defs/EmptyParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "example",
+          "method": "host.stopState",
+          "params": {}
+        }
+      ]
+    },
+    "LocalHostStopStateResult": {
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "attachable",
+            "stopping",
+            "unsettled"
+          ]
+        }
+      },
+      "required": [
+        "hostId",
+        "generation",
+        "state"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "hostId": "11111111-1111-4111-8111-111111111111",
+          "generation": "22222222-2222-4222-8222-222222222222",
+          "state": "attachable"
+        }
+      ]
     }
   },
   "x-current": {
@@ -52098,6 +52177,11 @@
           "result": "#/$defs/DiagnosticsHealthSummaryResult",
           "source": "core/host/src/diagnostics.rs",
           "x-owner": "host"
+        },
+        "host.stopState": {
+          "request": "#/$defs/LocalHostStopStateRequest",
+          "result": "#/$defs/LocalHostStopStateResult",
+          "source": "core/host/src/server.rs"
         }
       },
       "framing": {

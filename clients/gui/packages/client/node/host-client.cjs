@@ -210,6 +210,11 @@ class HostClient {
   status() {
     return this.request("host.status", {});
   }
+  /** @returns {Promise<import("@areal/client/protocol").LocalHostStopStateResult>} */
+  stopState() {
+    this.requireCapability("stopStateV1");
+    return this.request("host.stopState", {});
+  }
   /** @returns {Promise<HostActivity>} */
   activity() {
     this.requireCapability("activity");

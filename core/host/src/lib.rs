@@ -50,6 +50,7 @@ pub const VERSION: u32 = 1;
 pub const CAPABILITIES: &[&str] = &[
     "projects",
     "stopOperations",
+    "stopStateV1",
     "subscriptions",
     "legacyMigration",
     "guiImport",

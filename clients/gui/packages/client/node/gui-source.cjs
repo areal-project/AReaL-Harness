@@ -523,7 +523,7 @@ class GuiSourceSession {
     for (const path of Object.values(this.source))
       await mkdir(path, { recursive: true, mode: 0o700 });
     this.source = await canonicalSource(this.source);
-    await this.client.connectOrStart(this.home, this.options.binary);
+    if (!this.client.socket) await this.client.connectOrStart(this.home, this.options.binary);
     this.client.requireCapability("scheduledActivation");
     this.client.requireCapability("scheduledPreparation");
     let state = await this.client.sourceState(this.source);
@@ -575,7 +575,7 @@ class GuiSourceSession {
    */
   async attachExisting(expected) {
     this.source = await canonicalSource(this.source);
-    await this.client.connect(this.home);
+    if (!this.client.socket) await this.client.connect(this.home);
     if (this.client.hostId !== expected.hostId || this.client.generation !== expected.generation)
       throw new Error("Original Host identity changed during deferred attach");
     this.client.requireCapability("scheduledActivation");

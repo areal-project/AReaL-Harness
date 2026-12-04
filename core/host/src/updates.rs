@@ -612,6 +612,13 @@ impl Host {
         )
     }
 
+    pub(super) fn refresh_update_stop_reservation(&self) {
+        self.stop_admission.update_reserved.set(!matches!(
+            self.reserved_update_stop(),
+            Ok(UpdateStopReservation::None)
+        ));
+    }
+
     pub(super) fn reserved_update_stop(&self) -> Result<UpdateStopReservation> {
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
@@ -658,6 +665,12 @@ impl Host {
     }
 
     pub(super) async fn update(&self, input: Request) -> Result<Value> {
+        let result = self.update_inner(input).await;
+        self.refresh_update_stop_reservation();
+        result
+    }
+
+    async fn update_inner(&self, input: Request) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         wire::request_id(&input.request_id)?;
         let digest = storage::digest(&serde_json::to_vec(
@@ -703,6 +716,7 @@ impl Host {
                 "reconcile original update before new intent"
             )
         );
+        let _active = matches!(input.action, Action::Apply).then(|| self.stop_admission.begin());
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"method":"host.update","hostId":self.identity.host_id,"generation":self.identity.generation,"targetVersion":input.target_version,"action":input.action,"state":"acceptedPending"});
         let target = match input.action {
             Action::Prepare => {
@@ -780,6 +794,7 @@ impl Host {
             Action::Apply => {
                 let mut pending = pending(&self.home)?.context("missing preparation")?;
                 pending.apply_request_id = Some(input.request_id.clone());
+                self.stop_admission.update_reserved.set(true);
                 storage::write(&self.home.join("host/update.json"), &pending)?;
                 let strategy = input.strategy.unwrap();
                 if !strategy.cancel() {
@@ -842,6 +857,12 @@ impl Host {
     }
 
     pub(super) async fn reconcile_update(&self, id: &str) -> Result<Value> {
+        let result = self.reconcile_update_inner(id).await;
+        self.refresh_update_stop_reservation();
+        result
+    }
+
+    async fn reconcile_update_inner(&self, id: &str) -> Result<Value> {
         let mut record = self.receipt(id)?.context("missing update receipt")?;
         if record.receipt["action"] == "prepare"
             && matches!(
