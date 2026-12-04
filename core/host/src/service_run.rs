@@ -217,73 +217,6 @@ impl ServiceRun {
     }
 }
 
-pub fn clear_offline_desktop_handoff(
-    home: &Path,
-    request_id: &str,
-    host_id: &str,
-    generation: &str,
-) -> Result<Value> {
-    crate::wire::request_id(request_id)?;
-    // 先取得交接文件专属排他锁，再取得同一 home 的排他 host.lock，确保无任何 Host 存活或初始化。
-    storage::private_dir(&home.join("host"))?;
-    let handoff_lock = storage::open_private(&home.join("host/desktop-upgrade.lock"), true)?;
-    let lock_deadline = std::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        match handoff_lock.try_lock_exclusive() {
-            Ok(()) => break,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if std::time::Instant::now() >= lock_deadline {
-                    return Ok(serde_json::json!({
-                        "cleared": false,
-                        "code": "DESKTOP_HANDOFF_CHANGED",
-                    }));
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let host_lock = storage::open_private(&home.join("host.lock"), true)?;
-    match host_lock.try_lock_exclusive() {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-            drop(handoff_lock);
-            return Ok(serde_json::json!({
-                "cleared": false,
-                "code": "DESKTOP_HANDOFF_HOST_ALIVE",
-            }));
-        }
-        Err(error) => return Err(error.into()),
-    }
-    // 持有排他 host.lock 与 desktop-upgrade.lock 期间重读并核对原交接身份后再删除。
-    let handoff_path = home.join("host/desktop-upgrade.json");
-    let current: Option<Value> = storage::read_optional(&handoff_path)?;
-    let Some(record) = current else {
-        drop(host_lock);
-        drop(handoff_lock);
-        return Ok(serde_json::json!({ "cleared": false }));
-    };
-    if record["requestId"].as_str() != Some(request_id)
-        || record["hostId"].as_str() != Some(host_id)
-        || record["generation"].as_str() != Some(generation)
-    {
-        drop(host_lock);
-        drop(handoff_lock);
-        return Ok(serde_json::json!({
-            "cleared": false,
-            "code": "DESKTOP_HANDOFF_CHANGED",
-        }));
-    }
-    match std::fs::remove_file(&handoff_path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    drop(host_lock);
-    drop(handoff_lock);
-    Ok(serde_json::json!({ "cleared": true }))
-}
-
 pub fn offline_service_status(home: &Path) -> Result<Value> {
     let state = storage::read_optional::<ServiceRun>(&home.join("host/service-run.json"))?;
     let stop: Option<Value> = storage::read_optional(&home.join("host/stop.json"))?;
@@ -465,42 +398,5 @@ mod tests {
             storage::read(&root.path().join("host/service-run.json")).unwrap();
         assert_eq!(after_crash_ack.last_clean_exit_host_id, None);
         assert_eq!(after_crash_ack.last_clean_exit_generation, None);
-    }
-    #[test]
-    fn clear_offline_desktop_handoff_respects_host_lock_and_identity() {
-        let root = tempfile::tempdir().unwrap();
-        storage::private_dir(&root.path().join("host")).unwrap();
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let handoff = root.path().join("host/desktop-upgrade.json");
-        storage::write(
-            &handoff,
-            &serde_json::json!({
-                "version": 1,
-                "requestId": request_id,
-                "hostId": "host-1",
-                "generation": "gen-1",
-                "phase": "stopping",
-            }),
-        )
-        .unwrap();
-        let held = storage::open_private(&root.path().join("host.lock"), true).unwrap();
-        held.try_lock_exclusive().unwrap();
-        assert_eq!(
-            clear_offline_desktop_handoff(root.path(), &request_id, "host-1", "gen-1").unwrap(),
-            serde_json::json!({"cleared": false, "code": "DESKTOP_HANDOFF_HOST_ALIVE"})
-        );
-        assert!(handoff.exists());
-        drop(held);
-        let other = uuid::Uuid::new_v4().to_string();
-        assert_eq!(
-            clear_offline_desktop_handoff(root.path(), &other, "host-1", "gen-1").unwrap(),
-            serde_json::json!({"cleared": false, "code": "DESKTOP_HANDOFF_CHANGED"})
-        );
-        assert!(handoff.exists());
-        assert_eq!(
-            clear_offline_desktop_handoff(root.path(), &request_id, "host-1", "gen-1").unwrap(),
-            serde_json::json!({"cleared": true})
-        );
-        assert!(!handoff.exists());
     }
 }

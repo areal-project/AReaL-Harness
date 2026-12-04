@@ -10,6 +10,8 @@ pub use credential_io::run as run_credential_io;
 pub mod diagnostics;
 mod fault_events;
 mod gateway;
+pub mod handoff;
+pub use handoff::clear_offline_desktop_handoff;
 mod history_snapshot;
 mod journal;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
@@ -41,7 +43,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use server::{HostExit, RunOptions, run, run_managed};
 pub use service::ServiceInstallation;
-pub use service_run::clear_offline_desktop_handoff;
 pub use service_run::offline_service_status;
 pub use service_run::run_when_available;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -198,7 +199,7 @@ pub struct LaunchInputs {
     pub credential_names: Vec<String>,
     pub options: LocalArgs,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum StopStrategy {
     IfIdle,

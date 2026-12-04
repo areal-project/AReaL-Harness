@@ -434,3 +434,17 @@ With Host offline, `areal host status` reads durable service state and reports `
 `areal host run` holds `host.lock` for its entire lifetime. A losing concurrent process exits 0 on macOS and 73 on Linux; systemd uses `RestartPreventExitStatus=73`. Normal requested stop exits 0. Unexpected failure exits nonzero and consumes the bounded restart budget. macOS uses `KeepAlive.SuccessfulExit=false`. Durable explicit stop intent suppresses automatic restart, but a fresh explicit local start may clear it. At most five automatic restarts occur within five minutes, with delays of 1, 2, 4, 8, and 16 seconds; exhaustion records `crashLoopStopped`.
 
 Host crash closes its owned lifetime pipes. The existing service-host, launcher, Core, and Runtime cleanup chain remains authoritative. A successor waits for cleanup proofs and old locks. These guarantees apply only to Host-owned generations, not `legacyPending` instances. Logout, shutdown, and sleep do not promise reachability. This contract does not establish package, launchd, systemd, or real-device acceptance without their separate evidence.
+
+## Desktop build handoff
+
+`areal host handoff advance --input '<JSON>' --deadline-ms 30000 --json` discovers and authenticates the current generation in the selected Host home. Input contains `buildIdentity` and optionally `strategy` (`ifIdle` or `cancel`), `allowDeferred`, a published `source`, `reconcileOnly`, the confirmation's `expectedTarget`, or an explicitly resumed `stoppedGeneration`. Both target fields contain `hostId` and `generation`. The total deadline is capped at 120 seconds. Each invocation emits one JSON result.
+
+| `status` | Caller action |
+| --- | --- |
+| `readyToAttach` | Verify `hostId`, `generation`, `targetDigest`, and `targetIdentity`. Retain `handoffId` until desktop attachment completes. |
+| `deferredAttach` | Show `kind` (`busy` or `unresolved`) and `reason`. Attach read-only to the published old source with no pending credential migration. |
+| `decision` | For `activeTasks`, obtain confirmation and use `cancel` with the original `expectedTarget`. For `offlineUnconfirmed`, verify the specific offline reference. |
+| `reconcile` | Check the original operation. `operation` carries the known stop identity. `projects` lists up to 12 child targets. Controlled updates can include `updateRequestId` and `stopRequestId`. |
+| `error` | Use `code` and `message` to diagnose identity, version, capability, lock, deadline, or startup errors. |
+
+After attaching the source, workbench, native browser and shell, Electron passes the verified `hostId`, `generation` and `handoffId` to `areal host handoff complete --input '<JSON>' --json`. The authenticated local method `host.handoffComplete` takes the same fields, checks admission under the stop gate and commits attachment evidence. It returns `{}` on success. The CLI returns `status:"completed"`. `inspect-offline` inspects an offline blocker. `clear-offline` requires the confirmed `requestId`, `hostId` and `generation`. A missing original stop receipt under the current protocol retains `admissionUnknown` for original-request reconciliation.

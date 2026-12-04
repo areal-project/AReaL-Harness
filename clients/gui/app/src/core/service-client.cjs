@@ -870,6 +870,7 @@ class SharedCoreBackend {
           }
         : undefined;
     } catch (error) {
+      if (record(error) && error.code === "DESKTOP_HANDOFF_CANCELED") throw error;
       this.closeNativeBrowser();
       this.status.connected = false;
       if (
@@ -1404,7 +1405,10 @@ class SharedCoreBackend {
         throw Object.assign(new Error("后台身份在确认期间发生变化，请重新确认后再操作"), {
           code: "HOST_IDENTITY_CHANGED",
         });
-      await require("@areal/client/desktop-upgrade").requireDesktopHostAttachable(client);
+      await require("@areal/client/desktop-upgrade").requireDesktopHostAttachable(
+        client,
+        this.options.binary,
+      );
       const reference = {
         kind: /** @type {const} */ ("stopHost"),
         requestId: requestId ?? randomUUID(),
@@ -1671,110 +1675,34 @@ class SharedCoreBackend {
             }
           }
         }
-        // 若磁盘上已存在未结算的 desktop-upgrade.json，直接交回同一交接协调器恢复，绝不另起停止。
-        if (!result && this.options.hostHome) {
-          const hasUpgradeRecord = await readFile(
-            join(this.options.hostHome, "host", "desktop-upgrade.json"),
-            "utf8",
-          )
-            .then(() => true)
-            .catch(() => false);
-          if (hasUpgradeRecord) {
-            this.backendUpdate = { state: "applying" };
-            this.reconnectBlocked = true;
-            this.connectionState = { state: "connecting" };
-            this.onChange();
-            await this.initialize({
-              recover: false,
-              upgradeOptions: { allowDeferred: false },
-            });
-            this.controlState = null;
-            this.reconnectBlocked = false;
-            if (this.backendUpdate?.state !== "pending") this.backendUpdate = undefined;
-            this.onChange();
-            return { stopped: true };
-          }
-        }
         if (!result) {
-          if (!this.options.binary) throw new Error("Core 程序路径不可用");
-          // 先只读探测当前 Host 身份与活动；确认空闲时走静默 ifIdle，无需弹窗打扰用户。
-          /** @type {{home:string,hostId:string,generation:string}|undefined} */
-          let observed;
-          /** @type {import('@areal/client/node').HostActivity|null} */
-          let activity = null;
-          if (this.options.hostHome) {
-            const probeClient = new HostClient();
-            try {
-              await probeClient.connect(this.options.hostHome);
-              observed = {
-                home: probeClient.home,
-                hostId: probeClient.hostId,
-                generation: probeClient.generation,
-              };
-              if (probeClient.capabilities.includes("activity")) {
-                activity = await probeClient.activity().catch(() => null);
-              }
-            } catch {
-              observed = undefined;
-              activity = null;
-            } finally {
-              probeClient.close();
-            }
-          }
-          const { isIdleActivity } = require("@areal/client/desktop-upgrade");
-          if (observed && isIdleActivity(activity)) {
-            this.backendUpdate = { state: "applying" };
-            this.onChange();
-            const idleResult = await this.requestHostStop({
-              strategy: "ifIdle",
-              expectedTarget: observed,
-            });
-            if (idleResult.stopped && idleResult.operation.phase === "completed") {
-              result = idleResult;
-            } else if (isSettledHostRefusal(idleResult.receipt)) {
-              // 探测与 ifIdle 之间新进了任务且已结算拒绝：清理该已结算引用并平滑降级到确认弹窗。
-              this.hostReferences.delete(idleResult.operation.requestId);
-              this.hostReceipts.delete(idleResult.operation.requestId);
-              await this.persistReferences();
-              activity = await this.readHostActivity().catch(() => null);
-            } else {
-              throw Object.assign(
-                new Error(
-                  require("@areal/workbench/node/native-i18n").nativeText(
-                    "lifecycle.stopIncomplete",
-                  ),
-                ),
-                {
-                  code: "LIFECYCLE_INCOMPLETE",
-                  operation: idleResult.operation,
+          this.backendUpdate = { state: "applying" };
+          this.onChange();
+          try {
+            await this.initialize({
+              upgradeOptions: {
+                allowDeferred: false,
+                confirmActiveTasks: async () => {
+                  if (!notify)
+                    throw Object.assign(new Error("更新后台需要确认"), {
+                      code: "LIFECYCLE_CONFIRMATION_REQUIRED",
+                    });
+                  return require("./host-quit.cjs").askHostStop(notify, {
+                    mode: "update",
+                    activity: await this.readHostActivity().catch(() => null),
+                  });
                 },
-              );
-            }
-          }
-          if (!result) {
-            if (!notify)
-              throw Object.assign(
-                new Error(
-                  require("@areal/workbench/node/native-i18n").nativeText(
-                    "lifecycle.confirmationRequired",
-                  ),
-                ),
-                { code: "LIFECYCLE_CONFIRMATION_REQUIRED" },
-              );
-            result = await require("./host-quit.cjs").confirmHostStop(
-              this,
-              notify,
-              () => {
-                this.backendUpdate = { state: "applying" };
-                this.onChange();
               },
-              {
-                expectedTarget: observed,
-                activity,
-                mode: "update",
-              },
-            );
+            });
+          } catch (error) {
+            if (!record(error) || error.code !== "DESKTOP_HANDOFF_CANCELED") throw error;
+            this.backendUpdate = previousUpdate;
+            this.onChange();
+            return { canceled: true };
           }
+          this.backendUpdate = undefined;
+          this.onChange();
+          return { stopped: true };
         }
         if (!("stopped" in result) || !result.stopped) {
           this.backendUpdate = previousUpdate ?? { state: "pending", kind: "busy" };

@@ -867,6 +867,13 @@ pub(super) fn prune_expired_operations(
             protected_host_ops.insert(id.to_owned());
         }
     }
+    match crate::handoff::protected_stop(home) {
+        Ok(Some(id)) => {
+            protected_host_ops.insert(id.to_string());
+        }
+        Ok(None) => {}
+        Err(_) => host_ops_refs_complete = false,
+    }
     let stop_pointer = host_dir.join("stop.json");
     if stop_pointer.exists() {
         match storage::read_optional::<Value>(&stop_pointer) {
@@ -2072,6 +2079,37 @@ impl Host {
         // 将大分支分发状态机移至堆上，避免每个调用方内联几十 KiB 的异步帧。
         Box::pin(self.dispatch_inner(method, params)).await
     }
+    fn attachment_state(&self) -> Result<areal_protocol::host::LocalHostStopStateResult> {
+        use areal_protocol::host::{
+            LocalHostStopStateResult,
+            LocalHostStopStateResultFieldState::{
+                Value1 as Attachable, Value2 as Stopping, Value3 as Unsettled,
+            },
+        };
+        ensure!(
+            self.identity.host_id.len() == 36
+                && uuid::Uuid::parse_str(&self.identity.host_id).is_ok(),
+            "invalid stable Host identity"
+        );
+        let stop = self.stop.borrow();
+        let state = if self.stop_admission.exiting.get()
+            || self.stop_admission.stopping.get()
+            || stop
+                .as_ref()
+                .is_some_and(|v| ReceiptState::is(v, ReceiptState::Completed))
+        {
+            Stopping
+        } else if stop.is_some() || self.stop_admission.update_reserved.get() {
+            Unsettled
+        } else {
+            Attachable
+        };
+        Ok(LocalHostStopStateResult {
+            host_id: self.identity.host_id.clone(),
+            generation: self.identity.generation.clone(),
+            state,
+        })
+    }
     async fn dispatch_inner(&self, method: &str, params: Value) -> Result<Value> {
         match method {
             "providers.revealKey" => {
@@ -2096,35 +2134,21 @@ impl Host {
             }
             "host.stopState" => {
                 serde_json::from_value::<Empty>(params)?;
-                use areal_protocol::host::{
-                    LocalHostStopStateResult,
-                    LocalHostStopStateResultFieldState::{
-                        Value1 as Attachable, Value2 as Stopping, Value3 as Unsettled,
-                    },
-                };
-                ensure!(
-                    self.identity.host_id.len() == 36
-                        && uuid::Uuid::parse_str(&self.identity.host_id).is_ok(),
-                    "invalid stable Host identity"
-                );
-                let stop = self.stop.borrow();
-                let state = if self.stop_admission.exiting.get()
-                    || self.stop_admission.stopping.get()
-                    || stop
-                        .as_ref()
-                        .is_some_and(|v| ReceiptState::is(v, ReceiptState::Completed))
-                {
-                    Stopping
-                } else if stop.is_some() || self.stop_admission.update_reserved.get() {
-                    Unsettled
-                } else {
-                    Attachable
-                };
-                Ok(serde_json::to_value(LocalHostStopStateResult {
-                    host_id: self.identity.host_id.clone(),
-                    generation: self.identity.generation.clone(),
-                    state,
-                })?)
+                Ok(serde_json::to_value(self.attachment_state()?)?)
+            }
+            "host.handoffComplete" => {
+                let input = serde_json::from_value(params)?;
+                let _gate = self
+                    .host_stop_gate
+                    .try_lock()
+                    .context("HOST_STOP_IN_PROGRESS")?;
+                crate::handoff::commit_attachment(&self.home, &self.identity, &input, || {
+                    Ok(matches!(
+                        self.attachment_state()?.state,
+                        areal_protocol::host::LocalHostStopStateResultFieldState::Value1
+                    ))
+                })?;
+                Ok(json!({}))
             }
             "host.activity" => {
                 serde_json::from_value::<Empty>(params)?;

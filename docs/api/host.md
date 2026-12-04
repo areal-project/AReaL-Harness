@@ -434,3 +434,17 @@ Host 离线时，`areal host status` 读取持久服务状态，标记 `live:fal
 `areal host run` 全生命周期持有 `host.lock`。并发竞争的输家在 macOS 退出 0，在 Linux 退出 73，systemd 配置 `RestartPreventExitStatus=73`。正常显式停止退出 0；异常失败退出非零并消耗有界重启预算。macOS 使用 `KeepAlive.SuccessfulExit=false`。持久显式停止意图禁止自动重启，新的显式本机启动可清除它。五分钟最多自动重启五次，退避 1、2、4、8、16 秒；用尽后持久化 `crashLoopStopped`。
 
 Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、Core、Runtime 清理链仍是权威。后继等待清理证明与旧锁。上述保证仅适用于 Host-owned generation，不适用于 `legacyPending`。注销、关机与休眠不保证可达。安装包、launchd、systemd、真机验收均需独立证据。
+
+## 桌面构建交接
+
+`areal host handoff advance --input '<JSON>' --deadline-ms 30000 --json` 在指定 Host home 内发现并认证当前代际。输入包含 `buildIdentity`，可选 `strategy`（`ifIdle` 或 `cancel`）、`allowDeferred`、已发布的 `source`、`reconcileOnly`、确认时的 `expectedTarget` 或显式重连的 `stoppedGeneration`。两个代际参数均包含 `hostId` 和 `generation`。总期限上限为 120 秒。每次命令输出一份 JSON。
+
+| `status` | 调用方动作 |
+| --- | --- |
+| `readyToAttach` | 核对 `hostId`、`generation`、`targetDigest`、`targetIdentity`，保留 `handoffId` 供实际附着后完成。 |
+| `deferredAttach` | 按 `kind`（`busy` 或 `unresolved`）和 `reason` 展示原因，只读附着到已发布且无待迁移凭据的旧来源。 |
+| `decision` | `activeTasks` 需要用户确认，随后以原 `expectedTarget` 和 `cancel` 调用。`offlineUnconfirmed` 需核对具体离线引用。 |
+| `reconcile` | 按原操作核对。`operation` 携带已知停止身份，`projects` 最多列 12 个子目标。受控更新可携带 `updateRequestId` 和 `stopRequestId`。 |
+| `error` | 根据 `code` 与 `message` 诊断身份冲突、版本、能力、锁、期限或启动错误。 |
+
+Electron 完成来源、工作台、原生浏览器和 Shell 附着后，通过 `areal host handoff complete --input '<JSON>' --json` 提交实际核验的 `hostId`、`generation` 和 `handoffId`。本机认证方法 `host.handoffComplete` 使用相同参数，在停止准入门内检查当前状态并提交接入证明。成功返回 `{}`，CLI 返回 `status:"completed"`。`inspect-offline` 与 `clear-offline` 分别检查和解除离线阻塞，后者接收用户确认的 `requestId`、`hostId`、`generation`。当前协议缺少原停止回执时保留 `admissionUnknown`，只允许核对原请求。

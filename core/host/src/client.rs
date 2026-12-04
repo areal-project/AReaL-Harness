@@ -138,6 +138,9 @@ impl Client {
         }
     }
     async fn connection(&self) -> Result<BufReader<UnixStream>> {
+        Ok(self.handshake().await?.0)
+    }
+    pub(crate) async fn handshake(&self) -> Result<(BufReader<UnixStream>, Value)> {
         let meta = std::fs::symlink_metadata(&self.identity.socket_path)?;
         ensure!(
             std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
@@ -162,9 +165,9 @@ impl Client {
                 && result["generation"] == self.identity.generation,
             "Host generation changed; reconnect before a new operation"
         );
-        Ok(connection)
+        Ok((connection, result))
     }
-    async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+    pub(crate) async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let mut connection = self.connection().await?;
         let id = uuid::Uuid::new_v4().to_string();
         wire::write(

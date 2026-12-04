@@ -51852,6 +51852,81 @@
           "state": "attachable"
         }
       ]
+    },
+    "LocalHandoffCompleteParams": {
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        },
+        "handoffId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "hostId",
+        "generation",
+        "handoffId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "hostId": "11111111-1111-4111-8111-111111111111",
+          "generation": "22222222-2222-4222-8222-222222222222",
+          "handoffId": "11111111-1111-4111-8111-111111111111"
+        }
+      ]
+    },
+    "LocalHandoffCompleteRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.handoffComplete"
+        },
+        "params": {
+          "$ref": "#/$defs/LocalHandoffCompleteParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "example",
+          "method": "host.handoffComplete",
+          "params": {
+            "hostId": "11111111-1111-4111-8111-111111111111",
+            "generation": "22222222-2222-4222-8222-222222222222",
+            "handoffId": "11111111-1111-4111-8111-111111111111"
+          }
+        }
+      ]
     }
   },
   "x-current": {
@@ -52177,6 +52252,11 @@
           "result": "#/$defs/DiagnosticsHealthSummaryResult",
           "source": "core/host/src/diagnostics.rs",
           "x-owner": "host"
+        },
+        "host.handoffComplete": {
+          "request": "#/$defs/LocalHandoffCompleteRequest",
+          "result": "#/$defs/EmptyParams",
+          "source": "core/host/src/server.rs"
         },
         "host.stopState": {
           "request": "#/$defs/LocalHostStopStateRequest",

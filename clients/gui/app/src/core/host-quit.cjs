@@ -25,13 +25,8 @@ function hostActivityLabel(activity) {
   );
 }
 
-/**
- * @param {Backend} backend
- * @param {Notify} notify
- * @param {()=>void} [onStopping]
- * @param {{expectedTarget?:{home:string,hostId:string,generation:string},activity?:Activity|null,mode?:'stop'|'update'}} [options]
- */
-async function confirmHostStop(backend, notify, onStopping = () => {}, options = {}) {
+/** @param {Notify} notify @param {{activity?:Activity|null,mode?:'stop'|'update'}} options */
+async function askHostStop(notify, options) {
   const isUpdate = options.mode === "update";
   const detail =
     isUpdate && options.activity !== undefined
@@ -49,7 +44,17 @@ async function confirmHostStop(backend, notify, onStopping = () => {}, options =
     cancelId: 0,
     noLink: true,
   });
-  if (answer.response !== 1) return { canceled: true };
+  return answer.response === 1;
+}
+
+/**
+ * @param {Backend} backend
+ * @param {Notify} notify
+ * @param {()=>void} [onStopping]
+ * @param {{expectedTarget?:{home:string,hostId:string,generation:string},activity?:Activity|null,mode?:'stop'|'update'}} [options]
+ */
+async function confirmHostStop(backend, notify, onStopping = () => {}, options = {}) {
+  if (!(await askHostStop(notify, options))) return { canceled: true };
   onStopping();
   const result = await backend.requestHostStop({
     strategy: "cancel",
@@ -89,4 +94,4 @@ async function confirmHostQuit(backend, notify, onStopping = () => {}) {
   return confirmHostStop(backend, notify, onStopping);
 }
 
-module.exports = { hostActivityLabel, confirmHostQuit, confirmHostStop };
+module.exports = { askHostStop, hostActivityLabel, confirmHostQuit, confirmHostStop };

@@ -29,7 +29,7 @@ serde_yaml_ng = "0.10.0"
 tokio.workspace = true
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 url.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 unsafe-libyaml = "0.2.11"
 bytes = "=1.12.2"
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
