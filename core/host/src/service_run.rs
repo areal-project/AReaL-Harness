@@ -440,7 +440,7 @@ mod tests {
         ServiceRun::finish(root.path(), "host-1", "gen-1").unwrap();
         let finished: ServiceRun =
             storage::read(&root.path().join("host/service-run.json")).unwrap();
-        assert_eq!(finished.active, false);
+        assert!(!finished.active);
         assert_eq!(finished.last_exit_kind, Some(LastExitKind::Clean));
         assert_eq!(finished.last_clean_exit_host_id.as_deref(), Some("host-1"));
         assert_eq!(

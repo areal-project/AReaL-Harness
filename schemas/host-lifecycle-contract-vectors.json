@@ -1,0 +1,603 @@
+{
+  "description": "Shared cross-language contract vectors for Host/Desktop lifecycle persistence and stop-receipt settlement invariants.",
+  "settledRefusal": [
+    {
+      "name": "blocked-hostBlocked-empty-projects",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111111",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "hostBlocked": true,
+        "projects": []
+      },
+      "expected": true
+    },
+    {
+      "name": "blocked-preparationInterrupted-empty-projects",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111112",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "preparationInterrupted": true,
+        "projects": []
+      },
+      "expected": true
+    },
+    {
+      "name": "blocked-preparationInterrupted-all-notStarted-blocked",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111113",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "preparationInterrupted": true,
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "22222222-2222-4222-8222-222222222221",
+            "dispatch": "notStarted",
+            "receipt": { "state": "blocked" }
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "blocked-empty-projects-without-hostBlocked-or-preparationInterrupted",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111114",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "projects": []
+      },
+      "expected": false
+    },
+    {
+      "name": "blocked-started-blocked-and-completed",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111115",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "22222222-2222-4222-8222-222222222222",
+            "dispatch": "started",
+            "receipt": { "state": "blocked" }
+          },
+          {
+            "projectId": "proj-2",
+            "serviceId": "svc-2",
+            "serviceGeneration": "sgen-2",
+            "requestId": "22222222-2222-4222-8222-222222222223",
+            "dispatch": "started",
+            "receipt": { "state": "completed" }
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "partial-started-completed-and-notStarted-blocked",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111116",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "partial",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "22222222-2222-4222-8222-222222222224",
+            "dispatch": "started",
+            "receipt": { "state": "completed" }
+          },
+          {
+            "projectId": "proj-2",
+            "serviceId": "svc-2",
+            "serviceGeneration": "sgen-2",
+            "requestId": "22222222-2222-4222-8222-222222222225",
+            "dispatch": "notStarted",
+            "receipt": { "state": "blocked" }
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "partial-with-acceptedPending-project-unsettled",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111117",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "partial",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "22222222-2222-4222-8222-222222222226",
+            "dispatch": "started",
+            "receipt": { "state": "blocked" }
+          },
+          {
+            "projectId": "proj-2",
+            "serviceId": "svc-2",
+            "serviceGeneration": "sgen-2",
+            "requestId": "22222222-2222-4222-8222-222222222227",
+            "dispatch": "started",
+            "receipt": { "state": "acceptedPending" }
+          }
+        ]
+      },
+      "expected": false
+    },
+    {
+      "name": "blocked-without-any-blocked-project-or-host-flag",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111118",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "22222222-2222-4222-8222-222222222228",
+            "dispatch": "started",
+            "receipt": { "state": "completed" }
+          }
+        ]
+      },
+      "expected": false
+    },
+    {
+      "name": "settlementIncomplete-never-settled-refusal",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111119",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "settlementIncomplete",
+        "projects": []
+      },
+      "expected": false
+    },
+    {
+      "name": "acceptedPending-never-settled-refusal",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111120",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "acceptedPending",
+        "projects": []
+      },
+      "expected": false
+    },
+    {
+      "name": "completed-never-settled-refusal",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111121",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": []
+      },
+      "expected": false
+    },
+    {
+      "name": "missing-projects-array",
+      "receipt": {
+        "version": 1,
+        "requestId": "11111111-1111-4111-8111-111111111122",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "ifIdle",
+        "state": "blocked",
+        "hostBlocked": true
+      },
+      "expected": false
+    }
+  ],
+  "persistedStopRecords": [
+    {
+      "name": "valid-stop-record",
+      "rawJson": "{\"version\":1,\"requestId\":\"11111111-1111-4111-8111-111111111111\",\"hostId\":\"host-1\",\"generation\":\"gen-1\",\"state\":\"completed\",\"projects\":[]}",
+      "valid": true
+    },
+    {
+      "name": "empty-object-rejected",
+      "rawJson": "{}",
+      "valid": false
+    },
+    {
+      "name": "json-null-rejected",
+      "rawJson": "null",
+      "valid": false
+    },
+    {
+      "name": "array-rejected",
+      "rawJson": "[]",
+      "valid": false
+    },
+    {
+      "name": "missing-hostId-rejected",
+      "rawJson": "{\"generation\":\"gen-1\",\"state\":\"completed\"}",
+      "valid": false
+    },
+    {
+      "name": "empty-hostId-rejected",
+      "rawJson": "{\"hostId\":\"\",\"generation\":\"gen-1\",\"state\":\"completed\"}",
+      "valid": false
+    },
+    {
+      "name": "empty-generation-rejected",
+      "rawJson": "{\"hostId\":\"host-1\",\"generation\":\"\",\"state\":\"completed\"}",
+      "valid": false
+    },
+    {
+      "name": "empty-state-rejected",
+      "rawJson": "{\"hostId\":\"host-1\",\"generation\":\"gen-1\",\"state\":\"\"}",
+      "valid": false
+    },
+    {
+      "name": "malformed-json-rejected",
+      "rawJson": "{bad-json",
+      "valid": false
+    }
+  ],
+  "activeBuildRecords": [
+    {
+      "name": "valid-build-record",
+      "rawJson": "{\"version\":1,\"generation\":\"gen-1\",\"identity\":\"build-identity-1\"}",
+      "valid": true
+    },
+    {
+      "name": "empty-object-rejected",
+      "rawJson": "{}",
+      "valid": false
+    },
+    {
+      "name": "json-null-rejected",
+      "rawJson": "null",
+      "valid": false
+    },
+    {
+      "name": "missing-generation-rejected",
+      "rawJson": "{\"identity\":\"build-identity-1\"}",
+      "valid": false
+    },
+    {
+      "name": "empty-generation-rejected",
+      "rawJson": "{\"generation\":\"\",\"identity\":\"build-identity-1\"}",
+      "valid": false
+    },
+    {
+      "name": "missing-identity-rejected",
+      "rawJson": "{\"generation\":\"gen-1\"}",
+      "valid": false
+    },
+    {
+      "name": "empty-identity-rejected",
+      "rawJson": "{\"generation\":\"gen-1\",\"identity\":\"\"}",
+      "valid": false
+    },
+    {
+      "name": "malformed-json-rejected",
+      "rawJson": "{bad-json",
+      "valid": false
+    }
+  ],
+  "cleanGenerationStop": [
+    {
+      "name": "clean-completed-offline-with-explicit-lifecycle-proof",
+      "liveSuccessor": false,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "dispatch": "started",
+            "receipt": {
+              "version": 1,
+              "requestId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "projectId": "proj-1",
+              "serviceId": "svc-1",
+              "serviceGeneration": "sgen-1",
+              "strategy": "cancel",
+              "state": "completed",
+              "lifecycle": {
+                "executionOutcomes": { "uninspectedUnknown": 0 },
+                "settled": { "allowed": true }
+              }
+            }
+          }
+        ]
+      },
+      "serviceRun": {
+        "active": false,
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": true
+    },
+    {
+      "name": "clean-completed-live-successor-with-ack",
+      "liveSuccessor": true,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": []
+      },
+      "serviceRun": {
+        "active": true,
+        "acknowledgedStopRequestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": true
+    },
+    {
+      "name": "missing-child-lifecycle-rejected",
+      "liveSuccessor": false,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "dispatch": "started",
+            "receipt": {
+              "version": 1,
+              "requestId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "projectId": "proj-1",
+              "serviceId": "svc-1",
+              "serviceGeneration": "sgen-1",
+              "strategy": "cancel",
+              "state": "completed"
+            }
+          }
+        ]
+      },
+      "serviceRun": {
+        "active": false,
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": false
+    },
+    {
+      "name": "uninspected-unknown-nonzero-rejected",
+      "liveSuccessor": false,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": [
+          {
+            "projectId": "proj-1",
+            "serviceId": "svc-1",
+            "serviceGeneration": "sgen-1",
+            "requestId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "dispatch": "started",
+            "receipt": {
+              "version": 1,
+              "requestId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "projectId": "proj-1",
+              "serviceId": "svc-1",
+              "serviceGeneration": "sgen-1",
+              "strategy": "cancel",
+              "state": "completed",
+              "lifecycle": {
+                "executionOutcomes": { "uninspectedUnknown": 1 },
+                "settled": { "allowed": true }
+              }
+            }
+          }
+        ]
+      },
+      "serviceRun": {
+        "active": false,
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": false
+    },
+    {
+      "name": "cross-generation-clean-exit-rejected",
+      "liveSuccessor": false,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-2",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-2",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": []
+      },
+      "serviceRun": {
+        "active": false,
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": false
+    },
+    {
+      "name": "localRelay-not-completed-rejected",
+      "liveSuccessor": false,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "localRelay": { "state": "settlementIncomplete" },
+        "projects": []
+      },
+      "serviceRun": {
+        "active": false,
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": false
+    },
+    {
+      "name": "live-successor-without-ack-rejected",
+      "liveSuccessor": true,
+      "record": {
+        "version": 1,
+        "requestId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "pid": 1234,
+        "targetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targetIdentity": "id-2",
+        "phase": "stopping",
+        "strategy": "cancel"
+      },
+      "stop": {
+        "version": 1,
+        "requestId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "hostId": "host-1",
+        "generation": "gen-1",
+        "strategy": "cancel",
+        "state": "completed",
+        "projects": []
+      },
+      "serviceRun": {
+        "active": true,
+        "acknowledgedStopRequestId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "lastExitKind": "clean",
+        "lastCleanExitHostId": "host-1",
+        "lastCleanExitGeneration": "gen-1"
+      },
+      "expectedAccepted": false
+    }
+  ]
+}

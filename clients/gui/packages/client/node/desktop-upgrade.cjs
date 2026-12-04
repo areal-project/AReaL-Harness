@@ -29,19 +29,24 @@ const recordStrategy = (record) => record.strategy ?? "cancel";
 
 const PRIVATE_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
 const MAX_PRIVATE_JSON_BYTES = 256 * 1024;
+const MISSING_PRIVATE_FILE = Symbol("MISSING_PRIVATE_FILE");
 
-/** @param {string} path */
-async function readPrivate(path) {
+/**
+ * 内部有界非阻塞读取：区分 ENOENT（MISSING_PRIVATE_FILE）与合法 JSON 字面量 `null`。
+ * @param {string} path
+ * @param {string} [sizeErrorMessage]
+ */
+async function readPrivateEntry(path, sizeErrorMessage = "应用交接记录超出大小限制") {
   let file;
   try {
     file = await open(path, PRIVATE_READ_FLAGS);
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       throw new Error("应用交接记录权限无效");
-    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error("应用交接记录超出大小限制");
+    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error(sizeErrorMessage);
     return JSON.parse(await file.readFile("utf8"));
   } catch (error) {
-    if (hasCode(error, "ENOENT")) return null;
+    if (hasCode(error, "ENOENT")) return MISSING_PRIVATE_FILE;
     throw error;
   } finally {
     await file?.close();
@@ -49,34 +54,37 @@ async function readPrivate(path) {
 }
 
 /**
+ * 统一的私有 JSON 有界非阻塞读取入口（与 Rust `core/local-service/src/storage.rs` 对齐）：
+ * 以 O_NONBLOCK | O_NOFOLLOW 打开，校验普通文件、属主与 0600 权限，并拒绝超过 256 KiB 的文件。
+ * 仅 ENOENT 返回 null，其余错误一律抛出。
+ * @param {string} path
+ * @param {string} [sizeErrorMessage]
+ */
+async function readPrivateJson(path, sizeErrorMessage = "应用交接记录超出大小限制") {
+  const value = await readPrivateEntry(path, sizeErrorMessage);
+  return value === MISSING_PRIVATE_FILE ? null : value;
+}
+
+/** @param {string} path */
+const readPrivate = (path) => readPrivateJson(path);
+
+/**
  * 读取并校验 host/desktop-build.json；仅文件不存在（ENOENT）返回 null，
  * 损坏 JSON、JSON null 或缺少非空 generation/identity 字段均视为无效记录并抛错。
  * @param {string} path
  */
 async function readActiveBuildRecord(path) {
-  let file;
-  try {
-    file = await open(path, PRIVATE_READ_FLAGS);
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
-      throw new Error("应用交接记录权限无效");
-    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error("应用构建状态记录超出大小限制");
-    const active = JSON.parse(await file.readFile("utf8"));
-    if (
-      !isObject(active) ||
-      typeof active.generation !== "string" ||
-      !active.generation ||
-      typeof active.identity !== "string" ||
-      !active.identity
-    )
-      throw new Error("应用构建状态记录无效");
-    return active;
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return null;
-    throw error;
-  } finally {
-    await file?.close();
-  }
+  const active = await readPrivateEntry(path, "应用构建状态记录超出大小限制");
+  if (active === MISSING_PRIVATE_FILE) return null;
+  if (
+    !isObject(active) ||
+    typeof active.generation !== "string" ||
+    !active.generation ||
+    typeof active.identity !== "string" ||
+    !active.identity
+  )
+    throw new Error("应用构建状态记录无效");
+  return active;
 }
 
 /**
@@ -85,31 +93,19 @@ async function readActiveBuildRecord(path) {
  * @param {string} path
  */
 async function readPersistedStopRecord(path) {
-  let file;
-  try {
-    file = await open(path, PRIVATE_READ_FLAGS);
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
-      throw new Error("应用交接记录权限无效");
-    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error("应用交接记录超出大小限制");
-    const stop = JSON.parse(await file.readFile("utf8"));
-    if (
-      !isObject(stop) ||
-      typeof stop.hostId !== "string" ||
-      !stop.hostId ||
-      typeof stop.generation !== "string" ||
-      !stop.generation ||
-      typeof stop.state !== "string" ||
-      !stop.state
-    )
-      throw new Error("旧后台停止记录无效，已保留原记录并阻止新交接");
-    return stop;
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return null;
-    throw error;
-  } finally {
-    await file?.close();
-  }
+  const stop = await readPrivateEntry(path);
+  if (stop === MISSING_PRIVATE_FILE) return null;
+  if (
+    !isObject(stop) ||
+    typeof stop.hostId !== "string" ||
+    !stop.hostId ||
+    typeof stop.generation !== "string" ||
+    !stop.generation ||
+    typeof stop.state !== "string" ||
+    !stop.state
+  )
+    throw new Error("旧后台停止记录无效，已保留原记录并阻止新交接");
+  return stop;
 }
 
 /** @param {string} binary */
@@ -1184,6 +1180,10 @@ module.exports = {
   isIdleActivity,
   isSettledRefusal,
   validateReceipt,
+  readPrivateJson,
+  readActiveBuildRecord,
+  readPersistedStopRecord,
+  MAX_PRIVATE_JSON_BYTES,
   readCleanGenerationStop,
   inspectOfflineDesktopHandoff,
   clearOfflineDesktopHandoff,

@@ -2680,3 +2680,98 @@ test("unified recovery state clears offline handoff even with settled stopHost w
   assert.equal(initCalled, 1);
   await assert.rejects(readFile(handoffPath, "utf8"), { code: "ENOENT" });
 });
+
+test("classifyRecoveryState and lifecycleProjection maintain strict precedence across the full state matrix", () => {
+  const {
+    classifyRecoveryState,
+    lifecycleProjection,
+  } = require("../app/src/core/service-control.cjs");
+  const handoff = { requestId: "handoff-req-1", hostId: "host-1", generation: "gen-1" };
+  const hostRef = {
+    requestId: "host-stop-1",
+    kind: "stopHost",
+    hostId: "host-1",
+    generation: "gen-1",
+    strategy: "cancel",
+  };
+  const lifecycleRef = {
+    requestId: "desktop-stop-1",
+    kind: "stopDesktop",
+    mode: "cancel",
+    targets: [],
+  };
+
+  let cases = 0;
+  for (const legacy of [false, true]) {
+    for (const hostRefState of ["none", "unconfirmed", "settled"]) {
+      for (const hasPendingLifecycle of [false, true]) {
+        for (const connected of [false, true]) {
+          for (const hasOfflineHandoff of [false, true]) {
+            cases++;
+            const ctx = {
+              unidentifiedStop: legacy,
+              status: { connected, lifecycle: { version: 2 } },
+              hostReferences:
+                hostRefState === "none" ? new Map() : new Map([[hostRef.requestId, hostRef]]),
+              hostReceipts:
+                hostRefState === "settled"
+                  ? new Map([
+                      [
+                        hostRef.requestId,
+                        {
+                          requestId: hostRef.requestId,
+                          hostId: hostRef.hostId,
+                          generation: hostRef.generation,
+                          strategy: "cancel",
+                          state: "completed",
+                          projects: [],
+                        },
+                      ],
+                    ])
+                  : new Map(),
+              hostRecoveryState: () => ({
+                recovery: hostRefState === "unconfirmed" ? "check" : "settled",
+              }),
+              lifecycleReferences: hasPendingLifecycle
+                ? new Map([[lifecycleRef.requestId, lifecycleRef]])
+                : new Map(),
+              lifecycleReceipts: new Map(),
+              offlineHandoff: hasOfflineHandoff ? handoff : null,
+              lifecycleError: null,
+            };
+
+            const expectedKind = legacy
+              ? "legacyBlock"
+              : hostRefState === "unconfirmed"
+                ? "unconfirmedHostStop"
+                : hasPendingLifecycle
+                  ? "pendingLifecycle"
+                  : !connected && hasOfflineHandoff
+                    ? "offlineHandoff"
+                    : hostRefState === "settled"
+                      ? "settledHostStop"
+                      : "idle";
+
+            const actual = classifyRecoveryState.call(ctx);
+            assert.equal(
+              actual.kind,
+              expectedKind,
+              `matrix mismatch: legacy=${legacy} hostRef=${hostRefState} pending=${hasPendingLifecycle} connected=${connected} handoff=${hasOfflineHandoff}`,
+            );
+
+            const projection = lifecycleProjection.call(ctx);
+            if (expectedKind === "legacyBlock") {
+              assert.equal(projection.recovery?.canRecover, false);
+            } else if (expectedKind === "offlineHandoff") {
+              assert.equal(projection.recovery?.canRecover, true);
+              assert.equal(projection.recovery?.requestId, handoff.requestId);
+            } else {
+              assert.equal(projection.recovery, undefined);
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.equal(cases, 48);
+});

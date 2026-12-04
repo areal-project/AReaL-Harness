@@ -58,5 +58,6 @@
 | 界面文案长度预算、双语词条覆盖与 `.mjs`/`.cjs` 测试边界 | `copy-budget.mjs`、`verify-i18n.mjs`、`check-test-module-boundary.mts`（`ci-gui-health` / `verify:ci` / CI） |
 | `legacy`/`compat` 过渡代码标注删除版本且不超期；脚本/文档/workflow 引用一致 | `make check-transitional`、`make check-refs`、`scripts/check-docs.py`、`make workflow-lint`（`pre-push` / CI） |
 | Host UUID 跨语言解析一致（Rust `uuid` 与 GUI 共享契约向量） | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |
+| Host↔Desktop 生命周期回执结算与私有文件有界非阻塞读取一致 | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-upgrade.test.cjs` |
 | 发审前按改动面一键快检（卫生、格式、clippy、GUI 静态/文案/诚实度与文档） | `make pre-review`（`scripts/pre-review.py`） |
 | 准入回执/UNKNOWN 结算、代际归属校验、仅清理归属 PID、隔离数据目录 | 行为测试 + 审查判断（[REVIEW.md](REVIEW.md)） |

@@ -1,5 +1,6 @@
 import {
   cachedBuild,
+  ensureRelayDependencies,
   guiBuildInput,
   treeHash,
   withStaging,
@@ -176,10 +177,11 @@ try {
     "app/src/ipc/generated",
     "app/src/core/generated",
   ].map((path) => join(gui, path));
-  // 依赖同步只执行一次；缓存只替代构建，不替代锁文件安装。
-  await timings.measure("dependencies", () =>
-    execFileSync("make", ["gui-install"], { cwd: root, stdio: "inherit" }),
-  );
+  // 依赖同步只执行一次；缓存只替代构建，不替代锁文件安装。同时补齐干净 worktree 下的 remote-relay 依赖。
+  await timings.measure("dependencies", async () => {
+    execFileSync("make", ["gui-install"], { cwd: root, stdio: "inherit" });
+    await ensureRelayDependencies(join(root, "services/remote-relay"));
+  });
   const guiBuild = await timings.measure("gui-build", () =>
     cachedBuild({
       receipt: join(gui, "node_modules/.cache/areal-package-gui.json"),

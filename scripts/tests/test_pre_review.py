@@ -61,6 +61,18 @@ class PreReviewRoutingTests(unittest.TestCase):
         rc = pre_review.main(["--plan", "--base", "refs/heads/nonexistent-pre-review-base"])
         self.assertNotEqual(rc, 0)
 
+    def test_scoped_files_uses_targeted_rustfmt_instead_of_workspace_all(self):
+        steps = pre_review.build_steps(
+            ROOT,
+            ["core/host/src/service_run.rs"],
+            scoped_files=True,
+        )
+        rust_fmt = next(step for step in steps if step["id"] == "rust-fmt")
+        self.assertEqual(
+            rust_fmt["cmd"],
+            ["rustfmt", "--edition", "2024", "--check", "core/host/src/service_run.rs"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

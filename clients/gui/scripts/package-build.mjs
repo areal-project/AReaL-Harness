@@ -156,3 +156,46 @@ export async function guiBuildInput(root) {
   }
   return hash.digest("hex");
 }
+
+/**
+ * 确保 services/remote-relay 的锁定依赖已安装：
+ * 已安装且版本与 package-lock.json / package.json 一致时直接复用（离线安全）；
+ * 在干净 worktree 缺失 node_modules 或版本漂移时自动执行 npm ci --ignore-scripts。
+ */
+export async function ensureRelayDependencies(
+  relayDir,
+  install = (dir) =>
+    execFileSync("npm", ["ci", "--ignore-scripts", "--prefix", dir], {
+      cwd: dir,
+      stdio: "inherit",
+    }),
+) {
+  const pkg = JSON.parse(await readFile(join(relayDir, "package.json"), "utf8"));
+  const deps = Object.entries(pkg.dependencies ?? {});
+  let lockPackages = null;
+  try {
+    const lock = JSON.parse(await readFile(join(relayDir, "package-lock.json"), "utf8"));
+    lockPackages = lock.packages ?? null;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  let ready = true;
+  for (const [name, declared] of deps) {
+    const expected = lockPackages?.[`node_modules/${name}`]?.version ?? declared;
+    try {
+      const installed = JSON.parse(
+        await readFile(join(relayDir, "node_modules", name, "package.json"), "utf8"),
+      );
+      if (installed.version !== expected) {
+        ready = false;
+        break;
+      }
+    } catch {
+      ready = false;
+      break;
+    }
+  }
+  if (ready) return { reused: true };
+  await install(relayDir);
+  return { reused: false };
+}

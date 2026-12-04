@@ -33,3 +33,30 @@ test("native JSX accessibility checks reject unnamed images and pointer-only act
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+test("a11y-lint ignores react plugin override diagnostics without crashing", async () => {
+  const scratch = await makeTempDir("areal-a11y-react-override-");
+  const file = join(scratch, "fixture.tsx");
+  try {
+    await writeFile(
+      file,
+      [
+        "import React from 'react';",
+        "export class Boundary extends React.Component {",
+        "  componentDidUpdate() { this.setState({ ok: true }); }",
+        "  render() { return <button type='button'><img src='icon.png' />Open</button>; }",
+        "}",
+      ].join("\n"),
+    );
+    const failures = await runA11yLint(
+      [file],
+      ["--react-plugin", "-D", "react/no-did-update-set-state"],
+    );
+    assert.deepEqual(
+      failures.map((f) => f.rule),
+      ["jsx-a11y(alt-text)"],
+    );
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

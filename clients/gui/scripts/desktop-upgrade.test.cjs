@@ -2,7 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { join, resolve } = require("node:path");
-const { readFile, writeFile, mkdir, access, rm } = require("node:fs/promises");
+const { readFile, writeFile, mkdir, access, rm, symlink, chmod } = require("node:fs/promises");
+const { execFileSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -11,6 +12,12 @@ const { HostClient } = require("../packages/client/node/host-client.cjs");
 const {
   ensureDesktopHost,
   desktopBuildIdentity,
+  isSettledRefusal,
+  readPrivateJson,
+  readActiveBuildRecord,
+  readPersistedStopRecord,
+  MAX_PRIVATE_JSON_BYTES,
+  readCleanGenerationStop,
   inspectOfflineDesktopHandoff,
   clearOfflineDesktopHandoff,
 } = require("../packages/client/node/desktop-upgrade.cjs");
@@ -1360,4 +1367,92 @@ test("ensureDesktopHost enforces stoppedGeneration across existing records, uses
     })
   )();
   assert.notEqual(recoveredClient.generation, g3);
+});
+
+test("desktop-upgrade matches shared Host/Desktop lifecycle contract vectors", async (t) => {
+  const vectorsPath = resolve(__dirname, "../../../schemas/host-lifecycle-contract-vectors.json");
+  const vectors = JSON.parse(await readFile(vectorsPath, "utf8"));
+  const root = await trackedMkdtemp(join(tmpdir(), "areal-lifecycle-vectors-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // 1. settledRefusal 跨语言一致
+  assert.ok(vectors.settledRefusal.length > 0);
+  for (const c of vectors.settledRefusal) {
+    assert.equal(isSettledRefusal(c.receipt), c.expected, `settledRefusal mismatch for ${c.name}`);
+  }
+
+  // 2. persistedStopRecords 结构校验
+  for (const c of vectors.persistedStopRecords) {
+    const file = join(root, `stop-${c.name}.json`);
+    await writeFile(file, c.rawJson, { mode: 0o600 });
+    if (c.valid) {
+      const parsed = await readPersistedStopRecord(file);
+      assert.ok(parsed && typeof parsed.hostId === "string", `expected valid stop for ${c.name}`);
+    } else {
+      await assert.rejects(readPersistedStopRecord(file), `expected invalid stop for ${c.name}`);
+    }
+  }
+
+  // 3. activeBuildRecords 结构校验
+  for (const c of vectors.activeBuildRecords) {
+    const file = join(root, `build-${c.name}.json`);
+    await writeFile(file, c.rawJson, { mode: 0o600 });
+    if (c.valid) {
+      const parsed = await readActiveBuildRecord(file);
+      assert.ok(
+        parsed && typeof parsed.generation === "string",
+        `expected valid build for ${c.name}`,
+      );
+    } else {
+      await assert.rejects(readActiveBuildRecord(file), `expected invalid build for ${c.name}`);
+    }
+  }
+
+  // 4. cleanGenerationStop 跨代与 UNKNOWN 证明校验
+  for (const c of vectors.cleanGenerationStop) {
+    const home = join(root, `clean-${c.name}`);
+    await mkdir(join(home, "host"), { recursive: true, mode: 0o700 });
+    await writeFile(join(home, "host", "stop.json"), JSON.stringify(c.stop), { mode: 0o600 });
+    await writeFile(join(home, "host", "service-run.json"), JSON.stringify(c.serviceRun), {
+      mode: 0o600,
+    });
+    const accepted = await readCleanGenerationStop(home, c.record, {
+      liveSuccessor: c.liveSuccessor,
+    });
+    assert.equal(
+      Boolean(accepted),
+      c.expectedAccepted,
+      `cleanGenerationStop mismatch for ${c.name}`,
+    );
+  }
+});
+
+test("readPrivateJson enforces O_NOFOLLOW, O_NONBLOCK FIFO, mode 0600, and 256 KiB cap", async (t) => {
+  const root = await trackedMkdtemp(join(tmpdir(), "areal-private-read-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  assert.equal(await readPrivateJson(join(root, "missing.json")), null);
+
+  const valid = join(root, "valid.json");
+  await writeFile(valid, JSON.stringify({ ok: true }), { mode: 0o600 });
+  assert.deepEqual(await readPrivateJson(valid), { ok: true });
+
+  const linkPath = join(root, "link.json");
+  await symlink(valid, linkPath);
+  await assert.rejects(readPrivateJson(linkPath));
+
+  const loose = join(root, "loose.json");
+  await writeFile(loose, JSON.stringify({ ok: true }), { mode: 0o600 });
+  await chmod(loose, 0o644);
+  await assert.rejects(readPrivateJson(loose), /权限无效/);
+
+  const oversized = join(root, "oversized.json");
+  await writeFile(oversized, " ".repeat(MAX_PRIVATE_JSON_BYTES + 16), { mode: 0o600 });
+  await assert.rejects(readPrivateJson(oversized), /超出大小限制/);
+
+  const fifo = join(root, "unwritten.fifo");
+  execFileSync("mkfifo", ["-m", "600", fifo]);
+  const started = Date.now();
+  await assert.rejects(readPrivateJson(fifo), /权限无效/);
+  assert.ok(Date.now() - started < 2000, "FIFO read must fail immediately via O_NONBLOCK");
 });

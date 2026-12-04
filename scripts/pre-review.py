@@ -98,7 +98,9 @@ def crate_name_for_path(root: Path, rel_path: str) -> str | None:
     return None
 
 
-def build_steps(root: Path, changed: list[str]) -> list[dict[str, object]]:
+def build_steps(
+    root: Path, changed: list[str], *, scoped_files: bool = False
+) -> list[dict[str, object]]:
     steps: list[dict[str, object]] = [
         {
             "id": "public-hygiene",
@@ -129,7 +131,17 @@ def build_steps(root: Path, changed: list[str]) -> list[dict[str, object]]:
         steps.append({"id": "host-protocol-fast", "cmd": ["make", "host-protocol-fast"]})
 
     if rust_files:
-        steps.append({"id": "rust-fmt", "cmd": ["cargo", "fmt", "--all", "--", "--check"]})
+        existing_rs = [p for p in rust_files if p.endswith(".rs") and (root / p).is_file()]
+        if scoped_files:
+            if existing_rs:
+                steps.append(
+                    {
+                        "id": "rust-fmt",
+                        "cmd": ["rustfmt", "--edition", "2024", "--check", *existing_rs],
+                    }
+                )
+        else:
+            steps.append({"id": "rust-fmt", "cmd": ["cargo", "fmt", "--all", "--", "--check"]})
         crates = sorted(
             {name for p in rust_files if (name := crate_name_for_path(root, p)) is not None}
         )
@@ -203,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     except RuntimeError as error:
         print(f"[pre-review] ERROR: {error}", file=sys.stderr)
         return 2
-    steps = build_steps(ROOT, changed)
+    steps = build_steps(ROOT, changed, scoped_files=args.files is not None)
 
     if args.plan:
         print(json.dumps({"changed": changed, "steps": steps}, ensure_ascii=False, indent=2))

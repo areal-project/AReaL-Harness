@@ -4,6 +4,7 @@
 - GUI 与网页共用 Renderer 和 Host 协议。Renderer 只消费投影，平台适配文件独占 preload 访问。Node/Electron、凭据读取和 Agent 执行循环留在各自拥有层。
 - Electron Main/preload 承载原生能力及必要协议适配。新增能力先登记到 [shell-capabilities.cjs](packages/workbench/client/desktop-contract/shell-capabilities.cjs)，写明桌面专属原因。清单中的 `transitional` 只减不增。改动 `desktop-contract/*.cjs`（如 `desktop-control.cjs`）的请求或回执校验时，先对齐 [areal-host-protocol-v1.json](../../schemas/areal-host-protocol-v1.json) 并运行 `make host-protocol-fast`（执行协议生成检查与 `scripts/desktop-contract-types.test.cjs`）。GUI health 的职责、依赖与类型覆盖是门禁，规模变化用于审查。
 - 新源码用 TypeScript，Main 构建为 CommonJS。新增 `.mjs` / `.cjs` 仅用于测试，使用 `.test` / `.spec` 后缀或登记到测试清单。生产代码不依赖测试模块。修改受控源码或 [patches/](patches/)，避免直接修改依赖安装目录。
+- 修改升级交接或后台恢复（`desktop-upgrade.cjs`、`service-client.cjs`、`service-control.cjs`）前，先读 [后台生命周期收敛](../../docs/design/backend-lifecycle.md) 的持久状态与不变量速查表，并保持与 [host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json) 一致。
 - 共享业务旅程优先跑网页的 `test:web-journeys`。原生窗口、焦点、工具连接及生命周期用隔离 Electron 验证。启动、打包与数据隔离见 [GUI 指南](README.md)。
 
 ## Code Review Rules

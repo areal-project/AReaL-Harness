@@ -39,7 +39,7 @@ pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use server::{HostExit, RunOptions, run, run_managed};
+pub use server::{HostExit, RunOptions, run, run_managed, settled_refusal};
 pub use service::ServiceInstallation;
 pub use service_run::clear_offline_desktop_handoff;
 pub use service_run::offline_service_status;

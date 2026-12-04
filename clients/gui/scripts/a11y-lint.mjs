@@ -13,7 +13,7 @@ const rules = [
   "label-has-associated-control",
 ];
 
-export async function runA11yLint(files = ["renderer/src", "packages/ui/src"]) {
+export async function runA11yLint(files = ["renderer/src", "packages/ui/src"], extraLintArgs = []) {
   const result = spawnSync(
     process.execPath,
     [
@@ -23,6 +23,7 @@ export async function runA11yLint(files = ["renderer/src", "packages/ui/src"]) {
       "-A",
       "all",
       ...rules.flatMap((rule) => ["-D", `jsx-a11y/${rule}`]),
+      ...extraLintArgs,
       "--format=json",
       "--ignore-pattern=**/design-system/**",
       "--ignore-pattern=**/*.test.*",
@@ -39,8 +40,9 @@ export async function runA11yLint(files = ["renderer/src", "packages/ui/src"]) {
   const report = JSON.parse(result.stdout);
   assert.ok(report.number_of_files > 0, "accessibility lint must examine source files");
   const occurrences = new Map();
-  // CLI 的 -A 不关闭 JS 插件规则；仓库规则由独立的增量检查负责。
-  const findings = report.diagnostics.filter((finding) => !finding.code?.startsWith("areal("));
+  // CLI 的 -A all 不会关闭 JS 插件（areal/*）及 vite.config.mts overrides 启用的插件规则（如 react/*）；
+  // 非 jsx-a11y 诊断由 vp check 负责，此处只校验 jsx-a11y 规则集合。
+  const findings = report.diagnostics.filter((finding) => finding.code?.startsWith("jsx-a11y("));
   return Promise.all(
     findings.map(async (finding) => {
       assert.ok(
@@ -67,8 +69,8 @@ export async function runA11yLint(files = ["renderer/src", "packages/ui/src"]) {
   );
 }
 
-export async function verifyA11yLint() {
-  const findings = await runA11yLint();
+export async function verifyA11yLint(files) {
+  const findings = await runA11yLint(files);
   const baseline = JSON.parse(
     await readFile(resolve(root, "design-system/a11y-lint-baseline.json"), "utf8"),
   );
@@ -86,10 +88,12 @@ export async function verifyA11yLint() {
   assert.deepEqual(failures, [], "new JSX accessibility findings");
   return {
     findings: findings.length,
-    resolved: baseline.length - findings.length,
+    resolved: files ? 0 : baseline.length - findings.length,
     rules: rules.length,
   };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  console.log(JSON.stringify(await verifyA11yLint()));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const cliFiles = process.argv.slice(2);
+  console.log(JSON.stringify(await verifyA11yLint(cliFiles.length > 0 ? cliFiles : undefined)));
+}

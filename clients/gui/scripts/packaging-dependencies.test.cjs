@@ -202,3 +202,44 @@ test("package timing records failed and successful intervals before and after ex
     assert.ok(stage.durationMs >= 0);
   }
 });
+
+test("ensureRelayDependencies installs missing or mismatched deps in clean worktrees and reuses matching installs", async (t) => {
+  const { root } = await fixture(t);
+  const { ensureRelayDependencies } = await import("./package-build.mjs");
+  const relayDir = join(root, "remote-relay");
+  await mkdir(relayDir, { recursive: true });
+  await writeFile(
+    join(relayDir, "package.json"),
+    JSON.stringify({ name: "relay", dependencies: { ws: "8.21.3" } }),
+  );
+  await writeFile(
+    join(relayDir, "package-lock.json"),
+    JSON.stringify({ packages: { "node_modules/ws": { version: "8.21.3" } } }),
+  );
+
+  let installCalls = 0;
+  const fakeInstall = async (dir) => {
+    installCalls++;
+    await mkdir(join(dir, "node_modules/ws"), { recursive: true });
+    await writeFile(
+      join(dir, "node_modules/ws/package.json"),
+      JSON.stringify({ name: "ws", version: "8.21.3" }),
+    );
+  };
+
+  // 1. 干净 worktree 缺失 node_modules -> 触发安装
+  assert.deepEqual(await ensureRelayDependencies(relayDir, fakeInstall), { reused: false });
+  assert.equal(installCalls, 1);
+
+  // 2. 版本一致 -> 直接复用（不重复安装）
+  assert.deepEqual(await ensureRelayDependencies(relayDir, fakeInstall), { reused: true });
+  assert.equal(installCalls, 1);
+
+  // 3. 已安装版本漂移 -> 重新安装
+  await writeFile(
+    join(relayDir, "node_modules/ws/package.json"),
+    JSON.stringify({ name: "ws", version: "8.0.0" }),
+  );
+  assert.deepEqual(await ensureRelayDependencies(relayDir, fakeInstall), { reused: false });
+  assert.equal(installCalls, 2);
+});

@@ -4116,7 +4116,7 @@ fn stop_receipt(project: &str, strategy: StopStrategy, operation: &StopOperation
     }
     value
 }
-pub(crate) fn settled_refusal(receipt: &Value) -> bool {
+pub fn settled_refusal(receipt: &Value) -> bool {
     let Some(targets) = receipt["projects"].as_array() else {
         return false;
     };
