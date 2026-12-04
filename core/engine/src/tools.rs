@@ -2104,6 +2104,21 @@ pub(crate) fn workspace_uri(path: &str, workspace: &std::path::Path) -> anyhow::
 }
 
 pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Result<String> {
+    // 模型偶发将工作区或私有 scratch 绝对路径拼上 workspace://host 前缀；先校验语法再还原到权威命名空间。
+    if path == "workspace://host" || path.starts_with("workspace://host/") {
+        let normalized = workspace_uri(path, &runtime.workspace)?;
+        if let Some(abs) = normalized
+            .strip_prefix("workspace://host")
+            .filter(|s| s.starts_with('/'))
+            && (Path::new(abs).starts_with(&runtime.workspace)
+                || runtime.command_scratch.as_ref().is_some_and(|root| {
+                    !root.starts_with(&runtime.workspace) && Path::new(abs).starts_with(root)
+                }))
+        {
+            return resource_uri(abs, runtime);
+        }
+        return Ok(normalized);
+    }
     if let Some(root) = &runtime.command_scratch
         && !root.starts_with(&runtime.workspace)
         && Path::new(path).is_absolute()

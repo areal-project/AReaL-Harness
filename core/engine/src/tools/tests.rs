@@ -399,20 +399,42 @@ async fn resource_paths_preserve_literal_native_filenames() {
             name.to_owned(),
             format!("/app/{name}"),
             format!("workspace://repo/{name}"),
+            format!("workspace://host/app/{name}"),
         ] {
             assert_eq!(
                 resource_uri(&path, &runtime).unwrap(),
                 format!("workspace://repo/{name}")
             );
         }
-        assert_eq!(
-            resource_uri(&format!("/task-scratch/{name}"), &runtime).unwrap(),
-            format!("workspace://scratch/{name}")
-        );
+        for scratch_path in [
+            format!("/task-scratch/{name}"),
+            format!("workspace://host/task-scratch/{name}"),
+        ] {
+            assert_eq!(
+                resource_uri(&scratch_path, &runtime).unwrap(),
+                format!("workspace://scratch/{name}")
+            );
+        }
         assert_eq!(
             resource_uri(&format!("workspace://host/tmp/{name}"), &runtime).unwrap(),
             format!("workspace://host/tmp/{name}")
         );
+    }
+    assert_eq!(
+        resource_uri("workspace://host/app", &runtime).unwrap(),
+        "workspace://repo"
+    );
+    assert_eq!(
+        resource_uri("workspace://host/task-scratch", &runtime).unwrap(),
+        "workspace://scratch"
+    );
+    for traversal in [
+        "workspace://host//app/file",
+        "workspace://host/app/../etc/passwd",
+        "workspace://host/tmp/../app/file",
+        "workspace://host/task-scratch/../etc/passwd",
+    ] {
+        assert!(resource_uri(traversal, &runtime).is_err(), "{traversal}");
     }
     #[cfg(unix)]
     assert_eq!(
