@@ -28,17 +28,20 @@ export function useContextUsage(
   const [result, setResult] = useState<ContextUsageResponse | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const acceptedVersion = useRef<string | null>(null);
-  const sequence = useRef(0),
-    inFlight = useRef<{ version: string; request: number } | null>(null);
+  const acceptedScope = useRef<string | null>(null);
+  const scopeGeneration = useRef(0),
+    inFlight = useRef<{ generation: number; scope: string } | null>(null),
+    pendingRefresh = useRef(false);
   const last = thread?.turns?.at(-1),
     config = project.configurations?.[thread?.id ?? ""] ?? thread?.desktop?.configuration;
   const active = last?.status === "inProgress";
-  const selectedModel = project.models?.find((model: Data) =>
-    config?.model
-      ? model.providerId === config.model.providerId && model.modelId === config.model.modelId
-      : !model.providerId,
-  );
+  const selectedModel = Array.isArray(project.models)
+    ? project.models.find((model: Data) =>
+        config?.model
+          ? model.providerId === config.model.providerId && model.modelId === config.model.modelId
+          : !model.providerId,
+      )
+    : undefined;
   const modelCapacity = selectedModel && [
     selectedModel.providerRevision,
     selectedModel.contextWindowTokens,
@@ -48,78 +51,137 @@ export function useContextUsage(
     selectedModel.userBudgetTokens,
     selectedModel.windowSource,
   ];
-  const version = JSON.stringify([
+  // 身份、连接代际或模型/容量配置变更必须立即失效旧读数；同会话进度推进只做后台合并刷新，避免归零抖动。
+  const scopeKey = JSON.stringify([
     project.id,
     project.state?.connected,
     project.core?.instanceId,
+    project.core?.connectionGeneration,
     thread?.id,
     config?.revision,
     config?.model,
     config?.resolvedParameters,
     modelCapacity,
+  ]);
+  const refreshKey = JSON.stringify([
     thread?.updatedAt,
     last?.id,
     last?.status,
     last?.items?.length,
     thread?.contextCheckpoint?.compactions,
     thread?.toolsetRevision,
-    project.core?.connectionGeneration,
   ]);
-  const current = useRef(version);
-  current.current = version;
+  const latest = useRef({
+    action,
+    projectId: project.id,
+    connected: Boolean(project.state?.connected),
+    threadId: thread?.id,
+    active,
+    configRevision: config?.revision,
+    enabled,
+    scopeKey,
+  });
+  latest.current = {
+    action,
+    projectId: project.id,
+    connected: Boolean(project.state?.connected),
+    threadId: thread?.id,
+    active,
+    configRevision: config?.revision,
+    enabled,
+    scopeKey,
+  };
   const read = useCallback(async () => {
-    if (!thread?.id || !project.state?.connected) return;
-    const requestedVersion = current.current;
-    if (inFlight.current?.version === requestedVersion) return;
-    const request = ++sequence.current;
-    inFlight.current = { version: requestedVersion, request };
-    setBusy(true);
+    const snap = latest.current;
+    if (!snap.threadId || !snap.connected) return;
+    const generation = scopeGeneration.current;
+    if (inFlight.current?.generation === generation) {
+      pendingRefresh.current = true;
+      return;
+    }
+    const requestedScope = snap.scopeKey;
+    const requestedThreadId = snap.threadId;
+    const initialLoad = acceptedScope.current !== requestedScope;
+    inFlight.current = { generation, scope: requestedScope };
+    pendingRefresh.current = false;
+    if (initialLoad) setBusy(true);
     setError("");
     try {
-      const value = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
+      const value = await snap.action("manage", {
+        projectId: snap.projectId,
+        threadId: requestedThreadId,
         operation: "context",
         offset: 0,
         limit: 1,
       });
+      const current = latest.current;
       if (
-        request !== sequence.current ||
-        requestedVersion !== current.current ||
-        value.threadId !== thread.id
+        generation !== scopeGeneration.current ||
+        requestedScope !== current.scopeKey ||
+        value.threadId !== current.threadId
       )
         return;
       if (
-        !active &&
-        typeof config?.revision === "number" &&
-        value.contextUsage.basis.configurationRevision !== config.revision
+        !current.active &&
+        typeof current.configRevision === "number" &&
+        value.contextUsage.basis.configurationRevision !== current.configRevision
       )
         return;
-      acceptedVersion.current = requestedVersion;
-      setResult(value);
+      const hadAccepted = acceptedScope.current === requestedScope;
+      acceptedScope.current = requestedScope;
+      setResult((previous) => {
+        // 同会话同模型新轮次尚未组装首请求时，保留已确认的 Ready 读数，避免进度环与提示闪回空态。
+        const keepReady =
+          hadAccepted &&
+          previous?.contextUsage.kind === "ready" &&
+          value.contextUsage.kind === "unavailable" &&
+          value.contextUsage.reason === "awaitingRequest";
+        return keepReady ? { ...value, contextUsage: previous.contextUsage } : value;
+      });
     } catch (cause) {
-      if (request === sequence.current && requestedVersion === current.current)
+      if (generation === scopeGeneration.current && requestedScope === latest.current.scopeKey)
         setError(currentErrorText(cause));
     } finally {
-      if (inFlight.current?.request === request) inFlight.current = null;
-      if (request === sequence.current) setBusy(false);
+      if (inFlight.current?.generation === generation) {
+        inFlight.current = null;
+        if (generation === scopeGeneration.current) setBusy(false);
+        if (
+          pendingRefresh.current &&
+          generation === scopeGeneration.current &&
+          latest.current.enabled
+        ) {
+          pendingRefresh.current = false;
+          void read();
+        }
+      }
     }
-  }, [action, project.id, project.state?.connected, thread?.id, active, config?.revision]);
+  }, []);
   useEffect(() => {
-    sequence.current++;
+    scopeGeneration.current++;
     inFlight.current = null;
+    pendingRefresh.current = false;
+    acceptedScope.current = null;
     setBusy(false);
     setResult(null);
     setError("");
+    return () => {
+      scopeGeneration.current++;
+      inFlight.current = null;
+      pendingRefresh.current = false;
+    };
+  }, [scopeKey]);
+  useEffect(() => {
     if (!enabled) return;
     void read();
-    const timer = active ? window.setInterval(() => void read(), 1500) : undefined;
+  }, [enabled, scopeKey, refreshKey, read]);
+  useEffect(() => {
+    if (!enabled || !active) return;
+    const timer = window.setInterval(() => void read(), 1500);
     return () => {
-      sequence.current++;
       window.clearInterval(timer);
     };
-  }, [read, version, enabled, active]);
-  return { result: acceptedVersion.current === version ? result : null, error, busy, read };
+  }, [enabled, active, scopeKey, read]);
+  return { result: acceptedScope.current === scopeKey ? result : null, error, busy, read };
 }
 
 export const tokenCount = (value: number) =>

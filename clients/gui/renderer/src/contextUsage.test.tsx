@@ -1,0 +1,565 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { ContextUsageResponse } from "../../packages/runtime-client/core.js";
+import type { Action, Data } from "./services.js";
+
+const hookRuntime = vi.hoisted(() => {
+  type Cleanup = () => void;
+  type EffectSlot = { deps?: readonly unknown[]; fn: () => void | Cleanup; cleanup?: Cleanup };
+  return {
+    slots: [] as unknown[],
+    effects: new Map<number, EffectSlot>(),
+    pendingEffects: [] as number[],
+    index: 0,
+    rerender: null as (() => void) | null,
+    reset() {
+      for (const eff of this.effects.values()) eff.cleanup?.();
+      this.slots = [];
+      this.effects.clear();
+      this.pendingEffects = [];
+      this.index = 0;
+      this.rerender = null;
+    },
+    depsChanged(prev?: readonly unknown[], next?: readonly unknown[]): boolean {
+      if (!prev || !next || prev.length !== next.length) return true;
+      for (let i = 0; i < prev.length; i += 1) {
+        if (!Object.is(prev[i], next[i])) return true;
+      }
+      return false;
+    },
+    flushEffects() {
+      while (this.pendingEffects.length > 0) {
+        const queue = this.pendingEffects.splice(0, this.pendingEffects.length);
+        for (const idx of queue) {
+          const eff = this.effects.get(idx);
+          if (!eff) continue;
+          eff.cleanup?.();
+          const cleanup = eff.fn();
+          eff.cleanup = typeof cleanup === "function" ? cleanup : undefined;
+        }
+      }
+    },
+  };
+});
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useState: <T,>(initial: T | (() => T)) => {
+      const i = hookRuntime.index++;
+      if (!(i in hookRuntime.slots)) {
+        hookRuntime.slots[i] = typeof initial === "function" ? (initial as () => T)() : initial;
+      }
+      const setState = (next: T | ((prev: T) => T)) => {
+        const prev = hookRuntime.slots[i] as T;
+        const resolved = typeof next === "function" ? (next as (p: T) => T)(prev) : next;
+        if (!Object.is(prev, resolved)) {
+          hookRuntime.slots[i] = resolved;
+          hookRuntime.rerender?.();
+        }
+      };
+      return [hookRuntime.slots[i] as T, setState] as const;
+    },
+    useRef: <T,>(initial: T) => {
+      const i = hookRuntime.index++;
+      if (!(i in hookRuntime.slots)) {
+        hookRuntime.slots[i] = { current: initial };
+      }
+      return hookRuntime.slots[i] as { current: T };
+    },
+    useCallback: <T extends (...args: never[]) => unknown>(fn: T, deps?: readonly unknown[]) => {
+      const i = hookRuntime.index++;
+      const prev = hookRuntime.slots[i] as { fn: T; deps?: readonly unknown[] } | undefined;
+      if (!prev || hookRuntime.depsChanged(prev.deps, deps)) {
+        hookRuntime.slots[i] = { fn, deps };
+        return fn;
+      }
+      return prev.fn;
+    },
+    useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+      const i = hookRuntime.index++;
+      const prev = hookRuntime.effects.get(i);
+      if (!prev || hookRuntime.depsChanged(prev.deps, deps)) {
+        hookRuntime.effects.set(i, { deps, fn, cleanup: prev?.cleanup });
+        if (!hookRuntime.pendingEffects.includes(i)) {
+          hookRuntime.pendingEffects.push(i);
+        }
+      }
+    },
+  };
+});
+
+import { useContextUsage } from "./contextUsage.js";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function makeReadyResponse(
+  tokens: number,
+  options: {
+    threadId?: string;
+    windowTokens?: number;
+    revision?: number;
+    model?: string;
+    knownTurns?: number;
+  } = {},
+): ContextUsageResponse {
+  const windowTokens = options.windowTokens ?? 131_100;
+  return {
+    threadId: options.threadId ?? "t1",
+    contextUsage: {
+      kind: "ready",
+      basis: {
+        provider: "p",
+        model: options.model ?? "qwen38",
+        configurationRevision: options.revision ?? 1,
+        defaultModelRevision: null,
+        turnId: "turn-1",
+      },
+      budget: {
+        windowTokens,
+        outputReserveTokens: 4096,
+        inputLimitTokens: windowTokens - 4096,
+        windowSource: "model",
+      },
+      scope: { kind: "assembledRequest", sequence: 1 },
+      estimate: {
+        tokens,
+        parts: [{ kind: "conversation", name: "对话", estimatedTokens: tokens }],
+      },
+    },
+    sessionUsage: {
+      usage: { inputTokens: tokens, outputTokens: 100, cachedInputTokens: 0 },
+      generation: {
+        outputTokens: 100,
+        durationMs: 1000,
+        measuredRequests: 1,
+        unmeasuredRequests: 0,
+        usageRequests: 1,
+        missingUsageRequests: 0,
+      },
+      knownTurns: options.knownTurns ?? 1,
+      unknownTurns: 0,
+      partialTurns: 0,
+      scope: "ownTurns",
+    },
+  };
+}
+
+function makeUnavailableResponse(
+  reason: "awaitingRequest" | "instructionBasisChanged" | "modelUnavailable",
+  options: { threadId?: string; revision?: number; knownTurns?: number } = {},
+): ContextUsageResponse {
+  return {
+    threadId: options.threadId ?? "t1",
+    contextUsage: {
+      kind: "unavailable",
+      basis: {
+        provider: "p",
+        model: "qwen38",
+        configurationRevision: options.revision ?? 1,
+        defaultModelRevision: null,
+        turnId: "turn-2",
+      },
+      budget:
+        reason === "modelUnavailable"
+          ? null
+          : {
+              windowTokens: 131_100,
+              outputReserveTokens: 4096,
+              inputLimitTokens: 127_004,
+              windowSource: "model",
+            },
+      reason,
+    },
+    sessionUsage: {
+      usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 0 },
+      generation: {
+        outputTokens: 200,
+        durationMs: 2000,
+        measuredRequests: 2,
+        unmeasuredRequests: 0,
+        usageRequests: 2,
+        missingUsageRequests: 0,
+      },
+      knownTurns: options.knownTurns ?? 2,
+      unknownTurns: 0,
+      partialTurns: 0,
+      scope: "ownTurns",
+    },
+  };
+}
+
+function makeProject(
+  overrides: {
+    id?: string;
+    connected?: boolean;
+    revision?: number;
+    modelId?: string;
+    windowTokens?: number;
+  } = {},
+): Data {
+  const modelId = overrides.modelId ?? "qwen38";
+  return {
+    id: overrides.id ?? "proj-1",
+    state: { connected: overrides.connected ?? true },
+    core: { instanceId: "inst-1", connectionGeneration: 1 },
+    configurations: {
+      t1: {
+        revision: overrides.revision ?? 1,
+        model: { providerId: "p", modelId },
+        resolvedParameters: {},
+      },
+      t2: {
+        revision: overrides.revision ?? 1,
+        model: { providerId: "p", modelId },
+        resolvedParameters: {},
+      },
+    },
+    models: [
+      {
+        providerId: "p",
+        modelId,
+        providerRevision: "rev-1",
+        contextWindowTokens: overrides.windowTokens ?? 131_100,
+        effectiveContextWindowTokens: overrides.windowTokens ?? 131_100,
+        windowSource: "model",
+      },
+    ],
+  };
+}
+
+function makeThread(
+  overrides: {
+    id?: string;
+    updatedAt?: number;
+    turnId?: string;
+    status?: string;
+    itemCount?: number;
+    compactions?: number;
+  } = {},
+): Data {
+  return {
+    id: overrides.id ?? "t1",
+    updatedAt: overrides.updatedAt ?? 100,
+    contextCheckpoint:
+      overrides.compactions === undefined ? undefined : { compactions: overrides.compactions },
+    toolsetRevision: 1,
+    turns: [
+      {
+        id: overrides.turnId ?? "turn-1",
+        status: overrides.status ?? "inProgress",
+        items: Array.from({ length: overrides.itemCount ?? 10 }, (_, idx) => ({ id: `i-${idx}` })),
+      },
+    ],
+  };
+}
+
+function mountHook(initial: { project: Data; thread?: Data; action: Action; enabled?: boolean }) {
+  let props = initial;
+  let latest!: ReturnType<typeof useContextUsage>;
+  function RenderHarness() {
+    hookRuntime.index = 0;
+    latest = useContextUsage(props.project, props.thread, props.action, props.enabled);
+    return null;
+  }
+  const render = () => {
+    RenderHarness();
+    hookRuntime.flushEffects();
+  };
+  hookRuntime.rerender = render;
+  render();
+  return {
+    current: () => latest,
+    update(next: Partial<typeof initial>) {
+      props = { ...props, ...next };
+      render();
+    },
+  };
+}
+
+describe("useContextUsage stability during active turns", () => {
+  beforeEach(() => {
+    hookRuntime.reset();
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+    });
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the displayed context reading stable when items stream in on the same thread", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const project = makeProject();
+    const harness = mountHook({
+      project,
+      thread: makeThread({ itemCount: 10, updatedAt: 100 }),
+      action,
+    });
+    expect(queue).toHaveLength(1);
+    expect(harness.current().busy).toBe(true);
+
+    queue[0].resolve(makeReadyResponse(125_200));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 125_200 },
+    });
+    expect(harness.current().busy).toBe(false);
+
+    // 活跃轮次中不断产生新 item（如思考过程、工具调用），同步渲染帧与刷新途中都不能把读数清空归零。
+    harness.update({ thread: makeThread({ itemCount: 11, updatedAt: 101 }) });
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 125_200 },
+    });
+    expect(harness.current().busy).toBe(false);
+    expect(queue).toHaveLength(2);
+
+    // 新读数到达后平滑更新为最新值。
+    queue[1].resolve(makeReadyResponse(126_400));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 126_400 },
+    });
+  });
+
+  it("coalesces rapid item updates instead of cancelling and starving in-flight reads", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const project = makeProject();
+    const harness = mountHook({
+      project,
+      thread: makeThread({ itemCount: 10, updatedAt: 100 }),
+      action,
+    });
+    expect(queue).toHaveLength(1);
+
+    // 首个请求还在途中时，连续到达多个 item，不能作废首个请求，也不应并发堆叠请求。
+    harness.update({ thread: makeThread({ itemCount: 11, updatedAt: 101 }) });
+    harness.update({ thread: makeThread({ itemCount: 12, updatedAt: 102 }) });
+    expect(queue).toHaveLength(1);
+
+    // 首个请求返回后必须立刻被接纳（不再饿死），同时只补发一次合并后的最新刷新。
+    queue[0].resolve(makeReadyResponse(125_200));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 125_200 },
+    });
+    expect(queue).toHaveLength(2);
+
+    queue[1].resolve(makeReadyResponse(127_000));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 127_000 },
+    });
+  });
+
+  it("retains the last ready context estimate across transient awaitingRequest on a new turn", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const project = makeProject();
+    const harness = mountHook({
+      project,
+      thread: makeThread({ turnId: "turn-1", status: "completed", itemCount: 10 }),
+      action,
+    });
+    queue[0].resolve(makeReadyResponse(125_200, { knownTurns: 1 }));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage.kind).toBe("ready");
+
+    // 同会话同模型开始新一轮，Core 首次组装前返回 awaitingRequest，不应把进度环打回 0%。
+    harness.update({
+      thread: makeThread({ turnId: "turn-2", status: "inProgress", itemCount: 1, updatedAt: 200 }),
+    });
+    expect(queue).toHaveLength(2);
+    queue[1].resolve(makeUnavailableResponse("awaitingRequest", { knownTurns: 2 }));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 125_200 },
+    });
+    expect(harness.current().result?.sessionUsage.knownTurns).toBe(2);
+
+    // 下次轮询拿到新轮次的 Ready 读数后正常替换。
+    vi.advanceTimersByTime(1500);
+    expect(queue).toHaveLength(3);
+    queue[2].resolve(makeReadyResponse(126_100, { knownTurns: 2 }));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 126_100 },
+    });
+  });
+
+  it("still shows awaitingRequest when no prior ready reading exists for the current scope", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const harness = mountHook({
+      project: makeProject(),
+      thread: makeThread({ turnId: "turn-1", status: "inProgress", itemCount: 1 }),
+      action,
+    });
+    queue[0].resolve(makeUnavailableResponse("awaitingRequest"));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "unavailable",
+      reason: "awaitingRequest",
+    });
+  });
+
+  it("immediately invalidates stale readings when model config or thread changes", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const harness = mountHook({
+      project: makeProject({ revision: 1, modelId: "alpha", windowTokens: 64_000 }),
+      thread: makeThread({ status: "completed" }),
+      action,
+    });
+    queue[0].resolve(
+      makeReadyResponse(20_000, { windowTokens: 64_000, revision: 1, model: "alpha" }),
+    );
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage.budget?.windowTokens).toBe(64_000);
+
+    // 切换模型配置后必须立即失效旧模型容量，不能残留 64K。
+    harness.update({
+      project: makeProject({ revision: 2, modelId: "gamma", windowTokens: 32_000 }),
+    });
+    expect(harness.current().result).toBeNull();
+    expect(queue).toHaveLength(2);
+
+    // 旧 revision 的迟到响应必须被忽略。
+    queue[1].resolve(
+      makeReadyResponse(20_000, { windowTokens: 64_000, revision: 1, model: "alpha" }),
+    );
+    await flushMicrotasks();
+    expect(harness.current().result).toBeNull();
+
+    // 切换会话后同样立即失效。
+    harness.update({
+      project: makeProject({ revision: 2, modelId: "gamma", windowTokens: 32_000 }),
+      thread: makeThread({ id: "t2", status: "completed" }),
+    });
+    expect(harness.current().result).toBeNull();
+    expect(queue).toHaveLength(3);
+    queue[2].resolve(
+      makeReadyResponse(5_000, {
+        threadId: "t2",
+        windowTokens: 32_000,
+        revision: 2,
+        model: "gamma",
+      }),
+    );
+    await flushMicrotasks();
+    expect(harness.current().result?.threadId).toBe("t2");
+    expect(harness.current().result?.contextUsage.budget?.windowTokens).toBe(32_000);
+  });
+
+  it("does not clear the reading when action callback identity changes on re-render", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const makeAction = () =>
+      vi.fn(() => {
+        const next = deferred<ContextUsageResponse>();
+        queue.push(next);
+        return next.promise;
+      }) as unknown as Action;
+
+    const project = makeProject();
+    const thread = makeThread({ status: "completed" });
+    const harness = mountHook({ project, thread, action: makeAction() });
+    queue[0].resolve(makeReadyResponse(50_000));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 50_000 },
+    });
+
+    harness.update({ action: makeAction() });
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 50_000 },
+    });
+    expect(queue).toHaveLength(1);
+  });
+
+  it("refreshes smoothly after compaction without flashing empty", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const project = makeProject();
+    const harness = mountHook({
+      project,
+      thread: makeThread({ status: "completed", compactions: 0 }),
+      action,
+    });
+    queue[0].resolve(makeReadyResponse(120_000));
+    await flushMicrotasks();
+
+    harness.update({ thread: makeThread({ status: "completed", compactions: 1, updatedAt: 200 }) });
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 120_000 },
+    });
+    expect(queue).toHaveLength(2);
+
+    queue[1].resolve(makeReadyResponse(32_000));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 32_000 },
+    });
+  });
+});

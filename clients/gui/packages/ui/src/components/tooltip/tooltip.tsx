@@ -10,27 +10,46 @@ const TooltipProvider = TooltipPrimitive.Provider;
 
 type CloseTooltip = () => void;
 type ScrollTarget = Pick<Document, "addEventListener" | "removeEventListener">;
+type ScrollableNode = { contains?: (node: unknown) => boolean };
 
 // 滚动后指针下已是别的内容，悬停打开的提示会指向错位的触发器；键盘聚焦打开的保留。
+// 仅当滚动容器包含触发器（或整页滚动）时关闭，避免对话流自动滚动打断固定 Composer 上的提示。
 export function createHoverTooltipTracker(target: () => ScrollTarget | undefined) {
-  const open = new Set<CloseTooltip>();
+  const open = new Map<CloseTooltip, Element | undefined>();
   let listening: ScrollTarget | undefined;
+  const dismissForScroll = (event?: Event) => {
+    const scrollContainer = event?.target as ScrollableNode | null | undefined;
+    const closing: CloseTooltip[] = [];
+    for (const [close, trigger] of open) {
+      const unrelatedContainer =
+        trigger != null &&
+        scrollContainer != null &&
+        scrollContainer !== listening &&
+        typeof scrollContainer.contains === "function" &&
+        !scrollContainer.contains(trigger);
+      if (unrelatedContainer) continue;
+      open.delete(close);
+      closing.push(close);
+    }
+    if (open.size === 0) stop();
+    for (const close of closing) close();
+  };
   const dismissAll = () => {
-    const closing = [...open];
+    const closing = [...open.keys()];
     open.clear();
     stop();
     for (const close of closing) close();
   };
   const stop = () => {
-    listening?.removeEventListener("scroll", dismissAll, { capture: true });
+    listening?.removeEventListener("scroll", dismissForScroll, { capture: true });
     listening = undefined;
   };
   return {
-    opened(close: CloseTooltip) {
-      open.add(close);
+    opened(close: CloseTooltip, trigger?: Element) {
+      open.set(close, trigger);
       if (listening) return;
       listening = target();
-      listening?.addEventListener("scroll", dismissAll, { capture: true, passive: true });
+      listening?.addEventListener("scroll", dismissForScroll, { capture: true, passive: true });
     },
     closed(close: CloseTooltip) {
       open.delete(close);
@@ -58,7 +77,8 @@ function Tooltip<Payload>({
       {...props}
       actionsRef={actions}
       onOpenChange={(open, details) => {
-        if (open && details.reason === "trigger-hover") hoverTooltips.opened(close);
+        if (open && details.reason === "trigger-hover")
+          hoverTooltips.opened(close, details.trigger);
         else hoverTooltips.closed(close);
         onOpenChange?.(open, details);
       }}
