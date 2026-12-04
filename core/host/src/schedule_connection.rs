@@ -16,7 +16,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 #[derive(Debug)]
-pub(super) struct RpcFailure(pub Value);
+pub(crate) struct RpcFailure(pub Value);
 impl std::fmt::Display for RpcFailure {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output.write_str("Core request failed")
@@ -552,6 +552,22 @@ impl Connections {
             }
         }
     }
+    pub(crate) fn supports_interaction_read(&self, host: &Host, id: &str) -> bool {
+        self.sessions.borrow().get(id).is_some_and(|session| {
+            session.shared_current(host)
+                && (session.interaction_read.get()
+                    || session
+                        .conversation_capabilities
+                        .get()
+                        .is_some_and(|caps| caps["features"]["interactionRead"] == true))
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn enable_interaction_read_for_test(&self, id: &str) {
+        if let Some(session) = self.sessions.borrow().get(id) {
+            session.interaction_read.set(true);
+        }
+    }
     pub async fn ready(&self, host: &Host, id: &str, generation: &str) -> Result<()> {
         self.ready_until(
             host,
@@ -865,6 +881,7 @@ struct CoreSession {
     remote_revision: Cell<Option<u64>>,
     host_owned: Cell<bool>,
     conversation_capabilities: tokio::sync::OnceCell<Value>,
+    interaction_read: Cell<bool>,
     refresh: Notify,
     refresh_requested: Cell<bool>,
     refresh_inputs: RefCell<Option<LaunchInputs>>,
@@ -1420,6 +1437,7 @@ async fn connect_authorized(
         host_owned: Cell::new(false),
         remote_source,
         conversation_capabilities: tokio::sync::OnceCell::new(),
+        interaction_read: Cell::new(false),
         refresh: Notify::new(),
         refresh_requested: Cell::new(false),
         refresh_inputs: RefCell::new(None),
@@ -1516,6 +1534,9 @@ async fn connect_authorized(
         )
         .await?;
     *session.capabilities.borrow_mut() = initialized["capabilities"].clone();
+    session
+        .interaction_read
+        .set(initialized["interactionRead"] == true);
     let mut ready = json!({"method":"initialized"});
     if initialized["toolCallbackItemId"] == true {
         ready["params"] = json!({"toolCallbackItemId":true});

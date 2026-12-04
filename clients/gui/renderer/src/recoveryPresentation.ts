@@ -11,6 +11,7 @@ export type RecoveryFailure = DesktopError & {
   detail?: string;
   diagnosticId?: string;
   retryable?: boolean;
+  coreError?: { data?: { reason?: string; restartCursor?: string } };
 };
 export type RecoveryOperation = Extract<
   NonNullable<DesktopError["outcome"]>,
@@ -150,7 +151,44 @@ export function recoveryMessage(
       ? "项目仍在启动中，请稍后重试加载。"
       : "项目启动尚未完成，消息尚未提交，草稿已保留。";
   if (t && failure instanceof UiMessageError) return errorText(t, failure);
-  const code = errorCode(failure);
+  const rawCode = errorCode(failure);
+  const coreReason =
+    failure.coreError &&
+    typeof failure.coreError === "object" &&
+    failure.coreError.data &&
+    typeof failure.coreError.data === "object" &&
+    typeof failure.coreError.data.reason === "string"
+      ? failure.coreError.data.reason
+      : undefined;
+  // 兼容旧版 Host 将确定性历史预算错误包成 CORE_UNAVAILABLE 的情况，优先按结构化原因码展示。
+  const structuredReadCode = [
+    "HISTORY_BUDGET_TOO_SMALL",
+    "RESPONSE_TOO_LARGE",
+    "HISTORY_ITEM_CHANGED",
+    "HISTORY_CURSOR_STALE",
+  ].includes(String(rawCode))
+    ? rawCode
+    : rawCode === "CORE_UNAVAILABLE" &&
+        [
+          "HISTORY_BUDGET_TOO_SMALL",
+          "RESPONSE_TOO_LARGE",
+          "HISTORY_ITEM_CHANGED",
+          "HISTORY_CURSOR_STALE",
+        ].includes(String(coreReason))
+      ? coreReason
+      : undefined;
+  if (structuredReadCode) {
+    if (t) return errorText(t, { ...failure, code: structuredReadCode });
+    if (
+      structuredReadCode === "HISTORY_BUDGET_TOO_SMALL" ||
+      structuredReadCode === "RESPONSE_TOO_LARGE"
+    )
+      return "对话内容超过当前加载范围，暂时无法完整显示。请重试或查看详情。";
+    if (structuredReadCode === "HISTORY_ITEM_CHANGED")
+      return "这条记录刚刚更新，请重新加载该条内容。";
+    return "历史位置已变化，请刷新这段对话。草稿已保留。";
+  }
+  const code = rawCode;
   if (t && code === "stopInProgress") return errorText(t, failure);
   if (
     t &&
@@ -185,11 +223,6 @@ export function recoveryMessage(
     return "当前权限不允许此操作，请检查权限设置后重试。";
   if (/config|配置/i.test(reasonAndCode(failure)))
     return "当前配置不可用，请检查会话或模型配置后重试。";
-  if (
-    context === "view" &&
-    ["HISTORY_BUDGET_TOO_SMALL", "RESPONSE_TOO_LARGE"].includes(String(failure.code))
-  )
-    return "对话内容超过当前加载范围，暂时无法完整显示。请重试或查看详情。";
   if (
     context === "view" &&
     (failure.recovery?.kind === "retryRead" ||

@@ -324,6 +324,19 @@ pub fn projections() -> (Value, Value) {
         object(json!({"revision":number,"data":array(interaction.clone())})),
     );
     insert(
+        &["interaction/read"],
+        object(json!({
+            "revision": number,
+            "interaction": interaction.clone(),
+            "bodyVersion": string,
+            "offsetUtf8": number,
+            "nextOffsetUtf8": number,
+            "totalBytes": number,
+            "chunk": string,
+            "complete": boolean,
+        })),
+    );
+    insert(
         &["interaction/respond"],
         json!({"oneOf":[object(json!({"answers":{"type":"object","additionalProperties":{"type":"string"}}})),object(json!({"decision":{"enum":["allowOnce","allowSession","allowProject","deny"]},"argumentsDigest":string}))]}),
     );

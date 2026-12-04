@@ -266,6 +266,19 @@ fn desktop_schema() -> Value {
         );
     }
     methods.insert(
+        "areal/interaction/read".into(),
+        object(
+            json!({
+                "threadId": string,
+                "turnId": string,
+                "requestId": string,
+                "offset": integer,
+                "maxBytes": {"type": "integer", "minimum": 0, "maximum": 131072}
+            }),
+            vec!["threadId", "turnId", "requestId"],
+        ),
+    );
+    methods.insert(
         "areal/permissions/forget".into(),
         object(
             json!({"threadId":string,"project":{"type":"boolean"}}),
@@ -503,6 +516,7 @@ fn desktop_schema() -> Value {
     output["responses"] = responses;
     output["responses"]["initialize"]["properties"]["toolCallbackItemId"] =
         json!({"type":"boolean"});
+    output["responses"]["initialize"]["properties"]["interactionRead"] = json!({"type":"boolean"});
     output["clientNotifications"] =
         json!({"initialized":object(json!({"toolCallbackItemId":{"type":"boolean"}}),vec![])});
     output["notifications"] = notifications;

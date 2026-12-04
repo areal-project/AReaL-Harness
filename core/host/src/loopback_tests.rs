@@ -2192,3 +2192,87 @@ fn loopback_log_cause_surfaces_sanitized_rpc_failure_reason() {
     assert!(!redacted.contains("super-secret-value"));
     assert!(redacted.contains("redacted transport error"));
 }
+
+#[test]
+fn read_error_preserves_deterministic_core_history_and_response_codes() {
+    let budget: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32012,
+        "message": "History view requires a fresh bounded read",
+        "data": { "reason": "HISTORY_BUDGET_TOO_SMALL", "retryable": false }
+    }))
+    .into();
+    let formatted = read_error_for(&budget, "session.open", Some("project"));
+    assert_eq!(formatted["code"], "HISTORY_BUDGET_TOO_SMALL");
+    assert_eq!(formatted["retryable"], false);
+    assert_eq!(
+        formatted["coreError"]["data"]["reason"],
+        "HISTORY_BUDGET_TOO_SMALL"
+    );
+
+    let changed: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32012,
+        "message": "History view requires a fresh bounded read",
+        "data": { "reason": "HISTORY_ITEM_CHANGED", "restartCursor": "restart-tok" }
+    }))
+    .into();
+    let formatted = read_error_for(&changed, "session.history", Some("project"));
+    assert_eq!(formatted["code"], "HISTORY_ITEM_CHANGED");
+    assert_eq!(formatted["retryable"], true);
+    assert_eq!(
+        formatted["coreError"]["data"]["restartCursor"],
+        "restart-tok"
+    );
+
+    let stale: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32012,
+        "message": "History view requires a fresh bounded read",
+        "data": { "reason": "HISTORY_CURSOR_STALE", "reset": true }
+    }))
+    .into();
+    let formatted = read_error_for(&stale, "session.history", Some("project"));
+    assert_eq!(formatted["code"], "HISTORY_CURSOR_STALE");
+    assert_eq!(formatted["retryable"], false);
+
+    let too_large: anyhow::Error = super::super::schedule_connection::RpcFailure(json!({
+        "code": -32001,
+        "message": "Core response exceeds the supported loading size",
+        "data": { "reason": "RESPONSE_TOO_LARGE", "limitBytes": 16_777_216 }
+    }))
+    .into();
+    let formatted = read_error_for(&too_large, "session.open", Some("project"));
+    assert_eq!(formatted["code"], "RESPONSE_TOO_LARGE");
+    assert_eq!(formatted["retryable"], false);
+
+    // 非只读方法不归类为读取预算码，避免掩盖写命令状态。
+    let write_too_large = read_error_for(&too_large, "session.send", Some("project"));
+    assert_eq!(write_too_large["code"], "CORE_UNAVAILABLE");
+
+    // 离线持久化路径返回的 areal_engine::Error::HistoryRead 也必须保留结构化错误码与核心详情。
+    let offline: anyhow::Error = areal_engine::Error::HistoryRead {
+        reason: "HISTORY_BUDGET_TOO_SMALL",
+        thread_id: "thread-offline".into(),
+        restart_cursor: None,
+    }
+    .into();
+    let formatted = read_error_for(&offline, "session.openPersisted", Some("project"));
+    assert_eq!(formatted["code"], "HISTORY_BUDGET_TOO_SMALL");
+    assert_eq!(formatted["retryable"], false);
+    assert_eq!(
+        formatted["coreError"]["data"]["reason"],
+        "HISTORY_BUDGET_TOO_SMALL"
+    );
+
+    // 侧边会话的 session.watch 同样必须保留确定性预算错误码。
+    let watch_budget = read_error_for(&budget, "session.watch", Some("project"));
+    assert_eq!(watch_budget["code"], "HISTORY_BUDGET_TOO_SMALL");
+    assert_eq!(watch_budget["retryable"], false);
+
+    // 本地 attention.read 走 loopback_error_with_host，也必须保留 RESPONSE_TOO_LARGE 而非压成 CORE_UNAVAILABLE。
+    let attention_err = loopback_error(&json!({"method": "attention.read"}), &too_large);
+    assert_eq!(attention_err["code"], "RESPONSE_TOO_LARGE");
+    assert_eq!(attention_err["retryable"], false);
+    assert_eq!(
+        attention_err["coreError"]["data"]["reason"],
+        "RESPONSE_TOO_LARGE"
+    );
+}

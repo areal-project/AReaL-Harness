@@ -53,7 +53,7 @@ mod resource_inspections;
 #[path = "resources.rs"]
 mod resources;
 #[path = "schedule_connection.rs"]
-mod schedule_connection;
+pub(crate) mod schedule_connection;
 #[path = "schedules.rs"]
 mod schedules;
 #[path = "session_commands.rs"]

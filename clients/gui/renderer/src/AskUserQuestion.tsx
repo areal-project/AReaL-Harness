@@ -7,6 +7,8 @@ import { useApplicationPreferences } from "./settings/applicationPreferences.js"
 import { Button } from "./components/ui/button.js";
 import { Textarea } from "./components/ui/textarea.js";
 import type { Action, Data } from "./services.js";
+import { usePlatformReads } from "./PlatformReadContext.js";
+import { errorText } from "./errors/errorCopy.js";
 import "@areal/ui/conversation.css";
 
 type Draft = { mode: "option" | "custom"; option: string; text: string };
@@ -25,9 +27,85 @@ export function AskUserQuestion({
   action: Action;
 }) {
   const { t } = useI18n();
+  const reads = usePlatformReads();
   const prefs = useApplicationPreferences();
   const [collapsed, setCollapsed] = useState(false);
-  const questions = item.questions as Data[];
+  const questionsDeferred =
+    item.effectivePermissions?.questionsDeferred === true &&
+    (!Array.isArray(item.questions) || item.questions.length === 0);
+  const [detailState, setDetailState] = useState<{
+    key: string;
+    status: "idle" | "loading" | "ready" | "error";
+    questions?: Data[];
+    reviewToken?: string;
+    error?: string;
+  }>({ key: "", status: "idle" });
+  const [detailReloadNonce, setDetailReloadNonce] = useState(0);
+  const detailKey = `${projectId}:${item.threadId}:${item.turnId}:${item.requestId}`;
+  useEffect(() => {
+    if (!questionsDeferred) return;
+    if (!reads?.readInteractionDetail) {
+      setDetailState({
+        key: detailKey,
+        status: "error",
+        error: t("decision.loadQuestionsFailed"),
+      });
+      return;
+    }
+    let cancelled = false;
+    setDetailState({ key: detailKey, status: "loading" });
+    void reads
+      .readInteractionDetail({
+        projectId,
+        threadId: item.threadId,
+        turnId: item.turnId,
+        requestId: item.requestId,
+      })
+      .then((detail) => {
+        if (cancelled) return;
+        const loaded = Array.isArray(detail?.body?.questions)
+          ? (detail.body.questions as Data[])
+          : [];
+        if (!loaded.length) {
+          throw new Error("Missing question details");
+        }
+        setDetailState({
+          key: detailKey,
+          status: "ready",
+          questions: loaded,
+          reviewToken: detail.reviewToken,
+        });
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        setDetailState({
+          key: detailKey,
+          status: "error",
+          error: errorText(t, cause),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    detailKey,
+    detailReloadNonce,
+    item.requestId,
+    item.threadId,
+    item.turnId,
+    projectId,
+    questionsDeferred,
+    reads,
+    t,
+  ]);
+  const currentDetail = detailState.key === detailKey ? detailState : undefined;
+  const questions = questionsDeferred
+    ? currentDetail?.status === "ready"
+      ? (currentDetail.questions ?? [])
+      : []
+    : ((item.questions as Data[] | undefined) ?? []);
+  const detailPending = questionsDeferred && currentDetail?.status !== "ready";
+  const detailFailed = questionsDeferred && currentDetail?.status === "error";
   const [index, setIndex] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busy, setBusy] = useState(false);
@@ -42,6 +120,36 @@ export function AskUserQuestion({
     if (collapsed) deferred.current?.focus({ preventScroll: true });
     if (!collapsed) title.current?.focus({ preventScroll: true });
   }, [index, collapsed]);
+  if (detailPending) {
+    return (
+      <QuestionCard
+        title={t("decision.loadingQuestionsTitle")}
+        options={[]}
+        disabled
+        titleRef={title}
+        onSelect={() => {}}
+        busy={!detailFailed}
+        feedback={
+          <Feedback
+            error={detailFailed ? currentDetail?.error || t("decision.loadQuestionsFailed") : ""}
+            message={detailFailed ? undefined : t("decision.loadingQuestions")}
+          />
+        }
+        footer={
+          detailFailed ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDetailReloadNonce((n) => n + 1)}
+            >
+              {t("decision.reloadDetails")}
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
   if (!question) return null;
   const options: string[] = question.options ?? [];
   const draft = drafts[question.id] ?? {
@@ -74,11 +182,22 @@ export function AskUserQuestion({
         threadId: item.threadId,
         requestId: item.requestId,
         answers: Object.fromEntries(questions.map((q) => [q.id, answer(answers[q.id])])),
+        ...(questionsDeferred && currentDetail?.status === "ready" && currentDetail.reviewToken
+          ? { reviewToken: currentDetail.reviewToken }
+          : {}),
       });
       setSubmitted(true);
     } catch (cause) {
-      const failure = cause as Error & { submissionUnknown?: boolean };
+      const failure = cause as Error & { submissionUnknown?: boolean; code?: string };
       if (failure.submissionUnknown) setUnknown(true);
+      else if (
+        questionsDeferred &&
+        (failure.code === "TARGET_CHANGED" || failure.code === "REVIEW_INCOMPLETE")
+      ) {
+        // 令牌失效时保留已填草稿并作废旧审阅详情，重新加载新题目与新 reviewToken 后再让用户确认提交。
+        setDetailState({ key: "", status: "idle" });
+        setDetailReloadNonce((n) => n + 1);
+      }
       setError(
         failure.submissionUnknown
           ? "回答结果未确认，已填内容已保留。请先核对问题状态。"

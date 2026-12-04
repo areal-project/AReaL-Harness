@@ -155,7 +155,7 @@ impl PersistedConversation {
         &self.thread
     }
     pub fn snapshot(&self, maximum: usize) -> crate::Result<Value> {
-        let metadata = archive::own::thread_metadata_without_turns(&self.thread, false);
+        let metadata = archive::own::thread_metadata_for_conversation(&self.thread, true);
         let empty_active = self
             .thread
             .turns

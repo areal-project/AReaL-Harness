@@ -213,20 +213,136 @@ export async function chooseHostProject(client: HostClient, pick: PickBrowserPro
   });
 }
 
+const MAX_ATTENTION_REVIEW_BYTES = 16 * 1024 * 1024;
+const ATTENTION_RATE_LIMIT_DELAYS_MS = [250, 500, 1000, 1000, 1500] as const;
+const MAX_ATTENTION_RATE_LIMIT_RETRIES = 120;
+
+function isRateLimitError(cause: unknown): boolean {
+  return object(cause) && cause.code === "LIMIT_EXCEEDED";
+}
+
+export type AttentionDetail = {
+  reviewToken: string;
+  argumentsDigest?: string;
+  status?: string;
+  expiresAt?: number;
+  body?: {
+    tool?: string;
+    generation?: string | null;
+    effectiveArguments?: unknown;
+    effectivePermissions?: Record<string, unknown> | null;
+    questions?: unknown[];
+  };
+};
+
+export async function readAttentionDetail(
+  client: HostClient,
+  hostProjectId: string,
+  target: Record<string, string>,
+): Promise<AttentionDetail> {
+  let cursor: string | undefined;
+  let offset = 0;
+  let expectedTotal: number | undefined;
+  let raw = "";
+  let pageRateLimitAttempts = 0;
+  let totalRateLimitRetries = 0;
+  const encoder = new TextEncoder();
+  for (;;) {
+    let value: Record<string, unknown>;
+    try {
+      value = (await client.query("attention.read", hostProjectId, {
+        ...target,
+        ...(cursor && { cursor }),
+      })) as Record<string, unknown>;
+      pageRateLimitAttempts = 0;
+    } catch (cause) {
+      if (
+        isRateLimitError(cause) &&
+        pageRateLimitAttempts < ATTENTION_RATE_LIMIT_DELAYS_MS.length &&
+        totalRateLimitRetries < MAX_ATTENTION_RATE_LIMIT_RETRIES
+      ) {
+        // 远程/配对网关按每秒 20 次只读限流；超大详情多页续读命中限流时有界退避后沿当前签名游标继续。
+        const delayMs = ATTENTION_RATE_LIMIT_DELAYS_MS[pageRateLimitAttempts++];
+        totalRateLimitRetries += 1;
+        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw cause;
+    }
+    const review = value.review as
+      | { encoding?: unknown; offset?: unknown; totalBytes?: unknown; chunk?: unknown }
+      | undefined;
+    if (
+      review &&
+      typeof review.offset === "number" &&
+      typeof review.totalBytes === "number" &&
+      typeof review.chunk === "string"
+    ) {
+      if (review.totalBytes > MAX_ATTENTION_REVIEW_BYTES) {
+        throw new Error("审批详情超出显示上限");
+      }
+      if (expectedTotal === undefined) {
+        expectedTotal = review.totalBytes;
+      } else if (review.totalBytes !== expectedTotal) {
+        throw new Error("审批详情已变化，请重试");
+      }
+      if (review.offset !== offset) {
+        throw new Error("审批详情分片不连续");
+      }
+      raw += review.chunk;
+      offset += encoder.encode(review.chunk).length;
+      if (offset > expectedTotal) {
+        throw new Error("审批详情长度异常");
+      }
+    }
+    if (typeof value.reviewToken === "string") {
+      if (expectedTotal !== undefined && offset !== expectedTotal) {
+        throw new Error("审批详情未完整读取");
+      }
+      let body: AttentionDetail["body"];
+      if (raw) {
+        try {
+          body = JSON.parse(raw) as AttentionDetail["body"];
+        } catch {
+          throw new Error("审批详情格式无效");
+        }
+      } else if (
+        "effectiveArguments" in value ||
+        "effectivePermissions" in value ||
+        "questions" in value
+      ) {
+        body = {
+          tool: typeof value.tool === "string" ? value.tool : undefined,
+          generation:
+            typeof value.generation === "string" || value.generation === null
+              ? (value.generation as string | null)
+              : undefined,
+          effectiveArguments: value.effectiveArguments,
+          effectivePermissions: object(value.effectivePermissions)
+            ? (value.effectivePermissions as Record<string, unknown>)
+            : null,
+          questions: Array.isArray(value.questions) ? value.questions : undefined,
+        };
+      }
+      return {
+        reviewToken: value.reviewToken,
+        argumentsDigest:
+          typeof value.argumentsDigest === "string" ? value.argumentsDigest : undefined,
+        status: typeof value.status === "string" ? value.status : undefined,
+        expiresAt: typeof value.expiresAt === "number" ? value.expiresAt : undefined,
+        body,
+      };
+    }
+    if (typeof value.nextCursor !== "string" || value.nextCursor === cursor) break;
+    cursor = value.nextCursor;
+  }
+  throw new Error("审批详情未读完");
+}
+
 export async function reviewToken(
   client: HostClient,
   hostProjectId: string,
   target: Record<string, string>,
 ) {
-  let cursor: string | undefined;
-  for (let page = 0; page < 64; page++) {
-    const value = (await client.query("attention.read", hostProjectId, {
-      ...target,
-      ...(cursor && { cursor }),
-    })) as Record<string, unknown>;
-    if (typeof value.reviewToken === "string") return value;
-    if (typeof value.nextCursor !== "string") break;
-    cursor = value.nextCursor;
-  }
-  throw new Error("审批详情未读完");
+  return readAttentionDetail(client, hostProjectId, target);
 }

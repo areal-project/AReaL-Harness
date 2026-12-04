@@ -4085,3 +4085,266 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
     })
     .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn cloud_session_attention_read_and_respond_use_interaction_read_through_workbench_allowlist()
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (mut host, input, source) = resumable_host(&root);
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+                .unwrap()
+                .vault = crate::vault::Vault::isolated_files(&host.home);
+            storage::private_dir(&host.home.join("host/projects")).unwrap();
+            let options = frontend_options(&host, &source, input.options, None).unwrap();
+            host.schedules
+                .connections
+                .frontend_subscribe(&host, "cloud-interaction-read", &source, options, None)
+                .unwrap();
+            let workspace = root.join("workspace");
+            storage::private_dir(&workspace).unwrap();
+            let alias = super::super::worktree_catalog::add_project(
+                &host,
+                &source,
+                json!({"root": workspace}),
+            )
+            .await
+            .unwrap()["projectId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+
+            let digest = "a".repeat(64);
+            let full_body = serde_json::to_string(&json!({
+                "tool": "edit_files",
+                "generation": null,
+                "effectiveArguments": {"text": "x".repeat(20_000)},
+                "effectivePermissions": {"rememberAllowed": true},
+                "questions": [],
+            }))
+            .unwrap();
+            let body_version = storage::digest(full_body.as_bytes());
+            let total_bytes = full_body.len();
+            let status_flag = Rc::new(std::cell::RefCell::new("pending".to_owned()));
+            let read_calls = Rc::new(std::cell::Cell::new(0usize));
+            let status_srv = status_flag.clone();
+            let read_calls_srv = read_calls.clone();
+            let digest_srv = digest.clone();
+            let full_body_srv = full_body.clone();
+            let body_version_srv = body_version.clone();
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::task::spawn_local(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                while let Some(Ok(Message::Text(raw))) = socket.next().await {
+                    let req: Value = serde_json::from_str(&raw).unwrap();
+                    let Some(id) = req.get("id").cloned() else {
+                        continue;
+                    };
+                    let result = match req["method"].as_str().unwrap() {
+                        "initialize" => json!({"interactionRead": true}),
+                        "areal/capabilities" => json!({
+                            "apiVersion": "areal.core.v1",
+                            "methods": ["areal/thread/observe", "areal/interaction/read", "areal/interaction/respond"],
+                            "features": {"conversationObservation": true, "interactionRead": true}
+                        }),
+                        "areal/thread/observe" => json!({
+                            "thread": {
+                                "id": "cloud-thread",
+                                "turns": [],
+                                "status": {"type": "active"},
+                                "desktop": {"archived": false, "configuration": {"revision": 1}}
+                            },
+                            "ownership": {"kind": "ordinary"}
+                        }),
+                        "areal/interaction/read" => {
+                            read_calls_srv.set(read_calls_srv.get() + 1);
+                            let offset = req["params"]["offset"].as_u64().unwrap() as usize;
+                            let max_bytes = req["params"]["maxBytes"].as_u64().unwrap() as usize;
+                            let mut end = offset.saturating_add(max_bytes).min(total_bytes);
+                            while end > offset && !full_body_srv.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            json!({
+                                "revision": 1,
+                                "interaction": {
+                                    "requestId": "cloud-req",
+                                    "threadId": "cloud-thread",
+                                    "turnId": "cloud-turn",
+                                    "callId": "cloud-call",
+                                    "kind": "approval",
+                                    "status": status_srv.borrow().as_str(),
+                                    "expiresAt": 4_000_000_000u64,
+                                    "questions": [],
+                                    "tool": "edit_files",
+                                    "generation": null,
+                                    "effectivePermissions": {"rememberAllowed": true},
+                                    "effectiveArguments": null,
+                                    "argumentsDigest": digest_srv,
+                                    "response": null,
+                                },
+                                "bodyVersion": body_version_srv,
+                                "offsetUtf8": offset,
+                                "nextOffsetUtf8": end,
+                                "totalBytes": total_bytes,
+                                "chunk": &full_body_srv[offset..end],
+                                "complete": end >= total_bytes,
+                            })
+                        }
+                        "areal/interaction/respond" => {
+                            *status_srv.borrow_mut() = "answered".into();
+                            json!({"decision": "allowOnce", "argumentsDigest": digest_srv})
+                        }
+                        "areal/interaction/list" => {
+                            panic!("Cloud Core with interactionRead must use areal/interaction/read, not list");
+                        }
+                        other => json!({"unexpected": other}),
+                    };
+                    socket
+                        .send(Message::Text(
+                            json!({"id": id, "result": result}).to_string().into(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+            });
+
+            host.gateway
+                .workbench
+                .cloud
+                .settings(
+                    &host,
+                    &source,
+                    &json!({"operation":"save","baseURL":format!("ws://{addr}/app-server/"),"token":"synthetic-token"}),
+                )
+                .await
+                .unwrap();
+            let record_id = uuid::Uuid::new_v4().to_string();
+            let virtual_id = format!("cloud-session:{source}:{record_id}");
+            let home = super::super::library_store::source_home(&host, &source).unwrap();
+            storage::write(
+                &home.join("cloud-sessions.json"),
+                &json!([{
+                    "id": record_id,
+                    "projectId": alias,
+                    "title": "Cloud · interactionRead",
+                    "createdAt": 1700000000,
+                    "updatedAt": 1700000001,
+                    "nativeAdmission": true,
+                    "binding": {
+                        "baseURL": format!("ws://{addr}/app-server/{record_id}/"),
+                        "workspace": record_id,
+                        "createId": record_id,
+                        "threadRequestId": record_id,
+                        "threadId": "cloud-thread",
+                        "cwd": "/home/workspace"
+                    }
+                }]),
+            )
+            .unwrap();
+
+            let mut gateway = crate::server::gateway_owner::LocalSession::new(
+                host.clone(),
+                "cloud-interaction-client".into(),
+            )
+            .unwrap();
+            let opened = gateway
+                .request(&json!({
+                    "id": "open-cloud",
+                    "method": "session.open",
+                    "context": { "projectId": virtual_id },
+                    "params": { "threadId": "cloud-thread", "view": "conversation", "mode": "auto" }
+                }))
+                .await
+                .unwrap();
+            let service_gen = opened["serviceGeneration"].as_str().unwrap().to_owned();
+            let desc = gateway
+                .request(&json!({"id": "desc", "method": "host.describe", "params": {}}))
+                .await
+                .unwrap();
+            let gateway_gen = desc["gatewayGeneration"].as_str().unwrap().to_owned();
+            let grant_rev = desc["grantRevision"].clone();
+
+            // 1. 错误的 threadId 必须继续被 bound_thread 拒绝。
+            let wrong_thread = gateway
+                .request(&json!({
+                    "id": "wrong-thread",
+                    "method": "attention.read",
+                    "context": { "projectId": virtual_id, "serviceGeneration": service_gen },
+                    "params": { "threadId": "other-thread", "turnId": "cloud-turn", "interactionId": "cloud-req" }
+                }))
+                .await
+                .unwrap_err();
+            assert_eq!(wrong_thread.to_string(), "FORBIDDEN");
+
+            // 2. 通过 Cloud 虚拟项目分页读取完整审批详情并拿回 reviewToken。
+            let mut cursor: Option<String> = None;
+            let mut assembled = String::new();
+            let review_token = loop {
+                let mut params = json!({
+                    "threadId": "cloud-thread",
+                    "turnId": "cloud-turn",
+                    "interactionId": "cloud-req",
+                });
+                if let Some(c) = &cursor {
+                    params["cursor"] = json!(c);
+                }
+                let page = gateway
+                    .request(&json!({
+                        "id": "att-read",
+                        "method": "attention.read",
+                        "context": { "projectId": virtual_id, "serviceGeneration": service_gen },
+                        "params": params,
+                    }))
+                    .await
+                    .unwrap();
+                assembled.push_str(page["review"]["chunk"].as_str().unwrap());
+                if let Some(token) = page["reviewToken"].as_str() {
+                    break token.to_owned();
+                }
+                cursor = page["nextCursor"].as_str().map(str::to_owned);
+            };
+            assert_eq!(assembled, full_body);
+
+            // 3. 批准审批（含零负载预检与提交后观测），全链路经 WORKBENCH_METHODS 的 areal/interaction/read。
+            let responded = gateway
+                .request(&json!({
+                    "id": "cloud-allow",
+                    "method": "interaction.respond",
+                    "commandId": uuid::Uuid::new_v4().to_string(),
+                    "context": {
+                        "projectId": virtual_id,
+                        "serviceGeneration": service_gen,
+                        "gatewayGeneration": gateway_gen,
+                        "grantRevision": grant_rev,
+                    },
+                    "params": {
+                        "threadId": "cloud-thread",
+                        "turnId": "cloud-turn",
+                        "interactionId": "cloud-req",
+                        "decision": "allowOnce",
+                        "argumentsDigest": digest,
+                        "reviewToken": review_token,
+                    }
+                }))
+                .await
+                .unwrap();
+            assert_eq!(responded["admissionState"], "accepted");
+            assert_eq!(responded["observedState"]["status"], "answered");
+            assert!(read_calls.get() >= 4, "expected paged reads + preflight + observation");
+
+            host.gateway.workbench.cloud.sessions.close_all(&host);
+            server.abort();
+            host.schedules
+                .connections
+                .frontend_disconnect("cloud-interaction-read");
+        })
+        .await;
+}

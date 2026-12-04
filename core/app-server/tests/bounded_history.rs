@@ -1535,3 +1535,244 @@ async fn conversation_observe_survives_overflowing_live_unsealed_items() {
     server.await.unwrap().unwrap();
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn conversation_observe_survives_legacy_oversized_interactions_grants_and_empty_active_turn()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = fixture(dir.path(), false).await;
+    let record_path = dir.path().join(format!("{id}.json"));
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+
+    // 复现真实安装版 54c9e17c 同形旧数据：单条过期审批携带双份 ~55 KiB 文件参数（合计 ~115 KiB），
+    // 再叠加一条 60 KiB pending 审批、~60 KiB permissionGrants、历史已完成队列项与空活动 Turn 大 trace。
+    let expired_payload = json!({"files": [{"path": "book.json", "text": "旧".repeat(18_000)}]});
+    let pending_text = format!("首段—{}—末段", "绘".repeat(20_000));
+    let pending_payload = json!({"files": [{"path": "objects.json", "text": pending_text}]});
+    let runtime_blob = json!({"capabilities": "cap".repeat(1_800)});
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 600;
+    record["thread"]["desktop"]["interactions"] = json!([
+        {
+            "requestId": "expired-oversize",
+            "threadId": id,
+            "turnId": "turn-0",
+            "callId": "call-expired",
+            "kind": "approval",
+            "status": "expired",
+            "expiresAt": 1,
+            "questions": [],
+            "tool": "edit_files",
+            "generation": null,
+            "effectivePermissions": {
+                "readOnly": false,
+                "rememberAllowed": true,
+                "reviewFallback": "unavailable",
+                "runtime": runtime_blob,
+                "grant": {
+                    "key": "a".repeat(64),
+                    "tool": "edit_files",
+                    "arguments": expired_payload,
+                },
+            },
+            "effectiveArguments": expired_payload,
+            "argumentsDigest": "b".repeat(64),
+            "response": null,
+        },
+        {
+            "requestId": "pending-oversize",
+            "threadId": id,
+            "turnId": "turn-active",
+            "callId": "call-pending",
+            "kind": "approval",
+            "status": "pending",
+            "expiresAt": expires_at,
+            "questions": [],
+            "tool": "edit_files",
+            "generation": null,
+            "effectivePermissions": {
+                "readOnly": false,
+                "rememberAllowed": true,
+                "reviewFallback": "timeout",
+                "runtime": runtime_blob,
+                "grant": {
+                    "key": "c".repeat(64),
+                    "tool": "edit_files",
+                    "arguments": pending_payload,
+                },
+            },
+            "effectiveArguments": pending_payload,
+            "argumentsDigest": "d".repeat(64),
+            "response": null,
+        },
+    ]);
+    record["thread"]["desktop"]["permissionGrants"] = json!([
+        {
+            "key": "e".repeat(64),
+            "tool": "edit_files",
+            "arguments": {"blob": "g".repeat(60_000)},
+        }
+    ]);
+    record["thread"]["desktop"]["queue"]["items"] = json!([
+        {
+            "id": "done-q",
+            "input": [{"type": "text", "text": "completed".repeat(4_000)}],
+            "configuration": record["thread"]["desktop"]["configuration"],
+            "submittedBy": "owner",
+            "status": "completed",
+            "turnId": "turn-0",
+        },
+        {
+            "id": "cancelled-q",
+            "input": [{"type": "text", "text": "cancelled".repeat(2_000)}],
+            "configuration": record["thread"]["desktop"]["configuration"],
+            "submittedBy": "owner",
+            "status": "cancelled",
+            "turnId": null,
+        },
+        {
+            "id": "active-q",
+            "input": [{"type": "text", "text": "still pending"}],
+            "configuration": record["thread"]["desktop"]["configuration"],
+            "submittedBy": "owner",
+            "status": "pending",
+            "turnId": null,
+        },
+    ]);
+    let activities: Vec<Value> = (0..80)
+        .map(|i| {
+            json!({
+                "id": format!("act-{i}"),
+                "kind": "model",
+                "label": format!("model round {i} {}", "x".repeat(300)),
+                "startedAtMs": i as i64,
+                "status": "completed",
+            })
+        })
+        .collect();
+    record["thread"]["turns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "turn-active",
+            "status": "inProgress",
+            "items": [],
+            "startedAt": 1,
+            "trace": { "startedAtMs": 1, "activities": activities },
+            "instructionSnapshot": "s".repeat(40_000),
+        }));
+    std::fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    // 1. 离线 JSON 回退路径也必须在 128 KiB 内成功，且保持只读不暴露可执行交互。
+    let canonical_root = dir.path().canonicalize().unwrap();
+    let workspace = std::path::PathBuf::from(record["thread"]["cwd"].as_str().unwrap());
+    let persisted =
+        areal_engine::PersistedConversation::read(&canonical_root, &workspace, &id).unwrap();
+    let offline = persisted.snapshot(131_072).unwrap();
+    assert!(serde_json::to_vec(&offline).unwrap().len() <= 131_072);
+    assert_eq!(offline["thread"]["desktop"]["interactions"], json!([]));
+    assert_eq!(offline["thread"]["desktop"]["permissionGrants"], json!([]));
+
+    // 2. 在线 conversation 观察必须在 128 KiB 预算内成功（含完整 JSON-RPC 外壳）。
+    let mut running = Running::open(dir.path()).await;
+    let observed = running
+        .call(
+            "areal/thread/observe",
+            json!({"threadId": id, "mode": "conversation", "maxBytes": 131_072}),
+            Some(131_072),
+        )
+        .await;
+    assert!(
+        observed.get("error").is_none(),
+        "conversation observe must survive oversized legacy interactions/grants/empty turn: {observed}"
+    );
+    let desktop = &observed["result"]["thread"]["desktop"];
+    assert_eq!(desktop["permissionGrants"], json!([]));
+    let queue_items = desktop["queue"]["items"].as_array().unwrap();
+    assert_eq!(queue_items.len(), 1);
+    assert_eq!(queue_items[0]["id"], "active-q");
+    // Store 重启恢复会将冷启动磁盘上的未决审批结算为 expired，conversation 观察必须过滤终态交互。
+    let interactions = desktop["interactions"].as_array().unwrap();
+    assert_eq!(interactions.len(), 0);
+    // 历史权威记录仍保留，可通过 areal/interaction/read 按 16 KiB 分片完整点查与 maxBytes=0 零负载元信息查询。
+    let meta_only = running
+        .call(
+            "areal/interaction/read",
+            json!({
+                "threadId": id,
+                "turnId": "turn-active",
+                "requestId": "pending-oversize",
+                "offset": 0,
+                "maxBytes": 0,
+            }),
+            None,
+        )
+        .await;
+    assert!(meta_only.get("error").is_none(), "{meta_only}");
+    assert_eq!(meta_only["result"]["chunk"], "");
+    assert_eq!(meta_only["result"]["interaction"]["status"], "expired");
+    let expected_version = meta_only["result"]["bodyVersion"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let expected_total = meta_only["result"]["totalBytes"].as_u64().unwrap() as usize;
+    assert!(expected_total > 60_000);
+
+    let mut offset = 0usize;
+    let mut assembled = String::new();
+    let mut pages = 0usize;
+    loop {
+        let page = running
+            .call(
+                "areal/interaction/read",
+                json!({
+                    "threadId": id,
+                    "turnId": "turn-active",
+                    "requestId": "pending-oversize",
+                    "offset": offset,
+                    "maxBytes": 16_384,
+                }),
+                None,
+            )
+            .await;
+        assert!(page.get("error").is_none(), "{page}");
+        let res = &page["result"];
+        assert_eq!(res["bodyVersion"], expected_version);
+        assert_eq!(res["offsetUtf8"], offset);
+        assert_eq!(res["totalBytes"], expected_total);
+        let chunk = res["chunk"].as_str().unwrap();
+        assert!(chunk.len() <= 16_384);
+        assembled.push_str(chunk);
+        offset = res["nextOffsetUtf8"].as_u64().unwrap() as usize;
+        pages += 1;
+        if res["complete"] == true {
+            break;
+        }
+    }
+    assert!(pages >= 4);
+    assert_eq!(offset, expected_total);
+    let parsed: Value = serde_json::from_str(&assembled).unwrap();
+    assert_eq!(parsed["effectiveArguments"], pending_payload);
+    assert!(parsed["effectivePermissions"].get("grant").is_none());
+    assert!(parsed["effectivePermissions"].get("runtime").is_none());
+
+    // 当 offset 指向 3 字节 UTF-8 字符且 maxBytes 过小（1..=2）时必须显式报错，绝不返回空分片死循环。
+    let multi_byte_offset = assembled.find('首').expect("multibyte char offset");
+    let too_small = running
+        .call(
+            "areal/interaction/read",
+            json!({
+                "threadId": id,
+                "turnId": "turn-active",
+                "requestId": "pending-oversize",
+                "offset": multi_byte_offset,
+                "maxBytes": 1,
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(too_small["error"]["code"], -32602, "{too_small}");
+}

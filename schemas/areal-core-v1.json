@@ -22930,6 +22930,35 @@
       ],
       "type": "object"
     },
+    "areal/interaction/read": {
+      "additionalProperties": false,
+      "properties": {
+        "maxBytes": {
+          "maximum": 131072,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId",
+        "requestId"
+      ],
+      "type": "object"
+    },
     "areal/interaction/respond": {
       "additionalProperties": false,
       "properties": {
@@ -58719,6 +58748,145 @@
       "required": [
         "data",
         "revision"
+      ],
+      "type": "object"
+    },
+    "areal/interaction/read": {
+      "additionalProperties": true,
+      "properties": {
+        "bodyVersion": {
+          "type": "string"
+        },
+        "chunk": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "interaction": {
+          "$defs": {
+            "Question": {
+              "additionalProperties": false,
+              "properties": {
+                "allowFreeText": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "options": {
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ],
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "argumentsDigest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "callId": {
+              "type": "string"
+            },
+            "effectiveArguments": true,
+            "effectivePermissions": {
+              "default": null
+            },
+            "expiresAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "generation": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string"
+            },
+            "questions": {
+              "items": {
+                "$ref": "#/properties/interaction/$defs/Question"
+              },
+              "type": "array"
+            },
+            "requestId": {
+              "type": "string"
+            },
+            "response": true,
+            "status": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "tool": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "requestId",
+            "threadId",
+            "turnId",
+            "callId",
+            "kind",
+            "status",
+            "expiresAt",
+            "questions"
+          ],
+          "title": "Interaction",
+          "type": "object"
+        },
+        "nextOffsetUtf8": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offsetUtf8": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalBytes": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bodyVersion",
+        "chunk",
+        "complete",
+        "interaction",
+        "nextOffsetUtf8",
+        "offsetUtf8",
+        "revision",
+        "totalBytes"
       ],
       "type": "object"
     },
@@ -135646,6 +135814,9 @@
     "initialize": {
       "additionalProperties": true,
       "properties": {
+        "interactionRead": {
+          "type": "boolean"
+        },
         "platformFamily": {
           "type": "string"
         },

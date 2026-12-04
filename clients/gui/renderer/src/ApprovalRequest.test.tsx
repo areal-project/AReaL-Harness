@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createIntl, RawIntlProvider } from "react-intl";
 import { describe, expect, it } from "vite-plus/test";
 import { ApprovalRequest } from "./ApprovalRequest.js";
+import { AskUserQuestion } from "./AskUserQuestion.js";
 import { TurnActivity } from "./TurnExecution.js";
+import { recoveryMessage } from "./recoveryPresentation.js";
 import { catalogs, type AppLocale } from "./i18n/messages.js";
 import type { Data } from "./services.js";
 
@@ -84,5 +86,72 @@ describe("approval and activity summaries", () => {
     );
     expect(html).toContain('data-content="fallback"');
     expect(html).toContain(label);
+  });
+  it("locks approval buttons while keeping deny available for deferred large arguments", () => {
+    const html = approval({
+      requestId: "req-big",
+      threadId: "thread-1",
+      turnId: "turn-1",
+      tool: "edit_files",
+      argumentsDigest: "digest-big",
+      effectiveArguments: null,
+      effectivePermissions: {
+        rememberAllowed: true,
+        argumentsDeferred: true,
+        argumentsBytes: 60_000,
+      },
+    });
+    expect(html).toContain("正在加载完整请求内容");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="允许一次"/);
+    // 拒绝按钮必须保持可点击，不受大参数详情加载阻塞。
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>拒绝<\/button>/);
+  });
+  it("maps deterministic read budget errors accurately instead of blaming an unresponsive project", () => {
+    const intl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] });
+    const t = ((id: string) => intl.formatMessage({ id })) as never;
+    const budgetMsg = recoveryMessage(
+      { code: "HISTORY_BUDGET_TOO_SMALL", message: "Host read request failed" },
+      "view",
+      t,
+    );
+    expect(budgetMsg).toContain("超过当前加载范围");
+    expect(budgetMsg).not.toContain("没有响应");
+
+    // 兼容旧版 Host 仍包成 CORE_UNAVAILABLE 但附带 coreError.data.reason 的场景。
+    const legacyBudgetMsg = recoveryMessage(
+      {
+        code: "CORE_UNAVAILABLE",
+        message: "Host read request failed",
+        coreError: { data: { reason: "HISTORY_BUDGET_TOO_SMALL" } },
+      },
+      "view",
+      t,
+    );
+    expect(legacyBudgetMsg).toContain("超过当前加载范围");
+    expect(legacyBudgetMsg).not.toContain("没有响应");
+
+    const staleMsg = recoveryMessage({ code: "HISTORY_CURSOR_STALE", message: "stale" }, "view", t);
+    expect(staleMsg).toContain("刷新这段对话");
+  });
+  it("renders a loading card instead of hiding deferred oversized questions", () => {
+    const html = render(
+      "zh-CN",
+      createElement(AskUserQuestion, {
+        item: {
+          requestId: "q-big",
+          threadId: "thread-1",
+          turnId: "turn-1",
+          kind: "question",
+          questions: [],
+          effectivePermissions: { questionsDeferred: true, questionsBytes: 164_000 },
+        },
+        projectId: "project",
+        action: async () => {
+          throw new Error("Unexpected submission");
+        },
+      }),
+    );
+    expect(html).toContain("正在读取问题");
+    expect(html).toContain("正在加载完整问题内容");
   });
 });

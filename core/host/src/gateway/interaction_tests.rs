@@ -3325,3 +3325,673 @@ async fn remote_device_cannot_collect_full_diagnostics_and_health_summary_stays_
         })
         .await;
 }
+
+#[tokio::test]
+async fn attention_read_and_respond_use_core_point_read_when_advertised() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            // 显式模拟支持 interactionRead 能力的 Core，验证点查分页、零负载 preflight 与版本漂移拦截。
+            f.host
+                .schedules
+                .connections
+                .enable_interaction_read_for_test("project");
+            let session = f.session("a");
+            let full_body = serde_json::to_string(&json!({
+                "tool": "edit_files",
+                "generation": 1,
+                "effectiveArguments": {"files": [{"path": "book.json", "text": "a".repeat(20_000)}]},
+                "effectivePermissions": {"rememberAllowed": true},
+                "questions": [],
+            }))
+            .unwrap();
+            let body_version = areal_local_service::storage::digest(full_body.as_bytes());
+            let total_bytes = full_body.len();
+            let meta = json!({
+                "requestId": "interaction",
+                "threadId": "thread",
+                "turnId": "turn",
+                "callId": "call",
+                "kind": "approval",
+                "status": "pending",
+                "expiresAt": 4_000_000_000u64,
+                "questions": [],
+                "tool": "edit_files",
+                "generation": 1,
+                "effectivePermissions": {"rememberAllowed": true},
+                "effectiveArguments": null,
+                "argumentsDigest": ORIGINAL_DIGEST,
+                "response": null,
+            });
+
+            // 1. 第一页 attention.read 应走 areal/interaction/read(offset=0, maxBytes=16384)。
+            let req1 = f.request(
+                "attention.read",
+                json!({"threadId": "thread", "turnId": "turn", "interactionId": "interaction"}),
+                None,
+            );
+            let p1 = Fixture::dispatch(session, req1);
+            let call1 = f.call("areal/interaction/read").await;
+            assert_eq!(call1.request["params"]["offset"], 0);
+            assert_eq!(call1.request["params"]["maxBytes"], 16384);
+            call1.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 16384,
+                "totalBytes": total_bytes,
+                "chunk": &full_body[..16384],
+                "complete": false,
+            }));
+            let (session, res1) = p1.await.unwrap();
+            let page1 = res1.unwrap();
+            assert_eq!(page1["complete"], false);
+            assert!(page1["reviewToken"].is_null());
+            let cursor = page1["nextCursor"].as_str().unwrap().to_owned();
+
+            // 2. 第二页带 cursor 续读至末尾并签发 reviewToken。
+            let req2 = f.request(
+                "attention.read",
+                json!({"threadId": "thread", "turnId": "turn", "interactionId": "interaction", "cursor": cursor}),
+                None,
+            );
+            let p2 = Fixture::dispatch(session, req2);
+            let call2 = f.call("areal/interaction/read").await;
+            assert_eq!(call2.request["params"]["offset"], 16384);
+            call2.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 16384,
+                "nextOffsetUtf8": total_bytes,
+                "totalBytes": total_bytes,
+                "chunk": &full_body[16384..],
+                "complete": true,
+            }));
+            let (session, res2) = p2.await.unwrap();
+            let page2 = res2.unwrap();
+            assert_eq!(page2["complete"], true);
+            let token = page2["reviewToken"].as_str().unwrap().to_owned();
+            assert_eq!(
+                format!(
+                    "{}{}",
+                    page1["review"]["chunk"].as_str().unwrap(),
+                    page2["review"]["chunk"].as_str().unwrap()
+                ),
+                full_body
+            );
+
+            // 3. 若翻页途中 bodyVersion 变化，必须拒绝并报 TARGET_CHANGED。
+            let req_drift = f.request(
+                "attention.read",
+                json!({"threadId": "thread", "turnId": "turn", "interactionId": "interaction", "cursor": page1["nextCursor"]}),
+                None,
+            );
+            let p_drift = Fixture::dispatch(session, req_drift);
+            let call_drift = f.call("areal/interaction/read").await;
+            call_drift.reply(json!({
+                "revision": 2,
+                "interaction": meta,
+                "bodyVersion": "f".repeat(64),
+                "offsetUtf8": 16384,
+                "nextOffsetUtf8": total_bytes,
+                "totalBytes": total_bytes,
+                "chunk": &full_body[16384..],
+                "complete": true,
+            }));
+            let (session, res_drift) = p_drift.await.unwrap();
+            assert!(res_drift.unwrap_err().to_string().contains("TARGET_CHANGED"));
+
+            // 4. interaction.respond(allowOnce) 预检应调用零负载 areal/interaction/read(maxBytes=0)。
+            let command_id = uuid::Uuid::new_v4().to_string();
+            let req_allow = f.request(
+                "interaction.respond",
+                json!({
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "interactionId": "interaction",
+                    "decision": "allowOnce",
+                    "argumentsDigest": ORIGINAL_DIGEST,
+                    "reviewToken": token,
+                }),
+                Some(&command_id),
+            );
+            let p_allow = Fixture::dispatch(session, req_allow);
+            let preflight = f.call("areal/interaction/read").await;
+            assert_eq!(preflight.request["params"]["offset"], 0);
+            assert_eq!(preflight.request["params"]["maxBytes"], 0);
+            preflight.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let respond = f.call("areal/interaction/respond").await;
+            respond.reply(json!({"decision": "allowOnce", "argumentsDigest": ORIGINAL_DIGEST}));
+            // 回执观测阶段也走零负载 areal/interaction/read(maxBytes=0)，不会触发整表读取。
+            let observed = f.call("areal/interaction/read").await;
+            assert_eq!(observed.request["params"]["offset"], 0);
+            assert_eq!(observed.request["params"]["maxBytes"], 0);
+            let mut answered_meta = meta.clone();
+            answered_meta["status"] = json!("answered");
+            observed.reply(json!({
+                "revision": 2,
+                "interaction": answered_meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let (_session, res_allow) = p_allow.await.unwrap();
+            let allowed = res_allow.unwrap();
+            assert_eq!(allowed["admissionState"], "accepted");
+            assert_eq!(allowed["observedState"]["status"], "answered");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn oversized_question_via_interaction_read_validates_answers_before_journal_admission() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host
+                .schedules
+                .connections
+                .enable_interaction_read_for_test("project");
+            let session = f.session("a");
+            let questions = json!([
+                {
+                    "id": "choice",
+                    "title": format!("请确认 {}", "题".repeat(6_000)),
+                    "options": ["opt-a", "opt-b"],
+                    "allowFreeText": false,
+                }
+            ]);
+            let review_body = json!({
+                "tool": "ask_user_question",
+                "generation": null,
+                "effectiveArguments": null,
+                "effectivePermissions": null,
+                "questions": questions,
+            });
+            let full_body = serde_json::to_string(&review_body).unwrap();
+            assert!(full_body.len() > 16384);
+            let total_bytes = full_body.len();
+            let body_version = areal_local_service::storage::digest(full_body.as_bytes());
+            // 新版 Core 的 areal/interaction/read 元数据不包含 questions，正文只经分片返回。
+            let meta = json!({
+                "requestId": "q-req",
+                "threadId": "thread",
+                "turnId": "turn",
+                "callId": "call",
+                "kind": "question",
+                "status": "pending",
+                "expiresAt": 4_000_000_000u64,
+                "questions": [],
+                "tool": "ask_user_question",
+                "generation": null,
+                "effectivePermissions": {"questionsDeferred": true},
+                "effectiveArguments": null,
+                "argumentsDigest": null,
+                "response": null,
+            });
+            let slice = |offset: usize, max_bytes: usize| {
+                let mut end = offset.saturating_add(max_bytes).min(total_bytes);
+                while end > offset && !full_body.is_char_boundary(end) {
+                    end -= 1;
+                }
+                (end, &full_body[offset..end])
+            };
+
+            // 1. 通过 attention.read 翻页读取完整题目并签发 reviewToken。
+            let mut cursor: Option<String> = None;
+            let mut session = session;
+            let review_token = loop {
+                let mut params =
+                    json!({"threadId": "thread", "turnId": "turn", "interactionId": "q-req"});
+                if let Some(c) = &cursor {
+                    params["cursor"] = json!(c);
+                }
+                let req = f.request("attention.read", params, None);
+                let pending = Fixture::dispatch(session, req);
+                let call = f.call("areal/interaction/read").await;
+                let offset = call.request["params"]["offset"].as_u64().unwrap() as usize;
+                let max_bytes = call.request["params"]["maxBytes"].as_u64().unwrap() as usize;
+                let (end, chunk) = slice(offset, max_bytes);
+                call.reply(json!({
+                    "revision": 1,
+                    "interaction": meta,
+                    "bodyVersion": body_version,
+                    "offsetUtf8": offset,
+                    "nextOffsetUtf8": end,
+                    "totalBytes": total_bytes,
+                    "chunk": chunk,
+                    "complete": end >= total_bytes,
+                }));
+                let (next_session, res) = pending.await.unwrap();
+                session = next_session;
+                let page = res.unwrap();
+                if let Some(token) = page["reviewToken"].as_str() {
+                    break token.to_owned();
+                }
+                cursor = page["nextCursor"].as_str().map(str::to_owned);
+            };
+
+            // 2. 无效答案必须在 journal 写入前被 Host 拒绝为 INVALID_PARAMS。
+            let before = f.host.journal.native_snapshot("project").unwrap();
+            let bad_req = f.request(
+                "interaction.respond",
+                json!({
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "interactionId": "q-req",
+                    "answers": {"choice": "invalid-option"},
+                    "reviewToken": review_token,
+                }),
+                Some(&uuid::Uuid::new_v4().to_string()),
+            );
+            let bad_pending = Fixture::dispatch(session, bad_req);
+            // 零负载预检 + 读完整题目正文分片。
+            for _ in 0..2 {
+                let call = f.call("areal/interaction/read").await;
+                let offset = call.request["params"]["offset"].as_u64().unwrap() as usize;
+                let max_bytes = call.request["params"]["maxBytes"].as_u64().unwrap() as usize;
+                let (end, chunk) = slice(offset, max_bytes);
+                call.reply(json!({
+                    "revision": 1,
+                    "interaction": meta,
+                    "bodyVersion": body_version,
+                    "offsetUtf8": offset,
+                    "nextOffsetUtf8": end,
+                    "totalBytes": total_bytes,
+                    "chunk": chunk,
+                    "complete": end >= total_bytes,
+                }));
+            }
+            let (session, bad_res) = bad_pending.await.unwrap();
+            assert_eq!(bad_res.unwrap_err().to_string(), "INVALID_PARAMS");
+            assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before);
+
+            // 3. 合法答案应通过预检并成功提交。
+            let ok_req = f.request(
+                "interaction.respond",
+                json!({
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "interactionId": "q-req",
+                    "answers": {"choice": "opt-a"},
+                    "reviewToken": review_token,
+                }),
+                Some(&uuid::Uuid::new_v4().to_string()),
+            );
+            let ok_pending = Fixture::dispatch(session, ok_req);
+            for _ in 0..2 {
+                let call = f.call("areal/interaction/read").await;
+                let offset = call.request["params"]["offset"].as_u64().unwrap() as usize;
+                let max_bytes = call.request["params"]["maxBytes"].as_u64().unwrap() as usize;
+                let (end, chunk) = slice(offset, max_bytes);
+                call.reply(json!({
+                    "revision": 1,
+                    "interaction": meta,
+                    "bodyVersion": body_version,
+                    "offsetUtf8": offset,
+                    "nextOffsetUtf8": end,
+                    "totalBytes": total_bytes,
+                    "chunk": chunk,
+                    "complete": end >= total_bytes,
+                }));
+            }
+            let respond = f.call("areal/interaction/respond").await;
+            assert_eq!(
+                respond.request["params"]["answers"],
+                json!({"choice": "opt-a"})
+            );
+            respond.reply(json!({"answers": {"choice": "opt-a"}}));
+            let observed = f.call("areal/interaction/read").await;
+            let mut answered_meta = meta.clone();
+            answered_meta["status"] = json!("answered");
+            observed.reply(json!({
+                "revision": 2,
+                "interaction": answered_meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let (_session, ok_res) = ok_pending.await.unwrap();
+            assert_eq!(ok_res.unwrap()["admissionState"], "accepted");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_duplicate_question_respond_during_body_read_dispatches_once_with_same_operation()
+ {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host
+                .schedules
+                .connections
+                .enable_interaction_read_for_test("project");
+            let questions = json!([
+                {"id": "choice", "title": "Pick", "options": ["a", "b"], "allowFreeText": false}
+            ]);
+            let review_body = json!({
+                "tool": "ask_user_question",
+                "generation": null,
+                "effectiveArguments": null,
+                "effectivePermissions": null,
+                "questions": questions,
+            });
+            let full_body = serde_json::to_string(&review_body).unwrap();
+            let total_bytes = full_body.len();
+            let body_version = areal_local_service::storage::digest(full_body.as_bytes());
+            let meta = json!({
+                "requestId": "q-dup",
+                "threadId": "thread",
+                "turnId": "turn",
+                "callId": "call",
+                "kind": "question",
+                "status": "pending",
+                "expiresAt": 4_000_000_000u64,
+                "questions": [],
+                "tool": "ask_user_question",
+                "generation": null,
+                "effectivePermissions": null,
+                "effectiveArguments": null,
+                "argumentsDigest": null,
+                "response": null,
+            });
+
+            // 先在旧连接上读取审阅正文拿到重连前的 stale_token，再让请求 1 在新连接 s1 上携带它：
+            // 当同 commandId 的请求 2 在请求 1 等待正文期间完成准入后，请求 1 必须返回已落盘的 accepted 回执而非矛盾的 TARGET_CHANGED。
+            let read_req = f.request(
+                "attention.read",
+                json!({"threadId": "thread", "turnId": "turn", "interactionId": "q-dup"}),
+                None,
+            );
+            let reading = Fixture::dispatch(f.session("a"), read_req);
+            let call = f.call("areal/interaction/read").await;
+            call.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": total_bytes,
+                "totalBytes": total_bytes,
+                "chunk": full_body,
+                "complete": true,
+            }));
+            let (_stale_session, read_res) = reading.await.unwrap();
+            let stale_token = read_res.unwrap()["reviewToken"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let s1 = f.session("a");
+
+            // 同一主体 "a" 的第二个连接拿当前有效的 reviewToken。
+            let read_req2 = f.request(
+                "attention.read",
+                json!({"threadId": "thread", "turnId": "turn", "interactionId": "q-dup"}),
+                None,
+            );
+            let reading2 = Fixture::dispatch(f.session("a"), read_req2);
+            let call2 = f.call("areal/interaction/read").await;
+            call2.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": total_bytes,
+                "totalBytes": total_bytes,
+                "chunk": full_body,
+                "complete": true,
+            }));
+            let (s2, read_res2) = reading2.await.unwrap();
+            let token2 = read_res2.unwrap()["reviewToken"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+
+            let shared_cmd = uuid::Uuid::new_v4().to_string();
+            let req1 = f.request(
+                "interaction.respond",
+                json!({
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "interactionId": "q-dup",
+                    "answers": {"choice": "a"},
+                    "reviewToken": stale_token,
+                }),
+                Some(&shared_cmd),
+            );
+            let req2 = f.request(
+                "interaction.respond",
+                json!({
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "interactionId": "q-dup",
+                    "answers": {"choice": "a"},
+                    "reviewToken": token2,
+                }),
+                Some(&shared_cmd),
+            );
+
+            // 请求 1 先走完 0 字节预检，暂停在正文分片读取。
+            let p1 = Fixture::dispatch(s1, req1);
+            let p1_meta = f.call("areal/interaction/read").await;
+            assert_eq!(p1_meta.request["params"]["maxBytes"], 0);
+            p1_meta.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let p1_body = f.call("areal/interaction/read").await;
+            assert!(p1_body.request["params"]["maxBytes"].as_u64().unwrap() > 0);
+
+            // 在请求 1 等待正文期间，同 commandId 的请求 2 完整完成准入与派发。
+            let p2 = Fixture::dispatch(s2, req2);
+            let p2_meta = f.call("areal/interaction/read").await;
+            p2_meta.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let p2_body = f.call("areal/interaction/read").await;
+            p2_body.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": total_bytes,
+                "totalBytes": total_bytes,
+                "chunk": full_body,
+                "complete": true,
+            }));
+            let respond = f.call("areal/interaction/respond").await;
+            respond.reply(json!({"answers": {"choice": "a"}}));
+            let mut answered_meta = meta.clone();
+            answered_meta["status"] = json!("answered");
+            let p2_obs = f.call("areal/interaction/read").await;
+            p2_obs.reply(json!({
+                "revision": 2,
+                "interaction": answered_meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let (_s2, res2) = p2.await.unwrap();
+            let res2 = res2.unwrap();
+            assert_eq!(res2["admissionState"], "accepted");
+
+            // 放行请求 1 的正文读取；它必须在 journal 写入前命中最终去重，不二次调用 areal/interaction/respond。
+            p1_body.reply(json!({
+                "revision": 1,
+                "interaction": meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": total_bytes,
+                "totalBytes": total_bytes,
+                "chunk": full_body,
+                "complete": true,
+            }));
+            let p1_obs = f.call("areal/interaction/read").await;
+            p1_obs.reply(json!({
+                "revision": 2,
+                "interaction": answered_meta,
+                "bodyVersion": body_version,
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": 0,
+                "totalBytes": total_bytes,
+                "chunk": "",
+                "complete": false,
+            }));
+            let (_s1, res1) = p1.await.unwrap();
+            let res1 = res1.unwrap();
+            assert_eq!(res1["admissionState"], "accepted");
+            assert_eq!(res1["operationId"], res2["operationId"]);
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn interaction_page_validates_target_bounds_single_page_keys_and_remote_attention_core_error()
+{
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host
+                .schedules
+                .connections
+                .enable_interaction_read_for_test("project");
+            let mut session = f.session("a");
+            session.gui_read = true;
+
+            // 1. 回包身份不匹配或偏移/chunk/complete 不一致时必须拒为 CORE_INCOMPATIBLE。
+            let bad_cases = vec![
+                // 错 threadId
+                json!({
+                    "revision": 1,
+                    "interaction": {"threadId": "wrong-thread", "turnId": "turn", "requestId": "interaction", "kind": "approval", "status": "pending", "expiresAt": 4_000_000_000u64, "argumentsDigest": ORIGINAL_DIGEST},
+                    "bodyVersion": "v1",
+                    "offsetUtf8": 0,
+                    "nextOffsetUtf8": 2,
+                    "totalBytes": 2,
+                    "chunk": "{}",
+                    "complete": true,
+                }),
+                // nextOffsetUtf8 与 chunk.len() 不一致
+                json!({
+                    "revision": 1,
+                    "interaction": {"threadId": "thread", "turnId": "turn", "requestId": "interaction", "kind": "approval", "status": "pending", "expiresAt": 4_000_000_000u64, "argumentsDigest": ORIGINAL_DIGEST},
+                    "bodyVersion": "v1",
+                    "offsetUtf8": 0,
+                    "nextOffsetUtf8": 5,
+                    "totalBytes": 5,
+                    "chunk": "{}",
+                    "complete": true,
+                }),
+                // complete 声明为 true 但未到 totalBytes
+                json!({
+                    "revision": 1,
+                    "interaction": {"threadId": "thread", "turnId": "turn", "requestId": "interaction", "kind": "approval", "status": "pending", "expiresAt": 4_000_000_000u64, "argumentsDigest": ORIGINAL_DIGEST},
+                    "bodyVersion": "v1",
+                    "offsetUtf8": 0,
+                    "nextOffsetUtf8": 2,
+                    "totalBytes": 10,
+                    "chunk": "{}",
+                    "complete": true,
+                }),
+            ];
+            for bad in bad_cases {
+                let req = f.request("attention.read", Fixture::target(), None);
+                let pending = Fixture::dispatch(session, req);
+                f.call("areal/interaction/read").await.reply(bad);
+                let (next_session, err) = pending.await.unwrap();
+                session = next_session;
+                assert_eq!(err.unwrap_err().to_string(), "CORE_INCOMPATIBLE");
+            }
+
+            // 2. 单页展开只复制约定的 5 个审阅字段，绝不允许正文内恶意字段覆盖顶层 status 或 reviewToken。
+            let spoof_body = serde_json::to_string(&json!({
+                "tool": "edit_files",
+                "generation": null,
+                "effectiveArguments": {"path": "a.txt"},
+                "effectivePermissions": {"rememberAllowed": true},
+                "questions": [],
+                "status": "spoofed",
+                "reviewToken": "spoofed-token",
+            }))
+            .unwrap();
+            let req = f.request("attention.read", Fixture::target(), None);
+            let pending = Fixture::dispatch(session, req);
+            f.call("areal/interaction/read").await.reply(json!({
+                "revision": 1,
+                "interaction": {
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "requestId": "interaction",
+                    "kind": "approval",
+                    "status": "pending",
+                    "expiresAt": 4_000_000_000u64,
+                    "argumentsDigest": ORIGINAL_DIGEST,
+                },
+                "bodyVersion": areal_local_service::storage::digest(spoof_body.as_bytes()),
+                "offsetUtf8": 0,
+                "nextOffsetUtf8": spoof_body.len(),
+                "totalBytes": spoof_body.len(),
+                "chunk": spoof_body,
+                "complete": true,
+            }));
+            let (session, ok) = pending.await.unwrap();
+            let page = ok.unwrap();
+            assert_eq!(page["status"], "pending");
+            assert_ne!(page["reviewToken"], "spoofed-token");
+            assert_eq!(page["tool"], "edit_files");
+            assert_eq!(page["effectiveArguments"], json!({"path": "a.txt"}));
+
+            // 3. 远程 GUI 的 attention.read 遇到 RESPONSE_TOO_LARGE 时必须与本机一致附带 coreError。
+            let too_large: anyhow::Error = crate::server::schedule_connection::RpcFailure(json!({
+                "code": -32001,
+                "message": "Core response exceeds the supported loading size",
+                "data": { "reason": "RESPONSE_TOO_LARGE", "limitBytes": 16_777_216 }
+            }))
+            .into();
+            let formatted = session.format_error_response(
+                &json!({"id": "att-err", "method": "attention.read", "context": {"projectId": f.alias}, "params": {}}),
+                &too_large,
+            );
+            assert_eq!(formatted["error"]["code"], "RESPONSE_TOO_LARGE");
+            assert_eq!(formatted["error"]["retryable"], false);
+            assert_eq!(
+                formatted["error"]["coreError"]["data"]["reason"],
+                "RESPONSE_TOO_LARGE"
+            );
+        })
+        .await;
+}

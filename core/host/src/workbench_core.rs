@@ -35,6 +35,7 @@ const WORKBENCH_METHODS: &[&str] = &[
     "areal/hook/acknowledge",
     "areal/inbox/list",
     "areal/interaction/list",
+    "areal/interaction/read",
     "areal/interaction/respond",
     "areal/mcp/extension/call",
     "areal/model/list",
@@ -228,6 +229,7 @@ impl Connections {
                     "thread/read",
                     "areal/subscription/remove",
                     "areal/interaction/list",
+                    "areal/interaction/read",
                     "areal/task/read",
                     "areal/channel/read"
                 ]

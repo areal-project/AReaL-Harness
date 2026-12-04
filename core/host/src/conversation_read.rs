@@ -817,7 +817,12 @@ impl ConversationReader {
             })
             .await?
             .map_err(|cause| {
-                if cause.downcast_ref::<super::wire::Error>().is_some() {
+                if cause.downcast_ref::<super::wire::Error>().is_some()
+                    || matches!(
+                        cause.downcast_ref::<areal_engine::Error>(),
+                        Some(areal_engine::Error::HistoryRead { .. })
+                    )
+                {
                     cause
                 } else if cause.to_string() == "PERSISTED_HISTORY_LIMIT" {
                     super::error(
@@ -1153,6 +1158,22 @@ impl ConversationReader {
         let mut result = self.keys();
         result["event"] = json!("session.invalidated");
         result["sequence"] = json!(self.identity.sequence + 1);
+        if let Some(classified) = crate::read_errors::classify_read_error("session.open", error) {
+            let mut err = json!({
+                "code": classified.code,
+                "message": classified.message,
+                "retryable": classified.retryable,
+            });
+            if let Some(native) =
+                error.downcast_ref::<crate::server::schedule_connection::RpcFailure>()
+            {
+                err["coreError"] = native.0.clone();
+            } else if let Some(core_error) = classified.synthesized_core_error {
+                err["coreError"] = core_error;
+            }
+            result["error"] = err;
+            return result;
+        }
         let code = if error.to_string() == "RESOURCE_UNAVAILABLE" {
             "RESOURCE_UNAVAILABLE"
         } else {

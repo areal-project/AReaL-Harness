@@ -25,8 +25,8 @@ use std::{
 
 const APPLICATION_ID: i64 = 0x4152_4c42; // "ARLB"
 const SCHEMA_VERSION: i64 = 1;
-// v3：首屏对话投影裁剪无关的批量 model/approvalWait 轨迹，避免长周期轮次占满 128 KiB 预算；升级后自动重建旧投影。
-const PROJECTION_VERSION: i64 = 3;
+// v4：对话首屏投影收口辅助表、仅保留待处理交互的轻量引用并规范空活动 turn 头，避免大审批/授权表占满 128 KiB 预算。
+const PROJECTION_VERSION: i64 = 4;
 pub const BASELINE_MAX_BYTES: usize = 128 * 1024 - 256;
 /// Host 默认实时观察预算上限（128 KiB）；超过该值才视为调用方显式要求更大预算，需要重排首屏。
 const DEFAULT_LIVE_PAGE_BYTES: usize = 128 * 1024;
@@ -1032,7 +1032,7 @@ pub(crate) fn tail_clone_for_baseline(thread: &Thread) -> BaselineSlice {
             break;
         }
     }
-    let mut slim = own::thread_metadata_without_turns(thread, true);
+    let mut slim = own::thread_metadata_for_conversation(thread, true);
     let start = thread.turns.len().saturating_sub(keep_turns);
     slim.turns = thread.turns[start..].to_vec();
     let clipped_hot_turns = start > 0;

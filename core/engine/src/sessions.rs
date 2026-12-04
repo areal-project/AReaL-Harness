@@ -434,7 +434,7 @@ impl Engine {
                         let (ownership, _tasks) =
                             self.ownership_and_lock(&state.thread, allowed).await;
                         let mut live_metadata =
-                            crate::store::archive::own::thread_metadata_without_turns(
+                            crate::store::archive::own::thread_metadata_for_conversation(
                                 &state.thread,
                                 false,
                             );
@@ -480,18 +480,26 @@ impl Engine {
         };
         project_side_capacity(&mut thread, state.active.as_ref());
         self.refresh_goal_usage(&mut thread);
-        // 首屏外壳不包含历史正文与摘要长文，仅保留轻量的 checkpoint 计数/边界元数据。
-        let turns = std::mem::take(&mut thread.turns);
-        let full_checkpoint = std::mem::take(&mut thread.context_checkpoint);
-        thread.context_checkpoint =
-            crate::store::archive::own::checkpoint_header(full_checkpoint.as_ref());
-        if let Some(desktop) = thread.desktop.as_mut() {
-            desktop.receipts.clear();
+        // 首屏外壳不包含历史正文与摘要长文，仅保留轻量的 checkpoint 计数/边界元数据；
+        // conversation 视图进一步收敛重型辅助表与大审批载荷，确保 128 KiB 预算留给对话正文。
+        if conversation {
+            let metadata =
+                crate::store::archive::own::thread_metadata_for_conversation(&thread, false);
+            envelope["cwd"] = json!(metadata.cwd);
+            envelope["thread"] = json!(metadata);
+        } else {
+            let turns = std::mem::take(&mut thread.turns);
+            let full_checkpoint = std::mem::take(&mut thread.context_checkpoint);
+            thread.context_checkpoint =
+                crate::store::archive::own::checkpoint_header(full_checkpoint.as_ref());
+            if let Some(desktop) = thread.desktop.as_mut() {
+                desktop.receipts.clear();
+            }
+            envelope["cwd"] = json!(thread.cwd);
+            envelope["thread"] = json!(thread);
+            thread.turns = turns;
+            thread.context_checkpoint = full_checkpoint;
         }
-        envelope["cwd"] = json!(thread.cwd);
-        envelope["thread"] = json!(thread);
-        thread.turns = turns;
-        thread.context_checkpoint = full_checkpoint;
         envelope["ownership"] = json!(ownership);
         let empty_active_turn = thread
             .turns

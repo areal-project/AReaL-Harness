@@ -1,6 +1,6 @@
 import { useI18n } from "./i18n/IntlProvider.js";
 import { editFileEntries, toolVerb } from "./conversationPresentation.js";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Callout } from "@areal/ui";
 import { Button } from "./components/ui/button.js";
 import { DecisionCard } from "./DecisionCard.js";
@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "./components/ui/dropdown-menu.js";
 import type { Action, Data } from "./services.js";
+import { usePlatformReads } from "./PlatformReadContext.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 import { errorText } from "./errors/errorCopy.js";
 
@@ -26,16 +27,93 @@ export function ApprovalRequest({
   action: Action;
 }) {
   const { t } = useI18n();
+  const reads = usePlatformReads();
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [unknown, setUnknown] = useState(false);
   const [error, setError] = useState("");
+  const argumentsDeferred =
+    item.effectivePermissions?.argumentsDeferred === true && item.effectiveArguments == null;
+  const [detailState, setDetailState] = useState<{
+    key: string;
+    status: "idle" | "loading" | "ready" | "error";
+    effectiveArguments?: Data;
+    reviewToken?: string;
+    argumentsDigest?: string;
+    error?: string;
+  }>({ key: "", status: "idle" });
+  const [detailReloadNonce, setDetailReloadNonce] = useState(0);
+  const detailKey = `${projectId}:${item.threadId}:${item.turnId}:${item.requestId}:${item.argumentsDigest ?? ""}`;
+  useEffect(() => {
+    if (!argumentsDeferred) return;
+    if (!reads?.readInteractionDetail) {
+      setDetailState({
+        key: detailKey,
+        status: "error",
+        error: t("decision.loadDetailsFailed"),
+      });
+      return;
+    }
+    let cancelled = false;
+    setDetailState({ key: detailKey, status: "loading" });
+    void reads
+      .readInteractionDetail({
+        projectId,
+        threadId: item.threadId,
+        turnId: item.turnId,
+        requestId: item.requestId,
+      })
+      .then((detail) => {
+        if (cancelled) return;
+        if (!detail?.body || detail.body.effectiveArguments === undefined) {
+          throw new Error("Missing approval details");
+        }
+        setDetailState({
+          key: detailKey,
+          status: "ready",
+          effectiveArguments: (detail.body.effectiveArguments ?? undefined) as Data | undefined,
+          reviewToken: detail.reviewToken,
+          argumentsDigest: detail.argumentsDigest ?? item.argumentsDigest,
+        });
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        setDetailState({
+          key: detailKey,
+          status: "error",
+          error: errorText(t, cause),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    argumentsDeferred,
+    detailKey,
+    detailReloadNonce,
+    item.argumentsDigest,
+    item.requestId,
+    item.threadId,
+    item.turnId,
+    projectId,
+    reads,
+    t,
+  ]);
+  const currentDetail = detailState.key === detailKey ? detailState : undefined;
+  const effectiveArguments = argumentsDeferred
+    ? currentDetail?.status === "ready"
+      ? currentDetail.effectiveArguments
+      : undefined
+    : item.effectiveArguments;
+  const detailPending = argumentsDeferred && currentDetail?.status !== "ready";
+  const detailFailed = argumentsDeferred && currentDetail?.status === "error";
   const canRemember = item.effectivePermissions?.rememberAllowed === true;
   const isBrowser = item.tool === "browser_v1";
-  const browserPlan = isBrowser ? item.effectiveArguments?.plan : null;
+  const browserPlan = isBrowser ? effectiveArguments?.plan : null;
   const respond = async (decision: "deny" | "allowOnce" | "allowSession" | "allowProject") => {
     if (inFlight.current || submitted || unknown) return;
+    if (decision !== "deny" && detailPending) return;
     if ((decision === "allowSession" || decision === "allowProject") && !canRemember) return;
     inFlight.current = true;
     setBusy(true);
@@ -46,11 +124,28 @@ export function ApprovalRequest({
         threadId: item.threadId,
         requestId: item.requestId,
         decision,
+        ...(decision !== "deny" &&
+        argumentsDeferred &&
+        currentDetail?.status === "ready" &&
+        currentDetail.reviewToken
+          ? {
+              reviewToken: currentDetail.reviewToken,
+              argumentsDigest: currentDetail.argumentsDigest,
+            }
+          : {}),
       });
       setSubmitted(true);
     } catch (cause) {
-      const failure = cause as Error & { submissionUnknown?: boolean };
+      const failure = cause as Error & { submissionUnknown?: boolean; code?: string };
       if (failure.submissionUnknown) setUnknown(true);
+      else if (
+        argumentsDeferred &&
+        (failure.code === "TARGET_CHANGED" || failure.code === "REVIEW_INCOMPLETE")
+      ) {
+        // 连接/授权/审阅令牌失效时作废本地已读缓存并触发重拉，防止后续点击继续发送旧令牌。
+        setDetailState({ key: "", status: "idle" });
+        setDetailReloadNonce((n) => n + 1);
+      }
       setError(failure.submissionUnknown ? t("errors.approvalUnknown") : errorText(t, cause));
     } finally {
       inFlight.current = false;
@@ -70,31 +165,32 @@ export function ApprovalRequest({
     }
   };
   const locked = busy || submitted || unknown;
+  const allowLocked = locked || detailPending;
   const permissionJustification =
-    typeof item.effectiveArguments?.permissionRequest?.justification === "string"
-      ? item.effectiveArguments.permissionRequest.justification
+    typeof effectiveArguments?.permissionRequest?.justification === "string"
+      ? effectiveArguments.permissionRequest.justification
       : undefined;
   const summary = [
     item.reason,
     item.justification,
     permissionJustification,
-    item.effectiveArguments?.purpose,
+    effectiveArguments?.purpose,
   ].find((value) => typeof value === "string" && value.trim());
-  const argvCommand = Array.isArray(item.effectiveArguments?.argv)
-    ? item.effectiveArguments.argv
+  const argvCommand = Array.isArray(effectiveArguments?.argv)
+    ? effectiveArguments.argv
         .filter((part: unknown): part is string => typeof part === "string")
         .map((part: string) => (/\s/.test(part) ? JSON.stringify(part) : part))
         .join(" ")
     : "";
   const command =
-    typeof item.effectiveArguments?.command === "string"
-      ? item.effectiveArguments.command
+    typeof effectiveArguments?.command === "string"
+      ? effectiveArguments.command
       : argvCommand
         ? argvCommand
         : browserPlan?.operation === "command" && browserPlan.parameters?.command != null
           ? JSON.stringify(browserPlan.parameters.command, null, 2)
           : "";
-  const args = item.effectiveArguments;
+  const args = effectiveArguments;
   const files = item.tool === "edit_files" ? editFileEntries(args) : [];
   const actionLabel = ["fs_write", "write_file"].includes(item.tool)
     ? "write"
@@ -147,13 +243,12 @@ export function ApprovalRequest({
                   <dd>{item.justification}</dd>
                 </div>
               )}
-            {typeof item.effectiveArguments?.purpose === "string" &&
-              item.effectiveArguments.purpose && (
-                <div>
-                  <dt>{t("decision.purpose")}</dt>
-                  <dd>{item.effectiveArguments.purpose}</dd>
-                </div>
-              )}
+            {typeof effectiveArguments?.purpose === "string" && effectiveArguments.purpose && (
+              <div>
+                <dt>{t("decision.purpose")}</dt>
+                <dd>{effectiveArguments.purpose}</dd>
+              </div>
+            )}
           </dl>
 
           {browserPlan ? (
@@ -275,10 +370,25 @@ export function ApprovalRequest({
               )}
               <Callout tone="warning">目标页面或控件变化后，本次批准会失效。</Callout>
             </div>
+          ) : detailFailed ? (
+            <div className="flex flex-col gap-2">
+              <Callout tone="warning">
+                {t("decision.loadDetailsFailed")}
+                {currentDetail?.error ? ` ${currentDetail.error}` : ""}
+              </Callout>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setDetailReloadNonce((n) => n + 1)}
+              >
+                {t("decision.reloadDetails")}
+              </Button>
+            </div>
+          ) : detailPending ? (
+            <p className="text-ui-sm text-foreground-subtle">{t("decision.loadingDetails")}</p>
           ) : (
-            <pre className="approval-preview">
-              {JSON.stringify(item.effectiveArguments, null, 2)}
-            </pre>
+            <pre className="approval-preview">{JSON.stringify(effectiveArguments, null, 2)}</pre>
           )}
           {canRemember && (
             <SettingsDisclosure className="approval-scope-details" title="授权范围说明">
@@ -321,7 +431,7 @@ export function ApprovalRequest({
                   type="button"
                   size="sm"
                   aria-label="允许一次"
-                  disabled={locked}
+                  disabled={allowLocked}
                   onClick={() => void respond("allowOnce")}
                 >
                   {busy ? "提交中…" : "允许一次"}
@@ -333,21 +443,24 @@ export function ApprovalRequest({
                         type="button"
                         size="icon-sm"
                         aria-label="更多授权范围"
-                        disabled={locked}
+                        disabled={allowLocked}
                       >
                         <ChevronDown />
                       </Button>
                     }
                   />
                   <DropdownMenuContent side="top" align="end" sideOffset={8} className="w-72">
-                    <DropdownMenuItem disabled={locked} onClick={() => void respond("allowOnce")}>
+                    <DropdownMenuItem
+                      disabled={allowLocked}
+                      onClick={() => void respond("allowOnce")}
+                    >
                       <span className="flex flex-col items-start gap-0.5 py-1">
                         <span>允许一次</span>
                         <small className="text-ui-sm text-foreground-subtle">仅批准本次请求</small>
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      disabled={locked}
+                      disabled={allowLocked}
                       onClick={() => void respond("allowSession")}
                     >
                       <span className="flex flex-col items-start gap-0.5 py-1">
@@ -358,7 +471,7 @@ export function ApprovalRequest({
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      disabled={locked}
+                      disabled={allowLocked}
                       onClick={() => void respond("allowProject")}
                     >
                       <span className="flex flex-col items-start gap-0.5 py-1">
@@ -375,7 +488,7 @@ export function ApprovalRequest({
               <Button
                 type="button"
                 size="sm"
-                disabled={locked}
+                disabled={allowLocked}
                 onClick={() => void respond("allowOnce")}
               >
                 {busy ? "提交中…" : "允许一次"}
@@ -405,6 +518,10 @@ export function ApprovalRequest({
           {t(fallback === "timeout" ? "decision.reviewTimeout" : "decision.reviewUnavailable")}
         </Callout>
       )}
+      {detailPending && !detailFailed && (
+        <p className="text-ui-sm text-foreground-subtle">{t("decision.loadingDetails")}</p>
+      )}
+      {detailFailed && <Callout tone="warning">{t("decision.loadDetailsFailed")}</Callout>}
       {command && (
         <pre className="approval-command-summary" aria-label={t("decision.commandPreview")}>
           <code>{command}</code>

@@ -1058,7 +1058,7 @@ impl Connection {
             self.initialized = true;
             return Ok(
                 json!({"userAgent": "areal-core/0.1.0", "platformFamily": std::env::consts::FAMILY,
-                "platformOs": std::env::consts::OS, "codexHome": engine.data_dir(), "toolCallbackItemId":true}),
+                "platformOs": std::env::consts::OS, "codexHome": engine.data_dir(), "toolCallbackItemId":true, "interactionRead":true}),
             );
         }
         if !self.ready {
@@ -1408,6 +1408,7 @@ impl Connection {
                 capabilities["features"]["conversationObservation"] = json!(true);
                 capabilities["features"]["boundedResume"] = json!(true);
                 capabilities["features"]["boundedHistory"] = json!(true);
+                capabilities["features"]["interactionRead"] = json!(true);
                 Ok(capabilities)
             }
             "areal/subscription/remove" => {

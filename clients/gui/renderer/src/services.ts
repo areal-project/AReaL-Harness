@@ -219,6 +219,12 @@ export interface PlatformReadServices {
   ): Promise<"ready" | import("./conversationReading.js").ReadingBlock>;
   loadOlder(pageId?: string, generation?: string): Promise<void>;
   loadItem(itemId: string, target?: { projectId: string; threadId: string }): Promise<void>;
+  readInteractionDetail?(target: {
+    projectId: string;
+    threadId: string;
+    turnId: string;
+    requestId: string;
+  }): Promise<import("./host-auxiliary-reads.js").AttentionDetail>;
 }
 export type PickBrowserProject = (
   register: (root: string) => Promise<string>,

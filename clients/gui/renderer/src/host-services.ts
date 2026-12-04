@@ -52,6 +52,7 @@ import { createHostBots } from "./host-bots.js";
 import { createWatchedHistory } from "./host-watched-history.js";
 import {
   chooseHostProject,
+  readAttentionDetail,
   refreshInspections,
   reviewToken,
   refreshModelCatalogs,
@@ -512,26 +513,73 @@ export function createHostReadServices(
         throw new Error("History items exceed display budget");
       reading.loading.set(itemId, item.totalBytes);
       try {
+        const initialVersion = item.version;
         let cursor: string | undefined = item.cursor,
+          activeStartCursor = item.cursor,
+          expectedVersion = item.version,
+          expectedTotalBytes = item.totalBytes,
+          restarted = false,
+          restarts = 0,
           text = "",
           offset = 0;
         while (cursor) {
-          const page = readHistoryFragmentPage(
-            watchedTarget
+          let rawPage: unknown;
+          try {
+            rawPage = watchedTarget
               ? await client.history({ view: "own", cursor, maxBytes: 131072 }, watchedTarget)
-              : await history({ view: "own", cursor, maxBytes: 131072 }),
-          );
+              : await history({ view: "own", cursor, maxBytes: 131072 });
+          } catch (cause) {
+            const detail = cause as {
+              code?: string;
+              coreError?: { data?: { reason?: string; restartCursor?: string } };
+            };
+            const restartCursor = detail?.coreError?.data?.restartCursor;
+            const isItemChanged =
+              detail?.code === "HISTORY_ITEM_CHANGED" ||
+              detail?.coreError?.data?.reason === "HISTORY_ITEM_CHANGED";
+            if (
+              isItemChanged &&
+              typeof restartCursor === "string" &&
+              restartCursor &&
+              restarts < 2
+            ) {
+              // 目标条目版本变化时丢弃旧分片，改用 Core 给出的 restartCursor 从 offset 0 重读。
+              cursor = restartCursor;
+              activeStartCursor = restartCursor;
+              restarted = true;
+              restarts += 1;
+              text = "";
+              offset = 0;
+              continue;
+            }
+            throw cause;
+          }
+          const page = readHistoryFragmentPage(rawPage);
           if (!windowCurrent(reading) || owner?.subscriptionId !== reading.session.subscriptionId)
             throw new Error("History read cancelled");
           for (const entry of page.data) {
             const fragment = entry.fragment;
+            if (restarted && offset === 0) {
+              if (fragment.totalBytes > 4 * 1024 * 1024)
+                throw new Error("History item exceeds display budget");
+              const currentReserved = reading.loading.get(itemId) ?? 0;
+              if (
+                reservedBytes(windows) - currentReserved + fragment.totalBytes >
+                128 * 1024 * 1024
+              )
+                throw new Error("History items exceed display budget");
+              reading.loading.set(itemId, fragment.totalBytes);
+              expectedVersion = fragment.version;
+              expectedTotalBytes = fragment.totalBytes;
+              restarted = false;
+            }
             if (
               entry.sourceThreadId !== sourceThreadId ||
               entry.sourceTurnId !== sourceTurnId ||
               entry.sourceItemId !== itemId ||
               fragment.offsetUtf8 !== offset ||
-              fragment.version !== item.version ||
-              fragment.totalBytes !== item.totalBytes
+              fragment.version !== expectedVersion ||
+              fragment.totalBytes !== expectedTotalBytes
             )
               throw new Error("History fragment identity changed");
             text += fragment.text;
@@ -540,7 +588,7 @@ export function createHostReadServices(
               throw new Error("Invalid history fragment length");
           }
           if (page.complete) {
-            if (offset !== item.totalBytes) throw new Error("Incomplete history item");
+            if (offset !== expectedTotalBytes) throw new Error("Incomplete history item");
             break;
           }
           if (!page.nextCursor || page.nextCursor === cursor)
@@ -555,6 +603,28 @@ export function createHostReadServices(
           entry.item.id !== itemId
         )
           throw new Error("History item identity changed");
+        if (expectedVersion !== initialVersion) {
+          // 仅替换原四元组与 initialVersion 完全一致的缓存占位，避免迟到的 V2 覆盖已到达的 V3 占位。
+          for (const cachedPage of [...reading.pages, ...reading.stalePages]) {
+            for (const cachedEntry of cachedPage.data) {
+              if (
+                cachedEntry.sourceThreadId === sourceThreadId &&
+                cachedEntry.sourceTurnId === sourceTurnId &&
+                cachedEntry.sourceItemId === itemId &&
+                cachedEntry.item.id === itemId &&
+                cachedEntry.item.type === "historyDeferred" &&
+                cachedEntry.item.version === initialVersion
+              ) {
+                cachedEntry.item = {
+                  ...cachedEntry.item,
+                  version: expectedVersion,
+                  totalBytes: expectedTotalBytes,
+                  cursor: activeStartCursor,
+                };
+              }
+            }
+          }
+        }
         ++historyVersion;
         reading.items.set(itemId, {
           entry: {
@@ -568,13 +638,28 @@ export function createHostReadServices(
               },
             },
           },
-          version: item.version,
-          bytes: item.totalBytes,
+          version: expectedVersion,
+          bytes: expectedTotalBytes,
+          ...(expectedVersion !== initialVersion ? { supersededVersion: initialVersion } : {}),
         });
         publish();
       } finally {
         reading.loading.delete(itemId);
       }
+    },
+    async readInteractionDetail(target) {
+      if (!client.writable("attention.read")) {
+        throw new Error("当前连接无法读取审批详情");
+      }
+      const hostProjectId =
+        hostTarget({ projectId: target.projectId, threadId: target.threadId })?.hostProjectId ??
+        ids.get(target.projectId) ??
+        target.projectId;
+      return readAttentionDetail(client, hostProjectId, {
+        threadId: target.threadId,
+        turnId: target.turnId,
+        interactionId: target.requestId,
+      });
     },
   };
   client.subscribeReads(() => {
@@ -1216,18 +1301,34 @@ export function createHostReadServices(
             turnId: item.turnId,
             interactionId: params.requestId,
           };
+          const reviewedToken =
+            typeof params.reviewToken === "string" && params.reviewToken
+              ? params.reviewToken
+              : undefined;
+          const reviewedDigest =
+            typeof params.argumentsDigest === "string"
+              ? params.argumentsDigest
+              : item.argumentsDigest;
           const answer =
             params.decision === "deny"
               ? { decision: "deny", argumentsDigest: item.argumentsDigest }
-              : await reviewToken(client, target.hostProjectId, ids).then((review) =>
-                  params.answers
-                    ? { answers: params.answers, reviewToken: review.reviewToken }
-                    : {
-                        decision: params.decision,
-                        argumentsDigest: review.argumentsDigest,
-                        reviewToken: review.reviewToken,
-                      },
-                );
+              : reviewedToken
+                ? params.answers
+                  ? { answers: params.answers, reviewToken: reviewedToken }
+                  : {
+                      decision: params.decision,
+                      argumentsDigest: reviewedDigest,
+                      reviewToken: reviewedToken,
+                    }
+                : await reviewToken(client, target.hostProjectId, ids).then((review) =>
+                    params.answers
+                      ? { answers: params.answers, reviewToken: review.reviewToken }
+                      : {
+                          decision: params.decision,
+                          argumentsDigest: review.argumentsDigest,
+                          reviewToken: review.reviewToken,
+                        },
+                  );
           settled(
             await client.command("interaction.respond", target.hostProjectId, {
               ...ids,

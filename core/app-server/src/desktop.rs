@@ -50,6 +50,7 @@ areal_protocol::method_catalog! {
     "areal/plan/read" => Read;
     "areal/plan/update" => Mutation, Management;
     "areal/interaction/list" => Read;
+    "areal/interaction/read" => Read;
     "areal/interaction/respond" => Mutation;
     "areal/provider/list" => Read;
     "areal/provider/read" => Read;
@@ -694,6 +695,28 @@ async fn dispatch_inner(
         "areal/interaction/list" => {
             let p: ThreadId = parse(params)?;
             engine.interactions(&p.thread_id).await
+        }
+        "areal/interaction/read" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct InteractionRead {
+                thread_id: String,
+                turn_id: String,
+                request_id: String,
+                #[serde(default)]
+                offset: usize,
+                max_bytes: Option<usize>,
+            }
+            let p: InteractionRead = parse(params)?;
+            engine
+                .interaction_read(
+                    &p.thread_id,
+                    &p.turn_id,
+                    &p.request_id,
+                    p.offset,
+                    p.max_bytes.unwrap_or(16_384),
+                )
+                .await
         }
         "areal/permissions/read" => {
             let p: ThreadId = parse(params)?;

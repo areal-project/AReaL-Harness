@@ -494,6 +494,24 @@ export const commonMessages = {
     en: "Automatic review could not finish. Please review this request.",
   },
   "decision.commandPreview": { "zh-CN": "命令预览", en: "Command preview" },
+  "decision.loadingDetails": {
+    "zh-CN": "正在加载完整请求内容，请稍候…",
+    en: "Loading full request details…",
+  },
+  "decision.loadDetailsFailed": {
+    "zh-CN": "完整请求内容加载失败，加载完成前无法允许，但仍可拒绝。",
+    en: "Failed to load full request details. Approval stays locked until loaded; you can still deny.",
+  },
+  "decision.loadingQuestionsTitle": { "zh-CN": "正在读取问题", en: "Loading questions" },
+  "decision.loadingQuestions": {
+    "zh-CN": "正在加载完整问题内容，请稍候…",
+    en: "Loading full question details…",
+  },
+  "decision.loadQuestionsFailed": {
+    "zh-CN": "完整问题内容加载失败，请重试后再回答。",
+    en: "Failed to load full question details. Retry before answering.",
+  },
+  "decision.reloadDetails": { "zh-CN": "重新加载详情", en: "Reload details" },
   "decision.answerLater": { "zh-CN": "稍后回答", en: "Answer later" },
   "chat.context.collapseSources": { "zh-CN": "收起", en: "Collapse" },
   "chat.context.expandSources": { "zh-CN": "展开", en: "Expand" },

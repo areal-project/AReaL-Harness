@@ -796,14 +796,22 @@ impl Session {
         let method = request["method"].as_str();
         let message = error.to_string();
         let wire_err = error.downcast_ref::<crate::wire::Error>();
+        let classified_read =
+            method.and_then(|name| crate::read_errors::classify_read_error(name, error));
         let code = wire_err
             .map(|err| err.code)
+            .or_else(|| classified_read.as_ref().map(|classified| classified.code))
             .unwrap_or_else(|| error_code(&message));
         let description = match error.downcast_ref::<BudgetExceeded>() {
             Some(BudgetExceeded::Requests) => "请求过于频繁",
             Some(BudgetExceeded::Writes) => "命令超过允许的预算",
             None => wire_err
                 .map(|err| err.message.as_str())
+                .or_else(|| {
+                    classified_read
+                        .as_ref()
+                        .map(|classified| classified.message)
+                })
                 .unwrap_or("请求暂不可用，请重新读取原状态"),
         };
         let diag_id = crate::wire::diagnostic_id();
@@ -818,6 +826,8 @@ impl Session {
             if let Some(retryable) = err.retryable {
                 error_obj["retryable"] = json!(retryable);
             }
+        } else if let Some(classified) = &classified_read {
+            error_obj["retryable"] = json!(classified.retryable);
         }
         let log_cause = if error.downcast_ref::<serde_json::Error>().is_some() {
             "invalid_json_params".to_owned()
@@ -826,6 +836,8 @@ impl Session {
                 .as_deref()
                 .map(crate::wire::sanitize_detail)
                 .unwrap_or_else(|| err.code.to_owned())
+        } else if let Some(classified) = &classified_read {
+            classified.code.to_owned()
         } else if matches!(
             code,
             "INVALID_PARAMS" | "FORBIDDEN" | "RESYNC_REQUIRED" | "RESOURCE_UNAVAILABLE"
@@ -847,11 +859,21 @@ impl Session {
         );
         let mut response = json!({"id":request["id"],"error":error_obj});
         if self.gui_read
-            && matches!(method, Some("session.history" | "artifact.read"))
-            && let Some(native) =
-                error.downcast_ref::<crate::server::schedule_connection::RpcFailure>()
+            && matches!(
+                method,
+                Some("session.open" | "session.history" | "artifact.read" | "attention.read")
+            )
         {
-            response["error"]["coreError"] = native.0.clone();
+            if let Some(native) =
+                error.downcast_ref::<crate::server::schedule_connection::RpcFailure>()
+            {
+                response["error"]["coreError"] = native.0.clone();
+            } else if let Some(core_error) = classified_read
+                .as_ref()
+                .and_then(|classified| classified.synthesized_core_error.as_ref())
+            {
+                response["error"]["coreError"] = core_error.clone();
+            }
         }
         if matches!(
             method,
@@ -1263,10 +1285,7 @@ impl Session {
             URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
         ))
     }
-    fn offset(&self, token: Option<&Value>, scope: &str) -> Result<usize> {
-        let Some(token) = token else {
-            return Ok(0);
-        };
+    fn decode_cursor_unverified(&self, token: &Value) -> Result<(String, usize)> {
         let token = token
             .as_str()
             .filter(|token| token.len() <= 2048)
@@ -1280,12 +1299,18 @@ impl Session {
                 .map_err(|_| fail("TARGET_CHANGED"))?,
         )
         .map_err(|_| fail("TARGET_CHANGED"))?;
-        let (current, offset): (String, usize) = serde_json::from_slice(
+        serde_json::from_slice(
             &URL_SAFE_NO_PAD
                 .decode(body)
                 .map_err(|_| fail("TARGET_CHANGED"))?,
         )
-        .map_err(|_| fail("TARGET_CHANGED"))?;
+        .map_err(|_| fail("TARGET_CHANGED"))
+    }
+    fn offset(&self, token: Option<&Value>, scope: &str) -> Result<usize> {
+        let Some(token) = token else {
+            return Ok(0);
+        };
+        let (current, offset) = self.decode_cursor_unverified(token)?;
         ensure!(current == scope, "TARGET_CHANGED");
         Ok(offset)
     }
@@ -1351,8 +1376,127 @@ impl Session {
             .cloned()
             .context("TARGET_CHANGED")
     }
+    async fn interaction_page(
+        &self,
+        project: &str,
+        generation: &str,
+        params: &Value,
+        offset: usize,
+        max_bytes: usize,
+    ) -> Result<(Value, String, usize, String, usize)> {
+        let (id, _) = self.project(project)?;
+        let thread = text(params, "threadId")?;
+        let turn = text(params, "turnId")?;
+        let interaction_id = text(params, "interactionId")?;
+        if self
+            .host
+            .schedules
+            .connections
+            .supports_interaction_read(&self.host, &id)
+        {
+            match self
+                .rpc(
+                    project,
+                    generation,
+                    "areal/interaction/read",
+                    json!({
+                        "threadId": thread,
+                        "turnId": turn,
+                        "requestId": interaction_id,
+                        "offset": offset,
+                        "maxBytes": max_bytes,
+                    }),
+                )
+                .await
+            {
+                Ok(result) => {
+                    let item = result
+                        .get("interaction")
+                        .filter(|v| {
+                            v.is_object()
+                                && v["threadId"] == thread
+                                && v["turnId"] == turn
+                                && v["requestId"] == interaction_id
+                        })
+                        .cloned()
+                        .context("CORE_INCOMPATIBLE")?;
+                    let body_version = result["bodyVersion"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .context("CORE_INCOMPATIBLE")?
+                        .to_owned();
+                    let total_bytes =
+                        result["totalBytes"].as_u64().context("CORE_INCOMPATIBLE")? as usize;
+                    let returned_offset =
+                        result["offsetUtf8"].as_u64().context("CORE_INCOMPATIBLE")? as usize;
+                    let chunk = result["chunk"]
+                        .as_str()
+                        .context("CORE_INCOMPATIBLE")?
+                        .to_owned();
+                    let next_offset = result["nextOffsetUtf8"]
+                        .as_u64()
+                        .context("CORE_INCOMPATIBLE")?
+                        as usize;
+                    let complete = result["complete"].as_bool().context("CORE_INCOMPATIBLE")?;
+                    ensure!(
+                        returned_offset == offset
+                            && next_offset == offset.saturating_add(chunk.len())
+                            && next_offset <= total_bytes
+                            && chunk.len() <= max_bytes
+                            && (max_bytes == 0 || offset >= total_bytes || next_offset > offset)
+                            && complete == (next_offset == total_bytes),
+                        "CORE_INCOMPATIBLE"
+                    );
+                    return Ok((item, body_version, total_bytes, chunk, next_offset));
+                }
+                Err(error) => {
+                    let rpc_code = error
+                        .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
+                        .and_then(|failure| failure.0["code"].as_i64());
+                    if rpc_code == Some(-32004) {
+                        self.authorize(Some(project), "observe")?;
+                        ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
+                        return Err(fail("TARGET_CHANGED"));
+                    }
+                    if rpc_code != Some(-32601) {
+                        return Err(error);
+                    }
+                    // 能力声明异常回退整表 `areal/interaction/list`。
+                }
+            }
+        }
+        let item = self.interaction(project, generation, params).await?;
+        let review = Self::interaction_body(&item);
+        let body = serde_json::to_string(&review)?;
+        let body_version = areal_local_service::storage::digest(body.as_bytes());
+        let total_bytes = body.len();
+        ensure!(
+            (offset < total_bytes || offset == 0) && body.is_char_boundary(offset),
+            "INVALID_PARAMS"
+        );
+        let mut end = offset.saturating_add(max_bytes).min(total_bytes);
+        while end > offset && !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        Ok((
+            item,
+            body_version,
+            total_bytes,
+            body[offset..end].to_owned(),
+            end,
+        ))
+    }
     fn interaction_body(item: &Value) -> Value {
-        json!({"tool":item["tool"],"generation":item["generation"],"effectiveArguments":item["effectiveArguments"],"effectivePermissions":item["effectivePermissions"],"questions":item.get("questions").cloned().unwrap_or(json!([]))})
+        let permissions = match &item["effectivePermissions"] {
+            Value::Object(obj) => {
+                let mut filtered = obj.clone();
+                filtered.remove("grant");
+                filtered.remove("runtime");
+                Value::Object(filtered)
+            }
+            other => other.clone(),
+        };
+        json!({"tool":item["tool"],"generation":item["generation"],"effectiveArguments":item["effectiveArguments"],"effectivePermissions":permissions,"questions":item.get("questions").cloned().unwrap_or(json!([]))})
     }
     // 领域执行状态放在堆上，避免通用网关 future 内联携带创建、管理与模型准备的整棵状态机。
     async fn request(&mut self, request: &Value) -> Result<Value> {
@@ -1604,6 +1748,7 @@ impl Session {
                     "attachment.upload",
                     "attachment.read",
                     "artifact.read",
+                    "attention.read",
                     "command.read",
                     "interaction.respond",
                 ]
@@ -1745,34 +1890,62 @@ impl Session {
             exact(params, &["threadId", "turnId", "interactionId", "cursor"]),
             "INVALID_PARAMS"
         );
-        let item = self.interaction(project, generation, params).await?;
-        let review = Self::interaction_body(&item);
-        let body = serde_json::to_string(&review)?;
+        let claimed = params
+            .get("cursor")
+            .map(|token| self.decode_cursor_unverified(token))
+            .transpose()?;
+        let offset = claimed.as_ref().map(|(_, offset)| *offset).unwrap_or(0);
+        let (item, body_version, total_bytes, chunk, end) = match self
+            .interaction_page(project, generation, params, offset, 16384)
+            .await
+        {
+            Ok(page) => page,
+            Err(error)
+                if claimed.is_some()
+                    && (error
+                        .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
+                        .and_then(|failure| failure.0["code"].as_i64())
+                        == Some(-32602)
+                        || error.to_string() == "INVALID_PARAMS") =>
+            {
+                return Err(fail("TARGET_CHANGED"));
+            }
+            Err(error) => return Err(error),
+        };
         let target = json!({"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"],"kind":item["kind"],"argumentsDigest":item["argumentsDigest"],"expiresAt":item["expiresAt"]});
-        let scope = self.scope(project, generation, &target, &body);
-        let offset = self.offset(params.get("cursor"), &scope)?;
-        ensure!(offset < body.len() || offset == 0, "INVALID_PARAMS");
-        let mut end = (offset + 16384).min(body.len());
-        while !body.is_char_boundary(end) {
-            end -= 1;
+        let scope = self.scope(project, generation, &target, &body_version);
+        if let Some((claimed_scope, _)) = claimed {
+            ensure!(claimed_scope == scope, "TARGET_CHANGED");
         }
-        let complete = end == body.len();
+        ensure!(offset < total_bytes || offset == 0, "INVALID_PARAMS");
+        let complete = end == total_bytes;
         let next = if complete {
             None
         } else {
             Some(self.seal(scope.clone(), end)?)
         };
         let token = if complete {
-            Some(self.seal(scope, body.len())?)
+            Some(self.seal(scope, total_bytes)?)
         } else {
             None
         };
-        let mut result = json!({"projectId":project,"serviceGeneration":generation,"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"],"kind":if item["kind"]=="question" {"syncQuestion"} else {"approval"},"status":item["status"],"expiresAt":item["expiresAt"],"argumentsDigest":item["argumentsDigest"],"review":{"encoding":"json-utf8","offset":offset,"totalBytes":body.len(),"chunk":&body[offset..end]},"complete":complete,"nextCursor":next,"reviewToken":token});
-        if complete && offset == 0 {
-            result
-                .as_object_mut()
-                .unwrap()
-                .extend(review.as_object().unwrap().clone());
+        let mut result = json!({"projectId":project,"serviceGeneration":generation,"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"],"kind":if item["kind"]=="question" {"syncQuestion"} else {"approval"},"status":item["status"],"expiresAt":item["expiresAt"],"argumentsDigest":item["argumentsDigest"],"review":{"encoding":"json-utf8","offset":offset,"totalBytes":total_bytes,"chunk":chunk},"complete":complete,"nextCursor":next,"reviewToken":token});
+        if complete
+            && offset == 0
+            && let Ok(Value::Object(review)) = serde_json::from_str::<Value>(&chunk)
+        {
+            let target_obj = result.as_object_mut().unwrap();
+            for key in [
+                "tool",
+                "generation",
+                "effectiveArguments",
+                "effectivePermissions",
+                "questions",
+            ] {
+                if let Some(value) = review.get(key) {
+                    target_obj.insert(key.into(), value.clone());
+                }
+            }
         }
         Ok(result)
     }
@@ -1936,7 +2109,10 @@ impl Session {
                             .connections
                             .shared_identity(&self.host, &id)
                             .ok();
-                        let observed = self.interaction(project, &generation, target).await;
+                        let observed = self
+                            .interaction_page(project, &generation, target, 0, 0)
+                            .await
+                            .map(|(item, _, _, _, _)| item);
                         if let Some(scope) = scope {
                             ensure!(
                                 self.project(project).ok() == Some((id.clone(), generation))
@@ -2076,14 +2252,18 @@ impl Session {
             "RESYNC_REQUIRED"
         );
         if params["decision"] != "deny" {
-            let item = self.interaction(project, generation, params).await?;
+            let page0 = self
+                .interaction_page(project, generation, params, 0, 0)
+                .await;
             if let Some(record) = self.command_record(project, &command)? {
+                self.authorize(Some(project), capability)?;
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
                 );
                 return self.command_result(project, Some(&record), &command).await;
             }
+            let (item, body_version, total_bytes, _, _) = page0?;
             ensure!(
                 item["status"] == "pending"
                     && item["expiresAt"].as_i64().is_some_and(|at| at
@@ -2105,12 +2285,58 @@ impl Session {
                     "TARGET_CHANGED"
                 );
             } else {
-                let questions = item["questions"].as_array().context("INVALID_PARAMS")?;
-                let answers = params["answers"].as_object().context("INVALID_PARAMS")?;
                 ensure!(
-                    item["kind"] == "question"
-                        && params.get("decision").is_none()
-                        && !questions.is_empty()
+                    item["kind"] == "question" && params.get("decision").is_none(),
+                    "INVALID_PARAMS"
+                );
+                let answers = params["answers"].as_object().context("INVALID_PARAMS")?;
+                let owned_questions;
+                let questions = if let Some(inline) = item["questions"]
+                    .as_array()
+                    .filter(|questions| !questions.is_empty())
+                {
+                    inline
+                } else {
+                    // `areal/interaction/read` 会剥离元数据中的 `questions` 避免超 128 KiB；
+                    // 此处按分片读取规范审阅正文并在写入 journal 前完成答案校验。
+                    ensure!(total_bytes <= 2 * 1024 * 1024, "RESOURCE_UNAVAILABLE");
+                    let mut offset = 0usize;
+                    let mut assembled = String::new();
+                    while offset < total_bytes {
+                        let chunk_res = self
+                            .interaction_page(project, generation, params, offset, 65_536)
+                            .await;
+                        // 每次分片异步返回后优先核对原命令回执（保留授权校验），
+                        // 防止并发同 commandId 已落盘后此处按旧令牌或漂移返回矛盾的 TARGET_CHANGED。
+                        if let Some(record) = self.command_record(project, &command)? {
+                            self.authorize(Some(project), capability)?;
+                            ensure!(
+                                record["remote"]["semanticDigest"] == digest,
+                                "COMMAND_CONFLICT"
+                            );
+                            return self.command_result(project, Some(&record), &command).await;
+                        }
+                        let (_, chunk_version, chunk_total, chunk, next_offset) = chunk_res?;
+                        ensure!(
+                            chunk_version == body_version
+                                && chunk_total == total_bytes
+                                && next_offset > offset,
+                            "TARGET_CHANGED"
+                        );
+                        assembled.push_str(&chunk);
+                        offset = next_offset;
+                    }
+                    let parsed: Value =
+                        serde_json::from_str(&assembled).context("CORE_INCOMPATIBLE")?;
+                    owned_questions = parsed
+                        .get("questions")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    &owned_questions
+                };
+                ensure!(
+                    !questions.is_empty()
                         && questions.len() <= 8
                         && answers.len() == questions.len()
                         && questions.iter().all(|question| {
@@ -2126,14 +2352,22 @@ impl Session {
                     "INVALID_PARAMS"
                 );
             }
-            let body = serde_json::to_string(&Self::interaction_body(&item))?;
             let target = json!({"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"],"kind":item["kind"],"argumentsDigest":item["argumentsDigest"],"expiresAt":item["expiresAt"]});
-            let scope = self.scope(project, generation, &target, &body);
+            let scope = self.scope(project, generation, &target, &body_version);
             ensure!(
                 params.get("reviewToken").is_some()
-                    && self.offset(params.get("reviewToken"), &scope)? == body.len(),
+                    && self.offset(params.get("reviewToken"), &scope)? == total_bytes,
                 "REVIEW_INCOMPLETE"
             );
+        }
+        // 所有异步点查结束后、journal 写入前无 `.await` 再做最终查重，防止并发同 commandId 重复准入。
+        if let Some(record) = self.command_record(project, &command)? {
+            self.authorize(Some(project), capability)?;
+            ensure!(
+                record["remote"]["semanticDigest"] == digest,
+                "COMMAND_CONFLICT"
+            );
+            return self.command_result(project, Some(&record), &command).await;
         }
         let mut native = json!({"threadId":params["threadId"],"turnId":params["turnId"],"requestId":params["interactionId"]});
         if let Some(decision) = params.get("decision") {

@@ -1188,8 +1188,12 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
     }
     let message = error.to_string();
     let wire_err = error.downcast_ref::<wire::Error>();
+    let classified_read = request["method"]
+        .as_str()
+        .and_then(|method| crate::read_errors::classify_read_error(method, error));
     let code = wire_err
         .map(|error| error.code)
+        .or_else(|| classified_read.as_ref().map(|classified| classified.code))
         .unwrap_or_else(|| super::gateway_owner::error_code(&message));
     let diag_id = wire::diagnostic_id();
     let mut value = json!({"code":code,"message":"Host command failed","diagnosticId":diag_id});
@@ -1204,6 +1208,15 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
         }
         if let Some(retryable) = error.retryable {
             value["retryable"] = json!(retryable);
+        }
+    } else if let Some(classified) = &classified_read {
+        value["message"] = json!(classified.message);
+        value["retryable"] = json!(classified.retryable);
+        if let Some(core_error) = &classified.synthesized_core_error {
+            value["coreError"] = core_error.clone();
+        }
+        if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
+            value["coreError"] = native.0.clone();
         }
     }
     let log_cause = loopback_log_cause(error, wire_err, code, &message);
@@ -1270,8 +1283,10 @@ fn read_error_for_host(
 ) -> Value {
     let message = error.to_string();
     let wire_err = error.downcast_ref::<wire::Error>();
+    let classified_read = crate::read_errors::classify_read_error(method, error);
     let code = wire_err
         .map(|error| error.code)
+        .or_else(|| classified_read.as_ref().map(|classified| classified.code))
         .unwrap_or_else(|| match message.as_str() {
             _ if error.downcast_ref::<serde_json::Error>().is_some() => "INVALID_PARAMS",
             "INVALID_PARAMS" => "INVALID_PARAMS",
@@ -1304,6 +1319,12 @@ fn read_error_for_host(
         }
         if let Some(retryable) = error.retryable {
             value["retryable"] = json!(retryable);
+        }
+    } else if let Some(classified) = &classified_read {
+        value["message"] = json!(classified.message);
+        value["retryable"] = json!(classified.retryable);
+        if let Some(core_error) = &classified.synthesized_core_error {
+            value["coreError"] = core_error.clone();
         }
     }
     if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
@@ -1340,6 +1361,11 @@ fn loopback_log_cause(
             .as_deref()
             .map(wire::sanitize_detail)
             .unwrap_or_else(|| err.code.to_owned());
+    }
+    if let Some(areal_engine::Error::HistoryRead { reason, .. }) =
+        error.downcast_ref::<areal_engine::Error>()
+    {
+        return (*reason).to_owned();
     }
     if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
         if let Some(reason) = native.0["data"]["reason"]

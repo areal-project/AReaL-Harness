@@ -6,6 +6,7 @@ import {
   stale,
   type Fresh,
   type JsonObject,
+  type ReadFailure,
   type SessionRead,
   type ShellProject,
 } from "./read-state.js";
@@ -30,6 +31,7 @@ type Owner = {
   cacheSession?(session: SessionRead): void;
   evictCached?(target: Target): void;
   isAuthoritativeUnavailable?(error: unknown): boolean;
+  readFailure?(error: unknown): ReadFailure;
 };
 
 /** 同一会话多次观察只开一个订阅；连接或项目代次变化后重开，序号断档或失效时重读基线。 */
@@ -145,6 +147,25 @@ export class WatchedSessionSet {
         event.threadId !== current.threadId ||
         event.event === "session.invalidated"
       ) {
+        const eventError = record(event.error) ? event.error : undefined;
+        const deterministicInvalidation =
+          event.event === "session.invalidated" &&
+          eventError !== undefined &&
+          (eventError.code === "HISTORY_BUDGET_TOO_SMALL" ||
+            eventError.code === "RESPONSE_TOO_LARGE");
+        if (deterministicInvalidation) {
+          const failure =
+            this.owner.readFailure?.(eventError) ??
+            ({
+              message:
+                typeof eventError.message === "string" && eventError.message
+                  ? eventError.message
+                  : "Conversation unavailable",
+              ...(typeof eventError.code === "string" ? { code: eventError.code } : {}),
+            } satisfies ReadFailure);
+          this.#set(key, entry, stale(entry.read, failure));
+          return true;
+        }
         this.#reload(key, entry);
         return true;
       }
@@ -248,12 +269,18 @@ export class WatchedSessionSet {
       });
     } catch (error) {
       if (current()) {
-        const message = error instanceof Error ? error.message : "Conversation unavailable";
+        const failure = this.owner.readFailure?.(error);
+        const message =
+          failure?.message ?? (error instanceof Error ? error.message : "Conversation unavailable");
         if (this.owner.isAuthoritativeUnavailable?.(error)) {
           this.owner.evictCached?.(entry.target);
-          this.#set(key, entry, { state: "unavailable", error: message });
+          this.#set(key, entry, {
+            state: "unavailable",
+            error: message,
+            ...(failure ? { failure } : {}),
+          });
         } else {
-          this.#set(key, entry, stale(entry.read, message));
+          this.#set(key, entry, stale(entry.read, failure ?? message));
         }
       }
       throw error;

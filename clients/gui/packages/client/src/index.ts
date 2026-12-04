@@ -211,6 +211,7 @@ export class HostClient {
     evictCached: (target) => this.#evictCachedSession(target),
     isAuthoritativeUnavailable: (error) =>
       isAuthoritativeSessionUnavailable(readFailure(error, "").code),
+    readFailure: (error) => readFailure(error),
   });
   #cacheTimer?: ReturnType<typeof setTimeout>;
   #sessionPersistTimer?: ReturnType<typeof setTimeout>;
@@ -1384,11 +1385,21 @@ export class HostClient {
         selectedProject,
         this.#target?.projectId ?? current.projectId,
       );
+      const deterministicInvalidation =
+        event.event === "session.invalidated" &&
+        record(event.error) &&
+        (event.error.code === "HISTORY_BUDGET_TOO_SMALL" ||
+          event.error.code === "RESPONSE_TOO_LARGE");
       const invalidationFailure =
-        cloudTarget && event.event === "session.invalidated" && record(event.error)
+        (cloudTarget || deterministicInvalidation) &&
+        event.event === "session.invalidated" &&
+        record(event.error)
           ? readFailure(event.error)
           : undefined;
       this.#publishReads({ ...this.#reads, session: stale(session, invalidationFailure) });
+      if (deterministicInvalidation) {
+        return;
+      }
       if (cloudTarget) {
         // 序号缺口且远端仍在线时重新观察以补齐事件；显式失效（断连/换代）则保留 stale 正文与错误详情，不走本地 openPersisted。
         if (event.event !== "session.invalidated" && selectedProject?.state === "ready") {

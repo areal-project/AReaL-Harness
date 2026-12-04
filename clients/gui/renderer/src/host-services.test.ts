@@ -1879,6 +1879,340 @@ describe("Host renderer read authority", () => {
       (await services.snapshot()).projects[0].state.threads.thread.turns[0].items[0].type,
     ).toBe("historyDeferred");
   });
+  it("restarts on HISTORY_ITEM_CHANGED, expands the new version, and enforces the 128 MiB budget", async () => {
+    const updatedEntry = {
+      ...entry,
+      sourceThreadId: "thread",
+      sourceTurnId: "turn",
+      turn: { id: "turn", status: "completed" },
+      item: {
+        id: "original-item",
+        type: "userMessage",
+        content: [{ type: "text", text: "updated-v2-body" }],
+      },
+    };
+    const updatedText = JSON.stringify(updatedEntry);
+    const updatedBytes = new TextEncoder().encode(updatedText).length;
+    const native = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            id: "turn",
+            items: [
+              {
+                id: "original-item",
+                type: "historyDeferred",
+                originalType: "userMessage",
+                cursor: "body-v1",
+                version: "v1",
+                totalBytes: 100,
+              },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "history", complete: true, nextCursor: null },
+    };
+    const seenCursors: string[] = [];
+    const wire = transport(native, (params) => {
+      const cursor = String(params.cursor ?? "");
+      seenCursors.push(cursor);
+      if (cursor === "body-v1") {
+        throw Object.assign(new Error("Item changed"), {
+          code: "HISTORY_ITEM_CHANGED",
+          coreError: { data: { reason: "HISTORY_ITEM_CHANGED", restartCursor: "body-v2" } },
+        });
+      }
+      return {
+        snapshotId: "history",
+        complete: true,
+        nextCursor: null,
+        data: [
+          {
+            sourceThreadId: updatedEntry.sourceThreadId,
+            sourceTurnId: updatedEntry.sourceTurnId,
+            sourceItemId: updatedEntry.sourceItemId,
+            sourceTurnStatus: updatedEntry.sourceTurnStatus,
+            fragment: {
+              text: updatedText,
+              offsetUtf8: 0,
+              nextOffsetUtf8: updatedBytes,
+              totalBytes: updatedBytes,
+              version: "v2",
+            },
+          },
+        ],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+    await services.reads!.loadItem("original-item");
+    expect(seenCursors).toEqual(["body-v1", "body-v2"]);
+    const expanded = (await services.snapshot()).projects[0].state.threads.thread.turns[0].items[0];
+    expect(expanded.type).toBe("userMessage");
+    expect(expanded.content[0].text).toBe("updated-v2-body");
+
+    // 32 条并发 loading（各 4 MiB - 1 KiB）已占 127.97 MiB；第 33 条初值 100 B 放行，
+    // 经 HISTORY_ITEM_CHANGED 重读膨胀为 1 MiB（< 4 MiB 单条上限，但超 128 MiB 全局预算）时必须被拒。
+    const nearCapItems = Array.from({ length: 32 }, (_, idx) => ({
+      id: `hold-${idx}`,
+      type: "historyDeferred",
+      originalType: "userMessage",
+      cursor: `hold-cursor-${idx}`,
+      version: `hold-v-${idx}`,
+      totalBytes: 4 * 1024 * 1024 - 1024,
+    }));
+    const nativeGlobal = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            id: "turn",
+            items: [
+              ...nearCapItems,
+              {
+                id: "original-item",
+                type: "historyDeferred",
+                originalType: "userMessage",
+                cursor: "body-v1",
+                version: "v1",
+                totalBytes: 100,
+              },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "history", complete: true, nextCursor: null },
+    };
+    const pendingHolds: Array<(value: unknown) => void> = [];
+    const wireGlobal = transport(nativeGlobal, (params) => {
+      const cursor = String(params.cursor ?? "");
+      if (cursor.startsWith("hold-cursor-")) {
+        return new Promise((resolve) => {
+          pendingHolds.push(resolve);
+        });
+      }
+      if (cursor === "body-v1") {
+        throw Object.assign(new Error("Item changed"), {
+          code: "HISTORY_ITEM_CHANGED",
+          coreError: { data: { reason: "HISTORY_ITEM_CHANGED", restartCursor: "body-v2" } },
+        });
+      }
+      return {
+        snapshotId: "history",
+        complete: true,
+        nextCursor: null,
+        data: [
+          {
+            sourceThreadId: updatedEntry.sourceThreadId,
+            sourceTurnId: updatedEntry.sourceTurnId,
+            sourceItemId: updatedEntry.sourceItemId,
+            sourceTurnStatus: updatedEntry.sourceTurnStatus,
+            fragment: {
+              text: updatedText,
+              offsetUtf8: 0,
+              nextOffsetUtf8: updatedBytes,
+              totalBytes: 1024 * 1024,
+              version: "v2",
+            },
+          },
+        ],
+      };
+    });
+    const servicesGlobal = createHostReadServices(undefined, options(wireGlobal.factory));
+    await until(servicesGlobal);
+    await servicesGlobal.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+    const heldReads = nearCapItems.map((entry) =>
+      servicesGlobal.reads!.loadItem(entry.id).catch(() => {}),
+    );
+    await vi.waitFor(() => expect(pendingHolds).toHaveLength(32));
+    await expect(servicesGlobal.reads!.loadItem("original-item")).rejects.toThrow(
+      "History items exceed display budget",
+    );
+    for (const releaseHold of pendingHolds) releaseHold({});
+    await Promise.all(heldReads);
+  });
+  it("does not overwrite a cached V3 placeholder when a late V2 reread finishes", async () => {
+    const olderV1 = {
+      sourceThreadId: "thread",
+      sourceTurnId: "older-turn",
+      sourceItemId: "older-item",
+      sourceTurnStatus: "completed",
+      turn: { id: "older-turn", status: "completed" },
+      item: {
+        id: "older-item",
+        type: "historyDeferred",
+        originalType: "userMessage",
+        cursor: "older-body-v1",
+        version: "v1",
+        totalBytes: 100,
+      },
+    };
+    const olderV3 = {
+      ...olderV1,
+      item: {
+        ...olderV1.item,
+        cursor: "older-body-v3",
+        version: "v3",
+        totalBytes: 300,
+      },
+    };
+    const v2Entry = {
+      sourceThreadId: "thread",
+      sourceTurnId: "older-turn",
+      sourceItemId: "older-item",
+      sourceTurnStatus: "completed",
+      turn: { id: "older-turn", status: "completed" },
+      item: {
+        id: "older-item",
+        type: "userMessage",
+        content: [{ type: "text", text: "stale-v2-body" }],
+      },
+    };
+    const v2Text = JSON.stringify(v2Entry);
+    const v2Bytes = new TextEncoder().encode(v2Text).length;
+    const native = {
+      thread: {
+        id: "thread",
+        turns: [{ id: "latest-turn", status: "completed", items: [] }],
+      },
+      history: { snapshotId: "history", complete: false, nextCursor: "page-older" },
+    };
+    let pageCalls = 0;
+    let releaseV2: ((value: unknown) => void) | undefined;
+    const wire = transport(native, (params) => {
+      const cursor = String(params.cursor ?? "");
+      if (cursor === "page-older") {
+        pageCalls += 1;
+        return {
+          snapshotId: "history",
+          complete: true,
+          nextCursor: null,
+          data: [pageCalls === 1 ? olderV1 : olderV3],
+        };
+      }
+      if (cursor === "older-body-v1") {
+        throw Object.assign(new Error("Item changed"), {
+          code: "HISTORY_ITEM_CHANGED",
+          coreError: { data: { reason: "HISTORY_ITEM_CHANGED", restartCursor: "older-body-v2" } },
+        });
+      }
+      if (cursor === "older-body-v2") {
+        return new Promise((resolve) => {
+          releaseV2 = resolve;
+        });
+      }
+      throw new Error(`Unexpected cursor: ${cursor}`);
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+    // 1. 先加载旧页（含 V1 占位），再触发 loadItem -> 收到 HISTORY_ITEM_CHANGED 后在 V2 分片处挂起。
+    await services.reads!.loadOlder();
+    const loadingV2 = services.reads!.loadItem("older-item");
+    await vi.waitFor(() => expect(releaseV2).toBeDefined());
+
+    // 2. 在 V2 返回前，同一页重读带回了更新后的 V3 占位。
+    const pageId = (await services.snapshot()).projects[0].state.threads.thread.displayHistory
+      .pageTopology[0].id;
+    await services.reads!.loadOlder(pageId);
+    expect(
+      (await services.snapshot()).projects[0].state.threads.thread.turns[0].items[0],
+    ).toMatchObject({ type: "historyDeferred", version: "v3", totalBytes: 300 });
+
+    // 3. 迟到的 V2 返回后，绝不能覆盖已缓存的 V3 占位，也不能把 V3 展开成过期 V2 正文。
+    releaseV2!({
+      snapshotId: "history",
+      complete: true,
+      nextCursor: null,
+      data: [
+        {
+          sourceThreadId: "thread",
+          sourceTurnId: "older-turn",
+          sourceItemId: "older-item",
+          sourceTurnStatus: "completed",
+          fragment: {
+            text: v2Text,
+            offsetUtf8: 0,
+            nextOffsetUtf8: v2Bytes,
+            totalBytes: v2Bytes,
+            version: "v2",
+          },
+        },
+      ],
+    });
+    await loadingV2;
+    expect(
+      (await services.snapshot()).projects[0].state.threads.thread.turns[0].items[0],
+    ).toMatchObject({ type: "historyDeferred", version: "v3", totalBytes: 300 });
+  });
+  it("stops auto-reloading watched sessions on deterministic HISTORY_BUDGET_TOO_SMALL invalidation", async () => {
+    const child = {
+      thread: {
+        id: "child",
+        parentThreadId: "thread",
+        turns: [{ id: "child-turn", status: "completed", items: [] }],
+      },
+      history: { snapshotId: "child-history", complete: true, nextCursor: null },
+    };
+    const wire = transport();
+    let watchCalls = 0;
+    let pushEvent: ((event: unknown) => void) | undefined;
+    const factory: NonNullable<HostClientOptions["transport"]> = async (lifecycle) => {
+      pushEvent = lifecycle.onEvent;
+      const base = await wire.factory(lifecycle);
+      return {
+        ...base,
+        transport: {
+          ...base.transport,
+          async request(method, params, context) {
+            if (method === "session.watch") {
+              watchCalls += 1;
+              return {
+                ...identity,
+                ...context,
+                subscriptionId: "child-sub",
+                threadId: "child",
+                snapshot: child,
+              };
+            }
+            return base.transport.request(method, params, context);
+          },
+        },
+      };
+    };
+    const services = createHostReadServices(undefined, options(factory));
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+    const release = services.reads!.watch!({ projectId: "alias", threadId: "child" });
+    try {
+      await vi.waitFor(async () =>
+        expect((await services.snapshot()).projects[0].state.threads.child).toBeDefined(),
+      );
+      expect(watchCalls).toBe(1);
+      pushEvent!({
+        event: "session.invalidated",
+        ...identity,
+        projectId: "host-project",
+        serviceGeneration: "generation",
+        subscriptionId: "child-sub",
+        threadId: "child",
+        sequence: 1,
+        error: {
+          code: "HISTORY_BUDGET_TOO_SMALL",
+          message: "对话内容超过当前加载范围",
+          retryable: false,
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // 确定性预算错误不应触发 session.watch 重开循环。
+      expect(watchCalls).toBe(1);
+    } finally {
+      release();
+    }
+  });
   it("loads a watched child's older history and tool body on its own subscription", async () => {
     const body = {
       sourceThreadId: "child",

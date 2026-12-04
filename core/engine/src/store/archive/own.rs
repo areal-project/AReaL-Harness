@@ -222,16 +222,20 @@ fn conversation_turn_trace(turn: &Turn) -> Value {
     })
 }
 
-fn entry(thread: &Thread, turn: &Turn, item: &Item, conversation: bool) -> Value {
+fn turn_presentation(turn: &Turn, conversation: bool) -> Value {
     let trace = if conversation {
         conversation_turn_trace(turn)
     } else {
         json!(turn.trace)
     };
-    let presentation = json!({"id":turn.id,"status":turn.status,"error":turn.error,
+    json!({"id":turn.id,"status":turn.status,"error":turn.error,
         "interruption":turn.interruption,"continuedFromTurnId":turn.continued_from_turn_id,
         "startedAt":turn.started_at,"completedAt":turn.completed_at,"durationMs":turn.duration_ms,
-        "goal":turn.goal,"usage":turn.usage,"generation":turn.generation,"trace":trace,"configuration":turn.configuration});
+        "goal":turn.goal,"usage":turn.usage,"generation":turn.generation,"trace":trace,"configuration":turn.configuration})
+}
+
+fn entry(thread: &Thread, turn: &Turn, item: &Item, conversation: bool) -> Value {
+    let presentation = turn_presentation(turn, conversation);
     json!({"sourceThreadId":thread.id,"sourceTurnId":turn.id,"sourceItemId":item.id(),
         "sourceTurnStatus":turn.status,"turn":presentation,"item":item})
 }
@@ -241,6 +245,7 @@ fn projected(
     snapshot: &str,
     newest_first: &[Value],
     next: Option<String>,
+    conversation: bool,
 ) -> Value {
     let mut data: Vec<Value> = newest_first.iter().rev().cloned().collect();
     let window = json!({"snapshotId":snapshot,"nextCursor":next,"complete":next.is_none()});
@@ -267,7 +272,13 @@ fn projected(
         if let Some(active) = empty_active_turn
             && !turns.iter().any(|turn| turn["id"] == active.id)
         {
-            turns.push(json!(active));
+            if conversation {
+                let mut turn = turn_presentation(active, true);
+                turn["items"] = json!([]);
+                turns.push(turn);
+            } else {
+                turns.push(json!(active));
+            }
         }
         result["thread"]["turns"] = json!(turns);
         result["history"] = window;
@@ -325,6 +336,10 @@ impl std::io::Write for HashCountWriter {
 }
 
 pub(crate) fn bytes(value: &Value) -> usize {
+    serialized_bytes(value)
+}
+
+fn serialized_bytes<T: Serialize>(value: &T) -> usize {
     let mut counter = CountingWriter(0);
     serde_json::to_writer(&mut counter, value).expect("display JSON serializes");
     counter.0
@@ -350,6 +365,87 @@ pub(crate) fn checkpoint_header(
         app_reference_seen: None,
         evidence: Vec::new(),
     })
+}
+
+const CONVERSATION_INLINE_INTERACTION_ARGS_MAX_BYTES: usize = 4 * 1024;
+const CONVERSATION_INLINE_INTERACTION_TOTAL_BYTES: usize = 8 * 1024;
+
+/// 将待处理交互投影为对话首屏可安全承载的有界视图：
+/// 剥离仅供 Core 内部 `respond` 使用的 `grant` 与 `runtime` 能力表，并对超大 `effectiveArguments` 与 `questions` 标记按需分页读取。
+fn project_conversation_interaction(
+    interaction: &areal_protocol::desktop::Interaction,
+    remaining_inline_bytes: &mut usize,
+) -> areal_protocol::desktop::Interaction {
+    let mut projected = interaction.clone();
+    let mut permissions = serde_json::Map::new();
+    if let Some(raw) = interaction
+        .effective_permissions
+        .as_ref()
+        .and_then(Value::as_object)
+    {
+        for key in ["readOnly", "rememberAllowed", "reviewFallback"] {
+            if let Some(value) = raw.get(key) {
+                permissions.insert(key.into(), value.clone());
+            }
+        }
+    }
+    if let Some(args) = interaction.effective_arguments.as_ref() {
+        let size = bytes(args);
+        if size <= CONVERSATION_INLINE_INTERACTION_ARGS_MAX_BYTES && size <= *remaining_inline_bytes
+        {
+            *remaining_inline_bytes -= size;
+        } else {
+            projected.effective_arguments = None;
+            permissions.insert("argumentsDeferred".into(), Value::Bool(true));
+            permissions.insert("argumentsBytes".into(), json!(size));
+        }
+    }
+    if !interaction.questions.is_empty() {
+        let size = serialized_bytes(&interaction.questions);
+        if size <= CONVERSATION_INLINE_INTERACTION_ARGS_MAX_BYTES && size <= *remaining_inline_bytes
+        {
+            *remaining_inline_bytes -= size;
+        } else {
+            projected.questions.clear();
+            permissions.insert("questionsDeferred".into(), Value::Bool(true));
+            permissions.insert("questionsBytes".into(), json!(size));
+        }
+    }
+    projected.effective_permissions =
+        (!permissions.is_empty()).then_some(Value::Object(permissions));
+    projected
+}
+
+/// 面向 `mode: "conversation"`、SQLite 首屏投影和只读持久历史的有界元数据投影：
+/// 1. 清除已有独立读取入口的重型辅助表（`permission_grants`、`processes`、`executions`、`hook_runs`、`uploads`）；
+/// 2. 在线模式仅保留 `status == "pending"` 的交互并剥离内部 `grant`/`runtime` 及超大内联参数/问题正文，避免单条或历史交互撑爆 128 KiB 首屏；
+/// 3. 队列仅保留仍在排队/运行中的活跃项（`pending` / `running`），避免 128 条历史终态项占满预算。
+///
+/// `mode: "bounded"` 与无 mode 读取继续使用 `thread_metadata_without_turns` 履行原契约。
+pub(crate) fn thread_metadata_for_conversation(thread: &Thread, sanitize_controls: bool) -> Thread {
+    let mut metadata = thread_metadata_without_turns(thread, sanitize_controls);
+    if let Some(data) = metadata.desktop.as_mut() {
+        data.permission_grants.clear();
+        data.processes.clear();
+        data.executions.clear();
+        data.hook_runs.clear();
+        data.uploads.clear();
+        if !sanitize_controls {
+            let mut remaining_inline_bytes = CONVERSATION_INLINE_INTERACTION_TOTAL_BYTES;
+            data.interactions = data
+                .interactions
+                .iter()
+                .filter(|interaction| interaction.status == "pending")
+                .map(|interaction| {
+                    project_conversation_interaction(interaction, &mut remaining_inline_bytes)
+                })
+                .collect();
+            data.queue
+                .items
+                .retain(|item| matches!(item.status.as_str(), "pending" | "running"));
+        }
+    }
+    metadata
 }
 
 /// 剥离 turns 与非历史运行态，不深拷贝整个长会话的 turns。
@@ -688,7 +784,7 @@ pub(crate) fn build_baseline(
     clipped_hot_turns: bool,
     has_older_outside_slice: bool,
 ) -> crate::Result<(Value, BaselineBoundary)> {
-    let metadata = thread_metadata_without_turns(thread, true);
+    let metadata = thread_metadata_for_conversation(thread, true);
     let empty_active = thread
         .turns
         .last()
@@ -1077,6 +1173,7 @@ fn assemble_page(
                         &snapshot,
                         std::slice::from_ref(&value),
                         candidate_next.clone(),
+                        cursor.conversation,
                     );
                     let overhead = bytes(&single) - bytes(&Value::Null) - cursor_bytes;
                     value["item"] = item;
@@ -1096,6 +1193,7 @@ fn assemble_page(
                     &snapshot,
                     std::slice::from_ref(&value),
                     candidate_next.clone(),
+                    cursor.conversation,
                 )),
                 None,
             )
@@ -1136,6 +1234,7 @@ fn assemble_page(
                         &snapshot,
                         std::slice::from_ref(&value),
                         candidate_next.clone(),
+                        cursor.conversation,
                     )),
                 };
                 if deferred_single_bytes > max_bytes
@@ -1159,6 +1258,7 @@ fn assemble_page(
                     &snapshot,
                     slice,
                     next_cursor,
+                    cursor.conversation,
                 )) <= max_bytes
         };
         if !fits_slice(&data, checkpoints[data.len() - 1].0.clone()) {
@@ -1235,6 +1335,7 @@ fn assemble_page(
                     &snapshot,
                     slice,
                     next_cursor,
+                    cursor.conversation,
                 )) <= max_bytes
         };
         let full_tail_next = has_older_outside_slice
@@ -1332,9 +1433,277 @@ fn assemble_page(
     let has_budget_deferred_item = checkpoints[..data.len()]
         .iter()
         .any(|checkpoint| checkpoint.3);
-    let result = projected(template, empty_active_turn, &snapshot, &data, next);
+    let result = projected(
+        template,
+        empty_active_turn,
+        &snapshot,
+        &data,
+        next,
+        cursor.conversation,
+    );
     if bytes(&result) > max_bytes {
         return Err(failure(thread, "HISTORY_BUDGET_TOO_SMALL", None));
     }
     Ok((result, has_next_page, next_before, has_budget_deferred_item))
+}
+
+#[cfg(test)]
+mod conversation_projection_tests {
+    use super::*;
+    use areal_protocol::desktop::{DesktopState, Interaction, PermissionGrant};
+
+    #[test]
+    fn conversation_projection_defers_oversized_pending_and_bounds_empty_active_turn() {
+        let big_args = json!({"files": [{"path": "book.json", "text": "x".repeat(60_000)}]});
+        let small_args = json!({"command": "ls"});
+        let mut desktop = DesktopState::default();
+        desktop.permission_grants.push(PermissionGrant {
+            key: "k".repeat(64),
+            tool: "edit_files".into(),
+            arguments: big_args.clone(),
+        });
+        desktop.interactions = vec![
+            Interaction {
+                request_id: "expired".into(),
+                thread_id: "t".into(),
+                turn_id: "turn-0".into(),
+                call_id: "c0".into(),
+                kind: "approval".into(),
+                status: "expired".into(),
+                expires_at: 1,
+                questions: vec![],
+                tool: Some("edit_files".into()),
+                generation: None,
+                effective_permissions: Some(
+                    json!({"rememberAllowed": true, "grant": {"arguments": big_args}}),
+                ),
+                effective_arguments: Some(big_args.clone()),
+                arguments_digest: Some("d0".into()),
+                response: None,
+            },
+            Interaction {
+                request_id: "pending-small".into(),
+                thread_id: "t".into(),
+                turn_id: "turn-1".into(),
+                call_id: "c1".into(),
+                kind: "approval".into(),
+                status: "pending".into(),
+                expires_at: 4_000_000_000,
+                questions: vec![],
+                tool: Some("run_command".into()),
+                generation: None,
+                effective_permissions: Some(
+                    json!({"rememberAllowed": true, "reviewFallback": "timeout", "grant": {"key": "k"}, "runtime": {"caps": "r".repeat(5000)}}),
+                ),
+                effective_arguments: Some(small_args.clone()),
+                arguments_digest: Some("d1".into()),
+                response: None,
+            },
+            Interaction {
+                request_id: "pending-big".into(),
+                thread_id: "t".into(),
+                turn_id: "turn-1".into(),
+                call_id: "c2".into(),
+                kind: "approval".into(),
+                status: "pending".into(),
+                expires_at: 4_000_000_000,
+                questions: vec![],
+                tool: Some("edit_files".into()),
+                generation: None,
+                effective_permissions: Some(
+                    json!({"rememberAllowed": true, "grant": {"arguments": big_args}, "runtime": {"caps": "r".repeat(5000)}}),
+                ),
+                effective_arguments: Some(big_args),
+                arguments_digest: Some("d2".into()),
+                response: None,
+            },
+        ];
+        let activities: Vec<Value> = (0..90)
+            .map(|i| {
+                json!({
+                    "id": format!("a-{i}"),
+                    "kind": "model",
+                    "label": format!("round {i}"),
+                    "startedAtMs": i,
+                    "completedAtMs": i + 1,
+                    "durationMs": 1,
+                    "status": "completed",
+                })
+            })
+            .collect();
+        let active_turn: Turn = serde_json::from_value(json!({
+            "id": "turn-active",
+            "status": "inProgress",
+            "items": [],
+            "startedAt": 1,
+            "trace": { "startedAtMs": 1, "activities": activities },
+            "instructionSnapshot": "s".repeat(40_000),
+        }))
+        .unwrap();
+        let mut thread: Thread = serde_json::from_value(json!({
+            "id": "t",
+            "sessionId": "t",
+            "parentThreadId": null,
+            "preview": "preview",
+            "modelProvider": "p",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "status": { "type": "idle" },
+            "cwd": "/tmp/w",
+            "cliVersion": "0.1.0",
+            "source": "appServer",
+            "ephemeral": false,
+            "turns": [],
+        }))
+        .unwrap();
+        thread.desktop = Some(desktop);
+
+        let meta = thread_metadata_for_conversation(&thread, false);
+        let projected_desktop = meta.desktop.as_ref().unwrap();
+        assert!(projected_desktop.permission_grants.is_empty());
+        assert_eq!(projected_desktop.interactions.len(), 2);
+        let small = &projected_desktop.interactions[0];
+        assert_eq!(small.request_id, "pending-small");
+        assert_eq!(small.effective_arguments, Some(small_args));
+        let small_perms = small.effective_permissions.as_ref().unwrap();
+        assert_eq!(small_perms["rememberAllowed"], true);
+        assert_eq!(small_perms["reviewFallback"], "timeout");
+        assert!(small_perms.get("grant").is_none());
+        assert!(small_perms.get("runtime").is_none());
+
+        let big = &projected_desktop.interactions[1];
+        assert_eq!(big.request_id, "pending-big");
+        assert!(big.effective_arguments.is_none());
+        let big_perms = big.effective_permissions.as_ref().unwrap();
+        assert_eq!(big_perms["argumentsDeferred"], true);
+        assert!(big_perms["argumentsBytes"].as_u64().unwrap() > 60_000);
+        assert!(big_perms.get("grant").is_none());
+
+        // 空活动 Turn 在 conversation 投影中也必须走轻量 turn 头（不含 instructionSnapshot，trace 裁剪）。
+        let template = json!({"cwd": meta.cwd, "thread": meta});
+        let page = projected(Some(&template), Some(&active_turn), "snap", &[], None, true);
+        assert!(bytes(&page) < 16 * 1024);
+        let turn_val = &page["thread"]["turns"][0];
+        assert_eq!(turn_val["id"], "turn-active");
+        assert!(turn_val.get("instructionSnapshot").is_none());
+        assert!(turn_val["trace"]["activities"].as_array().unwrap().len() <= 64);
+    }
+
+    #[test]
+    fn conversation_projection_defers_oversized_questions_and_retains_pending_queue_items() {
+        use areal_protocol::desktop::{Question, QueueItem};
+
+        let mut desktop = DesktopState::default();
+        // 合法的 8 题同步提问（每题标题 <= 4096 B，8 个 <= 1024 B 需 JSON 转义的选项）总计可超 128 KiB，必须在首屏被标记延迟读取。
+        let large_questions: Vec<Question> = (0..8)
+            .map(|i| Question {
+                id: format!("q-{i}"),
+                title: "题".repeat(1_300),
+                options: (0..8)
+                    .map(|j| format!("opt-{j}-\"{}\"", "\\".repeat(1_000)))
+                    .collect(),
+                allow_free_text: true,
+            })
+            .collect();
+        let small_questions = vec![Question {
+            id: "q-small".into(),
+            title: "选一个".into(),
+            options: vec!["A".into(), "B".into()],
+            allow_free_text: false,
+        }];
+        desktop.interactions = vec![
+            Interaction {
+                request_id: "q-small-req".into(),
+                thread_id: "t".into(),
+                turn_id: "turn-1".into(),
+                call_id: "c1".into(),
+                kind: "question".into(),
+                status: "pending".into(),
+                expires_at: 4_000_000_000,
+                questions: small_questions.clone(),
+                tool: Some("ask_user_question".into()),
+                generation: None,
+                effective_permissions: None,
+                effective_arguments: None,
+                arguments_digest: None,
+                response: None,
+            },
+            Interaction {
+                request_id: "q-big-req".into(),
+                thread_id: "t".into(),
+                turn_id: "turn-1".into(),
+                call_id: "c2".into(),
+                kind: "question".into(),
+                status: "pending".into(),
+                expires_at: 4_000_000_000,
+                questions: large_questions,
+                tool: Some("ask_user_question".into()),
+                generation: None,
+                effective_permissions: None,
+                effective_arguments: None,
+                arguments_digest: None,
+                response: None,
+            },
+        ];
+        let make_queue = |id: &str, status: &str| QueueItem {
+            id: id.into(),
+            input: vec![],
+            configuration: Default::default(),
+            submitted_by: "owner".into(),
+            status: status.into(),
+            turn_id: None,
+            queued_at_ms: None,
+        };
+        desktop.queue.items = vec![
+            make_queue("q-pending", "pending"),
+            make_queue("q-running", "running"),
+            make_queue("q-completed", "completed"),
+            make_queue("q-cancelled", "cancelled"),
+        ];
+        let mut thread: Thread = serde_json::from_value(json!({
+            "id": "t",
+            "sessionId": "t",
+            "parentThreadId": null,
+            "preview": "preview",
+            "modelProvider": "p",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "status": { "type": "idle" },
+            "cwd": "/tmp/w",
+            "cliVersion": "0.1.0",
+            "source": "appServer",
+            "ephemeral": false,
+            "turns": [],
+        }))
+        .unwrap();
+        thread.desktop = Some(desktop);
+
+        let meta = thread_metadata_for_conversation(&thread, false);
+        let projected_desktop = meta.desktop.as_ref().unwrap();
+        let queue_ids: Vec<&str> = projected_desktop
+            .queue
+            .items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(queue_ids, vec!["q-pending", "q-running"]);
+
+        assert_eq!(projected_desktop.interactions.len(), 2);
+        let small = &projected_desktop.interactions[0];
+        assert_eq!(small.questions.len(), 1);
+        assert!(
+            small
+                .effective_permissions
+                .as_ref()
+                .and_then(|v| v.get("questionsDeferred"))
+                .is_none()
+        );
+
+        let big = &projected_desktop.interactions[1];
+        assert!(big.questions.is_empty());
+        let perms = big.effective_permissions.as_ref().unwrap();
+        assert_eq!(perms["questionsDeferred"], true);
+        assert!(perms["questionsBytes"].as_u64().unwrap() > 128 * 1024);
+        assert!(serialized_bytes(&meta) < 8 * 1024);
+    }
 }

@@ -6,6 +6,80 @@ impl Engine {
         let data = desktop(&self.read(thread_id, false).await?);
         Ok(json!({"revision":data.interaction_revision,"data":data.interactions}))
     }
+    /// 按 `(threadId, turnId, requestId)` 点查单条交互的规范审阅正文分片，
+    /// 避免整表 `areal/interaction/list` 超出传输上限，同时剥离仅供 Core 内部使用的重复 `grant` 与 `runtime`。
+    pub async fn interaction_read(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+        request_id: &str,
+        offset: usize,
+        max_bytes: usize,
+    ) -> Result<Value> {
+        if thread_id.is_empty()
+            || turn_id.is_empty()
+            || request_id.is_empty()
+            || max_bytes > 131_072
+        {
+            return Err(invalid("invalid interaction read parameters"));
+        }
+        let data = desktop(&self.read(thread_id, false).await?);
+        let interaction = data
+            .interactions
+            .iter()
+            .find(|item| {
+                item.thread_id == thread_id
+                    && item.turn_id == turn_id
+                    && item.request_id == request_id
+            })
+            .ok_or(Error::NotFound)?;
+        let sanitized_permissions = interaction.effective_permissions.as_ref().map(|value| {
+            if let Some(obj) = value.as_object() {
+                let mut filtered = obj.clone();
+                filtered.remove("grant");
+                filtered.remove("runtime");
+                Value::Object(filtered)
+            } else {
+                value.clone()
+            }
+        });
+        let review_body = json!({
+            "tool": interaction.tool,
+            "generation": interaction.generation,
+            "effectiveArguments": interaction.effective_arguments,
+            "effectivePermissions": sanitized_permissions,
+            "questions": interaction.questions,
+        });
+        let body = serde_json::to_string(&review_body).map_err(invalid)?;
+        let total_bytes = body.len();
+        if (offset > 0 && offset >= total_bytes) || !body.is_char_boundary(offset) {
+            return Err(invalid("invalid interaction read offset"));
+        }
+        let mut end = offset.saturating_add(max_bytes).min(total_bytes);
+        while end > offset && !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        if max_bytes > 0 && offset < total_bytes && end == offset {
+            return Err(invalid(
+                "maxBytes is too small for the next UTF-8 character",
+            ));
+        }
+        let body_version = format!("{:x}", Sha256::digest(body.as_bytes()));
+        let mut meta = interaction.clone();
+        meta.effective_arguments = None;
+        meta.effective_permissions = sanitized_permissions;
+        meta.questions.clear();
+        Ok(json!({
+            "revision": data.interaction_revision,
+            "interaction": meta,
+            "bodyVersion": body_version,
+            "offsetUtf8": offset,
+            "nextOffsetUtf8": end,
+            "totalBytes": total_bytes,
+            "chunk": &body[offset..end],
+            "complete": end >= total_bytes,
+        }))
+    }
     pub async fn respond(self: &Arc<Self>, request: Respond) -> Result<Value> {
         self.mutate(move |engine| async move {
             let cell = engine.cell(&request.thread_id).await?;

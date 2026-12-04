@@ -53,7 +53,10 @@ export type ReadingWindow = {
   stalePages: HistoryPage[];
   pageRecords: PageRecord[];
   targets: Map<string, ReadingTarget>;
-  items: Map<string, { entry: HistoryEntry; version: string; bytes: number }>;
+  items: Map<
+    string,
+    { entry: HistoryEntry; version: string; bytes: number; supersededVersion?: string }
+  >;
   loading: Map<string, number>;
   olderRead?: Promise<void>;
   nextCursor?: string;
@@ -266,7 +269,9 @@ export function projectReadingWindow(
         const source = sources.get(item.id);
         const expanded = readingWindow.items.get(item.id);
         const value =
-          item.type === "historyDeferred" && expanded && expanded.version === item.version
+          item.type === "historyDeferred" &&
+          expanded &&
+          (expanded.version === item.version || expanded.supersededVersion === item.version)
             ? expanded.entry.item
             : item;
         return source

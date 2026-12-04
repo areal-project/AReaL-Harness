@@ -347,4 +347,20 @@ export const errorMessages = {
     "zh-CN": "界面与后台服务版本数据不匹配，请重启应用后重试。",
     en: "The interface and background service data format do not match. Restart the app and try again.",
   },
+  "errors.HISTORY_BUDGET_TOO_SMALL": {
+    "zh-CN": "对话内容超过当前加载范围，暂时无法完整显示。你的内容和草稿已保留。",
+    en: "This conversation exceeds the current display budget and cannot be loaded in full. Your history and draft are kept.",
+  },
+  "errors.RESPONSE_TOO_LARGE": {
+    "zh-CN": "返回内容超过单次加载上限，暂时无法完整显示。你的内容和草稿已保留。",
+    en: "The response exceeds the single-read size limit and cannot be loaded in full. Your history and draft are kept.",
+  },
+  "errors.HISTORY_ITEM_CHANGED": {
+    "zh-CN": "这条记录刚刚更新，请重新加载该条内容。",
+    en: "This entry was just updated. Reload it to view the latest content.",
+  },
+  "errors.HISTORY_CURSOR_STALE": {
+    "zh-CN": "历史位置已变化，请刷新这段对话。草稿已保留。",
+    en: "The history position changed. Refresh this conversation to continue; your draft is kept.",
+  },
 } as const;

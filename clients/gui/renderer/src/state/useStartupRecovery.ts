@@ -62,7 +62,12 @@ export function useStartupRecovery(
     !!viewFailure &&
     viewFailure.recovery?.kind !== "needsUser" &&
     !recoverySettings(viewFailure) &&
-    !["HISTORY_BUDGET_TOO_SMALL", "RESPONSE_TOO_LARGE"].includes(String(viewFailure.code)) &&
+    ![
+      "HISTORY_BUDGET_TOO_SMALL",
+      "RESPONSE_TOO_LARGE",
+      "HISTORY_ITEM_CHANGED",
+      "HISTORY_CURSOR_STALE",
+    ].includes(String(viewFailure.code)) &&
     (viewFailure.recovery?.kind === "retryRead" ||
       [
         "DISCONNECTED",

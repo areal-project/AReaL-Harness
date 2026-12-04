@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { HostClient, ShellProject } from "@areal/client";
 import {
   modelServiceObserved,
+  readAttentionDetail,
   refreshInspections,
   refreshModelCatalogs,
 } from "./host-auxiliary-reads.js";
@@ -319,4 +320,140 @@ it("drops stale features and profiles when Core serviceGeneration changes on the
     permissionPresets: true,
     permissionFullAccess: false,
   });
+});
+
+it("reassembles multi-byte attention details across more than 64 pages without silent truncation", async () => {
+  const payload = {
+    tool: "edit_files",
+    generation: null,
+    effectiveArguments: {
+      files: [
+        { path: "book.json", text: `开头—${"绘本".repeat(500)}—结尾` },
+        { path: "objects.json", text: "对象".repeat(300) },
+      ],
+    },
+    effectivePermissions: { rememberAllowed: true },
+    questions: [],
+  };
+  const encoded = JSON.stringify(payload);
+  const encoder = new TextEncoder();
+  const totalBytes = encoder.encode(encoded).length;
+  // 按 20 字符切分（超过 64 页且包含多字节中文字符）以验证无 64 页上限截断与 UTF-8 offset 校验。
+  const chunks: string[] = [];
+  for (let i = 0; i < encoded.length; i += 20) chunks.push(encoded.slice(i, i + 20));
+  expect(chunks.length).toBeGreaterThan(64);
+  const offsets: number[] = [];
+  let acc = 0;
+  for (const chunk of chunks) {
+    offsets.push(acc);
+    acc += encoder.encode(chunk).length;
+  }
+  const client = {
+    query: async (_method: string, _project: string, params: { cursor?: string }) => {
+      const idx = params.cursor ? Number(params.cursor) : 0;
+      const last = idx === chunks.length - 1;
+      return {
+        status: "pending",
+        expiresAt: 4_000_000_000,
+        argumentsDigest: "digest-1",
+        review: {
+          encoding: "json-utf8",
+          offset: offsets[idx],
+          totalBytes,
+          chunk: chunks[idx],
+        },
+        complete: last,
+        nextCursor: last ? null : String(idx + 1),
+        reviewToken: last ? "tok-final" : null,
+      };
+    },
+  } as unknown as HostClient;
+
+  const detail = await readAttentionDetail(client, "p1", {
+    threadId: "t1",
+    turnId: "turn1",
+    interactionId: "req1",
+  });
+  expect(detail.reviewToken).toBe("tok-final");
+  expect(detail.argumentsDigest).toBe("digest-1");
+  expect(detail.body?.effectiveArguments).toEqual(payload.effectiveArguments);
+});
+
+it("rejects discontinuous offsets when paging attention details", async () => {
+  const client = {
+    query: async () => ({
+      review: { encoding: "json-utf8", offset: 12, totalBytes: 24, chunk: "partial" },
+      complete: false,
+      nextCursor: "next",
+      reviewToken: null,
+    }),
+  } as unknown as HostClient;
+  await expect(
+    readAttentionDetail(client, "p1", {
+      threadId: "t1",
+      turnId: "turn1",
+      interactionId: "req1",
+    }),
+  ).rejects.toThrow("审批详情分片不连续");
+});
+
+it("backs off and resumes from the signed cursor when attention.read hits LIMIT_EXCEEDED", async () => {
+  vi.useFakeTimers();
+  const payload = {
+    tool: "edit_files",
+    generation: null,
+    effectiveArguments: { path: "book.json", text: "rate-limited-body" },
+    effectivePermissions: { rememberAllowed: true },
+    questions: [],
+  };
+  const encoded = JSON.stringify(payload);
+  const split = Math.floor(encoded.length / 2);
+  const encoder = new TextEncoder();
+  const firstChunk = encoded.slice(0, split);
+  const secondChunk = encoded.slice(split);
+  const totalBytes = encoder.encode(encoded).length;
+  const secondOffset = encoder.encode(firstChunk).length;
+  const seenCursors: Array<string | undefined> = [];
+  let throttledOnce = false;
+  const client = {
+    query: async (_method: string, _project: string, params: { cursor?: string }) => {
+      seenCursors.push(params.cursor);
+      if (!params.cursor) {
+        return {
+          status: "pending",
+          expiresAt: 4_000_000_000,
+          argumentsDigest: "digest-rl",
+          review: { encoding: "json-utf8", offset: 0, totalBytes, chunk: firstChunk },
+          complete: false,
+          nextCursor: "signed-cursor-1",
+          reviewToken: null,
+        };
+      }
+      if (!throttledOnce) {
+        throttledOnce = true;
+        throw Object.assign(new Error("Rate limited"), { code: "LIMIT_EXCEEDED" });
+      }
+      return {
+        status: "pending",
+        expiresAt: 4_000_000_000,
+        argumentsDigest: "digest-rl",
+        review: { encoding: "json-utf8", offset: secondOffset, totalBytes, chunk: secondChunk },
+        complete: true,
+        nextCursor: null,
+        reviewToken: "tok-rl",
+      };
+    },
+  } as unknown as HostClient;
+
+  const pending = readAttentionDetail(client, "p1", {
+    threadId: "t1",
+    turnId: "turn1",
+    interactionId: "req-rl",
+  });
+  await vi.advanceTimersByTimeAsync(250);
+  const detail = await pending;
+  expect(detail.reviewToken).toBe("tok-rl");
+  expect(detail.body?.effectiveArguments).toEqual(payload.effectiveArguments);
+  // 限流重试必须沿当前签名游标继续，而不是退回第 0 页。
+  expect(seenCursors).toEqual([undefined, "signed-cursor-1", "signed-cursor-1"]);
 });
