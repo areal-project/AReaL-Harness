@@ -121,7 +121,7 @@ impl Engine {
         cell: &Cell,
         call_id: &str,
         questions: Vec<Question>,
-        approval: Option<(&str, Value)>,
+        approval: Option<(&str, Value, Option<&'static str>)>,
         cancel: &CancellationToken,
         timeout_seconds: u64,
     ) -> Result<Value> {
@@ -156,12 +156,15 @@ impl Engine {
                 return Err(Error::Closed);
             }
             let mut permissions = json!({"readOnly":cell.research || state.thread.turns.last().and_then(|t|t.configuration.as_ref()).is_some_and(|c|c.read_only),"runtime":self.runtime_capabilities()});
-            let (generation, can_remember) = if let Some((tool, args)) = &approval {
+            let (generation, can_remember) = if let Some((tool, args, _)) = &approval {
                 self.permission_identity(cell, tool, args).await
             } else {
                 (None, false)
             };
-            if let Some((tool, args)) = &approval {
+            if let Some((tool, args, fallback)) = &approval {
+                if let Some(reason) = fallback {
+                    permissions["reviewFallback"] = json!(reason);
+                }
                 let config = self.permission_config();
                 let turn = state
                     .thread
@@ -190,10 +193,10 @@ impl Engine {
             let interaction = Interaction {
                 request_id:request_id.clone(),thread_id:state.thread.id.clone(),turn_id:active.id.clone(),call_id:call_id.into(),
                 kind:if approval.is_some() {"approval"} else {"question"}.into(),status:"pending".into(),expires_at:now()+timeout_seconds as i64,
-                questions,tool:approval.as_ref().map(|(tool,_)| tool.to_string()),
-                arguments_digest:approval.as_ref().map(|(tool,args)| digest(&json!({"threadId":state.thread.id,"turnId":active.id,"callId":call_id,"tool":tool,"arguments":args,"generation":generation,"permissions":permissions}))).transpose()?,
+                questions,tool:approval.as_ref().map(|(tool,_,_)| tool.to_string()),
+                arguments_digest:approval.as_ref().map(|(tool,args,_)| digest(&json!({"threadId":state.thread.id,"turnId":active.id,"callId":call_id,"tool":tool,"arguments":args,"generation":generation,"permissions":permissions}))).transpose()?,
                 generation,effective_permissions:Some(permissions),
-                effective_arguments:approval.map(|(_,args)| args),response:None,
+                effective_arguments:approval.map(|(_,args,_)| args),response:None,
             };
             let mut candidate = state.thread.clone();
             let data = candidate.desktop.get_or_insert_with(Default::default);
@@ -446,51 +449,27 @@ impl Engine {
                     _ => {}
                 }
             }
-            let reviewed = if preset == Some(PermissionPreset::AutoReview)
+            let review = if preset == Some(PermissionPreset::AutoReview)
                 && !forced
                 && !explicit_ask
                 && !plugin_prompt
             {
-                match self
-                    .review_permission(
-                        cell,
-                        call_id,
-                        tool,
-                        arguments,
-                        browser_plan.map(|(_, item_id)| item_id),
-                        cancel,
-                    )
-                    .await?
-                {
-                    crate::permissions::ReviewDecision::Allow => true,
-                    crate::permissions::ReviewDecision::Deny => {
-                        let state = cell.state.lock().await;
-                        let reason = state
-                            .thread
-                            .turns
-                            .last()
-                            .and_then(|turn| {
-                                turn.items.iter().find_map(|item| match item {
-                                    Item::DynamicToolCall {
-                                        call_id: id,
-                                        execution,
-                                        ..
-                                    } if id == call_id => execution
-                                        .permission_review
-                                        .as_ref()
-                                        .and_then(|review| review["reason"].as_str()),
-                                    _ => None,
-                                })
-                            })
-                            .unwrap_or("independent permission review denied this operation");
-                        return Err(RuntimeError::new(ErrorCode::PermissionDenied, reason));
-                    }
-                    crate::permissions::ReviewDecision::Ask => false,
-                }
+                self.review_permission(
+                    cell,
+                    call_id,
+                    tool,
+                    arguments,
+                    browser_plan.map(|(_, item_id)| item_id),
+                    cancel,
+                )
+                .await?
             } else {
-                false
+                crate::permissions::ReviewOutcome::Ask(None)
             };
-            if !reviewed {
+            if let crate::permissions::ReviewOutcome::Deny(reason) = review {
+                return Err(RuntimeError::new(ErrorCode::PermissionDenied, reason));
+            }
+            if let crate::permissions::ReviewOutcome::Ask(fallback) = review {
                 if self.interaction_mode(cell).await
                     != areal_protocol::tasks::InteractionMode::Interactive
                 {
@@ -504,7 +483,7 @@ impl Engine {
                         cell,
                         call_id,
                         Vec::new(),
-                        Some((tool, arguments.clone())),
+                        Some((tool, arguments.clone(), fallback)),
                         cancel,
                         300,
                     )

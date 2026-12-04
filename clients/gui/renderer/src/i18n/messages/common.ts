@@ -475,6 +475,24 @@ export const commonMessages = {
   "decision.justification": { "zh-CN": "补充说明", en: "Justification" },
   "decision.purpose": { "zh-CN": "操作目的", en: "Purpose" },
   "decision.requestDetails": { "zh-CN": "查看完整请求", en: "View full request" },
+  "decision.authorize": {
+    "zh-CN":
+      "是否允许{action, select, edit {修改文件} create {创建文件} write {写入文件} read {读取文件} stat {检查文件状态} list {列出目录} search {查找文件} command {运行命令} browser {执行浏览器操作} other {执行 {name}}}？",
+    en: "{action, select, edit {Allow file edits?} create {Allow file creation?} write {Allow writing to the file?} read {Allow reading the file?} stat {Allow checking file status?} list {Allow listing the directory?} search {Allow searching files?} command {Allow running this command?} browser {Allow this browser action?} other {Allow {name}?}}",
+  },
+  "decision.editCount": {
+    "zh-CN": "{count} 处修改",
+    en: "{count, plural, one {# edit} other {# edits}}",
+  },
+  "decision.createFile": { "zh-CN": "新建", en: "Create" },
+  "decision.reviewTimeout": {
+    "zh-CN": "自动审批超时，请你确认。",
+    en: "Automatic review timed out. Please review this request.",
+  },
+  "decision.reviewUnavailable": {
+    "zh-CN": "自动审批未能完成，请你确认。",
+    en: "Automatic review could not finish. Please review this request.",
+  },
   "decision.commandPreview": { "zh-CN": "命令预览", en: "Command preview" },
   "decision.answerLater": { "zh-CN": "稍后回答", en: "Answer later" },
   "chat.context.collapseSources": { "zh-CN": "收起", en: "Collapse" },

@@ -425,6 +425,7 @@ try {
       (params) => params.interaction.threadId === autoId && params.interaction.turnId === turnId,
     )
   ).interaction;
+  assert.equal(fallback.effectivePermissions.reviewFallback, "unavailable");
   assert.equal(await exists(invalid), false, "invalid reviewer output must not grant permissions");
   await answer(fallback, "deny");
   await complete(autoId, turnId);

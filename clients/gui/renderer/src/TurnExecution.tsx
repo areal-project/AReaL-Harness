@@ -117,6 +117,7 @@ export function TurnActivity({
       ) : animate && !unconfirmed ? (
         <ThinkingStatus
           lines="single"
+          fallbackLabel={t("chat.activity.thinking")}
           label={summary || (/^(等待模型|正在思考)/.test(label) ? undefined : label)}
         />
       ) : (
@@ -241,7 +242,7 @@ export function TurnExecution({
             duration={duration}
             label={
               run.key !== null
-                ? activityRunLabel(activities, t)
+                ? activityRunLabel(activities, t, turn.status)
                 : run.items[0].type === "reasoningGroup"
                   ? t("common.turn.reasoning")
                   : t("common.turn.activity")

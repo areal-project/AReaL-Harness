@@ -5,6 +5,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Data } from "./services.js";
 import {
   activityRunLabel,
+  executionOutcome,
+  toolActionText,
   executionSegments,
   progressGroups,
   activityRuns,
@@ -348,5 +350,38 @@ describe("toolPresentation targets", () => {
   it("exposes the exit code of a failed command", () => {
     const failed = tool("c", "run_command", { success: false, execution: { exitCode: 2 } });
     expect(toolPresentation(failed)).toMatchObject({ failed: true, exitCode: 2 });
+  });
+});
+
+describe("built-in file activities", () => {
+  const probe = (tool = "fs_stat", code = "NOT_FOUND") => ({
+    type: "dynamicToolCall",
+    tool,
+    status: "failed",
+    success: false,
+    arguments: { path: "package.json" },
+    contentItems: [{ type: "inputText", text: JSON.stringify({ error: { code } }) }],
+  });
+  it("keeps a missing stat in details and counts other failed operations", () => {
+    const missing = probe();
+    expect(toolPresentation(missing).failed).toBe(true);
+    expect(toolActionText(missing, "done", t)).toBe("已检查文件状态");
+    expect(executionOutcome([missing], "completed").failures).toBe(0);
+    expect(executionOutcome([missing], "failed").failures).toBe(1);
+    const items = [missing, probe("fs_stat", "PERMISSION_DENIED"), probe("read_file")];
+    expect(executionOutcome(items, "completed").failures).toBe(2);
+    expect(activityRunLabel({ key: "工具", items }, t, "completed")).toBe("已探索 · 2 个失败");
+  });
+  it("counts distinct paths across a batch and its native child calls", () => {
+    const items = [
+      {
+        tool: "edit_files",
+        status: "completed",
+        success: true,
+        arguments: { files: [{ path: "a.md" }, { path: "b.md" }] },
+      },
+      { tool: "fs_apply_patches", status: "completed", success: true, arguments: { path: "a.md" } },
+    ];
+    expect(activityRunLabel({ key: "工具", items }, t)).toBe("已修改 2 个文件");
   });
 });

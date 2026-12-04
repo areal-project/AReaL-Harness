@@ -1045,6 +1045,7 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
             (RequestPurpose::Solve, None, "high", 32000),
             (RequestPurpose::Summary, None, "low", 4096),
             (RequestPurpose::Summary, Some(512), "low", 512),
+            (RequestPurpose::PermissionReview, Some(2048), "low", 2048),
             (RequestPurpose::Solve, None, "high", 32000),
         ] {
             let events = model

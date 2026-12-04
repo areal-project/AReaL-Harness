@@ -18,6 +18,7 @@ type ToolKind = "read" | "edit" | "search" | "list" | "command" | "wait" | "tool
 // Only established public tools get semantic categories. Unknown/plugin tools
 // retain their names; a name containing "read" does not establish its behavior.
 const toolKinds: Readonly<Record<string, ToolKind>> = {
+  fs_stat: "read",
   fs_read: "read",
   read_file: "read",
   skill_load: "read",
@@ -30,6 +31,7 @@ const toolKinds: Readonly<Record<string, ToolKind>> = {
   fs_apply_patches: "edit",
   write_file: "edit",
   edit_file: "edit",
+  edit_files: "edit",
   apply_patch: "edit",
   fs_list: "list",
   search_files: "search",
@@ -42,6 +44,8 @@ const toolKinds: Readonly<Record<string, ToolKind>> = {
   agent_wait_any: "wait",
 };
 const specificActions: Readonly<Record<string, string>> = {
+  fs_stat: "检查文件状态",
+  environment_info: "查看运行环境",
   skill_read: "读取技能",
   plan_read: "读取计划",
   read_process: "读取进程输出",
@@ -79,6 +83,8 @@ const categoryLabels: Record<ToolKind, string> = {
 
 // 行动作的语义标识；文字由 chat.activity.action 按界面语言给出。
 const specificVerbs: Readonly<Record<string, string>> = {
+  fs_stat: "stat",
+  environment_info: "environment",
   skill_read: "skillRead",
   plan_read: "planRead",
   read_process: "readProcess",
@@ -101,6 +107,8 @@ export function toolActionText(item: Data, tense: Tense, t: Translate): string {
 }
 
 const exploreTools = new Set([
+  "fs_stat",
+  "environment_info",
   "fs_read",
   "read_file",
   "skill_load",
@@ -195,16 +203,26 @@ export function activityRunStages(run: { items: Data[] }): string[] {
  * 已完成文件数；其余阶段不计数。失败数单独写在末尾。进行中的状态只由回合末尾一行表达
  * （CONV-STATUS-01），标题不随子项运行而切换时态。
  */
-export function activityRunLabel(run: { key: string | null; items: Data[] }, t: Translate): string {
+export function activityRunLabel(
+  run: { key: string | null; items: Data[] },
+  t: Translate,
+  turnStatus?: string,
+): string {
   if (run.key === null) return t("chat.activity.run.generic", { tense: "done" });
   const views = run.items.map((item) => ({ item, view: toolPresentation(item) }));
-  const failures = views.filter(({ view }) => view.failed).length;
+  const failures = views.filter(
+    ({ item, view }) => view.failed && !missingFileProbe(item, turnStatus),
+  ).length;
   const phrases = activityRunStages(run).map((stage) => {
     if (stageRank(stage) === 0) {
       const paths = new Set(
         views
           .filter(({ item, view }) => view.state === "completed" && activityStage(item) === stage)
-          .map(({ view }) => view.detail)
+          .flatMap(({ item, view }) =>
+            item.tool === "edit_files"
+              ? editFileEntries(item.arguments).map((file) => file.path)
+              : [view.detail],
+          )
           .filter(Boolean),
       );
       return t("chat.activity.run.edits", { tense: "done", count: paths.size });
@@ -243,12 +261,32 @@ export function statusTarget(detail: string | undefined): string | undefined {
   return lines.slice(index + 1).some((line) => line.trim()) ? `${first} …` : first;
 }
 
+export function editFileEntries(args: Data | undefined): Data[] {
+  return recordItems(args?.files).filter(
+    (file) => typeof file.path === "string" && file.path.trim(),
+  );
+}
+
+function missingFileProbe(item: Data, turnStatus?: string): boolean {
+  if (turnStatus !== "completed" || item.tool !== "fs_stat" || item.success !== false) return false;
+  const [part] = recordItems(item.contentItems);
+  if (part?.type !== "inputText" || typeof part.text !== "string") return false;
+  try {
+    return JSON.parse(part.text)?.error?.code === "NOT_FOUND";
+  } catch {
+    return false;
+  }
+}
+
 /** Counts projected activities, not output polls or raw invocation records. */
-export function executionOutcome(items: Data[]) {
-  const views = items.filter((item) => item.type === "dynamicToolCall").map(toolPresentation);
+export function executionOutcome(items: Data[], turnStatus?: string) {
+  const views = items
+    .filter((item) => item.type === "dynamicToolCall")
+    .map((item) => ({ item, view: toolPresentation(item) }));
   return {
-    failures: views.filter((view) => view.failed).length,
-    unfinished: views.some((view) => view.running || view.unsettled),
+    failures: views.filter(({ item, view }) => view.failed && !missingFileProbe(item, turnStatus))
+      .length,
+    unfinished: views.some(({ view }) => view.running || view.unsettled),
   };
 }
 
@@ -325,13 +363,17 @@ export function toolPresentation(item: Data) {
       ? `${search}${args.path ? ` · ${args.path}` : ""}`
       : name === "skill_read"
         ? [args.skill?.id, args.resource].filter(Boolean).join(" · ")
-        : (args.path ??
-          args.file_path ??
-          args.command ??
-          (Array.isArray(args.argv) ? stringItems(args.argv).join(" ") : undefined) ??
-          args.query ??
-          args.pattern ??
-          "");
+        : name === "edit_files"
+          ? editFileEntries(args)
+              .map((file) => file.path)
+              .join(", ")
+          : (args.path ??
+            args.file_path ??
+            args.command ??
+            (Array.isArray(args.argv) ? stringItems(args.argv).join(" ") : undefined) ??
+            args.query ??
+            args.pattern ??
+            "");
   const exitCode =
     typeof result.exitCode === "number"
       ? result.exitCode

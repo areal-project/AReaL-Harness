@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 /** `lines="single"` 让宿主固定为一行：超出宽度省略，完整内容留在所属时间线。 */
 export function ThinkingStatus({
   label,
+  fallbackLabel = "Thinking",
   lines = "wrap",
 }: {
   label?: string;
+  fallbackLabel?: string;
   lines?: "wrap" | "single";
 }) {
-  const text = label?.trim() || "Thinking";
+  const text = label?.trim() || fallbackLabel;
   const ref = useRef<HTMLSpanElement>(null);
   const [animating, setAnimating] = useState(false);
   useEffect(() => {

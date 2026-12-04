@@ -1,4 +1,5 @@
 import { useI18n } from "./i18n/IntlProvider.js";
+import { editFileEntries, toolVerb } from "./conversationPresentation.js";
 import { useRef, useState } from "react";
 import { Callout } from "@areal/ui";
 import { Button } from "./components/ui/button.js";
@@ -93,12 +94,19 @@ export function ApprovalRequest({
         : browserPlan?.operation === "command" && browserPlan.parameters?.command != null
           ? JSON.stringify(browserPlan.parameters.command, null, 2)
           : "";
-  const isTerminal = Boolean(command) || item.tool === "run_command";
-  const fallbackActionLabel = isBrowser
-    ? "执行浏览器操作"
-    : isTerminal
-      ? "运行命令"
-      : `执行 ${item.tool}`;
+  const args = item.effectiveArguments;
+  const files = item.tool === "edit_files" ? editFileEntries(args) : [];
+  const actionLabel = ["fs_write", "write_file"].includes(item.tool)
+    ? "write"
+    : toolVerb({ tool: item.tool });
+  const isTerminal = actionLabel === "command";
+  const target = isBrowser
+    ? (browserPlan?.document?.scope?.canonicalFile ??
+      browserPlan?.targetOrigin ??
+      browserPlan?.origin ??
+      browserPlan?.url)
+    : (args?.path ?? args?.file_path ?? args?.cwd);
+  const fallback = item.effectivePermissions?.reviewFallback;
   return (
     <DecisionCard
       kind="approval"
@@ -377,15 +385,26 @@ export function ApprovalRequest({
         )
       }
     >
-      <h3 className="decision-card-title">{summary || `是否允许${fallbackActionLabel}？`}</h3>
-      <p className="approval-target">
-        {isBrowser
-          ? (browserPlan?.document?.scope?.canonicalFile ??
-            browserPlan?.targetOrigin ??
-            browserPlan?.origin ??
-            browserPlan?.url)
-          : (item.effectiveArguments?.cwd ?? item.effectiveArguments?.path)}
-      </p>
+      <h3 className="decision-card-title">
+        {t("decision.authorize", { action: actionLabel, name: item.tool ?? "" })}
+      </h3>
+      {summary && <p>{summary}</p>}
+      {typeof target === "string" && target && <p className="approval-target">{target}</p>}
+      {files.map((file, index) => (
+        <p className="approval-target" key={index}>
+          {file.path}
+          {Array.isArray(file.patches)
+            ? ` · ${t("decision.editCount", { count: file.patches.length })}`
+            : typeof file.text === "string"
+              ? ` · ${t("decision.createFile")}`
+              : ""}
+        </p>
+      ))}
+      {(fallback === "timeout" || fallback === "unavailable") && (
+        <Callout tone="warning">
+          {t(fallback === "timeout" ? "decision.reviewTimeout" : "decision.reviewUnavailable")}
+        </Callout>
+      )}
       {command && (
         <pre className="approval-command-summary" aria-label={t("decision.commandPreview")}>
           <code>{command}</code>

@@ -1220,6 +1220,7 @@ export function Messages({
                       {groups.map((group, groupIndex) => {
                         const outcome = executionOutcome(
                           group.entries.flatMap(({ item }) => item.items ?? []),
+                          turn.status,
                         );
                         const contents = group.entries.map(({ item }) => {
                           if (item.historyOmitted) return null;

@@ -1382,19 +1382,36 @@ impl Model for HttpModel {
         if let Some(summary) = &self.options.reasoning_summary {
             body["reasoning"] = json!({"summary":summary});
         }
-        if let Some(effort) = if matches!(
-            purpose,
-            RequestPurpose::Summary | RequestPurpose::PromptPrediction
-        ) {
-            self.options
+        let solve_effort = self.options.reasoning_effort.as_deref();
+        let effort = match purpose {
+            RequestPurpose::Summary | RequestPurpose::PromptPrediction => self
+                .options
                 .summary_reasoning_effort
-                .as_ref()
-                .or(self.options.reasoning_effort.as_ref())
-        } else {
-            self.options.reasoning_effort.as_ref()
-        }
-        .filter(|effort| effort.as_str() != "default")
-        {
+                .as_deref()
+                .or(solve_effort),
+            RequestPurpose::PermissionReview => {
+                let capabilities = resolved_capabilities(
+                    &self.endpoint,
+                    &self.name,
+                    self.options.capabilities.as_ref(),
+                );
+                if matches!(solve_effort, Some("none" | "minimal")) {
+                    solve_effort
+                } else if capabilities.as_ref().is_some_and(|c| {
+                    c.reasoning
+                        && c.reasoning_effort_options
+                            .as_ref()
+                            .is_some_and(|opts| opts.iter().any(|e| e == "low"))
+                }) || self.options.summary_reasoning_effort.as_deref() == Some("low")
+                {
+                    Some("low")
+                } else {
+                    solve_effort
+                }
+            }
+            _ => solve_effort,
+        };
+        if let Some(effort) = effort.filter(|effort| *effort != "default") {
             match self.protocol {
                 ModelProtocol::ChatCompletions => body["reasoning_effort"] = json!(effort),
                 ModelProtocol::Responses => body["reasoning"]["effort"] = json!(effort),

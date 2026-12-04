@@ -1,6 +1,6 @@
 //! 权限模式和记忆由 Core 统一判定，客户端只提交已展示请求的回答。
 mod reviewer;
-pub(crate) use reviewer::ReviewDecision;
+pub(crate) use reviewer::ReviewOutcome;
 mod scopes;
 use crate::*;
 use areal_config::{ConfigSource, PermissionConfig, PermissionMode};
