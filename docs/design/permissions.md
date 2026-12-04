@@ -32,6 +32,8 @@ Core 为 Turn 保留不直接交给工具的权限父 Scope。基础 Scope 与�
 
 `read_file`、`search_files`、`image_read`、`fs_read`、`fs_list` 和 `fs_stat` 复用相同的逐操作审批入口。其 `permissionRequest` 只接受 `readRoots` 和 `justification`，拒绝写入、网络及未知字段；获批读取 Scope 的 `writeRoots=[]`、`network=deny`，不影响原基础 Scope。目录引用仍是任务输入，不从普通 Markdown 自动推导授权；图片可通过获批读取直接进入 Core 媒体链路。
 
+跨调用保留临时文件时，使用 Core 提供的 `temporaryDirectory` 或 `temporaryDirectoryUri`（命令中用 `$TMPDIR`）。不要假定不同命令共享 `/tmp`。路径不存在、操作系统权限和沙箱限制可能表现为相似的路径错误；仅凭错误消息或 `sandboxDenied=false` 无法判定原因。
+
 权限不足的复合命令可能已经产生部分副作用，Core 不自动重跑。取消后不得派发新操作；回执丢失或清理失败保留 UNKNOWN，不宣称回滚，重启不重放未知操作。
 
 ## 独立审核

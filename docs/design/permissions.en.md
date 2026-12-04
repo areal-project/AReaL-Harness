@@ -32,6 +32,8 @@ Core retains a private Turn authority scope that is never passed to tools. Base 
 
 `read_file`, `search_files`, `image_read`, `fs_read`, `fs_list` and `fs_stat` reuse the same per-operation approval entry. Their `permissionRequest` accepts only `readRoots` and `justification`, rejecting write, network and unknown fields. Approved read scopes have `writeRoots=[]` and `network=deny`, without changing the original base scope. A directory reference remains task input; ordinary Markdown is never an automatic grant. Approved image reads enter the existing Core media path directly.
 
+For temporary files needed by later calls, use the `temporaryDirectory` or `temporaryDirectoryUri` supplied by Core (`$TMPDIR` in commands). Do not assume commands share `/tmp`. A missing path, OS permissions and sandbox restrictions can produce similar path errors; the error message or `sandboxDenied=false` alone does not identify the cause.
+
 A denied compound command may already have partial effects and is never replayed automatically. Cancellation prevents new dispatch. Lost receipts or failed cleanup retain UNKNOWN rather than claiming rollback. Restart never replays unknown operations.
 
 ## Independent review

@@ -1377,11 +1377,11 @@ fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool) {
     let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
     if has("xcode-select: error:") || has("xcrun: error:") {
         result["guidance"] = json!(
-            "macOS /usr/bin developer shims (such as /usr/bin/python3) invoke xcrun/xcode-select, which are blocked in restricted sandboxes. Invoke python3, git, or cc via PATH (already resolved by Runtime) instead of /usr/bin shims."
+            "If a macOS developer shim reported this error, use the Runtime PATH to select python3, git, or cc. The diagnostic alone does not establish why the tool failed."
         );
-    } else if has("Operation not permitted") {
+    } else if has("Operation not permitted") || has("Permission denied") {
         result["guidance"] = json!(
-            "This command ran in a restricted sandbox scope (sandboxDenied stays false for per-syscall OS denials). Shared /tmp is unwritable—use $TMPDIR for temporary files. External directories (including cd or git -C targets) require permissionRequest with existing directory roots on each run_command call; operation grants apply only to that single call."
+            "This diagnostic alone does not identify the cause. Use $TMPDIR for temporary files needed by later calls; /tmp may be private to one command or unwritable. If the task needs access outside this call's scope and additional access is allowed, use permissionRequest for the specific existing directory. Inspect any partial effects before deciding on another call."
         );
     }
 }
@@ -1439,6 +1439,18 @@ mod guidance_tests {
                     .unwrap()
                     .contains("permissionRequest")
         );
+
+        let mut eacces = json!({"sandboxDenied":true,"exitCode":1,"stderr":"Permission denied"});
+        let facts = eacces.clone();
+        add_command_sandbox_guidance(&mut eacces, true);
+        assert!(eacces.as_object_mut().unwrap().remove("guidance").is_some());
+        assert_eq!(eacces, facts);
+
+        let mut missing =
+            json!({"sandboxDenied":false,"exitCode":1,"stderr":"No such file or directory"});
+        let facts = missing.clone();
+        add_command_sandbox_guidance(&mut missing, true);
+        assert_eq!(missing, facts);
 
         let mut unrestricted = eperm.clone();
         unrestricted.as_object_mut().unwrap().remove("guidance");

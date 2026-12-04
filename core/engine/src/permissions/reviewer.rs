@@ -176,16 +176,18 @@ impl Engine {
                 Message::text("user", input),
             ], Vec::new(), RequestPurpose::PermissionReview, ToolCallLimits { require_call: false, max_calls: 0, max_buffer_bytes: 8192 }, Some(REVIEW_MAX_OUTPUT_TOKENS))))).await?);
             let mut text = String::new();
+            // 本地已拒绝的输出不能再放行；仍在原时限内读取结算，真实断流继续保留未知。
+            let mut output_error = None;
             while let Some(event) = stream.next().await {
                 let event = event?;
                 self.trace_content(cell, &mut review_trace, &event).await?;
                 match event {
-                    ModelEvent::TextDelta(delta) => {
-                        anyhow::ensure!(
-                            text.len().saturating_add(delta.len()) <= 4096,
-                            "permission review output exceeds budget"
-                        );
-                        text.push_str(&delta);
+                    ModelEvent::TextDelta(delta) if output_error.is_none() => {
+                        if text.len().saturating_add(delta.len()) > 4096 {
+                            output_error = Some("permission review output exceeds budget");
+                        } else {
+                            text.push_str(&delta);
+                        }
                     }
                     ModelEvent::Usage(usage) => {
                         cell.state
@@ -200,10 +202,13 @@ impl Engine {
                             .add_assign(&usage);
                     }
                     ModelEvent::ToolCall(_) | ModelEvent::Binary { .. } => {
-                        anyhow::bail!("permission review returned non-text output")
+                        output_error.get_or_insert("permission review returned non-text output");
                     }
                     _ => {}
                 }
+            }
+            if let Some(error) = output_error {
+                anyhow::bail!(error);
             }
             let response = parse_review_response(&text)?;
             anyhow::ensure!(
@@ -291,9 +296,17 @@ mod tests {
         use areal_protocol::desktop::{EffectiveConfig, PermissionPreset};
         use std::sync::Mutex;
 
+        #[derive(Clone)]
+        struct Case {
+            prefix: Vec<ModelEvent>,
+            body: &'static str,
+            complete: bool,
+            decision: &'static str,
+        }
         struct ScriptedReviewer {
-            responses: Mutex<Vec<String>>,
+            responses: Mutex<Vec<Case>>,
             observed_caps: Mutex<Vec<Option<u64>>>,
+            solve_started: tokio::sync::Notify,
         }
         #[async_trait::async_trait]
         impl Model for ScriptedReviewer {
@@ -312,6 +325,7 @@ mod tests {
                 cap: Option<u64>,
             ) -> anyhow::Result<ModelStream> {
                 if purpose != RequestPurpose::PermissionReview {
+                    self.solve_started.notify_one();
                     return Ok(Box::pin(futures_util::stream::pending()));
                 }
                 assert!(tools.is_empty());
@@ -319,15 +333,27 @@ mod tests {
                 let packet: Value =
                     serde_json::from_str(&messages.last().unwrap().text_content()).unwrap();
                 let digest = packet["digest"].as_str().unwrap();
-                let template = self.responses.lock().unwrap().remove(0);
-                let body = template.replace("__DIGEST__", digest);
-                Ok(Box::pin(futures_util::stream::iter([Ok(
-                    ModelEvent::text(body),
-                )])))
+                let case = self.responses.lock().unwrap().remove(0);
+                let mut events: Vec<_> = case.prefix.into_iter().map(Ok).collect();
+                events.push(Ok(ModelEvent::text(
+                    case.body.replace("__DIGEST__", digest),
+                )));
+                events.push(if case.complete {
+                    Ok(ModelEvent::Usage(areal_protocol::ModelUsage {
+                        input_tokens: 7,
+                        output_tokens: 3,
+                        cached_input_tokens: 1,
+                    }))
+                } else {
+                    Err(anyhow::anyhow!(
+                        "provider stream disconnected before completion"
+                    ))
+                });
+                Ok(Box::pin(futures_util::stream::iter(events)))
             }
         }
 
-        let cases = [
+        let mut cases = Vec::from([
             (
                 "```json\n{\"decision\":\"allow\",\"reason\":\"Scoped read matches user intent\",\"digest\":\"__DIGEST__\"}\n```",
                 "allow",
@@ -356,11 +382,34 @@ mod tests {
                 "```json\n{\"decision\":\"allow\",\"reason\":\"tampered\",\"digest\":\"wrong\"}\n```",
                 "ask",
             ),
+        ].map(|(body, decision)| Case { prefix: vec![], body, complete: true, decision }));
+        let allow = r#"{"decision":"allow","reason":"Scoped read","digest":"__DIGEST__"}"#;
+        let long_thought = vec![
+            ModelEvent::text(format!("<think>{}", "x".repeat(3000))),
+            ModelEvent::text(format!("{}</think>", "x".repeat(2000))),
         ];
+        let unexpected_call = ModelEvent::ToolCall(crate::model::ToolCall {
+            id: "unexpected".into(),
+            name: "fs_list".into(),
+            arguments: "{}".into(),
+        });
+        for (prefix, complete) in [
+            (long_thought.clone(), true),
+            (vec![unexpected_call], true),
+            (long_thought, false),
+        ] {
+            cases.push(Case {
+                prefix,
+                body: allow,
+                complete,
+                decision: "ask",
+            });
+        }
 
         let reviewer = Arc::new(ScriptedReviewer {
-            responses: Mutex::new(cases.iter().map(|(body, _)| (*body).to_owned()).collect()),
+            responses: Mutex::new(cases.clone()),
             observed_caps: Mutex::new(Vec::new()),
+            solve_started: Default::default(),
         });
         let dir = tempfile::tempdir().unwrap();
         let engine = Engine::open(dir.path(), reviewer.clone(), Limits::default()).unwrap();
@@ -372,9 +421,20 @@ mod tests {
             )
             .await
             .unwrap();
+        reviewer.solve_started.notified().await;
         let cell = engine.cell(&thread.id).await.unwrap();
+        let goal = serde_json::from_value(json!({
+            "id":id(),"threadId":thread.id,"objective":"review","status":"active",
+            "usage":areal_protocol::goals::GoalUsage::default(),"settling":false,
+            "waitingForInput":false,"waitingForCapacity":false,"unreportedTurns":0
+        }))
+        .unwrap();
+        let budget = crate::goals::Budget::open(dir.path(), &goal).unwrap();
+        budget.configure(None, true);
         {
             let mut state = cell.state.lock().await;
+            // 基础求解已持有独立模型；此账本只记录被测权限请求。
+            state.active.as_mut().unwrap().model = budget.wrap(reviewer.clone());
             let mut config = EffectiveConfig::default();
             config.options.permission_preset = Some(PermissionPreset::AutoReview);
             let turn = state.thread.turns.last_mut().unwrap();
@@ -397,7 +457,8 @@ mod tests {
             }
         }
         let cancel = CancellationToken::new();
-        for (index, (_, expected)) in cases.iter().enumerate() {
+        let mut settled = 0u64;
+        for (index, case) in cases.iter().enumerate() {
             let call_id = format!("call-{index}");
             let decision = engine
                 .review_permission(
@@ -411,7 +472,48 @@ mod tests {
                 .await
                 .unwrap();
             let actual = serde_json::to_value(decision).unwrap();
-            assert_eq!(actual, json!(expected), "case {index}");
+            assert_eq!(actual, json!(case.decision), "case {index}");
+            settled += u64::from(case.complete);
+            let goal_usage = budget.usage();
+            let turn_usage = cell
+                .state
+                .lock()
+                .await
+                .thread
+                .turns
+                .last()
+                .unwrap()
+                .usage
+                .clone()
+                .unwrap_or_default();
+            let expected = (7 * settled, 3 * settled, settled);
+            assert_eq!(
+                (
+                    goal_usage.input_tokens,
+                    goal_usage.output_tokens,
+                    goal_usage.cached_input_tokens
+                ),
+                expected,
+                "Goal case {index}"
+            );
+            assert_eq!(
+                (
+                    turn_usage.input_tokens,
+                    turn_usage.output_tokens,
+                    turn_usage.cached_input_tokens
+                ),
+                expected,
+                "Turn case {index}"
+            );
+            assert_eq!(
+                goal_usage.accounting_complete, case.complete,
+                "Goal case {index}"
+            );
+            assert_eq!(
+                goal_usage.unknown_requests,
+                u64::from(!case.complete),
+                "Goal case {index}"
+            );
         }
         let caps = reviewer.observed_caps.lock().unwrap().clone();
         assert!(

@@ -138,7 +138,7 @@ fn add_navigation_guidance(name: &str, args: &Value, value: &mut Value) {
     {
         // 原错误保持不变；补充外部宿主路径需要逐次携带 permissionRequest 的边界说明。
         value["guidance"] = json!(
-            "External host path is outside this call's read scope (or denied by OS permissions). Pass permissionRequest with existing directory readRoots and a concrete justification on each external read_file/search_files call; operation grants apply only to that single call."
+            "Check the path and its OS permissions. If it is outside this call's read scope and additional access is allowed, pass permissionRequest with the required existing directory in readRoots and a concrete justification. The grant applies only to this call and cannot override OS permissions."
         );
     }
 }
