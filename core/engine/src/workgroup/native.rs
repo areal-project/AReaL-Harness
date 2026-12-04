@@ -256,6 +256,9 @@ impl Model for SharedModel {
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
     }
+    fn max_request_bytes(&self) -> Option<usize> {
+        self.inner.max_request_bytes()
+    }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream> {
         self.chat(messages, vec![]).await
     }
@@ -576,6 +579,9 @@ impl Model for ProgressModel {
     }
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
+    }
+    fn max_request_bytes(&self) -> Option<usize> {
+        self.inner.max_request_bytes()
     }
     fn load(&self) -> Option<ModelLoad> {
         self.inner.load()

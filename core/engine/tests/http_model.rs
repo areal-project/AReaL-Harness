@@ -1069,6 +1069,48 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
             assert_eq!(actual_effort, effort);
             assert_eq!(actual_output, output);
         }
+        // 未显式配置摘要上限时沿用 min(max_output_tokens, 16384) 保护摘要输入空间；显式配置 >16k 时允许突破 16384，且始终受 Goal cap 约束。
+        for (max_out, summary_out, expected_cap, expected_wire, goal_cap) in [
+            (Some(32768), None, 16384, 16384, None),
+            (Some(16384), Some(32768), 32768, 32768, None),
+            (Some(32768), Some(49152), 49152, 1024, Some(1024)),
+        ] {
+            let large_summary = HttpModel::with_protocol(
+                format!("http://{address}/"),
+                "fixture".into(),
+                None,
+                protocol,
+            )
+            .unwrap()
+            .with_options(ModelOptions {
+                max_output_tokens: max_out,
+                summary_max_output_tokens: summary_out,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(
+                large_summary.capabilities().summary_output_tokens,
+                Some(expected_cap)
+            );
+            let events = large_summary
+                .chat_limited(
+                    vec![Message::text("user", "work")],
+                    vec![],
+                    RequestPurpose::Summary,
+                    goal_cap,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            assert!(events.iter().all(Result::is_ok));
+            let request = rx.recv().await.unwrap();
+            let actual_output = match protocol {
+                ModelProtocol::ChatCompletions => &request["max_completion_tokens"],
+                ModelProtocol::Responses => &request["max_output_tokens"],
+            };
+            assert_eq!(actual_output, expected_wire);
+        }
     }
     server.abort();
 }

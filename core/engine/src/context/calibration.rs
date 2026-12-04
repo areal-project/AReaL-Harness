@@ -45,6 +45,7 @@ pub(crate) struct ContextRequest<'a> {
     pub tools: &'a [Value],
     pub raw_tokens: usize,
     pub estimated_tokens: usize,
+    pub unpadded_tokens: usize,
     pub previous_usage: Option<(usize, u64)>,
     calibration: Option<&'a UsageCalibration>,
 }
@@ -57,11 +58,18 @@ impl<'a> ContextRequest<'a> {
         calibration: Option<&'a UsageCalibration>,
     ) -> Self {
         let previous_usage = calibration.and_then(|c| c.baseline(messages, tools));
+        let unpadded_tokens = match previous_usage.filter(|(n, _)| *n > 0) {
+            Some((n, actual)) if raw_tokens >= n => usize::try_from(actual)
+                .unwrap_or(usize::MAX)
+                .saturating_add(raw_tokens - n),
+            _ => raw_tokens,
+        };
         Self {
             messages,
             tools,
             raw_tokens,
             estimated_tokens: calibrated(raw_tokens, previous_usage),
+            unpadded_tokens,
             previous_usage,
             calibration,
         }

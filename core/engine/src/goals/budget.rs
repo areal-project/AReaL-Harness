@@ -576,6 +576,9 @@ impl Model for MeteredModel {
     fn capabilities(&self) -> ModelCapabilities {
         self.inner.capabilities()
     }
+    fn max_request_bytes(&self) -> Option<usize> {
+        self.inner.max_request_bytes()
+    }
     fn load(&self) -> Option<ModelLoad> {
         self.inner.load()
     }

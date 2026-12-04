@@ -381,6 +381,7 @@ impl Engine {
         let mut previous_usage = None;
         let mut preflight_compactions = 0;
         let mut overflow_recovered = false;
+        let mut observed_overflow_ceiling: Option<context::CompactionCeiling> = None;
         let mut group_results = Vec::<Value>::new();
         let mut child_results = Value::Null;
         let mut observed_children = HashSet::new();
@@ -700,7 +701,20 @@ impl Engine {
                     watch.and_then(history::ReceiptWatch::observed),
                 )
             };
-            let context_budget = context::ContextBudget::resolve(&self.limits, model.as_ref())?;
+            let mut context_budget = context::ContextBudget::resolve(&self.limits, model.as_ref())?;
+            if let Some(limit) = observed_overflow_ceiling.and_then(|c| c.max_input_tokens)
+                && (context_budget.window == 0 || limit < context_budget.input_limit)
+            {
+                context_budget.input_limit = limit.max(1024);
+                context_budget.target = (context_budget.input_limit.saturating_mul(3) / 5)
+                    .max(512)
+                    .min(context_budget.input_limit.saturating_sub(1));
+                if context_budget.window == 0 {
+                    context_budget.window = context_budget
+                        .input_limit
+                        .saturating_add(context_budget.reserve);
+                }
+            }
             // model 在本次 generation 内固定。校准只沿原请求前缀传递，压缩/重建时失效。
             let context_request = context::ContextRequest::new(
                 &messages,
@@ -718,13 +732,29 @@ impl Engine {
             let mut compaction_failure = None;
             if side_thread_id.is_none() && preflight_compactions < 2 {
                 let result = self
-                    .compact_context(cell, cancel, overhead, Some(&context_request), false)
+                    .compact_context_with_ceiling(
+                        cell,
+                        cancel,
+                        overhead,
+                        Some(&context_request),
+                        false,
+                        "auto",
+                        observed_overflow_ceiling,
+                    )
                     .await;
-                if let Err(error) = result {
-                    if error.downcast_ref::<context::CompactionFailure>().is_none() {
-                        return Err(error);
+                match result {
+                    Ok(Some(adjusted)) => {
+                        if let Some(ceiling) = observed_overflow_ceiling.as_mut() {
+                            ceiling.max_input_tokens = Some(adjusted);
+                        }
                     }
-                    compaction_failure = Some(error);
+                    Ok(None) => {}
+                    Err(error) => {
+                        if error.downcast_ref::<context::CompactionFailure>().is_none() {
+                            return Err(error);
+                        }
+                        compaction_failure = Some(error);
+                    }
                 }
             }
             {
@@ -747,13 +777,21 @@ impl Engine {
                     if let Some(active) = state.active.as_mut() {
                         active.observation_results.clear();
                     }
-                    preflight_compactions += 1;
+                    if checkpoint_after != checkpoint_before {
+                        preflight_compactions += 1;
+                    }
                     previous_usage = None;
                     model_rounds -= 1;
                     continue 'restart;
                 }
                 // 在同一提交锁下核对组装所基于的历史并完成硬预检；steer 不能插到旧提示之前。
-                if context_budget.window > 0 && calibrated_estimate > context_budget.input_limit {
+                // 摘要失败时仅按“已结算真实前缀 + 保守增量”（扣除 10% 主动触发余量）判定能否继续，避免校准余量误杀仍可装入窗口的任务。
+                let hard_limit_exceeded = if compaction_failure.is_some() {
+                    context_request.unpadded_tokens > context_budget.input_limit
+                } else {
+                    calibrated_estimate > context_budget.input_limit
+                };
+                if context_budget.window > 0 && hard_limit_exceeded {
                     if let Some(error) = compaction_failure {
                         return Err(context::context_overflow(
                             "summary failed and the original full request cannot fit",
@@ -1603,15 +1641,21 @@ impl Engine {
                                 let diagnostic = format!("{blocker}: {error}");
                                 return Err(error.context(diagnostic));
                             }
+                            let overflow_code =
+                                model::terminal_outcome(&error).and_then(|outcome| {
+                                    matches!(
+                                        outcome.code.as_str(),
+                                        "LLM_CONTEXT_WINDOW_EXCEEDED" | "MODEL_REQUEST_TOO_LARGE"
+                                    )
+                                    .then_some(outcome.code)
+                                });
                             if !overflow_recovered
                                 && response_bytes == 0
                                 && calls.is_empty()
                                 && self.limits.context_compaction_enabled
                                 && self.limits.context_auto_compaction
                                 && side_thread_id.is_none()
-                                && model::terminal_outcome(&error).is_some_and(|outcome| {
-                                    outcome.code == "LLM_CONTEXT_WINDOW_EXCEEDED"
-                                })
+                                && let Some(code) = overflow_code
                             {
                                 if !self
                                     .discard_completion(
@@ -1625,12 +1669,50 @@ impl Engine {
                                 {
                                     return Err(error);
                                 }
+                                let mut next_ceiling =
+                                    observed_overflow_ceiling.unwrap_or_default();
+                                if code == "LLM_CONTEXT_WINDOW_EXCEEDED" {
+                                    let compressible = request_estimate.saturating_sub(overhead);
+                                    let shrunk = overhead
+                                        .saturating_add(compressible / 2)
+                                        .max(overhead.saturating_add(384))
+                                        .max(1024);
+                                    next_ceiling.max_input_tokens = Some(
+                                        next_ceiling
+                                            .max_input_tokens
+                                            .map_or(shrunk, |prev| prev.min(shrunk)),
+                                    );
+                                } else {
+                                    let observed_bytes = model
+                                        .max_request_bytes()
+                                        .unwrap_or_else(|| context::message_bytes(&messages));
+                                    let shrunk = (observed_bytes.saturating_mul(3) / 5).max(4096);
+                                    next_ceiling.max_input_bytes = Some(
+                                        next_ceiling
+                                            .max_input_bytes
+                                            .map_or(shrunk, |prev| prev.min(shrunk)),
+                                    );
+                                }
+                                observed_overflow_ceiling = Some(next_ceiling);
                                 overflow_recovered = true;
                                 text_output_bytes = output_before.0;
                                 media_output_bytes = output_before.1;
                                 previous_usage = None;
-                                self.compact_context(cell, cancel, overhead, None, true)
-                                    .await?;
+                                if let Some(adjusted) = self
+                                    .compact_context_with_ceiling(
+                                        cell,
+                                        cancel,
+                                        overhead,
+                                        None,
+                                        true,
+                                        "auto",
+                                        observed_overflow_ceiling,
+                                    )
+                                    .await?
+                                    && let Some(ceiling) = observed_overflow_ceiling.as_mut()
+                                {
+                                    ceiling.max_input_tokens = Some(adjusted);
+                                }
                                 continue 'restart;
                             }
                             // HTTP 解码器会先拒绝收尾轮的零调用额度；保留轮次错误分类和原始预算原因。

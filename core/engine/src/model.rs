@@ -911,6 +911,10 @@ pub trait Model: Send + Sync {
     fn capabilities(&self) -> ModelCapabilities {
         ModelCapabilities::text()
     }
+    /// 返回单次出站请求的序列化字节硬上限；未设限的测试或内存适配器返回 None。
+    fn max_request_bytes(&self) -> Option<usize> {
+        None
+    }
     /// 只有明确声明线协议的适配器才能继承 Provider 原生上下文。
     fn replay_protocol(&self) -> Option<ModelProtocol> {
         None
@@ -1354,6 +1358,13 @@ impl HttpModel {
         self.temperature = temperature;
         Ok(self)
     }
+
+    fn configured_summary_output_tokens(&self) -> u64 {
+        match self.options.summary_max_output_tokens {
+            Some(summary_cap) => summary_cap,
+            None => self.options.max_output_tokens.unwrap_or(16384).min(16384),
+        }
+    }
 }
 
 #[async_trait]
@@ -1510,14 +1521,12 @@ impl Model for HttpModel {
             });
         }
         capabilities.max_output_tokens = self.options.max_output_tokens.map(|n| n as usize);
-        capabilities.summary_output_tokens = Some(
-            self.options
-                .summary_max_output_tokens
-                .unwrap_or(16384)
-                .min(self.options.max_output_tokens.unwrap_or(16384))
-                .min(16384) as usize,
-        );
+        capabilities.summary_output_tokens = Some(self.configured_summary_output_tokens() as usize);
         capabilities
+    }
+
+    fn max_request_bytes(&self) -> Option<usize> {
+        Some(self.options.max_request_bytes)
     }
 
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream> {
@@ -1625,18 +1634,18 @@ impl Model for HttpModel {
             (Some(configured), Some(cap)) => Some(configured.min(cap)),
             (configured, cap) => configured.or(cap),
         };
-        let output_tokens = if matches!(
-            purpose,
-            RequestPurpose::Summary | RequestPurpose::PromptPrediction
-        ) {
-            Some(
+        let output_tokens = match purpose {
+            RequestPurpose::Summary => {
+                let base = self.configured_summary_output_tokens();
+                Some(cap.map_or(base, |cap| base.min(cap)))
+            }
+            RequestPurpose::PromptPrediction => Some(
                 output_tokens
                     .unwrap_or(16384)
                     .min(16384)
                     .min(self.options.summary_max_output_tokens.unwrap_or(16384)),
-            )
-        } else {
-            output_tokens
+            ),
+            RequestPurpose::Solve | RequestPurpose::PermissionReview => output_tokens,
         };
         if let Some(tokens) = output_tokens {
             body[match self.protocol {
