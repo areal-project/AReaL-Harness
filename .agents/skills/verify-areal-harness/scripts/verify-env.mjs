@@ -29,7 +29,7 @@ function usage() {
     [
       "Usage: verify-env.mjs <command> [options]",
       "Commands:",
-      "  launch       [--mode web|desktop|host] [--name <id>] [--evidence <dir>] [--no-model] [--extra-models m1,m2]",
+      "  launch       [--mode web|desktop|host] [--name <id>] [--evidence <dir>] [--no-model] [--extra-models m1,m2] [--live-config <toml> | --live-endpoint <url> --live-model <id> [--live-provider <name>] [--live-protocol <proto>] [--live-api-key-env <ENV>]]",
       "  doctor       --session <session.json> [--skip-build-check]",
       "  approve-web  --session <session.json> <requestId> [--scope observe,submit,approve,manage]",
       "  cli          --session <session.json> -- <areal-args...>",
@@ -111,13 +111,17 @@ async function unlockTree(dir) {
   }
 }
 
-function buildIsolatedEnv(scratch, coreBin, configPath) {
+function buildIsolatedEnv(scratch, coreBin, configPath, { liveApiKeyEnvName = null } = {}) {
   const env = { ...process.env };
   // 清除可能从宿主环境泄露的 AReaL 变量，确保完全隔离。
   for (const key of Object.keys(env)) {
     if (key.startsWith("AREAL_")) delete env[key];
   }
   delete env.ELECTRON_RUN_AS_NODE;
+  // 若显式启用了真实模型模式，仅透传用户指定的单个凭据环境变量（绝不落盘进 session.json 或日志）。
+  if (liveApiKeyEnvName && process.env[liveApiKeyEnvName]?.trim()) {
+    env[liveApiKeyEnvName] = process.env[liveApiKeyEnvName];
+  }
   const noProxy = [env.NO_PROXY, env.no_proxy, "127.0.0.1", "localhost"].filter(Boolean).join(",");
   return {
     ...env,
@@ -238,6 +242,71 @@ async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
           heldResponses.delete(res);
         });
         return;
+      } else if (String(userText).includes("[slow-rich-stream]")) {
+        // 模拟真实大模型 6 秒慢流式输出（含长段落、宽表格、代码块与 Mermaid），用于并发交互回归。
+        const chunks = [
+          "## 慢流式并发压测报告\n\n第一段：正在模拟真实外部模型的多段流式输出，用于验证用户上滑阅读历史时滚动容器不会被强行拉回底部，同时验证输入排队与侧边对话不会撕裂主会话状态。\n\n",
+          "第二段：补充更多上下文行数以确保消息视口产生足够的可滚动高度。\n- 要点 1：流式增量渲染期间禁止抢占用户手动滚动位置。\n- 要点 2：输入框排队消息必须稳定保留并按序触发下一轮。\n- 要点 3：Side Chat 与主线程必须严格隔离各自的 Thread ID。\n\n",
+          "### 关键不变量对照表\n\n| 场景维度 | 0-Token 确定性断言 | 模型 Oracle 裁判 | 状态 |\n| --- | --- | --- | --- |\n| 权限审批 | 批准前磁盘零副作用、批准后真实落盘 | 审批卡片后果可读 | 正常 |\n| 慢流式阅读 | 上滑后 scrollTop 不回弹到底部 | 富文本表格与代码不截断 | 正常 |\n| 排队并发 | 排队行可见且顺序执行不丢稿 | 状态指示诚实无残影 | 正常 |\n\n",
+          "### 示例代码块\n\n```ts\nexport function clamp(value: number, min: number, max: number): number {\n  if (min > max) throw new RangeError('min must be <= max');\n  return Math.min(max, Math.max(min, value));\n}\n\nexport function formatRate(ok: number, total: number): string {\n  return total <= 0 ? '0.0%' : `${((ok / total) * 100).toFixed(1)}%`;\n}\n```\n\n",
+          "### 执行流程图\n\n```mermaid\nflowchart LR\n  A[User Prompt] --> B[Real Host & Core]\n  B --> C{Streaming + Tools}\n  C --> D[Evidence Pack]\n  D --> E[Amnesia Oracle]\n```\n\n",
+          "更多补充说明段落 A：确认长回复在滚动容器中自然延展，刷新页面后能与 Core 权威状态完全对齐。\n\n",
+          "更多补充说明段落 B：确认排队消息不会覆盖当前流式内容，也不会触发重复发送或未定义错误。\n\n",
+          "结论：所有并发流式不变量已输出完成（STREAM_CONCURRENCY_COMPLETE）。\n",
+        ];
+        heldResponses.add(res);
+        let idx = 0;
+        res.write(chunk({ content: chunks[idx] }));
+        idx += 1;
+        const timer = setInterval(() => {
+          if (res.writableEnded || res.destroyed) {
+            clearInterval(timer);
+            heldResponses.delete(res);
+            return;
+          }
+          if (idx < chunks.length) {
+            res.write(chunk({ content: chunks[idx] }));
+            idx += 1;
+          } else {
+            clearInterval(timer);
+            heldResponses.delete(res);
+            res.write(chunk({}, "stop"));
+            res.end("data: [DONE]\n\n");
+          }
+        }, 700);
+        res.once("close", () => {
+          clearInterval(timer);
+          heldResponses.delete(res);
+        });
+        return;
+      } else if (String(userText).includes("[real-edit-clamp]")) {
+        if (toolResults === 0) {
+          res.write(
+            call("r-clamp-1", tools.find((name) => /fs_read|read_file/.test(name)) ?? "fs_read", {
+              path: "src/math.ts",
+            }),
+          );
+        } else if (toolResults === 1) {
+          res.write(
+            call("c-clamp-1", "run_command", {
+              argv: [
+                "node",
+                "-e",
+                "require('fs').appendFileSync('src/math.ts', 'export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));\\n')",
+              ],
+              permissionRequest: {
+                network: true,
+                justification: "向 src/math.ts 写入 clamp 函数并验证磁盘变更。",
+              },
+            }),
+          );
+        } else {
+          res.write(
+            chunk({
+              content: "## 已更新 src/math.ts\n\n已添加 `clamp(v, lo, hi)` 函数并完成落盘验证。",
+            }) + chunk({}, "stop"),
+          );
+        }
       } else if (userText === "切换模型后的引导消息") {
         res.write(chunk({ content: "已使用新模型回复" }) + chunk({}, "stop"));
       } else if (userText === "取消后的继续消息") {
@@ -407,9 +476,21 @@ async function cmdLaunch(flags) {
     { cwd: projectDir },
   );
 
+  const liveConfigPath = typeof flags["live-config"] === "string" ? resolve(flags["live-config"]) : null;
+  const liveEndpoint = typeof flags["live-endpoint"] === "string" ? flags["live-endpoint"].trim() : null;
+  const liveModelId = typeof flags["live-model"] === "string" ? flags["live-model"].trim() : null;
+  const liveProvider = typeof flags["live-provider"] === "string" ? flags["live-provider"].trim() : "live";
+  const liveProtocol = typeof flags["live-protocol"] === "string" ? flags["live-protocol"].trim() : "chat-completions";
+  let liveApiKeyEnvName =
+    typeof flags["live-api-key-env"] === "string" ? flags["live-api-key-env"].trim() : null;
+  const isLiveModel = Boolean(liveConfigPath || liveEndpoint);
+  if (liveEndpoint && !liveModelId) {
+    throw new Error("--live-endpoint requires --live-model <modelId>");
+  }
+
   let model = null;
   const modelLogFile = join(scratch, "model-requests.jsonl");
-  if (!flags["no-model"]) {
+  if (!flags["no-model"] && !isLiveModel) {
     const modelMetaFile = join(scratch, "model.json");
     const child = spawn(
       process.execPath,
@@ -421,17 +502,46 @@ async function cmdLaunch(flags) {
   }
 
   const configPath = join(scratch, "config.toml");
-  const modelEntries = ["fixture", ...extraModels]
-    .map((id) => `{id="${id}",enabled=true}`)
-    .join(",");
-  await writeFile(
-    configPath,
-    model
-      ? `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nname="fixture"\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.port}/v1/chat/completions"\nmodels=[${modelEntries}]\n`
-      : "schema_version=1\n",
-  );
+  let resolvedModelId = model ? "fixture" : null;
+  if (isLiveModel) {
+    if (liveConfigPath) {
+      const tomlContent = await readFile(liveConfigPath, "utf8");
+      if (!liveApiKeyEnvName) {
+        const match = tomlContent.match(/^\s*api_key_env\s*=\s*"([^"]+)"/m);
+        if (match) liveApiKeyEnvName = match[1];
+      }
+      if (!resolvedModelId) {
+        const nameMatch = tomlContent.match(/^\s*name\s*=\s*"([^"]+)"/m);
+        resolvedModelId = liveModelId ?? (nameMatch ? nameMatch[1] : "live");
+      }
+      await writeFile(configPath, tomlContent, { mode: 0o600 });
+    } else {
+      resolvedModelId = liveModelId;
+      const apiKeyLine = liveApiKeyEnvName ? `api_key_env="${liveApiKeyEnvName}"\n` : "";
+      await writeFile(
+        configPath,
+        `schema_version=1\n[model]\ncatalog_version=1\nprovider="${liveProvider}"\nname="${liveModelId}"\n[model.providers.${liveProvider}]\nname="${liveProvider}"\nprotocol="${liveProtocol}"\nendpoint="${liveEndpoint}"\n${apiKeyLine}models=[{id="${liveModelId}",enabled=true}]\n`,
+        { mode: 0o600 },
+      );
+    }
+    if (liveApiKeyEnvName && !process.env[liveApiKeyEnvName]?.trim()) {
+      throw new Error(
+        `Live model mode requires environment variable ${liveApiKeyEnvName} to be set (value is never written to logs or session.json)`,
+      );
+    }
+  } else {
+    const modelEntries = ["fixture", ...extraModels]
+      .map((id) => `{id="${id}",enabled=true}`)
+      .join(",");
+    await writeFile(
+      configPath,
+      model
+        ? `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nname="fixture"\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.port}/v1/chat/completions"\nmodels=[${modelEntries}]\n`
+        : "schema_version=1\n",
+    );
+  }
 
-  const env = buildIsolatedEnv(scratch, coreBin, configPath);
+  const env = buildIsolatedEnv(scratch, coreBin, configPath, { liveApiKeyEnvName });
   let electronPid = null;
   let sourcePid = null;
   let sourceId = null;
@@ -530,6 +640,10 @@ async function cmdLaunch(flags) {
     sessionFile,
     projectDir,
     configPath,
+    modelMode: isLiveModel ? "live" : model ? "fixture" : "none",
+    modelId: resolvedModelId,
+    liveProvider: isLiveModel ? liveProvider : null,
+    liveApiKeyEnvName: isLiveModel ? liveApiKeyEnvName : null,
     modelPort: model?.port ?? null,
     modelPid: model?.pid ?? null,
     modelLogFile,
@@ -592,6 +706,9 @@ function sessionEnv(session) {
     if (key.startsWith("AREAL_")) delete env[key];
   }
   delete env.ELECTRON_RUN_AS_NODE;
+  if (session?.liveApiKeyEnvName && process.env[session.liveApiKeyEnvName]?.trim()) {
+    env[session.liveApiKeyEnvName] = process.env[session.liveApiKeyEnvName];
+  }
   return { ...env, ...session.env };
 }
 
