@@ -123,6 +123,10 @@ pub fn execute(request: FileHelperRequest) -> Result<Value> {
         })
         .collect::<Result<_>>()?;
     let create_parents = matches!(request.command, FileCommand::StageFileChunk { .. });
+    let writes_file = matches!(
+        request.command,
+        FileCommand::Write { .. } | FileCommand::CommitFile { .. }
+    );
     let mut parent = root;
     for part in parts.iter().take(parts.len().saturating_sub(1)) {
         if create_parents {
@@ -131,7 +135,18 @@ pub fn execute(request: FileHelperRequest) -> Result<Value> {
                 Err(error) => return Err(io(error)),
             }
         }
-        parent = directory(&parent, part)?;
+        parent = directory(&parent, part).map_err(|error| {
+            if writes_file && error.code == ErrorCode::NotFound {
+                Error::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "filesystem operation failed: parent directory '{part}' does not exist; create parent directories first"
+                    ),
+                )
+            } else {
+                error
+            }
+        })?;
     }
     let name = parts.last().copied().unwrap_or(".");
     match request.command {
@@ -319,7 +334,10 @@ fn expected(parent: &File, name: &str, expectation: &ExpectedFile) -> Result<u32
     match expectation {
         ExpectedFile::Absent => match fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
             Err(rustix::io::Errno::NOENT) => Ok(0o600),
-            Ok(_) => Err(conflict()),
+            Ok(_) => Err(Error::new(
+                ErrorCode::Conflict,
+                "file already exists; read the existing file before updating",
+            )),
             Err(error) => Err(io(error)),
         },
         ExpectedFile::Sha256 { value } => {

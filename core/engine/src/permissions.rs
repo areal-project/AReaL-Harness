@@ -313,6 +313,7 @@ impl Engine {
                     return "allow";
                 }
             }
+            // 纯 Core 目录检索与编排容器不直接执行宿主 I/O，实际读写与命令权限由各叶子调用独立校验。
             tools::Backend::Core
                 if matches!(
                     tool,
@@ -329,6 +330,9 @@ impl Engine {
                         | "task_state"
                         | "goal_read"
                         | "goal_update"
+                        | "tool_search"
+                        | "edit_files"
+                        | "tool_program"
                 ) =>
             {
                 return "allow";
@@ -659,6 +663,25 @@ mod tests {
                         "ask",
                         "other Core tools must not be implicitly approved"
                     );
+                    assert_eq!(
+                        engine
+                            .permission_action(&cell, "tool_search", &json!({}))
+                            .await,
+                        "allow",
+                        "{preset:?}/tool_search pure Core discovery must not require approval"
+                    );
+                    cell.bindings.write().await.registry =
+                        tools::registry::Registry::new(true, &tools::ToolExtensions::default())
+                            .unwrap();
+                    for orchestration_tool in ["edit_files", "tool_program"] {
+                        assert_eq!(
+                            engine
+                                .permission_action(&cell, orchestration_tool, &json!({}))
+                                .await,
+                            "allow",
+                            "{preset:?}/{orchestration_tool} pure Core orchestration must delegate approval to leaf operations"
+                        );
+                    }
                 }
                 engine.shutdown().await;
             }

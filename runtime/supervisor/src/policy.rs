@@ -93,15 +93,21 @@ impl Workspace {
     }
     pub fn resolve(&self, uri: &str) -> Result<PathBuf> {
         let (root, relative) = self.relative(uri)?;
-        let path = root
-            .join(relative)
-            .canonicalize()
-            .map_err(|_| Error::new(ErrorCode::NotFound, "workspace path does not exist"))?;
+        let path = root.join(relative).canonicalize().map_err(|_| {
+            Error::new(
+                ErrorCode::NotFound,
+                format!(
+                    "workspace path does not exist: {uri} (scope roots and cwd must be existing directories; request an existing parent directory when creating or checking a child path)"
+                ),
+            )
+        })?;
         if !path.starts_with(root) {
             return Err(denied("resolved path escapes the configured workspace"));
         }
         if !path.is_dir() {
-            return Err(invalid("scope roots and cwd must be directories"));
+            return Err(invalid(&format!(
+                "scope roots and cwd must be directories: {uri}"
+            )));
         }
         Ok(path)
     }
@@ -282,5 +288,37 @@ mod scratch_tests {
         std::fs::rename(&scratch, &old).unwrap();
         std::fs::create_dir(&scratch).unwrap();
         assert!(w.validate().is_err());
+    }
+
+    #[test]
+    fn missing_or_file_scope_root_names_exact_uri_and_existing_directory_requirement() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("README.md"), "fixture").unwrap();
+        let mut w = Workspace::new(&repo).unwrap();
+        w.full_access = true;
+
+        let missing_uri = format!(
+            "workspace://host{}/missing-node_modules",
+            repo.canonicalize().unwrap().display()
+        );
+        let missing = w.resolve(&missing_uri).unwrap_err();
+        assert_eq!(missing.code, ErrorCode::NotFound);
+        assert!(
+            missing.message.contains("workspace path does not exist")
+                && missing.message.contains(&missing_uri)
+                && missing.message.contains("existing parent directory"),
+            "unexpected message: {}",
+            missing.message
+        );
+
+        let file_err = w.resolve("workspace://repo/README.md").unwrap_err();
+        assert_eq!(file_err.code, ErrorCode::InvalidArgument);
+        assert!(
+            file_err.message.contains("workspace://repo/README.md"),
+            "unexpected message: {}",
+            file_err.message
+        );
     }
 }

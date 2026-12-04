@@ -1628,7 +1628,9 @@ impl Model for HttpModel {
         }
         if let Some(effort) = if matches!(
             purpose,
-            RequestPurpose::Summary | RequestPurpose::PromptPrediction
+            RequestPurpose::Summary
+                | RequestPurpose::PromptPrediction
+                | RequestPurpose::PermissionReview
         ) {
             self.options
                 .summary_reasoning_effort

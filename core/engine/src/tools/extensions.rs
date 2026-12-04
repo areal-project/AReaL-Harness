@@ -571,15 +571,11 @@ impl Invocation<'_> {
     }
 
     fn failure(&self, arguments: &Value, error: rt::Error) -> Value {
-        let create_conflict = matches!(self.entry.backend, Backend::Builtin)
-            && self.call.name == "fs_write"
-            && arguments.get("expectedSha256") == Some(&Value::Null)
-            && error.code == rt::ErrorCode::Conflict;
         let mut value = json!({"error":error});
-        if create_conflict {
-            value["hint"] = json!(
-                "expectedSha256=null creates a new file. Read the existing file with fs_read, then use its full-file sha256 for fs_write or fs_apply_patches. Do not retry creation or overwrite without a fresh hash."
-            );
+        if let Some(hint) =
+            creation_conflict_hint(&self.entry.backend, &self.call.name, arguments, &error)
+        {
+            value["hint"] = json!(hint);
         }
         value
     }
@@ -762,6 +758,7 @@ impl Invocation<'_> {
                     file_before::prepare(self, &runtime.client, command).await?;
                 }
                 let mut verification_receipt = None;
+                let mut restricted_command_scope = false;
                 if let Request::Command(command) = &mut request {
                     if effective.get("stdinOpen").is_none() && call.name == "run_command" {
                         command.stdin_open = !self.engine.limits.command_stdin_closed;
@@ -778,6 +775,11 @@ impl Invocation<'_> {
                         .client
                         .call("scope.get", json!({"scopeId":self.execution_scope()}))
                         .await?;
+                    restricted_command_scope = !scope
+                        .write_roots
+                        .iter()
+                        .any(|root| root == "workspace://host")
+                        || scope.network == rt::NetworkRequest::Deny;
                     command.timeout_ms = command.timeout_ms.min(scope.limits.wall_time_ms);
                     if call.name == "verify_command" {
                         let scratch = self.engine.command_scratch(self.cell).ok_or_else(|| {
@@ -886,6 +888,9 @@ impl Invocation<'_> {
                         )
                         .await;
                     }
+                }
+                if !success && self.call.name == "run_command" {
+                    add_command_sandbox_guidance(&mut result, restricted_command_scope);
                 }
                 return Ok((success, result));
             }
@@ -1338,4 +1343,106 @@ pub(super) fn content_items(value: &Value) -> Vec<Value> {
         items.push(json!({"type":"inputText","text":structured.to_string()}));
     }
     items
+}
+
+fn creation_conflict_hint(
+    backend: &Backend,
+    tool: &str,
+    arguments: &Value,
+    error: &rt::Error,
+) -> Option<&'static str> {
+    if !matches!(backend, Backend::Builtin) || error.code != rt::ErrorCode::Conflict {
+        return None;
+    }
+    if tool == "fs_create" {
+        return Some(
+            "fs_create only creates absent files and never overwrites. Read the existing file with read_file or fs_read, then update it with fs_apply_patches or fs_write.",
+        );
+    }
+    if tool == "fs_write" && arguments.get("expectedSha256") == Some(&Value::Null) {
+        return Some(
+            "expectedSha256=null creates a new file. Read the existing file with fs_read, then use its full-file sha256 for fs_write or fs_apply_patches. Do not retry creation or overwrite without a fresh hash.",
+        );
+    }
+    None
+}
+
+// 保留 Runtime 的 sandboxDenied 退出事实不变；仅在受限作用域出现典型沙箱报错时补充排障指引。
+fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool) {
+    if !restricted_scope {
+        return;
+    }
+    let stdout = result["stdout"].as_str().unwrap_or("");
+    let stderr = result["stderr"].as_str().unwrap_or("");
+    let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
+    if has("xcode-select: error:") || has("xcrun: error:") {
+        result["guidance"] = json!(
+            "macOS /usr/bin developer shims (such as /usr/bin/python3) invoke xcrun/xcode-select, which are blocked in restricted sandboxes. Invoke python3, git, or cc via PATH (already resolved by Runtime) instead of /usr/bin shims."
+        );
+    } else if has("Operation not permitted") {
+        result["guidance"] = json!(
+            "This command ran in a restricted sandbox scope (sandboxDenied stays false for per-syscall OS denials). Shared /tmp is unwritable—use $TMPDIR for temporary files. External directories (including cd or git -C targets) require permissionRequest with existing directory roots on each run_command call; operation grants apply only to that single call."
+        );
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    use super::*;
+
+    #[test]
+    fn creation_conflict_hint_covers_fs_create_and_null_sha_fs_write_only() {
+        let conflict = rt::Error::new(rt::ErrorCode::Conflict, "file already exists");
+        assert!(
+            creation_conflict_hint(
+                &Backend::Builtin,
+                "fs_create",
+                &json!({"path":"a"}),
+                &conflict
+            )
+            .is_some_and(|h| h.contains("fs_create only creates absent files"))
+        );
+        assert!(
+            creation_conflict_hint(
+                &Backend::Builtin,
+                "fs_write",
+                &json!({"path":"a","expectedSha256":null}),
+                &conflict
+            )
+            .is_some_and(|h| h.contains("expectedSha256=null"))
+        );
+        assert!(
+            creation_conflict_hint(
+                &Backend::Builtin,
+                "fs_write",
+                &json!({"path":"a","expectedSha256":"a".repeat(64)}),
+                &conflict
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn command_sandbox_guidance_preserves_exit_facts_and_scopes_to_restricted_runs() {
+        let mut xcrun = json!({"sandboxDenied":false,"stdout":"","stderr":"xcode-select: error: unable to read data link at '/var/select/developer_dir'"});
+        add_command_sandbox_guidance(&mut xcrun, true);
+        assert_eq!(xcrun["sandboxDenied"], false);
+        assert!(xcrun["guidance"].as_str().unwrap().contains("PATH"));
+
+        let mut eperm = json!({"sandboxDenied":false,"stdout":"","stderr":"PermissionError: [Errno 1] Operation not permitted: '/tmp/pkgset.json'"});
+        add_command_sandbox_guidance(&mut eperm, true);
+        assert_eq!(eperm["sandboxDenied"], false);
+        assert!(
+            eperm["guidance"].as_str().unwrap().contains("$TMPDIR")
+                && eperm["guidance"]
+                    .as_str()
+                    .unwrap()
+                    .contains("permissionRequest")
+        );
+
+        let mut unrestricted = eperm.clone();
+        unrestricted.as_object_mut().unwrap().remove("guidance");
+        add_command_sandbox_guidance(&mut unrestricted, false);
+        assert!(unrestricted.get("guidance").is_none());
+    }
 }
