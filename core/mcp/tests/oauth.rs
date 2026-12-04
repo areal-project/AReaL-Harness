@@ -754,7 +754,7 @@ async fn cross_process_refresh_serializes() {
     let spawn = || {
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command
-            .args(["--exact", "refresh_process_entry", "--ignored"])
+            .args(["--exact", "oauth::refresh_process_entry", "--ignored"])
             .env("MCP_TEST_AUTH_ROOT", &root)
             .env("MCP_TEST_ENDPOINT", format!("{}/mcp", state.base))
             .env(

@@ -8,8 +8,7 @@ use tokio::{
     time::timeout,
 };
 
-#[path = "../../../tests/support/proxy.rs"]
-mod proxy;
+use crate::proxy;
 
 #[tokio::test]
 async fn model_requests_use_proxy_environment() {
@@ -120,7 +119,7 @@ async fn model_requests_use_proxy_environment() {
         });
         let output = timeout(
             Duration::from_secs(20),
-            proxy::child("model_requests_use_proxy_environment")
+            proxy::child("model_proxy::model_requests_use_proxy_environment")
                 .env("AREAL_TEST_PROXY_ENDPOINT", endpoint)
                 .env(variable, &proxy.url)
                 .env("no_proxy", if bypass { hostname } else { "" })
