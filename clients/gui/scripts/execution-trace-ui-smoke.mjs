@@ -95,7 +95,7 @@ try {
   await page.locator('[data-trajectory-turn="recent"]').waitFor();
   await page.locator('[data-trajectory-turn="old"]').waitFor();
   const interrupted = page.locator('[data-trajectory-turn="old"]');
-  await interrupted.getByText("已收到本轮的停止请求。", { exact: true }).waitFor();
+  await interrupted.getByText("本轮已停止。", { exact: true }).waitFor();
   await interrupted.getByText("异常 0", { exact: true }).waitFor();
   assert.equal(await interrupted.getByRole("alert").count(), 0);
   report.checks.push("typed stop receipt stays inspectable without a failure alert");

@@ -54,6 +54,14 @@ export function useWorkbenchSurfaces(
     } else requestNavigation(() => updateSettingsOpen(false));
   };
   const previousSettingsOpen = useRef(settingsOpen);
+  const focusRestoredTrigger = (element: HTMLElement) => {
+    // 关闭设置弹窗回焦触发按钮时抑制焦点触发的 Tooltip，避免关闭后左下角滞留提示。
+    element.dataset.suppressFocusTooltip = "true";
+    element.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      delete element.dataset.suppressFocusTooltip;
+    });
+  };
   const restoreSettingsFocus = () => {
     if (previousSettingsOpen.current === settingsOpen) return;
     previousSettingsOpen.current = settingsOpen;
@@ -68,14 +76,18 @@ export function useWorkbenchSurfaces(
             ? document.querySelector<HTMLElement>('[data-testid="chat-input"]')
             : null;
         if (target) {
-          target.focus({ preventScroll: true });
+          focusRestoredTrigger(target);
           return;
         }
       }
       const selector = settingsOpen
         ? '[aria-label="设置导航"] [aria-current="page"]'
         : '[aria-label="设置"], [aria-label="展开侧栏"]';
-      document.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
+      const fallback = document.querySelector<HTMLButtonElement>(selector);
+      if (fallback) {
+        if (settingsOpen) fallback.focus({ preventScroll: true });
+        else focusRestoredTrigger(fallback);
+      }
     });
     return () => cancelAnimationFrame(frame);
   };

@@ -56,6 +56,8 @@ const specificActions: Readonly<Record<string, string>> = {
   agent_spawn_configured: "创建子智能体",
   agent_wait: "等待子智能体",
   agent_wait_any: "等待子智能体",
+  tool_program: "批量执行操作",
+  tool_search: "查找工具",
 };
 function hasToolImage(item: Data): boolean {
   return (
@@ -95,6 +97,8 @@ const specificVerbs: Readonly<Record<string, string>> = {
   agent_spawn_configured: "agentSpawn",
   agent_wait: "agentWait",
   agent_wait_any: "agentWait",
+  tool_program: "program",
+  tool_search: "toolSearch",
 };
 export function toolVerb(item: Data): string {
   if (hasToolImage(item)) return "image";
@@ -118,6 +122,7 @@ const exploreTools = new Set([
   "plan_read",
   "fs_list",
   "search_files",
+  "tool_search",
 ]);
 /**
  * 工具所属的工作阶段（CONV-ACTIVITY-01）：只读的读取、搜索、列目录、读技能/计划合为“探索”，
@@ -128,6 +133,7 @@ export function activityStage(item: Data): string {
   if (hasToolImage(item)) return "查看图片";
   if (exploreTools.has(item.tool)) return "探索";
   if (item.tool === "browser_v1") return "使用浏览器";
+  if (item.tool === "tool_program") return "批量执行操作";
   if (Object.hasOwn(specificActions, item.tool) && item.tool.startsWith("agent_"))
     return specificActions[item.tool];
   const { kind } = toolPresentation(item);
@@ -214,7 +220,14 @@ export function activityRunLabel(
   const failures = views.filter(
     ({ item, view }) => view.failed && !missingFileProbe(item, turnStatus),
   ).length;
-  const phrases = activityRunStages(run).map((stage) => {
+  // 等待审批的工具尚未开始执行，不纳入过去式阶段短语，避免批准前误报“已修改文件”或“已运行命令”。
+  const executedItems = views
+    .filter(({ view }) => view.state !== "awaiting")
+    .map(({ item }) => item);
+  if (executedItems.length === 0) {
+    return t("chat.progress.awaiting");
+  }
+  const phrases = activityRunStages({ items: executedItems }).map((stage) => {
     if (stageRank(stage) === 0) {
       const paths = new Set(
         views
@@ -231,7 +244,7 @@ export function activityRunLabel(
     const runKey = STAGE_RUN_KEY[stage];
     if (runKey) return t(runKey, { tense: "done" });
     return toolActionText(
-      run.items.find((item) => activityStage(item) === stage)!,
+      executedItems.find((item) => activityStage(item) === stage)!,
       "done",
       t,
     );
@@ -275,6 +288,20 @@ function missingFileProbe(item: Data, turnStatus?: string): boolean {
     return false;
   try {
     return JSON.parse(part.text)?.error?.code === "NOT_FOUND";
+  } catch {
+    return false;
+  }
+}
+
+/** 用户在权限审批卡主动点击拒绝产生的回执（tool approval denied），区别于策略拦截与执行失败。 */
+function isApprovalDenied(item: Data): boolean {
+  if (item.success !== false && item.status !== "failed") return false;
+  const [part] = recordItems(item.contentItems);
+  if ((part?.type !== "inputText" && part?.type !== "text") || typeof part.text !== "string")
+    return false;
+  try {
+    const err = JSON.parse(part.text)?.error;
+    return err?.code === "PERMISSION_DENIED" && err?.message === "tool approval denied";
   } catch {
     return false;
   }
@@ -340,9 +367,11 @@ export function toolPresentation(item: Data) {
       result.stopReason == null &&
       item.success !== false &&
       !["failed", "error"].includes(outcome));
+  const denied = isApprovalDenied(item);
   const unsettled =
     item.processUnsettled || result.state === "unknown" || ["unknown", "pending"].includes(outcome);
   const failed =
+    !denied &&
     !stopped &&
     !unsettled &&
     (result.stopReason != null ||
@@ -415,13 +444,15 @@ export function toolPresentation(item: Data) {
       ? "awaiting"
       : running
         ? "running"
-        : failed
-          ? "failed"
-          : unsettled
-            ? "unsettled"
-            : stopped
-              ? "stopped"
-              : "completed",
+        : denied
+          ? "denied"
+          : failed
+            ? "failed"
+            : unsettled
+              ? "unsettled"
+              : stopped
+                ? "stopped"
+                : "completed",
     // 文件与目录类行只显示末段名称，完整路径在悬停提示里。
     path:
       ["read", "edit", "list"].includes(kind) && typeof (args.path ?? args.file_path) === "string"
@@ -431,13 +462,15 @@ export function toolPresentation(item: Data) {
       ? "等待你批准"
       : running
         ? "执行中"
-        : failed
-          ? "失败"
-          : unsettled
-            ? "结果待确认"
-            : stopped
-              ? "已停止"
-              : "已完成",
+        : denied
+          ? "已拒绝"
+          : failed
+            ? "失败"
+            : unsettled
+              ? "结果待确认"
+              : stopped
+                ? "已停止"
+                : "已完成",
     unsettled,
   };
 }
@@ -730,7 +763,12 @@ export function executionSegments(
   }
   return result;
 }
-export function progressGroups(segments: Data[], turnId: string, legacyReplyId?: string) {
+export function progressGroups(
+  segments: Data[],
+  turnId: string,
+  legacyReplyId?: string,
+  terminalReplyId?: string,
+) {
   const groups: { id: string; progress: boolean; entries: { item: Data; index: number }[] }[] = [];
   let boundary = turnId;
   let group: (typeof groups)[number] | undefined;
@@ -757,8 +795,8 @@ export function progressGroups(segments: Data[], turnId: string, legacyReplyId?:
       item.type !== "userMessage" &&
       item.type !== "agentMedia" &&
       (item.type !== "agentMessage" ||
-        item.phase === "commentary" ||
-        (!!legacyReplyId && item.id !== legacyReplyId));
+        ((!terminalReplyId || item.id !== terminalReplyId) &&
+          (item.phase === "commentary" || (!!legacyReplyId && item.id !== legacyReplyId))));
     if (progress && group) group.entries.push({ item, index });
     else {
       const next = {

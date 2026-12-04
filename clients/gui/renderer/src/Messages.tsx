@@ -1209,7 +1209,20 @@ export function Messages({
                   const hasReadingSummary = hasFinal || !!legacyReply;
                   // 带phase与旧快照共用同一过程总组；从运行期起保留挂载，
                   // 完成收敛只隐藏内容，不重置工具详情或改变历史顺序。
-                  const groups = progressGroups(segments, turn.id, legacyReply?.id);
+                  // 非运行终态（如 interrupted）若无 final_answer，则将末尾部分正文留在过程组外，
+                  // 避免纯文本中断轮次把半截答复误包进展开态 TurnProgress。
+                  const terminalReplyId =
+                    finalMessage?.id ??
+                    legacyReply?.id ??
+                    (turn.status !== "inProgress" && !pendingInput
+                      ? responseMessage?.id
+                      : undefined);
+                  const groups = progressGroups(
+                    segments,
+                    turn.id,
+                    legacyReply?.id,
+                    terminalReplyId,
+                  );
                   const firstProgress = groups.findIndex(
                     (group) => group.progress && hasVisibleProgressEntries(group.entries),
                   );

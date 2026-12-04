@@ -161,6 +161,15 @@ export function hasTraceProgressSteps(turn: Data): boolean {
   const steps = traceProgressSteps(turn);
   if (steps.length === 0) return false;
   if (turn.status === "inProgress") return true;
+  // 纯文本中断轮次仅有单条非失败模型轨迹，中断终态已由分隔提示表达，不额外展开空过程区。
+  if (
+    turn.status === "interrupted" &&
+    steps.length === 1 &&
+    steps[0].kind === "model" &&
+    steps[0].status !== "failed"
+  ) {
+    return false;
+  }
   return (
     steps.length > 1 || steps.some((step) => step.status !== "completed" || step.kind !== "model")
   );

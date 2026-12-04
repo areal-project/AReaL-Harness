@@ -16,8 +16,8 @@ export const conversationMessages = {
   "chat.activity.thinking": { "zh-CN": "正在思考…", en: "Thinking…" },
   "chat.activity.action": {
     "zh-CN":
-      "{tense, select, running {正在} done {已} other {}}{verb, select, stat {检查文件状态} environment {查看运行环境} read {读取} edit {编辑} create {创建} search {搜索} list {列出} command {运行} wait {等待} skillRead {读取 Skills} planRead {读取计划} readProcess {读取进程输出} terminateProcess {停止进程} browser {使用浏览器} agentSpawn {创建子代理} agentWait {等待子代理} image {查看图片} other {调用 {name}}}",
-    en: "{tense, select, running {{verb, select, stat {Checking file status} environment {Inspecting environment} read {Reading} edit {Editing} create {Creating} search {Searching} list {Listing} command {Running} wait {Waiting} skillRead {Reading skill} planRead {Reading plan} readProcess {Reading process output} terminateProcess {Stopping process} browser {Using browser} agentSpawn {Creating subagent} agentWait {Waiting for subagent} image {Viewing image} other {Calling {name}}}} other {{verb, select, stat {Checked file status} environment {Inspected environment} read {Read} edit {Edited} create {Created} search {Searched} list {Listed} command {Ran} wait {Waited} skillRead {Read skill} planRead {Read plan} readProcess {Read process output} terminateProcess {Stopped process} browser {Used browser} agentSpawn {Created subagent} agentWait {Waited for subagent} image {Viewed image} other {Called {name}}}}}",
+      "{tense, select, running {正在} done {已} other {}}{verb, select, stat {检查文件状态} environment {查看运行环境} read {读取} edit {编辑} create {创建} search {搜索} list {列出} command {运行} wait {等待} skillRead {读取 Skills} planRead {读取计划} readProcess {读取进程输出} terminateProcess {停止进程} browser {使用浏览器} agentSpawn {创建子代理} agentWait {等待子代理} program {批量执行操作} toolSearch {查找工具} image {查看图片} other {调用 {name}}}",
+    en: "{tense, select, running {{verb, select, stat {Checking file status} environment {Inspecting environment} read {Reading} edit {Editing} create {Creating} search {Searching} list {Listing} command {Running} wait {Waiting} skillRead {Reading skill} planRead {Reading plan} readProcess {Reading process output} terminateProcess {Stopping process} browser {Using browser} agentSpawn {Creating subagent} agentWait {Waiting for subagent} program {Running batch actions} toolSearch {Searching tools} image {Viewing image} other {Calling {name}}}} other {{verb, select, stat {Checked file status} environment {Inspected environment} read {Read} edit {Edited} create {Created} search {Searched} list {Listed} command {Ran} wait {Waited} skillRead {Read skill} planRead {Read plan} readProcess {Read process output} terminateProcess {Stopped process} browser {Used browser} agentSpawn {Created subagent} agentWait {Waited for subagent} program {Ran batch actions} toolSearch {Searched tools} image {Viewed image} other {Called {name}}}}}",
   },
   "chat.activity.run.explore": {
     "zh-CN": "{tense, select, running {正在探索} other {已探索}}",
@@ -57,8 +57,8 @@ export const conversationMessages = {
   },
   "chat.activity.status": {
     "zh-CN":
-      "{state, select, awaiting {等待你批准} running {执行中} failed {失败} unsettled {结果待确认} stopped {已停止} other {已完成}}",
-    en: "{state, select, awaiting {Waiting for your approval} running {Running} failed {Failed} unsettled {Result unconfirmed} stopped {Stopped} other {Completed}}",
+      "{state, select, awaiting {等待你批准} running {执行中} denied {已拒绝} failed {失败} unsettled {结果待确认} stopped {已停止} other {已完成}}",
+    en: "{state, select, awaiting {Waiting for your approval} running {Running} denied {Denied} failed {Failed} unsettled {Result unconfirmed} stopped {Stopped} other {Completed}}",
   },
   "chat.activity.stillRunning": { "zh-CN": "仍在运行", en: "Still running" },
   "chat.activity.turnFailed": { "zh-CN": "回合失败", en: "Turn failed" },

@@ -279,6 +279,50 @@ async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
           heldResponses.delete(res);
         });
         return;
+      } else if (String(userText).includes("[real-cmd-reject]")) {
+        if (toolResults === 0) {
+          res.write(
+            call("c-reject-1", "run_command", {
+              argv: [
+                "node",
+                "-e",
+                "require('fs').writeFileSync('approval-rejected.txt', 'rejected-marker-value\\n')",
+              ],
+              permissionRequest: {
+                network: true,
+                justification: "申请执行受限命令写入 approval-rejected.txt（用于验证拒绝审批）。",
+              },
+            }),
+          );
+        } else {
+          res.write(
+            chunk({
+              content: "收到，该受限命令审批已被拒绝，已中止执行且未写入 `approval-rejected.txt`。",
+            }) + chunk({}, "stop"),
+          );
+        }
+      } else if (String(userText).includes("[real-cmd-approve]")) {
+        if (toolResults === 0) {
+          res.write(
+            call("c-approve-1", "run_command", {
+              argv: [
+                "node",
+                "-e",
+                "require('fs').writeFileSync('approval-accepted.txt', 'approved-marker-value\\n')",
+              ],
+              permissionRequest: {
+                network: true,
+                justification: "申请执行受限命令写入 approval-accepted.txt（用于验证允许审批）。",
+              },
+            }),
+          );
+        } else {
+          res.write(
+            chunk({
+              content: "受限命令审批已通过，已写入 `approval-accepted.txt`（approved-marker-value）。",
+            }) + chunk({}, "stop"),
+          );
+        }
       } else if (String(userText).includes("[real-edit-clamp]")) {
         if (toolResults === 0) {
           res.write(
@@ -520,7 +564,7 @@ async function cmdLaunch(flags) {
       const apiKeyLine = liveApiKeyEnvName ? `api_key_env="${liveApiKeyEnvName}"\n` : "";
       await writeFile(
         configPath,
-        `schema_version=1\n[model]\ncatalog_version=1\nprovider="${liveProvider}"\nname="${liveModelId}"\n[model.providers.${liveProvider}]\nname="${liveProvider}"\nprotocol="${liveProtocol}"\nendpoint="${liveEndpoint}"\n${apiKeyLine}models=[{id="${liveModelId}",enabled=true}]\n`,
+        `schema_version=1\n[model]\ncatalog_version=1\nprovider="${liveProvider}"\nname="${liveModelId}"\n[model.providers.${liveProvider}]\nname="${liveProvider}"\nprotocol="${liveProtocol}"\nendpoint="${liveEndpoint}"\nenabled=true\n${apiKeyLine}models=[{id="${liveModelId}",enabled=true}]\n`,
         { mode: 0o600 },
       );
     }

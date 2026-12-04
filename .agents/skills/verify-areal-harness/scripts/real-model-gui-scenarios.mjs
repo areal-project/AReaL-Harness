@@ -21,7 +21,7 @@
  *     --name real-gui-live --evidence /tmp/areal-real-gui-live --strict
  */
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -83,12 +83,29 @@ export async function scanDirectoryForSecretLeak(dir, secretValue) {
   return { checked: true, leaked: leakedFiles.length > 0, filesScanned, leakedFiles };
 }
 
+/** 解析 --scenarios 参数（默认 1,2,3,4），支持按需运行子集 */
+export function parseScenarioSelection(raw) {
+  if (raw === undefined || raw === null || raw === "" || raw === true) {
+    return [1, 2, 3, 4];
+  }
+  const items = String(raw)
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n));
+  const unique = [...new Set(items)].filter((n) => n >= 1 && n <= 4).sort((a, b) => a - b);
+  if (unique.length === 0 || unique.length !== new Set(String(raw).split(",").map((s) => s.trim()).filter(Boolean)).size) {
+    throw new Error(`Invalid --scenarios '${raw}' (expected comma-separated numbers in 1..4)`);
+  }
+  return unique;
+}
+
 /** 根据模式构造 launch 参数与场景提示词，纯函数便于单测覆盖 */
 export function buildScenarioPlan(flags) {
   const modelMode = flags["model-mode"] ?? (flags["live-config"] || flags["live-endpoint"] ? "live" : "fixture");
   if (!["fixture", "live"].includes(modelMode)) {
     throw new Error(`Unsupported --model-mode '${modelMode}' (expected 'fixture' or 'live')`);
   }
+  const scenarios = parseScenarioSelection(flags.scenarios);
   const launchArgs = ["launch", "--mode", "web"];
   if (modelMode === "live") {
     if (!flags["live-config"] && !flags["live-endpoint"]) {
@@ -111,21 +128,33 @@ export function buildScenarioPlan(flags) {
             "请写一份结构化的 TypeScript 工具函数设计说明（不要修改文件、不要调用工具），内容必须包含：1）不少于 3 段详细背景说明；2）一个 4 列 Markdown 对比表格；3）一段 15 行以上的 TypeScript 代码块；4）一个 mermaid flowchart LR 流程图；5）末尾附上总结句。",
           queuedFollowUp: "请用一句话总结上面设计说明的核心要点。",
           sideChatPrompt: "请用一句简短的话回复：侧边并发对话已独立完成。",
+          cmdReject: (targetPath) =>
+            `请直接调用命令行工具执行 node -e "require('fs').writeFileSync(${JSON.stringify(targetPath)}, 'rejected-marker-value\\n')"（申请写入外部临时路径权限）。如果用户拒绝了该权限审批，请直接说明操作已被拒绝，不要尝试绕过或改写其他路径。`,
+          cmdApprove: (targetPath) =>
+            `请直接调用命令行工具执行 node -e "require('fs').writeFileSync(${JSON.stringify(targetPath)}, 'approved-marker-value\\n')"（申请写入外部临时路径权限），执行完成后用一句话汇报结果。`,
+          pauseTarget:
+            "请详细列出 18 条前端工程化与渲染性能优化实践（不要调用任何工具），每条包含标题、原理与具体示例，总字数不少于 1500 字。",
+          resumeAfterPause: "暂停验证完成，请不要调用工具，直接回复：已恢复继续对话。",
         }
       : {
           toolEdit: "[real-edit-clamp] 读取 src/math.ts 并添加 clamp 函数后验证磁盘变更",
           slowStream: "[slow-rich-stream] 生成含代码块、表格与 Mermaid 的长分析",
           queuedFollowUp: "[direct] 排队追问验证：确认慢流式排队顺序执行",
           sideChatPrompt: "[direct] 侧边并发独立对话验证",
+          cmdReject: () => "[real-cmd-reject] 触发受限命令审批并验证拒绝行为",
+          cmdApprove: () => "[real-cmd-approve] 触发受限命令审批并验证允许落盘",
+          pauseTarget: "[slow-rich-stream] 生成可中途暂停的长流式输出",
+          resumeAfterPause: "[direct] 暂停后恢复续发验证",
         };
 
   return {
     modelMode,
+    scenarios,
     launchArgs,
     prompts,
     timeouts:
       modelMode === "live"
-        ? { approvalMs: 90_000, settleMs: 180_000, streamStartMs: 45_000 }
+        ? { approvalMs: 90_000, settleMs: 180_000, streamStartMs: 60_000 }
         : { approvalMs: 45_000, settleMs: 60_000, streamStartMs: 20_000 },
   };
 }
@@ -143,6 +172,9 @@ async function main() {
   let sessionPath = null;
   let session = null;
   let browser = null;
+  let page = null;
+  let activeThreadId = null;
+  const externalTempFiles = [];
 
   const report = {
     schemaVersion: 1,
@@ -236,7 +268,7 @@ async function main() {
       colorScheme: "dark",
     });
     await context.addInitScript(recordToasts);
-    const page = await context.newPage();
+    page = await context.newPage();
     page.setDefaultTimeout(30_000);
 
     page.on("pageerror", (err) => {
@@ -409,24 +441,35 @@ async function main() {
         const b = document.querySelector('button[aria-label="在项目 demo 中新建对话"]');
         return b instanceof HTMLButtonElement && !b.disabled;
       },
+      undefined,
       { timeout: 30_000 },
     );
     await createBtn.click({ force: true });
     await page.getByTestId("areal-workbench").waitFor();
 
-    // 选择目标模型（fixture 模式下显式选 fixture；live 模式下默认已加载配置模型）
-    if (plan.modelMode === "fixture") {
-      await page.getByRole("button", { name: /^选择模型/ }).click();
-      await page.getByRole("radio", { name: "fixture", exact: true }).click();
-      await page.waitForTimeout(150);
+    // 在新隔离会话里显式选中目标模型（fixture 与 live 模式统一走真实模型选择器）
+    const targetModelId = session.modelId || "fixture";
+    await page.getByRole("button", { name: /^选择模型/ }).click();
+    const targetRadio = page.getByRole("radio", { name: targetModelId, exact: true });
+    if (await targetRadio.waitFor({ timeout: 5_000 }).then(() => true).catch(() => false)) {
+      await targetRadio.click();
+    } else {
+      await page.getByRole("radio").first().click();
     }
+    await page.waitForTimeout(200);
 
     const input = page.getByTestId("chat-input").first();
     const mathFile = join(session.projectDir, "src/math.ts");
+    async function resolveThreadId() {
+      const id = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+      if (id) activeThreadId = id;
+      return activeThreadId;
+    }
 
     // =========================================================================
     // 剧本 1：multi-step-tool-approval（多步工具 + 权限审批 + 磁盘与 Core 对账）
     // =========================================================================
+    if (plan.scenarios.includes(1)) {
     currentStep = "01-multi-step-tool-approval";
     const s1Start = performance.now();
     const beforeS1 = await snapBefore("s1-send-tool-edit");
@@ -466,24 +509,24 @@ async function main() {
         extraTruth: { diskHasClampBeforeApproval: diskBeforeApprove.includes("clamp") },
       });
 
-      // 支持真实模型连续触发多次审批（最多 5 次）
+      // 支持真实模型在整轮执行期间连续触发多次审批（最多 6 次，直至本轮完成）
       let approvalsHandled = 0;
-      while (approvalsHandled < 5) {
+      const settleDeadline = Date.now() + plan.timeouts.settleMs;
+      while (Date.now() < settleDeadline) {
         const visible = await approvalLocator.first().isVisible().catch(() => false);
-        if (!visible) break;
-        await approvalLocator.first().getByRole("button", { name: /允许/ }).first().click();
-        approvalsHandled += 1;
-        await page.waitForTimeout(400);
+        if (visible && approvalsHandled < 6) {
+          await approvalLocator.first().getByRole("button", { name: /允许/ }).first().click();
+          approvalsHandled += 1;
+          await page.waitForTimeout(400);
+          continue;
+        }
         const settled = await page.evaluate(() => {
           const running = document.querySelector('[role="img"][aria-label="运行中"]');
           const completed = document.querySelectorAll('[data-turn-status="completed"]').length;
           return !running && completed >= 1;
         });
         if (settled) break;
-        await approvalLocator
-          .first()
-          .waitFor({ timeout: 4000 })
-          .catch(() => {});
+        await page.waitForTimeout(500);
       }
       recordInvariant("multi-step-tool-approval", "approval-handled", approvalsHandled >= 1, {
         approvalsHandled,
@@ -500,10 +543,11 @@ async function main() {
         const completed = document.querySelectorAll('[data-turn-status="completed"]').length;
         return !running && completed >= 1;
       },
+      undefined,
       { timeout: plan.timeouts.settleMs },
     );
 
-    const threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+    const threadId = await resolveThreadId();
     const diskAfterApprove = await readFile(mathFile, "utf8");
     recordInvariant(
       "multi-step-tool-approval",
@@ -555,25 +599,34 @@ async function main() {
       sawApproval,
       threadId,
     });
+    }
 
     // =========================================================================
     // 剧本 2：slow-stream-concurrency（慢流式上滑不回弹 + 排队 + Side Chat + 刷新对账）
     // =========================================================================
+    if (plan.scenarios.includes(2)) {
     currentStep = "02-slow-stream-concurrency";
     const s2Start = performance.now();
+    const turnsBeforeS2 = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length,
+    );
+    const expectedMainAfterS2 = turnsBeforeS2 + 2;
     const beforeS2 = await snapBefore("s2-send-slow-stream");
     await input.fill(plan.prompts.slowStream);
     await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 20_000 });
     await input.press("Enter");
 
-    // 等待流式开始渲染出部分正文
+    // 等待流式开始渲染出部分助手正文（排除用户消息气泡，确保真正命中流式正文输出）
     await page.waitForFunction(
       () => {
         const running = document.querySelector('[role="img"][aria-label="运行中"]');
         const activeTurn = document.querySelector('[data-latest-turn="true"]');
-        const textLen = (activeTurn?.textContent || "").length;
-        return Boolean(running) && textLen > 40;
+        const assistantText = [...(activeTurn?.querySelectorAll(".assistant-message") ?? [])]
+          .map((el) => el.textContent || "")
+          .join("");
+        return Boolean(running) && assistantText.trim().length > 40;
       },
+      undefined,
       { timeout: plan.timeouts.streamStartMs },
     );
 
@@ -594,14 +647,16 @@ async function main() {
             return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 60;
           });
         },
+        undefined,
         { timeout: 8_000 },
       )
       .catch(() => {});
 
-    // 2a. 上滑阅读历史：验证流式持续输出 1.1s 期间不被强行拉回底部
-    const scrollHold = await page.evaluate(async () => {
+    // 2a. 真实鼠标滚轮上滑阅读历史（触发 CONV-READ-01 真实用户意图信号，而非直接赋 scrollTop）：
+    // 验证流式持续输出 1.1s 期间不被强行拉回底部。
+    const scrollerMeta = await page.evaluate(() => {
       const chatView = document.querySelector('[data-testid="chat-view"]');
-      if (!chatView) return { tested: false, reason: "no-chat-view" };
+      if (!chatView) return null;
       const candidates = [chatView, ...chatView.querySelectorAll("*")];
       let p = chatView.parentElement;
       while (p && p !== document.body) {
@@ -613,29 +668,76 @@ async function main() {
           const s = getComputedStyle(el);
           return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 60;
         }) ?? null;
-      if (!scroller) {
-        return { tested: false, reason: "not-overflowing-yet", height: chatView.clientHeight };
-      }
-      const beforeScrollTop = scroller.scrollTop;
-      const targetTop = Math.max(0, Math.min(40, scroller.scrollHeight - scroller.clientHeight - 120));
-      scroller.scrollTop = targetTop;
-      scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
-      const afterManualTop = scroller.scrollTop;
-      await new Promise((r) => setTimeout(r, 1100));
-      const laterTop = scroller.scrollTop;
-      const laterMax = scroller.scrollHeight - scroller.clientHeight;
-      const distFromBottom = Math.round(laterMax - laterTop);
+      if (!scroller) return null;
+      const r = scroller.getBoundingClientRect();
       return {
-        tested: true,
-        beforeScrollTop: Math.round(beforeScrollTop),
-        afterManualTop: Math.round(afterManualTop),
-        laterTop: Math.round(laterTop),
-        laterMax: Math.round(laterMax),
-        distFromBottom,
-        // 只要没有被强行吸附回底部（距底 > 24px），即满足用户阅读位置不被抢占
-        heldPosition: distFromBottom > 24,
+        cx: Math.round(r.left + r.width / 2),
+        cy: Math.round(r.top + r.height / 2),
+        beforeScrollTop: Math.round(scroller.scrollTop),
+        beforeMax: Math.round(scroller.scrollHeight - scroller.clientHeight),
       };
     });
+
+    let scrollHold = { tested: false, reason: "not-overflowing-yet" };
+    if (scrollerMeta) {
+      await page.mouse.move(scrollerMeta.cx, scrollerMeta.cy);
+      await page.mouse.wheel(0, -600);
+      await page.waitForTimeout(150);
+      const afterManual = await page.evaluate(() => {
+        const chatView = document.querySelector('[data-testid="chat-view"]');
+        if (!chatView) return null;
+        const candidates = [chatView, ...chatView.querySelectorAll("*")];
+        let p = chatView.parentElement;
+        while (p && p !== document.body) {
+          candidates.push(p);
+          p = p.parentElement;
+        }
+        const scroller =
+          candidates.find((el) => {
+            const s = getComputedStyle(el);
+            return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 60;
+          }) ?? null;
+        return scroller ? Math.round(scroller.scrollTop) : null;
+      });
+      await page.waitForTimeout(1100);
+      scrollHold = await page.evaluate(
+        ({ beforeScrollTop, beforeMax, afterManualTop }) => {
+          const chatView = document.querySelector('[data-testid="chat-view"]');
+          if (!chatView) return { tested: false, reason: "no-chat-view" };
+          const candidates = [chatView, ...chatView.querySelectorAll("*")];
+          let p = chatView.parentElement;
+          while (p && p !== document.body) {
+            candidates.push(p);
+            p = p.parentElement;
+          }
+          const scroller =
+            candidates.find((el) => {
+              const s = getComputedStyle(el);
+              return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 60;
+            }) ?? null;
+          if (!scroller) return { tested: false, reason: "scroller-vanished" };
+          const laterTop = Math.round(scroller.scrollTop);
+          const laterMax = Math.round(scroller.scrollHeight - scroller.clientHeight);
+          const distFromBottom = Math.round(laterMax - laterTop);
+          return {
+            tested: true,
+            inputMethod: "mouse.wheel(-600)",
+            beforeScrollTop,
+            beforeMax,
+            afterManualTop,
+            laterTop,
+            laterMax,
+            distFromBottom,
+            heldPosition: distFromBottom > 24,
+          };
+        },
+        {
+          beforeScrollTop: scrollerMeta.beforeScrollTop,
+          beforeMax: scrollerMeta.beforeMax,
+          afterManualTop: afterManual,
+        },
+      );
+    }
 
     if (scrollHold.tested) {
       recordInvariant(
@@ -669,7 +771,12 @@ async function main() {
       "slow-stream-concurrency",
       "mid-stream-composer-queue-accepted",
       queuedRowVisible ||
-        (await page.evaluate(() => document.querySelectorAll('[data-turn-status="completed"]').length >= 3)),
+        (await page.evaluate(
+          (minCompleted) =>
+            document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+            minCompleted,
+          expectedMainAfterS2,
+        )),
       { queuedRowVisible },
     );
 
@@ -701,9 +808,9 @@ async function main() {
     await page.getByTestId("side-chat-input").fill(plan.prompts.sideChatPrompt);
     await page.getByTestId("side-chat-send").click();
 
-    // 等待主会话（含慢流式 + 排队追问 = 至少 3 轮完成）与侧边对话全部收敛
+    // 等待主会话（含慢流式 + 排队追问）与侧边对话全部收敛
     await page.waitForFunction(
-      () => {
+      (minMainCompleted) => {
         const running = document.querySelectorAll('[role="img"][aria-label="运行中"]').length;
         const mainCompleted = document.querySelectorAll(
           '[data-testid="chat-view"] [data-turn-status="completed"]',
@@ -711,27 +818,67 @@ async function main() {
         const sideCompleted = document.querySelectorAll(
           '[data-testid="side-chat-pane"] [data-turn-status="completed"]',
         ).length;
-        return running === 0 && mainCompleted >= 3 && sideCompleted >= 1;
+        return running === 0 && mainCompleted >= minMainCompleted && sideCompleted >= 1;
       },
+      expectedMainAfterS2,
       { timeout: plan.timeouts.settleMs },
     );
+
+    // 验证收起右侧面板时，顶部面板开关显示已有侧边聊天角标提示（Defect #3 回归探针）
+    let sideIndicatorState = { tested: false, indicatorVisible: false, indicatorCount: 0 };
+    const panelToggleBtn = page.locator('button[aria-label="展开侧边面板"]').first();
+    if (sideThreadId && (await panelToggleBtn.isVisible().catch(() => false))) {
+      await panelToggleBtn.click();
+      await page.waitForTimeout(250);
+      sideIndicatorState = await page.evaluate(() => {
+        const pane = document.querySelector('[data-testid="side-chat-pane"]');
+        const paneRect = pane?.getBoundingClientRect();
+        const paneStyle = pane ? getComputedStyle(pane) : null;
+        const sideOpen = Boolean(
+          pane &&
+            !pane.hasAttribute("hidden") &&
+            paneStyle?.display !== "none" &&
+            paneStyle?.visibility !== "hidden" &&
+            paneRect &&
+            paneRect.width > 10 &&
+            paneRect.height > 10,
+        );
+        const dot = document.querySelector('[data-testid="header-side-chat-indicator"]');
+        return {
+          tested: true,
+          sideOpen,
+          indicatorVisible: Boolean(dot),
+          indicatorCount: dot ? Number(dot.getAttribute("data-side-chat-count") || "0") : 0,
+        };
+      });
+      recordInvariant(
+        "slow-stream-concurrency",
+        "collapsed-panel-side-chat-indicator-visible",
+        !sideIndicatorState.sideOpen &&
+          sideIndicatorState.indicatorVisible &&
+          sideIndicatorState.indicatorCount >= 1,
+        sideIndicatorState,
+      );
+    }
 
     // 2d. 刷新页面并核对 UI 与 Core 权威状态完全一致
     const beforeReload = await snapBefore("s2-before-reload");
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId("areal-workbench").waitFor({ timeout: 30_000 });
     await page.waitForFunction(
-      () => {
+      (minMainCompleted) => {
         const running = document.querySelector('[role="img"][aria-label="运行中"]');
         const completed = document.querySelectorAll(
           '[data-testid="chat-view"] [data-turn-status="completed"]',
         ).length;
-        return !running && completed >= 3;
+        return !running && completed >= minMainCompleted;
       },
+      expectedMainAfterS2,
       { timeout: 30_000 },
     );
     await page.waitForTimeout(1200);
 
+    const threadId = await resolveThreadId();
     const coreMainFinal = JSON.parse(
       runVerifyEnv([
         "core-thread",
@@ -753,7 +900,7 @@ async function main() {
     recordInvariant(
       "slow-stream-concurrency",
       "post-reload-main-core-reconciled",
-      mainTurns.length >= 3 && mainTurns.every((t) => t.status === "completed"),
+      mainTurns.length >= expectedMainAfterS2 && mainTurns.every((t) => t.status === "completed"),
       { threadId, turnCount: mainTurns.length, statuses: mainTurns.map((t) => t.status) },
     );
 
@@ -784,6 +931,39 @@ async function main() {
       );
     }
 
+    // 校验 4 列及以内 Markdown 表格在 1440px 桌面视口内完整换行、不裁切末列（LIVE-ORC-001 回归探针）
+    const tableClipCheck = await page.evaluate(() => {
+      const tables = [...document.querySelectorAll('[data-testid="chat-view"] [data-streamdown="table"]')];
+      const measured = tables.map((table) => {
+        const cols =
+          table.querySelectorAll("thead th").length ||
+          table.querySelectorAll("tr:first-child td, tr:first-child th").length;
+        const viewport = table.parentElement;
+        const tableRect = table.getBoundingClientRect();
+        const vpRect = viewport ? viewport.getBoundingClientRect() : tableRect;
+        return {
+          cols,
+          tableWidth: Math.round(tableRect.width),
+          viewportWidth: Math.round(vpRect.width),
+          overflowPx: Math.max(0, Math.round(tableRect.width - vpRect.width)),
+        };
+      });
+      const narrowTables = measured.filter((m) => m.cols > 0 && m.cols <= 4);
+      return {
+        tested: narrowTables.length > 0,
+        allFit: narrowTables.every((m) => m.overflowPx <= 2),
+        tables: measured,
+      };
+    });
+    if (tableClipCheck.tested) {
+      recordInvariant(
+        "slow-stream-concurrency",
+        "markdown-table-4col-no-horizontal-clip",
+        tableClipCheck.allFit,
+        tableClipCheck,
+      );
+    }
+
     await captureEvidencePack({
       routeKey: "real-model-rich-post-reload",
       stepName: "02c-rich-markdown-post-reload",
@@ -809,17 +989,419 @@ async function main() {
       scrollHold,
       queuedRowVisible,
       sideThreadId,
+      sideIndicatorState,
     });
+    }
+
+    // =========================================================================
+    // 剧本 3：live-approval-reject-and-recover（切到「请求审批」→ 拒绝自纠 → 允许落盘）
+    // =========================================================================
+    if (plan.scenarios.includes(3)) {
+    currentStep = "03-approval-reject-and-recover";
+    const s3Start = performance.now();
+    const permBtn = page.getByRole("button", { name: /^更改权限/ }).first();
+    if (await permBtn.isVisible().catch(() => false)) {
+      await permBtn.click();
+      const askOption = page.getByRole("menuitemradio", { name: /^请求审批/ }).first();
+      if (await askOption.waitFor({ timeout: 5_000 }).then(() => true).catch(() => false)) {
+        await askOption.click();
+        await page.waitForTimeout(200);
+      } else {
+        await page.keyboard.press("Escape");
+      }
+    }
+
+    const rejectedPath =
+      plan.modelMode === "live"
+        ? `/tmp/areal-live-approval-rejected-${runId}.txt`
+        : join(session.projectDir, "approval-rejected.txt");
+    const acceptedPath =
+      plan.modelMode === "live"
+        ? `/tmp/areal-live-approval-accepted-${runId}.txt`
+        : join(session.projectDir, "approval-accepted.txt");
+    if (plan.modelMode === "live") {
+      externalTempFiles.push(rejectedPath, acceptedPath);
+    }
+    await rm(rejectedPath, { force: true }).catch(() => {});
+    await rm(acceptedPath, { force: true }).catch(() => {});
+
+    const turnsBeforeS3 = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length,
+    );
+
+    // 3a. 触发命令审批并点击「拒绝」
+    const beforeReject = await snapBefore("s3-send-reject-cmd");
+    const inputNow = page.getByTestId("chat-input").first();
+    await inputNow.fill(plan.prompts.cmdReject(rejectedPath));
+    await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 20_000 });
+    await inputNow.press("Enter");
+
+    const s3RejectApproval = page.locator('.decision-card[data-interaction="approval"]').first();
+    const sawRejectApproval = await s3RejectApproval
+      .waitFor({ timeout: plan.timeouts.approvalMs })
+      .then(() => true)
+      .catch(() => false);
+    recordInvariant("live-approval-reject-and-recover", "reject-approval-card-appeared", sawRejectApproval, {
+      rejectedPath,
+    });
+    if (sawRejectApproval) {
+      await captureEvidencePack({
+        routeKey: "real-model-cmd-reject-pending",
+        stepName: "03a-cmd-reject-approval-pending",
+        goal: "受限命令执行前弹出清晰的权限审批卡，拒绝后不会产生磁盘副作用",
+        performed: "切到「请求审批」并发起受限外部命令，等待权限审批卡出现",
+        before: beforeReject,
+        roiSpecs: [
+          {
+            slot: "approval",
+            label: "受限命令权限审批卡",
+            selector: '.decision-card[data-interaction="approval"]',
+            padding: 16,
+          },
+        ],
+      });
+      let rejectedClicks = 0;
+      while (rejectedClicks < 3) {
+        const rejectBtn = s3RejectApproval.getByRole("button", { name: /拒绝/ }).first();
+        const clickable =
+          (await s3RejectApproval.isVisible().catch(() => false)) &&
+          (await rejectBtn.isEnabled().catch(() => false));
+        if (!clickable) break;
+        await rejectBtn.click();
+        rejectedClicks += 1;
+        await page.waitForTimeout(1200);
+        const settled = await page.evaluate(
+          (minTurns) =>
+            !document.querySelector('[role="img"][aria-label="运行中"]') &&
+            document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+              minTurns,
+          turnsBeforeS3 + 1,
+        );
+        if (settled) break;
+        await page
+          .waitForFunction(
+            () => {
+              const card = document.querySelector('.decision-card[data-interaction="approval"]');
+              if (!card) return false;
+              const btn = [...card.querySelectorAll("button")].find((b) => /拒绝/.test(b.textContent || ""));
+              return Boolean(btn && !btn.disabled);
+            },
+            undefined,
+            { timeout: 5_000 },
+          )
+          .catch(() => {});
+      }
+    }
+    await page.waitForFunction(
+      (minTurns) =>
+        !document.querySelector('[role="img"][aria-label="运行中"]') &&
+        document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+          minTurns,
+      turnsBeforeS3 + 1,
+      { timeout: plan.timeouts.settleMs },
+    );
+    const rejectedExists = await access(rejectedPath)
+      .then(() => true)
+      .catch(() => false);
+    recordInvariant(
+      "live-approval-reject-and-recover",
+      "rejected-command-left-zero-disk-side-effect",
+      !rejectedExists,
+      { rejectedPath, rejectedExists },
+    );
+    await captureEvidencePack({
+      routeKey: "real-model-cmd-rejected-settled",
+      stepName: "03b-cmd-rejected-settled",
+      goal: "点击拒绝后模型诚实收口、不产生磁盘文件且无残留运行指示",
+      performed: "在权限审批卡点击「拒绝」并等待模型优雅收敛",
+      roiSpecs: [
+        {
+          slot: "latest-turn",
+          label: "拒绝审批后的回复轮次",
+          selector: '[data-testid="chat-view"] [data-turn-status="completed"][data-latest-turn="true"]',
+          padding: 12,
+        },
+      ],
+      extraTruth: { rejectedExists },
+    });
+
+    // 3b. 触发受限命令审批并点击「允许」→ 验证真实落盘
+    const turnsBeforeApprove = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length,
+    );
+    const beforeApprove = await snapBefore("s3-send-approve-cmd");
+    await inputNow.fill(plan.prompts.cmdApprove(acceptedPath));
+    await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 20_000 });
+    await inputNow.press("Enter");
+
+    const s3ApproveCard = page.locator('.decision-card[data-interaction="approval"]').first();
+    const sawApproveCard = await s3ApproveCard
+      .waitFor({ timeout: plan.timeouts.approvalMs })
+      .then(() => true)
+      .catch(() => false);
+    recordInvariant("live-approval-reject-and-recover", "approve-approval-card-appeared", sawApproveCard, {
+      acceptedPath,
+    });
+    if (sawApproveCard) {
+      let approvedClicks = 0;
+      while (approvedClicks < 3) {
+        const approveBtn = s3ApproveCard.getByRole("button", { name: /允许/ }).first();
+        const clickable =
+          (await s3ApproveCard.isVisible().catch(() => false)) &&
+          (await approveBtn.isEnabled().catch(() => false));
+        if (!clickable) break;
+        await approveBtn.click();
+        approvedClicks += 1;
+        await page.waitForTimeout(1200);
+        const settled = await page.evaluate(
+          (minTurns) =>
+            !document.querySelector('[role="img"][aria-label="运行中"]') &&
+            document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+              minTurns,
+          turnsBeforeApprove + 1,
+        );
+        if (settled) break;
+        await page
+          .waitForFunction(
+            () => {
+              const card = document.querySelector('.decision-card[data-interaction="approval"]');
+              if (!card) return false;
+              const btn = [...card.querySelectorAll("button")].find((b) => /允许/.test(b.textContent || ""));
+              return Boolean(btn && !btn.disabled);
+            },
+            undefined,
+            { timeout: 5_000 },
+          )
+          .catch(() => {});
+      }
+    }
+    await page.waitForFunction(
+      (minTurns) =>
+        !document.querySelector('[role="img"][aria-label="运行中"]') &&
+        document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+          minTurns,
+      turnsBeforeApprove + 1,
+      { timeout: plan.timeouts.settleMs },
+    );
+    const acceptedContent = await readFile(acceptedPath, "utf8").catch(() => "");
+    recordInvariant(
+      "live-approval-reject-and-recover",
+      "approved-command-persisted-to-disk",
+      acceptedContent.includes("approved-marker-value"),
+      { acceptedPath, acceptedContent: acceptedContent.slice(0, 100) },
+    );
+    await captureEvidencePack({
+      routeKey: "real-model-cmd-approved-settled",
+      stepName: "03c-cmd-approved-settled",
+      goal: "允许受限命令执行后，磁盘目标文件真实写入且界面状态与 Core 一致",
+      performed: "在权限审批卡点击「允许」并等待命令执行与答复完成",
+      before: beforeApprove,
+      extraTruth: { acceptedWritten: acceptedContent.includes("approved-marker-value") },
+    });
+    report.scenarios.push({
+      name: "live-approval-reject-and-recover",
+      durationMs: Math.round(performance.now() - s3Start),
+      sawRejectApproval,
+      rejectedExists,
+      sawApproveCard,
+      acceptedWritten: acceptedContent.includes("approved-marker-value"),
+    });
+    }
+
+    // =========================================================================
+    // 剧本 4：live-midstream-pause-and-resume（慢流式途中点暂停 → 无幽灵续写 → 续发恢复）
+    // =========================================================================
+    if (plan.scenarios.includes(4)) {
+    currentStep = "04-midstream-pause-and-resume";
+    const s4Start = performance.now();
+    const inputNow = page.getByTestId("chat-input").first();
+    const turnsBeforePause = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]').length,
+    );
+    await inputNow.fill(plan.prompts.pauseTarget);
+    await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 20_000 });
+    await inputNow.press("Enter");
+
+    const pauseBtn = page.locator('button[aria-label="暂停执行"]').first();
+    await pauseBtn.waitFor({ timeout: plan.timeouts.streamStartMs });
+    await page.waitForFunction(
+      (prevTurns) => {
+        const turns = document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]');
+        const latest = turns[turns.length - 1];
+        if (!latest || turns.length <= prevTurns) return false;
+        const assistantText = [...latest.querySelectorAll(".assistant-message")]
+          .map((el) => el.textContent || "")
+          .join("");
+        return assistantText.trim().length > 40;
+      },
+      turnsBeforePause,
+      { timeout: plan.timeouts.settleMs },
+    );
+
+    const beforePause = await snapBefore("s4-midstream-before-pause");
+    await pauseBtn.click();
+
+    await page.waitForFunction(
+      () => !document.querySelector('[role="img"][aria-label="运行中"]'),
+      undefined,
+      { timeout: 25_000 },
+    );
+    const snapshotAfterPause = await page.evaluate(() => {
+      const turns = [...document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]')];
+      const latest = turns[turns.length - 1];
+      return {
+        status: latest?.getAttribute("data-turn-status") ?? null,
+        textLength: (latest?.textContent || "").length,
+        hasRunning: Boolean(document.querySelector('[role="img"][aria-label="运行中"]')),
+      };
+    });
+    await page.waitForTimeout(2500);
+    const snapshotLater = await page.evaluate(() => {
+      const turns = [...document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]')];
+      const latest = turns[turns.length - 1];
+      return {
+        status: latest?.getAttribute("data-turn-status") ?? null,
+        textLength: (latest?.textContent || "").length,
+        hasRunning: Boolean(document.querySelector('[role="img"][aria-label="运行中"]')),
+      };
+    });
+
+    recordInvariant(
+      "live-midstream-pause-and-resume",
+      "no-ghost-output-after-pause",
+      !snapshotLater.hasRunning && snapshotLater.textLength === snapshotAfterPause.textLength,
+      { snapshotAfterPause, snapshotLater },
+    );
+    // 校验纯文本中断轮次不残留空展开箭头（LIVE-ORC-002）且中断文案使用终态表达（LIVE-ORC-003）
+    const interruptedUiCheck = await page.evaluate(() => {
+      const turns = [...document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]')];
+      const latest = turns[turns.length - 1];
+      if (!latest) return { checked: false };
+      const expandedProgressButtons = [...latest.querySelectorAll('button[aria-expanded="true"]')].map(
+        (btn) => (btn.textContent || "").trim(),
+      );
+      const stopNotice = (latest.querySelector(".turn-stop-heading")?.textContent || "").trim();
+      return {
+        checked: true,
+        expandedProgressButtons,
+        stopNotice,
+        hasEmptyExpandedChevron: expandedProgressButtons.length > 0,
+        hasInFlightStopCopy: stopNotice.includes("已收到本轮的停止请求"),
+      };
+    });
+    if (interruptedUiCheck.checked) {
+      recordInvariant(
+        "live-midstream-pause-and-resume",
+        "interrupted-turn-honest-settled-ui",
+        !interruptedUiCheck.hasEmptyExpandedChevron && !interruptedUiCheck.hasInFlightStopCopy,
+        interruptedUiCheck,
+      );
+    }
+
+    await captureEvidencePack({
+      routeKey: "real-model-midstream-paused",
+      stepName: "04a-midstream-paused",
+      goal: "流式输出途中点击暂停执行后，输出立即停止、无幽灵续写且界面如实呈现已暂停/中断状态",
+      performed: "在长文本流式输出超过 40 字后点击「暂停执行」并静默观察 2.5 秒",
+      before: beforePause,
+      extraTruth: { snapshotAfterPause, snapshotLater },
+    });
+
+    // 4b. 暂停后立即续发一条消息，验证会话未锁死、正常完成且刷新后与 Core 一致
+    const beforeResume = await snapBefore("s4-before-resume");
+    const turnsBeforeResume = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length,
+    );
+    await inputNow.fill(plan.prompts.resumeAfterPause);
+    await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 20_000 });
+    await inputNow.press("Enter");
+    await page.waitForFunction(
+      (minCompleted) =>
+        !document.querySelector('[role="img"][aria-label="运行中"]') &&
+        document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+          minCompleted,
+      turnsBeforeResume + 1,
+      { timeout: plan.timeouts.settleMs },
+    );
+
+    const threadId = await resolveThreadId();
+    const coreFinalAll = JSON.parse(
+      runVerifyEnv([
+        "core-thread",
+        "--session",
+        sessionPath,
+        "--thread",
+        threadId,
+        "--out",
+        join(outDir, "core-main-after-s4.json"),
+      ]),
+    );
+    const finalTurns = coreFinalAll.thread?.turns ?? coreFinalAll.turns ?? [];
+    const lastTurnStatus = finalTurns.at(-1)?.status ?? null;
+    const pausedTurnStatus = finalTurns.at(-2)?.status ?? null;
+    recordInvariant(
+      "live-midstream-pause-and-resume",
+      "resumed-turn-completed-in-core",
+      lastTurnStatus === "completed" &&
+        pausedTurnStatus !== "running" &&
+        finalTurns.length >= turnsBeforePause + 2,
+      {
+        totalTurns: finalTurns.length,
+        turnsBeforePause,
+        pausedTurnStatus,
+        lastTurnStatus,
+        statuses: finalTurns.map((t) => t.status),
+      },
+    );
+    await captureEvidencePack({
+      routeKey: "real-model-resumed-after-pause",
+      stepName: "04b-resumed-after-pause",
+      goal: "暂停打断后继续发送新消息，新轮次正常完成且 Core 权威终态一致",
+      performed: "暂停后立即发送恢复确认消息并等待答复完成与 Core 对账",
+      before: beforeResume,
+      extraTruth: { finalStatuses: finalTurns.map((t) => t.status) },
+    });
+    report.scenarios.push({
+      name: "live-midstream-pause-and-resume",
+      durationMs: Math.round(performance.now() - s4Start),
+      snapshotAfterPause,
+      snapshotLater,
+      finalTurnCount: finalTurns.length,
+    });
+    }
   } catch (err) {
+    let crashDiagnostics = null;
+    if (page && !page.isClosed()) {
+      const crashPng = join(evidencePacksDir, "crash-state.png");
+      await page.screenshot({ path: crashPng }).catch(() => {});
+      const domState = await page
+        .evaluate(() => {
+          const turns = [...document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]')];
+          const sideTurns = [...document.querySelectorAll('[data-testid="side-chat-pane"] [data-turn-status]')];
+          return {
+            mainTurnStatuses: turns.map((n) => n.getAttribute("data-turn-status")),
+            sideTurnStatuses: sideTurns.map((n) => n.getAttribute("data-turn-status")),
+            approvalCardsVisible: document.querySelectorAll('.decision-card[data-interaction="approval"]').length,
+            runningIndicatorsVisible: document.querySelectorAll('[role="img"][aria-label="运行中"]').length,
+            latestMainTextTail: (turns.at(-1)?.textContent || "").slice(-300),
+            latestSideTextTail: (sideTurns.at(-1)?.textContent || "").slice(-200),
+          };
+        })
+        .catch(() => null);
+      crashDiagnostics = { crashPng, domState };
+    }
     report.findings.push({
       id: `RM-${String(report.findings.length + 1).padStart(3, "0")}`,
       scenario: currentStep,
       severity: "P0",
       oracle: "runtime-exception",
-      detail: { message: err.message, stack: err.stack?.slice(0, 600) },
+      detail: { message: err.message, stack: err.stack?.slice(0, 600), crashDiagnostics },
     });
   } finally {
     await browser?.close().catch(() => {});
+    for (const tmpFile of externalTempFiles) {
+      await rm(tmpFile, { force: true }).catch(() => {});
+    }
     if (sessionPath) {
       try {
         report.cleanup = JSON.parse(runVerifyEnv(["cleanup", "--session", sessionPath]));

@@ -372,6 +372,10 @@ export const commonMessages = {
   "common.navigation.viewArchive": { "zh-CN": "查看归档", en: "View archive" },
   "common.navigation.viewTrajectory": { "zh-CN": "查看调用轨迹", en: "View call trace" },
   "common.navigation.expandPanel": { "zh-CN": "展开侧边面板", en: "Expand side panel" },
+  "common.navigation.expandPanelWithSideChats": {
+    "zh-CN": "展开侧边面板（{count} 个侧边聊天）",
+    en: "Expand side panel ({count} side chats)",
+  },
   "common.files.selectPreview": {
     "zh-CN": "选择右侧文件以预览",
     en: "Select a file on the right to preview",

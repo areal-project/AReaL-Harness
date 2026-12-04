@@ -1,5 +1,5 @@
 import { useReadOnly } from "../PlatformReadContext.js";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { TitleTooltip } from "@areal/ui";
 import { BugReportDialog } from "../BugReportDialog.js";
 import type { RuntimeSnapshotHints } from "../resilience/feedbackLinks.js";
@@ -28,6 +28,7 @@ import { type PlatformServices } from "../services.js";
 import { SettingsPluginIcon } from "../settings/settingsNavIcons.js";
 import { useLabsFeature } from "../settings/labsFeatures.js";
 import { useGuardedNavigation } from "../settings/UnsavedChanges.js";
+import { projectUserState } from "../state/userStates.js";
 import { useTaskWorkspace } from "../state/taskWorkspace.js";
 import { useSessionNavigation } from "../state/useSessionNavigation.js";
 import { useWorkbenchSurfaces } from "../state/useWorkbenchSurfaces.js";
@@ -320,9 +321,75 @@ export function ConversationHeader({
   const { pluginsOpen, settingsOpen } = surfaces;
   const taskCenterOpen = false;
   const readOnly = useReadOnly();
-  const { panel } = workspacePanels.view;
+  const { panel, panelTabs } = workspacePanels.view;
   const panelOwner = `${project?.id ?? ""}:${threadId}`;
   const { requestReview: setReviewRequest, openFile } = documents;
+  const [persistedSideIds, setPersistedSideIds] = useState<string[]>([]);
+  const sideTabCount = panelTabs.filter((tabId) => tabId.startsWith("side:")).length;
+  const projectCanAct = project ? projectUserState(project).canAct : false;
+  useEffect(() => {
+    if (
+      !project?.id ||
+      !thread?.id ||
+      !projectCanAct ||
+      thread.parentThreadId ||
+      thread.conversation?.kind === "side"
+    ) {
+      setPersistedSideIds([]);
+      return;
+    }
+    let active = true;
+    void resourceAction("side", {
+      projectId: project.id,
+      operation: "list",
+      sourceThreadId: thread.id,
+      includeArchived: false,
+    })
+      .then((page) => {
+        if (!active) return;
+        const ids = (page?.data ?? [])
+          .filter((item) => Boolean(item?.id) && !item?.desktop?.archived)
+          .map((item) => item.id);
+        setPersistedSideIds(ids);
+      })
+      .catch(() => {
+        if (active) setPersistedSideIds([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    project?.id,
+    projectCanAct,
+    project?.core?.connectionGeneration,
+    thread?.id,
+    thread?.parentThreadId,
+    thread?.conversation?.kind,
+    sideTabCount,
+    resourceAction,
+  ]);
+  // 统计当前会话下已持久化的未归档侧边聊天与活动标签，侧栏收起时给出克制的角标提示。
+  const sideChatIds = new Set<string>(persistedSideIds);
+  if (project && thread) {
+    for (const candidate of [
+      ...Object.values(project.state?.threads ?? {}),
+      ...(project.summaries ?? []),
+    ]) {
+      if (
+        candidate?.id &&
+        candidate.conversation?.kind === "side" &&
+        !candidate.desktop?.archived &&
+        (candidate.parentThreadId === thread.id ||
+          candidate.conversation?.origin?.sourceThreadId === thread.id)
+      ) {
+        sideChatIds.add(candidate.id);
+      }
+    }
+    for (const tabId of panelTabs) {
+      if (tabId.startsWith("side:")) sideChatIds.add(tabId.slice("side:".length));
+    }
+  }
+  const sideChatCount = sideChatIds.size;
   return (
     <WorkspaceHeader>
       {!sidebar && !settingsOpen && workspaceNavigation}
@@ -392,7 +459,13 @@ export function ConversationHeader({
               variant="ghost-subtle"
               size="icon"
               active={Boolean(panel)}
+              className="relative"
               aria-label={t("common.navigation.expandPanel")}
+              title={
+                !panel && sideChatCount > 0
+                  ? t("common.navigation.expandPanelWithSideChats", { count: sideChatCount })
+                  : undefined
+              }
               aria-pressed={Boolean(panel)}
               disabled={!project}
               onClick={() => {
@@ -405,6 +478,14 @@ export function ConversationHeader({
               }}
             >
               <SidePanelIcon />
+              {!panel && sideChatCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  data-testid="header-side-chat-indicator"
+                  data-side-chat-count={sideChatCount}
+                  className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[var(--color-brand)]"
+                />
+              )}
             </Button>
             {thread?.worktree && project && (
               <WorktreeActions
