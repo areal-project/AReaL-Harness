@@ -104,7 +104,7 @@ export function WorkbenchSettings({
           lifecycle={snapshot.lifecycle}
           pending={backendActionPending}
           error={backendActionError}
-          onAction={(kind) => void runBackendAction(kind)}
+          onAction={(kind, requestId) => void runBackendAction(kind, requestId)}
         />
       )}
       {settingsTab === "appearance" ? (
@@ -204,7 +204,7 @@ export function WorkbenchSettings({
               pending: backendActionPending,
               error: backendActionError,
               detail: project?.error || project?.state?.error,
-              onAction: (kind) => void runBackendAction(kind),
+              onAction: (kind, requestId) => void runBackendAction(kind, requestId),
             }}
             recovery={snapshot.lifecycle?.recovery}
             runningState={snapshot.serviceSummary?.state}

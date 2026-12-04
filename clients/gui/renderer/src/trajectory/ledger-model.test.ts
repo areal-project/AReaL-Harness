@@ -268,4 +268,170 @@ describe("deriveTimelineModel and filtering", () => {
     });
     expect(bySlow.map((r) => r.durationMs)).toEqual([1200, 1000]);
   });
+
+  it("preserves paired result entry for export, remaps streaming activity IDs, and avoids duplicating turn usage across multi-request turns", () => {
+    const multiRequestNode: TraceNode = {
+      threadId: "root",
+      title: "Multi-request",
+      readAtMs: 5000,
+      errors: [],
+      children: [
+        {
+          execution: {
+            executionId: "exec-child-1",
+            title: "Worker 1",
+            status: "completed",
+            requestId: "c-spawn",
+            durationMs: 300,
+          },
+          nodes: [
+            {
+              threadId: "worker-1",
+              title: "Worker 1",
+              readAtMs: 5000,
+              errors: [],
+              children: [],
+              turns: [
+                {
+                  id: "wt1",
+                  status: "completed",
+                  items: [
+                    {
+                      id: "wu1",
+                      type: "userMessage",
+                      content: [{ type: "text", text: "child task" }],
+                    },
+                    { id: "wa1", type: "agentMessage", text: "child-unique-output" },
+                  ],
+                  trace: {
+                    startedAtMs: 2500,
+                    activities: [
+                      {
+                        id: "wact-1",
+                        kind: "model",
+                        status: "completed",
+                        startedAtMs: 2500,
+                        durationMs: 200,
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      turns: [
+        {
+          id: "t1",
+          status: "completed",
+          usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+          items: [
+            {
+              id: "u1",
+              type: "userMessage",
+              content: [{ type: "text", text: "start parent" }],
+            },
+            {
+              id: "call-spawn",
+              type: "dynamicToolCall",
+              callId: "c-spawn",
+              tool: "agent_spawn",
+              arguments: { task: "sub" },
+              status: "completed",
+              success: true,
+              contentItems: [{ type: "inputText", text: "spawned-secret-needle" }],
+            },
+            { id: "a-final", type: "agentMessage", text: "done parent" },
+          ],
+          trace: {
+            startedAtMs: 1000,
+            activities: [
+              {
+                id: "m1",
+                kind: "model",
+                status: "completed",
+                startedAtMs: 1100,
+                durationMs: 400,
+              },
+              {
+                id: "m2",
+                kind: "model",
+                status: "completed",
+                startedAtMs: 3200,
+                durationMs: 500,
+                afterItemId: "call-spawn",
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const projection = buildLedgerProjection(multiRequestNode, makeOptions());
+    // 1. 合并的工具行保留配对结果条目，复制筛选结果不会丢失命中内容
+    const spawnTool = projection.allRecords.find((r) => r.toolName === "agent_spawn");
+    expect(spawnTool?.pairedResultEntry?.text).toContain("spawned-secret-needle");
+    expect(spawnTool?.sourceEntries).toHaveLength(2);
+
+    // 2. 流式活动 ID 合并到最终助手消息后，可通过 recordIdByEntryId 映射保留选区
+    expect(projection.recordIdByEntryId.get("root:t1:m2")).toBe("root:t1:a-final");
+
+    // 3. 一轮有 2 次模型请求且无逐请求用量时，不得把整轮 usage 重复归属到每个请求边界
+    const parentModelReqs = [...projection.requestsById.values()].filter(
+      (req) => req.turnKey === "root:t1" && req.purpose === "model",
+    );
+    expect(parentModelReqs).toHaveLength(2);
+    expect(parentModelReqs[0].usage).toBeUndefined();
+    expect(parentModelReqs[1].usage).toBeUndefined();
+    expect(projection.turnsByKey.get("root:t1")?.usage?.totalTokens).toBe(150);
+
+    // 4. 子代理执行记录必须排在父轮次用户消息与创建它的工具调用之后
+    const parentUserIdx = projection.allRecords.findIndex((r) => r.id === "root:t1:u1");
+    const spawnToolIdx = projection.allRecords.findIndex((r) => r.toolName === "agent_spawn");
+    const childMsgIdx = projection.allRecords.findIndex((r) => r.id === "worker-1:wt1:wa1");
+    expect(parentUserIdx).toBeGreaterThanOrEqual(0);
+    expect(spawnToolIdx).toBeGreaterThan(parentUserIdx);
+    expect(childMsgIdx).toBeGreaterThan(spawnToolIdx);
+  });
+
+  it("collapses long turns in linear time without quadratic per-record scanning", () => {
+    const items = [
+      { id: "u0", type: "userMessage", content: [{ type: "text", text: "huge turn" }] },
+      ...Array.from({ length: 1000 }, (_, i) => ({
+        id: `tc-${i}`,
+        type: "dynamicToolCall",
+        callId: `c-${i}`,
+        tool: "read_file",
+        arguments: { i },
+        status: "completed",
+        success: true,
+        contentItems: [{ type: "inputText", text: `ok-${i}` }],
+      })),
+    ];
+    const bigNode: TraceNode = {
+      threadId: "root",
+      title: "Big",
+      readAtMs: 5000,
+      errors: [],
+      children: [],
+      turns: [{ id: "t1", status: "completed", items, trace: { startedAtMs: 1000 } }],
+    };
+    const projection = buildLedgerProjection(bigNode, makeOptions());
+    const rows = buildVisibleLedgerRows(
+      projection.root.records,
+      projection.turnsByKey,
+      new Set(["root:t1"]),
+      new Set(),
+      {
+        summarizeTurn: (steps, tools) => `${steps} steps · ${tools} tools`,
+        summarizeAssistantTools: (count) => `${count} tools`,
+      },
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[1].type).toBe("collapsed-summary");
+    if (rows[1].type === "collapsed-summary") {
+      expect(rows[1].summary).toBe("1 steps · 1000 tools");
+    }
+  });
 });

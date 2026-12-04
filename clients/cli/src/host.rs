@@ -76,6 +76,18 @@ pub enum HostCommand {
         #[arg(long, hide = true, conflicts_with = "managed")]
         wait_for_lock: bool,
     },
+    /// 在排他 host.lock 内核对身份后清理离线桌面交接阻塞记录。
+    #[command(hide = true)]
+    ClearOfflineHandoff {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        host_id: String,
+        #[arg(long)]
+        generation: String,
+        #[arg(long)]
+        json: bool,
+    },
     Install,
     Uninstall {
         #[arg(long)]
@@ -304,6 +316,17 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 )
                 .await?
         }
+        HostCommand::ClearOfflineHandoff {
+            request_id,
+            host_id,
+            generation,
+            ..
+        } => areal_host::clear_offline_desktop_handoff(
+            &areal_local_service::home()?,
+            &request_id,
+            &host_id,
+            &generation,
+        )?,
         HostCommand::Operation { request_id, .. } => {
             let operation = match Client::connect().await {
                 Ok(client) => client.operation(&request_id).await?,

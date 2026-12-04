@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { ConfirmDialog } from "@areal/ui";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { dismissToast, toast, type ToastTone } from "./components/ui/toast.js";
@@ -17,8 +18,54 @@ export type BackendStatusProps = {
   pending: boolean;
   error: string;
   detail?: string;
-  onAction: (action: BackendStatusAction) => void;
+  onAction: (action: BackendStatusAction, requestId?: string) => void;
 };
+
+export function OfflineHandoffRecoverDialog({
+  open,
+  requestId,
+  pending,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean;
+  requestId?: string;
+  pending: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: (requestId?: string) => void;
+}) {
+  const { t } = useI18n();
+  const confirmedRequestRef = useRef<string | undefined>(requestId);
+  useEffect(() => {
+    if (open) {
+      // 若待恢复记录在弹窗打开期间发生变化，立即关闭弹窗并要求重新确认，绝不把 A 改绑到 B。
+      if (confirmedRequestRef.current !== requestId) {
+        onOpenChange(false);
+      }
+    } else {
+      confirmedRequestRef.current = requestId;
+    }
+  }, [open, requestId, onOpenChange]);
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      tone="warning"
+      title={t("startup.recoverConfirmTitle")}
+      description={t("startup.recoverConfirmDescription")}
+      impact={t("startup.recoverConfirmImpact")}
+      confirmLabel={t("startup.recoverConfirmAction")}
+      cancelLabel={t("startup.recoverConfirmCancel")}
+      pending={pending}
+      pendingLabel={t("startup.recoverConfirmPending")}
+      onConfirm={() => {
+        const target = confirmedRequestRef.current ?? requestId;
+        onOpenChange(false);
+        onConfirm(target);
+      }}
+    />
+  );
+}
 
 function backendPresentation({
   connection,
@@ -197,6 +244,11 @@ export function BackendStatusNotice(props: BackendStatusProps) {
 
 export function BackendServiceStatus(props: BackendStatusProps) {
   const { t } = useI18n();
+  const [recoverConfirmOpen, setRecoverConfirmOpen] = useState(false);
+  const canRecoverOffline = props.lifecycle?.recovery?.canRecover === true;
+  useEffect(() => {
+    if (!canRecoverOffline) setRecoverConfirmOpen(false);
+  }, [canRecoverOffline]);
   const presentation = backendPresentation(props);
   if (!presentation) return null;
   const { message, diagnostic, tone, action, retryUpdate } = presentation;
@@ -218,7 +270,9 @@ export function BackendServiceStatus(props: BackendStatusProps) {
                 variant="outline"
                 size="sm"
                 disabled={pending}
-                onClick={() => onAction("recover")}
+                onClick={() =>
+                  canRecoverOffline ? setRecoverConfirmOpen(true) : onAction("recover")
+                }
               >
                 {t("backend.recover")}
               </Button>
@@ -256,6 +310,15 @@ export function BackendServiceStatus(props: BackendStatusProps) {
           </>
         }
       />
+      {canRecoverOffline && (
+        <OfflineHandoffRecoverDialog
+          open={recoverConfirmOpen}
+          requestId={lifecycle?.requestId}
+          pending={pending}
+          onOpenChange={setRecoverConfirmOpen}
+          onConfirm={(requestId) => onAction("recover", requestId)}
+        />
+      )}
     </div>
   );
 }

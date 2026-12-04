@@ -418,7 +418,12 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
             : params.operation === "stop"
               ? await requestStopService()
               : params.operation === "recover"
-                ? await serviceBackend.recoverBackend()
+                ? await serviceBackend.recoverBackend({
+                    allowOfflineHandoffClear: true,
+                    ...(typeof params.requestId === "string"
+                      ? { expectedRequestId: params.requestId }
+                      : {}),
+                  })
                 : await serviceBackend.checkLifecycle();
         return { ok: true, value };
       }
@@ -436,7 +441,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       if (name === "recoverResources") {
         return {
           ok: true,
-          value: await serviceBackend.recoverBackend(),
+          value: await serviceBackend.recoverBackend({ allowOfflineHandoffClear: false }),
         };
       }
       if (name === "connectService") {

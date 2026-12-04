@@ -24,7 +24,7 @@ export function useBackendRecovery(
     snapshot.lifecycle?.phase,
     snapshot.lifecycle?.message,
   ]);
-  const runBackendAction = async (kind: BackendStatusAction) => {
+  const runBackendAction = async (kind: BackendStatusAction, requestId?: string) => {
     if (backendActionInFlight.current) return;
     backendActionInFlight.current = true;
     setBackendActionPending(true);
@@ -35,7 +35,10 @@ export function useBackendRecovery(
       } else if (kind === "update") {
         await resourceAction("serviceLifecycle", { operation: "update" });
       } else if (kind === "recover") {
-        const result = await resourceAction("serviceLifecycle", { operation: "recover" });
+        const result = await resourceAction(
+          "serviceLifecycle",
+          requestId ? { operation: "recover", requestId } : { operation: "recover" },
+        );
         if ("recovered" in result && result.recovered) await reconnectService();
       } else if (kind === "check") {
         await resourceAction("serviceLifecycle", { operation: "check" });

@@ -20,6 +20,7 @@ import {
   buildVisibleLedgerRows,
   type LedgerDisplayRow,
   type LedgerNodeModel,
+  type LedgerRecord,
   type LedgerRecordKind,
   type LedgerSubagentAttachment,
   type LedgerTurnMeta,
@@ -67,6 +68,7 @@ export type TrajectoryLedgerProps = {
   activeTurnKey: string | null;
   timelineFocusIds: ReadonlySet<string> | null;
   visibleRecordIds: ReadonlySet<string> | null;
+  sortedRecords?: readonly LedgerRecord[] | null;
   onSelectTarget: (target: InspectorTarget) => void;
   onToggleTurn: (turnKey: string) => void;
   onToggleAssistant: (recordId: string) => void;
@@ -88,6 +90,7 @@ export function TrajectoryLedger({
   activeTurnKey,
   timelineFocusIds,
   visibleRecordIds,
+  sortedRecords = null,
   onSelectTarget,
   onToggleTurn,
   onToggleAssistant,
@@ -156,7 +159,22 @@ export function TrajectoryLedger({
     nextButton?.focus();
   };
 
+  const attachmentHasVisibleRecords = (attachment: LedgerSubagentAttachment): boolean => {
+    if (visibleRecordIds === null) return true;
+    return attachment.nodes.some((childNode) => nodeHasVisibleRecords(childNode));
+  };
+
+  const nodeHasVisibleRecords = (nodeModel: LedgerNodeModel): boolean => {
+    if (visibleRecordIds === null) return true;
+    if (nodeModel.records.some((record) => visibleRecordIds.has(record.id))) return true;
+    for (const attachment of nodeModel.childrenById.values()) {
+      if (attachmentHasVisibleRecords(attachment)) return true;
+    }
+    return false;
+  };
+
   const renderSubagent = (attachment: LedgerSubagentAttachment): ReactNode => {
+    if (visibleRecordIds !== null && !attachmentHasVisibleRecords(attachment)) return null;
     const id = attachment.execution.executionId;
     const isOpen = openExecutions[id] ?? expandedSubagentsDefault;
     return (
@@ -213,6 +231,7 @@ export function TrajectoryLedger({
     row: Extract<LedgerDisplayRow, { type: "record" }>,
     orderedRecordIds: string[],
     nodeModel: LedgerNodeModel,
+    includeSubagents = true,
   ): ReactNode => {
     const { record, turnMeta, turnStart, turnEnd } = row;
     const isSelected = selectedRecordId === record.id;
@@ -235,9 +254,14 @@ export function TrajectoryLedger({
       .filter(Boolean)
       .join(" ");
 
-    const createdSubagents = record.createdChildren
-      .map((child) => nodeModel.childrenById.get(child.execution.executionId))
-      .filter((item): item is LedgerSubagentAttachment => Boolean(item));
+    const createdSubagents = includeSubagents
+      ? record.createdChildren
+          .map((child) => nodeModel.childrenById.get(child.execution.executionId))
+          .filter(
+            (item): item is LedgerSubagentAttachment =>
+              Boolean(item) && attachmentHasVisibleRecords(item!),
+          )
+      : [];
 
     const handleRowDoubleClick = () => {
       if (collapsedTurns.has(record.turnKey)) {
@@ -463,12 +487,29 @@ export function TrajectoryLedger({
         ))}
 
         {nodeModel.turns.map((turnMeta) => {
+          const turnChildAttachments = nodeModel.node.children
+            .map((child) => nodeModel.childrenById.get(child.execution.executionId))
+            .filter(
+              (attach): attach is LedgerSubagentAttachment =>
+                Boolean(attach) &&
+                attach!.parentTurnId === turnMeta.turn.id &&
+                attachmentHasVisibleRecords(attach!),
+            );
           const rawTurnRecords = nodeModel.records.filter(
             (record) =>
               record.turnKey === turnMeta.key &&
-              (visibleRecordIds === null || visibleRecordIds.has(record.id)),
+              (visibleRecordIds === null ||
+                visibleRecordIds.has(record.id) ||
+                record.createdChildren.some((child) => {
+                  const attach = nodeModel.childrenById.get(child.execution.executionId);
+                  return Boolean(attach && attachmentHasVisibleRecords(attach));
+                })),
           );
-          if (visibleRecordIds !== null && rawTurnRecords.length === 0) {
+          if (
+            visibleRecordIds !== null &&
+            rawTurnRecords.length === 0 &&
+            turnChildAttachments.length === 0
+          ) {
             return null;
           }
           const visibleRows = buildVisibleLedgerRows(
@@ -486,18 +527,14 @@ export function TrajectoryLedger({
           const turnActive = activeTurnKey === turnMeta.key;
           const turnSelected = selectedTurnKey === turnMeta.key;
           const turnCollapsed = collapsedTurns.has(turnMeta.key);
-          const unattachedTurnChildren = nodeModel.node.children
-            .filter((child) => {
-              const attach = nodeModel.childrenById.get(child.execution.executionId);
-              if (!attach || attach.parentTurnId !== turnMeta.turn.id) return false;
-              return !rawTurnRecords.some((r) =>
+          const unattachedTurnChildren = turnChildAttachments.filter(
+            (attach) =>
+              !rawTurnRecords.some((r) =>
                 r.createdChildren.some(
-                  (c) => c.execution.executionId === child.execution.executionId,
+                  (c) => c.execution.executionId === attach.execution.executionId,
                 ),
-              );
-            })
-            .map((child) => nodeModel.childrenById.get(child.execution.executionId)!)
-            .filter(Boolean);
+              ),
+          );
 
           return (
             <section
@@ -514,6 +551,7 @@ export function TrajectoryLedger({
                     type="button"
                     active={turnActive || turnSelected}
                     aria-pressed={turnSelected}
+                    aria-label={`${t("trace.turn")} ${turnMeta.turnNumber}`}
                     onClick={() => onSelectTarget({ type: "turn", turnKey: turnMeta.key })}
                   >
                     <span className="trajectory-turn-pill-text">
@@ -600,6 +638,42 @@ export function TrajectoryLedger({
       </div>
     );
   };
+
+  if (sortedRecords !== null) {
+    const nodeModelsByThread = new Map<string, LedgerNodeModel>();
+    const collectNodes = (nodeModel: LedgerNodeModel) => {
+      nodeModelsByThread.set(nodeModel.node.threadId, nodeModel);
+      for (const child of nodeModel.childrenById.values()) {
+        for (const childNode of child.nodes) collectNodes(childNode);
+      }
+    };
+    collectNodes(rootModel);
+    const orderedRecordIds = sortedRecords.map((record) => record.id);
+    return (
+      <div className="trajectory-ledger-body" data-sort="duration">
+        <div className="trajectory-ledger-rows">
+          {sortedRecords.map((record) => {
+            const turnMeta = turnsByKey.get(record.turnKey);
+            if (!turnMeta) return null;
+            const ownerNode = nodeModelsByThread.get(record.node.threadId) ?? rootModel;
+            return renderRecordRow(
+              {
+                type: "record",
+                key: record.id,
+                record,
+                turnMeta,
+                turnStart: false,
+                turnEnd: false,
+              },
+              orderedRecordIds,
+              ownerNode,
+              false,
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   return <div className="trajectory-ledger-body">{renderNode(rootModel)}</div>;
 }

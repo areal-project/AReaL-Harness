@@ -123,6 +123,13 @@ export const ERROR_CODES = {
     action: "retry",
     retryable: false,
   },
+  DESKTOP_HANDOFF_CHANGED: { message: "errors.lifecycle", action: "refresh", retryable: false },
+  DESKTOP_HANDOFF_HOST_ALIVE: { message: "errors.lifecycle", action: "refresh", retryable: false },
+  DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE: {
+    message: "errors.lifecycle",
+    action: "retry",
+    retryable: false,
+  },
   // 客户端自己产生的码（连接断开、超时）。
   DISCONNECTED: { action: "reconnect", retryable: true },
   TIMEOUT: { action: "retry", retryable: true },

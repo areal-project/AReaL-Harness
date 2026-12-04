@@ -778,7 +778,7 @@ test("stopping handoff with missing receipt auto-heals when same generation comp
     { mode: 0o600 },
   );
   // 此时不应被视为需要人工确认的离线阻塞。
-  assert.equal(await inspectOfflineDesktopHandoff(f.home), null);
+  assert.equal(await inspectOfflineDesktopHandoff(f.home, { binary }), null);
   await (
     await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
   )();
@@ -831,12 +831,12 @@ test("stopping handoff with missing receipt auto-heals when a successor Host alr
   await assert.rejects(access(path), { code: "ENOENT" });
 });
 
-test("offline unconfirmed handoff without clean stop refuses auto-heal and supports explicit recovery", async (t) => {
+test("offline unconfirmed handoff without clean stop or with missing UNKNOWN/generation proof refuses auto-heal and supports locked recovery", async (t) => {
   const f = await fixture(t);
   await f.client.connect(f.home);
   const hostId = f.client.hostId;
   const executableDigest = f.client.hello.executableDigest;
-  // 先用真实 Host 在线场景验证 clearOfflineDesktopHandoff 绝不会在后台存活时误清记录。
+  // 1. 真实 Host 在线时（持有 host.lock），clearOfflineDesktopHandoff 必须拒绝清理。
   const missingRequestId = randomUUID();
   const path = join(f.home, "host/desktop-upgrade.json");
   const handoffRecord = {
@@ -853,20 +853,29 @@ test("offline unconfirmed handoff without clean stop refuses auto-heal and suppo
   await writeFile(path, JSON.stringify(handoffRecord), { mode: 0o600 });
   f.client.close();
   await assert.rejects(
-    clearOfflineDesktopHandoff(f.home, {
-      requestId: missingRequestId,
-      hostId,
-      generation: f.original.generation,
-    }),
+    clearOfflineDesktopHandoff(
+      f.home,
+      {
+        requestId: missingRequestId,
+        hostId,
+        generation: f.original.generation,
+      },
+      { binary },
+    ),
     (error) => error?.code === "DESKTOP_HANDOFF_HOST_ALIVE",
   );
-  assert.equal(await inspectOfflineDesktopHandoff(f.home), null);
+  assert.equal(await inspectOfflineDesktopHandoff(f.home, { binary }), null);
 
-  // 停掉旧 Host 并模拟崩溃/未检未知结果：service-run.json 仍标为 active=true 且 stop.json 含 uninspectedUnknown=1。
+  // 2. 停掉旧 Host 后，分别验证 3 类不安全证据都不得自动自愈：
   await f.client.connect(f.home);
   const actualStop = await f.client.stop(randomUUID(), f.original.generation, "cancel");
   f.client.close();
   await waitFor(() => !alive(f.original.pid), "original fixture Host did not exit");
+
+  const validServiceRun = JSON.parse(await readFile(join(f.home, "host/service-run.json"), "utf8"));
+  const childRequestId = randomUUID();
+
+  // 2a. 子项目回执字段均合法但 uninspectedUnknown=1：必须拒绝自动自愈。
   await writeFile(
     join(f.home, "host/stop.json"),
     JSON.stringify({
@@ -876,11 +885,11 @@ test("offline unconfirmed handoff without clean stop refuses auto-heal and suppo
           projectId: "p-unknown",
           serviceId: "000000000000000000000001",
           serviceGeneration: "g-unknown",
-          requestId: randomUUID(),
+          requestId: childRequestId,
           dispatch: "started",
           receipt: {
             version: 1,
-            requestId: "mismatch",
+            requestId: childRequestId,
             projectId: "p-unknown",
             serviceId: "000000000000000000000001",
             serviceGeneration: "g-unknown",
@@ -888,7 +897,7 @@ test("offline unconfirmed handoff without clean stop refuses auto-heal and suppo
             state: "completed",
             lifecycle: {
               executionOutcomes: { uninspectedUnknown: 1 },
-              settled: { allowed: false, reasons: ["unknown"] },
+              settled: { allowed: true, reasons: [] },
             },
           },
         },
@@ -896,20 +905,55 @@ test("offline unconfirmed handoff without clean stop refuses auto-heal and suppo
     }),
     { mode: 0o600 },
   );
+  await assert.rejects(
+    ensureDesktopHost(f.client, { ...f.options, allowDeferred: true }),
+    (error) => error?.code === "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE",
+  );
+
+  // 2b. 子项目回执缺少 lifecycle（无法证明 uninspectedUnknown===0）：必须拒绝自动自愈。
   await writeFile(
-    join(f.home, "host/service-run.json"),
+    join(f.home, "host/stop.json"),
     JSON.stringify({
-      active: true,
-      managed: false,
-      pid: f.original.pid,
-      acknowledgedStopRequestId: null,
-      crashes: [],
-      crashLoopStopped: false,
-      lastExitKind: "unexpectedRestart",
+      ...actualStop,
+      projects: [
+        {
+          projectId: "p-legacy",
+          serviceId: "000000000000000000000001",
+          serviceGeneration: "g-legacy",
+          requestId: childRequestId,
+          dispatch: "started",
+          receipt: {
+            version: 1,
+            requestId: childRequestId,
+            projectId: "p-legacy",
+            serviceId: "000000000000000000000001",
+            serviceGeneration: "g-legacy",
+            strategy: "cancel",
+            state: "completed",
+          },
+        },
+      ],
     }),
     { mode: 0o600 },
   );
+  await assert.rejects(
+    ensureDesktopHost(f.client, { ...f.options, allowDeferred: true }),
+    (error) => error?.code === "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE",
+  );
 
+  // 2c. stop.json 合法但 service-run.json 的 clean 退出证明属于更早一代：必须拒绝自动自愈。
+  await writeFile(join(f.home, "host/stop.json"), JSON.stringify(actualStop), { mode: 0o600 });
+  await writeFile(
+    join(f.home, "host/service-run.json"),
+    JSON.stringify({
+      ...validServiceRun,
+      active: false,
+      lastExitKind: "clean",
+      lastCleanExitHostId: hostId,
+      lastCleanExitGeneration: randomUUID(),
+    }),
+    { mode: 0o600 },
+  );
   await assert.rejects(
     ensureDesktopHost(f.client, { ...f.options, allowDeferred: true }),
     (error) =>
@@ -919,8 +963,9 @@ test("offline unconfirmed handoff without clean stop refuses auto-heal and suppo
       error?.handoff?.hostId === hostId &&
       error?.handoff?.generation === f.original.generation,
   );
-  // 阻塞记录必须保留，并可通过 inspectOfflineDesktopHandoff 探测。
-  assert.deepEqual(await inspectOfflineDesktopHandoff(f.home), {
+
+  // 3. 阻塞记录必须保留，并可通过 inspectOfflineDesktopHandoff 探测。
+  assert.deepEqual(await inspectOfflineDesktopHandoff(f.home, { binary }), {
     requestId: missingRequestId,
     hostId,
     generation: f.original.generation,
@@ -928,23 +973,107 @@ test("offline unconfirmed handoff without clean stop refuses auto-heal and suppo
   });
   // 身份不匹配时拒绝清理。
   await assert.rejects(
-    clearOfflineDesktopHandoff(f.home, {
-      requestId: randomUUID(),
-      hostId,
-      generation: f.original.generation,
-    }),
+    clearOfflineDesktopHandoff(
+      f.home,
+      {
+        requestId: randomUUID(),
+        hostId,
+        generation: f.original.generation,
+      },
+      { binary },
+    ),
     (error) => error?.code === "DESKTOP_HANDOFF_CHANGED",
   );
-  // 用户确认后按原身份安全清理并重新拉起新后台。
+  // 用户确认后在排他 host.lock 内按原身份安全清理并重新拉起新后台。
   assert.deepEqual(
-    await clearOfflineDesktopHandoff(f.home, {
-      requestId: missingRequestId,
-      hostId,
-      generation: f.original.generation,
-    }),
+    await clearOfflineDesktopHandoff(
+      f.home,
+      {
+        requestId: missingRequestId,
+        hostId,
+        generation: f.original.generation,
+      },
+      { binary },
+    ),
     { cleared: true },
   );
   await assert.rejects(access(path), { code: "ENOENT" });
+  await (
+    await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
+  )();
+  assert.equal(f.client.hostId, hostId);
+  assert.notEqual(f.client.generation, f.original.generation);
+});
+
+test("blocked original receipt stays consistent between ensureDesktopHost and inspectOfflineDesktopHandoff without looping", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  const hostId = f.client.hostId;
+  const executableDigest = f.client.hello.executableDigest;
+  // B 干净停止了同代 Host，但 A 在 operations/ 中有 blocked 回执。
+  const actualStop = await f.client.stop(randomUUID(), f.original.generation, "cancel");
+  assert.equal(actualStop.state, "completed");
+  f.client.close();
+  await waitFor(() => !alive(f.original.pid), "original fixture Host did not exit");
+
+  const blockedRequestId = randomUUID();
+  const opDigest = createHash("sha256").update(blockedRequestId).digest("hex");
+  await writeFile(
+    join(f.home, "host/operations", `${opDigest}.json`),
+    JSON.stringify({
+      digest: "fixture",
+      receipt: {
+        version: 1,
+        requestId: blockedRequestId,
+        hostId,
+        generation: f.original.generation,
+        strategy: "ifIdle",
+        state: "blocked",
+        projects: [],
+      },
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(f.home, "host/desktop-upgrade.json"),
+    JSON.stringify({
+      version: 1,
+      requestId: blockedRequestId,
+      hostId,
+      generation: f.original.generation,
+      pid: f.original.pid,
+      targetDigest: executableDigest,
+      targetIdentity: f.options.buildIdentity,
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+
+  // ensureDesktopHost 报离线待恢复，inspectOfflineDesktopHandoff 必须同样返回该阻塞记录而非 null（绝不死循环）。
+  await assert.rejects(
+    ensureDesktopHost(f.client, { ...f.options, allowDeferred: true }),
+    (error) => error?.code === "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE",
+  );
+  assert.deepEqual(await inspectOfflineDesktopHandoff(f.home, { binary }), {
+    requestId: blockedRequestId,
+    hostId,
+    generation: f.original.generation,
+    phase: "stopping",
+  });
+  // 随后通过显式恢复清理该记录并成功拉起新后台，打破循环。
+  assert.deepEqual(
+    await clearOfflineDesktopHandoff(
+      f.home,
+      {
+        requestId: blockedRequestId,
+        hostId,
+        generation: f.original.generation,
+      },
+      { binary },
+    ),
+    { cleared: true },
+  );
   await (
     await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
   )();

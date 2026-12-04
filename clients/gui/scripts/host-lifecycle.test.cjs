@@ -2418,16 +2418,17 @@ test("deferred startup uses read-only attachExisting without running source init
   });
 });
 
-test("offline unconfirmed handoff surfaces recoverable lifecycle projection and recovers on explicit confirmation", async (t) => {
+test("offline unconfirmed handoff binds confirmation identity, blocks unconfirmed resource recovery, and refuses rebinding A to B", async (t) => {
   const f = await fixture(t);
   const desktopUpgrade = require("../packages/client/node/desktop-upgrade.cjs");
-  const requestId = randomUUID();
+  const requestIdA = randomUUID();
+  const requestIdB = randomUUID();
   const handoffPath = join(f.hostHome, "host/desktop-upgrade.json");
   await writeFile(
     handoffPath,
     JSON.stringify({
       version: 1,
-      requestId,
+      requestId: requestIdA,
       hostId: f.hostId,
       generation: f.generation,
       pid: 999999,
@@ -2443,22 +2444,33 @@ test("offline unconfirmed handoff surfaces recoverable lifecycle projection and 
 
   const originalEnsure = desktopUpgrade.ensureDesktopHost;
   const originalIdentity = desktopUpgrade.desktopBuildIdentity;
+  const originalClear = desktopUpgrade.clearOfflineDesktopHandoff;
+  const originalInspect = desktopUpgrade.inspectOfflineDesktopHandoff;
   t.after(() => {
     desktopUpgrade.ensureDesktopHost = originalEnsure;
     desktopUpgrade.desktopBuildIdentity = originalIdentity;
+    desktopUpgrade.clearOfflineDesktopHandoff = originalClear;
+    desktopUpgrade.inspectOfflineDesktopHandoff = originalInspect;
   });
   desktopUpgrade.desktopBuildIdentity = async () => "test-build";
   desktopUpgrade.ensureDesktopHost = async () => {
     throw Object.assign(new Error("应用交接结果尚未确认，请重新打开应用继续恢复"), {
       code: "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE",
       handoff: {
-        requestId,
+        requestId: requestIdA,
         hostId: f.hostId,
         generation: f.generation,
         phase: "stopping",
       },
     });
   };
+  const clearedIds = [];
+  desktopUpgrade.clearOfflineDesktopHandoff = async (_home, expected) => {
+    clearedIds.push(expected.requestId);
+    await rm(handoffPath, { force: true });
+    return { cleared: true };
+  };
+  desktopUpgrade.inspectOfflineDesktopHandoff = async (home) => originalInspect(home, {});
   f.backend.options = {
     ...f.backend.options,
     binary: "/synthetic/areal",
@@ -2471,6 +2483,7 @@ test("offline unconfirmed handoff surfaces recoverable lifecycle projection and 
   });
   const projection = f.backend.lifecycleProjection();
   assert.equal(projection.recovery?.canRecover, true);
+  assert.equal(projection.requestId, requestIdA);
   assert.deepEqual(projection.recovery?.projects, []);
 
   let initCount = 0;
@@ -2478,7 +2491,45 @@ test("offline unconfirmed handoff surfaces recoverable lifecycle projection and 
     initCount++;
     f.backend.status = { connected: true };
   };
-  assert.deepEqual(await f.backend.recoverBackend(), { recovered: true });
+
+  // 1. 未经显式确认的 recoverResources 入口不得清除交接记录。
+  const unconfirmed = await f.backend.recoverBackend({ allowOfflineHandoffClear: false });
+  assert.equal(unconfirmed.recovered, false);
+  assert.equal(clearedIds.length, 0);
+  assert.equal(initCount, 0);
+
+  // 2. 磁盘记录从 A 变为 B 后，对 A 的确认必须报错且绝不能删除 B。
+  await writeFile(
+    handoffPath,
+    JSON.stringify({
+      version: 1,
+      requestId: requestIdB,
+      hostId: f.hostId,
+      generation: f.generation,
+      pid: 999999,
+      targetDigest: "a".repeat(64),
+      targetIdentity: "test-build",
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+  await assert.rejects(
+    f.backend.recoverBackend({ allowOfflineHandoffClear: true, expectedRequestId: requestIdA }),
+    { code: "DESKTOP_HANDOFF_CHANGED" },
+  );
+  assert.equal(clearedIds.length, 0);
+  assert.equal(JSON.parse(await readFile(handoffPath, "utf8")).requestId, requestIdB);
+
+  // 3. 重新针对 B 确认后，仅清理 B 并拉起后台。
+  assert.deepEqual(
+    await f.backend.recoverBackend({
+      allowOfflineHandoffClear: true,
+      expectedRequestId: requestIdB,
+    }),
+    { recovered: true },
+  );
+  assert.deepEqual(clearedIds, [requestIdB]);
   assert.equal(initCount, 1);
   assert.equal(f.backend.offlineHandoff, null);
   assert.equal(f.backend.lifecycleProjection().recovery, undefined);

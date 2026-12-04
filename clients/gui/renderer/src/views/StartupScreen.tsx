@@ -1,4 +1,3 @@
-import { ConfirmDialog } from "@areal/ui";
 import { HostPrerequisiteGuide } from "../HostPrerequisiteGuide.js";
 import { useEffect, useState, type ReactNode } from "react";
 import startupIcon from "../../../app/assets/icon-1024.png";
@@ -10,7 +9,7 @@ import {
   buildPrefilledGithubIssueUrl,
 } from "../resilience/feedbackLinks.js";
 import { preloadWorkbenchSettings } from "./LazyWorkbenchSettings.js";
-import type { BackendStatusAction } from "../BackendStatusNotice.js";
+import { OfflineHandoffRecoverDialog, type BackendStatusAction } from "../BackendStatusNotice.js";
 import type { PlatformServices, Snapshot } from "../services.js";
 import type { RecoveryFailure } from "../recoveryPresentation.js";
 
@@ -39,7 +38,7 @@ export function StartupScreen({
   onCloseSettings: () => void;
   onSettings: () => void;
   onRetry: () => void;
-  onBackendAction: (kind: BackendStatusAction) => void;
+  onBackendAction: (kind: BackendStatusAction, requestId?: string) => void;
   onQuit: () => void;
 }) {
   const { t } = useI18n();
@@ -224,21 +223,12 @@ export function StartupScreen({
                 </SettingsDisclosure>
               )}
               {canRecoverOffline && (
-                <ConfirmDialog
+                <OfflineHandoffRecoverDialog
                   open={recoverConfirmOpen}
-                  onOpenChange={setRecoverConfirmOpen}
-                  tone="warning"
-                  title={t("startup.recoverConfirmTitle")}
-                  description={t("startup.recoverConfirmDescription")}
-                  impact={t("startup.recoverConfirmImpact")}
-                  confirmLabel={t("startup.recoverConfirmAction")}
-                  cancelLabel={t("startup.recoverConfirmCancel")}
+                  requestId={state.lifecycle?.requestId}
                   pending={busy}
-                  pendingLabel={t("startup.recoverConfirmPending")}
-                  onConfirm={() => {
-                    setRecoverConfirmOpen(false);
-                    onBackendAction("recover");
-                  }}
+                  onOpenChange={setRecoverConfirmOpen}
+                  onConfirm={(requestId) => onBackendAction("recover", requestId)}
                 />
               )}
             </>

@@ -1468,11 +1468,21 @@ class SharedCoreBackend {
   acceptLifecycleReceipt(reference, value) {
     return lifecycleControl.acceptLifecycleReceipt.call(this, reference, value);
   }
-  /** @returns {Promise<unknown>} */
-  async recoverBackend() {
+  /** @param {{allowOfflineHandoffClear?:boolean,expectedRequestId?:string}} [options] @returns {Promise<unknown>} */
+  async recoverBackend({ allowOfflineHandoffClear = false, expectedRequestId = undefined } = {}) {
     if (this.recoveryInFlight) return this.recoveryInFlight;
     this.recoveryInFlight = (async () => {
-      const hadOfflineHandoff = Boolean(this.offlineHandoff);
+      // 在刷新磁盘状态前锁定用户确认针对的原交接记录，避免确认 A 却清掉变化后的 B。
+      const confirmedTarget = this.offlineHandoff ? { ...this.offlineHandoff } : null;
+      if (
+        expectedRequestId !== undefined &&
+        confirmedTarget &&
+        confirmedTarget.requestId !== expectedRequestId
+      ) {
+        throw Object.assign(new Error("后台恢复记录已变化，请先重新确认后再恢复。"), {
+          code: "DESKTOP_HANDOFF_CHANGED",
+        });
+      }
       await this.checkLifecycle();
       if (this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2))
         throw Object.assign(new Error(lifecycleControl.originalDesktopMessage), {
@@ -1485,12 +1495,34 @@ class SharedCoreBackend {
         await this.init();
         return { recovered: true };
       }
-      if (!pending.length && !this.status.connected && (this.offlineHandoff || hadOfflineHandoff)) {
-        if (this.offlineHandoff) {
-          if (!this.options.hostHome) throw new Error("后台目录尚未配置");
+      if (!pending.length && !this.status.connected && (this.offlineHandoff || confirmedTarget)) {
+        const currentTarget = this.offlineHandoff;
+        if (
+          confirmedTarget &&
+          currentTarget &&
+          (currentTarget.requestId !== confirmedTarget.requestId ||
+            currentTarget.hostId !== confirmedTarget.hostId ||
+            currentTarget.generation !== confirmedTarget.generation)
+        ) {
+          throw Object.assign(new Error("后台恢复记录已变化，请先重新确认后再恢复。"), {
+            code: "DESKTOP_HANDOFF_CHANGED",
+          });
+        }
+        if (currentTarget && !confirmedTarget) {
+          throw Object.assign(new Error("后台恢复记录已变化，请先重新确认后再恢复。"), {
+            code: "DESKTOP_HANDOFF_CHANGED",
+          });
+        }
+        if (!allowOfflineHandoffClear) {
+          return { recovered: false, lifecycle: this.lifecycleProjection() };
+        }
+        if (currentTarget && confirmedTarget) {
+          if (!this.options.hostHome || !this.options.binary)
+            throw new Error("后台目录或程序路径尚未配置");
           const { clearOfflineDesktopHandoff } = require("@areal/client/desktop-upgrade");
-          const expected = this.offlineHandoff;
-          await clearOfflineDesktopHandoff(this.options.hostHome, expected);
+          await clearOfflineDesktopHandoff(this.options.hostHome, confirmedTarget, {
+            binary: this.options.binary,
+          });
           this.offlineHandoff = null;
           this.lifecycleError = null;
           this.onChange();
@@ -1544,9 +1576,10 @@ class SharedCoreBackend {
       await this.readLifecycle(reference);
     if (this.offlineHandoff && !this.status.connected && this.options.hostHome) {
       const { inspectOfflineDesktopHandoff } = require("@areal/client/desktop-upgrade");
-      this.offlineHandoff = await inspectOfflineDesktopHandoff(this.options.hostHome).catch(
-        () => this.offlineHandoff,
-      );
+      this.offlineHandoff = await inspectOfflineDesktopHandoff(
+        this.options.hostHome,
+        this.options.binary ? { binary: this.options.binary } : {},
+      ).catch(() => this.offlineHandoff);
     }
     this.lifecycleError = null;
     this.onChange();

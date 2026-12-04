@@ -15,7 +15,7 @@ const { resourceInspection } = require("./desktop-control-resources.cjs");
 /** @typedef {{operation:'status'|'check'}|{operation:'prepare'|'apply',requestId:string,targetVersion:string}} HostUpdateRequest */
 /** @typedef {{installed:boolean,label?:string}} HostInstallation */
 /** @typedef {{operation:'relayServiceStartLocal'|'relayServiceStopLocal'|'relayServiceUpgrade'|'relayServiceInspect'}|{operation:'relayRoomsList'}|{operation:'relayRoomRevoke',room:string}|{operation:'relayUse',origin:string}|{operation:'relayServiceDeploy',target:string,port:number,address:string}|{operation:'relayServiceRemove',removeData:boolean}|{operation:'status'|'networkInspect'|'disable'|'enableDirect'|'disableDirect'|'cancelPair'|'forgetRevoked'}|{operation:'reject'|'revoke',id:string}|{operation:'renameDevice',id:string,name:string}|{operation:'approve'|'updateGrant',id:string,projects:string[],preset:'Observer'|'Operator',manage?:boolean}|{operation:'pair',transport?:'direct'|'relay'}|{operation:'networkPropose',httpsPort?:number}|{operation:'networkProposeScope',scope:'private'|'public'}|{operation:'networkApply',proposalId:string,confirmed:true}|{operation:'networkChangeScope',proposalId:string,confirmed:true,publicConfirmed?:boolean}|{operation:'networkRecover'|'networkRemove',confirmed:true}|{operation:'networkConfigureOrganization',publicOrigin:string,visibility:'private'|'public',confirmed:true,publicConfirmed?:boolean}|{operation:'enable',relay?:string,code?:string,authMode?:'code'|'bot',label?:string,confirmed:true}} RemoteRequest */
-/** @typedef {{bugReport:import("./bug-report.cjs").Request,serviceLifecycle:{operation:'check'}|{operation:'update'}|{operation:'stop'}|{operation:'recover'}|{operation:'quitInterface'}|{operation:'stopAndQuit'},hostInstallation:HostInstallationRequest,hostUpdate:HostUpdateRequest,serviceStatus:Record<string,never>,stopService:Record<string,never>,recoverResources:Record<string,never>,browserData:{operation:'status'}|{operation:'importChrome'}|{operation:'clearCache'}|{operation:'clearAll'},exportDiagnostics:Record<string,never>,connectService:Record<string,never>,remoteControl:RemoteRequest}} Requests */
+/** @typedef {{bugReport:import("./bug-report.cjs").Request,serviceLifecycle:{operation:'check'}|{operation:'update'}|{operation:'stop'}|{operation:'recover',requestId?:string}|{operation:'quitInterface'}|{operation:'stopAndQuit'},hostInstallation:HostInstallationRequest,hostUpdate:HostUpdateRequest,serviceStatus:Record<string,never>,stopService:Record<string,never>,recoverResources:Record<string,never>,browserData:{operation:'status'}|{operation:'importChrome'}|{operation:'clearCache'}|{operation:'clearAll'},exportDiagnostics:Record<string,never>,connectService:Record<string,never>,remoteControl:RemoteRequest}} Requests */
 /** @typedef {keyof Requests} Name */
 /** @template {Name} N @typedef {Requests[N]} Request */
 /** @typedef {{canceled:true,kind?:string}} Canceled */
@@ -71,12 +71,20 @@ function isRequest(name, value) {
       only(value, ["operation", "requestId", "targetVersion"])
     );
   }
-  if (name === "serviceLifecycle")
+  if (name === "serviceLifecycle") {
+    if (value.operation === "recover") {
+      return (
+        only(value, ["operation", "requestId"]) &&
+        (value.requestId === undefined ||
+          (typeof value.requestId === "string" && /^[a-f0-9-]{36}$/i.test(value.requestId)))
+      );
+    }
     return (
-      ["check", "update", "stop", "recover", "quitInterface", "stopAndQuit"].some(
+      ["check", "update", "stop", "quitInterface", "stopAndQuit"].some(
         (entry) => value.operation === entry,
       ) && only(value, ["operation"])
     );
+  }
   if (name === "browserData")
     return (
       ["status", "importChrome", "clearCache", "clearAll"].some(

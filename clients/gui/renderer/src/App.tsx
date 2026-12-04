@@ -561,7 +561,7 @@ function AppContent({ services }: { services: PlatformServices }) {
             }
             pending={backendActionPending}
             error={backendActionError}
-            onAction={(kind) => void runBackendAction(kind)}
+            onAction={(kind, requestId) => void runBackendAction(kind, requestId)}
           />
         )}
         {!initialReleased && !projectFailureReady ? (
@@ -583,7 +583,7 @@ function AppContent({ services }: { services: PlatformServices }) {
             settingsPage={settingsOpen ? settingsPage : undefined}
             onCloseSettings={() => setSettingsOpen(false)}
             onRetry={() => void retryRestoration()}
-            onBackendAction={(kind) => void runBackendAction(kind)}
+            onBackendAction={(kind, requestId) => void runBackendAction(kind, requestId)}
             onSettings={() => {
               const failed =
                 restorationFailed ||

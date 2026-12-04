@@ -67,6 +67,10 @@ pub(crate) struct ServiceRun {
     last_exit_kind: Option<LastExitKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_exit_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_clean_exit_host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_clean_exit_generation: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -111,6 +115,8 @@ impl ServiceRun {
             if self.active || !self.crashes.is_empty() || self.crash_loop_stopped {
                 self.last_exit_kind = Some(LastExitKind::UnmanagedReset);
                 self.last_exit_at_ms = Some(now);
+                self.last_clean_exit_host_id = None;
+                self.last_clean_exit_generation = None;
             }
             self.crashes.clear();
             self.crash_loop_stopped = false;
@@ -126,6 +132,8 @@ impl ServiceRun {
             .retain(|timestamp| now.saturating_sub(*timestamp) < 300_000);
         let delay = if self.active {
             self.crashes.push(now);
+            self.last_clean_exit_host_id = None;
+            self.last_clean_exit_generation = None;
             if self.crashes.len() > 5 {
                 self.active = false;
                 self.crash_loop_stopped = true;
@@ -151,6 +159,11 @@ impl ServiceRun {
             .filter(|s| s["state"] == "completed")
             .and_then(|s| s["requestId"].as_str())
             .map(str::to_owned);
+        if state.active {
+            // 上一进程未走完 ServiceRun::finish 即退出，不得沿用旧代的干净退出证明。
+            state.last_clean_exit_host_id = None;
+            state.last_clean_exit_generation = None;
+        }
         state.crashes.clear();
         state.crash_loop_stopped = false;
         state.active = false;
@@ -162,11 +175,13 @@ impl ServiceRun {
                 .is_some_and(|state| state.active && state.managed && state.pid == pid),
         )
     }
-    pub(crate) fn finish(home: &Path) -> Result<()> {
+    pub(crate) fn finish(home: &Path, host_id: &str, generation: &str) -> Result<()> {
         let path = home.join("host/service-run.json");
         let mut state: Self = storage::read(&path)?;
         state.active = false;
         state.last_exit_kind = Some(LastExitKind::Clean);
+        state.last_clean_exit_host_id = Some(host_id.to_owned());
+        state.last_clean_exit_generation = Some(generation.to_owned());
         state.last_exit_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
@@ -200,6 +215,50 @@ impl ServiceRun {
         state.acknowledged_stop_request_id = previous;
         storage::write(&path, &state)
     }
+}
+
+pub fn clear_offline_desktop_handoff(
+    home: &Path,
+    request_id: &str,
+    host_id: &str,
+    generation: &str,
+) -> Result<Value> {
+    crate::wire::request_id(request_id)?;
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    match lock.try_lock_exclusive() {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            return Ok(serde_json::json!({
+                "cleared": false,
+                "code": "DESKTOP_HANDOFF_HOST_ALIVE",
+            }));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    // 持有同一 home 的排他 host.lock，避免在 Host 启动/初始化发布 host.json 前误删交接记录。
+    let handoff_path = home.join("host/desktop-upgrade.json");
+    let current: Option<Value> = storage::read_optional(&handoff_path)?;
+    let Some(record) = current else {
+        drop(lock);
+        return Ok(serde_json::json!({ "cleared": false }));
+    };
+    if record["requestId"].as_str() != Some(request_id)
+        || record["hostId"].as_str() != Some(host_id)
+        || record["generation"].as_str() != Some(generation)
+    {
+        drop(lock);
+        return Ok(serde_json::json!({
+            "cleared": false,
+            "code": "DESKTOP_HANDOFF_CHANGED",
+        }));
+    }
+    match std::fs::remove_file(&handoff_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    drop(lock);
+    Ok(serde_json::json!({ "cleared": true }))
 }
 
 pub fn offline_service_status(home: &Path) -> Result<Value> {
@@ -343,5 +402,82 @@ mod tests {
             Some(Duration::ZERO)
         );
         assert_eq!(state.begin(true, Some("stop-two".into()), 400_005), None);
+    }
+    #[test]
+    fn clean_exit_identity_is_generation_bound_and_cleared_on_unclean_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        storage::private_dir(&root.path().join("host")).unwrap();
+        let initial = ServiceRun {
+            active: true,
+            managed: false,
+            pid: std::process::id(),
+            ..Default::default()
+        };
+        storage::write(&root.path().join("host/service-run.json"), &initial).unwrap();
+        ServiceRun::finish(root.path(), "host-1", "gen-1").unwrap();
+        let finished: ServiceRun =
+            storage::read(&root.path().join("host/service-run.json")).unwrap();
+        assert_eq!(finished.active, false);
+        assert_eq!(finished.last_exit_kind, Some(LastExitKind::Clean));
+        assert_eq!(finished.last_clean_exit_host_id.as_deref(), Some("host-1"));
+        assert_eq!(
+            finished.last_clean_exit_generation.as_deref(),
+            Some("gen-1")
+        );
+        // 上一代已干净退出时，acknowledge_start 保留该代证明；若新代未调用 finish 即崩溃（active=true），则必须清除。
+        ServiceRun::acknowledge_start(root.path()).unwrap();
+        let after_clean_ack: ServiceRun =
+            storage::read(&root.path().join("host/service-run.json")).unwrap();
+        assert_eq!(
+            after_clean_ack.last_clean_exit_generation.as_deref(),
+            Some("gen-1")
+        );
+        let crashed = ServiceRun {
+            active: true,
+            ..after_clean_ack
+        };
+        storage::write(&root.path().join("host/service-run.json"), &crashed).unwrap();
+        ServiceRun::acknowledge_start(root.path()).unwrap();
+        let after_crash_ack: ServiceRun =
+            storage::read(&root.path().join("host/service-run.json")).unwrap();
+        assert_eq!(after_crash_ack.last_clean_exit_host_id, None);
+        assert_eq!(after_crash_ack.last_clean_exit_generation, None);
+    }
+    #[test]
+    fn clear_offline_desktop_handoff_respects_host_lock_and_identity() {
+        let root = tempfile::tempdir().unwrap();
+        storage::private_dir(&root.path().join("host")).unwrap();
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let handoff = root.path().join("host/desktop-upgrade.json");
+        storage::write(
+            &handoff,
+            &serde_json::json!({
+                "version": 1,
+                "requestId": request_id,
+                "hostId": "host-1",
+                "generation": "gen-1",
+                "phase": "stopping",
+            }),
+        )
+        .unwrap();
+        let held = storage::open_private(&root.path().join("host.lock"), true).unwrap();
+        held.try_lock_exclusive().unwrap();
+        assert_eq!(
+            clear_offline_desktop_handoff(root.path(), &request_id, "host-1", "gen-1").unwrap(),
+            serde_json::json!({"cleared": false, "code": "DESKTOP_HANDOFF_HOST_ALIVE"})
+        );
+        assert!(handoff.exists());
+        drop(held);
+        let other = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            clear_offline_desktop_handoff(root.path(), &other, "host-1", "gen-1").unwrap(),
+            serde_json::json!({"cleared": false, "code": "DESKTOP_HANDOFF_CHANGED"})
+        );
+        assert!(handoff.exists());
+        assert_eq!(
+            clear_offline_desktop_handoff(root.path(), &request_id, "host-1", "gen-1").unwrap(),
+            serde_json::json!({"cleared": true})
+        );
+        assert!(!handoff.exists());
     }
 }

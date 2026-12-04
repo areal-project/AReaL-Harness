@@ -190,6 +190,7 @@ function lifecycleProjection() {
     supported: this.status.lifecycle?.version === 2,
     operations,
     ...(recovery ? { recovery } : {}),
+    ...(!latest && !legacy && offlineHandoff ? { requestId: offlineHandoff.requestId } : {}),
     ...((latest ?? legacy)
       ? (latest ?? {
           phase: "admissionUnconfirmed",

@@ -278,7 +278,7 @@ function isValidUpgradeRecord(record) {
 }
 /**
  * 核实同一 (hostId, generation) 是否已由另一笔权威完成的停止请求干净退出。
- * 仅在 stopping 阶段、stop.json 全项目完成且无未检未知结果、且 service-run.json 证明干净退出时返回该停止记录。
+ * 仅在 stopping 阶段、stop.json 全项目完成且具备显式无未知结果证明、且 service-run.json 持有同代干净退出身份时返回。
  * @param {string} home
  * @param {Upgrade} record
  * @param {{liveSuccessor?:boolean}} [options]
@@ -339,40 +339,74 @@ async function readCleanGenerationStop(home, record, { liveSuccessor = false } =
       child.state !== "completed"
     )
       return null;
-    if (isObject(child.lifecycle)) {
-      if (
-        isObject(child.lifecycle.executionOutcomes) &&
-        child.lifecycle.executionOutcomes.uninspectedUnknown !== 0
-      )
-        return null;
-      if (isObject(child.lifecycle.settled) && child.lifecycle.settled.allowed !== true)
-        return null;
-    }
-  }
-  if (liveSuccessor) {
+    // 子项目回执必须显式给出 uninspectedUnknown === 0 与 settled.allowed === true，缺省 lifecycle 不得放行。
     if (
-      serviceRun.active !== true ||
-      serviceRun.lastExitKind !== "clean" ||
-      serviceRun.acknowledgedStopRequestId !== stop.requestId
+      !isObject(child.lifecycle) ||
+      !isObject(child.lifecycle.executionOutcomes) ||
+      child.lifecycle.executionOutcomes.uninspectedUnknown !== 0 ||
+      !isObject(child.lifecycle.settled) ||
+      child.lifecycle.settled.allowed !== true
     )
       return null;
-  } else if (serviceRun.active !== false || serviceRun.lastExitKind !== "clean") {
+  }
+  // 退出证据必须绑定到同一 (hostId, generation)，防止沿用更早一代的 lastExitKind=clean。
+  if (
+    serviceRun.lastExitKind !== "clean" ||
+    serviceRun.lastCleanExitHostId !== record.hostId ||
+    serviceRun.lastCleanExitGeneration !== record.generation
+  )
+    return null;
+  if (liveSuccessor) {
+    if (serviceRun.active !== true || serviceRun.acknowledgedStopRequestId !== stop.requestId)
+      return null;
+  } else if (serviceRun.active !== false) {
     return null;
   }
   return /** @type {Receipt} */ (stop);
 }
+/** @param {string} home */
+function hostCommandEnv(home) {
+  return {
+    ...Object.fromEntries(
+      ["HOME", "PATH", "TMPDIR", "LANG"].flatMap((key) =>
+        process.env[key] ? [[key, process.env[key]]] : [],
+      ),
+    ),
+    AREAL_HARNESS_HOME: home,
+    AREAL_HARNESS_SERVICE_HOME: home,
+  };
+}
+/** @param {string} home @param {string} requestId @param {string} [binary] */
+async function readOfflineOperationReceipt(home, requestId, binary) {
+  if (binary) {
+    const resolved = await realpath(binary);
+    const result = await executeHost(resolved, ["host", "operation", requestId, "--json"], {
+      env: hostCommandEnv(home),
+      timeout: 10000,
+    });
+    return JSON.parse(result.stdout).operation ?? null;
+  }
+  const digestHex = createHash("sha256").update(requestId).digest("hex");
+  const stored = await readPrivate(join(home, "host", "operations", `${digestHex}.json`)).catch(
+    () => null,
+  );
+  return isObject(stored) && isObject(stored.receipt)
+    ? /** @type {Receipt} */ (stored.receipt)
+    : null;
+}
 /**
  * 探测磁盘上是否存在“旧后台已离线且无法自动自愈”的交接阻塞记录（只读）。
+ * 与 ensureDesktopHost 共用同一条原请求回执与自动自愈判定，避免启动报错与检查结果不一致导致恢复循环。
  * @param {string} home
- * @param {InstanceType<typeof import("./host-client.cjs").HostClient>} [probeClient]
+ * @param {{binary?:string,probeClient?:InstanceType<typeof import("./host-client.cjs").HostClient>}} [options]
  * @returns {Promise<{requestId:string,hostId:string,generation:string,phase:'stopping'|'starting'|'checking'}|null>}
  */
-async function inspectOfflineDesktopHandoff(home, probeClient) {
+async function inspectOfflineDesktopHandoff(home, options = {}) {
   const path = join(home, "host", "desktop-upgrade.json");
   const record = await readPrivate(path).catch(() => null);
   if (!isValidUpgradeRecord(record)) return null;
   const { HostClient } = require("./host-client.cjs");
-  const client = probeClient ?? new HostClient();
+  const client = options.probeClient ?? new HostClient();
   let connected = false;
   try {
     await client.connect(home);
@@ -383,7 +417,32 @@ async function inspectOfflineDesktopHandoff(home, probeClient) {
     client.close();
   }
   if (connected) return null;
-  if (await readCleanGenerationStop(home, record, { liveSuccessor: false })) return null;
+  const receipt = await readOfflineOperationReceipt(home, record.requestId, options.binary);
+  if (!receipt) {
+    if (await readCleanGenerationStop(home, record, { liveSuccessor: false })) return null;
+    return {
+      requestId: record.requestId,
+      hostId: record.hostId,
+      generation: record.generation,
+      phase: record.phase,
+    };
+  }
+  /** @type {Receipt} */
+  let validatedReceipt;
+  try {
+    validatedReceipt = validateReceipt(record, receipt);
+  } catch {
+    return null;
+  }
+  if (validatedReceipt.state === "completed") return null;
+  const undispatched = validatedReceipt.projects.every((item) => item.dispatch === "notStarted");
+  const preparing =
+    validatedReceipt.state === "acceptedPending" && validatedReceipt.preparationPending === true;
+  const interrupted =
+    validatedReceipt.state === "blocked" &&
+    validatedReceipt.preparationInterrupted === true &&
+    validatedReceipt.projects.every((item) => item.receipt?.state === "blocked");
+  if (undispatched && (preparing || interrupted)) return null;
   return {
     requestId: record.requestId,
     hostId: record.hostId,
@@ -392,43 +451,49 @@ async function inspectOfflineDesktopHandoff(home, probeClient) {
   };
 }
 /**
- * 仅在用户明确确认后调用：再次确认当前无存活后台，且磁盘记录仍匹配原待恢复身份时移除阻塞记录。
+ * 仅在用户明确确认后调用：通过 Host 二进制在同一 home 的排他 host.lock 内核对身份并原子移除阻塞记录。
  * @param {string} home
  * @param {{requestId:string,hostId:string,generation:string}} expected
- * @param {InstanceType<typeof import("./host-client.cjs").HostClient>} [probeClient]
+ * @param {{binary:string}} options
  * @returns {Promise<{cleared:boolean}>}
  */
-async function clearOfflineDesktopHandoff(home, expected, probeClient) {
-  const { HostClient } = require("./host-client.cjs");
-  const client = probeClient ?? new HostClient();
-  let connected = false;
-  try {
-    await client.connect(home);
-    connected = Boolean(client.socket && !client.socket.destroyed);
-  } catch (error) {
-    if (!isOfflineConnectError(error)) throw error;
-  } finally {
-    client.close();
+async function clearOfflineDesktopHandoff(home, expected, options) {
+  if (!options?.binary) {
+    throw Object.assign(new Error("缺少后台程序路径，无法安全清理交接记录。"), {
+      code: "DESKTOP_HANDOFF_BINARY_MISSING",
+    });
   }
-  if (connected) {
+  const resolved = await realpath(options.binary);
+  const result = await executeHost(
+    resolved,
+    [
+      "host",
+      "clear-offline-handoff",
+      "--request-id",
+      expected.requestId,
+      "--host-id",
+      expected.hostId,
+      "--generation",
+      expected.generation,
+      "--json",
+    ],
+    {
+      env: hostCommandEnv(home),
+      timeout: 10000,
+    },
+  );
+  const parsed = JSON.parse(result.stdout);
+  if (parsed?.code === "DESKTOP_HANDOFF_HOST_ALIVE") {
     throw Object.assign(new Error("检测到后台仍在运行，无法重置启动记录，请先检查后台。"), {
       code: "DESKTOP_HANDOFF_HOST_ALIVE",
     });
   }
-  const path = join(home, "host", "desktop-upgrade.json");
-  const current = await readPrivate(path);
-  if (!current) return { cleared: false };
-  if (
-    current.requestId !== expected.requestId ||
-    current.hostId !== expected.hostId ||
-    current.generation !== expected.generation
-  ) {
-    throw Object.assign(new Error("后台恢复记录已变化，请先重新检查状态。"), {
+  if (parsed?.code === "DESKTOP_HANDOFF_CHANGED") {
+    throw Object.assign(new Error("后台恢复记录已变化，请先重新确认后再恢复。"), {
       code: "DESKTOP_HANDOFF_CHANGED",
     });
   }
-  await unlinkIfMatching(path, expected.requestId, expected.generation);
-  return { cleared: true };
+  return { cleared: parsed?.cleared === true };
 }
 /** @param {string} message @param {Upgrade} record @param {boolean} offline */
 function offlineHandoffError(message, record, offline) {

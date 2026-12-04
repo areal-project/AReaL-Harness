@@ -110,6 +110,8 @@ export type LedgerRecord = {
   referencedExecutionIds: string[];
   entryIds: string[];
   entry: TrajectoryEntry;
+  pairedResultEntry?: TrajectoryEntry;
+  sourceEntries?: TrajectoryEntry[];
   path: string;
 };
 
@@ -137,6 +139,7 @@ export type LedgerProjection = {
   root: LedgerNodeModel;
   allRecords: LedgerRecord[];
   recordsById: Map<string, LedgerRecord>;
+  recordIdByEntryId: Map<string, string>;
   requestsById: Map<string, LedgerRequestBoundary>;
   turnsByKey: Map<string, LedgerTurnMeta>;
   collapsibleTurnKeys: string[];
@@ -278,6 +281,7 @@ export function buildLedgerProjection(
 ): LedgerProjection {
   const allRecords: LedgerRecord[] = [];
   const recordsById = new Map<string, LedgerRecord>();
+  const recordIdByEntryId = new Map<string, string>();
   const requestsById = new Map<string, LedgerRequestBoundary>();
   const turnsByKey = new Map<string, LedgerTurnMeta>();
   const collapsibleTurnKeys: string[] = [];
@@ -336,21 +340,32 @@ export function buildLedgerProjection(
       return attachment;
     };
 
-    const unattachedChildren: LedgerSubagentAttachment[] = [];
+    const projectedChildIds = new Set<string>();
+    const ensureSubagentProjected = (
+      child: TraceNode["children"][number],
+      parentTurnId?: string,
+    ): LedgerSubagentAttachment => {
+      const existing = childrenById.get(child.execution.executionId);
+      if (existing) return existing;
+      projectedChildIds.add(child.execution.executionId);
+      return buildSubagentAttachment(child, parentTurnId);
+    };
+    const childCreationTurnById = new Map<string, string | undefined>();
     for (const child of node.children) {
-      const creationTurnId = traceCreationTurn(node, child.execution);
-      const attachment = buildSubagentAttachment(child, creationTurnId);
-      if (!creationTurnId) {
-        unattachedChildren.push(attachment);
-      }
+      childCreationTurnById.set(
+        child.execution.executionId,
+        traceCreationTurn(node, child.execution),
+      );
     }
+
+    const unattachedChildren: LedgerSubagentAttachment[] = [];
 
     node.turns.forEach((turn, turnOffset) => {
       const turnNumber = turnOffset + 1;
       const tKey = `${node.threadId}:${turn.id}`;
       const entries = trajectoryEntries(turn);
       const turnChildren = node.children.filter(
-        (child) => traceCreationTurn(node, child.execution) === turn.id,
+        (child) => childCreationTurnById.get(child.execution.executionId) === turn.id,
       );
       const settlement = turnSettlementMessage(turn);
       const settlementKeys: MessageId[] = [
@@ -376,6 +391,7 @@ export function buildLedgerProjection(
       ].join(" → ");
 
       const turnRecords: LedgerRecord[] = [];
+      const turnModelBoundaries: LedgerRequestBoundary[] = [];
       let pendingModelBoundary: LedgerRequestBoundary | undefined;
       let pendingModelEntry: TrajectoryEntry | undefined;
       let pendingReasoningChunks: string[] = [];
@@ -390,6 +406,9 @@ export function buildLedgerProjection(
         nodeRecords.push(created);
         allRecords.push(created);
         recordsById.set(created.id, created);
+        for (const entryId of created.entryIds) {
+          recordIdByEntryId.set(entryId, created.id);
+        }
         return created;
       };
 
@@ -559,11 +578,12 @@ export function buildLedgerProjection(
               error: typeof entry.activity.error === "string" ? entry.activity.error : undefined,
               retryCount: 0,
               modelId: turn.configuration?.model?.modelId ?? entry.label,
-              usage: turn.usage,
+              usage: entry.activity.usage,
               toolCallCount: 0,
               activity: entry.activity,
             };
             requestsById.set(boundary.id, boundary);
+            turnModelBoundaries.push(boundary);
             turnStepCount += 1;
             // 若此模型调用失败或取消，直接物化一条 assistant 错误/取消记录，保证异常绝不丢失
             if (isExceptionStatus(resolvedStatus) || resolvedStatus === "cancelled") {
@@ -909,8 +929,14 @@ export function buildLedgerProjection(
             referencedExecutionIds,
             entryIds: resultEntryId ? [baseId, resultEntryId] : [baseId],
             entry,
+            pairedResultEntry: pairedResult,
+            sourceEntries: pairedResult ? [entry, pairedResult] : [entry],
             path: pathBase,
           });
+          // 在创建子代理的工具调用之后按执行顺序投影子执行，保证顺序时间线与请求编号不错位。
+          for (const child of createdChildren) {
+            ensureSubagentProjected(child, turn.id);
+          }
           turnToolCallCount += 1;
           if (lastAssistantRecord) {
             lastAssistantRecord.childToolRecordIds.push(toolRecord.id);
@@ -966,6 +992,18 @@ export function buildLedgerProjection(
       flushPendingReasoningAsAssistant();
       flushPendingModelOnly();
 
+      // 仅当本轮只有一个模型请求且自身未带逐请求用量时，才把整轮用量归属给该请求，避免多请求重复计账。
+      if (turnModelBoundaries.length === 1 && !turnModelBoundaries[0].usage && turn.usage) {
+        turnModelBoundaries[0].usage = turn.usage;
+      }
+
+      // 补齐关联到本轮但未命中具体 tool-call callId 的子代理投影。
+      for (const child of turnChildren) {
+        if (!projectedChildIds.has(child.execution.executionId)) {
+          ensureSubagentProjected(child, turn.id);
+        }
+      }
+
       // Mark turnStart / turnEnd on the turn's non-system content rows
       const firstContent = turnRecords.find((record) => record.kind !== "system") ?? turnRecords[0];
       if (firstContent) firstContent.turnStart = true;
@@ -1007,6 +1045,16 @@ export function buildLedgerProjection(
       turnsByKey.set(tKey, turnMeta);
     });
 
+    for (const child of node.children) {
+      if (!projectedChildIds.has(child.execution.executionId)) {
+        const creationTurnId = childCreationTurnById.get(child.execution.executionId);
+        const attachment = ensureSubagentProjected(child, creationTurnId);
+        if (!creationTurnId) {
+          unattachedChildren.push(attachment);
+        }
+      }
+    }
+
     return {
       node,
       depth,
@@ -1024,6 +1072,7 @@ export function buildLedgerProjection(
     root: rootModel,
     allRecords,
     recordsById,
+    recordIdByEntryId,
     requestsById,
     turnsByKey,
     collapsibleTurnKeys,
@@ -1076,12 +1125,24 @@ export function buildVisibleLedgerRows(
     summarizeAssistantTools: (count: number, toolNames: string[]) => string;
   },
 ): LedgerDisplayRow[] {
-  // 先按轮次折叠
-  const byTurn = new Map<string, LedgerRecord[]>();
-  for (const record of records) {
-    const list = byTurn.get(record.turnKey) ?? [];
-    list.push(record);
-    byTurn.set(record.turnKey, list);
+  // 线性预计算折叠轮次摘要，避免长轮次按记录重复扫描导致 O(N²) 复杂度。
+  const collapsedSummaryByTurn = new Map<
+    string,
+    { firstId: string; count: number; steps: number; tools: number }
+  >();
+  if (collapsedTurns.size > 0) {
+    for (const record of records) {
+      if (!collapsedTurns.has(record.turnKey) || record.kind === "system") continue;
+      let summary = collapsedSummaryByTurn.get(record.turnKey);
+      if (!summary) {
+        summary = { firstId: record.id, count: 1, steps: 0, tools: 0 };
+        collapsedSummaryByTurn.set(record.turnKey, summary);
+      } else {
+        summary.count += 1;
+        if (record.kind === "assistant") summary.steps += 1;
+        else if (record.kind === "tool" || record.kind === "subtool") summary.tools += 1;
+      }
+    }
   }
 
   const afterTurnCollapse: LedgerDisplayRow[] = [];
@@ -1091,14 +1152,11 @@ export function buildVisibleLedgerRows(
     const turnMeta = turnsByKey.get(record.turnKey);
     if (!turnMeta) continue;
     if (collapsedTurns.has(record.turnKey) && record.kind !== "system") {
-      const turnRecords = (byTurn.get(record.turnKey) ?? []).filter((r) => r.kind !== "system");
-      if (turnRecords.length > 1) {
-        if (record.id !== turnRecords[0].id) continue;
+      const summary = collapsedSummaryByTurn.get(record.turnKey);
+      if (summary && summary.count > 1) {
+        if (record.id !== summary.firstId) continue;
         if (!collapsedTurnEmitted.has(record.turnKey)) {
           collapsedTurnEmitted.add(record.turnKey);
-          const rest = turnRecords.slice(1);
-          const steps = rest.filter((r) => r.kind === "assistant").length;
-          const tools = rest.filter((r) => r.kind === "tool" || r.kind === "subtool").length;
           afterTurnCollapse.push({
             type: "record",
             key: record.id,
@@ -1114,7 +1172,7 @@ export function buildVisibleLedgerRows(
             targetKey: record.turnKey,
             turnKey: record.turnKey,
             turnNumber: record.turnNumber,
-            summary: labels.summarizeTurn(steps, tools),
+            summary: labels.summarizeTurn(summary.steps, summary.tools),
             turnEnd: true,
             depth: record.depth,
           });

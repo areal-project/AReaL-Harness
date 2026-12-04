@@ -125,12 +125,23 @@ function OriginalResultLoader({
   action: Action;
 }) {
   const { t } = useI18n();
+  const loadKey = `${projectId}:${node.target?.executionId ?? ""}:${node.threadId}:${uri}`;
+  const activeKeyRef = useRef(loadKey);
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    activeKeyRef.current = loadKey;
+    setText(undefined);
+    setError("");
+    setQuery("");
+    setBusy(false);
+  }, [loadKey]);
+
   const load = async () => {
+    const requestKey = loadKey;
     setBusy(true);
     setError("");
     try {
@@ -144,11 +155,13 @@ function OriginalResultLoader({
             uri,
           })
         : await action("media", { projectId, threadId: node.threadId, operation: "read", uri });
+      if (activeKeyRef.current !== requestKey) return;
       setText(new TextDecoder().decode(new Uint8Array(value.bytes)));
     } catch (cause) {
+      if (activeKeyRef.current !== requestKey) return;
       setError(errorText(t, cause));
     } finally {
-      setBusy(false);
+      if (activeKeyRef.current === requestKey) setBusy(false);
     }
   };
 
@@ -303,14 +316,27 @@ export function TrajectoryInspector({
       : target.type === "request"
         ? `q:${target.requestId}`
         : `t:${target.turnKey}`;
+  const tabIdsKey = tabs.map((tab) => tab.id).join("|");
+  const lastSelectionRef = useRef<{
+    targetKey: string;
+    preferredTab: InspectorTabId | undefined;
+  } | null>(null);
 
   useEffect(() => {
-    if (preferredTab && tabs.some((tab) => tab.id === preferredTab)) {
-      setActiveTab(preferredTab);
+    const validTabIds = tabIdsKey.split("|").filter(Boolean) as InspectorTabId[];
+    const fallback = validTabIds[0] ?? "summary";
+    const selectionChanged =
+      !lastSelectionRef.current ||
+      lastSelectionRef.current.targetKey !== targetKey ||
+      lastSelectionRef.current.preferredTab !== preferredTab;
+    lastSelectionRef.current = { targetKey, preferredTab };
+    if (selectionChanged) {
+      setActiveTab(preferredTab && validTabIds.includes(preferredTab) ? preferredTab : fallback);
     } else {
-      setActiveTab(tabs[0]?.id ?? "summary");
+      // 实时刷新同一目标时保留用户当前标签，仅当该标签不再存在时才回退。
+      setActiveTab((prev) => (validTabIds.includes(prev) ? prev : fallback));
     }
-  }, [targetKey, preferredTab, tabs]);
+  }, [targetKey, preferredTab, tabIdsKey]);
 
   if (!record && !request && !turnMeta) return null;
 
@@ -614,6 +640,7 @@ export function TrajectoryInspector({
                     )}
                     {record.rawResultUri && (
                       <OriginalResultLoader
+                        key={`${projectId}:${record.node.target?.executionId ?? ""}:${record.node.threadId}:${record.rawResultUri}`}
                         uri={record.rawResultUri}
                         node={record.node}
                         projectId={projectId}
@@ -720,6 +747,7 @@ export function TrajectoryInspector({
             />
             {record.rawResultUri && (
               <OriginalResultLoader
+                key={`${projectId}:${record.node.target?.executionId ?? ""}:${record.node.threadId}:${record.rawResultUri}`}
                 uri={record.rawResultUri}
                 node={record.node}
                 projectId={projectId}

@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use server::{HostExit, RunOptions, run, run_managed};
 pub use service::ServiceInstallation;
+pub use service_run::clear_offline_desktop_handoff;
 pub use service_run::offline_service_status;
 pub use service_run::run_when_available;
 use std::{collections::BTreeMap, path::PathBuf};

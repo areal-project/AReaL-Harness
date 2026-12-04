@@ -206,15 +206,37 @@ export function ModelTrajectoryPane({
     [timelineModel, timelineRange],
   );
 
-  const selectedRecordId = selectedTarget?.type === "record" ? selectedTarget.recordId : null;
-  const activeTurnKey = useMemo(() => {
+  const effectiveSelectedTarget = useMemo<InspectorTarget | null>(() => {
     if (!selectedTarget) return null;
-    if (selectedTarget.type === "turn") return selectedTarget.turnKey;
-    if (selectedTarget.type === "record") {
-      return projection.recordsById.get(selectedTarget.recordId)?.turnKey ?? null;
+    if (selectedTarget.type === "record" && !projection.recordsById.has(selectedTarget.recordId)) {
+      const remapped = projection.recordIdByEntryId.get(selectedTarget.recordId);
+      if (remapped && projection.recordsById.has(remapped)) {
+        return { ...selectedTarget, recordId: remapped };
+      }
     }
-    return projection.requestsById.get(selectedTarget.requestId)?.turnKey ?? null;
-  }, [selectedTarget, projection.recordsById, projection.requestsById]);
+    return selectedTarget;
+  }, [selectedTarget, projection.recordsById, projection.recordIdByEntryId]);
+
+  useEffect(() => {
+    if (
+      selectedTarget?.type === "record" &&
+      effectiveSelectedTarget?.type === "record" &&
+      effectiveSelectedTarget.recordId !== selectedTarget.recordId
+    ) {
+      setSelectedTarget(effectiveSelectedTarget);
+    }
+  }, [selectedTarget, effectiveSelectedTarget]);
+
+  const selectedRecordId =
+    effectiveSelectedTarget?.type === "record" ? effectiveSelectedTarget.recordId : null;
+  const activeTurnKey = useMemo(() => {
+    if (!effectiveSelectedTarget) return null;
+    if (effectiveSelectedTarget.type === "turn") return effectiveSelectedTarget.turnKey;
+    if (effectiveSelectedTarget.type === "record") {
+      return projection.recordsById.get(effectiveSelectedTarget.recordId)?.turnKey ?? null;
+    }
+    return projection.requestsById.get(effectiveSelectedTarget.requestId)?.turnKey ?? null;
+  }, [effectiveSelectedTarget, projection.recordsById, projection.requestsById]);
 
   const revealRecord = useCallback(
     (recordId: string, select: boolean) => {
@@ -364,6 +386,10 @@ export function ModelTrajectoryPane({
             outcomeReason: record.turn.error?.outcome?.details?.reason,
             path: record.path,
             entry: record.entry,
+            ...(record.pairedResultEntry ? { resultEntry: record.pairedResultEntry } : {}),
+            ...(record.sourceEntries && record.sourceEntries.length > 1
+              ? { entries: record.sourceEntries }
+              : {}),
           })),
         },
         null,
@@ -527,10 +553,11 @@ export function ModelTrajectoryPane({
               collapsedAssistants={collapsedAssistants}
               openExecutions={openExecutions}
               expandedSubagentsDefault={hasActiveFilter}
-              selectedTarget={selectedTarget}
+              selectedTarget={effectiveSelectedTarget}
               activeTurnKey={activeTurnKey}
               timelineFocusIds={timelineFocusIds}
               visibleRecordIds={filteredIdSet}
+              sortedRecords={sort === "duration" ? filteredRecords : null}
               onSelectTarget={(nextTarget) => {
                 setSelectedTarget(nextTarget);
                 if (nextTarget.type === "record") {
@@ -545,9 +572,9 @@ export function ModelTrajectoryPane({
           )}
         </div>
 
-        {selectedTarget && (
+        {effectiveSelectedTarget && (
           <TrajectoryInspector
-            target={selectedTarget}
+            target={effectiveSelectedTarget}
             title={title}
             projectId={projectId}
             action={action}

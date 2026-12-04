@@ -776,7 +776,11 @@ async fn run_local_mode_inner(
     }
     std::fs::remove_file(socket)?;
     std::fs::remove_file(directory.join("host.json"))?;
-    crate::service_run::ServiceRun::finish(&host.home)?;
+    crate::service_run::ServiceRun::finish(
+        &host.home,
+        &host.identity.host_id,
+        &host.identity.generation,
+    )?;
     host.exec_update(managed)?;
     drop(lock);
     Ok(HostExit::Stopped)
