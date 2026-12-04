@@ -34,7 +34,8 @@ export const DiagramPreview = memo(function DiagramPreview({
         config: {
           theme: theme === "dark" ? "dark" : "default",
           securityLevel: "strict",
-          flowchart: { htmlLabels: false },
+          flowchart: { htmlLabels: false, useMaxWidth: false },
+          themeVariables: { fontSize: "15px" },
           fontFamily: "var(--font-sans)",
         },
         errorComponent: DiagramError,

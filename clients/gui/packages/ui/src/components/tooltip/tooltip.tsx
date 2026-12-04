@@ -77,6 +77,16 @@ function Tooltip<Payload>({
       {...props}
       actionsRef={actions}
       onOpenChange={(open, details) => {
+        // 程序回焦（如关闭弹窗回到触发按钮）不弹出滞留提示，保留真实键盘焦点提示能力。
+        if (
+          open &&
+          details.reason === "trigger-focus" &&
+          details.trigger instanceof HTMLElement &&
+          details.trigger.dataset.suppressFocusTooltip === "true"
+        ) {
+          details.cancel();
+          return;
+        }
         if (open && details.reason === "trigger-hover")
           hoverTooltips.opened(close, details.trigger);
         else hoverTooltips.closed(close);

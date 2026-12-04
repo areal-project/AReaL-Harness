@@ -70,9 +70,18 @@
 .conversation-code-preview [data-streamdown="mermaid-block"] > :first-child {
   display: none;
 }
+.conversation-code-preview [data-streamdown="mermaid"] {
+  width: 100%;
+}
+.conversation-code-preview [role="img"] {
+  width: 100%;
+}
 .conversation-code-preview svg {
+  display: block;
+  width: 100%;
   max-width: 100%;
   height: auto;
+  max-height: min(calc(var(--spacing-inline) * 56), 60vh);
 }
 .conversation-code-actions > button[aria-pressed="true"] {
   background: var(--color-hover);
@@ -81,8 +90,4 @@
   width: auto;
   padding-inline: var(--spacing-field);
   border-radius: var(--radius-control);
-}
-.conversation-code-preview svg {
-  width: 100%;
-  max-height: min(calc(var(--spacing-inline) * 56), 60vh);
 }

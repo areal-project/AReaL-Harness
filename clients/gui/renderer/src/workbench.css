@@ -5171,7 +5171,8 @@ button[aria-label="停止"] {
 .composer-effort-menu,
 .composer-model-menu {
   width: min(254px, calc(100vw - var(--spacing-control-sm)));
-  border-radius: var(--radius-composer);
+  /* 外层 PopoverContent 使用 superellipse 超椭圆圆角与 overflow 裁切，内层不重复设圆角以避免四角月牙缝隙。 */
+  border-radius: 0;
   background: var(--color-composer-catalog, var(--color-background));
   gap: 0;
   padding: calc(var(--spacing-inline) * 3 / 2);

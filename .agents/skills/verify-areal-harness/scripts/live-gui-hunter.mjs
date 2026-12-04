@@ -1342,6 +1342,24 @@ async function main() {
       await page.locator('button[aria-label="返回应用"]').click();
     });
     await page.waitForTimeout(300);
+    // 确定性下沉探针 3（源自 EP-30）：关闭设置弹窗回焦后，左下角「设置」Tooltip 不应滞留可见
+    const lingeringTooltip = await page.evaluate(() => {
+      const tips = [...document.querySelectorAll('[role="tooltip"]')].filter((el) => {
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== "none" && s.visibility !== "hidden" && parseFloat(s.opacity) > 0 && r.width > 0 && r.height > 0;
+      });
+      return tips.map((el) => (el.textContent || "").trim());
+    });
+    if (lingeringTooltip.length > 0) {
+      addFinding({
+        category: "lingering-tooltip-after-modal-close",
+        severity: "P2",
+        oracle: "settings-close-tooltip",
+        detail: { lingeringTooltip },
+        shot: "10-live-workbench-light-1440.png",
+      });
+    }
     await oracleStep("10-live-workbench-light-1440", {
       axe: true,
       pack: {
