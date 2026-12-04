@@ -605,11 +605,16 @@ pub struct Workgroup {
 impl Workgroup {
     pub fn create(root: &Path, plan: Plan, base: &Tree, strategy: Strategy) -> Result<Self> {
         validate(&plan)?;
-        ensure!(
-            !root.exists(),
-            "workgroup directory exists; inspect it, never replay implicitly"
-        );
-        std::fs::create_dir_all(root)?;
+        if let Some(parent) = root.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::create_dir(root)
+            .context("cannot claim workgroup directory; inspect it, never replay implicitly")?;
+        Self::initialize(root, plan, base, strategy)
+    }
+
+    // 调用方已校验计划，并以 create_dir 独占了本次新目录。
+    fn initialize(root: &Path, plan: Plan, base: &Tree, strategy: Strategy) -> Result<Self> {
         let lock = OpenOptions::new()
             .create_new(true)
             .read(true)

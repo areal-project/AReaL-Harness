@@ -943,20 +943,6 @@ impl Engine {
             // 在清理及账本刷新之前释放生成 future，包括内部计量 guard。
             result
         };
-        // 过期的生成 future 可能正在持会话锁；释放它后再核对已接纳的最终回答。
-        if result
-            .as_ref()
-            .is_err_and(|e| e.is::<outcome::TurnCancelled>())
-            && cell
-                .state
-                .lock()
-                .await
-                .active
-                .as_ref()
-                .is_some_and(|a| a.final_answer_accepted)
-        {
-            result = Ok(());
-        }
         if cancel.is_cancelled() && cell.state.lock().await.thread.parent_thread_id.is_none() {
             let _ = self
                 .plugin_hook_event(
@@ -1201,6 +1187,15 @@ impl Engine {
             .unwrap()
             .clone();
         let active = state.active.as_ref().unwrap();
+        // 生成和子 Hook 收尾都可能观察到停止；两者都不能撤销已接受的回答。
+        // 未知工具、Hook 或清理失败仍由下面的结算检查裁定。
+        if active.final_answer_accepted
+            && result
+                .as_ref()
+                .is_err_and(|e| e.is::<outcome::TurnCancelled>())
+        {
+            result = Ok(());
+        }
         let stop_request = active.stop_request;
         let admitted_stop =
             (active.admitted_stop || stop_request.is_some()).then_some(active.admitted_stop);

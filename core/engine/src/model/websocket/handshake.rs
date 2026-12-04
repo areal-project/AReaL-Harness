@@ -121,6 +121,7 @@ mod tests {
             (false, "insufficient_quota"),
             (true, "budget_exhausted"),
             (true, "rate_limit_exceeded"),
+            (true, "unrecognized_provider_code"),
         ] {
             let count = Arc::new(AtomicUsize::new(0));
             let seen = count.clone();
@@ -129,7 +130,7 @@ mod tests {
                 get(move || {
                     seen.fetch_add(1, Ordering::SeqCst);
                     async move {
-                        let body = json!({"error":{"code":code}}).to_string();
+                        let body = json!({"error":{"type":"server_error","code":code}}).to_string();
                         let size = body.len();
                         let midpoint = size / 2;
                         let parts = [
@@ -178,7 +179,7 @@ mod tests {
             assert_eq!(is_network_error(&error), transient, "{code}");
             if !transient {
                 let details = outcome.details.unwrap();
-                assert_eq!(details["code"], code);
+                assert_eq!(details["code"].as_str(), known_error_label(code));
                 assert_eq!(details["requestId"], "req_quota");
                 assert_eq!(
                     outcome.code == "MODEL_SHARED_BUDGET_EXHAUSTED",

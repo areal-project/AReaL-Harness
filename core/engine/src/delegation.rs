@@ -592,26 +592,19 @@ impl Engine {
                         active.cancel.child_token()
                     }
                 };
-                let release_isolated_slot = || async {
-                    if let Some(active) = parent.state.lock().await.active.as_mut()
-                        && active.id == turn_id
-                    {
-                        active.isolated_children = active.isolated_children.saturating_sub(1);
-                    }
-                };
                 let budget = self
                     .goal_for_owner(&format!("{}/{}", request.parent_thread_id, turn_id))
                     .await;
                 // 冻结基线必须与当前工作区写入互斥；释放后作者在私有工作区运行。
                 let workspace = tokio::select! {biased;
                     _=token.cancelled()=>{
-                        release_isolated_slot().await;
+                        parent.release_unstarted_isolated_child(&turn_id).await;
                         return Err(Error::Closed);
                     }
                     guard=self.workspace_gate.clone().write_owned()=>guard,
                 };
                 if let Err(error) = self.ensure_workspace_processes_settled().await {
-                    release_isolated_slot().await;
+                    parent.release_unstarted_isolated_child(&turn_id).await;
                     return Err(error);
                 }
                 record.execution = Some(reference.clone());
@@ -620,16 +613,21 @@ impl Engine {
                     .await
                 {
                     record.execution = None;
-                    release_isolated_slot().await;
+                    parent.release_unstarted_isolated_child(&turn_id).await;
                     return Err(error);
                 }
-                if matches!(owner, ExecutionOwner::TaskRun { .. }) {
-                    self.register_task_execution(&owner, &record.execution_id, &reference)
-                        .await?;
+                let start_result = async {
+                    if matches!(owner, ExecutionOwner::TaskRun { .. }) {
+                        self.register_task_execution(&owner, &record.execution_id, &reference)
+                            .await
+                            .map_err(|error| {
+                                workgroup::service::WorkgroupNotStarted(error.into())
+                            })?;
+                    }
+                    self.admit_workgroup(&service, key, start, token, budget, workspace)
+                        .await
                 }
-                let start_result = self
-                    .admit_workgroup(&service, key, start, token, budget, workspace)
-                    .await;
+                .await;
                 if let Err(error) = start_result {
                     if error
                         .downcast_ref::<crate::workgroup::service::WorkgroupNotStarted>()
@@ -637,7 +635,7 @@ impl Engine {
                     {
                         // 确定尚未持久化 workgroup intent 且零个 worker 启动时，先回滚父会话执行引用落盘再清理 TaskRun worker，避免产生孤立 UNKNOWN。
                         record.execution = None;
-                        release_isolated_slot().await;
+                        parent.release_unstarted_isolated_child(&turn_id).await;
                         rollback_unstarted_task_worker =
                             matches!(owner, ExecutionOwner::TaskRun { .. });
                     }
@@ -710,7 +708,9 @@ impl Engine {
         .await;
         match execution {
             Ok(reference) => {
-                if matches!(owner, ExecutionOwner::TaskRun { .. }) {
+                if matches!(owner, ExecutionOwner::TaskRun { .. })
+                    && matches!(reference, ExecutionRef::Thread { .. })
+                {
                     self.register_task_execution(&owner, &record.execution_id, &reference)
                         .await?;
                 }

@@ -619,7 +619,7 @@ async fn command_with_policy(
         "scope",
         "operation",
         policy,
-        None,
+        false,
     )
     .await
     .unwrap()
@@ -843,7 +843,7 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
                         wait_ms: 1000,
                     },
                     0,
-                    None,
+                    false,
                     8192,
                 )
                 .await
@@ -892,7 +892,7 @@ async fn silent_command_waits_past_old_poll_limit_in_one_tool_call() {
                 wait_ms: 30_000,
             },
             100,
-            None,
+            false,
             8192,
         )
         .await
@@ -951,7 +951,7 @@ async fn explicit_quiet_policy_preserves_legacy_return_and_cursor() {
             wait_ms: 120_000,
         },
         100,
-        None,
+        false,
         8192,
     )
     .await
@@ -987,7 +987,7 @@ async fn timeout_and_output_loss_are_returned_without_waiting_again() {
             wait_ms: 0,
         },
         100,
-        None,
+        false,
         8192,
     )
     .await
@@ -1403,7 +1403,7 @@ async fn default_wait_coalesces_early_output_and_resume_preserves_the_cursor() {
                 wait_ms: 10_000,
             },
             0,
-            None,
+            false,
             8192,
         )
         .await
@@ -1465,7 +1465,7 @@ async fn compressed_pages_can_be_replayed_raw_without_rerunning_command() {
             view: OutputView::Auto,
         },
         0,
-        Some(&argv),
+        false,
         8192,
     )
     .await
@@ -1480,7 +1480,7 @@ async fn compressed_pages_can_be_replayed_raw_without_rerunning_command() {
             view: OutputView::Raw,
         },
         0,
-        Some(&argv),
+        false,
         8192,
     )
     .await
@@ -2394,7 +2394,7 @@ async fn process_input_preserves_primary_operation_identity_and_orders_eof() {
             "scope",
             "persisted-input-operation",
             &ToolPolicy::default(),
-            None,
+            false,
         )
         .await
         .unwrap();
@@ -2513,7 +2513,7 @@ async fn collection_drains_many_display_pages_and_keeps_exit_failure() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2549,7 +2549,7 @@ async fn collection_cap_does_not_confuse_process_exit_with_drained_output() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2567,7 +2567,7 @@ async fn collection_cap_does_not_confuse_process_exit_with_drained_output() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2607,7 +2607,7 @@ async fn unknown_process_keeps_collected_bytes_and_cursor() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await

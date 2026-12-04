@@ -366,6 +366,17 @@ impl Model for Delivery {
 #[cfg(feature = "native-tests")]
 #[tokio::test]
 async fn shared_child_settles_its_async_hook_before_workspace_handoff() -> anyhow::Result<()> {
+    child_hook_handoff(false).await
+}
+
+#[cfg(feature = "native-tests")]
+#[tokio::test]
+async fn parent_stop_after_child_final_answer_cancels_only_the_hook() -> anyhow::Result<()> {
+    child_hook_handoff(true).await
+}
+
+#[cfg(feature = "native-tests")]
+async fn child_hook_handoff(stop_parent: bool) -> anyhow::Result<()> {
     let bin =
         PathBuf::from(std::env::var_os("AREAL_TEST_BIN_DIR").expect("verified native binaries"))
             .canonicalize()?;
@@ -403,11 +414,31 @@ async fn shared_child_settles_its_async_hook_before_workspace_handoff() -> anyho
             "input":[{"type":"text","text":"child"}],"intent":"modify","delivery":"changes","writes":["final.txt"],"requiresCurrentEnvironment":true}))?).await?;
         let thread=record["threadId"].as_str().unwrap();
         let execution=record["executionId"].as_str().unwrap();
+        let mut events=engine.subscribe(thread).await?;
         tokio::time::timeout(Duration::from_secs(7),async {
             while !workspace.join("entered").exists(){tokio::time::sleep(Duration::from_millis(10)).await;}
-        }).await?;
+            loop {
+                let child=engine.read(thread, true).await?;
+                if child.turns[0].items.iter().any(|i|matches!(i, Item::AgentMessage {phase:Some(areal_protocol::AgentMessagePhase::FinalAnswer),..})) {
+                    break;
+                }
+                events.recv().await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
         let before=engine.execution_read(&parent.id,execution).await?;
         anyhow::ensure!(before["settled"]==false && before["resourcesReleased"]==false,"owner released before hook exited: {before}");
+        if stop_parent {
+            engine.interrupt(&parent.id,&parent_turn.id).await?;
+            let child=tokio::time::timeout(Duration::from_secs(8),engine.wait(thread)).await??;
+            let turn=&child.turns[0];
+            anyhow::ensure!(turn.status==TurnStatus::Completed && turn.error.is_none(), "accepted answer: {:?} {:?}", turn.status, turn.error);
+            anyhow::ensure!(child.desktop.unwrap().hook_runs.iter().any(|r|r.event=="SubagentStop" && r.outcome=="cancelled"));
+            let after=engine.execution_read(&parent.id,execution).await?;
+            anyhow::ensure!(after["settled"]==true && after["resourcesReleased"]==true && after["status"]=="completed","{after}");
+            anyhow::ensure!(!workspace.join("final.txt").exists());
+            return Ok(());
+        }
         let next=engine.create(workspace.display().to_string()).await?;
         engine.start(&next.id,vec![Input::text("new owner")]).await?;
         std::fs::write(workspace.join("release"),b"go")?;

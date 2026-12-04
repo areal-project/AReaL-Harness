@@ -580,7 +580,8 @@ impl Engine {
         request: ThreadStart,
         host: Arc<dyn crate::tools::DynamicToolHost>,
     ) -> Result<Thread> {
-        self.mutate(move |engine| async move {
+        // 即使停服或 Runtime 已断开，仍须在同一键的锁内区分已有受理和新请求。
+        self.track_mutation(move |engine| async move {
             if !valid_id(&request.request_id) {
                 return Err(Error::Rejected(Box::new(invalid("invalid requestId"))));
             }
@@ -608,7 +609,16 @@ impl Engine {
                     .clone());
             }
             if let Some((thread, _)) = engine.original_thread_receipt(&identity, &request.request_id, method, &hash).await? {
+                if !engine.accepting_work() && thread.desktop.as_ref().is_some_and(|data|
+                    data.workflow_run.is_none() && data.configuration.profile.as_ref().is_some_and(|profile| profile.workflow.is_some())
+                ) {
+                    return Err(engine.creation_unconfirmed(&request.request_id));
+                }
                 return if request.admission_guard.is_some() { Ok(thread) } else { engine.ensure_profile_workflow(thread, &hash).await };
+            }
+            let rejected = |error| Error::Rejected(Box::new(error));
+            if !engine.accepting_work() {
+                return Err(rejected(Error::Closed));
             }
             let allow_plugin_skills = request.agent_profile.is_none();
             let mut data = DesktopState {
@@ -622,11 +632,11 @@ impl Engine {
                         request.parameters.clone(),
                         1,
                     )
-                    .map_err(|error| Error::Rejected(Box::new(error)))?,
+                    .map_err(rejected)?,
                 ..Default::default()
             };
             data.configuration.options = request.options.clone().unwrap_or_default();
-            engine.apply_client_permissions(&mut data.configuration)?;
+            engine.apply_client_permissions(&mut data.configuration).map_err(rejected)?;
             engine.pin_desktop_default(&mut data.configuration);
             data.configuration.allow_plugin_skills = allow_plugin_skills
                 || data
@@ -636,7 +646,7 @@ impl Engine {
                     .is_some_and(|p| p.allow_plugin_skills);
             if let Some(guard) = &request.admission_guard {
                 if !guard.ordinary_session {
-                    return Err(invalid("ordinarySession must be true"));
+                    return Err(rejected(invalid("ordinarySession must be true")));
                 }
                 if data
                     .configuration
@@ -644,9 +654,9 @@ impl Engine {
                     .as_ref()
                     .is_some_and(|profile| profile.workflow.is_some())
                 {
-                    return Err(invalid(
+                    return Err(rejected(invalid(
                         "UNSUPPORTED_PROFILE: ordinary sessions cannot use a Workflow profile",
-                    ));
+                    )));
                 }
             }
             receipt(
@@ -655,7 +665,7 @@ impl Engine {
                 &request.request_id,
                 "areal/thread/start",
                 &hash,
-            )?;
+            ).map_err(rejected)?;
             remember(
                 &mut data,
                 &identity,
@@ -670,35 +680,37 @@ impl Engine {
                 .as_ref()
                 .and_then(|profile| profile.workflow.clone());
             if request.first_input.is_some() && workflow.is_some() {
-                return Err(Error::Rejected(Box::new(invalid(
+                return Err(rejected(invalid(
                     "UNSUPPORTED_PROFILE: first input requires an ordinary session",
-                ))));
+                )));
             }
             if let Some(reference) = &workflow {
-                let definition = engine.workflow(reference)?;
+                let definition = engine.workflow(reference).map_err(rejected)?;
                 let start = profile_workgroup_start(&hash, definition.plan);
                 engine
                     .workgroups()
-                    .map_err(invalid)?
+                    .map_err(|error| rejected(invalid(error)))?
                     .validate_start(&start)
-                    .map_err(invalid)?;
+                    .map_err(|error| rejected(invalid(error)))?;
             }
             let task_directory = if request.prepare_task_directory == Some(true) {
                 Some(task_directory_target(
                     Path::new(&engine.default_cwd()),
-                    request.cwd.as_deref().ok_or_else(|| invalid("task cwd is required"))?,
-                )?)
+                    request.cwd.as_deref().ok_or_else(|| rejected(invalid("task cwd is required")))?,
+                ).map_err(rejected)?)
             } else {
                 None
             };
             // 在写入 accepted 提交前持生命周期门预占名额并向当前目录复核配置，使停服、容量或已移除模型的确定性拒绝不落为永久 UNKNOWN。
-            let root_slot = {
+            let slots = {
                 let _gate = engine.desktop.lifecycle.gate.lock().await;
-                let slot = engine.reserve_thread_slot().await?;
+                let slot = engine.reserve_thread_slot().await.map_err(rejected)?;
+                let first_turn = request.first_input.as_ref()
+                    .map(|_| engine.reserve_active_turn()).transpose().map_err(rejected)?;
                 engine
                     .refresh_live_config_under_gate(&mut data.configuration)
-                    .map_err(|error| Error::Rejected(Box::new(error)))?;
-                slot
+                    .map_err(rejected)?;
+                (slot, first_turn)
             };
             #[cfg(test)]
             engine
@@ -720,7 +732,7 @@ impl Engine {
                 })?;
             }
             let (thread, _) = engine
-                .create_inner_with_slot(
+                .create_inner_with_slots(
                     request.cwd.unwrap_or_else(|| engine.default_cwd()),
                     None,
                     request
@@ -729,7 +741,7 @@ impl Engine {
                     request.dynamic_tools,
                     Some(host),
                     Some(data),
-                    Some(root_slot),
+                    Some(slots),
                 )
                 .await.map_err(|error| {
                     tracing::warn!(%error, request_id = %request.request_id, "thread creation remains unconfirmed");

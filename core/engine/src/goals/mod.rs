@@ -208,6 +208,11 @@ impl Engine {
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&request.thread_id).await?;
+            let goal_id = id();
+            // 先在门外读取原索引；真正受理前仍优先返回可能已经提交的原回执。
+            let checked = engine
+                .pin_unarchived_bindings(&goal_id, request.request_id.strip_prefix("task-run-"))
+                .await;
             let (_gate, mut state) = engine.turn_admission(&cell).await;
             cell.ensure_unarchived(&state)?;
             if state.thread.is_side() {
@@ -225,6 +230,7 @@ impl Engine {
             )? {
                 return Ok(value);
             }
+            let _bindings = checked?;
             if !engine.accepting_work() {
                 return Err(Error::Closed);
             }
@@ -278,7 +284,7 @@ impl Engine {
                 interaction_mode: request
                     .interaction_mode
                     .unwrap_or(data.configuration.options.interaction_mode),
-                id: id(),
+                id: goal_id,
                 thread_id: request.thread_id.clone(),
                 objective: request.objective.clone(),
                 status: GoalStatus::Active,
@@ -392,20 +398,37 @@ impl Engine {
             let method = format!("areal/goal/{action}");
             let hash = desktop::digest(&(&request, &update))?;
             let mut attempt = 0u8;
-            let (_gate, mut state, mut candidate) = loop {
+            let (_gate, mut state, mut candidate, _bindings) = loop {
                 // 先在全局准入门外核对原回执及已委派 worker 结算，避免慢子会话物化或跨 cell 锁占用 lifecycle.gate。
-                let prechecked = if action != "pause" {
-                    let preview = cell.state.lock().await.thread.clone();
-                    if let Some(data) = preview.desktop.as_ref()
+                let preview = {
+                    let state = cell.state.lock().await;
+                    cell.ensure_unarchived(&state)?;
+                    if let Some(data) = state.thread.desktop.as_ref()
                         && let Some(value) =
                             desktop::receipt(data, &identity, &request.request_id, &method, &hash)?
                     {
                         return Ok(value);
                     }
-                    Some(engine.precheck_goal_workers_settled(&preview).await?)
-                } else {
-                    None
+                    state.thread.clone()
                 };
+                let preflight = async {
+                    let pins = engine
+                        .pin_unarchived_bindings(&request.goal_id, None)
+                        .await?;
+                    let workers = if action != "pause"
+                        && preview
+                            .goals
+                            .goal
+                            .as_ref()
+                            .is_some_and(|goal| goal.id == request.goal_id)
+                    {
+                        Some(engine.precheck_goal_workers(&preview, false).await?)
+                    } else {
+                        None
+                    };
+                    Ok::<_, Error>((pins, workers))
+                }
+                .await;
                 let (gate, state) = engine.turn_admission(&cell).await;
                 cell.ensure_unarchived(&state)?;
                 // Task 和 Goal 的用户控制共享此锁；旧调度快照不能撤销刚受理的控制。
@@ -432,6 +455,15 @@ impl Engine {
                 {
                     return Err(Error::Conflict);
                 }
+                if candidate
+                    .goals
+                    .goal
+                    .as_ref()
+                    .is_none_or(|goal| goal.id != request.goal_id)
+                {
+                    return Err(Error::Conflict);
+                }
+                let (pins, prechecked) = preflight?;
                 engine
                     .check_goal_task_control(&request.goal_id, &action)
                     .await?;
@@ -450,7 +482,7 @@ impl Engine {
                     }
                     continue;
                 }
-                break (gate, state, candidate);
+                break (gate, state, candidate, pins);
             };
             let budget = engine.goals.budget(&candidate).ok_or(Error::NotFound)?;
             engine.refresh_goal_usage(&mut candidate);

@@ -157,56 +157,9 @@ pub(super) fn is_permanent_error_label(label: &str) -> bool {
     )
 }
 
-pub(super) fn known_error_label(label: &str) -> Option<&'static str> {
-    match label {
-        "rate_limit_exceeded" => Some("rate_limit_exceeded"),
-        "rate_limit_error" => Some("rate_limit_error"),
-        "too_many_requests" => Some("too_many_requests"),
-        "server_error" => Some("server_error"),
-        "server_is_overloaded" => Some("server_is_overloaded"),
-        "service_unavailable_error" => Some("service_unavailable_error"),
-        "service_unavailable" => Some("service_unavailable"),
-        "temporarily_unavailable" => Some("temporarily_unavailable"),
-        "api_error" => Some("api_error"),
-        "overloaded_error" => Some("overloaded_error"),
-        "overloaded" => Some("overloaded"),
-        "bad_gateway" => Some("bad_gateway"),
-        "gateway_timeout" => Some("gateway_timeout"),
-        "upstream_timeout" => Some("upstream_timeout"),
-        "upstream_unavailable" => Some("upstream_unavailable"),
-        "insufficient_quota" => Some("insufficient_quota"),
-        "billing_hard_limit_reached" => Some("billing_hard_limit_reached"),
-        "quota_exceeded" => Some("quota_exceeded"),
-        "budget_exhausted" => Some("budget_exhausted"),
-        "billing_not_active" => Some("billing_not_active"),
-        "context_length_exceeded" => Some("context_length_exceeded"),
-        "invalid_request_error" => Some("invalid_request_error"),
-        "invalid_request" => Some("invalid_request"),
-        "bad_request" => Some("bad_request"),
-        "invalid_argument" => Some("invalid_argument"),
-        "unsupported_parameter" => Some("unsupported_parameter"),
-        "unsupported_value" => Some("unsupported_value"),
-        "invalid_api_key" => Some("invalid_api_key"),
-        "authentication_error" => Some("authentication_error"),
-        "unauthorized" => Some("unauthorized"),
-        "unauthenticated" => Some("unauthenticated"),
-        "forbidden" => Some("forbidden"),
-        "permission_error" => Some("permission_error"),
-        "permission_denied" => Some("permission_denied"),
-        "access_denied" => Some("access_denied"),
-        "account_deactivated" => Some("account_deactivated"),
-        "organization_suspended" => Some("organization_suspended"),
-        "not_found_error" => Some("not_found_error"),
-        "model_not_found" => Some("model_not_found"),
-        "content_policy_violation" => Some("content_policy_violation"),
-        "content_filter" => Some("content_filter"),
-        "max_tokens" => Some("max_tokens"),
-        "max_output_tokens" => Some("max_output_tokens"),
-        "invalid_messages" => Some("invalid_messages"),
-        "validation_error" => Some("validation_error"),
-        "previous_response_not_found" => Some("previous_response_not_found"),
-        _ => None,
-    }
+fn known_error_label(label: &str) -> Option<&str> {
+    let token = label.trim();
+    (is_transient_error_label(token) || is_permanent_error_label(token)).then_some(token)
 }
 
 /// Bounded protocol metadata only. Provider messages and response bodies may
@@ -256,20 +209,55 @@ fn private_error_detail(value: &Value) -> Value {
 }
 
 impl StreamError {
+    fn blocks_network_retry(&self) -> bool {
+        self.has_permanent || self.has_unrecognized
+    }
+
+    fn is_explicit(envelope: &Value, sse_event: Option<&str>) -> bool {
+        let error_type = |label: &str| {
+            matches!(label, "error" | "response.failed" | "response.incomplete")
+                || known_error_label(label).is_some()
+        };
+        sse_event.is_some_and(error_type)
+            || envelope["type"].as_str().is_some_and(error_type)
+            || envelope["code"]
+                .as_str()
+                .is_some_and(|v| known_error_label(v).is_some())
+            || envelope["reason"]
+                .as_str()
+                .is_some_and(|v| known_error_label(v).is_some())
+            || !envelope["error"].is_null()
+            || !envelope["incomplete_details"].is_null()
+            || !envelope["response"]["error"].is_null()
+            || !envelope["response"]["incomplete_details"].is_null()
+    }
+
     #[cfg(test)]
     fn from_value(value: &Value, event_type: &'static str) -> Self {
         Self::from_envelope(value, None, event_type)
     }
 
     fn from_envelope(envelope: &Value, sse_event: Option<&str>, event_type: &'static str) -> Self {
-        fn label(value: &Value) -> Option<String> {
-            // 只接受已知协议类别，避免看似标识符的凭据进入错误与审计。
-            known_error_label(value.as_str()?).map(str::to_owned)
+        fn structured(value: &Value) -> Option<&str> {
+            match value {
+                Value::Null => None,
+                Value::String(s) => Some(s),
+                _ => Some("<unknown>"),
+            }
+        }
+        fn scalar_label(raw: &str) -> Option<&str> {
+            let raw = raw.trim();
+            (!raw.is_empty()
+                && raw
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')))
+            .then_some(raw)
         }
         let primary = envelope
             .get("error")
             .filter(|v| !v.is_null())
             .or_else(|| envelope["response"].get("error").filter(|v| !v.is_null()))
+            .or_else(|| envelope.get("incomplete_details").filter(|v| !v.is_null()))
             .or_else(|| {
                 envelope["response"]
                     .get("incomplete_details")
@@ -301,67 +289,55 @@ impl StreamError {
             }
         };
 
-        if let Some(ev) = sse_event.and_then(known_error_label) {
-            observe(Some(ev), false);
+        if let Some(ev) = sse_event.filter(|v| *v != "message") {
+            observe(Some(ev), true);
         }
-        if let Some(s) = envelope.as_str() {
+        if let Some(s) = envelope.as_str().and_then(scalar_label) {
             observe(Some(s), false);
         }
-        observe(envelope["code"].as_str(), false);
-        observe(envelope["type"].as_str(), true);
-        observe(envelope["reason"].as_str(), false);
+        observe(structured(&envelope["code"]), false);
+        observe(structured(&envelope["type"]), true);
+        observe(structured(&envelope["reason"]), false);
         for nested in [
             envelope.get("error"),
+            envelope.get("incomplete_details"),
             envelope["response"].get("error"),
             envelope["response"].get("incomplete_details"),
         ]
         .into_iter()
         .flatten()
         {
-            if let Some(s) = nested.as_str() {
+            if let Some(s) = nested.as_str().and_then(scalar_label) {
                 observe(Some(s), false);
             } else if nested.is_object() {
-                observe(nested["code"].as_str(), false);
-                observe(nested["type"].as_str(), true);
-                observe(nested["reason"].as_str(), false);
+                observe(structured(&nested["code"]), false);
+                observe(structured(&nested["type"]), true);
+                observe(structured(&nested["reason"]), false);
+            } else if !nested.is_null() && !nested.is_string() {
+                observe(Some("<unknown>"), false);
             }
         }
 
-        let pick_label = |field: &str, ignore_wrapper: bool| -> Option<String> {
-            for candidate in [
-                primary.get(field),
-                envelope.get(field),
-                envelope["response"]["error"].get(field),
-                envelope["response"]["incomplete_details"].get(field),
+        let pick_label = |field: &str| -> Option<String> {
+            // 错误及审计只保留已知标签；若同一字段从多个封套收到多个类别，显示决定停止重试的那个。
+            [
+                primary[field].as_str(),
+                envelope[field].as_str(),
+                envelope["incomplete_details"][field].as_str(),
+                envelope["response"]["error"][field].as_str(),
+                envelope["response"]["incomplete_details"][field].as_str(),
+                if field == "type" { sse_event } else { None },
+                if field == "code" {
+                    primary.as_str()
+                } else {
+                    None
+                },
             ]
             .into_iter()
             .flatten()
-            {
-                if ignore_wrapper
-                    && candidate.as_str().is_some_and(|s| {
-                        matches!(s, "error" | "response.failed" | "response.incomplete")
-                    })
-                {
-                    continue;
-                }
-                if let Some(found) = label(candidate) {
-                    return Some(found);
-                }
-            }
-            if field == "type"
-                && let Some(ev) = sse_event
-                && ev != "error"
-                && let Some(found) = known_error_label(ev)
-            {
-                return Some(found.to_owned());
-            }
-            if field == "code"
-                && let Some(s) = primary.as_str()
-                && let Some(found) = known_error_label(s)
-            {
-                return Some(found.to_owned());
-            }
-            None
+            .filter_map(known_error_label)
+            .min_by_key(|label| is_transient_error_label(label))
+            .map(str::to_owned)
         };
 
         let param_str = primary["param"]
@@ -376,9 +352,9 @@ impl StreamError {
         let private_detail = private_error_detail(envelope);
         Self {
             event_type,
-            code: pick_label("code", false),
-            error_type: pick_label("type", true),
-            reason: pick_label("reason", false),
+            code: pick_label("code"),
+            error_type: pick_label("type"),
+            reason: pick_label("reason"),
             error_shape: match primary {
                 Value::Object(_) => "object",
                 Value::String(_) => "string",
@@ -471,8 +447,10 @@ async fn http_failure(
     .await
     .ok()
     .flatten();
-    let permanent = detail.as_ref().is_some_and(|d| d.has_permanent);
-    if !permanent {
+    if !detail
+        .as_ref()
+        .is_some_and(StreamError::blocks_network_retry)
+    {
         match status {
             reqwest::StatusCode::REQUEST_TIMEOUT => return ModelFailure::ResponseTimeout.into(),
             reqwest::StatusCode::TOO_MANY_REQUESTS => return ModelFailure::RateLimited.into(),
@@ -622,7 +600,7 @@ pub(crate) fn is_network_error(error: &anyhow::Error) -> bool {
     }
     if let Some(detail) = error.downcast_ref::<StreamError>() {
         // 明确永久错误或未识别结构码优先阻断，仅当所有结构标签均为已知暂态且无永久/未知码时才允许重试。
-        return !detail.has_permanent && !detail.has_unrecognized && detail.has_transient;
+        return !detail.blocks_network_retry() && detail.has_transient;
     }
     false
 }

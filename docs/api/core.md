@@ -131,7 +131,7 @@ Core 在请求前持久化领取标记。失败、取消、UNKNOWN 或重启均�
 | Core 正在关闭；关联父轮的取消信号已触发；原因未记录；停止操作未能持久化后停止执行 | `core_shutdown_observed`、`parent_cancellation_observed`、`cancellation_origin_unknown`、`stop_persistence_failed` |
 | 重新打开 Store 时上一轮仍为 `inProgress`，没有终态且没有更具体的失败 | `unfinished_turn_on_recovery`（只证明缺少终态） |
 
-Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。已接受的最终答案不因随后回收子任务而变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
+Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。子会话已接受最终答案后，即使父轮停止并取消正在运行的 `SubagentStop`，其 Hook 回执仍记录取消，已接受的子回答不会因此变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
 
 `initiator=unknown`：知道是哪个操作停止了执行，不代表知道是哪位用户或哪个外部组件发起的。`coreShutdownObserved` 单独记录结算时是否已观察到 Core 关闭。保留本轮的部分输出和执行记录；继续会创建新 Turn，不会自动重放副作用。
 
@@ -192,7 +192,7 @@ Responses 摘要通过可选 `reasoning_summary` / `reasoningSummary` 显式开�
 
 参数/schema 确定错误可返回模型修正；持久化失败或 UNKNOWN 停止自动执行。`areal/tool/acknowledge {threadId,itemId,inspection}` 只在空闲时记录 1–1024 字节检查说明，历史仍为 unknown，不重放、不扩权。
 
-`execution.backend` 为 runtime/command/client/mcp/plugin/agent/coordination/core。可选 `modelArguments` 保存 hooks 之后、Runtime ID 展开之前的模型回放参数；`effectiveArguments` 保留真实 ID 供审计，旧记录回退使用后者。回放按 completion 保留一个 assistant 文本/工具调用批次，再接有序工具结果；不合并不同 completion。工具图像在结果批次后作为关联 callId 的 user 图像。Chat 与 Responses 的历史 reasoning 遵循同一 `model.history_thinking` 策略，保留的 Responses 不透明上下文保持顺序。
+`execution.backend` 为 runtime/command/client/mcp/plugin/agent/coordination/core。可选 `modelArguments` 保存 hooks 之后、Runtime ID 展开之前的模型回放参数；`effectiveArguments` 保留真实 ID 供审计，旧记录回退使用后者。回放按 completion 保留一个 assistant 文本/工具调用批次，再接有序工具结果；不合并不同 completion。工具图像在结果批次后作为关联 callId 的 user 图像。Chat 与 Responses 的历史 reasoning 遵循同一 `model.history_thinking` 策略，保留的 Responses 不透明上下文保持顺序。非空初始推理快照后的增量可从头重流或仅续写；Core 按同一 item ID 和 part 序号核对终态后回放。终态未给正文时保留已确认项的一致摘要。未确认的 Responses 思考可以展示，但不作为 Chat 思考回放；即使流失败、未完成或成功返回空 `output`，重开后也遵循这一规则。
 
 `Limits.watchdog_disable` 默认 false，Core 对已分类的网络故障无限次重试当前模型请求，包含传输错误、HTTP 408/429/5xx、提前断流、请求/流空闲超时与明确的 SSE 限流/不可用；不把长度、空回复、鉴权、额度或参数错误当成网络故障。启动配置与关闭方式见[配置指南](../guides/configuration.md)。主 Agent、子 Agent 与独立 Workgroup Engine 继承宿主开关；嵌入式调用方显式传入 Limits，Engine 不读取进程环境。Rust `Limits`、`NativeFactory` 和 `NativeExecutor` 新增 `watchdog_disable` 字段，显式结构体初始化需同步更新；`Limits::default()` 与 `NativeExecutor::new()` 默认启用。
 
@@ -203,7 +203,7 @@ Responses 摘要通过可选 `reasoning_summary` / `reasoningSummary` 显式开�
 
 watchdog 保留同一请求的 messages、tools、采样参数与模型轮次，不消耗 `max_completion_retries`；重试不会再次预留 Agent 逻辑请求额度，Workgroup 仍计入每次实际请求及部署预算。250 ms 指数退避封顶 30 秒，释放失败流持有的共享模型许可后等待；取消与显式任务预算仍能结束等待，求解请求还响应 steer。Core 审计并丢弃失败响应的文本、上下文与未执行工具调用，恢复该响应占用的输出字节额度，保留此前已执行工具和已观测 usage。发布 `areal/model/completionDiscarded`（新增 `retryKind=network|completion|goalReport`）及 `areal/model/watchdogRetry {threadId,turnId,purpose:solve|summary,retry,delayMs}`。这里的丢弃不回滚已执行工具，也不重启整个 Turn。 这两个事件也包含在 `areal/capabilities.notifications` 与公开 JSON Schema 中；摘要重试的 `turnId` 可为 null。
 
-SSE 错误 `server_is_overloaded` 和 `service_unavailable_error` 保留为可重试的过载/暂不可用分类；鉴权、额度等明确永久错误仍优先禁止重试。分类只决定网络 watchdog 的候选范围，不绕过 Goal 的未知消费检查。
+HTTP 拒绝、WebSocket 握手拒绝与 SSE 错误使用同一套结构化标签：鉴权、额度等永久类别，以及未识别的错误码，都优先阻止重试。HTTP 408/429/5xx 没有结构化错误码或只有已知暂态类别时，仍可恢复。带用量的流式错误独立记录已观察消费，不放行该响应的工具候选。分类只决定网络 watchdog 的候选范围，不绕过 Goal 的未知消费检查。
 
 Goal 请求先检查共享预算与用量是否已知，再决定是否重试。请求失败或超时留下未知消费时，保留预留并将 Goal 置为 blocked（usageUnknown）；不进入 watchdog 退避或有限响应重试。Turn 错误同时保留 `GOAL_USAGE_UNKNOWN` 与原始请求失败原因，避免用量检查覆盖接口、鉴权或超时诊断。摘要请求同样受此约束，保留旧 checkpoint，不写入降级摘要。已计量的 HTTP 请求禁用传输层内部重试，避免同一预留隐含多次消费。
 
@@ -402,6 +402,8 @@ list/read/wait/artifact 需要 observe，delegate/cancel/apply 需要 interact�
 
 <a id="workgroups"></a>
 ## Workgroup 与嵌入式接口
+
+同一 owner、请求键和参数的 Workgroup 重试读取原记录。即使服务在持久化 intent 后、发布到内存前中断，重试也不会删除原目录或重新派发 worker；无法证明完成的执行保持 `unknown`。
 
 服务提供 `areal/workgroup/policy/start/list/read/wait/cancel/revise/artifact`。start 使用 `{requestId,plan,workers?,admission?}`；wait 使用 `{id,afterRevision,timeoutMs}`；revise 使用 `{id,requestId,expectedRevision,plan}`；artifact 使用 `{id,path?,offset?}`。字段见 [schema](../../schemas/areal-core-v1.json)，策略与产物见[指南](../guides/workgroups.md)。
 

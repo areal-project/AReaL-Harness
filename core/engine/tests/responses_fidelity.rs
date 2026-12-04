@@ -1,4 +1,6 @@
 //! 仅 localhost SSE 夹具：端到端验证 decoder、持久历史和下一次 HTTP 请求，不调用外部模型。
+#[path = "support/solve_only_http.rs"]
+mod solve_only_http;
 use areal_engine::{
     Engine, Limits,
     model::{HttpModel, ModelProtocol},
@@ -210,6 +212,8 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
         "done",
         "added",
         "added_then_restreamed_deltas",
+        "added_then_suffix",
+        "added_then_suffix_done",
         "summary_text_done",
         "genuinely_empty",
         "added_empty_placeholder",
@@ -282,7 +286,7 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                                 "encrypted_content": "opaque-confirmed-cipher"
                             }
                         })),
-                        "added_then_restreamed_deltas" => {
+                        "added_then_restreamed_deltas" | "added_then_suffix" | "added_then_suffix_done" => {
                             events.push(json!({
                                 "type": "response.output_item.added",
                                 "output_index": 0,
@@ -293,18 +297,23 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
                                     "encrypted_content": "opaque-confirmed-cipher"
                                 }
                             }));
-                            events.push(json!({
-                                "type": "response.reasoning_summary_text.delta",
-                                "item_id": "rs-confirmed",
-                                "summary_index": 0,
-                                "delta": "First "
-                            }));
-                            events.push(json!({
-                                "type": "response.reasoning_summary_text.delta",
-                                "item_id": "rs-confirmed",
-                                "summary_index": 0,
-                                "delta": "confirmed part"
-                            }));
+                            let chunks: &[&str] = if mode == "added_then_restreamed_deltas" {
+                                &["First ", "confirmed part"]
+                            } else {
+                                &[" part"]
+                            };
+                            for chunk in chunks {
+                                events.push(json!({
+                                    "type":"response.reasoning_summary_text.delta", "item_id":"rs-confirmed",
+                                    "summary_index":0, "delta":chunk
+                                }));
+                            }
+                            if mode == "added_then_suffix_done" {
+                                events.push(json!({
+                                    "type":"response.reasoning_summary_text.done", "item_id":"rs-confirmed",
+                                    "summary_index":0, "text":"First confirmed part"
+                                }));
+                            }
                             events.push(json!({
                                 "type": "response.reasoning_summary_text.done",
                                 "item_id": "rs-confirmed",
@@ -428,13 +437,19 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
             engine.shutdown().await;
         }
         server.abort();
+        for unconfirmed in [
+            "rs-orphan-added",
+            "rs-orphan-stream",
+            "must never persist or replay",
+            "orphan streamed summary",
+            "orphan-cipher",
+        ] {
+            assert!(
+                !second_request.to_string().contains(unconfirmed),
+                "mode={mode}: {unconfirmed} leaked"
+            );
+        }
         let input = second_request["input"].as_array().unwrap();
-        assert!(
-            !input
-                .iter()
-                .any(|v| v["id"] == "rs-orphan-added" || v["id"] == "rs-orphan-stream"),
-            "mode={mode}: unconfirmed orphan reasoning item leaked into replayed request: {input:?}"
-        );
         let confirmed_pos = input
             .iter()
             .position(|v| v["id"] == "rs-confirmed")
@@ -462,6 +477,106 @@ async fn confirmed_reasoning_summary_survives_terminal_null_and_engine_reopen_wi
             "mode={mode}: replayed summary after Engine reopen was {}",
             confirmed["summary"]
         );
+    }
+}
+
+#[tokio::test]
+async fn unconfirmed_native_thinking_cannot_reenter_reopened_responses_as_chat_thinking() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const ORPHAN: &str = "unconfirmed native thought 37fa";
+    const VISIBLE: &str = "Visible answer 48eb.";
+    for terminal in ["empty", "failed", "incomplete", "eof"] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let seen = requests.clone();
+        let app = Router::new().route("/", post(move |Json(request): Json<Value>| {
+            let tx = tx.clone();
+            let second = seen.fetch_add(1, Ordering::SeqCst) > 0;
+            async move {
+                tx.send(request).unwrap();
+                let mut frames = if second {
+                    vec![json!({"type":"response.output_text.delta","delta":"Confirmed."})]
+                } else {
+                    vec![
+                        json!({"type":"response.reasoning_text.done","item_id":"rs-unconfirmed-37fa","content_index":0,"text":ORPHAN}),
+                        json!({"type":"response.output_text.delta","delta":VISIBLE}),
+                    ]
+                };
+                let usage = json!({"input_tokens":5,"output_tokens":2});
+                let last = match if second { "empty" } else { terminal } {
+                    "empty" => Some(json!({"type":"response.completed","response":{"status":"completed","output":[],"usage":usage}})),
+                    "failed" => Some(json!({"type":"response.failed","response":{"status":"failed","error":{"code":"invalid_api_key"},"usage":usage}})),
+                    "incomplete" => Some(json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":usage}})),
+                    _ => None,
+                };
+                frames.extend(last);
+                let wire = frames.iter().map(|ev| format!("data: {ev}\n\n")).collect::<String>();
+                ([("content-type","text/event-stream")], wire)
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let data = tempfile::tempdir().unwrap();
+        let mut thread_id = None;
+        for round in 0..2 {
+            let model = HttpModel::with_protocol(
+                endpoint.clone(),
+                "fixture".into(),
+                None,
+                ModelProtocol::Responses,
+            )
+            .unwrap();
+            let engine = Engine::open(
+                data.path(),
+                Arc::new(solve_only_http::SolveOnlyHttpModel(model)),
+                Limits {
+                    watchdog_disable: true,
+                    max_completion_retries: 0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let id = match thread_id.take() {
+                Some(id) => id,
+                None => engine.create("/fixture".into()).await.unwrap().id,
+            };
+            let prompt = if round == 0 {
+                "before reopen"
+            } else {
+                "after reopen"
+            };
+            engine.start(&id, vec![Input::text(prompt)]).await.unwrap();
+            let thread = tokio::time::timeout(Duration::from_secs(5), engine.wait(&id))
+                .await
+                .unwrap()
+                .unwrap();
+            let expected = if round == 0 && terminal != "empty" {
+                TurnStatus::Failed
+            } else {
+                TurnStatus::Completed
+            };
+            assert_eq!(
+                thread.turns.last().unwrap().status,
+                expected,
+                "{terminal}, round {round}"
+            );
+            let wire = rx.recv().await.unwrap().to_string();
+            if round == 0 {
+                assert!(thread.turns[0].items.iter().any(|i| matches!(i, areal_protocol::Item::Reasoning { content, .. } if content.iter().any(|s| s == ORPHAN))));
+            } else {
+                assert!(
+                    !wire.contains(ORPHAN) && !wire.contains("rs-unconfirmed-37fa"),
+                    "{terminal}: {wire}"
+                );
+                assert!(wire.contains(VISIBLE), "{terminal}: visible answer lost");
+            }
+            thread_id = Some(id);
+            engine.shutdown().await;
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 2, "{terminal}");
+        server.abort();
+        let _ = server.await;
     }
 }
 
@@ -531,6 +646,12 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
                                 .send(WsMessage::Text(added.to_string().into()))
                                 .await
                                 .unwrap();
+                            let suffix = json!({"type":"response.reasoning_summary_text.delta",
+                                "item_id":"rs-ws-1","summary_index":0,"delta":" then finish"});
+                            socket.send(WsMessage::Text(suffix.to_string().into())).await.unwrap();
+                            let orphan = json!({"type":"response.reasoning_text.done",
+                                "item_id":"rs-ws-orphan","content_index":0,"text":"ws unconfirmed thought 320c"});
+                            socket.send(WsMessage::Text(orphan.to_string().into())).await.unwrap();
                             socket
                                 .send(WsMessage::Text(completed.to_string().into()))
                                 .await
@@ -632,6 +753,15 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
     assert_eq!(
         second["previous_response_id"], "resp_ws_1",
         "WebSocket continuation lost previous_response_id: {second}"
+    );
+    let wire = second.to_string();
+    assert!(!wire.contains("ws unconfirmed thought 320c") && !wire.contains("rs-ws-orphan"));
+    assert!(
+        second["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["type"] == "function_call_output" && item["call_id"] == "call-ws-1")
     );
     engine.shutdown().await;
     server.abort();

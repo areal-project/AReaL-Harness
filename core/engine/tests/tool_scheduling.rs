@@ -2028,6 +2028,14 @@ async fn program_machine_results_remain_identical_across_result_view_modes_while
             { tool: "read_file", args: { path: "src/sample.ts", offset: 1, limit: 50 } },
         ]);
         const cmd = await tools.run_command({ argv: ["pytest", "-q"] });
+        const pass = tools.run_command({argv:["pytest","passing"]});
+        let page = tools.run_command({argv:["pytest","large"]});
+        let output = page.data.stdout, pages = 1;
+        while (!page.data.outputReadComplete && pages < 10) {
+            page = tools.read_process({processId:page.data.processId, waitMs:0});
+            output += page.data.stdout;
+            pages++;
+        }
         const matches = s.data.matches ?? [];
         const batchMatches = batch[0].data.matches ?? [];
         const fileLines = batch[1].data.lines ?? [];
@@ -2042,9 +2050,13 @@ async fn program_machine_results_remain_identical_across_result_view_modes_while
             lastFileLine: fileLines.at(-1)?.text ?? null,
             stdoutType: typeof cmd.data.stdout,
             stdoutLineCount: typeof cmd.data.stdout === "string" ? cmd.data.stdout.trim().split("\n").length : 0,
+            passingLines: pass.data.stdout.split(" PASSED ").length - 1,
+            pages, completeLargeOutput:output === "page evidence\n".repeat(1500),
         };
         text({ computed: summary });
         text(s);
+        text(cmd);
+        text(pass);
     "#;
 
     let mut summaries = Vec::new();
@@ -2128,6 +2140,12 @@ async fn program_machine_results_remain_identical_across_result_view_modes_while
                             )
                             .unwrap();
                             serde_json::to_vec(&json!({"result": val})).unwrap()
+                        } else if argv.get(1).is_some_and(|a| a == "passing") {
+                            "tests/test_alpha.py::test_case PASSED [100%]\n"
+                                .repeat(40)
+                                .into_bytes()
+                        } else if argv.get(1).is_some_and(|a| a == "large") {
+                            "page evidence\n".repeat(1500).into_bytes()
                         } else if argv.first().map(String::as_str) == Some("pytest") {
                             "FAILED tests/test_alpha.py::test_case - AssertionError\n"
                                 .repeat(40)
@@ -2147,23 +2165,29 @@ async fn program_machine_results_remain_identical_across_result_view_modes_while
                     "output.read" => {
                         let pid = req["params"]["processId"].as_str().unwrap();
                         let data = outputs.get(pid).cloned().unwrap_or_default();
-                        let already_read = req["params"]["after"].is_string();
-                        let chunks = if already_read || data.is_empty() {
+                        let start = req["params"]["after"]
+                            .as_str()
+                            .and_then(|c| c.rsplit_once('/'))
+                            .map_or(0, |(_, pos)| pos.parse::<usize>().unwrap());
+                        let end = data
+                            .len()
+                            .min(start + req["params"]["maxBytes"].as_u64().unwrap() as usize);
+                        let chunks = if start == end {
                             vec![]
                         } else {
                             vec![json!({
                                 "stream": "stdout",
-                                "cursor": format!("{pid}:0/{}", data.len()),
-                                "dataBase64": STANDARD.encode(&data)
+                                "cursor": format!("{pid}/{end}"),
+                                "dataBase64": STANDARD.encode(&data[start..end])
                             })]
                         };
                         json!({
                             "processId": pid,
                             "chunks": chunks,
-                            "nextCursor": format!("{pid}:0/{}", data.len()),
+                            "nextCursor": format!("{pid}/{end}"),
                             "gap": false,
                             "truncated": false,
-                            "closed": true
+                            "closed": end == data.len()
                         })
                     }
                     "process.get" | "process.wait" => {
@@ -2235,7 +2259,17 @@ async fn program_machine_results_remain_identical_across_result_view_modes_while
                 } if tool == "tool_program" => Some(parts.clone()),
                 _ => None,
             })
-            .expect("expected succeeded tool_program item");
+            .unwrap_or_else(|| {
+                let receipt = done.turns[0].items.iter().find_map(|i| match i {
+                    Item::DynamicToolCall {
+                        tool,
+                        content_items: Some(p),
+                        ..
+                    } if tool == "tool_program" => p[0]["text"].as_str(),
+                    _ => None,
+                });
+                panic!("expected succeeded tool_program: {receipt:?}");
+            });
         let computed_part: Value =
             serde_json::from_str(prog_item[1]["text"].as_str().unwrap()).unwrap();
         let computed = computed_part["computed"].clone();
@@ -2267,6 +2301,20 @@ async fn program_machine_results_remain_identical_across_result_view_modes_while
             "mode={mode:?}: run_command inside program lost stdout string"
         );
         assert_eq!(computed["stdoutLineCount"], 40, "mode={mode:?}");
+        assert_eq!(computed["passingLines"], 40, "mode={mode:?}");
+        assert!(computed["pages"].as_u64().unwrap() > 1 && computed["completeLargeOutput"] == true);
+        let command: Value = serde_json::from_str(prog_item[3]["text"].as_str().unwrap()).unwrap();
+        let passing: Value = serde_json::from_str(prog_item[4]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(passing["data"]["outputView"]["omittedLines"], 40);
+        assert!(passing["data"]["rawResult"]["resultId"].is_string());
+        if mode == ResultViewMode::On {
+            assert_eq!(command["data"]["stdoutRuns"][0][0], 40);
+        } else {
+            assert_eq!(
+                command["data"]["stdout"].as_str().unwrap().lines().count(),
+                40
+            );
+        }
 
         let forwarded: Value =
             serde_json::from_str(prog_item[2]["text"].as_str().unwrap()).unwrap();
@@ -2395,7 +2443,7 @@ async fn six_hundred_short_program_text_segments_keep_intact_head_tail_markers_a
     assert!(prog_snapshot.is_some());
     assert_eq!(prog_item_id, result_id);
 
-    // 对照：当 allowlist 禁用 read_tool_result（无可用快照）时，绝不能静默裁掉唯一正文。
+    // 禁用回取时，与首轮相同的有界预览可在后续回放；唯一完整正文仍在持久回执内。
     let dir_no_snap = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir_no_snap.path().join("repo")).unwrap();
     struct AllowlistProgramModel(String, AtomicUsize, Mutex<String>);
@@ -2477,13 +2525,47 @@ async fn six_hundred_short_program_text_segments_keep_intact_head_tail_markers_a
     let done2 = bounded(engine2.wait(&t2.id)).await.unwrap();
     assert_eq!(done2.turns[0].status, TurnStatus::Completed);
     let body2 = m2.2.lock().await.clone();
-    for probe in [0, 1, 299, 300, 598, 599] {
+    let (parts, execution) = done2.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                tool,
+                content_items: Some(parts),
+                execution,
+                ..
+            } if tool == "tool_program" => Some((parts, execution)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(execution.result_snapshot.is_none());
+    assert_eq!(parts.len(), 601);
+    for probe in 0..600 {
         let expected = format!("marker-{probe:04}:verified-payload-{probe:04}");
-        assert!(
-            body2.contains(&expected),
-            "missing {expected} when snapshot retrieval is disabled"
-        );
+        assert_eq!(parts[probe + 1]["text"], expected);
     }
+    let display: Vec<_> = body2
+        .lines()
+        .map(|s| json!({"type":"inputText","text":s}))
+        .collect();
+    let display_len = json!({"contentItems":display}).to_string().len();
+    assert!(display_len <= 19_500);
+    assert_eq!(
+        execution.output_projection.as_ref().unwrap()["displayedBytes"],
+        display_len
+    );
+    assert!(body2.contains("marker-0000") && body2.contains("marker-0599"));
+    let footer: Value = serde_json::from_str(body2.lines().last().unwrap()).unwrap();
+    assert_eq!(footer["selectedOutputTruncated"], true);
+    assert!(footer["omittedItems"].as_u64().unwrap() > 0 && footer.get("rawResult").is_none());
+    assert!(!body2.contains("read_tool_result"));
+    engine2
+        .start(&t2.id, vec![Input::text("use the previous evidence")])
+        .await
+        .unwrap();
+    let replay = bounded(engine2.wait(&t2.id)).await.unwrap();
+    assert_eq!(replay.turns.len(), 2);
+    assert_eq!(*m2.2.lock().await, body2);
     close(engine, rt).await;
     close(engine2, rt2).await;
 }

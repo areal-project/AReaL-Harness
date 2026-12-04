@@ -1,6 +1,8 @@
 //! SSE 分帧、两种模型协议的完整终态校验与用量解析。
 
 use super::*;
+mod reasoning;
+use reasoning::Update;
 
 #[derive(Debug)]
 struct SseFrame {
@@ -232,6 +234,9 @@ impl ChatDecoder {
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
         if data == "[DONE]" {
+            if StreamError::is_explicit(&Value::Null, sse_event) {
+                return Err(StreamError::from_envelope(&Value::Null, sse_event, "error").into());
+            }
             output.extend(self.complete()?);
             return Ok(());
         }
@@ -242,21 +247,11 @@ impl ChatDecoder {
             })
         })?;
         telemetry::response(&event, ModelProtocol::ChatCompletions);
-        let has_choices = event["choices"].as_array().is_some_and(|c| !c.is_empty());
-        let has_usage = parse_usage(event.get("usage")).is_some();
-        let top_level_error = !has_choices
-            && !has_usage
-            && (matches!(sse_event, Some("error"))
-                || sse_event.is_some_and(|ev| known_error_label(ev).is_some())
-                || event["type"]
-                    .as_str()
-                    .is_some_and(|t| t == "error" || known_error_label(t).is_some())
-                || event.get("code").is_some_and(|v| !v.is_null()));
-        if event.get("error").is_some_and(|v| !v.is_null()) || top_level_error {
-            return Err(StreamError::from_envelope(&event, sse_event, "error").into());
-        }
+        let usage = parse_usage(event.get("usage"));
+        let is_error = StreamError::is_explicit(&event, sse_event)
+            || (event["choices"].as_array().is_none_or(Vec::is_empty) && !event["code"].is_null());
         self.usage_details.observe_response_id(event.get("id"));
-        if let Some(usage) = parse_usage(event.get("usage")) {
+        if let Some(usage) = usage {
             // Chat 的最终消费必须位于 finish 同帧或其后；中途统计不能解除 UNKNOWN。
             self.final_usage_observed |= self.finished
                 || event["choices"].as_array().is_some_and(|choices| {
@@ -283,6 +278,10 @@ impl ChatDecoder {
                 previous.add_assign(&increment);
                 output.push(ModelEvent::Usage(increment));
             }
+        }
+        // 错误和用量可以同帧；先交付累计用量的增量，但本批缓冲工具绝不能被随后的 [DONE] 放行。
+        if is_error {
+            return Err(StreamError::from_envelope(&event, sse_event, "error").into());
         }
         let choices = match event.get("choices") {
             Some(Value::Array(choices)) => choices.as_slice(),
@@ -431,11 +430,9 @@ impl ChatDecoder {
 
 #[derive(Default)]
 struct ResponsesReasoning {
-    parts: std::collections::BTreeMap<(String, ReasoningKind, usize), String>,
-    confirmed_parts: std::collections::BTreeSet<(String, ReasoningKind, usize)>,
+    stream: reasoning::ReasoningParts,
     added_items: std::collections::BTreeMap<String, Value>,
     added_bytes: usize,
-    bytes: usize,
 }
 
 #[derive(Default)]
@@ -562,7 +559,7 @@ impl ResponsesDecoder {
                         added["encrypted_content"].is_null()
                             || item["encrypted_content"].is_null()
                             || added["encrypted_content"] == item["encrypted_content"],
-                        "conflicting encrypted reasoning snapshot"
+                        reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
                     );
                     for (field, rkind, part_type) in [
                         ("summary", ReasoningKind::Summary, "summary_text"),
@@ -577,45 +574,35 @@ impl ResponsesDecoder {
                                         .context("reasoning text must be a string")?;
                                     // 空文本初始化占位不计作已确认摘要，也不与终态空数组冲突；非空片段与增量流及终态前缀双向校验。
                                     if !added_text.is_empty() {
-                                        if let Some(item_parts) = item[field].as_array() {
-                                            anyhow::ensure!(
-                                                item_parts
+                                        let terminal = item[field]
+                                            .as_array()
+                                            .map(|parts| -> Result<&str> {
+                                                let p = parts
                                                     .get(index)
-                                                    .is_some_and(|p| p["type"] == part_type),
-                                                "conflicting reasoning snapshot"
-                                            );
-                                        }
-                                        let current_len = self
-                                            .reasoning
-                                            .parts
-                                            .get(&(id.to_owned(), rkind, index))
-                                            .map_or(0, String::len);
-                                        if current_len <= added_text.len() {
-                                            self.reasoning_part_inner(
-                                                id, rkind, index, added_text, true, output,
-                                            )?;
-                                        } else {
-                                            anyhow::ensure!(
-                                                self.reasoning
-                                                    .parts
-                                                    .get(&(id.to_owned(), rkind, index))
-                                                    .is_some_and(|cur| cur.starts_with(added_text)),
-                                                "conflicting reasoning snapshot"
-                                            );
-                                            self.reasoning.confirmed_parts.insert((
-                                                id.to_owned(),
-                                                rkind,
-                                                index,
-                                            ));
-                                        }
+                                                    .filter(|p| p["type"] == part_type)
+                                                    .ok_or_else(reasoning::conflict)?;
+                                                p["text"]
+                                                    .as_str()
+                                                    .context("reasoning text must be a string")
+                                            })
+                                            .transpose()?;
+                                        self.reasoning.stream.accept(
+                                            (id, rkind, index),
+                                            terminal.map_or(Update::Confirm, Update::Snapshot),
+                                            Some(added_text),
+                                            &mut self.shape,
+                                            self.retain_limit.unwrap_or(MAX_SSE_BYTES),
+                                            output,
+                                        )?;
                                     }
                                 } else {
                                     anyhow::ensure!(
                                         self.reasoning
-                                            .parts
+                                            .stream
+                                            .items
                                             .get(&(id.to_owned(), rkind, index))
-                                            .is_none_or(String::is_empty),
-                                        "conflicting reasoning snapshot"
+                                            .is_none_or(|part| part.text.is_empty()),
+                                        reasoning::conflict()
                                     );
                                 }
                             }
@@ -628,14 +615,14 @@ impl ResponsesDecoder {
                         old["encrypted_content"].is_null()
                             || item["encrypted_content"].is_null()
                             || old["encrypted_content"] == item["encrypted_content"],
-                        "conflicting encrypted reasoning snapshot"
+                        reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
                     );
                     if let Some(added) = &staged_added {
                         anyhow::ensure!(
                             old["encrypted_content"].is_null()
                                 || added["encrypted_content"].is_null()
                                 || old["encrypted_content"] == added["encrypted_content"],
-                            "conflicting encrypted reasoning snapshot"
+                            reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
                         );
                     }
                     for field in ["summary", "content"] {
@@ -648,7 +635,7 @@ impl ResponsesDecoder {
                                         .iter()
                                         .zip(after)
                                         .all(|(a, b)| a["type"] == b["type"]),
-                                "conflicting reasoning snapshot"
+                                reasoning::conflict()
                             );
                         }
                     }
@@ -661,13 +648,16 @@ impl ResponsesDecoder {
                         anyhow::ensure!(
                             !self
                                 .reasoning
-                                .parts
+                                .stream
+                                .items
                                 .range(
                                     (id.to_owned(), rkind, parts.len())
                                         ..=(id.to_owned(), rkind, usize::MAX)
                                 )
-                                .any(|(_, text)| !text.is_empty()),
-                            "streamed reasoning part absent from completed snapshot"
+                                .any(|(_, part)| !part.text.is_empty()),
+                            reasoning::conflict_detail(
+                                "streamed reasoning part absent from completed snapshot"
+                            )
                         );
                         for (index, part) in parts.iter().enumerate() {
                             if part["type"] == part_type {
@@ -684,10 +674,11 @@ impl ResponsesDecoder {
                             } else {
                                 anyhow::ensure!(
                                     self.reasoning
-                                        .parts
+                                        .stream
+                                        .items
                                         .get(&(id.to_owned(), rkind, index))
-                                        .is_none_or(String::is_empty),
-                                    "conflicting reasoning snapshot"
+                                        .is_none_or(|part| part.text.is_empty()),
+                                    reasoning::conflict()
                                 );
                             }
                         }
@@ -709,12 +700,13 @@ impl ResponsesDecoder {
                 ] {
                     if item[field].is_null()
                         && pos.is_none_or(|i| self.contexts.raw(i)[field].is_null())
-                        && let Some((_, _, last)) = self
+                        && let Some(last) = self
                             .reasoning
-                            .confirmed_parts
+                            .stream
+                            .items
                             .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
-                            .next_back()
-                            .cloned()
+                            .rev()
+                            .find_map(|((_, _, idx), part)| part.confirmed.then_some(*idx))
                     {
                         let rebuilt: Vec<Value> = (0..=last)
                             .map(|idx| {
@@ -722,9 +714,9 @@ impl ResponsesDecoder {
                                     "type": part_type,
                                     "text": self
                                         .reasoning
-                                        .parts
+                                        .stream.items
                                         .get(&(id.to_owned(), rkind, idx))
-                                        .cloned()
+                                        .map(|part| part.text.as_str())
                                         .unwrap_or_default()
                                 })
                             })
@@ -859,35 +851,31 @@ impl ResponsesDecoder {
                     updated["encrypted_content"].is_null()
                         || item["encrypted_content"].is_null()
                         || updated["encrypted_content"] == item["encrypted_content"],
-                    "conflicting encrypted reasoning snapshot"
+                    reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
                 );
                 if updated["encrypted_content"].is_null() && !item["encrypted_content"].is_null() {
                     updated["encrypted_content"] = item["encrypted_content"].clone();
                 }
-                for field in ["summary", "content"] {
-                    if let Some(after) = item[field].as_array() {
-                        if let Some(before) = updated[field].as_array() {
-                            for (idx, b) in before.iter().enumerate() {
-                                if b["text"].as_str().is_some_and(|s| !s.is_empty()) {
-                                    anyhow::ensure!(
-                                        after.get(idx).is_some_and(|a| a["type"] == b["type"]),
-                                        "conflicting reasoning snapshot"
-                                    );
-                                }
-                            }
-                        }
-                        let after_has_nonempty = after
+                for kind in [ReasoningKind::Summary, ReasoningKind::Text] {
+                    let (field, part_type) = reasoning::fields(kind);
+                    if let Some(parts) = item[field].as_array() {
+                        reasoning::merge_added_parts(&mut updated[field], &item[field])?;
+                        for (index, part) in parts
                             .iter()
-                            .any(|p| p["text"].as_str().is_some_and(|s| !s.is_empty()));
-                        let before_has_nonempty = updated[field].as_array().is_some_and(|b| {
-                            b.iter()
-                                .any(|p| p["text"].as_str().is_some_and(|s| !s.is_empty()))
-                        });
-                        if after_has_nonempty
-                            || updated[field].is_null()
-                            || (!after.is_empty() && !before_has_nonempty)
+                            .enumerate()
+                            .filter(|(_, p)| p["type"] == part_type)
                         {
-                            updated[field] = item[field].clone();
+                            if let (Some(before), Some(after)) = (
+                                entry.get()[field][index]["text"].as_str(),
+                                part["text"].as_str(),
+                            ) && after.len() > before.len()
+                            {
+                                self.reasoning.stream.advance_prefix(
+                                    (id.to_owned(), kind, index),
+                                    before,
+                                    after,
+                                )?;
+                            }
                         }
                     }
                 }
@@ -914,66 +902,30 @@ impl ResponsesDecoder {
         snapshot: bool,
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
-        anyhow::ensure!(
-            !item_id.is_empty() && item_id.len() <= 256,
-            "invalid reasoning item ID"
-        );
-        ResponseStructure::part_len(index)?;
-        self.reasoning_part_inner(item_id, kind, index, text, snapshot, output)
-    }
-
-    fn reasoning_part_inner(
-        &mut self,
-        item_id: &str,
-        kind: ReasoningKind,
-        index: usize,
-        text: &str,
-        snapshot: bool,
-        output: &mut Vec<ModelEvent>,
-    ) -> Result<()> {
-        if snapshot || !text.is_empty() {
-            self.reasoning
-                .confirmed_parts
-                .insert((item_id.to_owned(), kind, index));
+        let (field, part_type) = reasoning::fields(kind);
+        let prefix = self
+            .reasoning
+            .added_items
+            .get(item_id)
+            .and_then(|item| item[field].get(index))
+            .filter(|part| part["type"] == part_type)
+            .and_then(|part| part["text"].as_str())
+            .filter(|text| !text.is_empty());
+        if prefix.is_some() && !snapshot && !text.is_empty() {
+            self.progress = true;
         }
-        let key = (item_id.to_owned(), kind, index);
-        let current = match self.reasoning.parts.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                self.shape.entry(item_id)?;
-                entry.insert(String::new())
-            }
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        };
-        // done/part.done/最终 output 都是同一前缀的快照，只补尚未透传的后缀。
-        let delta = if snapshot {
-            text.strip_prefix(current.as_str())
-                .context("conflicting reasoning snapshot")?
-        } else {
-            text
-        };
-        anyhow::ensure!(
-            self.reasoning.bytes + delta.len() <= 1024 * 1024,
-            "reasoning exceeds 1 MiB"
-        );
-        anyhow::ensure!(
-            delta.len()
-                <= self
-                    .retain_limit
-                    .unwrap_or(MAX_SSE_BYTES)
-                    .saturating_sub(self.reasoning.bytes),
-            "model response byte limit exceeded"
-        );
-        if !delta.is_empty() {
-            self.reasoning.bytes += delta.len();
-            current.push_str(delta);
-            output.push(ModelEvent::ReasoningDelta {
-                item_id: item_id.into(),
-                kind,
-                index,
-                delta: delta.into(),
-            });
-        }
-        Ok(())
+        self.reasoning.stream.accept(
+            (item_id, kind, index),
+            if snapshot {
+                Update::Snapshot(text)
+            } else {
+                Update::Delta(text)
+            },
+            prefix,
+            &mut self.shape,
+            self.retain_limit.unwrap_or(MAX_SSE_BYTES),
+            output,
+        )
     }
 
     fn feed(&mut self, bytes: &[u8]) -> Result<Vec<ModelEvent>> {
@@ -1004,6 +956,9 @@ impl ResponsesDecoder {
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
         if data == "[DONE]" {
+            if StreamError::is_explicit(&Value::Null, sse_event) {
+                return Err(StreamError::from_envelope(&Value::Null, sse_event, "error").into());
+            }
             self.done = self.finished;
             if !self.done {
                 return Err(ModelFailure::Incomplete.into());
@@ -1018,26 +973,11 @@ impl ResponsesDecoder {
         })?;
         telemetry::response(&event, ModelProtocol::Responses);
         // 网关可用 HTTP 200 返回不带 response.* 事件 type 或挂在 SSE event 头上的错误封套，先结算可能携带的 usage 再保留结构化分类。
-        let event_type = event["type"].as_str();
-        let non_response_error = !event_type
-            .is_some_and(|t| t == "error" || t.starts_with("response."))
-            && (event.get("error").is_some_and(|error| !error.is_null())
-                || matches!(sse_event, Some("error"))
-                || sse_event.is_some_and(|ev| known_error_label(ev).is_some())
-                || event_type.is_some_and(|t| known_error_label(t).is_some())
-                || (event_type.is_none() && event.get("code").is_some_and(|v| !v.is_null())));
-        if non_response_error {
-            if let Some(usage) = parse_usage(event["response"].get("usage")) {
-                self.usage_details.observe(&event["response"]["usage"]);
-                output.push(ModelEvent::Usage(usage));
-            }
-            return Err(StreamError::from_envelope(&event, sse_event, "error").into());
-        }
-
+        let event_type = event["type"].as_str().or(sse_event);
         self.usage_details
             .observe_response_id(event["response"].get("id"));
         if matches!(
-            event["type"].as_str(),
+            event_type,
             Some("response.completed" | "response.failed" | "response.incomplete")
         ) {
             self.usage_details.service_tier = event["response"]["service_tier"]
@@ -1050,7 +990,34 @@ impl ResponsesDecoder {
                 })
                 .map(str::to_owned);
         }
-        match event["type"].as_str().unwrap_or_default() {
+        if StreamError::is_explicit(&event, sse_event)
+            || (!event_type.is_some_and(|t| t.starts_with("response.")) && !event["code"].is_null())
+        {
+            let kind = match event_type {
+                Some("response.failed") => "response.failed",
+                Some("response.incomplete") => "response.incomplete",
+                _ => "error",
+            };
+            let usage = [event["response"].get("usage"), event.get("usage")]
+                .into_iter()
+                .flatten()
+                .find_map(|raw| parse_usage(Some(raw)).map(|usage| (raw, usage)));
+            let final_usage = usage.is_some()
+                && (kind != "error"
+                    || (event_type == Some("response.completed")
+                        && event["response"]["status"] == "completed"));
+            if let Some((raw, usage)) = usage {
+                self.usage_details.observe(raw);
+                output.push(ModelEvent::Usage(usage));
+            }
+            let error = anyhow::Error::new(StreamError::from_envelope(&event, sse_event, kind));
+            return Err(if final_usage {
+                error.context(FinalUsageError)
+            } else {
+                error
+            });
+        }
+        match event_type.unwrap_or_default() {
             kind @ ("response.reasoning_summary_text.delta"
             | "response.reasoning_summary_text.done"
             | "response.reasoning_text.delta"
@@ -1110,14 +1077,14 @@ impl ResponsesDecoder {
                 }
                 self.visible.delta(
                     &event,
-                    event["type"] == "response.refusal.delta",
+                    event_type == Some("response.refusal.delta"),
                     self.retain_limit.unwrap_or(MAX_SSE_BYTES),
                     &mut self.shape,
                     output,
                 )?;
             }
             "response.function_call_arguments.delta" | "response.function_call_arguments.done" => {
-                let field = if event["type"] == "response.function_call_arguments.done" {
+                let field = if event_type == Some("response.function_call_arguments.done") {
                     "arguments"
                 } else {
                     "delta"
@@ -1186,26 +1153,6 @@ impl ResponsesDecoder {
 
                 self.finished = true;
                 self.done = true;
-            }
-            "response.failed" | "response.incomplete" | "error" => {
-                // 已返回的消费先结算，再传播终止错误；不得把明确用量变成 unknown。
-                if let Some(usage) = parse_usage(event["response"].get("usage")) {
-                    self.usage_details.observe(&event["response"]["usage"]);
-                    output.push(ModelEvent::Usage(usage));
-                }
-                let kind = match event["type"].as_str() {
-                    Some("response.failed") => "response.failed",
-                    Some("response.incomplete") => "response.incomplete",
-                    _ => "error",
-                };
-                let error = anyhow::Error::new(StreamError::from_envelope(&event, sse_event, kind));
-                return Err(
-                    if kind != "error" && parse_usage(event["response"].get("usage")).is_some() {
-                        error.context(FinalUsageError)
-                    } else {
-                        error
-                    },
-                );
             }
             _ => {}
         }
@@ -1723,6 +1670,67 @@ mod tests {
     }
 
     #[test]
+    fn response_error_framing_keeps_known_usage_separate_from_confirmed_final_usage() {
+        for (header, status, final_usage) in [
+            ("message", Value::Null, false),
+            ("response.failed", json!("failed"), true),
+            ("response.completed", json!("completed"), true),
+            ("response.completed", json!("in_progress"), false),
+        ] {
+            let event = json!({"response":{"status":status,"error":{"code":"invalid_api_key","type":"server_error"},
+                "usage":{"input_tokens":8,"output_tokens":3}}});
+            let mut decoder = Decoder::Responses(ResponsesDecoder::default());
+            let events = decoder
+                .feed(format!("event: {header}\ndata: {event}\n\n").as_bytes())
+                .unwrap();
+            assert!(
+                matches!(events.as_slice(), [ModelEvent::Usage(u)] if u.input_tokens==8 && u.output_tokens==3)
+            );
+            let err = decoder.finish().unwrap_err();
+            assert!(!is_network_error(&err));
+            assert_eq!(err.is::<FinalUsageError>(), final_usage);
+            assert_eq!(
+                terminal_outcome(&err).unwrap().details.unwrap()["code"],
+                "invalid_api_key"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_and_untyped_error_envelopes_cannot_release_a_completion() {
+        for (body, label) in [
+            (
+                json!({"incomplete_details":{"reason":"max_output_tokens"}}),
+                Some("max_output_tokens"),
+            ),
+            (
+                json!({"type":"server_error","response":{"error":{"code":"unauthorized"}}}),
+                Some("unauthorized"),
+            ),
+            (json!({"type":"server_error","error":{"code":73}}), None),
+            (json!({"code":{"private":"not a known code"}}), None),
+        ] {
+            for mut decoder in [
+                Decoder::Chat(ChatDecoder::default()),
+                Decoder::Responses(ResponsesDecoder::default()),
+            ] {
+                let mut frame = body.clone();
+                frame["usage"] = json!({"input_tokens":7,"output_tokens":1});
+                let events = decoder.feed(response_frame(frame).as_bytes()).unwrap();
+                assert!(
+                    matches!(events.as_slice(), [ModelEvent::Usage(u)] if u.input_tokens == 7 && u.output_tokens == 1)
+                );
+                let err = decoder.finish().unwrap_err();
+                assert!(!is_network_error(&err));
+                assert!(!err.is::<FinalUsageError>());
+                if let Some(label) = label {
+                    assert!(err.to_string().contains(label));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn watchdog_classifies_sse_network_errors_without_retrying_permanent_failures() {
         for (value, retry) in [
             (json!({"code":"rate_limit_exceeded"}), true),
@@ -2002,6 +2010,42 @@ mod tests {
         ] {
             let mut decoder = Decoder::Responses(ResponsesDecoder::default());
             assert!(decoder.feed(response_frame(json!({"type":"response.reasoning_text.delta","item_id":"r","content_index":index,"delta":"x"})).as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn progressive_added_snapshots_do_not_repeat_or_replace_the_same_part() {
+        let added = |s: &str| {
+            json!({"type":"response.output_item.added","item":{
+            "type":"reasoning","id":"r","summary":[{"type":"summary_text","text":s}]}})
+        };
+        let delta = |s: &str| json!({"type":"response.reasoning_summary_text.delta","item_id":"r","summary_index":0,"delta":s});
+        let completed = json!({"type":"response.completed","response":{"status":"completed","output":[
+            {"type":"reasoning","id":"r","summary":null}]}});
+        let mut d = Decoder::Responses(ResponsesDecoder::default());
+        for f in [added("A"), delta("B"), added("AB"), delta("C")] {
+            assert!(d.feed(response_frame(f).as_bytes()).unwrap().is_empty());
+        }
+        let out = d.feed(response_frame(completed).as_bytes()).unwrap();
+        assert!(out.iter().any(|e| matches!(e, ModelEvent::ProviderContext(ctx) if ctx["items"][0]["summary"][0]["text"]=="ABC")));
+        let mut d = Decoder::Responses(ResponsesDecoder::default());
+        d.feed(response_frame(added("one")).as_bytes()).unwrap();
+        let err = d.feed(response_frame(added("two")).as_bytes()).unwrap_err();
+        assert_eq!(terminal_outcome(&err).unwrap().source, "provider_stream");
+        assert!(!is_network_error(&err));
+        let mut d = Decoder::Responses(ResponsesDecoder::default());
+        for cipher in ["one", "two"] {
+            let mut frame = added("A");
+            frame["item"]["encrypted_content"] = json!(cipher);
+            let outcome = d.feed(response_frame(frame).as_bytes());
+            if cipher == "one" {
+                assert!(outcome.unwrap().is_empty());
+            } else {
+                assert_eq!(
+                    terminal_outcome(&outcome.unwrap_err()).unwrap().source,
+                    "provider_stream"
+                );
+            }
         }
     }
 
@@ -2470,12 +2514,19 @@ mod cache_diagnostic_tests {
                 "response.incomplete",
             ] {
                 let mut decoder = Decoder::Responses(ResponsesDecoder::default());
-                let response = json!({"type":terminal,"response":{
-                    "status":terminal.strip_prefix("response.").unwrap(),
-                    "service_tier":tier,
-                    "error":{"code":"server_error"},
-                    "incomplete_details":{"reason":"max_output_tokens"}
+                let mut response = json!({"type":terminal,"response":{
+                    "status":terminal.strip_prefix("response.").unwrap(), "service_tier":tier
                 }});
+                match terminal {
+                    "response.failed" => {
+                        response["response"]["error"] = json!({"code":"server_error"})
+                    }
+                    "response.incomplete" => {
+                        response["response"]["incomplete_details"] =
+                            json!({"reason":"max_output_tokens"})
+                    }
+                    _ => {}
+                }
                 let result = decoder.feed(format!("data: {response}\n\n").as_bytes());
                 assert_eq!(result.is_ok(), terminal == "response.completed");
                 assert_eq!(decoder.usage_details()["serviceTier"], tier, "{terminal}");

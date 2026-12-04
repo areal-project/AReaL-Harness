@@ -116,6 +116,16 @@ impl Active {
     }
 }
 
+impl Cell {
+    pub(super) async fn release_unstarted_isolated_child(&self, turn_id: &str) {
+        if let Some(active) = self.state.lock().await.active.as_mut()
+            && active.id == turn_id
+        {
+            active.isolated_children -= 1;
+        }
+    }
+}
+
 impl Engine {
     pub async fn read_blob(&self, id: &str) -> Result<Vec<u8>> {
         self.store
@@ -187,12 +197,12 @@ impl Engine {
         host: Option<Arc<dyn tools::DynamicToolHost>>,
         desktop: Option<areal_protocol::desktop::DesktopState>,
     ) -> Result<(Thread, Option<Turn>)> {
-        self.create_inner_with_slot(cwd, parent, initial, dynamic_tools, host, desktop, None)
+        self.create_inner_with_slots(cwd, parent, initial, dynamic_tools, host, desktop, None)
             .await
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn create_inner_with_slot<'a>(
+    pub(crate) async fn create_inner_with_slots<'a>(
         self: &'a Arc<Self>,
         cwd: String,
         parent: Option<ChildPreparation>,
@@ -200,21 +210,21 @@ impl Engine {
         dynamic_tools: Vec<areal_protocol::ToolDefinition>,
         host: Option<Arc<dyn tools::DynamicToolHost>>,
         mut desktop: Option<areal_protocol::desktop::DesktopState>,
-        pre_reserved_slot: Option<ThreadSlot<'a>>,
+        pre_reserved_slots: Option<(ThreadSlot<'a>, Option<OwnedSemaphorePermit>)>,
     ) -> Result<(Thread, Option<Turn>)> {
         let _admission = self.tasks.token();
         // 根创建没有其它执行 owner。与条件停服/配置切换原子登记；慢准备和写盘都在门外。
-        let root_slot = match pre_reserved_slot {
-            Some(slot) => Some(slot),
+        let (root_slot, first_turn) = match pre_reserved_slots {
+            Some((slot, permit)) => (Some(slot), permit),
             None if parent.is_none() => {
                 let _gate = self.desktop.lifecycle.gate.lock().await;
                 let slot = self.reserve_thread_slot().await?;
                 if let Some(d) = &mut desktop {
                     self.refresh_live_config_under_gate(&mut d.configuration)?;
                 }
-                Some(slot)
+                (Some(slot), None)
             }
-            None => None,
+            None => (None, None),
         };
         let PreparedThread {
             mut thread,
@@ -225,7 +235,7 @@ impl Engine {
             .prepare_thread(
                 cwd,
                 parent.as_ref(),
-                initial,
+                initial.map(|(input, cancel)| (input, cancel, first_turn)),
                 dynamic_tools,
                 host,
                 desktop,
@@ -380,7 +390,7 @@ impl Engine {
         self: &Arc<Self>,
         cwd: String,
         parent: Option<&ChildPreparation>,
-        initial: Option<(Vec<Input>, CancellationToken)>,
+        initial: Option<(Vec<Input>, CancellationToken, Option<OwnedSemaphorePermit>)>,
         dynamic_tools: Vec<areal_protocol::ToolDefinition>,
         host: Option<Arc<dyn tools::DynamicToolHost>>,
         desktop: Option<areal_protocol::desktop::DesktopState>,
@@ -479,12 +489,15 @@ impl Engine {
         };
         let parent_cancel = parent.map(|p| p.parent_cancel.clone());
         let initial = match initial {
-            Some((input, cancel)) => {
+            Some((input, cancel, permit)) => {
                 if cancel.is_cancelled() {
                     return Err(Error::Closed);
                 }
                 let (candidate, turn) = self.prepare_turn(&thread, input)?;
-                let admission = self.reserve_active_turn()?;
+                let admission = match permit {
+                    Some(permit) => permit,
+                    None => self.reserve_active_turn()?,
+                };
                 thread = candidate;
                 Some((turn, cancel, parent_cancel, admission))
             }

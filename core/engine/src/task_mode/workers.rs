@@ -3,7 +3,7 @@ use areal_protocol::delegation::ExecutionRef;
 
 pub(crate) struct PrecheckedGoalWorkers {
     goal_id: Option<String>,
-    workers: Vec<(Option<String>, String, String)>,
+    workers: Vec<TaskWorker>,
 }
 
 fn validate_worker_run(task: &Task, run: &TaskRun, limit: usize) -> Result<()> {
@@ -177,8 +177,21 @@ impl Engine {
         thread: &Thread,
         successful: bool,
     ) -> Result<()> {
+        self.precheck_goal_workers(thread, successful)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn precheck_goal_workers(
+        &self,
+        thread: &Thread,
+        successful: bool,
+    ) -> Result<PrecheckedGoalWorkers> {
         let Some(goal) = thread.goals.goal.as_ref() else {
-            return Ok(());
+            return Ok(PrecheckedGoalWorkers {
+                goal_id: None,
+                workers: Vec::new(),
+            });
         };
         let snapshot = self.task_modes.state.lock().await.clone();
         let workers = if let Some(run) = snapshot
@@ -209,39 +222,6 @@ impl Engine {
                 ));
             }
         }
-        Ok(())
-    }
-
-    pub(crate) async fn precheck_goal_workers_settled(
-        &self,
-        thread: &Thread,
-    ) -> Result<PrecheckedGoalWorkers> {
-        self.task_workers_settled(thread, false).await?;
-        let Some(goal) = thread.goals.goal.as_ref() else {
-            return Ok(PrecheckedGoalWorkers {
-                goal_id: None,
-                workers: Vec::new(),
-            });
-        };
-        let snapshot = self.task_modes.state.lock().await;
-        let workers = snapshot
-            .tasks
-            .values()
-            .flat_map(|task| &task.runs)
-            .find(|run| run.goal_id.as_deref() == Some(&goal.id))
-            .map(|run| {
-                run.workers
-                    .iter()
-                    .map(|w| {
-                        (
-                            w.execution_id.clone(),
-                            w.thread_id.clone(),
-                            w.turn_id.clone(),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         Ok(PrecheckedGoalWorkers {
             goal_id: Some(goal.id.clone()),
             workers,
@@ -279,15 +259,7 @@ impl Engine {
                 ));
             }
         }
-        let matches = prechecked.goal_id.as_deref() == Some(&goal.id)
-            && workers.len() == prechecked.workers.len()
-            && workers
-                .iter()
-                .zip(&prechecked.workers)
-                .all(|(w, (exec_id, tid, turn_id))| {
-                    &w.execution_id == exec_id && &w.thread_id == tid && &w.turn_id == turn_id
-                });
-        Ok(matches)
+        Ok(prechecked.goal_id.as_deref() == Some(&goal.id) && workers == &prechecked.workers)
     }
 
     pub(super) async fn settle_task_workers(self: &Arc<Self>, task: &Task) -> Result<()> {

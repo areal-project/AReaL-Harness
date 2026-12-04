@@ -120,6 +120,55 @@ async fn an_error_after_durable_admission_never_becomes_a_rejection() {
 }
 
 #[tokio::test]
+async fn stopped_creation_reports_original_receipts_before_rejecting_new_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = open(root.path());
+    let binding = engine.creation_admission("owner").await;
+    let original = request(&binding);
+    let thread = engine
+        .create_configured("owner".into(), original.clone(), Arc::new(Host))
+        .await
+        .unwrap();
+    let mut uncertain = request(&binding);
+    uncertain.request_id = "uncertain".into();
+    uncertain.cwd = Some("relative".into());
+    assert!(matches!(
+        engine
+            .create_configured("owner".into(), uncertain.clone(), Arc::new(Host))
+            .await,
+        Err(Error::OperationOutcome(_))
+    ));
+    engine.shutdown().await;
+    let retry = engine
+        .create_configured("owner".into(), original, Arc::new(Host))
+        .await
+        .unwrap();
+    assert_eq!(retry.id, thread.id);
+    let error = engine
+        .create_configured("owner".into(), uncertain, Arc::new(Host))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::OperationOutcome(ref outcome) if json!(outcome)["outcome"]["kind"] == "admitted"),
+        "{error}"
+    );
+    let mut new = request(&binding);
+    new.request_id = "never-admitted".into();
+    let error = engine
+        .create_configured("owner".into(), new, Arc::new(Host))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Rejected(inner) if matches!(*inner, Error::Closed)));
+    assert_eq!(
+        engine
+            .find_request("owner", "never-admitted")
+            .await
+            .unwrap()["data"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn a_failed_directory_sync_after_replacement_recovers_as_unknown() {
     let root = tempfile::tempdir().unwrap();
     let engine = open(root.path());

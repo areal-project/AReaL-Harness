@@ -752,10 +752,14 @@ pub(super) fn history_with_tool_sources<'a>(
             }
             Item::ModelContext { value, .. } => {
                 if value["type"] == "areal_response_output" {
-                    messages.append(&mut visuals);
                     let output = value["items"]
                         .as_array()
                         .context("invalid Responses output context")?;
+                    if output.is_empty() {
+                        // 空来源标记仅约束展示思考的回放，不产生模型消息。
+                        continue;
+                    }
+                    messages.append(&mut visuals);
                     for call in output.iter().filter(|item| item["type"] == "function_call") {
                         let call_id = call["call_id"]
                             .as_str()
@@ -884,6 +888,16 @@ pub(super) fn history_with_tool_sources<'a>(
                 let mut content = Vec::new();
                 let mut images = Vec::new();
                 if let Some(items) = content_items {
+                    // 无快照的程序原文只保存在日志；实时请求与后续回放使用首次结算时固定的展示版本。
+                    let preview = (tool == "tool_program")
+                        .then(|| {
+                            crate::tools::journal_program_preview(
+                                items,
+                                execution.output_projection.as_ref(),
+                            )
+                        })
+                        .flatten();
+                    let items = preview.as_deref().unwrap_or(items);
                     for item in items {
                         let part: areal_protocol::ToolContent =
                             serde_json::from_value(item.clone())?;

@@ -50,6 +50,8 @@ struct Snapshot {
     #[serde(skip)]
     catalog: ledger::Catalog,
     #[serde(skip)]
+    pinned_bindings: BTreeMap<String, ledger::PinnedBinding>,
+    #[serde(skip)]
     schedule_rows: BTreeMap<String, Arc<TaskDirectoryRow>>,
     #[serde(skip)]
     root: std::path::PathBuf,

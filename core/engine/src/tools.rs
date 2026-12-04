@@ -8,6 +8,8 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 pub(crate) const MAX_RESULT: usize = 16 * 1024;
+// 原始进程页、二进制表示和原生验证回执各自有界；额外按最终 JSON 长度限制程序机器结果。
+const MAX_PROGRAM_PROCESS_PAGE: usize = rt::MAX_FILE_CHUNK + 2 * MAX_RESULT;
 pub(super) const MIN_TOOL_OUTPUT_BUDGET: usize = MAX_RESULT * 2 + 4096;
 pub(super) const HANDOFF_OUTPUT_RESERVE: usize = 8 * 1024;
 // Leave room for process metadata and JSON framing after stdout/stderr are
@@ -488,6 +490,7 @@ pub mod plugins;
 pub(crate) mod registry;
 mod results;
 pub(crate) use registry::Backend;
+pub(crate) use results::{journal_program_preview, recovered_program_projection};
 mod presentation;
 mod program;
 pub use presentation::DisabledProgrammaticPresentation;
@@ -1663,6 +1666,13 @@ impl Engine {
             content.push(json!({"type":"inputText","text":format!("previousMatchingFailures={}: {note}", result["previousMatchingFailures"])}));
         }
         let complete_skill = skill::is_complete_result(skill_load, success, &result);
+        let program_process = native_metadata
+            && parent_call_id.is_some()
+            && matches!(
+                call.name.as_str(),
+                "run_command" | "verify_command" | "read_process"
+            )
+            && result["processId"].is_string();
         let prepared = if complete_skill {
             skill::prepare_complete_skill_result(&result)?
         } else if coordination && call.name == "agent_wait_any" {
@@ -1670,6 +1680,9 @@ impl Engine {
                 .await?
         } else if call.name == "tool_program" {
             self.prepare_program_result(cell, &item_id, &result).await?
+        } else if program_process {
+            self.prepare_program_process_page(cell, &item_id, &call.name, &result)
+                .await?
         } else {
             self.prepare_tool_result(cell, &item_id, &call.name, &result, output_argv.as_deref())
                 .await?
@@ -1689,7 +1702,17 @@ impl Engine {
         {
             custom_content = None;
         }
-        let result = skill::serialize_result(complete_skill, &prepared.value)?;
+        // 机器进程页已按原始字节及转义长度限制；验证回执可能更长，不可再用展示头尾替换原结构。
+        let result = if program_process {
+            let encoded = serde_json::to_string(&prepared.value)?;
+            if encoded.len() <= MAX_PROGRAM_PROCESS_PAGE {
+                encoded
+            } else {
+                bounded_result(encoded)
+            }
+        } else {
+            skill::serialize_result(complete_skill, &prepared.value)?
+        };
         let pending_skill = skill::pend(complete_skill, parent_call_id.is_none(), &call, &result);
         let projection_ms = projection_started.elapsed().as_secs_f64() * 1000.0;
         let commit_started = std::time::Instant::now();
@@ -1852,7 +1875,7 @@ async fn execute(
     scope: &str,
     operation: &str,
     policy: &ToolPolicy,
-    command_argv: Option<&[String]>,
+    program_child: bool,
 ) -> rt::Result<(bool, Value)> {
     match request {
         Request::File(command) => {
@@ -1875,7 +1898,6 @@ async fn execute(
         }
         Request::Command(command) => {
             let effective_timeout_ms = command.timeout_ms;
-            let command_argv = command.argv.clone();
             let started = client
                 .start(rt::StartProcess {
                     operation_id: operation.into(),
@@ -1906,7 +1928,7 @@ async fn execute(
                     }),
                 },
                 policy.output_quiet_ms,
-                Some(&command_argv),
+                program_child,
                 policy.output_page_bytes,
             )
             .await?;
@@ -1926,7 +1948,7 @@ async fn execute(
                 scope,
                 read,
                 policy.output_quiet_ms,
-                command_argv,
+                program_child,
                 policy.output_page_bytes,
             )
             .await
@@ -2140,7 +2162,7 @@ async fn process_output(
     scope: &str,
     read: ReadProcess,
     output_quiet_ms: u64,
-    _command_argv: Option<&[String]>,
+    program_child: bool,
     output_page_bytes: usize,
 ) -> rt::Result<(bool, Value)> {
     owned_process(client, scope, &read.process_id).await?;
@@ -2156,7 +2178,9 @@ async fn process_output(
     // Bound raw bytes and the escaped model payload independently. The latter
     // keeps binary/control-heavy output from falling into the journal fallback.
     // 收集预算与模型展示预算分离；原文交给既有结果快照保存后再投影。
-    let collection_limit = if read.view == OutputView::Auto {
+    // 程序按原始页计算并沿游标继续；只有直接模型视图才预收集额外输出供展示和回取。
+    let collect_for_display = read.view == OutputView::Auto && !program_child;
+    let collection_limit = if collect_for_display {
         1024 * 1024
     } else {
         output_page_bytes
@@ -2172,7 +2196,7 @@ async fn process_output(
     let from_cursor = after.clone();
     let return_reason = loop {
         if remaining == 0 || pages >= 512 {
-            break if read.view == OutputView::Auto {
+            break if collect_for_display {
                 "collectionLimit"
             } else {
                 "outputLimit"
@@ -2217,8 +2241,8 @@ async fn process_output(
                 "Runtime returned more output than requested",
             ));
         }
-        let fits = read.view == OutputView::Auto
-            || model_output_fits(&stdout, &stderr, &page_stdout, &page_stderr);
+        let fits =
+            collect_for_display || model_output_fits(&stdout, &stderr, &page_stdout, &page_stderr);
         if !fits && (!page_stdout.is_empty() || !page_stderr.is_empty()) {
             // Retry from the same cursor with a smaller request. Runtime output
             // is retained, so no bytes are lost while finding a JSON-safe page.

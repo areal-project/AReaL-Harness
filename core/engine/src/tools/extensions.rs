@@ -822,25 +822,12 @@ impl Invocation<'_> {
                         .environment
                         .insert("PYTHONDONTWRITEBYTECODE".into(), "1".into());
                 }
-                let command_argv =
-                    if matches!(self.call.name.as_str(), "run_command" | "read_process") {
-                        match &request {
-                            Request::Command(command) => Some(command.argv.clone()),
-                            Request::ReadProcess(read) => {
-                                let state = self.cell.state.lock().await;
-                                state
-                                    .active
-                                    .as_ref()
-                                    .and_then(|active| {
-                                        active.handles.process_commands.get(&read.process_id)
-                                    })
-                                    .cloned()
-                            }
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
+                let command_argv = match &request {
+                    Request::Command(command) if self.call.name == "run_command" => {
+                        Some(command.argv.clone())
+                    }
+                    _ => None,
+                };
                 let file_write = matches!(&request, Request::File(command) if command.writes());
                 if file_write {
                     file_before::check_cancel(self.cancel).map_err(file_before::not_sent)?;
@@ -851,7 +838,7 @@ impl Invocation<'_> {
                     self.execution_scope(),
                     self.operation,
                     &self.engine.extensions.policy,
-                    command_argv.as_deref(),
+                    self.nested,
                 );
                 let (success, mut result) = if file_write {
                     tokio::select! {

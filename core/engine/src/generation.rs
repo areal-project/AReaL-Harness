@@ -938,6 +938,7 @@ impl Engine {
                 let item_id = id();
                 let mut reasoning_items = BTreeMap::new();
                 let mut reasoning_shape = model::ResponseStructure::default();
+                let mut native_reasoning_marker = None::<String>;
                 {
                     let mut state = cell.state.lock().await;
                     state
@@ -1763,13 +1764,20 @@ impl Engine {
                             );
                             let mut state = cell.state.lock().await;
                             let turn = state.thread.turns.last_mut().unwrap();
-                            if value["type"] == "areal_response_output"
-                                && value["items"].as_array().is_some_and(|items| {
+                            if value["type"] == "areal_response_output" {
+                                if let Some(marker) = native_reasoning_marker.take()
+                                    && let Some(pos) =
+                                        turn.items.iter().position(|i| i.id() == marker)
+                                {
+                                    turn.items.remove(pos);
+                                    completion_items.remove(&marker);
+                                }
+                                if value["items"].as_array().is_some_and(|items| {
                                     items.iter().any(|item| item["type"] == "message")
-                                })
-                            {
-                                // 仅将本次完成的展示项与其原始输出关联，避免历史重复回放文字。
-                                value["visibleMessageId"] = json!(item_id);
+                                }) {
+                                    // 仅将本次完成的展示项与其原始输出关联，避免历史重复回放文字。
+                                    value["visibleMessageId"] = json!(item_id);
+                                }
                             }
                             let context_id = id();
                             completion_items.insert(context_id.clone());
@@ -1813,6 +1821,20 @@ impl Engine {
                             );
                             let mut state = cell.state.lock().await;
                             let len = model::ResponseStructure::part_len(index)?;
+                            if reasoning_items.is_empty()
+                                && model.replay_protocol() == Some(model::ModelProtocol::Responses)
+                            {
+                                // 即使供应商之后断流或确认空 output，展示思考也不是可回放的 Chat 思考。
+                                let marker = id();
+                                state.thread.turns.last_mut().unwrap().items.push(
+                                    Item::ModelContext {
+                                        id: marker.clone(),
+                                        value: json!({"type":"areal_response_output","items":[]}),
+                                    },
+                                );
+                                completion_items.insert(marker.clone());
+                                native_reasoning_marker = Some(marker);
+                            }
                             let (reasoning_id, position) = match reasoning_items.entry(source_id) {
                                 std::collections::btree_map::Entry::Occupied(entry) => {
                                     entry.into_mut()

@@ -187,7 +187,7 @@ async fn ordinary_creation_rejects_workflow_before_creating_thread() {
         .await
         .unwrap_err();
     assert!(
-        matches!(err, Error::Invalid(ref message) if message.starts_with("UNSUPPORTED_PROFILE:")),
+        matches!(&err, Error::Rejected(cause) if matches!(cause.as_ref(), Error::Invalid(message) if message.starts_with("UNSUPPORTED_PROFILE:"))),
         "{err}"
     );
     assert!(engine.list(None, 100, None).await.unwrap().0.is_empty());

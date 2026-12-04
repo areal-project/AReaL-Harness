@@ -1127,6 +1127,15 @@ impl Engine {
         if self.is_closed() {
             return Err(Error::Closed);
         }
+        self.track_mutation(run).await
+    }
+
+    async fn track_mutation<T, F, Fut>(self: &Arc<Self>, run: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<Self>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
         let engine = self.clone();
         self.tasks
             .spawn(async move { run(engine).await })

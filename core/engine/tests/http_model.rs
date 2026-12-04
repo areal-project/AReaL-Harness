@@ -2277,6 +2277,53 @@ async fn unified_error_taxonomy_prioritizes_permanent_codes_recovers_bad_gateway
         "data: {\"id\":\"ok\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":6,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n".to_owned()
     };
 
+    // 工具候选直到整次推理成功结束才可派发；网关拒绝和用量可落在同一事件。
+    for envelope in [
+        json!({"type":"error","code":"invalid_api_key"}),
+        json!({"error":{"code":"invalid_api_key"}}),
+    ] {
+        let (requests, turn) = run_http_solve(NetworkRetryMode::Persistent, move |attempt| {
+            if attempt != 0 {
+                return (200, "text/event-stream", ok_sse());
+            }
+            let mut error = envelope.clone();
+            error["usage"] = json!({"prompt_tokens":8,"completion_tokens":3});
+            let tool = json!({"choices":[{"index":0,"finish_reason":"tool_calls","delta":{
+                "tool_calls":[{"index":0,"id":"fc1","type":"function","function":{"name":"fs_stat","arguments":"{}"}}]}}]});
+            (200, "text/event-stream", format!("data: {tool}\n\nevent: error\ndata: {error}\n\ndata: [DONE]\n\n"))
+        }).await;
+        assert_eq!(requests, 1);
+        assert_eq!(turn.status, TurnStatus::Failed);
+        let usage = turn.usage.as_ref().unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (8, 3));
+        assert!(
+            !turn
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::DynamicToolCall { .. }))
+        );
+        assert_eq!(
+            turn.error.unwrap().outcome.unwrap().source,
+            "provider_stream"
+        );
+    }
+
+    let (requests, turn) = run_http_solve(NetworkRetryMode::Bounded, move |n| {
+        if n == 0 {
+            (
+                503,
+                "application/json",
+                json!({"error":{"code":"provider_new_rejection","type":"server_error"}})
+                    .to_string(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(requests, 1);
+    assert_eq!(turn.status, TurnStatus::Failed);
+
     // 1. 正对照：HTTP 429 + insufficient_quota 保持 1 次即停。
     let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
         if attempt < 2 {

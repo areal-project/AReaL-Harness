@@ -2353,3 +2353,163 @@ async fn pre_start_isolated_workgroup_rejection_settles_failed_without_wedging_t
     assert!(settled_task.runs[0].workers.iter().all(|w| w.settled));
     f.close().await;
 }
+
+async fn task_registration_parent(f: &Fixture) -> (String, String) {
+    let task = f.engine.task_create("fixture".into(), serde_json::from_value(json!({
+        "requestId":"task-registration-capacity", "mode":"background", "objective":"TASK_SCOPE_ROOT",
+        "tokenBudget":100000, "maxTurns":2, "maxActiveSeconds":30
+    })).unwrap()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), f.model.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let task_id = task["id"].as_str().unwrap();
+    let parent = f.engine.task_read(task_id).await.unwrap().runs[0]
+        .thread_id
+        .clone()
+        .unwrap();
+    (task_id.to_owned(), parent)
+}
+
+#[tokio::test]
+async fn refused_task_registration_returns_parent_capacity_and_a_failed_receipt() {
+    let f = Fixture::open_with_limits(
+        Some(true),
+        Limits {
+            max_children_per_turn: 1,
+            ..Default::default()
+        },
+    )
+    .await;
+    let (task_id, parent) = task_registration_parent(&f).await;
+    let mut first = f.request("shared", "inspect", "report");
+    first.parent_thread_id = parent.clone();
+    let accepted = f.engine.delegate(first).await.unwrap();
+    let done = f
+        .engine
+        .execution_wait(&parent, accepted["executionId"].as_str().unwrap(), 5000)
+        .await
+        .unwrap();
+    assert_eq!(done["status"], "completed", "{done}");
+    // 协调 Turn 仍有名额，但 TaskRun 按累计 worker 计数，注册必定先于隔离组失败。
+    for key in ["isolated", "isolated", "new-isolated"] {
+        let mut next = f.request(key, "modify", "patch");
+        next.parent_thread_id = parent.clone();
+        next.writes = vec!["result.txt".into()];
+        let rejected = f.engine.delegate(next).await.unwrap();
+        assert_eq!(rejected["status"], "failed", "{rejected}");
+        assert!(
+            rejected["error"]
+                .as_str()
+                .unwrap()
+                .contains("TaskRun worker capacity reached")
+        );
+        assert_eq!(rejected["settled"], true);
+        assert_eq!(rejected["resourcesReleased"], true);
+        assert_eq!(
+            f.engine
+                .execution_read(&parent, rejected["executionId"].as_str().unwrap())
+                .await
+                .unwrap(),
+            rejected
+        );
+    }
+    assert_eq!(
+        f.engine.task_read(&task_id).await.unwrap().runs[0]
+            .workers
+            .len(),
+        1
+    );
+    assert_eq!(f.engine.workgroups().unwrap().list().await, json!([]));
+    assert_eq!(f.worker.attempts.load(Ordering::SeqCst), 0);
+    f.close().await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn uncertain_task_registration_never_claims_a_workgroup_started() {
+    let f = Fixture::open(Some(true)).await;
+    let (task_id, parent) = task_registration_parent(&f).await;
+    f.engine
+        .set_task_commit_fault(areal_engine::TaskCommitFault::AfterRootReplace)
+        .await;
+    let mut request = f.request("isolated-registration-fault", "modify", "patch");
+    request.parent_thread_id = parent.clone();
+    request.writes = vec!["result.txt".into()];
+    let rejected = f.engine.delegate(request).await.unwrap();
+    assert_eq!(rejected["status"], "failed", "{rejected}");
+    assert!(
+        rejected["error"]
+            .as_str()
+            .unwrap()
+            .contains("injected Task commit failure")
+    );
+    assert_eq!(rejected["resourcesReleased"], true);
+    assert_eq!(f.engine.workgroups().unwrap().list().await, json!([]));
+    assert_eq!(f.worker.attempts.load(Ordering::SeqCst), 0);
+    let id = rejected["executionId"].as_str().unwrap();
+    let Fixture {
+        root,
+        engine,
+        model,
+        runtime,
+        peer,
+        ..
+    } = f;
+    engine.shutdown().await;
+    runtime.shutdown().await.unwrap();
+    peer.await.unwrap();
+    drop(engine);
+    let reopened = Engine::open(&root.path().join("data"), model, Limits::default()).unwrap();
+    // Task 根已经替换；重启仍可用这条 worker 的原 executionId 读到零派发的失败回执。
+    let task = reopened.task_read(&task_id).await.unwrap();
+    assert_eq!(task.runs[0].workers.len(), 1);
+    assert_eq!(task.runs[0].workers[0].execution_id.as_deref(), Some(id));
+    let original = reopened.execution_read(&parent, id).await.unwrap();
+    assert_eq!(original["status"], "failed");
+    assert_eq!(original["settled"], true);
+    assert_eq!(original["resourcesReleased"], true);
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
+async fn manual_isolated_spawn_rejection_preserves_the_original_turn_slot() {
+    let f = Fixture::open_with_limits(
+        Some(true),
+        Limits {
+            max_children_per_turn: 1,
+            ..Default::default()
+        },
+    )
+    .await;
+    let request = |write: &str| {
+        serde_json::from_value(json!({
+            "parentThreadId":f.parent, "input":[{"type":"text","text":"write result"}],
+            "workspaceMode":"isolatedWrite", "writes":[write]
+        }))
+        .unwrap()
+    };
+    assert!(
+        f.engine
+            .spawn_agent(request("outside-policy"))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.engine.workgroups().unwrap().list().await, json!([]));
+    assert_eq!(f.worker.attempts.load(Ordering::SeqCst), 0);
+    let valid = f.engine.spawn_agent(request("result.txt")).await.unwrap();
+    assert!(valid["agentId"].as_str().unwrap().starts_with("workgroup:"));
+    assert_eq!(
+        f.engine
+            .workgroups()
+            .unwrap()
+            .list()
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    f.close().await;
+}

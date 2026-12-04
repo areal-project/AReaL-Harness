@@ -16,6 +16,101 @@ use tokio_util::sync::CancellationToken;
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 #[tokio::test]
+async fn thread_creation_reserves_thread_and_first_turn_before_wire_admission() {
+    for max_threads in [1, 2] {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            temp.path(),
+            Arc::new(SlowModel(Default::default())),
+            Limits {
+                max_threads,
+                max_active_turns: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = CancellationToken::new();
+        let server = tokio::spawn(areal_app_server::serve(
+            listener,
+            engine.clone(),
+            stop.clone(),
+        ));
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
+        call(
+            &mut socket,
+            1,
+            "initialize",
+            json!({"clientInfo":{"name":"capacity-test","version":"1"}}),
+        )
+        .await;
+        socket
+            .send(Wire::Text(
+                json!({"method":"initialized"}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let caps = call(&mut socket, 2, "areal/capabilities", json!({})).await;
+        let binding = &caps["result"]["features"]["threadCreationJournal"]["binding"];
+        assert!(!binding.is_null(), "{caps}");
+        let first = json!({"requestId":"busy","creationAdmission":binding,"firstInput":[{"type":"text","text":"hold"}]});
+        let new = json!({"requestId":"next","creationAdmission":binding,"firstInput":[{"type":"text","text":"another"}]});
+        let busy = call(&mut socket, 3, "areal/thread/start", first.clone()).await;
+        let busy_id = busy["result"]["thread"]["id"].as_str().unwrap();
+        let old = call(&mut socket, 4, "areal/thread/start", first).await;
+        assert_eq!(old["result"]["thread"]["id"], busy_id);
+        let rejected = call(&mut socket, 5, "areal/thread/start", new.clone()).await;
+        assert_eq!(
+            rejected["error"]["data"]["outcome"]["kind"], "rejected",
+            "{rejected}"
+        );
+        assert_eq!(rejected["error"]["data"]["recovery"]["kind"], "none");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(if max_threads == 1 {
+                    "thread capacity"
+                } else {
+                    "active Turn capacity"
+                })
+        );
+        let original = call(
+            &mut socket,
+            6,
+            "areal/request/read",
+            json!({"requestId":"next","creationAdmission":binding}),
+        )
+        .await;
+        assert_eq!(original["result"]["data"], json!([]), "{original}");
+        assert_eq!(engine.list(None, 8, None).await.unwrap().0.len(), 1);
+        engine
+            .interrupt(busy_id, busy["result"]["turn"]["id"].as_str().unwrap())
+            .await
+            .unwrap();
+        engine.wait(busy_id).await.unwrap();
+        if max_threads == 2 {
+            let accepted = call(&mut socket, 7, "areal/thread/start", new.clone()).await;
+            let next_id = accepted["result"]["thread"]["id"].as_str().unwrap();
+            assert_ne!(next_id, busy_id);
+            let replay = call(&mut socket, 8, "areal/thread/start", new).await;
+            assert_eq!(replay["result"]["thread"]["id"], next_id);
+            assert_eq!(
+                replay["result"]["turn"]["id"],
+                accepted["result"]["turn"]["id"]
+            );
+        }
+        drop(socket);
+        stop.cancel();
+        server.await.unwrap().unwrap();
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn idle_drain_duration_is_enforced_over_native_websocket() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(

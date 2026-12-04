@@ -16,6 +16,7 @@ enum ProjectionKind {
     Ordinary,
     Coordination,
     Program,
+    ProgramProcessPage,
 }
 
 impl Engine {
@@ -89,6 +90,24 @@ impl Engine {
         .await
     }
 
+    pub(super) async fn prepare_program_process_page(
+        &self,
+        cell: &Cell,
+        item_id: &str,
+        name: &str,
+        raw: &Value,
+    ) -> anyhow::Result<Prepared> {
+        self.prepare_tool_result_inner(
+            cell,
+            item_id,
+            name,
+            raw,
+            None,
+            ProjectionKind::ProgramProcessPage,
+        )
+        .await
+    }
+
     async fn prepare_tool_result_inner(
         &self,
         cell: &Cell,
@@ -103,7 +122,7 @@ impl Engine {
         let started = std::time::Instant::now();
         let policy = &self.extensions.policy.result_views;
         // 程序子调用返回给解释器的必须是稳定机器结果；展示压缩仅作用于面向模型的顶层或选定转发输出。
-        let program_child = {
+        let program_child = matches!(projection, ProjectionKind::ProgramProcessPage) || {
             let state = cell.state.lock().await;
             state.thread.turns.last().is_some_and(|turn| {
                 turn.items.iter().any(|item| {
@@ -118,6 +137,7 @@ impl Engine {
             tool: Option<String>,
             argv: Option<Vec<String>>,
             observation_key: Option<String>,
+            process_view: Option<Value>,
         }
         let mut selected_parts = Vec::new();
         let clean_raw = if program {
@@ -138,11 +158,27 @@ impl Engine {
                         .and_then(|v| v.as_str().map(str::to_owned))
                         .filter(|_| policy.repeated_observations);
                     if tool.is_some() || argv.is_some() || key.is_some() {
+                        let process_view = matches!(
+                            tool.as_deref(),
+                            Some("run_command" | "verify_command" | "read_process")
+                        )
+                        .then(|| {
+                            let selected: Value =
+                                serde_json::from_str(obj.get("text")?.as_str()?).ok()?;
+                            let mut data = selected.get("data")?.clone();
+                            if let Some(argv) = argv.as_deref() {
+                                apply_output_view(&mut data, argv);
+                            }
+                            verification_view(&mut data);
+                            (data != selected["data"]).then_some(data)
+                        })
+                        .flatten();
                         selected_parts.push(SelectedNativePart {
                             index,
                             tool,
                             argv,
                             observation_key: key,
+                            process_view,
                         });
                     }
                 }
@@ -153,6 +189,8 @@ impl Engine {
         };
         let raw = clean_raw.as_ref();
         let bytes = serde_json::to_vec(raw)?;
+        let machine_process = matches!(projection, ProjectionKind::ProgramProcessPage)
+            && bytes.len() <= MAX_PROGRAM_PROCESS_PAGE;
         // 无损行格式在首次记录时确定，历史回放不重写旧 provider 上下文。
         let mut baseline = if coordination && name.starts_with("agent_") {
             crate::agents::model_execution_view(raw.clone())
@@ -168,11 +206,13 @@ impl Engine {
         }
         let file_compacted = name == "read_file" && !program_child && baseline != *raw;
         let identity_compacted = coordination && baseline != *raw;
-        if let Some(argv) = argv {
+        if !program_child && let Some(argv) = argv {
             apply_output_view(&mut baseline, argv);
         }
         let before_verification = baseline.clone();
-        verification_view(&mut baseline);
+        if !program_child {
+            verification_view(&mut baseline);
+        }
         let verification_only = before_verification == *raw && baseline != before_verification;
         let candidate = if policy.mode == ResultViewMode::Off || program_child {
             None
@@ -187,7 +227,7 @@ impl Engine {
             .then(|| observation_key(name, raw))
             .flatten();
         let selected_view_needs_snapshot = selected_parts.iter().any(|meta| {
-            if meta.observation_key.is_some() {
+            if meta.observation_key.is_some() || meta.process_view.is_some() {
                 return true;
             }
             let Some(selected) = baseline["contentItems"][meta.index]["text"]
@@ -233,7 +273,7 @@ impl Engine {
                 .is_none_or(|names| names.iter().any(|n| n == "read_tool_result"))
         };
         let mut reason = "passthrough";
-        let snapshot = if needs_snapshot && name != "read_tool_result" {
+        let snapshot = if needs_snapshot && !machine_process && name != "read_tool_result" {
             if !readback_allowed && raw.get("mcpResult").is_none() {
                 reason = "retrievalDisabled";
                 None
@@ -286,7 +326,9 @@ impl Engine {
             }
         }
         let mut candidate_bytes = None;
-        let mut kind = if identity_compacted {
+        let mut kind = if machine_process {
+            "native-process-page-v1"
+        } else if identity_compacted {
             "coordination-v2"
         } else if verification_only && snapshot.is_some() {
             reason = "losslessDuplicateFacts";
@@ -349,8 +391,19 @@ impl Engine {
         if let Some(reference) = &reference
             && !selected_parts.is_empty()
         {
-            let state = cell.state.lock().await;
-            let active = state.active.as_ref();
+            // 只复制本次要比较的身份；解析和编码选定文本时不占用 Turn 的状态锁。
+            let previous_selections = {
+                let state = cell.state.lock().await;
+                state.active.as_ref().map(|active| {
+                    selected_parts
+                        .iter()
+                        .filter_map(|part| {
+                            let key = part.observation_key.as_ref()?;
+                            Some((key.clone(), active.observation_results.get(key)?.clone()))
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                })
+            };
             for meta in selected_parts {
                 let part = &mut value["contentItems"][meta.index];
                 if let Some(mut selected) = part["text"]
@@ -359,8 +412,9 @@ impl Engine {
                 {
                     let mut changed = false;
                     if let Some(key) = &meta.observation_key
-                        && let Some(previous) = active
-                            .and_then(|a| a.observation_results.get(key))
+                        && let Some(previous) = previous_selections
+                            .as_ref()
+                            .and_then(|observations| observations.get(key))
                             .filter(|p| *p != item_id)
                     {
                         let proposed = repeated_observation(&selected["data"], previous, reference);
@@ -382,8 +436,10 @@ impl Engine {
                             changed = true;
                         }
                     }
-                    if !changed && policy.mode != ResultViewMode::Off {
-                        let view_candidate = if meta.tool.as_deref() == Some("search_files")
+                    if !changed {
+                        let view_candidate = if policy.mode == ResultViewMode::Off {
+                            None
+                        } else if meta.tool.as_deref() == Some("search_files")
                             && policy.search_groups
                         {
                             search_groups(&selected["data"])
@@ -397,6 +453,18 @@ impl Engine {
                         } else {
                             None
                         };
+                        if let Some(mut view) = meta.process_view {
+                            if view.get("outputView").is_some() {
+                                view["rawResult"] = reference.clone();
+                                view["outputView"]["rawReadback"] = json!(format!(
+                                    "read_tool_result with resultId={item_id}; follow nextCursor"
+                                ));
+                            }
+                            if view.to_string().len() < selected["data"].to_string().len() {
+                                selected["data"] = view;
+                                changed = true;
+                            }
+                        }
                         if let Some((_, mut proposed)) = view_candidate {
                             proposed["rawResult"] = reference.clone();
                             if worthwhile(&selected["data"].to_string(), &proposed.to_string())
@@ -412,7 +480,7 @@ impl Engine {
                     }
                 }
                 if let Some(key) = meta.observation_key
-                    && active.is_some()
+                    && previous_selections.is_some()
                 {
                     observed_selections.push((key, part["text"].clone()));
                 }
@@ -428,7 +496,8 @@ impl Engine {
             kind = "coordination-v2-preview-v1";
             reason = "pagedHandoffPreview";
         }
-        if raw.get("processId").is_some()
+        if !machine_process
+            && raw.get("processId").is_some()
             && (value.to_string().len() > MAX_RESULT
                 || value["stdout"].as_str().map_or(0, str::len)
                     + value["stderr"].as_str().map_or(0, str::len)
@@ -452,20 +521,28 @@ impl Engine {
                 reason = "boundedDisplayWithRawEvidence";
             }
         }
-        if value.to_string().len() > MAX_RESULT && !program {
+        if value.to_string().len() > MAX_RESULT && !program && !machine_process {
             // 先装入可信回取引用，再分配头尾预算；不能让通用截断删掉回取入口。
             let full = value.to_string();
             value = bounded_snapshot(&full, reference.clone());
         }
+        let mut journal_original = None;
         if program {
             // 解释器选择输出与强制回执各有独立上限，父子文本都计入同一总预算。
             // 不能用普通头尾截断删除中间子调用的 UNKNOWN 或未完成进程事实。
-            let preview_applied = if let Some(reference) = &reference
-                && let Some(preview) = program_preview(&value, reference)
+            let preview_applied = if let Some(parts) = value["contentItems"].as_array()
+                && let Some(preview) = program_preview(parts, reference.as_ref())
             {
-                value = preview;
-                kind = "native-program-preview-v2";
-                reason = "archivedSelectedOutput";
+                let original = std::mem::replace(&mut value, json!({"contentItems":preview}));
+                if reference.is_some() {
+                    kind = "native-program-preview-v3";
+                    reason = "archivedProgramResult";
+                } else {
+                    // 不可回取时，原始回执留在日志；模型按已固定的版本展示，不杜撰快照引用。
+                    journal_original = Some(original);
+                    kind = JOURNAL_PROGRAM_PREVIEW;
+                    reason = "originalRetainedInHistory";
+                }
                 true
             } else {
                 kind = "native-program-selected-v1";
@@ -489,11 +566,17 @@ impl Engine {
                 }
             }
         }
-        let displayed_bytes = value.to_string().len();
-        let displayed_tokens = context::text_tokens(&value.to_string());
+        // 程序失败时归档还含一份外层 error；只有送入模型的 contentItems 计入展示预算。
+        let displayed = if program {
+            json!({"contentItems":extensions::content_items(&value)}).to_string()
+        } else {
+            value.to_string()
+        };
+        let displayed_bytes = displayed.len();
+        let displayed_tokens = context::text_tokens(&displayed);
         let storage_bytes = snapshot.as_ref().map_or(0, |s| s.size_bytes);
         Ok(Prepared {
-            value,
+            value: journal_original.unwrap_or(value),
             snapshot,
             metrics: json!({
                 "version":1,"mode":policy.mode,"transform":kind,"reason":reason,
@@ -632,50 +715,219 @@ fn shorten_program_text(text: &str, budget: usize) -> String {
     }
 }
 
-fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
-    let parts = raw["contentItems"].as_array()?;
+const PROGRAM_PREVIEW_BYTES: usize = 19_500;
+const JOURNAL_PROGRAM_PREVIEW: &str = "native-program-history-preview-v1";
+
+pub(crate) fn journal_program_preview(
+    parts: &[Value],
+    projection: Option<&Value>,
+) -> Option<Vec<Value>> {
+    (projection?["transform"] == JOURNAL_PROGRAM_PREVIEW)
+        .then(|| program_preview(parts, None))
+        .flatten()
+}
+
+pub(crate) fn recovered_program_projection(parts: &[Value]) -> Option<Value> {
+    let preview = program_preview(parts, None)?;
+    Some(
+        json!({"version":1,"transform":JOURNAL_PROGRAM_PREVIEW,"reason":"recoveredOriginalRetainedInHistory",
+        "rawBytes":program_envelope_bytes(parts),"displayedBytes":program_envelope_bytes(&preview),"storageBytes":0}),
+    )
+}
+
+fn program_envelope_bytes(parts: &[Value]) -> usize {
+    r#"{"contentItems":[]}"#.len()
+        + parts.len().saturating_sub(1)
+        + parts.iter().map(|p| p.to_string().len()).sum::<usize>()
+}
+
+fn short_diagnostic(value: &mut Value, limit: usize) {
+    if let Some(s) = value.as_str() {
+        if s.len() > limit {
+            *value = json!(format!("{}…{}", prefix(s, limit / 2), suffix(s, limit / 2)));
+        }
+    } else if value.to_string().len() > limit
+        && let Some(fields) = value.as_object_mut()
+    {
+        // 原生错误按 code/message 给出诊断；可变大小的 details 可从持久原文核对。
+        fields.retain(|k, _| matches!(k.as_str(), "code" | "message" | "error"));
+        for (k, diagnostic) in fields {
+            short_diagnostic(diagnostic, if k == "code" { limit.max(64) } else { limit });
+        }
+    }
+}
+
+fn program_receipt_preview(original: &Value, budget: usize) -> Option<Value> {
+    if original.to_string().len() <= budget {
+        return Some(original.clone());
+    }
+    let original: Value = serde_json::from_str(original["text"].as_str()?).ok()?;
+    let wrap = |value: &Value| json!({"type":"inputText","text":value.to_string()});
+    for limit in [8192, 2048, 512, 128, 32, 0] {
+        let mut receipt = original.clone();
+        for key in ["error", "programError", "guidance", "note"] {
+            if let Some(v) = receipt.get_mut(key) {
+                short_diagnostic(v, limit);
+            }
+        }
+        let Some(children) = receipt.get_mut("children").and_then(Value::as_array_mut) else {
+            let wrapped = wrap(&receipt);
+            if wrapped.to_string().len() <= budget {
+                return Some(wrapped);
+            }
+            continue;
+        };
+        for child in children.iter_mut() {
+            for key in ["error", "guidance"] {
+                if let Some(v) = child.get_mut(key) {
+                    short_diagnostic(v, limit);
+                }
+            }
+            // stopReason 有时是 Runtime 的 I/O 诊断正文；保留停止事实及原因首尾，避免挤掉其他子进程。
+            if let Some(reason) = child.get_mut("stopReason") {
+                short_diagnostic(reason, limit.max(32));
+            }
+        }
+        let wrapped = wrap(&receipt);
+        if wrapped.to_string().len() <= budget {
+            return Some(wrapped);
+        }
+        // 64 项进程的重复字段名本身就可能超限；共用列名保留每项身份、状态及游标。
+        let children = receipt["children"].as_array().unwrap();
+        let keys = children
+            .iter()
+            .filter_map(Value::as_object)
+            .flat_map(|c| c.keys())
+            .collect::<std::collections::BTreeSet<_>>();
+        let (constants, fields): (Vec<_>, Vec<_>) = keys.into_iter().partition(|key| {
+            children
+                .first()
+                .and_then(|child| child.get(key.as_str()))
+                .is_some_and(|first| {
+                    children
+                        .iter()
+                        .all(|child| child.get(key.as_str()) == Some(first))
+                })
+        });
+        let defaults = Value::Object(
+            constants
+                .into_iter()
+                .map(|k| (k.clone(), children[0][k].clone()))
+                .collect(),
+        );
+        let rows: Vec<Vec<&Value>> = children
+            .iter()
+            .map(|c| fields.iter().map(|k| &c[k.as_str()]).collect())
+            .collect();
+        let rows = json!(rows);
+        receipt["childFields"] = json!(fields);
+        receipt["childDefaults"] = defaults;
+        receipt["children"] = rows;
+        let wrapped = wrap(&receipt);
+        if wrapped.to_string().len() <= budget {
+            return Some(wrapped);
+        }
+    }
+    None
+}
+
+fn program_preview(parts: &[Value], reference: Option<&Value>) -> Option<Vec<Value>> {
+    let first = parts.first()?;
     let selected_bytes: usize = parts
         .iter()
         .skip(1)
         .filter_map(|part| part["text"].as_str())
         .map(str::len)
         .sum();
+    if selected_bytes <= MAX_RESULT && program_envelope_bytes(parts) <= PROGRAM_PREVIEW_BYTES {
+        return None;
+    }
     let optional_indices: Vec<usize> = parts
         .iter()
         .enumerate()
-        .filter_map(|(index, part)| (index > 0 && part["text"].is_string()).then_some(index))
+        .filter_map(|(i, p)| (i > 0 && p["text"].is_string()).then_some(i))
         .collect();
-    // 即使单个文本段都很短，过多可选段也会令 JSON 包装突破展示目标；两类超标都触发有界预览。
-    if selected_bytes <= MAX_RESULT && raw.to_string().len() <= 19_500 {
-        return None;
-    }
-    let make_footer = |omitted: usize| {
-        let mut obj = json!({
-            "selectedOutputTruncated": true,
-            "selectedOutputBytes": selected_bytes,
-            "rawResult": reference,
-            "note": "Execution completed as recorded above. Full selected output is saved; use read_tool_result with this resultId if needed. Do not repeat completed effects to recover output."
-        });
+    let mut media_indices: Vec<usize> = parts
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, p)| (!p["text"].is_string()).then_some(i))
+        .collect();
+    let media_count = media_indices.len();
+    let make_footer = |receipt_short: bool,
+                       selected_short: bool,
+                       omitted: usize,
+                       omitted_media: usize| {
+        let mut footer = json!({});
+        if receipt_short {
+            footer["receiptTruncated"] = json!(true);
+        }
+        if selected_short {
+            footer["selectedOutputTruncated"] = json!(true);
+            footer["selectedOutputBytes"] = json!(selected_bytes);
+        }
         if omitted > 0 {
-            obj["omittedItems"] = json!(omitted);
+            footer["omittedItems"] = json!(omitted);
         }
-        json!({"type": "inputText", "text": obj.to_string()})
+        if omitted_media > 0 {
+            footer["omittedMediaItems"] = json!(omitted_media);
+        }
+        if let Some(reference) = reference {
+            footer["rawResult"] = reference.clone();
+            footer["note"] = json!(
+                "Read the full original with read_tool_result; do not repeat completed effects."
+            );
+        } else {
+            footer["note"] = json!(
+                "The full original is retained in thread history. Direct result readback is unavailable; do not repeat completed effects."
+            );
+        }
+        json!({"type":"inputText","text":footer.to_string()})
     };
+    // 媒体在日志中是有界的真实 Blob 引用（最多四次选择，每次最多三帧），不占用文本正文的配额。
+    let receipt = loop {
+        let reserve_footer = make_footer(
+            true,
+            !optional_indices.is_empty(),
+            optional_indices.len(),
+            media_count - media_indices.len(),
+        );
+        let base_bytes = program_envelope_bytes(&[reserve_footer])
+            + media_indices
+                .iter()
+                .map(|i| parts[*i].to_string().len() + 1)
+                .sum::<usize>()
+            + 1;
+        let receipt_budget = PROGRAM_PREVIEW_BYTES.saturating_sub(base_bytes);
+        if let Some(receipt) = program_receipt_preview(first, receipt_budget) {
+            break receipt;
+        }
+        // 畸形或未归档的媒体可能超出引用预算，只移除最大的异常项，保留其余真实图片。
+        if let Some((pos, _)) = media_indices
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, i)| parts[**i].to_string().len())
+        {
+            media_indices.remove(pos);
+        } else {
+            // 非标准或损坏的超长记录不能伪装成完整回执；新执行的有界原生身份可由上述列式回执完整表示。
+            break json!({"type":"inputText","text":"Original receipt exceeds the display budget. Execution status is not established by this preview."});
+        }
+    };
+    let receipt_short = receipt != *first;
+    let omitted_media = media_count - media_indices.len();
     let mandatory_only = {
-        let mut preview = Vec::new();
-        for (index, part) in parts.iter().enumerate() {
-            if index == 0 || !part["text"].is_string() {
-                preview.push(part.clone());
-            }
-        }
-        preview.push(make_footer(optional_indices.len()));
-        let mut base = raw.clone();
-        base["contentItems"] = json!(preview);
-        base
+        let mut body = vec![receipt.clone()];
+        body.extend(media_indices.iter().map(|i| parts[*i].clone()));
+        body.push(make_footer(
+            receipt_short,
+            !optional_indices.is_empty(),
+            optional_indices.len(),
+            omitted_media,
+        ));
+        body
     };
-    let mandatory_len = mandatory_only.to_string().len();
-    let target_limit = 19_500usize.max(mandatory_len);
-    let available = 19_500usize.saturating_sub(mandatory_len);
+    let available = PROGRAM_PREVIEW_BYTES.saturating_sub(program_envelope_bytes(&mandatory_only));
     // 交替累加首尾段最小有效字节：短段必须完整保留正文，长段至少保证有意义的首尾正文配额，中间段合并进一条省略说明与 omittedItems。
     let n_opt = optional_indices.len();
     let mut max_viable = 0usize;
@@ -722,10 +974,7 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
     }
     for cap_items in candidate_caps {
         if cap_items == 0 {
-            if mandatory_only.to_string().len() <= target_limit {
-                return Some(mandatory_only);
-            }
-            continue;
+            return Some(mandatory_only);
         }
         let (head_n, tail_n) = if cap_items >= n_opt {
             (n_opt, 0)
@@ -747,7 +996,7 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
         let middle_note = (omitted > 0 && head_n > 0 && tail_n > 0).then(|| {
             json!({
                 "type": "inputText",
-                "text": format!("[... {omitted} middle text items omitted; use read_tool_result with resultId in footer for full output ...]")
+                "text": format!("[... {omitted} middle text items omitted; see footer ...]")
             })
         });
         let middle_cost = middle_note.as_ref().map_or(0, |v| v.to_string().len() + 2);
@@ -760,7 +1009,7 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
             .len()
             .saturating_mul(38)
             .saturating_add(middle_cost);
-        let text_pool = available.saturating_sub(wrapper_cost);
+        let text_pool = available.saturating_sub(wrapper_cost).min(MAX_RESULT);
         let totals: &[usize] = if cap_items == 1 {
             &[
                 text_pool,
@@ -788,11 +1037,17 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
                 continue;
             }
             let mut budget_iter = budgets.into_iter();
+            let mut selected_short = omitted > 0;
             let mut preview = Vec::with_capacity(kept_set.len() + 5);
             for (index, part) in parts.iter().enumerate() {
-                // 第一项是 Core 的完整子操作回执；真实图片和状态不能随文本展示一起截断。
-                if index == 0 || !part["text"].is_string() {
-                    preview.push(part.clone());
+                if index == 0 {
+                    preview.push(receipt.clone());
+                    continue;
+                }
+                if !part["text"].is_string() {
+                    if media_indices.binary_search(&index).is_ok() {
+                        preview.push(part.clone());
+                    }
                     continue;
                 }
                 if !kept_set.contains(&index) {
@@ -801,7 +1056,9 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
                 let text = part["text"].as_str().unwrap_or_default();
                 let budget = budget_iter.next().unwrap_or(0);
                 let mut selected = part.clone();
-                selected["text"] = json!(shorten_program_text(text, budget));
+                let body = shorten_program_text(text, budget);
+                selected_short |= body != text;
+                selected["text"] = json!(body);
                 preview.push(selected);
                 if Some(index) == last_head_index
                     && let Some(note) = &middle_note
@@ -809,11 +1066,14 @@ fn program_preview(raw: &Value, reference: &Value) -> Option<Value> {
                     preview.push(note.clone());
                 }
             }
-            preview.push(make_footer(omitted));
-            let mut value = raw.clone();
-            value["contentItems"] = json!(preview);
-            if value.to_string().len() <= target_limit {
-                return Some(value);
+            preview.push(make_footer(
+                receipt_short,
+                selected_short,
+                omitted,
+                omitted_media,
+            ));
+            if program_envelope_bytes(&preview) <= PROGRAM_PREVIEW_BYTES {
+                return Some(preview);
             }
         }
     }
@@ -1172,7 +1432,7 @@ mod tests {
                 .to_string()
                 .contains("selectedOutputTruncated")
         );
-        assert_eq!(prepared.metrics["transform"], "native-program-preview-v2");
+        assert_eq!(prepared.metrics["transform"], "native-program-preview-v3");
         let turn: Turn = serde_json::from_value(json!({"id":"turn","status":"completed","items":[{
             "type":"dynamicToolCall","id":"program-item","tool":"tool_program","callId":"parent","arguments":{},"status":"completed","success":false,
             "contentItems":prepared.value["contentItems"],
@@ -1207,6 +1467,23 @@ mod tests {
             .unwrap();
         assert_eq!(unshortened.value, raw);
         assert!(unshortened.snapshot.is_none());
+        let failure = json!({"error":{"code":"INVALID_ARGUMENT","message":"e".repeat(12_000)}});
+        let reported = json!({"programError":failure,"children":[]});
+        let original = json!({"error":failure["error"],"contentItems":[{"type":"inputText","text":reported.to_string()}]});
+        let small_view = engine
+            .prepare_program_result(&cell, "fatal", &original)
+            .await
+            .unwrap();
+        let actual = json!({"contentItems":small_view.value["contentItems"]}).to_string();
+        assert!(
+            original.to_string().len() > PROGRAM_PREVIEW_BYTES
+                && actual.len() < PROGRAM_PREVIEW_BYTES
+        );
+        assert_eq!(small_view.metrics["displayedBytes"], actual.len());
+        assert_eq!(
+            small_view.metrics["estimatedDisplayedTokens"],
+            context::text_tokens(&actual)
+        );
         engine.shutdown().await;
     }
 
@@ -1243,6 +1520,150 @@ mod tests {
         let footer_json: Value = serde_json::from_str(footer_text).unwrap();
         assert!(footer_json["omittedItems"].as_u64().unwrap_or(0) > 0);
         assert!(prepared.snapshot.is_some());
+        engine.shutdown().await;
+    }
+
+    #[test]
+    fn program_preview_bounds_receipt_diagnostics_without_claiming_selected_output_was_lost() {
+        let diagnostic = format!("FIRST {} LAST", "\"\\\n中文".repeat(5000));
+        let receipt =
+            json!({"programCompleted":false,"error":diagnostic,"children":[],"executed":0});
+        let parts = vec![json!({"type":"inputText","text":receipt.to_string()})];
+        let reference = json!({"resultId":"program"});
+        for source in [None, Some(&reference)] {
+            let preview = program_preview(&parts, source).unwrap();
+            assert!(json!({"contentItems":preview}).to_string().len() <= 19_500);
+            let first: Value = serde_json::from_str(preview[0]["text"].as_str().unwrap()).unwrap();
+            let display = first["error"].as_str().unwrap();
+            assert!(
+                display.starts_with("FIRST") && display.ends_with("LAST") && display != diagnostic
+            );
+            assert_eq!(first["executed"], 0);
+            assert_eq!(first["programCompleted"], false);
+            let footer: Value =
+                serde_json::from_str(preview.last().unwrap()["text"].as_str().unwrap()).unwrap();
+            assert_eq!(footer["receiptTruncated"], true);
+            assert!(
+                footer.get("selectedOutputTruncated").is_none()
+                    && footer.get("omittedItems").is_none()
+            );
+            assert_eq!(footer.get("rawResult"), source);
+        }
+    }
+
+    #[test]
+    fn program_preview_preserves_every_child_process_and_media_reference_with_large_errors() {
+        let children: Vec<_> = (0..64).map(|i| json!({
+            "itemId":format!("{i:036}"), "callId":format!("{:036}",i+64),"tool":"verify_command",
+            "success":i % 2 == 0, "outcome": if i % 2 == 0 {"succeeded"} else {"unknown"},
+            "processId":format!("p{i:016x}"),"commandStatus":"running","processComplete":false,
+            "stopReason":format!("START {i} {} END {i}", "diagnostic ".repeat(100)), "outputIntegrity":"retained","outputReadComplete":false,"nextCursor":format!("c{i:016x}"),"exitCode":null,
+            "error":{"code":"UNAVAILABLE","message":"诊断\n".repeat(100)},"guidance":"诊断\n".repeat(100)
+        })).collect();
+        let pending: Vec<_> = children.iter().map(|c| c["processId"].clone()).collect();
+        let receipt = json!({"children":children,"programCompleted":false,"executed":64,"pendingProcesses":pending});
+        let mut parts = vec![json!({"type":"inputText","text":receipt.to_string()})];
+        for i in 0..12 {
+            parts.push(json!({"type":"arealMedia","modality":"image","media":{"uri":format!("areal://blob/{i:064x}"),"mimeType":"image/png","sizeBytes":1024}}));
+        }
+        let preview = program_preview(&parts, Some(&json!({"resultId":"parent"}))).unwrap();
+        assert!(json!({"contentItems":preview}).to_string().len() <= 19_500);
+        assert_eq!(&preview[1..13], &parts[1..]);
+        let first: Value = serde_json::from_str(preview[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(first["executed"], 64);
+        assert_eq!(first["pendingProcesses"], receipt["pendingProcesses"]);
+        let rows = first["children"].as_array().unwrap();
+        assert_eq!(rows.len(), children.len());
+        let fields = first["childFields"].as_array().unwrap();
+        for (row, child) in rows.iter().zip(children) {
+            let mut restored = first["childDefaults"].clone();
+            for (key, value) in fields.iter().zip(row.as_array().unwrap()) {
+                restored[key.as_str().unwrap()] = value.clone();
+            }
+            for (key, value) in child.as_object().unwrap() {
+                if key == "error" {
+                    assert_eq!(restored[key]["code"], value["code"]);
+                } else if key == "stopReason" {
+                    let reason = restored[key].as_str().unwrap();
+                    let full = value.as_str().unwrap();
+                    assert!(
+                        reason.len() < full.len()
+                            && reason.starts_with(&full[..10])
+                            && reason.ends_with(&full[full.len() - 10..])
+                    );
+                } else if key != "guidance" {
+                    assert_eq!(restored[key], *value, "{key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn program_preview_marks_malformed_oversized_media_and_keeps_other_references() {
+        let first = json!({"type":"inputText","text":r#"{"executed":1,"children":[]}"#});
+        let valid = json!({"type":"arealMedia","modality":"image","media":{"uri":format!("areal://blob/{}", "a".repeat(64)),"mimeType":"image/png","sizeBytes":30}});
+        let invalid = json!({"type":"inputImage","imageUrl":"x".repeat(30_000)});
+        let preview = program_preview(&[first.clone(), invalid, valid.clone()], None).unwrap();
+        assert_eq!(&preview[..2], &[first, valid]);
+        let footer: Value = serde_json::from_str(preview[2]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(footer["omittedMediaItems"], 1);
+        assert!(
+            footer.get("selectedOutputTruncated").is_none() && footer.get("rawResult").is_none()
+        );
+        assert!(json!({"contentItems":preview}).to_string().len() <= 19_500);
+    }
+
+    #[tokio::test]
+    async fn program_process_page_uses_a_separate_bounded_native_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(NoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let mut raw = json!({"processId":"process","stdout":"actual page","verification":{"sourceBefore":"v".repeat(24*1024)}});
+        let native = engine
+            .prepare_program_process_page(&cell, "n", "verify_command", &raw)
+            .await
+            .unwrap();
+        assert_eq!(native.value, raw);
+        let foreign = engine
+            .prepare_tool_result(&cell, "f", "extension", &raw, None)
+            .await
+            .unwrap();
+        assert_ne!(foreign.value, raw);
+        assert!(foreign.value.to_string().len() <= MAX_RESULT);
+        let facts =
+            json!({"receiptPath":"receipt","logPath":"log","exitCode":0,"sourceUnchanged":true});
+        let verified = json!({"processId":"p","state":"exited","stdout":facts.to_string(),
+            "verification":{"status":"complete","schema":"areal.verification.v1","receiptPath":"receipt",
+            "logPath":"log","exitCode":0,"sourceUnchanged":true,"sourceBefore":"same","sourceAfter":"same"}});
+        let page = engine
+            .prepare_program_process_page(&cell, "v", "verify_command", &verified)
+            .await
+            .unwrap();
+        assert_eq!(page.value, verified);
+        let selected = json!({"itemId":"v","data":verified}).to_string();
+        let parent = json!({"contentItems":[{"type":"inputText","text":"{}"},
+            {"type":"inputText","text":selected,"nativeTool":"verify_command"}]});
+        let view = engine
+            .prepare_program_result(&cell, "parent", &parent)
+            .await
+            .unwrap();
+        assert!(view.snapshot.is_some());
+        let forwarded: Value =
+            serde_json::from_str(view.value["contentItems"][1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(forwarded["data"]["stdout"], "");
+        assert_eq!(forwarded["data"]["verification"]["sourceBefore"], "same");
+        assert!(
+            forwarded["data"]["verification"]
+                .get("sourceAfter")
+                .is_none()
+        );
+        raw["verification"]["sourceBefore"] = json!("\n".repeat(MAX_PROGRAM_PROCESS_PAGE));
+        let oversize = engine
+            .prepare_program_process_page(&cell, "large", "verify_command", &raw)
+            .await
+            .unwrap();
+        assert!(oversize.value.to_string().len() <= MAX_RESULT);
         engine.shutdown().await;
     }
 

@@ -51,7 +51,7 @@ fn project_stream(kind: &str, raw: &str) -> (String, usize) {
         if pending > 0 {
             let _ = writeln!(
                 text,
-                "… {pending} passing test lines omitted (read_process view=raw) …"
+                "… {pending} passing test lines omitted (see outputView.rawReadback) …"
             );
             pending = 0;
         }
@@ -60,7 +60,7 @@ fn project_stream(kind: &str, raw: &str) -> (String, usize) {
     if pending > 0 {
         let _ = writeln!(
             text,
-            "… {pending} passing test lines omitted (read_process view=raw) …"
+            "… {pending} passing test lines omitted (see outputView.rawReadback) …"
         );
     }
     (text, omitted)
