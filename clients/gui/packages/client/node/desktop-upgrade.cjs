@@ -663,8 +663,14 @@ async function readDesktopStopState(client) {
 /** @param {InstanceType<typeof import("./host-client.cjs").HostClient>} client */
 async function requireDesktopHostAttachable(client) {
   const state = await readDesktopStopState(client);
-  if (state === "stopping") throw new Error("旧后台正在完成退出，请稍后重试");
-  if (state !== "attachable") throw new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试");
+  if (state === "stopping")
+    throw Object.assign(new Error("旧后台正在完成退出，请稍后重试"), {
+      code: "HOST_STOP_IN_PROGRESS",
+    });
+  if (state !== "attachable")
+    throw Object.assign(new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试"), {
+      code: "HOST_STOP_UNSETTLED",
+    });
 }
 
 /**
@@ -776,9 +782,15 @@ async function ensureDesktopHost(client, options) {
       deferred.kind = kind;
       deferred.reason = reason;
       deferred.targetDigest = targetDigest;
-      return guardCompletion(deferred);
-    } catch {
+      return await guardCompletion(deferred);
+    } catch (error) {
       client.close();
+      if (
+        error &&
+        typeof error === "object" &&
+        (error.code === "HOST_STOP_IN_PROGRESS" || error.code === "HOST_STOP_UNSETTLED")
+      )
+        throw error;
       return null;
     }
   };
@@ -1042,13 +1054,33 @@ async function ensureDesktopHost(client, options) {
       }
       if (["blocked", "partial", "settlementIncomplete"].includes(receipt.state)) {
         if (strategy === "ifIdle" && isSettledRefusal(receipt)) {
-          const stopIntentReleased =
+          /** @type {"attachable" | "stopping" | "unsettled" | null} */
+          let stopState = null;
+          if (
             client.socket &&
             !client.socket.destroyed &&
             client.hostId === record.hostId &&
-            client.generation === record.generation &&
-            (await readDesktopStopState(client)) === "attachable";
-          if (stopIntentReleased) {
+            client.generation === record.generation
+          ) {
+            try {
+              stopState = await readDesktopStopState(client);
+            } catch {
+              stopState = null;
+            }
+          }
+          if (stopState === "unsettled") {
+            client.close();
+            throw Object.assign(new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试"), {
+              code: "HOST_STOP_UNSETTLED",
+            });
+          }
+          if (stopState === "stopping") {
+            client.close();
+            throw Object.assign(new Error("旧后台正在完成退出，请稍后重试"), {
+              code: "HOST_STOP_IN_PROGRESS",
+            });
+          }
+          if (stopState === "attachable") {
             await unlinkIfMatching(path, record.requestId, record.generation);
             const reason =
               receipt.state === "partial"

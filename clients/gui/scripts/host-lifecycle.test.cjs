@@ -2382,9 +2382,13 @@ test("desktop admission follows the external client's same-generation stop throu
     other.close();
   });
   let state = "attachable";
+  let failStopState = false;
   const externalId = randomUUID();
   f.setHandler(async (q) => {
-    if (q.method === "host.stopState") return { hostId: f.hostId, generation: f.generation, state };
+    if (q.method === "host.stopState") {
+      if (failStopState) throw new Error("transient stopState read failure");
+      return { hostId: f.hostId, generation: f.generation, state };
+    }
     if (q.method === "backend.status") return { owned: false };
     if (q.method === "host.activity") return { complete: true, totalActiveTasks: 1, projects: [] };
     if (q.method === "host.operation") return { operation: f.operations.get(q.params.requestId) };
@@ -2410,6 +2414,7 @@ test("desktop admission follows the external client's same-generation stop throu
   await assert.rejects(deferred(), /正在完成退出/);
   assert.equal(JSON.parse(await readFile(activePath)).identity, "old-build");
   await assert.rejects(ensureDesktopHost(desktop, options), /正在完成退出/);
+  assert.equal(desktop.socket, undefined);
   await rm(activePath);
   await assert.rejects(ensureDesktopHost(desktop, options), /正在完成退出/);
   await assert.rejects(readFile(handoffPath), { code: "ENOENT" });
@@ -2433,6 +2438,15 @@ test("desktop admission follows the external client's same-generation stop throu
   });
   await writeFile(handoffPath, JSON.stringify(handoff), { mode: 0o600 });
   await assert.rejects(ensureDesktopHost(desktop, options), /未结算的停止操作/);
+  assert.equal(desktop.socket, undefined);
+  assert.deepEqual(JSON.parse(await readFile(handoffPath)), handoff);
+  // stopState 探活中途失败时应回退到保留交接记录的恢复提示，而不是把裸异常直接甩给上层。
+  failStopState = true;
+  await assert.rejects(
+    ensureDesktopHost(desktop, { ...options, allowDeferred: false }),
+    /应用交接尚未完成/,
+  );
+  failStopState = false;
   assert.deepEqual(JSON.parse(await readFile(handoffPath)), handoff);
   assert.deepEqual(
     f.calls.filter((q) => q.method === "host.stop").map((q) => q.params.requestId),

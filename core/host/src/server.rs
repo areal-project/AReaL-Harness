@@ -3732,7 +3732,6 @@ impl Host {
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"hostId":self.identity.host_id,"generation":self.identity.generation,"strategy":input.strategy,"state":"acceptedPending","projects":[],"localRelay":{"state":"acceptedPending"}});
         receipt["preparationPending"] = json!(true);
-        *self.stop.borrow_mut() = Some(receipt.clone());
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         self.gateway.local_relay.quiesce(true);
         self.changed();
