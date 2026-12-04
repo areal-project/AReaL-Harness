@@ -1209,9 +1209,52 @@ test("ensureDesktopHost enforces stoppedGeneration across existing records, uses
   assert.notEqual(existingRecordClient.generation, oldGeneration);
   await assert.rejects(access(path), { code: "ENOENT" });
 
-  // 3. 预检只读本地有界 stop.json，不依赖可能超帧的全量 host.status；若当前代际 stop.json 已为 acceptedPending 则等待退出。
+  // 3a. 若当前代际 stop.json 处于 settlementIncomplete 等未结算状态，不得落盘新的 desktop-upgrade.json 覆盖原停止。
   const g2 = existingRecordClient.generation;
   const g2Pid = existingRecordClient.identity.pid;
+  await writeFile(
+    stopPath,
+    JSON.stringify({
+      version: 1,
+      requestId: randomUUID(),
+      hostId,
+      generation: g2,
+      state: "settlementIncomplete",
+      strategy: "cancel",
+      projects: [],
+      localRelay: { state: "settlementIncomplete" },
+    }),
+    { mode: 0o600 },
+  );
+  const unsettledClient = new HostClient();
+  t.after(() => unsettledClient.close());
+  await assert.rejects(
+    ensureDesktopHost(unsettledClient, {
+      ...f.options,
+      buildIdentity: "changed-identity-unsettled-stop",
+      allowDeferred: false,
+    }),
+    /未结算的停止操作/,
+  );
+  await assert.rejects(access(path), { code: "ENOENT" });
+  unsettledClient.close();
+
+  // 3a-2. 超大（>256 KiB）stop.json 在非阻塞有界读取中直接拒绝，不写 desktop-upgrade.json。
+  await writeFile(stopPath, " ".repeat(256 * 1024 + 8), { mode: 0o600 });
+  const oversizedClient = new HostClient();
+  t.after(() => oversizedClient.close());
+  await assert.rejects(
+    ensureDesktopHost(oversizedClient, {
+      ...f.options,
+      buildIdentity: "changed-identity-oversized-stop",
+      allowDeferred: false,
+    }),
+    /超出大小限制/,
+  );
+  await assert.rejects(access(path), { code: "ENOENT" });
+  oversizedClient.close();
+
+  // 3b. 预检只读本地有界 stop.json，不依赖可能超帧的全量 host.status；若当前代际 stop.json 已为 acceptedPending 则等待退出。
   await writeFile(
     stopPath,
     JSON.stringify({

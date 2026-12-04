@@ -27,14 +27,18 @@ const isObject = (value) => Boolean(value) && typeof value === "object" && !Arra
 /** @param {Upgrade} record @returns {StopStrategy} */
 const recordStrategy = (record) => record.strategy ?? "cancel";
 
+const PRIVATE_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
+const MAX_PRIVATE_JSON_BYTES = 256 * 1024;
+
 /** @param {string} path */
 async function readPrivate(path) {
   let file;
   try {
-    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(path, PRIVATE_READ_FLAGS);
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       throw new Error("应用交接记录权限无效");
+    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error("应用交接记录超出大小限制");
     return JSON.parse(await file.readFile("utf8"));
   } catch (error) {
     if (hasCode(error, "ENOENT")) return null;
@@ -52,10 +56,11 @@ async function readPrivate(path) {
 async function readActiveBuildRecord(path) {
   let file;
   try {
-    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(path, PRIVATE_READ_FLAGS);
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       throw new Error("应用交接记录权限无效");
+    if (stat.size > MAX_PRIVATE_JSON_BYTES) throw new Error("应用构建状态记录超出大小限制");
     const active = JSON.parse(await file.readFile("utf8"));
     if (
       !isObject(active) ||
@@ -1079,17 +1084,28 @@ async function ensureDesktopHost(client, options) {
     }
     if ((await digest(binary)) !== targetDigest)
       throw new Error("应用文件在准备期间发生变化，请重新打开应用");
-    // 通过有界大小的磁盘权威文件 host/stop.json（而非全量 host.status RPC）确认当前代际并未已在停止，
-    // 避免大项目列表触发 1 MiB 帧上限，也杜绝向正在退出的旧代际落盘无回执交接记录。
-    const persistedStop = await readPrivate(join(options.home, "host", "stop.json")).catch(
-      () => null,
-    );
-    const generationAlreadyStopping =
+    // 通过有界大小的磁盘权威文件 host/stop.json（非阻塞打开且限 256 KiB）确认当前代际并未已在停止或残留未结算停止，
+    // 避免全量 host.status 触发 1 MiB 帧上限，也绝不覆盖 settlementIncomplete 等未结算停止。
+    const persistedStop = await readPrivate(join(options.home, "host", "stop.json"));
+    if (
       isObject(persistedStop) &&
       persistedStop.hostId === client.hostId &&
-      persistedStop.generation === client.generation &&
-      (persistedStop.state === "acceptedPending" || persistedStop.state === "completed");
-    if (generationAlreadyStopping) {
+      persistedStop.generation === client.generation
+    ) {
+      if (persistedStop.state === "acceptedPending" || persistedStop.state === "completed") {
+        client.close();
+        stoppingWaitDeadline ??= Date.now() + 30000;
+        if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
+        waitForLockNext = true;
+        await delay(100);
+        continue;
+      }
+      if (!isSettledRefusal(/** @type {Receipt} */ (persistedStop))) {
+        throw new Error("旧后台存在未结算的停止操作，请先核对原操作后再重试");
+      }
+    }
+    if (!client.socket || client.socket.destroyed) {
+      // 若在计算指纹或预检期间连接已断开，绝不基于缓存身份写入无回执的 desktop-upgrade.json。
       client.close();
       stoppingWaitDeadline ??= Date.now() + 30000;
       if (Date.now() >= stoppingWaitDeadline) throw new Error("旧后台正在完成退出，请稍后重试");
