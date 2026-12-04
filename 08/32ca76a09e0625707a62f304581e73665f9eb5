@@ -1,0 +1,33 @@
+core/engine/src/context.rs
+  s_dfa214738b8d9f::t_3d47ad83655f0c 775
+core/engine/src/permissions/reviewer.rs
+  s_dfa214738b8d9f::t_942a01466d41af 179-180,185-190,205,210-212,299-305,307,309,328,336-352,356,385-389,391-407,410,412,424,426-433,436-437,460-461,475-516
+core/engine/src/tools/extensions.rs
+  s_dfa214738b8d9f::t_7202f8be3623e6 1380,1382,1384,1443-1454
+core/engine/src/tools/navigation.rs
+  s_dfa214738b8d9f::t_cfd061c444f39b 141
+docs/design/permissions.en.md
+  s_dfa214738b8d9f::t_b4464589948beb 35-36
+docs/design/permissions.md
+  s_dfa214738b8d9f::t_1b69f9109540ca 35-36
+docs/guides/configuration.en.md
+  s_dfa214738b8d9f::t_9dafc26999ebc0 200
+docs/guides/configuration.md
+  s_dfa214738b8d9f::t_2d07fb60a5516e 200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "0832ca76a09e0625707a62f304581e73665f9eb5",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
