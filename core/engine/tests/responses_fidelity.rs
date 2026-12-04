@@ -654,6 +654,21 @@ async fn unconfirmed_native_thinking_cannot_reenter_reopened_responses_as_chat_t
 #[tokio::test]
 async fn websocket_continuation_reuses_previous_response_id_across_null_terminal_reasoning_summary()
 {
+    assert_ws_continuation("ws-cipher-1".into(), 16 * 1024 * 1024, false).await;
+}
+
+#[tokio::test]
+async fn websocket_continuation_keeps_small_wire_delta_when_replayed_output_exceeds_wire_limit() {
+    // 服务器刚生成的原生推理不需要再发给它；完整输入超出单帧预算，实际工具回执增量远小于上限。
+    assert_ws_continuation("opaque prior output ".repeat(6000), 64 * 1024, false).await;
+}
+
+#[tokio::test]
+async fn websocket_final_round_replans_full_input_when_tool_policy_changes() {
+    assert_ws_continuation("opaque prior output ".repeat(16000), 128 * 1024, true).await;
+}
+
+async fn assert_ws_continuation(cipher: String, max_request_bytes: usize, final_round: bool) {
     use axum::{
         extract::ws::{Message as WsMessage, WebSocketUpgrade},
         routing::get,
@@ -661,23 +676,26 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
     use futures_util::StreamExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    let oversized_history = cipher.len() > max_request_bytes;
     let handshakes = Arc::new(AtomicUsize::new(0));
     let seen_handshakes = handshakes.clone();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let requests = Arc::new(AtomicUsize::new(0));
     let app = Router::new().route(
         "/",
         get(move |ws: WebSocketUpgrade| {
             let seen_handshakes = seen_handshakes.clone();
             let tx = tx.clone();
+            let cipher = cipher.clone();
+            let requests = requests.clone();
             async move {
                 seen_handshakes.fetch_add(1, Ordering::SeqCst);
                 ws.on_upgrade(move |mut socket| async move {
-                    let mut step = 0usize;
                     while let Some(Ok(WsMessage::Text(raw))) = socket.next().await {
                         let req: Value = serde_json::from_str(&raw).unwrap();
+                        let summary = raw.contains("Summarize this session prefix");
                         tx.send(req).unwrap();
-                        if step == 0 {
-                            step += 1;
+                        if requests.fetch_add(1, Ordering::SeqCst) == 0 {
                             let added = json!({
                                 "type": "response.output_item.added",
                                 "output_index": 0,
@@ -685,7 +703,7 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
                                     "type": "reasoning",
                                     "id": "rs-ws-1",
                                     "summary": [{"type": "summary_text", "text": "Plan step 1"}],
-                                    "encrypted_content": "ws-cipher-1"
+                                    "encrypted_content": cipher
                                 }
                             });
                             let call = json!({
@@ -738,7 +756,7 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
                                         "id": "msg-ws-2",
                                         "role": "assistant",
                                         "status": "completed",
-                                        "content": [{"type": "output_text", "text": "Done.", "annotations": []}]
+                                        "content": [{"type": "output_text", "text": if summary { "Checkpoint: echo completed." } else { "Done." }, "annotations": []}]
                                     }],
                                     "usage": {"input_tokens": 12, "output_tokens": 3}
                                 }
@@ -763,6 +781,8 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
             .unwrap()
             .with_options(areal_engine::model::ModelOptions {
                 responses_websocket: true,
+                max_request_bytes,
+                context_window_tokens: Some(1_000_000),
                 ..Default::default()
             })
             .unwrap(),
@@ -805,17 +825,84 @@ async fn websocket_continuation_reuses_previous_response_id_across_null_terminal
         )
         .await
         .unwrap();
+    let mut options = json!({"automaticSessionName":false});
+    if final_round {
+        options["maxModelRounds"] = json!(2);
+    }
+    engine
+        .configure_thread(
+            serde_json::from_value(json!({
+                "threadId":thread.id,"expectedRevision":1,"options":options
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     engine
         .start(&thread.id, vec![Input::text("ws-continuity")])
         .await
         .unwrap();
-    let settled = engine.wait(&thread.id).await.unwrap();
+    let settled = tokio::time::timeout(Duration::from_secs(20), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         settled.turns[0].status,
-        areal_protocol::TurnStatus::Completed
+        areal_protocol::TurnStatus::Completed,
+        "{:?}",
+        settled.turns[0].error
     );
-    let _first = rx.recv().await.unwrap();
-    let second = rx.recv().await.unwrap();
+    let frames = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+    let wire_facts: Vec<_> = frames
+        .iter()
+        .map(|frame| {
+            let text = frame.to_string();
+            (
+                text.len(),
+                frame["previous_response_id"].as_str(),
+                text.contains("Summarize this session prefix"),
+            )
+        })
+        .collect();
+    if final_round {
+        assert_eq!(
+            frames.len(),
+            3,
+            "expected solve, summary, handoff: {wire_facts:?}"
+        );
+        assert!(wire_facts[1].2 && !wire_facts[2].2);
+        assert_eq!(frames[2]["tool_choice"], "none");
+        assert!(frames[2]["previous_response_id"].is_null());
+        assert!(
+            frames[2]
+                .to_string()
+                .contains("Checkpoint: echo completed.")
+        );
+        assert!(
+            wire_facts
+                .iter()
+                .all(|(len, _, _)| *len < max_request_bytes)
+        );
+        assert!(settled.context_checkpoint.is_some());
+        engine.shutdown().await;
+        server.abort();
+        return;
+    }
+    assert_eq!(
+        frames.len(),
+        2,
+        "expected exactly two solve frames, observed (bytes, previous, summary): {wire_facts:?}"
+    );
+    let first = &frames[0];
+    let second = &frames[1];
+    if oversized_history {
+        assert!(first.to_string().len() < max_request_bytes);
+        assert!(second.to_string().len() < max_request_bytes);
+        assert!(
+            settled.context_checkpoint.is_none(),
+            "a small delta caused unnecessary compaction"
+        );
+    }
     assert_eq!(
         handshakes.load(Ordering::SeqCst),
         1,

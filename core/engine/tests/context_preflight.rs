@@ -200,6 +200,431 @@ fn request_context_count(thread: &Thread) -> usize {
     thread.turns.iter().flat_map(|t| &t.items).filter(|i| matches!(i, Item::ModelContext { value, .. } if value["type"] == "areal_request_context")).count()
 }
 
+async fn budget_endpoint(
+    handler: impl Fn(&Value) -> (axum::http::StatusCode, String) + Clone + Send + Sync + 'static,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let app = axum::Router::new().route(
+        "/",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let (status, text) = handler(&body);
+            async move { (status, [("content-type", "text/event-stream")], text) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    (
+        endpoint,
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
+    )
+}
+
+fn budget_reply(text: &str) -> (axum::http::StatusCode, String) {
+    let event = json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":100,"completion_tokens":20}});
+    (
+        axum::http::StatusCode::OK,
+        format!("data: {event}\n\ndata: [DONE]\n\n"),
+    )
+}
+
+async fn budget_thread(engine: &Arc<Engine>, max_rounds: Option<u64>) -> Thread {
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    engine
+        .configure_thread(
+            serde_json::from_value(json!({
+                "threadId":thread.id, "expectedRevision":1,
+                "options":{"automaticSessionName":false,"maxModelRounds":max_rounds}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    thread
+}
+
+#[tokio::test]
+async fn manual_summary_keeps_input_space_and_sends_the_effective_output_cap() {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    for (window, cap, expected) in [
+        (32768, 32767, 16384),
+        (32000, 30000, 30000),
+        (131072, 32768, 32768),
+    ] {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let requests = observed.clone();
+        let (endpoint, server) = budget_endpoint(move |body| {
+            let messages = body["messages"].as_array().unwrap();
+            if messages[0]["content"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Summarize this session prefix"))
+            {
+                let input_tokens: usize = messages
+                    .iter()
+                    .map(|m| text_tokens(m["content"].as_str().unwrap()) + 16)
+                    .sum();
+                requests.lock().unwrap().push((
+                    body["max_completion_tokens"].as_u64().unwrap(),
+                    input_tokens,
+                ));
+                budget_reply("Checkpoint of earlier observations.")
+            } else {
+                assert_eq!(body["max_completion_tokens"], 4096);
+                budget_reply(&"Earlier observation. ".repeat(200))
+            }
+        })
+        .await;
+        let model = HttpModel::new(endpoint, "fixture".into(), None)
+            .unwrap()
+            .with_options(ModelOptions {
+                max_output_tokens: Some(4096),
+                context_window_tokens: Some(window),
+                summary_max_output_tokens: Some(cap),
+                ..Default::default()
+            })
+            .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(model),
+            Limits {
+                context_auto_compaction: false,
+                context_recent_bytes: 256,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = budget_thread(&engine, None).await;
+        for prompt in ["observe first record", "observe second record"] {
+            engine
+                .start(&thread.id, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            assert_eq!(
+                wait(&engine, &thread).await.turns.last().unwrap().status,
+                TurnStatus::Completed
+            );
+        }
+        let result = engine.context_compact(thread.id.clone()).await.unwrap();
+        assert_eq!(
+            result["checkpoint"]["summary"],
+            "Checkpoint of earlier observations."
+        );
+        let requests = observed.lock().unwrap().clone();
+        assert_eq!(requests.len(), 1);
+        let (wire_cap, estimated_input) = requests[0];
+        assert_eq!(wire_cap, expected);
+        assert!(estimated_input + wire_cap as usize <= window);
+        engine.shutdown().await;
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn truncated_summary_reserves_retry_instructions_and_honors_the_dedicated_cap() {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    async fn attempts(window: usize, solve: u64, summary: u64) -> Vec<(u64, usize)> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let (endpoint, server) = budget_endpoint(move |body| {
+            let messages = body["messages"].as_array().unwrap();
+            if !messages[0]["content"].as_str().unwrap().starts_with("Summarize this session prefix") {
+                assert_eq!(body["max_completion_tokens"], solve);
+                return budget_reply(&"Earlier observation. ".repeat(200));
+            }
+            let cap = body["max_completion_tokens"].as_u64().unwrap();
+            let cost = |m: &Value| text_tokens(m["content"].as_str().unwrap()) + 16;
+            let input: usize = messages.iter().map(cost).sum();
+            let instructions = messages.iter().filter(|m| m["role"] == "system").map(cost).sum();
+            assert!(input + cap as usize <= window, "wire input={input}, output={cap}, window={window}");
+            let mut seen = requests.lock().unwrap();
+            seen.push((cap, instructions));
+            if seen.len() == 1 {
+                let event = json!({"choices":[{"index":0,"delta":{"reasoning_content":"checking"},"finish_reason":"length"}],"usage":{"prompt_tokens":100,"completion_tokens":cap}});
+                (axum::http::StatusCode::OK, format!("data: {event}\n\ndata: [DONE]\n\n"))
+            } else {
+                budget_reply("Check A passed.")
+            }
+        }).await;
+        let model = HttpModel::new(endpoint, "fixture".into(), None)
+            .unwrap()
+            .with_options(ModelOptions {
+                max_output_tokens: Some(solve),
+                context_window_tokens: Some(window),
+                summary_max_output_tokens: Some(summary),
+                ..Default::default()
+            })
+            .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(model),
+            Limits {
+                context_auto_compaction: false,
+                context_recent_bytes: 256,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = budget_thread(&engine, None).await;
+        for prompt in ["first observation", "second observation"] {
+            engine
+                .start(&thread.id, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            assert_eq!(
+                wait(&engine, &thread).await.turns.last().unwrap().status,
+                TurnStatus::Completed
+            );
+        }
+        let result = engine.context_compact(thread.id.clone()).await;
+        let seen = seen.lock().unwrap().clone();
+        engine.shutdown().await;
+        server.abort();
+        assert_eq!(
+            result.unwrap_or_else(|err| panic!(
+                "solve={solve}, dedicated={summary}, submitted={seen:?}: {err:#}"
+            ))["checkpoint"]["summary"],
+            "Check A passed."
+        );
+        assert_eq!(seen.len(), 2);
+        seen
+    }
+    let small = attempts(65_536, 30_000, 4096).await;
+    assert_eq!((small[0].0, small[1].0), (4096, 4096));
+    let window = 32_768;
+    let roomy = attempts(window, 4096, 30_000).await;
+    assert_eq!((roomy[0].0, roomy[1].0), (30_000, 30_000));
+    // 剩余输入空间恰好装下实测的重试指令，首次能留出证据，重试必须另给摘录留空间。
+    let dedicated = (window - roomy[1].1) as u64;
+    let narrow = attempts(window, 4096, dedicated).await;
+    assert_eq!((narrow[0].0, narrow[1].0), (dedicated, window as u64 / 2));
+}
+
+#[tokio::test]
+async fn byte_rejection_without_a_reducible_prefix_keeps_the_original_error_and_single_attempt() {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    let mut rejected = Vec::new();
+    for (wire_cap, rounds) in [(1024, 2), (1024, 1), (1 << 20, 2), (1 << 20, 1)] {
+        let observed = Arc::new(AtomicUsize::new(0));
+        let requests = observed.clone();
+        let (endpoint, server) = budget_endpoint(move |_| {
+            requests.fetch_add(1, Ordering::SeqCst);
+            (axum::http::StatusCode::PAYLOAD_TOO_LARGE, String::new())
+        })
+        .await;
+        let audit = tempfile::tempdir().unwrap();
+        let model = HttpModel::new(endpoint, "fixture".into(), None)
+            .unwrap()
+            .with_options(ModelOptions {
+                max_request_bytes: wire_cap,
+                ..Default::default()
+            })
+            .unwrap()
+            .with_audit_directory(audit.path().into());
+        let data = tempfile::tempdir().unwrap();
+        let engine = Engine::open(data.path(), Arc::new(model), Limits::default()).unwrap();
+        let thread = budget_thread(&engine, Some(rounds)).await;
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text("mandatory input ".repeat(200))],
+            )
+            .await
+            .unwrap();
+        let result = wait(&engine, &thread).await;
+        let turn = result.turns.last().unwrap();
+        assert_eq!(turn.status, TurnStatus::Failed);
+        let outcome = turn.error.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert!(result.context_checkpoint.is_none());
+        let attempts = std::fs::read_to_string(audit.path().join("requests.jsonl"))
+            .unwrap()
+            .lines()
+            .count();
+        rejected.push((
+            outcome.code.clone(),
+            outcome
+                .details
+                .as_ref()
+                .and_then(|d| d["requestSent"].as_bool()),
+            observed.load(Ordering::SeqCst),
+            attempts,
+        ));
+        engine.shutdown().await;
+        server.abort();
+    }
+    let expected = [false, false, true, true].map(|sent| {
+        (
+            String::from("MODEL_REQUEST_TOO_LARGE"),
+            Some(sent),
+            usize::from(sent),
+            1,
+        )
+    });
+    assert_eq!(rejected, expected);
+}
+
+#[tokio::test]
+async fn upstream_byte_rejection_retries_after_a_smaller_checkpoint_is_committed() {
+    use areal_engine::model::HttpModel;
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let requests = observed.clone();
+    let (endpoint, server) = budget_endpoint(move |body| {
+        let text = body["messages"].to_string();
+        let (step, response) = if text.contains("Summarize this session prefix") {
+            (
+                "summary",
+                budget_reply("Checkpoint of earlier byte evidence."),
+            )
+        } else if !text.contains("continue-with-checkpoint") {
+            ("seed", budget_reply(&"reducible-record ".repeat(300)))
+        } else if text.contains("Checkpoint of earlier byte evidence.")
+            && !text.contains("reducible-record")
+        {
+            ("recovered", budget_reply("Verified after compaction."))
+        } else {
+            (
+                "rejected",
+                (axum::http::StatusCode::PAYLOAD_TOO_LARGE, String::new()),
+            )
+        };
+        requests.lock().unwrap().push(step);
+        response
+    })
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let model = HttpModel::new(endpoint, "fixture".into(), None).unwrap();
+    let engine = Engine::open(data.path(), Arc::new(model), Limits::default()).unwrap();
+    let thread = budget_thread(&engine, None).await;
+    for prompt in ["read earlier record", "continue-with-checkpoint"] {
+        engine
+            .start(&thread.id, vec![Input::text(prompt)])
+            .await
+            .unwrap();
+        let result = wait(&engine, &thread).await;
+        assert_eq!(
+            result.turns.last().unwrap().status,
+            TurnStatus::Completed,
+            "{:?}",
+            result.turns.last().unwrap().error
+        );
+    }
+    let state = engine.read(&thread.id, true).await.unwrap();
+    assert_eq!(state.context_checkpoint.unwrap().compactions, 1);
+    assert_eq!(
+        *observed.lock().unwrap(),
+        ["seed", "rejected", "summary", "recovered"]
+    );
+    engine.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_short_checkpoint_can_fit_with_less_than_128_tokens_to_spare() {
+    use areal_engine::model::{HttpModel, ModelOptions};
+    async fn run(
+        limit: usize,
+        byte_trigger: usize,
+    ) -> (TurnStatus, Vec<usize>, Option<Value>, Vec<&'static str>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let (endpoint, server) = budget_endpoint(move |body| {
+            let messages = &body["messages"];
+            let (kind, text) = if messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Summarize this session prefix")
+            {
+                ("summary", "Check A passed.".to_owned())
+            } else if messages.to_string().contains("binding tail") {
+                assert!(messages.to_string().contains("Check A passed."));
+                ("final", "Done.".to_owned())
+            } else {
+                ("seed", "Historical check output. ".repeat(300))
+            };
+            requests.lock().unwrap().push(kind);
+            budget_reply(&text)
+        })
+        .await;
+        let data = tempfile::tempdir().unwrap();
+        let model = HttpModel::new(endpoint, "fixture".into(), None)
+            .unwrap()
+            .with_options(ModelOptions {
+                context_window_tokens: Some(limit + 2048),
+                max_output_tokens: Some(2048),
+                ..Default::default()
+            })
+            .unwrap();
+        let engine = Engine::open(
+            data.path(),
+            Arc::new(model),
+            Limits {
+                context_output_reserve_tokens: 2048,
+                context_window_bytes: byte_trigger,
+                context_recent_bytes: 128,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = budget_thread(&engine, None).await;
+        engine
+            .start(&thread.id, vec![Input::text("seed")])
+            .await
+            .unwrap();
+        assert_eq!(
+            wait(&engine, &thread).await.turns[0].status,
+            TurnStatus::Completed
+        );
+        let turn = engine
+            .start(&thread.id, vec![Input::text("binding tail ".repeat(180))])
+            .await
+            .unwrap();
+        let settled = wait(&engine, &thread).await;
+        let rows: Vec<Value> = std::fs::read_dir(data.path().join("audit"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+            .map(|p| serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap())
+            .collect();
+        let mut budgets: Vec<_> = rows
+            .iter()
+            .filter(|v| v["kind"] == "contextRequestBudget" && v["turnId"] == turn.id)
+            .map(|v| v["rawEstimatedInputTokens"].as_u64().unwrap() as usize)
+            .collect();
+        budgets.sort_unstable_by(|a, b| b.cmp(a));
+        let cp = rows
+            .into_iter()
+            .find(|v| v["kind"] == "contextCompactionCandidate");
+        engine.shutdown().await;
+        server.abort();
+        let observed = seen.lock().unwrap().clone();
+        (
+            settled.turns.last().unwrap().status.clone(),
+            budgets,
+            cp,
+            observed,
+        )
+    }
+    // 先用字节保护取得完整候选的真实预检开销，避免把工具 schema 或固定提示大小写死在用例中。
+    let (status, budgets, cp, observed) = run(120_000, 4096).await;
+    assert_eq!(status, TurnStatus::Completed);
+    assert_eq!(observed, ["seed", "summary", "final"]);
+    let cp = cp.unwrap();
+    assert!(cp["beforeBytes"].as_u64().unwrap() > cp["afterBytes"].as_u64().unwrap() + 1024);
+    let limit = budgets.last().unwrap() + 32;
+    assert!(budgets[0] > limit);
+    // 同一任务移除字节触发；新窗口可保留完整用户约束并装入短摘要，只是没有 128 tokens 余量。
+    let (status, budgets, cp, observed) = run(limit, 0).await;
+    assert_eq!(
+        status,
+        TurnStatus::Completed,
+        "limit={limit}, raw requests={budgets:?}, checkpoint={}, model requests={observed:?}",
+        cp.is_some()
+    );
+    assert_eq!(observed, ["seed", "summary", "final"]);
+    assert_eq!(cp.unwrap()["summaryBytes"], "Check A passed.".len());
+    assert!(budgets[0] > limit && *budgets.last().unwrap() <= limit);
+}
+
 #[tokio::test]
 async fn full_request_preflight_compacts_completed_tail_without_replaying_tools() {
     let (data, engine, model, host, thread) = fixture(limits(), false).await;
@@ -630,11 +1055,21 @@ async fn truncated_or_budget_exceeding_summary_retries_concisely_and_settled_mar
     assert_eq!(host.calls.load(Ordering::SeqCst), 1);
     let cp = done.context_checkpoint.as_ref().unwrap();
     assert_eq!(cp.usage.output_tokens, 16384 + 64);
-    let audit_text = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap_or_default();
-    assert!(
-        !audit_text.contains("provider terminal response includes final usage"),
-        "contextSummary audit must record underlying truncation error, got: {audit_text}"
-    );
+    let mut attempts: Vec<Value> = std::fs::read_dir(data.path().join("audit"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .map(|path| serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap())
+        .filter(|audit| audit["kind"] == "contextSummary" && audit["threadId"] == thread.id)
+        .collect();
+    attempts.sort_by_key(|audit| audit["attempt"].as_u64().unwrap());
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0]["attempt"], 1);
+    assert_eq!(attempts[0]["error"], "model stopped with reason: length");
+    assert_eq!(attempts[0]["usage"]["outputTokens"], 16384);
+    assert_eq!(attempts[1]["attempt"], 2);
+    assert!(attempts[1]["error"].is_null());
+    assert_eq!(attempts[1]["usage"]["outputTokens"], 64);
     engine.shutdown().await;
     server.abort();
 

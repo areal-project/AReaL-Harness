@@ -108,6 +108,19 @@ struct Inflight {
 }
 
 impl HttpModel {
+    pub(super) fn uses_websocket(&self) -> bool {
+        self.options.responses_websocket && self.network_route != Some("proxy")
+    }
+
+    pub(super) async fn has_cached_response(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.websocket_pool
+            .lock()
+            .await
+            .entries
+            .get(&(thread_id.to_owned(), turn_id.to_owned()))
+            .is_some_and(|entry| entry.touched.elapsed() < IDLE)
+    }
+
     pub(super) async fn websocket_stream(
         &self,
         body: Value,

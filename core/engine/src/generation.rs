@@ -715,13 +715,32 @@ impl Engine {
                         .saturating_add(context_budget.reserve);
                 }
             }
+            let tools_enabled = !final_round && !output_handoff && !tool_definitions.is_empty();
+            let tool_limits = model::ToolCallLimits {
+                require_call: goal_report_only,
+                max_calls: if tools_enabled {
+                    (if tool_limit > 0 {
+                        tool_limit.saturating_sub(tool_count)
+                    } else {
+                        usize::MAX
+                    })
+                    .min(self.limits.max_response_tool_calls)
+                    .min(if goal_report_only { 1 } else { usize::MAX })
+                } else {
+                    0
+                },
+                max_buffer_bytes: self.limits.max_tool_buffer_bytes,
+            };
             // model 在本次 generation 内固定。校准只沿原请求前缀传递，压缩/重建时失效。
-            let context_request = context::ContextRequest::new(
+            let mut context_request = context::ContextRequest::new(
                 &messages,
                 &tool_definitions,
                 request_estimate,
                 previous_usage.as_ref(),
             );
+            // 强制交接、输出额度耗尽或仅允许 Goal 汇报都会改变 tool_choice，旧 WS 请求不能按原封套续发。
+            context_request.may_reuse_tool_policy =
+                tool_limits.max_calls > 0 && !tool_limits.require_call;
             let calibrated_estimate = context_request.estimated_tokens;
             self.store.save_audit(json!({"kind":"contextRequestBudget","threadId":thread_id,"turnId":turn_id,
                 "rawEstimatedInputTokens":request_estimate,"calibratedEstimatedInputTokens":calibrated_estimate,
@@ -842,7 +861,6 @@ impl Engine {
             preflight_compactions = 0;
             // 本地重建未发送请求时不消费一次性恢复提示，也不增加求解轮数。
             recovery_hint = None;
-            let tools_enabled = !final_round && !output_handoff && !tool_definitions.is_empty();
             if goal_report_only {
                 if !tools_enabled
                     || (tool_limit > 0 && tool_count >= tool_limit)
@@ -861,21 +879,6 @@ impl Engine {
                 }
                 goal_report_rounds += 1;
             }
-            let tool_limits = model::ToolCallLimits {
-                require_call: goal_report_only,
-                max_calls: if tools_enabled {
-                    (if tool_limit > 0 {
-                        tool_limit.saturating_sub(tool_count)
-                    } else {
-                        usize::MAX
-                    })
-                    .min(self.limits.max_response_tool_calls)
-                    .min(if goal_report_only { 1 } else { usize::MAX })
-                } else {
-                    0
-                },
-                max_buffer_bytes: self.limits.max_tool_buffer_bytes,
-            };
             self.publish_context_usage(
                 cell,
                 &messages,
@@ -1650,6 +1653,7 @@ impl Engine {
                                     .then_some(outcome.code)
                                 });
                             if !overflow_recovered
+                                && !final_round
                                 && response_bytes == 0
                                 && calls.is_empty()
                                 && self.limits.context_compaction_enabled
@@ -1712,6 +1716,20 @@ impl Engine {
                                     && let Some(ceiling) = observed_overflow_ceiling.as_mut()
                                 {
                                     ceiling.max_input_tokens = Some(adjusted);
+                                }
+                                if code == "MODEL_REQUEST_TOO_LARGE"
+                                    && cell
+                                        .state
+                                        .lock()
+                                        .await
+                                        .thread
+                                        .context_checkpoint
+                                        .as_ref()
+                                        .map(|checkpoint| &checkpoint.through_item_id)
+                                        == checkpoint_before.as_ref()
+                                {
+                                    // 无可归档前缀时，请求体仍然超限；保留首次拒绝的派发与错误事实。
+                                    return Err(error);
                                 }
                                 continue 'restart;
                             }

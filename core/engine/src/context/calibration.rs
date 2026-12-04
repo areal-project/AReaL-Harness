@@ -47,6 +47,7 @@ pub(crate) struct ContextRequest<'a> {
     pub estimated_tokens: usize,
     pub unpadded_tokens: usize,
     pub previous_usage: Option<(usize, u64)>,
+    pub may_reuse_tool_policy: bool,
     calibration: Option<&'a UsageCalibration>,
 }
 
@@ -71,6 +72,7 @@ impl<'a> ContextRequest<'a> {
             estimated_tokens: calibrated(raw_tokens, previous_usage),
             unpadded_tokens,
             previous_usage,
+            may_reuse_tool_policy: false,
             calibration,
         }
     }

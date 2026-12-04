@@ -917,6 +917,10 @@ pub trait Model: Send + Sync {
     fn max_request_bytes(&self) -> Option<usize> {
         None
     }
+    /// 仅提示解题请求可能只发送增量；实际传输仍须核对原响应、前缀和最终封包。
+    async fn may_send_request_delta(&self, _thread_id: &str, _turn_id: &str) -> bool {
+        false
+    }
     /// 只有明确声明线协议的适配器才能继承 Provider 原生上下文。
     fn replay_protocol(&self) -> Option<ModelProtocol> {
         None
@@ -1364,6 +1368,9 @@ impl HttpModel {
     fn configured_summary_output_tokens(&self) -> u64 {
         match self.options.summary_max_output_tokens {
             Some(summary_cap) => summary_cap,
+            None if SUMMARY_TRUNCATION_RETRY.try_with(|()| ()).is_ok() => {
+                self.options.max_output_tokens.unwrap_or(16384)
+            }
             None => self.options.max_output_tokens.unwrap_or(16384).min(16384),
         }
     }
@@ -1530,6 +1537,11 @@ impl Model for HttpModel {
     fn max_request_bytes(&self) -> Option<usize> {
         Some(self.options.max_request_bytes)
     }
+    async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.uses_websocket()
+            && self.options.history_thinking == HistoryThinking::Preserve
+            && self.has_cached_response(thread_id, turn_id).await
+    }
 
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream> {
         self.chat(messages, Vec::new()).await
@@ -1638,13 +1650,7 @@ impl Model for HttpModel {
         };
         let output_tokens = match purpose {
             RequestPurpose::Summary => {
-                let base = match self.options.summary_max_output_tokens {
-                    Some(summary_cap) => summary_cap,
-                    None if SUMMARY_TRUNCATION_RETRY.try_with(|()| ()).is_ok() => {
-                        self.options.max_output_tokens.unwrap_or(16384)
-                    }
-                    None => self.configured_summary_output_tokens(),
-                };
+                let base = self.configured_summary_output_tokens();
                 Some(cap.map_or(base, |cap| base.min(cap)))
             }
             RequestPurpose::PromptPrediction => Some(
@@ -1709,7 +1715,7 @@ impl Model for HttpModel {
             self.options.history_thinking.as_str(),
         );
         // 需要代理的 Responses 请求在派发前选用支持代理的 SSE 传输。
-        let websocket = self.options.responses_websocket && self.network_route != Some("proxy");
+        let websocket = self.uses_websocket();
         telemetry::request(&body, self.protocol, purpose, websocket);
         if websocket {
             self.check_request_size(

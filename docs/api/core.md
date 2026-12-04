@@ -164,7 +164,7 @@ Rust 模型适配器的完整 `ToolCallLimits` 结构体字面量需包含 `requ
 | Responses `response.reasoning_summary_text.delta` | `item/reasoning/summaryTextDelta`，`summary[summaryIndex]` |
 | Responses `response.reasoning_text.delta` | `item/reasoning/textDelta`，`content[contentIndex]` |
 
-Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`output_item.added` 和 `reasoning_summary_part.added` 可以在增量之间重复报告同一段的初始前缀。后续文本可以续写或从头重流；暂不能区分的字节等待同一段或同一项确认。已确认的快照只补未发出的后缀，重开后也只回放一份。互相矛盾的文本或密文是协议错误。密集重复的快照若超出对齐计算预算，返回单独的 `reasoning_alignment_limit`，不派发待定工具。第 65 个推理 Item 或分段不会仅因序号被拒绝。Responses 按结构预算（4 MiB）限制项、段和稀疏索引引起的内存分配；普通消息与工具调用不计作推理 Item。Chat 和 Responses 每次回复的可展示思考文本仍限 1 MiB，同时受回复和 Turn 的输出字节上限约束。
+Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`output_item.added` 和 `reasoning_summary_part.added` 可以在增量之间重复报告同一段的初始前缀。后续文本可以续写或从头重流；`part.done` 或 `text.done` 提供的全文必须与此前增量一致；只有身份没有正文的 `output_item.done` 不裁决歧义。若两种拼接仍可能，等待 `response.completed` 的实际正文；最终仍无正文时只保留与已确认项相容的最短文本。已确认的快照只补未发出的后缀，重开后也只回放一份。互相矛盾的文本或密文是协议错误。密集重复的快照若超出对齐计算预算，返回单独的 `reasoning_alignment_limit`，不派发待定工具。第 65 个推理 Item 或分段不会仅因序号被拒绝。Responses 按结构预算（4 MiB）限制项、段和稀疏索引引起的内存分配；普通消息与工具调用不计作推理 Item。Chat 和 Responses 每次回复的可展示思考文本仍限 1 MiB，同时受回复和 Turn 的输出字节上限约束。
 
 ```json
 {"method":"item/reasoning/summaryTextDelta","params":{"threadId":"THREAD_ID","turnId":"TURN_ID","itemId":"REASONING_ITEM_ID","summaryIndex":0,"delta":"检查依赖关系"}}

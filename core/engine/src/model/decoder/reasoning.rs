@@ -52,6 +52,22 @@ struct Pending {
     anchors: Vec<(usize, usize)>,
 }
 
+struct AlignmentBudget(usize);
+
+impl AlignmentBudget {
+    fn take(&mut self, amount: usize) -> Result<()> {
+        self.0 = self.0.checked_sub(amount).ok_or_else(alignment_limit)?;
+        Ok(())
+    }
+}
+
+fn alignment_limit() -> ProviderProtocolError {
+    ProviderProtocolError {
+        message: "reasoning alignment exceeds work budget",
+        reason: "reasoning_alignment_limit",
+    }
+}
+
 impl Pending {
     fn resolve(&self, published: &str, terminal: Option<&str>, limit: usize) -> Result<String> {
         let prefix = if self.prefix.len() > published.len() {
@@ -62,18 +78,51 @@ impl Pending {
         let known = terminal.unwrap_or(prefix);
         anyhow::ensure!(known.starts_with(prefix), conflict());
         check_growth(0, known.len(), limit)?;
+        let mut work =
+            AlignmentBudget(64 * (1 + known.len() + self.deltas.len() + self.anchors.len()));
+        let ceiling = limit.min(1024 * 1024);
+        let Some(first) = self.witness(
+            published.len(),
+            known,
+            terminal.is_some(),
+            ceiling,
+            &mut work,
+        )?
+        else {
+            // 单条推定路径超限不证明所有解释都超限；仍在实际保留预算内核对是否有更短的证据。
+            return self
+                .shorter(published.len(), known, ceiling, &mut work)?
+                .context("model reasoning byte limit exceeded");
+        };
+        // 有全文时供应商决定起点；只有缺失全文才排除所有更短的解释，避免局部去重仍多回放正文。
+        if terminal.is_some() || first.len() == known.len() {
+            return Ok(first);
+        }
+        Ok(self
+            .shorter(published.len(), known, first.len() - 1, &mut work)?
+            .unwrap_or(first))
+    }
+
+    fn witness(
+        &self,
+        published: usize,
+        known: &str,
+        full: bool,
+        limit: usize,
+        work: &mut AlignmentBudget,
+    ) -> Result<Option<String>> {
         let mut text = known.to_owned();
-        let mut positions = vec![0, published.len()];
+        let mut positions = vec![0, published];
         let mut anchors = self.anchors.iter().copied().peekable();
         let mut offset = 0;
         let mut fallback = None;
         // 不枚举各个起点的组合。若异常重复文本仍产生过多相同可达位置，比较成本按保留的输入线性封顶。
-        let mut work = 64 * (1 + known.len() + self.deltas.len() + self.anchors.len());
         while offset < self.deltas.len() {
             while let Some((_, pos)) = anchors.next_if(|(at, _)| *at == offset) {
                 positions.push(pos);
                 positions.push(0);
             }
+            work.take(positions.len())?;
             positions.sort_unstable();
             positions.dedup();
             let end = anchors.peek().map_or(self.deltas.len(), |(at, _)| *at);
@@ -83,23 +132,22 @@ impl Pending {
             for pos in positions.drain(..) {
                 let rest = &text.as_bytes()[pos..];
                 let overlap = rest.len().min(run.len());
-                work = work.checked_sub(1 + overlap).ok_or(ProviderProtocolError {
-                    message: "reasoning alignment exceeds work budget",
-                    reason: "reasoning_alignment_limit",
-                })?;
+                work.take(1 + overlap)?;
                 if rest[..overlap] != run.as_bytes()[..overlap] {
                     continue;
                 }
                 if overlap == run.len() {
                     next.push(pos + run.len());
-                } else if terminal.is_none() {
+                } else if !full {
                     // 缺少终态原文时优先采用已有字节，不凭相同前缀额外制造一份正文。
                     extension = Some(extension.map_or(overlap, |prior: usize| prior.max(overlap)));
                 }
             }
             if let Some(common) = extension {
                 if next.is_empty() {
-                    check_growth(text.len(), run.len() - common, limit)?;
+                    if run.len() - common > limit - text.len() {
+                        return Ok(None);
+                    }
                     text.push_str(&run[common..]);
                     next.push(text.len());
                 } else {
@@ -109,15 +157,129 @@ impl Pending {
             } else if next.is_empty() {
                 let (length, start) = fallback.ok_or_else(conflict)?;
                 let tail = &self.deltas[start..];
-                check_growth(length, tail.len(), limit)?;
+                if tail.len() > limit - length {
+                    return Ok(None);
+                }
                 text.truncate(length);
                 text.push_str(tail);
-                return Ok(text);
+                return Ok(Some(text));
             }
             positions = next;
             offset = end;
         }
-        Ok(text)
+        Ok(Some(text))
+    }
+
+    fn shorter(
+        &self,
+        published: usize,
+        base: &str,
+        ceiling: usize,
+        work: &mut AlignmentBudget,
+    ) -> Result<Option<String>> {
+        // 各候选共享已知前缀，只保留不同的待证后缀及其可达游标；相同正文合并。没有比上界更短的候选即可停止。
+        let mut states = vec![(String::new(), vec![0, published])];
+        let mut anchors = self.anchors.iter().copied().peekable();
+        let mut offset = 0;
+        while offset < self.deltas.len() && !states.is_empty() {
+            let mut origins = Vec::new();
+            while let Some((_, pos)) = anchors.next_if(|(at, _)| *at == offset) {
+                origins.push(pos);
+            }
+            if !origins.is_empty() {
+                origins.push(0);
+                work.take(origins.len())?;
+                origins.sort_unstable();
+                origins.dedup();
+            }
+            let end = anchors.peek().map_or(self.deltas.len(), |(at, _)| *at);
+            let run = &self.deltas[offset..end];
+            let multiple = states.len() > 1;
+            let mut next: Vec<(String, Vec<usize>)> = Vec::new();
+            let mut memory = 0usize;
+            let mut put = |s: String, cursors: Vec<usize>| -> Result<()> {
+                memory = memory
+                    .saturating_add(s.capacity() + cursors.capacity() * size_of::<usize>() + 96);
+                anyhow::ensure!(
+                    memory <= areal_protocol::RESPONSE_STRUCTURE_BYTES,
+                    alignment_limit()
+                );
+                next.push((s, cursors));
+                Ok(())
+            };
+            for (suffix, mut cursors) in states {
+                work.take(cursors.len() + origins.len())?;
+                cursors.extend_from_slice(&origins);
+                cursors.sort_unstable();
+                cursors.dedup();
+                let mut unchanged = Vec::new();
+                let mut extend = Vec::new();
+                for pos in cursors {
+                    let length = base.len() + suffix.len();
+                    let common = run.len().min(length - pos);
+                    work.take(1 + common)?;
+                    let n = common.min(base.len().saturating_sub(pos));
+                    if n > 0 && base.as_bytes()[pos..pos + n] != run.as_bytes()[..n] {
+                        continue;
+                    }
+                    let at = pos.saturating_sub(base.len());
+                    if suffix.as_bytes()[at..at + common - n] != run.as_bytes()[n..common] {
+                        continue;
+                    }
+                    if common == run.len() {
+                        unchanged.push(pos + common);
+                    } else if length + run.len() - common <= ceiling {
+                        extend.push(common);
+                    }
+                }
+                let branches = extend.len();
+                let mut owned = Some(suffix);
+                for (i, common) in extend.into_iter().enumerate() {
+                    let mut s = if unchanged.is_empty() && i + 1 == branches {
+                        owned.take().unwrap()
+                    } else {
+                        let prior = owned.as_ref().unwrap();
+                        work.take(prior.len() + 1)?;
+                        prior.clone()
+                    };
+                    work.take(run.len() - common)?;
+                    s.push_str(&run[common..]);
+                    let pos = base.len() + s.len();
+                    put(s, vec![pos])?;
+                }
+                if !unchanged.is_empty() {
+                    put(owned.unwrap(), unchanged)?;
+                }
+            }
+            if multiple && next.len() > 1 {
+                let levels = next.len().ilog2() as usize + 1;
+                work.take(
+                    next.iter()
+                        .map(|(s, _)| s.len() + 1)
+                        .sum::<usize>()
+                        .saturating_mul(levels),
+                )?;
+                next.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                next.dedup_by(|later, earlier| {
+                    if later.0 != earlier.0 {
+                        return false;
+                    }
+                    earlier.1.append(&mut later.1);
+                    true
+                });
+            }
+            states = next;
+            offset = end;
+        }
+        Ok(states
+            .into_iter()
+            .map(|(s, _)| s)
+            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+            .map(|s| {
+                let mut text = base.to_owned();
+                text.push_str(&s);
+                text
+            }))
     }
 }
 
@@ -146,9 +308,8 @@ pub(super) struct ReasoningParts {
 pub(super) enum Update<'a> {
     Added(&'a str),
     Delta(&'a str),
-    PartDone(&'a str),
-    Snapshot(&'a str),
-    Confirm,
+    Full(&'a str),
+    Finalize,
 }
 
 fn check_growth(used: usize, additional: usize, limit: usize) -> Result<()> {
@@ -186,18 +347,6 @@ impl ReasoningParts {
                 entry.insert(ReasoningPart::default())
             }
             Entry::Occupied(entry) => entry.into_mut(),
-        };
-        let update = match update {
-            // part.done 可以先于更完整的 item 快照到达。已有起点或待定增量时，它是新的绝对前缀和续写起点。
-            Update::PartDone(s)
-                if !part.pending.anchors.is_empty()
-                    || !part.pending.deltas.is_empty()
-                    || part.text.starts_with(s) && part.text != s =>
-            {
-                Update::Added(s)
-            }
-            Update::PartDone(s) => Update::Snapshot(s),
-            other => other,
         };
         match update {
             Update::Added(s) => {
@@ -241,10 +390,10 @@ impl ReasoningParts {
                     });
                 }
             }
-            Update::PartDone(_) => unreachable!(),
-            Update::Snapshot(_) | Update::Confirm => {
+            // 明确的 part/item 全文是当前时点的权威边界：只有此前的所有增量都能对齐，才能发布。
+            Update::Full(_) | Update::Finalize => {
                 let terminal = match update {
-                    Update::Snapshot(s) => Some(s),
+                    Update::Full(s) => Some(s),
                     _ => None,
                 };
                 let pending = std::mem::take(&mut part.pending);
@@ -259,7 +408,11 @@ impl ReasoningParts {
                     return Ok(());
                 }
                 let other = self.bytes - part.text.len();
-                let text = pending.resolve(&part.text, terminal, limit.saturating_sub(other))?;
+                let text = pending.resolve(
+                    &part.text,
+                    terminal,
+                    limit.min(1024 * 1024).saturating_sub(other),
+                )?;
                 let delta = &text[part.text.len()..];
                 check_growth(self.bytes, delta.len(), limit)?;
                 if !delta.is_empty() {

@@ -259,6 +259,9 @@ impl Model for SharedModel {
     fn max_request_bytes(&self) -> Option<usize> {
         self.inner.max_request_bytes()
     }
+    async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.inner.may_send_request_delta(thread_id, turn_id).await
+    }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream> {
         self.chat(messages, vec![]).await
     }
@@ -582,6 +585,9 @@ impl Model for ProgressModel {
     }
     fn max_request_bytes(&self) -> Option<usize> {
         self.inner.max_request_bytes()
+    }
+    async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.inner.may_send_request_delta(thread_id, turn_id).await
     }
     fn load(&self) -> Option<ModelLoad> {
         self.inner.load()

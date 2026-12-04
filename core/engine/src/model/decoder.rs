@@ -618,7 +618,7 @@ impl ResponsesDecoder {
                                     id,
                                     rkind,
                                     index,
-                                    Update::Snapshot(
+                                    Update::Full(
                                         part["text"]
                                             .as_str()
                                             .context("reasoning text must be a string")?,
@@ -638,7 +638,7 @@ impl ResponsesDecoder {
                         }
                     }
                 }
-                // 仅当 reasoning 项已被 output_item.done 或终态 output 确认且快照为 null/缺省时，按已确认 item ID 与 part 序号合并已有摘要与密文。
+                // item.done 或终态确认身份即可保留已见密文；正文的歧义仍交给完整 response 终态。
                 if item["encrypted_content"].is_null()
                     && pos.is_none_or(|i| self.contexts.raw(i)["encrypted_content"].is_null())
                     && let Some(cipher) = staged_added
@@ -647,50 +647,6 @@ impl ResponsesDecoder {
                         .filter(|v| !v.is_null())
                 {
                     effective_item.to_mut()["encrypted_content"] = cipher.clone();
-                }
-                for (field, rkind, part_type) in [
-                    ("summary", ReasoningKind::Summary, "summary_text"),
-                    ("content", ReasoningKind::Text, "reasoning_text"),
-                ] {
-                    if !item[field].is_null() {
-                        continue;
-                    }
-                    // 终态只确认 item 身份时，也要结算来自独立 part.added 的正文，不依赖 item.added。
-                    let indices: Vec<_> = self
-                        .reasoning
-                        .stream
-                        .items
-                        .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
-                        .map(|((_, _, idx), _)| *idx)
-                        .collect();
-                    for idx in indices {
-                        self.reasoning_part(id, rkind, idx, Update::Confirm, output)?;
-                    }
-                    let old = pos.and_then(|i| self.contexts.raw(i)[field].as_array());
-                    let mut rebuilt: Option<Vec<Value>> = None;
-                    for ((_, _, idx), part) in self
-                        .reasoning
-                        .stream
-                        .items
-                        .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
-                        .filter(|(_, part)| part.confirmed)
-                    {
-                        let prior = old.and_then(|parts| parts.get(*idx));
-                        if let Some(prior) = prior {
-                            anyhow::ensure!(prior["type"] == part_type, reasoning::conflict());
-                            if prior["text"].as_str() == Some(part.text.as_str()) {
-                                continue;
-                            }
-                        }
-                        let parts = rebuilt.get_or_insert_with(|| old.cloned().unwrap_or_default());
-                        if parts.len() <= *idx {
-                            parts.resize_with(*idx + 1, || json!({"type":part_type,"text":""}));
-                        }
-                        parts[*idx]["text"] = json!(part.text);
-                    }
-                    if let Some(parts) = rebuilt {
-                        effective_item.to_mut()[field] = Value::Array(parts);
-                    }
                 }
             }
             _ => {
@@ -748,6 +704,55 @@ impl ResponsesDecoder {
         }
     }
 
+    fn finalize_reasoning(&mut self, item: &mut Value, output: &mut Vec<ModelEvent>) -> Result<()> {
+        let id = item["id"]
+            .as_str()
+            .context("reasoning item missing ID")?
+            .to_owned();
+        for (field, rkind, part_type) in [
+            ("summary", ReasoningKind::Summary, "summary_text"),
+            ("content", ReasoningKind::Text, "reasoning_text"),
+        ] {
+            // 只有最终选出的原生项可回放；中途 item.done 即使确认身份，null 也不裁决待定增量。
+            let indices: Vec<_> = self
+                .reasoning
+                .stream
+                .items
+                .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
+                .map(|((_, _, idx), _)| *idx)
+                .collect();
+            for idx in indices {
+                self.reasoning_part(&id, rkind, idx, Update::Finalize, output)?;
+            }
+            let old = item[field].as_array();
+            let mut rebuilt: Option<Vec<Value>> = None;
+            for ((_, _, idx), part) in self
+                .reasoning
+                .stream
+                .items
+                .range((id.to_owned(), rkind, 0)..=(id.to_owned(), rkind, usize::MAX))
+                .filter(|(_, part)| part.confirmed)
+            {
+                let prior = old.and_then(|parts| parts.get(*idx));
+                if let Some(prior) = prior {
+                    anyhow::ensure!(prior["type"] == part_type, reasoning::conflict());
+                    if prior["text"].as_str() == Some(part.text.as_str()) {
+                        continue;
+                    }
+                }
+                let parts = rebuilt.get_or_insert_with(|| old.cloned().unwrap_or_default());
+                if parts.len() <= *idx {
+                    parts.resize_with(*idx + 1, || json!({"type":part_type,"text":""}));
+                }
+                parts[*idx]["text"] = json!(part.text);
+            }
+            if let Some(parts) = rebuilt {
+                item[field] = Value::Array(parts);
+            }
+        }
+        Ok(())
+    }
+
     fn complete_response_output(
         &mut self,
         response: &Value,
@@ -759,7 +764,20 @@ impl ResponsesDecoder {
                 self.record_item(item, None, output)?;
             }
         }
-        let contexts = self.contexts.finish(items);
+        let mut contexts = self.contexts.finish(items);
+        let limit = self.retain_limit.unwrap_or(MAX_SSE_BYTES);
+        let mut retained = 0;
+        for item in &mut contexts {
+            if item["type"] == "reasoning" {
+                self.finalize_reasoning(item, output)?;
+            }
+            let bytes = response_output::json_bytes(item)?;
+            anyhow::ensure!(
+                bytes <= MAX_SSE_BYTES && bytes <= limit.saturating_sub(retained),
+                "model response byte limit exceeded"
+            );
+            retained += bytes;
+        }
         let mut calls = Vec::new();
         for item in contexts.iter().filter(|i| i["type"] == "function_call") {
             if !item["status"].is_null() && item["status"] != "completed" {
@@ -874,17 +892,18 @@ impl ResponsesDecoder {
         update: Update<'_>,
         output: &mut Vec<ModelEvent>,
     ) -> Result<()> {
-        if matches!(update, Update::Delta(s) | Update::Added(s) | Update::PartDone(s) if !s.is_empty())
-        {
-            self.progress = true;
-        }
+        let may_buffer = matches!(update, Update::Delta(s) | Update::Added(s) if !s.is_empty());
+        let before = output.len();
         self.reasoning.stream.accept(
             (item_id, kind, index),
             update,
             &mut self.shape,
             self.retain_limit.unwrap_or(MAX_SSE_BYTES),
             output,
-        )
+        )?;
+        // 可见 delta 已是本帧的实质进展；仅为待结算且尚未展示的非空内容补进展信号。
+        self.progress |= may_buffer && output.len() == before;
+        Ok(())
     }
 
     fn feed(&mut self, bytes: &[u8]) -> Result<Vec<ModelEvent>> {
@@ -1000,7 +1019,7 @@ impl ResponsesDecoder {
                 } else if kind.ends_with(".delta") {
                     Update::Delta(text)
                 } else {
-                    Update::PartDone(text)
+                    Update::Full(text)
                 };
                 self.reasoning_part(
                     event["item_id"]
@@ -2007,6 +2026,94 @@ mod tests {
                     terminal_outcome(&outcome.unwrap_err()).unwrap().source,
                     "provider_stream"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn item_done_without_text_waits_for_the_actual_final_snapshot() {
+        let added = json!({"type":"response.output_item.added","output_index":0,"item":{
+            "type":"reasoning","id":"r","summary":[{"type":"summary_text","text":"A"}]}});
+        let delta = json!({"type":"response.reasoning_summary_text.delta","item_id":"r","summary_index":0,"delta":"ABA"});
+        let item = |summary: Value| json!({"type":"reasoning","id":"r","summary":summary});
+        let opened =
+            json!({"type":"response.output_item.done","output_index":0,"item":item(Value::Null)});
+        let text = |events: &[ModelEvent]| {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    ModelEvent::ReasoningDelta { delta, .. } => Some(delta.as_str()),
+                    _ => None,
+                })
+                .collect::<String>()
+        };
+        for expected in ["ABA", "AABA"] {
+            let mut d = Decoder::Responses(ResponsesDecoder::default());
+            let mut events = Vec::new();
+            for frame in [&added, &delta, &opened] {
+                events.extend(d.feed(response_frame(frame.clone()).as_bytes()).unwrap());
+            }
+            let visible = text(&events);
+            assert!("ABA".starts_with(&visible) && "AABA".starts_with(&visible));
+            let terminal = item(json!([{"type":"summary_text","text":expected}]));
+            let frame = json!({"type":"response.completed","response":{"status":"completed","output":[terminal]}});
+            events.extend(d.feed(response_frame(frame).as_bytes()).unwrap());
+            assert!(d.finish().unwrap().is_empty());
+            assert_eq!(text(&events), expected);
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e,ModelEvent::ProviderContext(v) if v["items"][0]==terminal))
+            );
+        }
+    }
+
+    #[test]
+    fn completed_part_text_checks_prior_deltas_before_releasing_a_tool() {
+        let call = json!({"type":"function_call","id":"tool","call_id":"call","name":"echo","arguments":"{}","status":"completed"});
+        let reasoning = |summary: Value| json!({"type":"reasoning","id":"r","summary":summary});
+        for wrapper in [false, true] {
+            for done in ["A", "AX"] {
+                let complete = if wrapper {
+                    json!({"type":"response.reasoning_summary_part.done","item_id":"r","summary_index":0,
+                        "part":{"type":"summary_text","text":done}})
+                } else {
+                    json!({"type":"response.reasoning_summary_text.done","item_id":"r","summary_index":0,"text":done})
+                };
+                let frames = [
+                    json!({"type":"response.output_item.done","output_index":1,"item":call}),
+                    json!({"type":"response.output_item.added","output_index":0,"item":reasoning(json!([{"type":"summary_text","text":"A"}]))}),
+                    json!({"type":"response.reasoning_summary_text.delta","item_id":"r","summary_index":0,"delta":"X"}),
+                    complete,
+                    json!({"type":"response.completed","response":{"status":"completed","output":[reasoning(Value::Null),call]}}),
+                ];
+                let mut decoder = Decoder::Responses(ResponsesDecoder::default());
+                let mut events = Vec::new();
+                let result = frames
+                    .into_iter()
+                    .try_for_each(|f| -> anyhow::Result<()> {
+                        events.extend(decoder.feed(response_frame(f).as_bytes())?);
+                        if let Some(err) = decoder.take_pending_error() {
+                            return Err(err);
+                        }
+                        Ok(())
+                    })
+                    .and_then(|()| decoder.finish());
+                let dispatched = events
+                    .iter()
+                    .filter(|e| matches!(e, ModelEvent::ToolCall(_)))
+                    .count();
+                if done == "A" {
+                    assert_eq!(
+                        terminal_outcome(&result.unwrap_err()).unwrap().source,
+                        "provider_stream"
+                    );
+                    assert_eq!(dispatched, 0);
+                } else {
+                    assert!(result.unwrap().is_empty());
+                    assert_eq!(dispatched, 1);
+                    assert!(events.iter().any(|e| matches!(e,ModelEvent::ProviderContext(v) if v["items"][0]["summary"][0]["text"]=="AX")));
+                }
             }
         }
     }

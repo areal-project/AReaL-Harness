@@ -579,6 +579,9 @@ impl Model for MeteredModel {
     fn max_request_bytes(&self) -> Option<usize> {
         self.inner.max_request_bytes()
     }
+    async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.inner.may_send_request_delta(thread_id, turn_id).await
+    }
     fn load(&self) -> Option<ModelLoad> {
         self.inner.load()
     }
@@ -777,6 +780,9 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl Model for Known {
+        async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+            (thread_id, turn_id) == ("thread-a", "turn-a")
+        }
         fn supports_quoted_summary_retry(&self) -> bool {
             true
         }
@@ -883,6 +889,9 @@ mod tests {
         let configured = nested.configure(&Default::default()).unwrap();
         let switched = configured.share_capacity(Arc::new(Known));
         assert!(switched.supports_quoted_summary_retry());
+        assert!(switched.may_send_request_delta("thread-a", "turn-a").await);
+        assert!(!switched.may_send_request_delta("thread-a", "turn-b").await);
+        assert!(!switched.may_send_request_delta("thread-b", "turn-a").await);
         for purpose in [RequestPurpose::Solve, RequestPurpose::Summary] {
             let mut stream = switched
                 .chat_for(vec![Message::text("user", "work")], vec![], purpose)
