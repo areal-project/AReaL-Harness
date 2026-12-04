@@ -44,6 +44,36 @@ async function readPrivate(path) {
   }
 }
 
+/**
+ * 读取并校验 host/desktop-build.json；仅文件不存在（ENOENT）返回 null，
+ * 损坏 JSON、JSON null 或缺少非空 generation/identity 字段均视为无效记录并抛错。
+ * @param {string} path
+ */
+async function readActiveBuildRecord(path) {
+  let file;
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
+      throw new Error("应用交接记录权限无效");
+    const active = JSON.parse(await file.readFile("utf8"));
+    if (
+      !isObject(active) ||
+      typeof active.generation !== "string" ||
+      !active.generation ||
+      typeof active.identity !== "string" ||
+      !active.identity
+    )
+      throw new Error("应用构建状态记录无效");
+    return active;
+  } catch (error) {
+    if (hasCode(error, "ENOENT")) return null;
+    throw error;
+  } finally {
+    await file?.close();
+  }
+}
+
 /** @param {string} binary */
 async function digest(binary) {
   const hash = createHash("sha256");
@@ -371,9 +401,10 @@ async function readCleanGenerationStop(home, record, { liveSuccessor = false } =
  */
 async function readSettledDesktopHandoff(home, record) {
   if (!record || record.phase !== "stopping") return null;
-  const active = await readPrivate(join(home, "host", "desktop-build.json")).catch(() => null);
-  if (!isObject(active) || typeof active.generation !== "string" || !active.generation) return null;
-  if (active.generation === record.generation) return null;
+  const active = await readActiveBuildRecord(join(home, "host", "desktop-build.json")).catch(
+    () => null,
+  );
+  if (!active || active.generation === record.generation) return null;
   const settled = active.settledHandoff;
   if (
     !isObject(settled) ||
@@ -800,7 +831,7 @@ async function ensureDesktopHost(client, options) {
           (await readSettledDesktopHandoff(options.home, record));
         if (cleanSuccessorStop) {
           const backend = await client.request("backend.status", {}).catch(() => null);
-          const active = await readPrivate(activePath);
+          const active = await readActiveBuildRecord(activePath);
           if (
             backend?.owned === false &&
             (!active ||
@@ -959,7 +990,7 @@ async function ensureDesktopHost(client, options) {
     if (client.hello.executableDigest === targetDigest) {
       // 只有复用当前产物才需要确认无 Node 后端；旧 Host 仍由原停止回执安全退役。
       const backend = await client.request("backend.status", {});
-      const active = await readPrivate(activePath);
+      const active = await readActiveBuildRecord(activePath);
       if (
         backend.owned === false &&
         (!active ||

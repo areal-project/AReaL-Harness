@@ -823,19 +823,25 @@ test("stopping handoff with missing receipt defers safely when a live successor 
   });
   await writeFile(path, persisted, { mode: 0o600 });
 
-  // 损坏的 desktop-build.json 不得被当作缺失并覆盖放行。
-  await writeFile(activePath, "{malformed", { mode: 0o600 });
-  await assert.rejects(
-    ensureDesktopHost(f.client, {
-      ...f.options,
-      allowDeferred: true,
-      source: { profile: "p", coreHome: f.home, legacyServiceHome: f.home },
-    }),
-    SyntaxError,
-  );
-  assert.equal(await readFile(activePath, "utf8"), "{malformed");
+  // 损坏或结构无效的 desktop-build.json 不得被当作缺失并覆盖放行。
+  for (const [invalidContent, expectedError] of [
+    ["{malformed", SyntaxError],
+    ["{}", /应用构建状态记录无效/],
+    ["null", /应用构建状态记录无效/],
+  ]) {
+    await writeFile(activePath, invalidContent, { mode: 0o600 });
+    await assert.rejects(
+      ensureDesktopHost(f.client, {
+        ...f.options,
+        allowDeferred: true,
+        source: { profile: "p", coreHome: f.home, legacyServiceHome: f.home },
+      }),
+      expectedError,
+    );
+    assert.equal(await readFile(activePath, "utf8"), invalidContent);
+    f.client.close();
+  }
   await rm(activePath);
-  f.client.close();
 
   // 存在存活目标继任 Host 时：既不执行无 host.lock 的删除，也允许待迁移配置正常完成接入并持久化已结算证明。
   f.client.sourceState = async () => ({
@@ -879,6 +885,15 @@ test("stopping handoff with missing receipt defers safely when a live successor 
   await assert.rejects(access(path), { code: "ENOENT" });
   const activeAfterCleanRestart = JSON.parse(await readFile(activePath, "utf8"));
   assert.equal(activeAfterCleanRestart.settledHandoff, undefined);
+
+  // 普通接入路径遇到结构无效的 desktop-build.json 同样必须拒绝并保留原文件。
+  f.client.close();
+  await writeFile(activePath, "{}", { mode: 0o600 });
+  await assert.rejects(
+    ensureDesktopHost(f.client, { ...f.options, allowDeferred: true }),
+    /应用构建状态记录无效/,
+  );
+  assert.equal(await readFile(activePath, "utf8"), "{}");
 });
 
 test("offline unconfirmed handoff without clean stop or with missing UNKNOWN/generation proof refuses auto-heal and supports locked recovery", async (t) => {
