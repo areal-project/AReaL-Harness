@@ -116,6 +116,7 @@ const { projectHostReceipt } = require("./host-lifecycle.cjs");
 const desktopKind = (kind) => kind === "stopDesktop" || kind === "updateDesktop";
 const originalDesktopMessage =
   "旧停止记录缺少可核查的操作身份。请在原版本检查并结束后台，再打开当前版本。";
+const offlineHandoffMessage = "旧后台已停止，上次切换未完成。可重启后台继续，项目和历史不变。";
 /** @param {Pick<import("./service-control.cjs").LifecycleResponse,"phase"|"targets"> & {desktopExit?:unknown}} operation */
 const needsOriginalCheck = (operation) =>
   operation.phase === "admissionUnconfirmed" ||
@@ -171,18 +172,24 @@ function lifecycleProjection() {
   const latest = operations.at(-1);
   const legacy =
     this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2);
+  const offlineHandoff = !legacy && !this.status.connected && this.offlineHandoff;
+  const recovery = legacy
+    ? {
+        canRecover: false,
+        projects: [],
+        message: originalDesktopMessage,
+      }
+    : offlineHandoff
+      ? {
+          canRecover: true,
+          projects: [],
+          message: offlineHandoffMessage,
+        }
+      : undefined;
   return {
     supported: this.status.lifecycle?.version === 2,
     operations,
-    ...(legacy
-      ? {
-          recovery: {
-            canRecover: false,
-            projects: [],
-            message: originalDesktopMessage,
-          },
-        }
-      : {}),
+    ...(recovery ? { recovery } : {}),
     ...((latest ?? legacy)
       ? (latest ?? {
           phase: "admissionUnconfirmed",

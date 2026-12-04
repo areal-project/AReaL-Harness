@@ -11,6 +11,8 @@ const { HostClient } = require("../packages/client/node/host-client.cjs");
 const {
   ensureDesktopHost,
   desktopBuildIdentity,
+  inspectOfflineDesktopHandoff,
+  clearOfflineDesktopHandoff,
 } = require("../packages/client/node/desktop-upgrade.cjs");
 const binary = resolve(process.env.AREAL_CORE_BIN || "../../target/debug/areal");
 
@@ -746,4 +748,206 @@ test("explicit cancel rejects mismatched expectedTarget before writing or dispat
   );
   assert.equal(stops, 0);
   await assert.rejects(access(path), { code: "ENOENT" });
+});
+
+test("stopping handoff with missing receipt auto-heals when same generation completed a clean stop offline", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  const hostId = f.client.hostId;
+  const executableDigest = f.client.hello.executableDigest;
+  // 模拟另一笔权威停止请求干净关闭同代 Host（如退出应用时触发的 cancel stop）。
+  const actualStop = await f.client.stop(randomUUID(), f.original.generation, "cancel");
+  assert.equal(actualStop.state, "completed");
+  f.client.close();
+  await waitFor(() => !alive(f.original.pid), "original fixture Host did not exit");
+
+  const path = join(f.home, "host/desktop-upgrade.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      version: 1,
+      requestId: randomUUID(),
+      hostId,
+      generation: f.original.generation,
+      pid: f.original.pid,
+      targetDigest: executableDigest,
+      targetIdentity: f.options.buildIdentity,
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+  // 此时不应被视为需要人工确认的离线阻塞。
+  assert.equal(await inspectOfflineDesktopHandoff(f.home), null);
+  await (
+    await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
+  )();
+  assert.equal(f.client.hostId, hostId);
+  assert.notEqual(f.client.generation, f.original.generation);
+  assert.equal(
+    JSON.parse(await readFile(join(f.home, "host/desktop-build.json"), "utf8")).identity,
+    f.options.buildIdentity,
+  );
+  await assert.rejects(access(path), { code: "ENOENT" });
+});
+
+test("stopping handoff with missing receipt auto-heals when a successor Host already acknowledged the clean stop", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  const hostId = f.client.hostId;
+  const executableDigest = f.client.hello.executableDigest;
+  const actualStop = await f.client.stop(randomUUID(), f.original.generation, "cancel");
+  assert.equal(actualStop.state, "completed");
+  f.client.close();
+  await waitFor(() => !alive(f.original.pid), "original fixture Host did not exit");
+
+  // 模拟另一入口（如定时任务或 CLI）已拉起继任 Host。
+  await f.client.connectOrStart(f.home, binary, { waitForLock: true });
+  const successorGeneration = f.client.generation;
+  assert.notEqual(successorGeneration, f.original.generation);
+  f.client.close();
+
+  const path = join(f.home, "host/desktop-upgrade.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      version: 1,
+      requestId: randomUUID(),
+      hostId,
+      generation: f.original.generation,
+      pid: f.original.pid,
+      targetDigest: executableDigest,
+      targetIdentity: f.options.buildIdentity,
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+  await (
+    await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
+  )();
+  assert.equal(f.client.hostId, hostId);
+  assert.equal(f.client.generation, successorGeneration);
+  await assert.rejects(access(path), { code: "ENOENT" });
+});
+
+test("offline unconfirmed handoff without clean stop refuses auto-heal and supports explicit recovery", async (t) => {
+  const f = await fixture(t);
+  await f.client.connect(f.home);
+  const hostId = f.client.hostId;
+  const executableDigest = f.client.hello.executableDigest;
+  // 先用真实 Host 在线场景验证 clearOfflineDesktopHandoff 绝不会在后台存活时误清记录。
+  const missingRequestId = randomUUID();
+  const path = join(f.home, "host/desktop-upgrade.json");
+  const handoffRecord = {
+    version: 1,
+    requestId: missingRequestId,
+    hostId,
+    generation: f.original.generation,
+    pid: f.original.pid,
+    targetDigest: executableDigest,
+    targetIdentity: f.options.buildIdentity,
+    phase: "stopping",
+    strategy: "ifIdle",
+  };
+  await writeFile(path, JSON.stringify(handoffRecord), { mode: 0o600 });
+  f.client.close();
+  await assert.rejects(
+    clearOfflineDesktopHandoff(f.home, {
+      requestId: missingRequestId,
+      hostId,
+      generation: f.original.generation,
+    }),
+    (error) => error?.code === "DESKTOP_HANDOFF_HOST_ALIVE",
+  );
+  assert.equal(await inspectOfflineDesktopHandoff(f.home), null);
+
+  // 停掉旧 Host 并模拟崩溃/未检未知结果：service-run.json 仍标为 active=true 且 stop.json 含 uninspectedUnknown=1。
+  await f.client.connect(f.home);
+  const actualStop = await f.client.stop(randomUUID(), f.original.generation, "cancel");
+  f.client.close();
+  await waitFor(() => !alive(f.original.pid), "original fixture Host did not exit");
+  await writeFile(
+    join(f.home, "host/stop.json"),
+    JSON.stringify({
+      ...actualStop,
+      projects: [
+        {
+          projectId: "p-unknown",
+          serviceId: "000000000000000000000001",
+          serviceGeneration: "g-unknown",
+          requestId: randomUUID(),
+          dispatch: "started",
+          receipt: {
+            version: 1,
+            requestId: "mismatch",
+            projectId: "p-unknown",
+            serviceId: "000000000000000000000001",
+            serviceGeneration: "g-unknown",
+            strategy: "cancel",
+            state: "completed",
+            lifecycle: {
+              executionOutcomes: { uninspectedUnknown: 1 },
+              settled: { allowed: false, reasons: ["unknown"] },
+            },
+          },
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(f.home, "host/service-run.json"),
+    JSON.stringify({
+      active: true,
+      managed: false,
+      pid: f.original.pid,
+      acknowledgedStopRequestId: null,
+      crashes: [],
+      crashLoopStopped: false,
+      lastExitKind: "unexpectedRestart",
+    }),
+    { mode: 0o600 },
+  );
+
+  await assert.rejects(
+    ensureDesktopHost(f.client, { ...f.options, allowDeferred: true }),
+    (error) =>
+      /应用交接结果尚未确认/.test(error?.message || "") &&
+      error?.code === "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE" &&
+      error?.handoff?.requestId === missingRequestId &&
+      error?.handoff?.hostId === hostId &&
+      error?.handoff?.generation === f.original.generation,
+  );
+  // 阻塞记录必须保留，并可通过 inspectOfflineDesktopHandoff 探测。
+  assert.deepEqual(await inspectOfflineDesktopHandoff(f.home), {
+    requestId: missingRequestId,
+    hostId,
+    generation: f.original.generation,
+    phase: "stopping",
+  });
+  // 身份不匹配时拒绝清理。
+  await assert.rejects(
+    clearOfflineDesktopHandoff(f.home, {
+      requestId: randomUUID(),
+      hostId,
+      generation: f.original.generation,
+    }),
+    (error) => error?.code === "DESKTOP_HANDOFF_CHANGED",
+  );
+  // 用户确认后按原身份安全清理并重新拉起新后台。
+  assert.deepEqual(
+    await clearOfflineDesktopHandoff(f.home, {
+      requestId: missingRequestId,
+      hostId,
+      generation: f.original.generation,
+    }),
+    { cleared: true },
+  );
+  await assert.rejects(access(path), { code: "ENOENT" });
+  await (
+    await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true })
+  )();
+  assert.equal(f.client.hostId, hostId);
+  assert.notEqual(f.client.generation, f.original.generation);
 });

@@ -96,6 +96,8 @@ class SharedCoreBackend {
     this.controlCorrupt = false;
     this.controlForeign = false;
     this.unidentifiedStop = false;
+    /** @type {{requestId:string,hostId:string,generation:string,phase?:string}|null} */
+    this.offlineHandoff = null;
     /** @type {string|null|undefined} */
     this.lifecycleError = undefined;
     /** @type {{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',message?:string}|undefined} */
@@ -845,6 +847,7 @@ class SharedCoreBackend {
         await this.importNativeCloud(source.sourceId).catch(() => {});
       }
       this.lifecycleError = null;
+      this.offlineHandoff = null;
       trace?.advance("complete_upgrade");
       await completeUpgrade();
       this.backendUpdate = completeUpgrade.deferred
@@ -857,6 +860,23 @@ class SharedCoreBackend {
     } catch (error) {
       this.closeNativeBrowser();
       this.status.connected = false;
+      if (
+        record(error) &&
+        error.code === "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE" &&
+        record(error.handoff) &&
+        typeof error.handoff.requestId === "string" &&
+        typeof error.handoff.hostId === "string" &&
+        typeof error.handoff.generation === "string"
+      ) {
+        this.offlineHandoff = {
+          requestId: error.handoff.requestId,
+          hostId: error.handoff.hostId,
+          generation: error.handoff.generation,
+          ...(typeof error.handoff.phase === "string" ? { phase: error.handoff.phase } : {}),
+        };
+      } else {
+        this.offlineHandoff = null;
+      }
       throw error;
     } finally {
       this.setStartupStage(undefined);
@@ -1452,6 +1472,7 @@ class SharedCoreBackend {
   async recoverBackend() {
     if (this.recoveryInFlight) return this.recoveryInFlight;
     this.recoveryInFlight = (async () => {
+      const hadOfflineHandoff = Boolean(this.offlineHandoff);
       await this.checkLifecycle();
       if (this.unidentifiedStop || (this.status.stopReport && this.status.lifecycle?.version !== 2))
         throw Object.assign(new Error(lifecycleControl.originalDesktopMessage), {
@@ -1461,6 +1482,19 @@ class SharedCoreBackend {
       if (!pending.length && this.hostReferences.size) {
         if (this.hostRecoveryState().recovery === "check")
           throw new Error("原 Host 操作仍待确认，请继续检查原请求；不会重发");
+        await this.init();
+        return { recovered: true };
+      }
+      if (!pending.length && !this.status.connected && (this.offlineHandoff || hadOfflineHandoff)) {
+        if (this.offlineHandoff) {
+          if (!this.options.hostHome) throw new Error("后台目录尚未配置");
+          const { clearOfflineDesktopHandoff } = require("@areal/client/desktop-upgrade");
+          const expected = this.offlineHandoff;
+          await clearOfflineDesktopHandoff(this.options.hostHome, expected);
+          this.offlineHandoff = null;
+          this.lifecycleError = null;
+          this.onChange();
+        }
         await this.init();
         return { recovered: true };
       }
@@ -1508,6 +1542,12 @@ class SharedCoreBackend {
       this.connectionState = this.hostRecoveryState();
     for (const reference of Array.from(this.lifecycleReferences.values()))
       await this.readLifecycle(reference);
+    if (this.offlineHandoff && !this.status.connected && this.options.hostHome) {
+      const { inspectOfflineDesktopHandoff } = require("@areal/client/desktop-upgrade");
+      this.offlineHandoff = await inspectOfflineDesktopHandoff(this.options.hostHome).catch(
+        () => this.offlineHandoff,
+      );
+    }
     this.lifecycleError = null;
     this.onChange();
     return this.lifecycleProjection();

@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "@areal/ui";
 import { HostPrerequisiteGuide } from "../HostPrerequisiteGuide.js";
 import { useEffect, useState, type ReactNode } from "react";
 import startupIcon from "../../../app/assets/icon-1024.png";
@@ -67,6 +68,8 @@ export function StartupScreen({
     state.connection?.message;
   const [slowHint, setSlowHint] = useState(false);
   const [copiedDiagnostic, setCopiedDiagnostic] = useState(false);
+  const [recoverConfirmOpen, setRecoverConfirmOpen] = useState(false);
+  const canRecoverOffline = state.lifecycle?.recovery?.canRecover === true;
   const copyStartupSummary = () => {
     const summary = buildMinimalRedactedSummary({
       surface: "startup",
@@ -105,6 +108,9 @@ export function StartupScreen({
     const timer = window.setTimeout(() => setSlowHint(true), 3000);
     return () => window.clearTimeout(timer);
   }, [failed]);
+  useEffect(() => {
+    if (!canRecoverOffline) setRecoverConfirmOpen(false);
+  }, [canRecoverOffline]);
   const showRecoveryActions = actionable || delayed || slowHint;
   const showQuitAction = services.capabilities?.native !== false && (actionable || delayed);
   const hasRetryView = failed && state.restoration.failed;
@@ -149,6 +155,9 @@ export function StartupScreen({
                       {t(delayed ? "startup.delayed" : "startup.elapsedHint")}
                     </p>
                   )}
+                  {actionable && canRecoverOffline && (
+                    <p className="startup-hint">{t("startup.recoverHint")}</p>
+                  )}
                   <div className="startup-actions">
                     {hasRetryView && (
                       <Button variant="default" size="sm" disabled={busy} onClick={onRetry}>
@@ -157,15 +166,25 @@ export function StartupScreen({
                     )}
                     {hasBackendAction && (
                       <>
+                        {canRecoverOffline && (
+                          <Button
+                            variant={hasRetryView ? "outline" : "default"}
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => setRecoverConfirmOpen(true)}
+                          >
+                            {t("startup.recover")}
+                          </Button>
+                        )}
                         <Button
-                          variant={hasRetryView ? "outline" : "default"}
+                          variant={hasRetryView || canRecoverOffline ? "outline" : "default"}
                           size="sm"
                           disabled={busy}
                           onClick={() => onBackendAction(reconnect ? "reconnect" : "check")}
                         >
                           {t(reconnect ? "startup.reconnect" : "startup.check")}
                         </Button>
-                        {state.lifecycle?.recovery && (
+                        {state.lifecycle?.recovery && !canRecoverOffline && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -203,6 +222,24 @@ export function StartupScreen({
                 <SettingsDisclosure title={t("recovery.details")}>
                   <pre>{details}</pre>
                 </SettingsDisclosure>
+              )}
+              {canRecoverOffline && (
+                <ConfirmDialog
+                  open={recoverConfirmOpen}
+                  onOpenChange={setRecoverConfirmOpen}
+                  tone="warning"
+                  title={t("startup.recoverConfirmTitle")}
+                  description={t("startup.recoverConfirmDescription")}
+                  impact={t("startup.recoverConfirmImpact")}
+                  confirmLabel={t("startup.recoverConfirmAction")}
+                  cancelLabel={t("startup.recoverConfirmCancel")}
+                  pending={busy}
+                  pendingLabel={t("startup.recoverConfirmPending")}
+                  onConfirm={() => {
+                    setRecoverConfirmOpen(false);
+                    onBackendAction("recover");
+                  }}
+                />
               )}
             </>
           )}

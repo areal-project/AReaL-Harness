@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { createServer } = require("node:net");
 const { once } = require("node:events");
-const { mkdir, realpath, writeFile, readFile, chmod } = require("node:fs/promises");
+const { mkdir, realpath, writeFile, readFile, chmod, rm } = require("node:fs/promises");
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const { join } = require("node:path");
 const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
@@ -2416,4 +2416,71 @@ test("deferred startup uses read-only attachExisting without running source init
     kind: "busy",
     message: "后台任务仍在运行",
   });
+});
+
+test("offline unconfirmed handoff surfaces recoverable lifecycle projection and recovers on explicit confirmation", async (t) => {
+  const f = await fixture(t);
+  const desktopUpgrade = require("../packages/client/node/desktop-upgrade.cjs");
+  const requestId = randomUUID();
+  const handoffPath = join(f.hostHome, "host/desktop-upgrade.json");
+  await writeFile(
+    handoffPath,
+    JSON.stringify({
+      version: 1,
+      requestId,
+      hostId: f.hostId,
+      generation: f.generation,
+      pid: 999999,
+      targetDigest: "a".repeat(64),
+      targetIdentity: "test-build",
+      phase: "stopping",
+      strategy: "ifIdle",
+    }),
+    { mode: 0o600 },
+  );
+  // 移除 host.json，使 offline 探测看到真实 ENOENT。
+  await rm(join(f.hostHome, "host/host.json"), { force: true });
+
+  const originalEnsure = desktopUpgrade.ensureDesktopHost;
+  const originalIdentity = desktopUpgrade.desktopBuildIdentity;
+  t.after(() => {
+    desktopUpgrade.ensureDesktopHost = originalEnsure;
+    desktopUpgrade.desktopBuildIdentity = originalIdentity;
+  });
+  desktopUpgrade.desktopBuildIdentity = async () => "test-build";
+  desktopUpgrade.ensureDesktopHost = async () => {
+    throw Object.assign(new Error("应用交接结果尚未确认，请重新打开应用继续恢复"), {
+      code: "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE",
+      handoff: {
+        requestId,
+        hostId: f.hostId,
+        generation: f.generation,
+        phase: "stopping",
+      },
+    });
+  };
+  f.backend.options = {
+    ...f.backend.options,
+    binary: "/synthetic/areal",
+    guiProfile: f.profile,
+    harnessHome: f.hostHome,
+  };
+  f.backend.prerequisiteCheck = async () => {};
+  await assert.rejects(f.backend.initializeHostBackend(), {
+    code: "DESKTOP_HANDOFF_UNCONFIRMED_OFFLINE",
+  });
+  const projection = f.backend.lifecycleProjection();
+  assert.equal(projection.recovery?.canRecover, true);
+  assert.deepEqual(projection.recovery?.projects, []);
+
+  let initCount = 0;
+  f.backend.init = async () => {
+    initCount++;
+    f.backend.status = { connected: true };
+  };
+  assert.deepEqual(await f.backend.recoverBackend(), { recovered: true });
+  assert.equal(initCount, 1);
+  assert.equal(f.backend.offlineHandoff, null);
+  assert.equal(f.backend.lifecycleProjection().recovery, undefined);
+  await assert.rejects(readFile(handoffPath, "utf8"), { code: "ENOENT" });
 });

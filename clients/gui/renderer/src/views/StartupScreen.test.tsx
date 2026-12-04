@@ -9,6 +9,12 @@ import { StartupScreen } from "./StartupScreen.js";
 
 function renderStartup(overrides?: {
   connection?: { state: "connecting" | "ready" | "unavailable"; stage?: string; message?: string };
+  lifecycle?: {
+    supported: boolean;
+    operations: [];
+    recovery?: { canRecover: boolean; message: string; projects: [] };
+  };
+  lifecycleBlocked?: boolean;
   failed?: boolean;
   refreshing?: boolean;
   delayed?: boolean;
@@ -19,8 +25,8 @@ function renderStartup(overrides?: {
       services: { capabilities: { mutations: true, native: true, settings: [] } } as never,
       state: {
         connection: overrides?.connection ?? { state: "connecting", stage: "host" },
-        lifecycle: undefined,
-        lifecycleBlocked: false,
+        lifecycle: overrides?.lifecycle,
+        lifecycleBlocked: overrides?.lifecycleBlocked ?? false,
         delayed: overrides?.delayed ?? false,
         restoration: {
           failed: overrides?.failed ?? false,
@@ -85,4 +91,20 @@ it("renders settings view with back button when settingsPage is active during st
   });
   expect(html).toContain("startup.back");
   expect(html).toContain("SettingsBody");
+});
+
+it("prominently shows offline recovery hint and action when lifecycle recovery is available", () => {
+  const html = renderStartup({
+    connection: { state: "unavailable", message: "handoff unconfirmed" },
+    lifecycle: {
+      supported: false,
+      operations: [],
+      recovery: { canRecover: true, message: "recoverable offline handoff", projects: [] },
+    },
+    lifecycleBlocked: true,
+  });
+  expect(html).toContain("startup.failed");
+  expect(html).toContain("startup.recoverHint");
+  expect(html).toContain("startup.recover");
+  expect(html).toContain("startup.check");
 });

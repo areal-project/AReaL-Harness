@@ -673,6 +673,34 @@ export const commonMessages = {
   "startup.check": { "zh-CN": "检查后台", en: "Check backend" },
   "startup.reconnect": { "zh-CN": "重新连接后台", en: "Reconnect backend" },
   "startup.recover": { "zh-CN": "恢复后台…", en: "Recover backend…" },
+  "startup.recoverHint": {
+    "zh-CN": "旧后台已停止，上次切换未完成。可重启后台继续，项目和历史不变。",
+    en: "The previous backend stopped before handoff finished. Restart it to continue; projects and history are safe.",
+  },
+  "startup.recoverConfirmTitle": {
+    "zh-CN": "重启应用后台",
+    en: "Restart app backend",
+  },
+  "startup.recoverConfirmDescription": {
+    "zh-CN": "旧后台已停止，但上次切换未留下完成记录。重启后台会清理该记录并启动新后台。",
+    en: "The previous backend is no longer running, but the last handoff did not finish. Restarting clears that record and starts a fresh backend.",
+  },
+  "startup.recoverConfirmImpact": {
+    "zh-CN": "项目、历史和设置都会保留。如果此前仍有运行中的任务，启动后请检查其结果。",
+    en: "Your projects, history, and settings are preserved. If tasks were running before, check their results after startup.",
+  },
+  "startup.recoverConfirmAction": {
+    "zh-CN": "重启后台",
+    en: "Restart backend",
+  },
+  "startup.recoverConfirmCancel": {
+    "zh-CN": "暂不处理",
+    en: "Keep waiting",
+  },
+  "startup.recoverConfirmPending": {
+    "zh-CN": "正在重启后台…",
+    en: "Restarting backend…",
+  },
   "startup.quit": { "zh-CN": "退出应用", en: "Quit app" },
   "startup.back": { "zh-CN": "返回加载界面", en: "Back to loading" },
   "startup.projectStartFailed": {
