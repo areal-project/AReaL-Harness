@@ -83,12 +83,29 @@ export async function scanDirectoryForSecretLeak(dir, secretValue) {
   return { checked: true, leaked: leakedFiles.length > 0, filesScanned, leakedFiles };
 }
 
+/** 解析 --scenarios 参数（默认 1,2,3,4），支持按需运行子集 */
+export function parseScenarioSelection(raw) {
+  if (raw === undefined || raw === null || raw === "" || raw === true) {
+    return [1, 2, 3, 4];
+  }
+  const items = String(raw)
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n));
+  const unique = [...new Set(items)].filter((n) => n >= 1 && n <= 4).sort((a, b) => a - b);
+  if (unique.length === 0 || unique.length !== new Set(String(raw).split(",").map((s) => s.trim()).filter(Boolean)).size) {
+    throw new Error(`Invalid --scenarios '${raw}' (expected comma-separated numbers in 1..4)`);
+  }
+  return unique;
+}
+
 /** 根据模式构造 launch 参数与场景提示词，纯函数便于单测覆盖 */
 export function buildScenarioPlan(flags) {
   const modelMode = flags["model-mode"] ?? (flags["live-config"] || flags["live-endpoint"] ? "live" : "fixture");
   if (!["fixture", "live"].includes(modelMode)) {
     throw new Error(`Unsupported --model-mode '${modelMode}' (expected 'fixture' or 'live')`);
   }
+  const scenarios = parseScenarioSelection(flags.scenarios);
   const launchArgs = ["launch", "--mode", "web"];
   if (modelMode === "live") {
     if (!flags["live-config"] && !flags["live-endpoint"]) {
@@ -132,11 +149,12 @@ export function buildScenarioPlan(flags) {
 
   return {
     modelMode,
+    scenarios,
     launchArgs,
     prompts,
     timeouts:
       modelMode === "live"
-        ? { approvalMs: 90_000, settleMs: 180_000, streamStartMs: 45_000 }
+        ? { approvalMs: 90_000, settleMs: 180_000, streamStartMs: 60_000 }
         : { approvalMs: 45_000, settleMs: 60_000, streamStartMs: 20_000 },
   };
 }
@@ -154,6 +172,8 @@ async function main() {
   let sessionPath = null;
   let session = null;
   let browser = null;
+  let page = null;
+  let activeThreadId = null;
   const externalTempFiles = [];
 
   const report = {
@@ -248,7 +268,7 @@ async function main() {
       colorScheme: "dark",
     });
     await context.addInitScript(recordToasts);
-    const page = await context.newPage();
+    page = await context.newPage();
     page.setDefaultTimeout(30_000);
 
     page.on("pageerror", (err) => {
@@ -421,6 +441,7 @@ async function main() {
         const b = document.querySelector('button[aria-label="在项目 demo 中新建对话"]');
         return b instanceof HTMLButtonElement && !b.disabled;
       },
+      undefined,
       { timeout: 30_000 },
     );
     await createBtn.click({ force: true });
@@ -439,10 +460,16 @@ async function main() {
 
     const input = page.getByTestId("chat-input").first();
     const mathFile = join(session.projectDir, "src/math.ts");
+    async function resolveThreadId() {
+      const id = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+      if (id) activeThreadId = id;
+      return activeThreadId;
+    }
 
     // =========================================================================
     // 剧本 1：multi-step-tool-approval（多步工具 + 权限审批 + 磁盘与 Core 对账）
     // =========================================================================
+    if (plan.scenarios.includes(1)) {
     currentStep = "01-multi-step-tool-approval";
     const s1Start = performance.now();
     const beforeS1 = await snapBefore("s1-send-tool-edit");
@@ -482,24 +509,24 @@ async function main() {
         extraTruth: { diskHasClampBeforeApproval: diskBeforeApprove.includes("clamp") },
       });
 
-      // 支持真实模型连续触发多次审批（最多 5 次）
+      // 支持真实模型在整轮执行期间连续触发多次审批（最多 6 次，直至本轮完成）
       let approvalsHandled = 0;
-      while (approvalsHandled < 5) {
+      const settleDeadline = Date.now() + plan.timeouts.settleMs;
+      while (Date.now() < settleDeadline) {
         const visible = await approvalLocator.first().isVisible().catch(() => false);
-        if (!visible) break;
-        await approvalLocator.first().getByRole("button", { name: /允许/ }).first().click();
-        approvalsHandled += 1;
-        await page.waitForTimeout(400);
+        if (visible && approvalsHandled < 6) {
+          await approvalLocator.first().getByRole("button", { name: /允许/ }).first().click();
+          approvalsHandled += 1;
+          await page.waitForTimeout(400);
+          continue;
+        }
         const settled = await page.evaluate(() => {
           const running = document.querySelector('[role="img"][aria-label="运行中"]');
           const completed = document.querySelectorAll('[data-turn-status="completed"]').length;
           return !running && completed >= 1;
         });
         if (settled) break;
-        await approvalLocator
-          .first()
-          .waitFor({ timeout: 4000 })
-          .catch(() => {});
+        await page.waitForTimeout(500);
       }
       recordInvariant("multi-step-tool-approval", "approval-handled", approvalsHandled >= 1, {
         approvalsHandled,
@@ -516,10 +543,11 @@ async function main() {
         const completed = document.querySelectorAll('[data-turn-status="completed"]').length;
         return !running && completed >= 1;
       },
+      undefined,
       { timeout: plan.timeouts.settleMs },
     );
 
-    const threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+    const threadId = await resolveThreadId();
     const diskAfterApprove = await readFile(mathFile, "utf8");
     recordInvariant(
       "multi-step-tool-approval",
@@ -571,25 +599,34 @@ async function main() {
       sawApproval,
       threadId,
     });
+    }
 
     // =========================================================================
     // 剧本 2：slow-stream-concurrency（慢流式上滑不回弹 + 排队 + Side Chat + 刷新对账）
     // =========================================================================
+    if (plan.scenarios.includes(2)) {
     currentStep = "02-slow-stream-concurrency";
     const s2Start = performance.now();
+    const turnsBeforeS2 = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length,
+    );
+    const expectedMainAfterS2 = turnsBeforeS2 + 2;
     const beforeS2 = await snapBefore("s2-send-slow-stream");
     await input.fill(plan.prompts.slowStream);
     await page.locator('button[aria-label="发送"]:not([disabled])').first().waitFor({ timeout: 20_000 });
     await input.press("Enter");
 
-    // 等待流式开始渲染出部分正文
+    // 等待流式开始渲染出部分助手正文（排除用户消息气泡，确保真正命中流式正文输出）
     await page.waitForFunction(
       () => {
         const running = document.querySelector('[role="img"][aria-label="运行中"]');
         const activeTurn = document.querySelector('[data-latest-turn="true"]');
-        const textLen = (activeTurn?.textContent || "").length;
-        return Boolean(running) && textLen > 40;
+        const assistantText = [...(activeTurn?.querySelectorAll(".assistant-message") ?? [])]
+          .map((el) => el.textContent || "")
+          .join("");
+        return Boolean(running) && assistantText.trim().length > 40;
       },
+      undefined,
       { timeout: plan.timeouts.streamStartMs },
     );
 
@@ -610,6 +647,7 @@ async function main() {
             return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 60;
           });
         },
+        undefined,
         { timeout: 8_000 },
       )
       .catch(() => {});
@@ -733,7 +771,12 @@ async function main() {
       "slow-stream-concurrency",
       "mid-stream-composer-queue-accepted",
       queuedRowVisible ||
-        (await page.evaluate(() => document.querySelectorAll('[data-turn-status="completed"]').length >= 3)),
+        (await page.evaluate(
+          (minCompleted) =>
+            document.querySelectorAll('[data-testid="chat-view"] [data-turn-status="completed"]').length >=
+            minCompleted,
+          expectedMainAfterS2,
+        )),
       { queuedRowVisible },
     );
 
@@ -765,9 +808,9 @@ async function main() {
     await page.getByTestId("side-chat-input").fill(plan.prompts.sideChatPrompt);
     await page.getByTestId("side-chat-send").click();
 
-    // 等待主会话（含慢流式 + 排队追问 = 至少 3 轮完成）与侧边对话全部收敛
+    // 等待主会话（含慢流式 + 排队追问）与侧边对话全部收敛
     await page.waitForFunction(
-      () => {
+      (minMainCompleted) => {
         const running = document.querySelectorAll('[role="img"][aria-label="运行中"]').length;
         const mainCompleted = document.querySelectorAll(
           '[data-testid="chat-view"] [data-turn-status="completed"]',
@@ -775,8 +818,9 @@ async function main() {
         const sideCompleted = document.querySelectorAll(
           '[data-testid="side-chat-pane"] [data-turn-status="completed"]',
         ).length;
-        return running === 0 && mainCompleted >= 3 && sideCompleted >= 1;
+        return running === 0 && mainCompleted >= minMainCompleted && sideCompleted >= 1;
       },
+      expectedMainAfterS2,
       { timeout: plan.timeouts.settleMs },
     );
 
@@ -822,17 +866,19 @@ async function main() {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId("areal-workbench").waitFor({ timeout: 30_000 });
     await page.waitForFunction(
-      () => {
+      (minMainCompleted) => {
         const running = document.querySelector('[role="img"][aria-label="运行中"]');
         const completed = document.querySelectorAll(
           '[data-testid="chat-view"] [data-turn-status="completed"]',
         ).length;
-        return !running && completed >= 3;
+        return !running && completed >= minMainCompleted;
       },
+      expectedMainAfterS2,
       { timeout: 30_000 },
     );
     await page.waitForTimeout(1200);
 
+    const threadId = await resolveThreadId();
     const coreMainFinal = JSON.parse(
       runVerifyEnv([
         "core-thread",
@@ -854,7 +900,7 @@ async function main() {
     recordInvariant(
       "slow-stream-concurrency",
       "post-reload-main-core-reconciled",
-      mainTurns.length >= 3 && mainTurns.every((t) => t.status === "completed"),
+      mainTurns.length >= expectedMainAfterS2 && mainTurns.every((t) => t.status === "completed"),
       { threadId, turnCount: mainTurns.length, statuses: mainTurns.map((t) => t.status) },
     );
 
@@ -912,10 +958,12 @@ async function main() {
       sideThreadId,
       sideIndicatorState,
     });
+    }
 
     // =========================================================================
     // 剧本 3：live-approval-reject-and-recover（切到「请求审批」→ 拒绝自纠 → 允许落盘）
     // =========================================================================
+    if (plan.scenarios.includes(3)) {
     currentStep = "03-approval-reject-and-recover";
     const s3Start = performance.now();
     const permBtn = page.getByRole("button", { name: /^更改权限/ }).first();
@@ -1097,12 +1145,15 @@ async function main() {
       sawApproveCard,
       acceptedWritten: acceptedContent.includes("approved-marker-value"),
     });
+    }
 
     // =========================================================================
     // 剧本 4：live-midstream-pause-and-resume（慢流式途中点暂停 → 无幽灵续写 → 续发恢复）
     // =========================================================================
+    if (plan.scenarios.includes(4)) {
     currentStep = "04-midstream-pause-and-resume";
     const s4Start = performance.now();
+    const inputNow = page.getByTestId("chat-input").first();
     const turnsBeforePause = await page.evaluate(
       () => document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]').length,
     );
@@ -1116,10 +1167,14 @@ async function main() {
       (prevTurns) => {
         const turns = document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]');
         const latest = turns[turns.length - 1];
-        return turns.length > prevTurns && (latest?.textContent || "").length > 40;
+        if (!latest || turns.length <= prevTurns) return false;
+        const assistantText = [...latest.querySelectorAll(".assistant-message")]
+          .map((el) => el.textContent || "")
+          .join("");
+        return assistantText.trim().length > 40;
       },
       turnsBeforePause,
-      { timeout: plan.timeouts.streamStartMs },
+      { timeout: plan.timeouts.settleMs },
     );
 
     const beforePause = await snapBefore("s4-midstream-before-pause");
@@ -1127,6 +1182,7 @@ async function main() {
 
     await page.waitForFunction(
       () => !document.querySelector('[role="img"][aria-label="运行中"]'),
+      undefined,
       { timeout: 25_000 },
     );
     const snapshotAfterPause = await page.evaluate(() => {
@@ -1181,6 +1237,7 @@ async function main() {
       { timeout: plan.timeouts.settleMs },
     );
 
+    const threadId = await resolveThreadId();
     const coreFinalAll = JSON.parse(
       runVerifyEnv([
         "core-thread",
@@ -1194,11 +1251,20 @@ async function main() {
     );
     const finalTurns = coreFinalAll.thread?.turns ?? coreFinalAll.turns ?? [];
     const lastTurnStatus = finalTurns.at(-1)?.status ?? null;
+    const pausedTurnStatus = finalTurns.at(-2)?.status ?? null;
     recordInvariant(
       "live-midstream-pause-and-resume",
       "resumed-turn-completed-in-core",
-      lastTurnStatus === "completed" && finalTurns.length >= 6,
-      { totalTurns: finalTurns.length, statuses: finalTurns.map((t) => t.status) },
+      lastTurnStatus === "completed" &&
+        pausedTurnStatus !== "running" &&
+        finalTurns.length >= turnsBeforePause + 2,
+      {
+        totalTurns: finalTurns.length,
+        turnsBeforePause,
+        pausedTurnStatus,
+        lastTurnStatus,
+        statuses: finalTurns.map((t) => t.status),
+      },
     );
     await captureEvidencePack({
       routeKey: "real-model-resumed-after-pause",
@@ -1215,13 +1281,34 @@ async function main() {
       snapshotLater,
       finalTurnCount: finalTurns.length,
     });
+    }
   } catch (err) {
+    let crashDiagnostics = null;
+    if (page && !page.isClosed()) {
+      const crashPng = join(evidencePacksDir, "crash-state.png");
+      await page.screenshot({ path: crashPng }).catch(() => {});
+      const domState = await page
+        .evaluate(() => {
+          const turns = [...document.querySelectorAll('[data-testid="chat-view"] [data-turn-status]')];
+          const sideTurns = [...document.querySelectorAll('[data-testid="side-chat-pane"] [data-turn-status]')];
+          return {
+            mainTurnStatuses: turns.map((n) => n.getAttribute("data-turn-status")),
+            sideTurnStatuses: sideTurns.map((n) => n.getAttribute("data-turn-status")),
+            approvalCardsVisible: document.querySelectorAll('.decision-card[data-interaction="approval"]').length,
+            runningIndicatorsVisible: document.querySelectorAll('[role="img"][aria-label="运行中"]').length,
+            latestMainTextTail: (turns.at(-1)?.textContent || "").slice(-300),
+            latestSideTextTail: (sideTurns.at(-1)?.textContent || "").slice(-200),
+          };
+        })
+        .catch(() => null);
+      crashDiagnostics = { crashPng, domState };
+    }
     report.findings.push({
       id: `RM-${String(report.findings.length + 1).padStart(3, "0")}`,
       scenario: currentStep,
       severity: "P0",
       oracle: "runtime-exception",
-      detail: { message: err.message, stack: err.stack?.slice(0, 600) },
+      detail: { message: err.message, stack: err.stack?.slice(0, 600), crashDiagnostics },
     });
   } finally {
     await browser?.close().catch(() => {});

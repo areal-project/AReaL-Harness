@@ -3,7 +3,18 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildScenarioPlan, scanDirectoryForSecretLeak } from "./real-model-gui-scenarios.mjs";
+import {
+  buildScenarioPlan,
+  parseScenarioSelection,
+  scanDirectoryForSecretLeak,
+} from "./real-model-gui-scenarios.mjs";
+
+test("parseScenarioSelection supports subset filtering and rejects invalid values", () => {
+  assert.deepEqual(parseScenarioSelection(undefined), [1, 2, 3, 4]);
+  assert.deepEqual(parseScenarioSelection("4,3"), [3, 4]);
+  assert.throws(() => parseScenarioSelection("5"), /Invalid --scenarios/);
+  assert.throws(() => parseScenarioSelection("foo"), /Invalid --scenarios/);
+});
 
 test("buildScenarioPlan defaults to deterministic fixture mode", () => {
   const plan = buildScenarioPlan({});
