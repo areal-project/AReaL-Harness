@@ -154,7 +154,25 @@ For broader **exploratory GUI bug discovery** beyond P0 happy paths (all Setting
   --strict
 ```
 
-Outputs `hunter-report.json`, per-step screenshots, Core thread snapshots, and `<evidenceDir>/blind-screens/blind-review-manifest.json` (pass only `<evidenceDir>/blind-screens/screen-*.png` + each `blindGoal` to a zero-context read-only subagent for L4 review). Automatically runs `verify-env.mjs cleanup` when launched without `--session`.
+Outputs `hunter-report.json`, per-step screenshots, Core thread snapshots, `<evidenceDir>/blind-screens/blind-review-manifest.json`, and standardized **Action-Delta Evidence Packs** under `<evidenceDir>/evidence-packs/manifest.json` (`before`/`after` + clamped 1:1 ROI crops + compact 0-Token Ground Truth Digest + Core/Model-Log reconciliation). Automatically runs `verify-env.mjs cleanup` when launched without `--session`.
+
+To run the **Amnesia Defect Oracle + Read-Only Triage** loop on those packs:
+
+```sh
+# 1. Generate a zero-source-code Oracle brief from collected packs
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/oracle-verdict.mjs prepare-prompt \
+  --packs /tmp/areal-gui-hunter-<runId>/evidence-packs/manifest.json \
+  --out /tmp/areal-gui-hunter-<runId>/oracle-brief.md
+
+# 2. Hand ONLY oracle-brief.md (and its listed PNGs) to a zero-context subagent -> save JSON to oracle-raw.json
+# 3. Validate against 5 defect enums + evidence thresholds, filter noise, merge optional read-only Triage, render report
+.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/oracle-verdict.mjs validate \
+  --packs /tmp/areal-gui-hunter-<runId>/evidence-packs/manifest.json \
+  --input /tmp/areal-gui-hunter-<runId>/oracle-raw.json \
+  --triage /tmp/areal-gui-hunter-<runId>/triage.json \
+  --out /tmp/areal-gui-hunter-<runId>/oracle-validated.json \
+  --markdown /tmp/areal-gui-hunter-<runId>/diagnosis-report.md
+```
 
 ### 6. Existing repo regression harnesses (do not duplicate)
 
@@ -211,7 +229,8 @@ All shipped helper commands live in `.agents/skills/verify-areal-harness/scripts
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs model-log --session <session.json>` | Read outbound local model request metadata |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cleanup --session <session.json>` | Stop owned processes by original identity/PID, delete scratch, preserve evidence |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs [--name <id>] [--evidence <dir>] [--strict-a11y]` | Run end-to-end P0 Conversation & Composer UX Scorecard (functional + Core authority + latency + honesty + axe a11y + visual matrix + cleanup) |
-| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/live-gui-hunter.mjs [--name <id>] [--evidence <dir>] [--session <session.json>] [--strict]` | Run Always-On Oracle exploratory live GUI sweep across Settings/Schedules/Plugins/Approval+Queue/Side Chat 960px hit-test + neutral blind-review screenshots |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/live-gui-hunter.mjs [--name <id>] [--evidence <dir>] [--session <session.json>] [--strict]` | Run Always-On Oracle exploratory live GUI sweep across Settings/Schedules/Plugins/Approval+Queue/Side Chat 960px hit-test + Action-Delta Evidence Packs (`<evidenceDir>/evidence-packs/manifest.json`) |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/oracle-verdict.mjs <prepare-prompt\|validate> --packs <manifest.json> [...]` | Build zero-source-code Defect Oracle brief, enforce 5-enum evidence validation & noise filtering, compute dedup fingerprints, and merge read-only Triage into a Markdown diagnosis report |
 
 ## Feature Map
 

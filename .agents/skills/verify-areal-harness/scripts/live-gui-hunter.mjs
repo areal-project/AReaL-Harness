@@ -16,7 +16,7 @@
  *     [--name <runId>] [--evidence <dir>] [--session <existing-session.json>] [--strict]
  */
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -57,9 +57,11 @@ async function main() {
   const runId = flags.name ?? `hunt-${Date.now().toString(36)}`;
   const outDir = resolve(flags.evidence ?? flags.out ?? join("/tmp", `areal-gui-hunter-${runId}`));
   const blindDir = join(outDir, "blind-screens");
+  const evidencePacksDir = join(outDir, "evidence-packs");
   const strict = Boolean(flags.strict);
   const skipBuildCheck = Boolean(flags["skip-build-check"]);
   await mkdir(blindDir, { recursive: true });
+  await mkdir(evidencePacksDir, { recursive: true });
 
   let ownsSession = false;
   let sessionPath = flags.session ? resolve(flags.session) : null;
@@ -72,14 +74,19 @@ async function main() {
       runVerifyEnv(["launch", "--mode", "web", "--name", runId, "--evidence", outDir]),
     );
     sessionPath = session.sessionFile;
-    doctor = JSON.parse(
-      runVerifyEnv([
-        "doctor",
-        "--session",
-        sessionPath,
-        ...(skipBuildCheck ? ["--skip-build-check"] : []),
-      ]),
-    );
+    try {
+      doctor = JSON.parse(
+        runVerifyEnv([
+          "doctor",
+          "--session",
+          sessionPath,
+          ...(skipBuildCheck ? ["--skip-build-check"] : []),
+        ]),
+      );
+    } catch (doctorErr) {
+      runVerifyEnv(["cleanup", "--session", sessionPath]);
+      throw doctorErr;
+    }
     if (!doctor.passed) {
       runVerifyEnv(["cleanup", "--session", sessionPath]);
       throw new Error(`verify-env doctor failed: ${JSON.stringify(doctor.errors)}`);
@@ -106,6 +113,7 @@ async function main() {
     hostId: session.hostId,
     outDir,
     blindDir,
+    evidencePacksDir,
     doctor,
     steps: [],
     findings: [],
@@ -117,12 +125,23 @@ async function main() {
     },
     axeScans: [],
     coreReconciliations: [],
+    modelLogSummary: null,
     blindScreens: [],
+    evidencePacks: [],
     cleanup: null,
   };
 
   let blindIndex = 0;
+  let packIndex = 0;
+  let beforeSeq = 0;
   let currentStep = "init";
+  let currentTheme = "dark";
+  const lastRuntimeCounts = {
+    pageErrors: 0,
+    consoleErrors: 0,
+    reactWarnings: 0,
+    httpErrors: 0,
+  };
 
   const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
   const browser = await chromium.launch({
@@ -341,9 +360,163 @@ async function main() {
     }, stepName);
   }
 
+  /** 采集动作前快照，用于构造 Before/After 状态差分证据包 */
+  async function snapBefore(slot) {
+    beforeSeq += 1;
+    const slug = slot.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32);
+    const file = join(evidencePacksDir, `before-${String(beforeSeq).padStart(2, "0")}-${slug}.png`);
+    await page.screenshot({ path: file });
+    return file;
+  }
+
+  /** 按视口坐标安全裁剪局部高分辨 ROI（不滚动页面，保留周围遮挡与溢出像素） */
+  async function captureRoiCrops(packId, roiSpecs = []) {
+    const rois = [];
+    const vp = page.viewportSize() ?? { width: 1440, height: 900 };
+    for (const spec of roiSpecs) {
+      const padding = spec.padding ?? 12;
+      const box = await page
+        .evaluate((selector) => {
+          const candidates = [...document.querySelectorAll(selector)];
+          for (const el of candidates) {
+            const style = getComputedStyle(el);
+            if (
+              style.display === "none" ||
+              style.visibility === "hidden" ||
+              parseFloat(style.opacity) === 0
+            ) {
+              continue;
+            }
+            const r = el.getBoundingClientRect();
+            if (r.width >= 20 && r.height >= 20) {
+              return { x: r.x, y: r.y, width: r.width, height: r.height };
+            }
+          }
+          return null;
+        }, spec.selector)
+        .catch(() => null);
+      if (!box) continue;
+      const x = Math.max(0, Math.floor(box.x - padding));
+      const y = Math.max(0, Math.floor(box.y - padding));
+      const right = Math.min(vp.width, Math.ceil(box.x + box.width + padding));
+      const bottom = Math.min(vp.height, Math.ceil(box.y + box.height + padding));
+      const width = right - x;
+      const height = bottom - y;
+      if (width < 24 || height < 24) continue;
+      const roiPath = join(evidencePacksDir, `${packId}-roi-${spec.slot}.png`);
+      await page.screenshot({ path: roiPath, clip: { x, y, width, height } }).catch(() => {});
+      rois.push({
+        slot: spec.slot,
+        label: spec.label ?? spec.slot,
+        file: roiPath,
+        clip: { x, y, width, height },
+      });
+    }
+    return rois;
+  }
+
+  /** 零 Token 客观 DOM/视口真相摘要（不暴露内部源码路径，供失忆 Oracle 交叉核对） */
+  async function collectGroundTruthDigest() {
+    return await page.evaluate(() => {
+      const isVisible = (el) => {
+        const style = getComputedStyle(el);
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          parseFloat(style.opacity) === 0
+        ) {
+          return false;
+        }
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')]
+        .filter(isVisible)
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            label: el.getAttribute("aria-label") || "",
+            rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+          };
+        });
+
+      const headings = [...document.querySelectorAll('h1, h2, h3, h4, [role="heading"]')]
+        .filter(isVisible)
+        .map((el) => (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 15);
+
+      const alertsAndStatus = [
+        ...document.querySelectorAll('[role="alert"], [role="status"], [aria-live]'),
+      ]
+        .filter(isVisible)
+        .map((el) => (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 100))
+        .filter(Boolean)
+        .slice(0, 8);
+
+      // 捕获可见滚动容器中存在明显被藏在视口之外的内容，便于交叉判断“内容被挤出”
+      const scrollableAreas = [];
+      for (const el of document.querySelectorAll("*")) {
+        if (!isVisible(el)) continue;
+        const style = getComputedStyle(el);
+        if (!/(auto|scroll)/.test(style.overflowY)) continue;
+        const hiddenPx = Math.round(el.scrollHeight - el.clientHeight);
+        if (hiddenPx <= 24) continue;
+        const r = el.getBoundingClientRect();
+        scrollableAreas.push({
+          role: el.getAttribute("role") || el.tagName.toLowerCase(),
+          label: (el.getAttribute("aria-label") || "").slice(0, 40),
+          clientHeight: Math.round(el.clientHeight),
+          scrollHeight: Math.round(el.scrollHeight),
+          hiddenPx,
+          visibleRect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+        });
+        if (scrollableAreas.length >= 8) break;
+      }
+
+      const turnNodes = [...document.querySelectorAll("[data-turn-status]")];
+      const turnsByStatus = {};
+      for (const t of turnNodes) {
+        const s = t.getAttribute("data-turn-status") || "unknown";
+        turnsByStatus[s] = (turnsByStatus[s] || 0) + 1;
+      }
+
+      const workbench = document.querySelector('[data-testid="areal-workbench"]');
+      const sidePane = document.querySelector('[data-testid="side-chat-pane"]');
+      const rootTheme =
+        document.documentElement.getAttribute("data-theme") ||
+        (document.documentElement.classList.contains("light") ? "light" : null) ||
+        getComputedStyle(document.documentElement).colorScheme ||
+        "unknown";
+
+      return {
+        rootTheme,
+        dialogs,
+        headings,
+        alertsAndStatus,
+        scrollableAreas,
+        conversationDom: {
+          hasActiveProject: Boolean(workbench?.getAttribute("data-project-id")),
+          hasActiveThread: Boolean(workbench?.getAttribute("data-thread-id")),
+          hasSidePaneVisible: Boolean(sidePane && isVisible(sidePane)),
+          turnsByStatus,
+          approvalCardsVisible: [
+            ...document.querySelectorAll('.decision-card[data-interaction="approval"]'),
+          ].filter(isVisible).length,
+          queueRowsVisible: [...document.querySelectorAll(".composer-queue-row")].filter(isVisible)
+            .length,
+          runningIndicatorsVisible: [
+            ...document.querySelectorAll('[role="img"][aria-label="运行中"]'),
+          ].filter(isVisible).length,
+        },
+      };
+    });
+  }
+
   async function oracleStep(
     stepName,
-    { locale = "zh-CN", axe = false, shot = true, blindGoal = null } = {},
+    { locale = "zh-CN", axe = false, shot = true, blindGoal = null, pack = null } = {},
   ) {
     currentStep = stepName;
     const t0 = performance.now();
@@ -368,6 +541,17 @@ async function main() {
       });
     }
 
+    const runtimeDelta = {
+      newPageErrors: report.runtimeErrors.pageErrors.slice(lastRuntimeCounts.pageErrors),
+      newConsoleErrors: report.runtimeErrors.consoleErrors.slice(lastRuntimeCounts.consoleErrors),
+      newReactWarnings: report.runtimeErrors.reactWarnings.slice(lastRuntimeCounts.reactWarnings),
+      newHttpErrors: report.runtimeErrors.httpErrors.slice(lastRuntimeCounts.httpErrors),
+    };
+    lastRuntimeCounts.pageErrors = report.runtimeErrors.pageErrors.length;
+    lastRuntimeCounts.consoleErrors = report.runtimeErrors.consoleErrors.length;
+    lastRuntimeCounts.reactWarnings = report.runtimeErrors.reactWarnings.length;
+    lastRuntimeCounts.httpErrors = report.runtimeErrors.httpErrors.length;
+
     let axeSummary = null;
     if (axe) {
       const raw = await new AxeBuilder({ page }).analyze();
@@ -391,6 +575,62 @@ async function main() {
         violations,
       };
       report.axeScans.push(axeSummary);
+    }
+
+    // 构造标准 Action-Delta Evidence Pack（供失忆 Defect Oracle 判案）
+    const effectivePack =
+      pack ??
+      (blindGoal
+        ? {
+            routeKey: stepName,
+            goal: blindGoal,
+            performed: `进入视图 ${stepName}`,
+          }
+        : null);
+    if (effectivePack) {
+      packIndex += 1;
+      const packId = `EP-${String(packIndex).padStart(2, "0")}`;
+      const afterPath = join(evidencePacksDir, `${packId}-after.png`);
+      if (shotFile) {
+        await copyFile(join(outDir, shotFile), afterPath);
+      } else {
+        await page.screenshot({ path: afterPath });
+      }
+      const rois = await captureRoiCrops(packId, effectivePack.roiSpecs ?? []);
+      const digest = await collectGroundTruthDigest();
+      report.evidencePacks.push({
+        packId,
+        routeKey: effectivePack.routeKey ?? stepName,
+        stepName,
+        viewport: { width: layout.viewport.vw, height: layout.viewport.vh },
+        theme: currentTheme,
+        action: {
+          goal: effectivePack.goal ?? blindGoal ?? stepName,
+          performed: effectivePack.performed ?? `执行步骤 ${stepName}`,
+        },
+        images: {
+          before: effectivePack.before ?? null,
+          after: afterPath,
+          rois,
+        },
+        groundTruth: {
+          digest,
+          layout: {
+            docOverflowX: layout.docOverflowX,
+            clippedPopups: layout.clippedPopups,
+            offscreenControls: layout.offscreenControls,
+            clippedControls: layout.clippedControls,
+            overlappingSiblings: layout.overlappingSiblings,
+            emptyLabelControls: layout.emptyLabelControls,
+          },
+          uxProblems: ux.problems ?? [],
+          runtimeDelta,
+          axeSeriousOrCritical: axeSummary
+            ? axeSummary.violations.filter((v) => v.impact === "critical" || v.impact === "serious")
+            : null,
+          extraTruth: effectivePack.extraTruth ?? null,
+        },
+      });
     }
 
     if (ux.problems?.length) {
@@ -495,8 +735,14 @@ async function main() {
     await oracleStep("01-pairing-screen", {
       axe: true,
       blindGoal: "第一次在浏览器打开该应用并完成授权连接",
+      pack: {
+        routeKey: "pairing-screen",
+        goal: "第一次在浏览器打开该应用并完成授权连接",
+        performed: "打开应用首页，等待浏览器配对授权指引显示",
+      },
     });
 
+    const beforeHome = await snapBefore("pairing-approve");
     const requestId = (await pending.innerText()).match(/approve ([0-9a-f-]{36})/)[1];
     runVerifyEnv(["approve-web", "--session", sessionPath, requestId]);
     await page.getByText("检查批准状态").click();
@@ -505,6 +751,12 @@ async function main() {
     await oracleStep("02-home-empty-dark-1440", {
       axe: true,
       blindGoal: "刚进入应用主界面，想打开本地代码项目并开始一段 AI 对话",
+      pack: {
+        routeKey: "home-empty-dark",
+        goal: "刚进入应用主界面，想打开本地代码项目并开始一段 AI 对话",
+        performed: "完成配对授权并点击「检查批准状态」进入主工作台",
+        before: beforeHome,
+      },
     });
 
     // 2. 打开种子项目并创建草稿
@@ -536,16 +788,50 @@ async function main() {
     currentStep = "04-composer-popovers";
     const worktreeBtn = page.locator('button[aria-label="新会话工作区"]');
     if (await worktreeBtn.isVisible().catch(() => false)) {
+      const beforeWorktree = await snapBefore("worktree-popover");
       await worktreeBtn.click();
       await page.waitForTimeout(250);
-      await oracleStep("04a-worktree-popover-dark-1440", { axe: true });
+      await oracleStep("04a-worktree-popover-dark-1440", {
+        axe: true,
+        pack: {
+          routeKey: "composer-worktree-popover",
+          goal: "为新建会话选择本地目录或独立 Git Worktree 工作区",
+          performed: "点击输入框下方的「新会话工作区」按钮打开浮层",
+          before: beforeWorktree,
+          roiSpecs: [
+            {
+              slot: "popover",
+              label: "工作区选择弹层",
+              selector: '[data-slot="popover-content"], [role="dialog"], [role="menu"]',
+              padding: 16,
+            },
+          ],
+        },
+      });
       await page.keyboard.press("Escape");
       await page.waitForTimeout(200);
     }
 
+    const beforeModelMenu = await snapBefore("model-menu");
     await page.getByRole("button", { name: /^选择模型/ }).click();
     await page.getByRole("radio", { name: "fixture", exact: true }).waitFor();
-    await oracleStep("04b-model-menu-dark-1440", { axe: true });
+    await oracleStep("04b-model-menu-dark-1440", {
+      axe: true,
+      pack: {
+        routeKey: "composer-model-menu",
+        goal: "在输入框快捷切换本次对话使用的 AI 模型",
+        performed: "点击「选择模型」按钮展开模型列表",
+        before: beforeModelMenu,
+        roiSpecs: [
+          {
+            slot: "menu",
+            label: "模型选择菜单",
+            selector: '[role="menu"], [role="listbox"], [data-slot="popover-content"]',
+            padding: 16,
+          },
+        ],
+      },
+    });
     await page.getByRole("radio", { name: "fixture", exact: true }).click();
     await page.waitForTimeout(150);
 
@@ -555,6 +841,7 @@ async function main() {
     const draftMarker = "DRAFT_KEEP_ME_12345 保持草稿不丢失";
     await input.fill(draftMarker);
 
+    const beforeSettings = await snapBefore("open-settings");
     await page.locator('button[aria-label*="设置"]').first().click();
     const settingsDialog = page.getByRole("dialog", { name: "设置" });
     await settingsDialog.waitFor({ timeout: 10_000 });
@@ -565,6 +852,7 @@ async function main() {
     for (let i = 0; i < navCount; i += 1) {
       const item = navItems.nth(i);
       const label = (await item.innerText()).trim().replace(/\s+/g, " ");
+      const beforeTab = i === 0 ? beforeSettings : await snapBefore(`settings-tab-${i}`);
       await item.click();
       await page.waitForTimeout(200);
       await oracleStep(`05-settings-tab-${i}-${label.slice(0, 12)}`, {
@@ -574,12 +862,47 @@ async function main() {
           : label.includes("外观")
             ? "调整应用的主题颜色、字体大小或界面语言"
             : null,
+        pack: {
+          routeKey: `settings-tab-${i}`,
+          goal: label.includes("模型")
+            ? "在设置中查看并配置可用的 AI 模型与服务商"
+            : label.includes("外观")
+              ? "调整应用的主题颜色、字体大小或界面语言"
+              : `在设置弹窗中查看与配置「${label}」页面内容`,
+          performed: `在设置左侧导航点击「${label}」页签`,
+          before: beforeTab,
+          roiSpecs: [
+            {
+              slot: "dialog",
+              label: `设置弹窗（${label}）`,
+              selector: '[role="dialog"]',
+              padding: 8,
+            },
+          ],
+        },
       });
     }
 
+    const beforeSettingsNarrow = await snapBefore("settings-narrow");
     await page.setViewportSize({ width: 900, height: 760 });
     await page.waitForTimeout(250);
-    await oracleStep("05-settings-narrow-900x760", { axe: true });
+    await oracleStep("05-settings-narrow-900x760", {
+      axe: true,
+      pack: {
+        routeKey: "settings-narrow-900",
+        goal: "在较窄窗口（900x760）下完整查看并操作设置页面",
+        performed: "将窗口尺寸从 1440x900 缩窄至 900x760",
+        before: beforeSettingsNarrow,
+        roiSpecs: [
+          {
+            slot: "dialog",
+            label: "窄屏设置弹窗",
+            selector: '[role="dialog"]',
+            padding: 8,
+          },
+        ],
+      },
+    });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(200);
 
@@ -614,17 +937,41 @@ async function main() {
     currentStep = "06-rail-workspaces";
     const schedulesBtn = page.locator('button[aria-label="定时任务"]');
     if (await schedulesBtn.isVisible().catch(() => false)) {
+      const beforeSchedules = await snapBefore("open-schedules");
       await schedulesBtn.click();
       await page.waitForTimeout(300);
       await oracleStep("06a-scheduled-tasks-dark-1440", {
         axe: true,
         blindGoal: "想查看已有定时任务或创建一个新的定时自动执行任务",
+        pack: {
+          routeKey: "scheduled-tasks",
+          goal: "想查看已有定时任务或创建一个新的定时自动执行任务",
+          performed: "点击左侧导航栏的「定时任务」入口",
+          before: beforeSchedules,
+        },
       });
       const newSchedBtn = page.locator('button[aria-label="新建定时任务"]').first();
       if (await newSchedBtn.isVisible().catch(() => false)) {
+        const beforeSchedEditor = await snapBefore("open-sched-editor");
         await newSchedBtn.click();
         await page.waitForTimeout(300);
-        await oracleStep("06a2-scheduled-task-editor-dark-1440", { axe: true });
+        await oracleStep("06a2-scheduled-task-editor-dark-1440", {
+          axe: true,
+          pack: {
+            routeKey: "scheduled-task-editor",
+            goal: "填写定时任务名称、执行周期与提示词并保存",
+            performed: "点击「新建定时任务」打开任务编辑器",
+            before: beforeSchedEditor,
+            roiSpecs: [
+              {
+                slot: "editor",
+                label: "定时任务编辑器",
+                selector: '[role="dialog"], form',
+                padding: 12,
+              },
+            ],
+          },
+        });
         await page.keyboard.press("Escape");
         await page.waitForTimeout(200);
       }
@@ -632,11 +979,18 @@ async function main() {
 
     const pluginsBtn = page.locator('button[aria-label="插件"]');
     if (await pluginsBtn.isVisible().catch(() => false)) {
+      const beforePlugins = await snapBefore("open-plugins");
       await pluginsBtn.click();
       await page.waitForTimeout(300);
       await oracleStep("06b-plugins-dark-1440", {
         axe: true,
         blindGoal: "想查看当前已安装的插件/扩展或添加新能力",
+        pack: {
+          routeKey: "plugins",
+          goal: "想查看当前已安装的插件/扩展或添加新能力",
+          performed: "点击左侧导航栏的「插件」入口",
+          before: beforePlugins,
+        },
       });
     }
 
@@ -669,13 +1023,56 @@ async function main() {
       axe: true,
       blindGoal:
         "AI 正在请求执行工具权限，同时我刚才又追加了两条排队消息，判断当前系统状态与下一步该点哪里",
+      pack: {
+        routeKey: "approval-double-queue-wide",
+        goal: "AI 正在请求执行工具权限，同时用户追加了两条排队消息，确认审批卡、排队列表与输入框清晰无错位",
+        performed: "发送代码修改请求触发工具权限审批卡，随后在等待审批期间连续追加 2 条排队消息",
+        roiSpecs: [
+          {
+            slot: "approval",
+            label: "权限审批卡片",
+            selector: '.decision-card[data-interaction="approval"]',
+            padding: 16,
+          },
+          {
+            slot: "queue",
+            label: "底部排队与输入区",
+            selector: ".composer-queue",
+            padding: 20,
+          },
+        ],
+      },
     });
 
+    const beforeQueueNarrow = await snapBefore("approval-queue-narrow");
     await page.setViewportSize({ width: 860, height: 720 });
     await page.waitForTimeout(250);
-    await oracleStep("07b-approval-double-queue-narrow-860", { axe: false });
+    await oracleStep("07b-approval-double-queue-narrow-860", {
+      axe: false,
+      pack: {
+        routeKey: "approval-double-queue-narrow",
+        goal: "在 860x720 窄屏下同时展示权限审批卡与 2 条排队消息，无遮挡与溢出",
+        performed: "将窗口尺寸缩窄至 860x720",
+        before: beforeQueueNarrow,
+        roiSpecs: [
+          {
+            slot: "approval",
+            label: "窄屏权限审批卡片",
+            selector: '.decision-card[data-interaction="approval"]',
+            padding: 12,
+          },
+          {
+            slot: "queue",
+            label: "窄屏底部排队区",
+            selector: ".composer-queue",
+            padding: 16,
+          },
+        ],
+      },
+    });
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    const beforeResolveQueue = await snapBefore("resolve-approval-queue");
     await approval.getByRole("button", { name: /允许/ }).first().click();
     await page.getByText("已添加 clamp").first().waitFor({ timeout: 45_000 });
     const queuedApproval = page
@@ -691,7 +1088,15 @@ async function main() {
       },
       { timeout: 60_000 },
     );
-    await oracleStep("07c-after-3-turns-settled", { axe: false });
+    await oracleStep("07c-after-3-turns-settled", {
+      axe: false,
+      pack: {
+        routeKey: "turns-settled-after-queue",
+        goal: "批准第 1 轮工具执行、拒绝第 2 轮工具执行后，全部 3 轮对话正常收敛且不再显示运行中或残留排队",
+        performed: "点击允许第 1 个审批、拒绝第 2 个审批并等待第 3 条排队消息执行完成",
+        before: beforeResolveQueue,
+      },
+    });
 
     // 7. 超长无空格文本压力测试
     currentStep = "08-long-unbroken-text-stress";
@@ -706,10 +1111,26 @@ async function main() {
       },
       { timeout: 45_000 },
     );
-    await oracleStep("08a-long-unbroken-text-1440", { axe: false });
+    await oracleStep("08a-long-unbroken-text-1440", {
+      axe: false,
+      pack: {
+        routeKey: "long-unbroken-text",
+        goal: "发送超长无空格标识符后，消息气泡正确折行，不撑破对话列宽或出现横向滚动条",
+        performed: "发送包含 240+ 字符连续无空格 token 的消息并等待回复完成",
+        roiSpecs: [
+          {
+            slot: "latest-turn",
+            label: "超长文本最新轮次",
+            selector: '[data-turn-status="completed"][data-latest-turn="true"]',
+            padding: 12,
+          },
+        ],
+      },
+    });
 
     // 8. Side Chat + 960px 窄屏可见性与命中测试（回归防护：P0 单栏面板被 .work-surface 遮死）
     currentStep = "09-side-chat";
+    const beforeSideChat = await snapBefore("open-side-chat");
     await input.fill("/side");
     const sideOption = page.getByRole("option", { name: /\/side/ }).first();
     await sideOption.waitFor({ timeout: 10_000 });
@@ -721,6 +1142,20 @@ async function main() {
     await oracleStep("09a-side-chat-open-dark-1440", {
       axe: true,
       blindGoal: "刚打开了右侧的辅助对话栏（Side Chat），判断主对话与侧边对话的边界以及如何使用它",
+      pack: {
+        routeKey: "side-chat-open-wide",
+        goal: "刚打开右侧的辅助对话栏（Side Chat），主对话与侧边对话边界清晰、可直接输入",
+        performed: "在主输入框输入 /side 并选中命令打开 Side Chat 侧栏",
+        before: beforeSideChat,
+        roiSpecs: [
+          {
+            slot: "side-pane",
+            label: "右侧 Side Chat 面板",
+            selector: '[data-testid="side-chat-pane"]',
+            padding: 8,
+          },
+        ],
+      },
     });
 
     await page.getByTestId("side-chat-input").fill("准备一处侧边审查改动");
@@ -738,9 +1173,25 @@ async function main() {
       .locator('[data-turn-status="completed"][data-latest-turn="true"]')
       .filter({ hasText: "准备一处侧边审查改动" })
       .waitFor({ timeout: 45_000 });
-    await oracleStep("09b-side-chat-settled-dark-1440", { axe: false });
+    await oracleStep("09b-side-chat-settled-dark-1440", {
+      axe: false,
+      pack: {
+        routeKey: "side-chat-settled-wide",
+        goal: "在右侧 Side Chat 完成一次带工具审批的独立对话，不影响主对话内容",
+        performed: "在 Side Chat 发送消息、批准工具调用并等待回答完成",
+        roiSpecs: [
+          {
+            slot: "side-pane",
+            label: "完成态 Side Chat 面板",
+            selector: '[data-testid="side-chat-pane"]',
+            padding: 8,
+          },
+        ],
+      },
+    });
 
     // 960px 窄屏单栏面板态：验证 Side Chat 真实可见、未被不透明 .work-surface 遮挡且可命中
+    const beforeSideNarrow = await snapBefore("side-chat-narrow-960");
     await page.setViewportSize({ width: 960, height: 760 });
     await page.waitForTimeout(300);
     const narrowVisibility = await page.evaluate(() => {
@@ -780,11 +1231,27 @@ async function main() {
     await oracleStep("09c-side-chat-narrow-960x760", {
       axe: true,
       blindGoal: "在较窄的 960px 窗口里同时查看主对话和右侧 Side Chat，检查布局、可见性与可读性",
+      pack: {
+        routeKey: "side-chat-narrow-960",
+        goal: "在较窄的 960px 窗口里查看 Side Chat，确认面板真实可见、可点击且不被遮罩遮挡",
+        performed: "在打开 Side Chat 状态下将窗口缩窄至 960x760",
+        before: beforeSideNarrow,
+        roiSpecs: [
+          {
+            slot: "side-pane",
+            label: "960px 窄屏 Side Chat 面板",
+            selector: '[data-testid="side-chat-pane"]',
+            padding: 8,
+          },
+        ],
+        extraTruth: { narrowVisibility },
+      },
     });
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // 9. 通过真实 Settings UI 切换浅色主题并巡检
     currentStep = "10-real-light-theme";
+    const beforeLightSwitch = await snapBefore("switch-light-theme");
     await page.locator('button[aria-label*="设置"]').first().click();
     await settingsDialog.waitFor({ timeout: 10_000 });
     await settingsDialog.locator(".settings-navigation-item", { hasText: "外观" }).click();
@@ -792,6 +1259,7 @@ async function main() {
     const lightRadio = settingsDialog.getByRole("radio", { name: /浅色/ }).first();
     if (await lightRadio.isVisible().catch(() => false)) {
       await lightRadio.click();
+      currentTheme = "light";
       await page.waitForTimeout(250);
     }
     await page.keyboard.press("Escape");
@@ -799,7 +1267,23 @@ async function main() {
       await page.locator('button[aria-label="返回应用"]').click();
     });
     await page.waitForTimeout(300);
-    await oracleStep("10-live-workbench-light-1440", { axe: true });
+    await oracleStep("10-live-workbench-light-1440", {
+      axe: true,
+      pack: {
+        routeKey: "workbench-light-1440",
+        goal: "切换到浅色主题后，主对话与右侧 Side Chat 的文字、代码、气泡与边框全部正确适配浅色对比度，无残留暗色块",
+        performed: "进入「设置 → 外观」选择「浅色」主题并关闭设置弹窗",
+        before: beforeLightSwitch,
+        roiSpecs: [
+          {
+            slot: "side-pane",
+            label: "浅色主题 Side Chat",
+            selector: '[data-testid="side-chat-pane"]',
+            padding: 8,
+          },
+        ],
+      },
+    });
 
     // 10. Core 主/侧 Thread 权威对账
     currentStep = "11-core-reconciliation";
@@ -859,6 +1343,20 @@ async function main() {
         });
       }
     }
+    try {
+      const rawModelLog = JSON.parse(runVerifyEnv(["model-log", "--session", sessionPath]));
+      const entries = Array.isArray(rawModelLog)
+        ? rawModelLog
+        : Array.isArray(rawModelLog.requests)
+          ? rawModelLog.requests
+          : [];
+      report.modelLogSummary = {
+        requestCount: entries.length,
+        modelsUsed: [...new Set(entries.map((e) => e?.model).filter(Boolean))],
+      };
+    } catch {
+      report.modelLogSummary = null;
+    }
   } catch (err) {
     addFinding({
       category: "hunter-crash",
@@ -895,7 +1393,28 @@ async function main() {
       join(blindDir, "blind-review-manifest.json"),
       JSON.stringify(report.blindScreens, null, 2),
     );
-    console.log(JSON.stringify(report.summary));
+    await writeFile(
+      join(evidencePacksDir, "manifest.json"),
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          runId,
+          surface: report.surface,
+          notVerified: report.notVerified,
+          startedAt: report.startedAt,
+          finishedAt: report.finishedAt,
+          authoritativeSummary: {
+            coreReconciliations: report.coreReconciliations,
+            modelLogSummary: report.modelLogSummary,
+            deterministicFindingsCount: report.findings.length,
+          },
+          packs: report.evidencePacks,
+        },
+        null,
+        2,
+      ),
+    );
+    console.log(JSON.stringify({ ...report.summary, evidencePacks: report.evidencePacks.length }));
     if (strict && !report.summary.passed) {
       process.exitCode = 1;
     }
