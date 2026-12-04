@@ -65,11 +65,13 @@ Core 拥有 Thread/Turn/Item 的稳定 ID 与历史。read 不订阅，resume �
 
 分页使用不可变排序键推进，不提供跨页一致快照：并发新建或分类变化仍可能影响后续页。名称、归档、配置和权限读取当前会话状态；查询会等待实际检查的会话锁，但不先复制全部历史或收集重排整个目录。
 
+配置创建、Fork、Side 创建和浏览器附件以身份、方法与 `requestId` 核对原请求。同键并发只提交一次；不同请求只等待相关来源或目标会话。Side 准备期间允许来源状态变化；若归档、授权或容量在提交前失效，拒绝新 Side。排空后的 GC 不会删除尚在提交中的派生快照。
+
 `areal/thread/fork` 的 `anchor:{turnId,boundary}` 必须明确选择 `before` 或 `after`，并使用 `workspaceMode:"sharedCurrent"`。`before` 排除所选轮次及之后的全部历史，包括活动轮次；`after` 只接受已终结轮次。纳入前缀中的失败、中断状态按原样保留；未结算工具或 hook、未经来源核查的工具、hook 或插件 UNKNOWN 返回 `HISTORY_UNRESOLVED`。核查只记录事实，历史 UNKNOWN 不改写为成功。锚点不存在返回 `ANCHOR_NOT_FOUND`，委派 Worker 或 Side 来源返回 `SOURCE_KIND_UNSUPPORTED`，活动轮次的 `after` 返回 `TURN_NOT_TERMINAL`；错误的 `data.reason` 可用于呈现恢复路径。分支只继承对话历史，项目文件仍是当前共享工作区。完整请求与来源元数据见[桌面 API](desktop.md)。
 
 Fork 的模型兼容检查同时接受旧版 Responses 单项上下文与 `areal_response_output` 完整输出封装，按原顺序保留供应商字段。它们只允许 Responses 适配器回放；切换到无法保留该上下文的协议仍返回 `MODEL_CONTEXT_INCOMPATIBLE`，不通过丢弃不透明历史放行。
 
-`features.taskPrepareCreate` 表示 Host 可在 `areal/task/host/ready` 中发送 `prepareCreate: true`。该能力绑定登记的 Host 连接及主体；Host 为 GUI 来源启用目录预约，CLI 来源继续使用原准入。省略时保留原行为。启用后，Core 在定时任务校验之后、持久化与发布之前发送 `areal/task/prepare {intent:"create",requestId,requestDigest,threadId,sourceThreadId?}`。`requestDigest` 为完整规范化创建参数的摘要；Host 以原请求和执行锚点预约目录，冲突或断连会阻止本次创建。已完成原请求直接返回保存的回执，不重复预约。`start` 与 `resume` 回调合同不变。`areal/task/create` 与 `areal/task/draft` 使用现有有界并发槽处理，等待回调时同一连接仍可读取状态并响应回调；已受理写入在连接断开后仍结算原记录。
+`features.taskPrepareCreate` 表示 Host 可在 `areal/task/host/ready` 中发送 `prepareCreate: true`。该能力绑定登记的 Host 连接及主体；Host 为 GUI 来源启用目录预约，CLI 来源继续使用原准入。省略时保留原行为。启用后，Core 在定时任务校验之后、持久化与发布之前发送 `areal/task/prepare {intent:"create",requestId,requestDigest,threadId,sourceThreadId?}`。`requestDigest` 为完整规范化创建参数的摘要；Host 以原请求和执行锚点预约目录，冲突或断连会阻止本次创建。相同主体和请求 ID 的并发创建共用一次准备；其它请求可以并行。准备占用一个 Task 名额并阻止空闲排空，回调返回后须重新核对原 Host 连接、会话权限和准入状态。已完成原请求直接返回保存的回执，不重复预约。`start` 与 `resume` 回调合同不变。`areal/task/create` 与 `areal/task/draft` 使用现有有界并发槽处理，等待回调时同一连接仍可读取状态并响应回调；已受理写入在连接断开后仍结算原记录。
 
 `features.taskDirectoryPreparation` 表示 `areal/thread/start` 支持可选 `prepareTaskDirectory: true`。Host 仅为已核对固定无项目任务工作区归属的任务创建设置它；Core 要求 `cwd` 为工作区的直接子目录（名称最多 128 个 UTF-16 单元，不以点开头，不含路径分隔符），拒绝符号链接和越界。目录在原请求准入后以私有权限创建；查询相同已完成请求不重复创建。省略或 `false` 不改变原请求摘要，也不自动准备目录。
 
@@ -594,10 +596,14 @@ Rust `Limits` 与 `ResolvedCoreConfig` 增加上述实验控制字段及 `comman
 
 `areal/server/status` 返回 `idleForMs`，表示当前执行实例连续无工作的毫秒数。Core 重启、活动工作、持久 thread/turn 的最新变更都会收紧此值；只读观察和连接心跳不延长空闲时间。该字段不作为执行完成的独立凭据。
 
-`areal/server/drain` 新增可选 `idleTimeoutMs`（1–604800000），仅用于 `strategy:"ifIdle"`。Core 在同一准入锁中检查空闲时长和全部生命周期阻塞条件；不满足时拒绝且保持准入开放。满足时关闭新工作准入并执行既有安全排空。控制面必须继续验证排空响应和 writer 隔离凭据，再销毁沙箱。旧客户端省略此字段时行为保持不变；不支持该字段的旧 Core 不能用于自动空闲回收。
+`areal/server/drain` 新增可选 `idleTimeoutMs`（1–604800000），仅用于 `strategy:"ifIdle"`。Core 在准入门外盘点空闲时长、Runtime 与其它资源，随后在门内核对准入代际；盘点期间即使一个新 Turn 已经结束，这份旧证据也不能用于关闭服务；不满足时拒绝且保持准入开放。满足时关闭新工作准入并执行既有安全排空。控制面必须继续验证排空响应和 writer 隔离凭据，再销毁沙箱。旧客户端省略此字段时行为保持不变；不支持该字段的旧 Core 不能用于自动空闲回收。
 ## 工具并发与执行进度
 
-工具执行按注册后端分类，`ToolPolicy.parallelReadCalls` 范围 1–4，默认 1 保留串行；并发性能候选须通过部署显式开启。连续的可信内置 `read_file/fs_read/fs_list/fs_stat/search_files` 可并行；写入、进程输入与游标、协调状态及外部同名工具形成顺序屏障。连续安全区段内按空闲槽滚动补位，遇到屏障必须先排空。匹配调用的全局 hook（精确工具名或 `*`）会使该调用串行；不匹配的全局 hooks 不阻塞读取。本 Turn 插件 hooks 或重复失败门禁仍使整段串行。有限输出额度对可信读取逐调用预留有界收据与参数转义空间，并保留最终交接额度；空闲槽只使用尚未预留的容量，结算后回收未使用部分。余额不足以容纳并行收据时退回串行；不足以执行下一调用时返回未执行交接。收据违反预留约束时停止补位，保留已结算结果。每个调用独立准入、持久化意图和结算，部分失败先收齐在途结果；取消与 UNKNOWN 不自动重放。
+工具执行按注册后端分类，`ToolPolicy.parallelReadCalls` 范围 1–4，默认 1 保留串行；并发性能候选须通过部署显式开启。连续的可信内置 `read_file/fs_read/fs_list/fs_stat/search_files` 可并行；写入、进程输入与游标、协调状态及外部同名工具形成顺序屏障。连续安全区段内按空闲槽滚动补位，遇到屏障必须先排空。匹配调用的全局 hook（精确工具名或 `*`）会使该调用串行；不匹配的全局 hooks 不阻塞读取。本 Turn 有冻结的插件 hooks 时仍保守串行。启用重复失败门禁时，不同工具或参数的独立可信读取仍可重叠；同工具、同 JSON 参数须先等前次结算，已触及门禁的调用单独结算后才可继续。有限输出额度对可信读取逐调用预留有界收据与参数转义空间，并保留最终交接额度；空闲槽只使用尚未预留的容量，结算后回收未使用部分。余额不足以容纳并行收据时退回串行；不足以执行下一调用时返回未执行交接。收据违反预留约束时停止补位，保留已结算结果。每个调用独立准入、持久化意图和结算，部分失败先收齐在途结果；取消与 UNKNOWN 不自动重放。
+
+普通工具的待审批意图与执行资源分开；批准后重新核对原操作再进入执行，等待批准不占叶子执行名额。嵌套程序只取消它拥有的命令；读取已有进程输出时，到期只结束本次观察。收据已确认或能证明尚未提交的取消与已提交、效果未决的 UNKNOWN 分开；不重放原操作。程序内的显式 `readBatch` 与模型顶层读取共用调度窗口、持久化准入顺序和输出预留规则。同一路径的重叠读取若观察到不同文件摘要，隐式自动版本会标记为歧义并要求重新读取或显式传入 `fileVersion`。
+
+对可写委派，若工作区版本无法完整验证（例如 linked worktree），且会话能直接重读原生文件，等模型时不预占整轮独占。首次需写时先取得独占租约、拒绝当前请求及同一回复的尾部。必须在租约内取得新的直接读取回执，并由后续模型请求实际观察到，再基于新证据决定是否写。存储滚动和上下文压缩会保留待确认的冲突回执，随后保留一条合格的新读回执。只有实际携带该 Core 条目工具回执的求解请求返回且响应被接纳，才确认该阶段；旧调用 ID、摘要或被打断的请求都不能解锁。初始就没有独立重读入口，或有已冻结的插件 hooks 时，保留保守隔离。原本可验证的工作区在模型等待期间失去可验证性时，同样丢弃旧版本句柄并要求重读；此时若没有直接读取入口，应交回任务。可改工作区的子任务 hooks 随其原 Turn 结算；未确认交接时不报告资源释放。
 
 隔离 worker 继承父部署的纯 `ToolPolicy`，不复制外部工具、hooks、插件或凭据；父部署存在全局 hooks 时读取宽度保守为 1。订阅适配器保留 Core 的 `parallel_tool_calls` 布尔值，实际执行仍受 Core 屏障约束。
 

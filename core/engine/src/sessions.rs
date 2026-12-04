@@ -18,6 +18,104 @@ fn project_side_capacity(thread: &mut Thread, active: Option<&Active>) {
     }
 }
 
+/// 准备期只保留原 Turn 的容量与冻结配置；父会话锁不随 Runtime 查询带出。
+pub(crate) struct ChildPreparation {
+    parent: Arc<Cell>,
+    parent_cancel: CancellationToken,
+    turn_id: String,
+    session_id: String,
+    goal_owner: Option<areal_protocol::goals::GoalOwner>,
+    hooks: Vec<plugin_hooks::BoundHook>,
+    bindings: tools::Bindings,
+    research: bool,
+    model_owned: bool,
+    slots: Arc<AtomicUsize>,
+}
+
+impl Drop for ChildPreparation {
+    fn drop(&mut self) {
+        self.slots.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+struct PendingScratch(Option<std::path::PathBuf>);
+
+impl Drop for PendingScratch {
+    fn drop(&mut self) {
+        // 准入前只回收本次准备的空目录，不递归删除执行证据。
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_dir(path);
+        }
+    }
+}
+
+pub(super) struct PreparedThread {
+    pub(super) thread: Thread,
+    pub(super) cell: Arc<Cell>,
+    initial: Option<(
+        Turn,
+        CancellationToken,
+        Option<CancellationToken>,
+        OwnedSemaphorePermit,
+    )>,
+    scratch: PendingScratch,
+}
+
+pub(crate) struct ThreadSlot<'a>(&'a Engine);
+
+impl Drop for ThreadSlot<'_> {
+    fn drop(&mut self) {
+        if self
+            .0
+            .pending_thread_creations
+            .fetch_sub(1, Ordering::AcqRel)
+            == 1
+        {
+            self.0.thread_creations_settled.notify_waiters();
+        }
+    }
+}
+
+impl ThreadSlot<'_> {
+    fn publish_locked(self, threads: &mut catalog::ThreadCatalog, cell: &Arc<Cell>) {
+        threads.insert(cell.id.clone(), cell.clone());
+        // 持目录写锁将名额换成可见对象，另一创建者不能少算或重复计算。
+        drop(self);
+    }
+
+    pub(super) async fn publish(self, cell: &Arc<Cell>) {
+        let engine = self.0;
+        self.publish_locked(&mut *engine.threads.write().await, cell);
+    }
+
+    /// rename 后的同步失败仍可能留下第一次提交。只发布同一 UUID 的落盘事实，禁止执行。
+    pub(super) async fn recover(self, cell: &Arc<Cell>, state: &mut State) {
+        if let Ok(saved) = self.0.store.read_thread(&cell.id).await {
+            self.0.desktop.request_index.publish(&saved);
+            state.thread = saved;
+            state.poisoned = true;
+            self.publish(cell).await;
+        }
+    }
+}
+
+impl PreparedThread {
+    pub(super) fn retain_scratch(&mut self) {
+        self.scratch.0 = None;
+    }
+}
+
+impl Active {
+    pub(super) fn child_count(&self) -> usize {
+        self.children.len()
+            + self.isolated_children
+            + self
+                .preparing_children
+                .as_ref()
+                .map_or(0, |slots| slots.load(Ordering::Relaxed))
+    }
+}
+
 impl Engine {
     pub async fn read_blob(&self, id: &str) -> Result<Vec<u8>> {
         self.store
@@ -29,7 +127,7 @@ impl Engine {
     pub async fn create(self: &Arc<Self>, cwd: String) -> Result<Thread> {
         self.mutate(move |engine| async move {
             engine
-                .create_inner(cwd, None, None, Vec::new(), None, None, false)
+                .create_inner(cwd, None, None, Vec::new(), None, None)
                 .await
                 .map(|(thread, _)| thread)
         })
@@ -44,7 +142,7 @@ impl Engine {
     ) -> Result<Thread> {
         self.mutate(move |engine| async move {
             engine
-                .create_inner(cwd, None, None, definitions, Some(host), None, false)
+                .create_inner(cwd, None, None, definitions, Some(host), None)
                 .await
                 .map(|(thread, _)| thread)
         })
@@ -83,21 +181,217 @@ impl Engine {
     pub(crate) async fn create_inner(
         self: &Arc<Self>,
         cwd: String,
-        parent: Option<(&Thread, usize, bool, &[crate::plugin_hooks::BoundHook])>,
-        initial: Option<(Vec<Input>, CancellationToken, Option<CancellationToken>)>,
+        parent: Option<ChildPreparation>,
+        initial: Option<(Vec<Input>, CancellationToken)>,
+        dynamic_tools: Vec<areal_protocol::ToolDefinition>,
+        host: Option<Arc<dyn tools::DynamicToolHost>>,
+        desktop: Option<areal_protocol::desktop::DesktopState>,
+    ) -> Result<(Thread, Option<Turn>)> {
+        self.create_inner_with_slot(cwd, parent, initial, dynamic_tools, host, desktop, None)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_inner_with_slot<'a>(
+        self: &'a Arc<Self>,
+        cwd: String,
+        parent: Option<ChildPreparation>,
+        initial: Option<(Vec<Input>, CancellationToken)>,
+        dynamic_tools: Vec<areal_protocol::ToolDefinition>,
+        host: Option<Arc<dyn tools::DynamicToolHost>>,
+        mut desktop: Option<areal_protocol::desktop::DesktopState>,
+        pre_reserved_slot: Option<ThreadSlot<'a>>,
+    ) -> Result<(Thread, Option<Turn>)> {
+        let _admission = self.tasks.token();
+        // 根创建没有其它执行 owner。与条件停服/配置切换原子登记；慢准备和写盘都在门外。
+        let root_slot = match pre_reserved_slot {
+            Some(slot) => Some(slot),
+            None if parent.is_none() => {
+                let _gate = self.desktop.lifecycle.gate.lock().await;
+                let slot = self.reserve_thread_slot().await?;
+                if let Some(d) = &mut desktop {
+                    self.refresh_live_config_under_gate(&mut d.configuration)?;
+                }
+                Some(slot)
+            }
+            None => None,
+        };
+        let PreparedThread {
+            mut thread,
+            cell,
+            initial,
+            scratch: mut scratch_reservation,
+        } = self
+            .prepare_thread(
+                cwd,
+                parent.as_ref(),
+                initial,
+                dynamic_tools,
+                host,
+                desktop,
+                false,
+                &self.shutdown,
+            )
+            .await?;
+        let thread_id = thread.id.clone();
+        // 只在发布时重新占有父状态。晚到的只读回执不能在新 Turn 中创建子会话。
+        let parent_cell = parent.as_ref().map(|source| source.parent.clone());
+        let mut owner = match parent.as_ref().zip(parent_cell.as_ref()) {
+            Some((source, cell)) => {
+                let state = cell.state.lock().await;
+                if state.poisoned
+                    || state.active.as_ref().is_none_or(|active| {
+                        active.id != source.turn_id || active.sealed || active.cancel.is_cancelled()
+                    })
+                {
+                    return Err(Error::Conflict);
+                }
+                Some(state)
+            }
+            None => None,
+        };
+        let mut guard = cell.state.lock().await;
+        let slot = match root_slot {
+            Some(slot) => slot,
+            None => self.reserve_thread_slot().await?,
+        };
+        if !self.accepting_work()
+            || initial
+                .as_ref()
+                .is_some_and(|(_, cancel, _, _)| cancel.is_cancelled())
+        {
+            return Err(Error::Closed);
+        }
+        if let Err(error) = self.persist(&thread).await {
+            slot.recover(&cell, &mut guard).await;
+            return Err(error);
+        }
+        // drain 关门后在同一目录取快照。如果它先取到目录，未发布的首轮只结算、不执行；
+        // 若我们先提交，drain 一定能看到此 Cell，并在本状态锁之后取消/等待原 Turn。
+        let mut directory = self.threads.write().await;
+        let stopped = initial
+            .as_ref()
+            .is_some_and(|(_, cancel, _, _)| !self.accepting_work() || cancel.is_cancelled());
+        let turn = if stopped {
+            let (mut turn, _, parent_cancel, _permit) = initial.unwrap();
+            drop(directory);
+            turn.status = TurnStatus::Interrupted;
+            turn.error = Some(crate::outcome::interruption(
+                (!self.accepting_work()).then_some(crate::outcome::StopRequest::ServerDrain),
+                self.shutdown.is_cancelled(),
+                parent_cancel
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled),
+            ));
+            turn.started_at = None;
+            turn.completed_at = Some(now());
+            turn.duration_ms = Some(0);
+            turn.trace = Default::default();
+            thread.status = ThreadStatus::Idle;
+            *thread.turns.last_mut().unwrap() = turn.clone();
+            if let Err(error) = self.persist(&thread).await {
+                slot.recover(&cell, &mut guard).await;
+                return Err(error);
+            }
+            guard.thread = thread.clone();
+            slot.publish(&cell).await;
+            Some(turn)
+        } else {
+            slot.publish_locked(&mut directory, &cell);
+            drop(directory);
+            initial.map(|(turn, cancel, parent_cancel, admission)| {
+                self.activate(&cell, &mut guard, &turn, cancel, admission);
+                guard.active.as_mut().unwrap().parent_cancel = parent_cancel;
+                turn
+            })
+        };
+        if let (Some(source), Some(state), Some(turn)) = (&parent, &mut owner, &turn) {
+            let active = state
+                .active
+                .as_mut()
+                .expect("parent locked across child admission");
+            active.children.push(thread_id.clone());
+            if source.model_owned {
+                active.model_children.push(thread_id.clone());
+            }
+            source.parent.emit(
+                "areal/agent/spawned",
+                json!({
+                    "parentThreadId":source.parent.id,"threadId":thread_id,"turnId":turn.id
+                }),
+            );
+        }
+        drop(guard);
+        // 父锁内将预留换成已发布的子任务，不能让并发准入把同一个名额计两遍。
+        drop(parent);
+        drop(owner);
+        scratch_reservation.0 = None;
+        Ok((thread, turn))
+    }
+
+    /// 所有创建入口共用不可见名额。目录读锁保证已发布计数与并发预留代表同一时刻。
+    pub(super) async fn reserve_thread_slot(&self) -> Result<ThreadSlot<'_>> {
+        let threads = self.threads.read().await;
+        if !self.accepting_work() {
+            return Err(Error::Closed);
+        }
+        let available = self.limits.max_threads.saturating_sub(threads.len());
+        self.pending_thread_creations
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |pending| {
+                (pending < available).then(|| pending + 1)
+            })
+            .map_err(|_| Error::Exhausted("thread capacity reached".into()))?;
+        Ok(ThreadSlot(self))
+    }
+
+    pub(crate) async fn wait_thread_creations(&self) {
+        loop {
+            let notified = self.thread_creations_settled.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.pending_thread_creations.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    pub(super) async fn prepare_task_worker_thread(
+        self: &Arc<Self>,
+        cwd: String,
+        desktop: areal_protocol::desktop::DesktopState,
+        cancel: &CancellationToken,
+    ) -> Result<PreparedThread> {
+        self.prepare_thread(
+            cwd,
+            None,
+            None,
+            Vec::new(),
+            None,
+            Some(desktop),
+            true,
+            cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_thread(
+        self: &Arc<Self>,
+        cwd: String,
+        parent: Option<&ChildPreparation>,
+        initial: Option<(Vec<Input>, CancellationToken)>,
         dynamic_tools: Vec<areal_protocol::ToolDefinition>,
         host: Option<Arc<dyn tools::DynamicToolHost>>,
         desktop: Option<areal_protocol::desktop::DesktopState>,
         check_execution: bool,
-    ) -> Result<(Thread, Option<Turn>)> {
-        let _admission = self.tasks.token();
+        prepare_cancel: &CancellationToken,
+    ) -> Result<PreparedThread> {
         if !self.accepting_work() {
             return Err(Error::Closed);
         }
-        let (parent, depth, research, inherited_hooks) = parent.map_or(
-            (None, 0, false, None),
-            |(thread, depth, research, hooks)| (Some(thread), depth + 1, research, Some(hooks)),
-        );
+        let depth = parent.map_or(0, |p| p.parent.depth + 1);
+        let research = parent.is_some_and(|p| p.research);
         if !Path::new(&cwd).is_absolute() {
             return Err(Error::Invalid("cwd must be absolute".into()));
         }
@@ -129,20 +423,11 @@ impl Engine {
         } else {
             desktop
         };
-        let parent_bindings = if let Some(parent) = parent {
-            let cell = self.threads.read().await.get(&parent.id).cloned();
-            if let Some(cell) = cell {
-                Some(cell.bindings.read().await.clone())
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let parent_bindings = parent.map(|p| &p.bindings);
         let bindings = tools::Bindings {
             registry: if research {
                 self.registry.clone().research_only()
-            } else if let Some(bindings) = &parent_bindings {
+            } else if let Some(bindings) = parent_bindings {
                 bindings.registry.clone()
             } else {
                 self.registry
@@ -150,7 +435,7 @@ impl Engine {
                     .map_err(|e| Error::Invalid(e.to_string()))?
             },
             host,
-            schedule_host: parent_bindings.and_then(|bindings| bindings.schedule_host),
+            schedule_host: parent_bindings.and_then(|bindings| bindings.schedule_host.clone()),
         };
         if initial.is_some()
             && !dynamic_tools.is_empty()
@@ -164,21 +449,13 @@ impl Engine {
             conversation: None,
             history_archive: None,
             goals: Default::default(),
-            goal_owner: parent.and_then(|p| {
-                p.goals
-                    .goal
-                    .as_ref()
-                    .filter(|g| g.status == areal_protocol::goals::GoalStatus::Active)
-                    .map(|g| areal_protocol::goals::GoalOwner {
-                        thread_id: p.id.clone(),
-                        goal_id: g.id.clone(),
-                    })
-                    .or_else(|| p.goal_owner.clone())
-            }),
+            goal_owner: parent.and_then(|p| p.goal_owner.clone()),
             desktop,
             id: thread_id.clone(),
-            session_id: parent.map_or(thread_id.clone(), |p| p.session_id.clone()),
-            parent_thread_id: parent.map(|p| p.id.clone()),
+            session_id: parent
+                .as_ref()
+                .map_or_else(|| thread_id.clone(), |p| p.session_id.clone()),
+            parent_thread_id: parent.map(|p| p.parent.id.clone()),
             preview: String::new(),
             name: None,
             name_attempt_turn_id: None,
@@ -200,8 +477,9 @@ impl Engine {
             dynamic_tools,
             toolset_revision: 0,
         };
+        let parent_cancel = parent.map(|p| p.parent_cancel.clone());
         let initial = match initial {
-            Some((input, cancel, parent_cancel)) => {
+            Some((input, cancel)) => {
                 if cancel.is_cancelled() {
                     return Err(Error::Closed);
                 }
@@ -223,26 +501,13 @@ impl Engine {
             }
         }
         // 注册预留容量后释放目录锁；磁盘 I/O 不串行化不同会话。
-        let parent_scratch = match parent {
-            Some(parent) => Some(self.raw_cell(&parent.id).await?.scratch_path.clone()),
-            None => None,
-        };
-        let cell = Cell::new(thread.clone(), depth, bindings, parent_scratch.as_deref());
-        if let Some(hooks) = inherited_hooks
+        let parent_scratch = parent.map(|p| p.parent.scratch_path.as_path());
+        let cell = Cell::new(thread.clone(), depth, bindings, parent_scratch);
+        if let Some(source) = parent
             && !research
         {
-            let _ = cell.hooks.inherited.set(hooks.to_vec());
+            let _ = cell.hooks.inherited.set(source.hooks.clone());
             cell.hooks.child_start.store(true, Ordering::Release);
-        }
-        // Roll back an unadmitted worker's empty directory on error or future
-        // cancellation. Never recursively delete paths or worker evidence.
-        struct PendingScratch(Option<std::path::PathBuf>);
-        impl Drop for PendingScratch {
-            fn drop(&mut self) {
-                if let Some(path) = &self.0 {
-                    let _ = std::fs::remove_dir(path);
-                }
-            }
         }
         let mut scratch_reservation = PendingScratch(None);
         let scratch = self.command_scratch(&cell);
@@ -268,13 +533,22 @@ impl Engine {
             let permissions = self.active_permissions(&cell).await.map_err(|error| {
                 Error::Invalid(format!("child scope preparation failed: {error}"))
             })?;
-            let checked = runtime.client.check_scope(areal_runtime_protocol::CheckScope {
-                parent_scope_id: runtime.command_scope.as_ref().map_or_else(
-                    || runtime.client.info().root_scope_id.clone(),
-                    |scope| scope.scope_id.clone(),
-                ),
-                permissions,
-            }).await.map_err(|error| Error::Invalid(format!(
+            let check = runtime
+                .client
+                .check_scope(areal_runtime_protocol::CheckScope {
+                    parent_scope_id: runtime.command_scope.as_ref().map_or_else(
+                        || runtime.client.info().root_scope_id.clone(),
+                        |scope| scope.scope_id.clone(),
+                    ),
+                    permissions,
+                });
+            let cancel = initial
+                .as_ref()
+                .map_or(prepare_cancel, |(_, token, _, _)| token);
+            let checked = tokio::select! { biased;
+                _ = cancel.cancelled() => return Err(Error::Closed),
+                result = check => result,
+            }.map_err(|error| Error::Invalid(format!(
                 "child execution unavailable before model start: {error}; continue in the parent or use a deployment that supports this scope; do not widen permissions or retry unchanged"
             )))?;
             if !checked.available {
@@ -283,32 +557,12 @@ impl Engine {
                 ));
             }
         }
-        let mut guard = cell.state.lock().await;
-        {
-            // 与 Fork/Side 的未发布持久提交共用容量准入；注册预留后即可释放它。
-            let _creation = self.thread_creation.lock().await;
-            let mut threads = self.threads.write().await;
-            if threads.len() >= self.limits.max_threads {
-                return Err(Error::Exhausted("thread capacity reached".into()));
-            }
-            if !self.accepting_work() {
-                return Err(Error::Closed);
-            }
-            threads.insert(thread_id.clone(), cell.clone());
-        }
-        if let Err(error) = self.persist(&thread).await {
-            self.threads.write().await.remove(&thread_id);
-            return Err(error);
-        }
-        // 子会话与首个 Turn 使用同一次快照和准入；失败不会留下不可启动的空子会话。
-        let turn = initial.map(|(turn, cancel, parent_cancel, admission)| {
-            self.activate(&cell, &mut guard, &turn, cancel, admission);
-            guard.active.as_mut().unwrap().parent_cancel = parent_cancel;
-            turn
-        });
-        drop(guard);
-        scratch_reservation.0 = None;
-        Ok((thread, turn))
+        Ok(PreparedThread {
+            thread,
+            cell,
+            initial,
+            scratch: scratch_reservation,
+        })
     }
 
     pub async fn read(&self, thread_id: &str, include_turns: bool) -> Result<Thread> {
@@ -688,7 +942,7 @@ impl Engine {
         if parent.research || parent.depth >= self.limits.max_agent_depth {
             return Err(Error::Exhausted("agent depth limit reached".into()));
         }
-        if active.children.len() + active.isolated_children >= self.limits.max_children_per_turn {
+        if active.child_count() >= self.limits.max_children_per_turn {
             return Err(Error::Exhausted("parent Turn child limit reached".into()));
         }
         let token = active.cancel.child_token();
@@ -751,48 +1005,68 @@ impl Engine {
                 .configured_model(&configuration.clone().unwrap_or_default())?
                 .capabilities(),
         )?;
+        let cwd = state.thread.cwd.clone();
+        let dynamic_tools = if research {
+            Vec::new()
+        } else {
+            state.thread.dynamic_tools.clone()
+        };
+        let turn_id = active.id.clone();
+        let hooks = active.hooks.clone();
+        let bindings = parent.bindings.read().await.clone();
+        let host = if research {
+            None
+        } else {
+            bindings.host.clone()
+        };
+        let goal_owner = state
+            .thread
+            .goals
+            .goal
+            .as_ref()
+            .filter(|goal| goal.status == areal_protocol::goals::GoalStatus::Active)
+            .map(|goal| areal_protocol::goals::GoalOwner {
+                thread_id: parent.id.clone(),
+                goal_id: goal.id.clone(),
+            })
+            .or_else(|| state.thread.goal_owner.clone());
+        let parent_cancel = active.cancel.clone();
+        let slots = state
+            .active
+            .as_mut()
+            .unwrap()
+            .preparing_children
+            .get_or_insert_with(Default::default)
+            .clone();
+        slots.fetch_add(1, Ordering::Relaxed);
+        let source = ChildPreparation {
+            parent: parent.clone(),
+            parent_cancel,
+            turn_id,
+            hooks,
+            bindings,
+            slots,
+            session_id: state.thread.session_id.clone(),
+            model_owned: model_parent_turn.is_some(),
+            research,
+            goal_owner,
+        };
+        drop(state);
         let (child, turn) = self
             .create_inner(
-                state.thread.cwd.clone(),
-                Some((&state.thread, parent.depth, research, &active.hooks)),
-                Some((input, token, Some(active.cancel.clone()))),
-                if research {
-                    Vec::new()
-                } else {
-                    state.thread.dynamic_tools.clone()
-                },
-                if research {
-                    None
-                } else {
-                    parent.bindings.read().await.host.clone()
-                },
+                cwd,
+                Some(source),
+                Some((input, token)),
+                dynamic_tools,
+                host,
                 configuration.map(|configuration| areal_protocol::desktop::DesktopState {
                     configuration,
                     execution_policy,
                     ..Default::default()
                 }),
-                false,
             )
             .await?;
         let turn = turn.expect("child creation includes its initial turn");
-        state
-            .active
-            .as_mut()
-            .unwrap()
-            .children
-            .push(child.id.clone());
-        if model_parent_turn.is_some() {
-            state
-                .active
-                .as_mut()
-                .unwrap()
-                .model_children
-                .push(child.id.clone());
-        }
-        parent.emit(
-            "areal/agent/spawned",
-            json!({"parentThreadId": parent_id, "threadId": child.id, "turnId": turn.id}),
-        );
         Ok((child, turn))
     }
 

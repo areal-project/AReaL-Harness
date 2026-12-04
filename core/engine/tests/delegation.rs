@@ -23,7 +23,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    sync::Semaphore,
+    sync::{Semaphore, oneshot},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -206,6 +206,39 @@ struct ScopeFixture {
     active_processes: AtomicUsize,
     unavailable: AtomicBool,
     checks: std::sync::Mutex<Vec<Value>>,
+    pause_check: std::sync::Mutex<Option<CheckBarrier>>,
+}
+
+struct CheckBarrier {
+    entered: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+    delivered: oneshot::Sender<()>,
+}
+
+impl ScopeFixture {
+    fn pause_next_check(
+        &self,
+    ) -> (
+        oneshot::Receiver<()>,
+        oneshot::Sender<()>,
+        oneshot::Receiver<()>,
+    ) {
+        let (entered, hit) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        let (delivered, done) = oneshot::channel();
+        assert!(
+            self.pause_check
+                .lock()
+                .unwrap()
+                .replace(CheckBarrier {
+                    entered,
+                    release: held,
+                    delivered
+                })
+                .is_none()
+        );
+        (hit, release, done)
+    }
 }
 
 async fn runtime_with_scope(
@@ -214,12 +247,14 @@ async fn runtime_with_scope(
 ) -> (Arc<Client>, tokio::task::JoinHandle<()>) {
     let (pipe, peer) = tokio::io::duplex(65536);
     let (read, write) = tokio::io::split(pipe);
-    let (reader, mut writer) = tokio::io::split(peer);
+    let (reader, writer) = tokio::io::split(peer);
+    let writer = Arc::new(tokio::sync::Mutex::new(writer));
     let task = tokio::spawn(async move {
         let epoch = uuid::Uuid::new_v4().to_string();
         let root = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
         let mut staged = std::collections::HashMap::<String, Vec<u8>>::new();
         let mut lines = BufReader::new(reader).lines();
+        let mut pending = tokio::task::JoinSet::new();
         while let Some(line) = lines.next_line().await.unwrap() {
             let request: Value = serde_json::from_str(&line).unwrap();
             let method = request["method"].as_str().unwrap();
@@ -287,13 +322,36 @@ async fn runtime_with_scope(
             } else {
                 json!({"id":request["id"],"result":result})
             };
+            if method == "scope.check"
+                && let Some(barrier) = scopes.pause_check.lock().unwrap().take()
+            {
+                // 只扣本次查询的回执；其它请求及父 Turn 的取消/清理仍由这个 Runtime 应答。
+                let writer = writer.clone();
+                pending.spawn(async move {
+                    barrier.entered.send(()).unwrap();
+                    barrier.release.await.unwrap();
+                    writer
+                        .lock()
+                        .await
+                        .write_all(format!("{response}\n").as_bytes())
+                        .await
+                        .unwrap();
+                    barrier.delivered.send(()).unwrap();
+                });
+                continue;
+            }
             writer
+                .lock()
+                .await
                 .write_all(format!("{response}\n").as_bytes())
                 .await
                 .unwrap();
             if method == "connection.close" {
                 break;
             }
+        }
+        while let Some(result) = pending.join_next().await {
+            result.unwrap();
         }
     });
     (Client::connect(read, write).await.unwrap(), task)
@@ -448,6 +506,314 @@ impl Fixture {
         self.engine.shutdown().await;
         self.runtime.shutdown().await.unwrap();
         self.peer.await.unwrap();
+    }
+}
+
+fn spawn_from_parent(f: &Fixture) -> tokio::task::JoinHandle<areal_engine::Result<Value>> {
+    let engine = f.engine.clone();
+    let request = serde_json::from_value(json!({"parentThreadId":f.parent,
+        "input":[{"type":"text","text":"scope-check child"}]}))
+    .unwrap();
+    tokio::spawn(async move { engine.spawn_agent(request).await })
+}
+
+#[tokio::test]
+async fn pending_child_scope_check_keeps_other_turn_and_parent_queue_available() {
+    let f = Fixture::open_with_limits(
+        None,
+        Limits {
+            max_children_per_turn: 1,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let (hit, release, delivered) = f.scopes.pause_next_check();
+    let other = f
+        .engine
+        .create(f.root.path().join("repo").display().to_string())
+        .await
+        .unwrap();
+    let spawn = spawn_from_parent(&f);
+    let timeout = Duration::from_secs(3);
+    tokio::time::timeout(timeout, hit).await.unwrap().unwrap();
+    let queue = || {
+        f.engine.start_durable(
+            "owner".into(),
+            serde_json::from_value(json!({
+                "requestId":"queued-during-child-check", "threadId":f.parent,
+                "input":[{"type":"text","text":"one queued input"}]
+            }))
+            .unwrap(),
+            true,
+        )
+    };
+    let ((one, two), other_turn, rejected) = tokio::time::timeout(timeout, async {
+        tokio::join!(
+            async { tokio::join!(queue(), queue()) },
+            f.engine.start(&other.id, vec![Input::text("independent")]),
+            spawn_from_parent(&f)
+        )
+    })
+    .await
+    .expect("其它会话与原父队列不能等待只读能力查询");
+    assert!(other_turn.is_ok());
+    assert!(matches!(
+        rejected.unwrap(),
+        Err(areal_engine::Error::Exhausted(_))
+    ));
+    let one = one.unwrap();
+    assert!(one["queueItemId"].is_string());
+    assert_eq!(one, two.unwrap());
+    assert_eq!(
+        f.engine
+            .read(&f.parent, true)
+            .await
+            .unwrap()
+            .desktop
+            .unwrap()
+            .queue
+            .items
+            .len(),
+        1
+    );
+    assert!(!spawn.is_finished());
+    assert_eq!(f.scopes.checks.lock().unwrap().len(), 1);
+    release.send(()).unwrap();
+    delivered.await.unwrap();
+    let child = spawn.await.unwrap().unwrap();
+    let (children, _) = f.engine.list(None, 10, Some(&f.parent)).await.unwrap();
+    assert_eq!(
+        children.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        [child["threadId"].as_str().unwrap()]
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn cancelled_scope_preparation_cannot_publish_child_to_replacement_turn() {
+    let f = Fixture::open_with_limits(
+        None,
+        Limits {
+            max_children_per_turn: 1,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let old = f
+        .engine
+        .read(&f.parent, true)
+        .await
+        .unwrap()
+        .turns
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    let (hit, release, delivered) = f.scopes.pause_next_check();
+    let spawn = spawn_from_parent(&f);
+    let timeout = Duration::from_secs(3);
+    tokio::time::timeout(timeout, hit).await.unwrap().unwrap();
+    tokio::time::timeout(timeout, async {
+        f.engine.interrupt(&f.parent, &old).await.unwrap();
+        f.engine.wait(&f.parent).await.unwrap();
+        let new = f
+            .engine
+            .start(&f.parent, vec![Input::text("root")])
+            .await
+            .unwrap();
+        assert_ne!(old, new.id);
+        f.model.started.acquire().await.unwrap().forget();
+        assert!(matches!(
+            spawn.await.unwrap(),
+            Err(areal_engine::Error::Closed | areal_engine::Error::Conflict)
+        ));
+    })
+    .await
+    .expect("取消/换代不得等待已废弃的能力查询");
+    release.send(()).unwrap();
+    delivered.await.unwrap();
+    assert!(
+        f.engine
+            .list(None, 10, Some(&f.parent))
+            .await
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert_eq!(f.scopes.checks.lock().unwrap().len(), 1);
+    let fresh = spawn_from_parent(&f).await.unwrap().unwrap();
+    let (children, _) = f.engine.list(None, 10, Some(&f.parent)).await.unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(fresh["threadId"], children[0].id);
+    f.close().await;
+}
+
+async fn pending_task_worker(
+    f: &Fixture,
+) -> (
+    String,
+    String,
+    tokio::task::JoinHandle<areal_engine::Result<Value>>,
+    oneshot::Sender<()>,
+    oneshot::Receiver<()>,
+) {
+    let accepted = f.engine.task_create("fixture".into(),serde_json::from_value(json!({
+        "requestId":"task-scope-admission","mode":"background","objective":"TASK_SCOPE_ROOT",
+        "tokenBudget":100000,"maxTurns":2,"maxActiveSeconds":30
+    })).unwrap()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), f.model.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let task_id = accepted["id"].as_str().unwrap().to_owned();
+    let task = f.engine.task_read(&task_id).await.unwrap();
+    let parent = task.runs.last().unwrap().thread_id.clone().unwrap();
+    let mut request = f.request("bound-task-inspect", "inspect", "report");
+    request.parent_thread_id = parent.clone();
+    let (hit, release, delivered) = f.scopes.pause_next_check();
+    let engine = f.engine.clone();
+    let spawn = tokio::spawn(async move { engine.delegate(request).await });
+    tokio::time::timeout(Duration::from_secs(3), hit)
+        .await
+        .expect("TaskRun worker scope.check was not sent")
+        .unwrap();
+    (task_id, parent, spawn, release, delivered)
+}
+
+#[tokio::test]
+async fn pending_task_worker_scope_check_allows_unrelated_admission_and_respects_run_stop() {
+    let f = Fixture::open(None).await;
+    let other = f
+        .engine
+        .create(f.root.path().join("repo").display().to_string())
+        .await
+        .unwrap();
+    let (task_id, _, spawn, release, delivered) = pending_task_worker(&f).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        f.engine
+            .start(&other.id, vec![Input::text("independent")])
+            .await
+            .unwrap();
+        let task = f.engine.task_read(&task_id).await.unwrap();
+        f.engine.task_control("fixture".into(),"cancel".into(),serde_json::from_value(json!({
+            "requestId":"cancel-pending-worker","taskId":task_id,"expectedRevision":task.revision
+        })).unwrap()).await.unwrap();
+        assert!(f.engine.task_read(&task_id).await.unwrap().cancelled);
+    })
+    .await
+    .expect("工作区的只读准备不能阻止新 Turn 或 TaskRun 停止");
+    release.send(()).unwrap();
+    delivered.await.unwrap();
+    let result = spawn.await.unwrap().unwrap();
+    assert_eq!(result["status"], "failed", "{result}");
+    assert!(
+        f.engine
+            .task_read(&task_id)
+            .await
+            .unwrap()
+            .runs
+            .last()
+            .unwrap()
+            .workers
+            .is_empty()
+    );
+    assert!(
+        f.engine
+            .list(None, 100, None)
+            .await
+            .unwrap()
+            .0
+            .iter()
+            .all(|t| t.source != "nativeTaskAgent")
+    );
+    f.close().await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn task_worker_scope_commit_failure_never_leaves_unbound_in_progress() {
+    use areal_engine::TaskCommitFault;
+    for (phase, bound_on_disk) in [
+        (TaskCommitFault::BeforeRoot, false),
+        (TaskCommitFault::AfterRootReplace, true),
+    ] {
+        let f = Fixture::open(None).await;
+        let (task_id, _, spawn, release, delivered) = pending_task_worker(&f).await;
+        f.engine.set_task_commit_fault(phase).await;
+        release.send(()).unwrap();
+        delivered.await.unwrap();
+        let result = spawn.await.unwrap().unwrap();
+        assert_eq!(result["status"], "failed", "{phase:?}: {result}");
+        assert!(
+            result["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("injected Task commit failure")),
+            "{phase:?}: {result}"
+        );
+        // 读取实际落盘快照；旧实现的内存 Cell 仍是空会话，恰好会掩盖无主 InProgress。
+        let workers: Vec<_> = f
+            .engine
+            .list(None, 100, None)
+            .await
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|t| {
+                let bytes =
+                    std::fs::read(f.root.path().join("data").join(format!("{}.json", t.id)))
+                        .unwrap();
+                let record: Value = serde_json::from_slice(&bytes).unwrap();
+                serde_json::from_value::<areal_protocol::Thread>(record["thread"].clone()).unwrap()
+            })
+            .filter(|t| t.source == "nativeTaskAgent")
+            .collect();
+        assert_eq!(workers.len(), 1);
+        let worker = &workers[0];
+        let id = worker.id.clone();
+        assert_eq!(
+            worker.turns[0].status,
+            TurnStatus::Failed,
+            "{phase:?}: 未启动的 worker 不得持久化为 InProgress"
+        );
+        assert_eq!(
+            f.engine.read(&id, true).await.unwrap().turns[0].status,
+            TurnStatus::Failed
+        );
+        assert!(
+            worker.turns[0]
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("worker was not started")
+        );
+        assert_eq!(f.model.child_requests.load(Ordering::SeqCst), 0);
+        let Fixture {
+            root,
+            engine,
+            model,
+            runtime,
+            peer,
+            ..
+        } = f;
+        engine.shutdown().await;
+        runtime.shutdown().await.unwrap();
+        peer.await.unwrap();
+        drop(engine);
+        let reopened = Engine::open(&root.path().join("data"), model, Limits::default()).unwrap();
+        let saved = reopened.read(&id, true).await.unwrap();
+        assert_eq!(saved.turns[0].status, TurnStatus::Failed);
+        let task = reopened.task_read(&task_id).await.unwrap();
+        let workers = &task.runs.last().unwrap().workers;
+        assert_eq!(workers.len(), usize::from(bound_on_disk), "{phase:?}");
+        if bound_on_disk {
+            assert_eq!(
+                (&workers[0].thread_id, &workers[0].turn_id),
+                (&id, &saved.turns[0].id)
+            );
+        }
+        reopened.shutdown().await;
     }
 }
 
@@ -1907,4 +2273,83 @@ async fn public_delivery_respects_work_guard_but_can_inspect_an_existing_receipt
     assert!(!fixture.root.path().join("repo/result.txt").exists());
     fixture.model.reject_work.store(false, Ordering::SeqCst);
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn pre_start_isolated_workgroup_rejection_settles_failed_without_wedging_task_run() {
+    let f = Fixture::open(Some(true)).await;
+    f.worker.block_attempt.store(true, Ordering::SeqCst);
+    // Fixture 的 Service 配置了 active_groups=2；先占满两个活跃隔离组。
+    for idx in 0..2 {
+        let mut filler = f.request(&format!("filler-{idx}"), "modify", "patch");
+        filler.writes = vec!["result.txt".into()];
+        f.engine.delegate(filler).await.unwrap();
+    }
+    f.worker.attempt_started.acquire().await.unwrap().forget();
+
+    let accepted = f
+        .engine
+        .task_create(
+            "fixture".into(),
+            serde_json::from_value(json!({
+                "requestId":"task-isolated-prestart",
+                "mode":"background",
+                "objective":"TASK_SCOPE_ROOT",
+                "tokenBudget":100000,
+                "maxTurns":2,
+                "maxActiveSeconds":30
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), f.model.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let task_id = accepted["id"].as_str().unwrap().to_owned();
+    let current = f.engine.task_read(&task_id).await.unwrap();
+    let parent = current.runs.last().unwrap().thread_id.clone().unwrap();
+
+    // active_groups 已满：第 3 个隔离委派在 Service 创建任何目录/intent 前确定性失败。
+    let mut request = f.request("rejected-before-workgroup", "modify", "patch");
+    request.parent_thread_id = parent;
+    request.writes = vec!["result.txt".into()];
+    let rejected = f.engine.delegate(request).await.unwrap();
+    assert_eq!(
+        rejected["status"], "failed",
+        "pre-start rejection must settle as failed, not permanent unknown: {rejected}"
+    );
+    assert_eq!(rejected["settled"], true, "{rejected}");
+    assert_eq!(rejected["resourcesReleased"], true, "{rejected}");
+
+    let latest = f.engine.task_read(&task_id).await.unwrap();
+    f.engine
+        .task_control(
+            "fixture".into(),
+            "cancel".into(),
+            areal_protocol::tasks::TaskControl {
+                request_id: "cancel-after-prestart-reject".into(),
+                task_id: task_id.clone(),
+                expected_revision: latest.revision,
+                expected_run_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    f.worker.attempt_release.add_permits(8);
+    f.model.release.add_permits(32);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while f.engine.task_read(&task_id).await.unwrap().runs[0].status
+            != areal_protocol::tasks::RunStatus::Cancelled
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("TaskRun wedged on an unstarted isolated workgroup");
+    let settled_task = f.engine.task_read(&task_id).await.unwrap();
+    assert!(settled_task.runs[0].workers.iter().all(|w| w.settled));
+    f.close().await;
 }

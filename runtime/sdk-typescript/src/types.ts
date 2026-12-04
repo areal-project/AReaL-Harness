@@ -212,8 +212,16 @@ export type FileResult<C extends FileCommand> = C extends { kind: "readImage" }
       ? FileList
       : C extends { kind: "search" }
         ? {
-            matches: { path: string; line: number | null; text: string | null; kind: string }[];
+            matches: {
+              path: string;
+              line: number | null;
+              text: string | null;
+              kind: string;
+              lineBytes?: number;
+              textOmitted?: boolean;
+            }[];
             limited: boolean;
+            textOmitted?: boolean;
             guidance: string;
           }
         : C extends { kind: "stat" }

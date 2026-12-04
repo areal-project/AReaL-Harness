@@ -1,11 +1,32 @@
 use super::*;
 use areal_protocol::delegation::ExecutionRef;
 
+pub(crate) struct PrecheckedGoalWorkers {
+    goal_id: Option<String>,
+    workers: Vec<(Option<String>, String, String)>,
+}
+
+fn validate_worker_run(task: &Task, run: &TaskRun, limit: usize) -> Result<()> {
+    if (task.paused && task.mode != TaskMode::Scheduled)
+        || task.cancelled
+        || run.status.terminal()
+        || run.reason.as_deref() == Some("stopRequested")
+    {
+        return Err(Error::Conflict);
+    }
+    if run.workers.len() >= limit {
+        return Err(Error::Exhausted("TaskRun worker capacity reached".into()));
+    }
+    Ok(())
+}
+
 impl Engine {
     pub(crate) async fn spawn_task_worker(
         self: &Arc<Self>,
         parent: &Cell,
+        coordinator_turn: &str,
         args: &Value,
+        expected_owner: Option<&areal_protocol::delegation::ExecutionOwner>,
     ) -> Result<Value> {
         let input: Vec<Input> = if let Some(input) = args.get("input") {
             serde_json::from_value(input.clone()).map_err(invalid)?
@@ -43,63 +64,105 @@ impl Engine {
         } else {
             None
         };
+        let coordinator_turn = coordinator_turn.to_owned();
+        let expected_owner = expected_owner.cloned();
         self.mutate(move |engine| async move {
-            let _gate=engine.desktop.lifecycle.gate.lock().await;
-            let parent=engine.cell(&parent_id).await?;
-            let state=parent.state.lock().await;
-            let active=state.active.as_ref().filter(|a|!a.cancel.is_cancelled()&&!a.sealed).ok_or(Error::Conflict)?;
-            if parent.research || parent.depth!=0 || state.thread.goal_owner.is_some() || engine.limits.max_agent_depth==0 {
+            let parent = engine.cell(&parent_id).await?;
+            let state = parent.state.lock().await;
+            let original_turn = |state: &State| !state.poisoned && state.active.as_ref().is_some_and(|a|
+                a.id == coordinator_turn && !a.cancel.is_cancelled() && !a.sealed);
+            if !original_turn(&state) { return Err(Error::Conflict); }
+            if parent.research || parent.depth != 0 || state.thread.goal_owner.is_some() || engine.limits.max_agent_depth == 0 {
                 return Err(invalid("only the TaskRun coordinator may create task workers"));
             }
-            let goal=state.thread.goals.goal.as_ref().filter(|g|g.status==GoalStatus::Active).ok_or(Error::Conflict)?;
-            let mut configuration=engine.child_configuration(&state.thread,configured_request.as_ref())?.unwrap_or_default();
-            let deferred_write=inspection && engine.inspection_inherits_permissions() && !configuration.read_only;
-            validate_input(&input,&engine.configured_model(&configuration)?.capabilities())?;
-            if exclusive_write && configuration.read_only {return Err(invalid("parent/profile does not authorize a shared writer"));}
-            let rounds=requested_rounds.map(|n|n as usize).or(configuration.options.max_model_rounds);
+            let goal = state.thread.goals.goal.as_ref().filter(|g| g.status == GoalStatus::Active).ok_or(Error::Conflict)?;
+            let goal_id = goal.id.clone();
+            let source_cwd = state.thread.cwd.clone();
+            let cancel = state.active.as_ref().unwrap().cancel.clone();
+            let mut configuration = engine.child_configuration(&state.thread, configured_request.as_ref())?.unwrap_or_default();
+            let deferred_write = inspection && engine.inspection_inherits_permissions() && !configuration.read_only;
+            validate_input(&input, &engine.configured_model(&configuration)?.capabilities())?;
+            if exclusive_write && configuration.read_only { return Err(invalid("parent/profile does not authorize a shared writer")); }
+            let rounds = requested_rounds.map(|n|n as usize).or(configuration.options.max_model_rounds);
             if rounds.is_some_and(|rounds| rounds==0 || rounds>1024 || configuration.options.max_model_rounds.is_some_and(|n|rounds>n)) {
                 return Err(invalid("worker model rounds exceed parent limit"));
             }
-            if !state.thread.dynamic_tools.is_empty() {return Err(invalid("task workers require server-owned tools; client callbacks cannot be detached"));}
-            let (task_id,run_id)={
-                let tasks=engine.task_modes.state.lock().await;
-                let (task,run)=tasks.tasks.values().find_map(|t|t.runs.iter().find(|r|r.goal_id.as_deref()==Some(&goal.id)).map(|r|(t,r))).ok_or(Error::NotFound)?;
-                if (task.paused && task.mode != TaskMode::Scheduled) || task.cancelled || run.reason.as_deref()==Some("stopRequested") {return Err(Error::Conflict);}
-                if run.workers.len()>=engine.limits.max_children_per_turn {return Err(Error::Exhausted("TaskRun worker capacity reached".into()));}
+            require_server_owned_tools(&state.thread)?;
+            let (task_id, run_id) = {
+                let tasks = engine.task_modes.state.lock().await;
+                let (task, run) = tasks.tasks.values().find_map(|t| t.runs.last()
+                    .filter(|run| run.thread_id.as_deref() == Some(&parent_id) && run.goal_id.as_deref() == Some(&goal_id))
+                    .map(|run|(t,run))).ok_or(Error::NotFound)?;
+                validate_worker_run(task,run,engine.limits.max_children_per_turn)?;
                 (task.id.clone(),run.id.clone())
             };
-            configuration.options.max_model_rounds=rounds;
-            if configuration.options.interaction_mode == InteractionMode::Interactive { configuration.options.interaction_mode=InteractionMode::Asynchronous; }
-            let definitions=engine.authorized_tools(&parent,&configuration,true,&state.thread).await;
-            configuration.tool_allowlist=Some(definitions.iter().filter_map(|d|d["function"]["name"].as_str())
+            if expected_owner.as_ref().is_some_and(|owner| !matches!(owner,
+                areal_protocol::delegation::ExecutionOwner::TaskRun { task_id: t, run_id: r, thread_id: p, goal_id: g }
+                if (t,r,p,g) == (&task_id,&run_id,&parent_id,&goal_id))) { return Err(Error::Conflict); }
+            configuration.options.max_model_rounds = rounds;
+            if configuration.options.interaction_mode == InteractionMode::Interactive { configuration.options.interaction_mode = InteractionMode::Asynchronous; }
+            let definitions = engine.authorized_tools(&parent,&configuration,true,&state.thread).await;
+            configuration.tool_allowlist = Some(definitions.iter().filter_map(|d|d["function"]["name"].as_str())
                 .filter(|n|!matches!(*n,"task_spawn"|"task_wait"|"goal_update"|"agent_spawn"|"agent_spawn_configured"|"delegate_tasks"))
                 .map(str::to_owned).collect());
             configuration.instructions.push_str("\nYou are a TaskRun worker. Perform only the assigned work and return evidence. Your lifetime is owned by the TaskRun, independent of its coordinator's current Turn. Do not delegate, change the root goal, or suspend the coordinator. Task channel replies are available for inspection.");
-            let permit=engine.reserve_active_turn()?;
-            let (thread,_)=engine.create_inner(state.thread.cwd.clone(),None,None,vec![],None,Some(areal_protocol::desktop::DesktopState{configuration,execution_policy:areal_protocol::delegation::ChildExecutionPolicy{exclusive_write,deferred_write},..Default::default()}),true).await?;
-            let worker=engine.raw_cell(&thread.id).await?;
-            let mut worker_state=worker.state.lock().await;
-            // 此时新 Thread 已可从目录读取；只在仍无客户端工具时交给后台 Run。
-            require_server_owned_tools(&worker_state.thread)?;
-            let mut source=worker_state.thread.clone();
-            source.source="nativeTaskAgent".into();
-            source.goal_owner=Some(GoalOwner{thread_id:parent_id.clone(),goal_id:goal.id.clone()});
-            let (candidate,turn)=engine.prepare_turn(&source,input)?;
-            engine.persist(&candidate).await?;
-            let mut tasks=engine.task_modes.state.lock().await;
-            let mut next=tasks.clone();
-            let task=next.tasks.get_mut(&task_id).ok_or(Error::NotFound)?;
-            if (task.paused && task.mode != TaskMode::Scheduled) || task.cancelled || active.cancel.is_cancelled() || task.runs.iter().find(|r|r.id==run_id).is_none_or(|r|r.reason.as_deref()==Some("stopRequested")) {return Err(Error::Conflict);}
-            task.runs.iter_mut().find(|r|r.id==run_id).ok_or(Error::NotFound)?.workers.push(TaskWorker{
-                thread_id:thread.id.clone(),turn_id:turn.id.clone(),status:"running".into(),settled:false,
-                execution:Some(ExecutionRef::Thread{thread_id:thread.id.clone(),turn_id:turn.id.clone()}),execution_id:None,
+            drop(state);
+            let permit = engine.reserve_active_turn()?;
+            let mut prepared = engine.prepare_task_worker_thread(source_cwd, areal_protocol::desktop::DesktopState {
+                configuration, execution_policy:areal_protocol::delegation::ChildExecutionPolicy {exclusive_write,deferred_write},..Default::default()
+            }, &cancel).await?;
+            prepared.thread.source = "nativeTaskAgent".into();
+            prepared.thread.goal_owner = Some(GoalOwner {thread_id:parent_id.clone(),goal_id:goal_id.clone()});
+            let (candidate,turn) = engine.prepare_turn(&prepared.thread,input)?;
+            let worker = prepared.cell.clone();
+            let (admission, parent_state) = engine.turn_admission(&parent).await;
+            if !engine.accepting_work() || !original_turn(&parent_state)
+                || parent_state.thread.goals.goal.as_ref().is_none_or(|g|g.id != goal_id || g.status != GoalStatus::Active) { return Err(Error::Conflict); }
+            let mut tasks = engine.task_modes.state.lock().await;
+            let mut next = tasks.clone();
+            let task = next.tasks.get_mut(&task_id).ok_or(Error::NotFound)?;
+            let run = task.runs.last().filter(|run|run.id==run_id && run.thread_id.as_deref()==Some(&parent_id)
+                && run.goal_id.as_deref()==Some(&goal_id)).ok_or(Error::Conflict)?;
+            validate_worker_run(task, run, engine.limits.max_children_per_turn)?;
+            task.runs.last_mut().unwrap().workers.push(TaskWorker{
+                thread_id:worker.id.clone(),turn_id:turn.id.clone(),status:"running".into(),settled:false,
+                execution:Some(ExecutionRef::Thread{thread_id:worker.id.clone(),turn_id:turn.id.clone()}),execution_id:None
             });
-            task.revision+=1;
+            task.revision += 1;
+            let mut worker_state = worker.state.lock().await;
+            let slot = engine.reserve_thread_slot().await?;
+            // Thread 和 Task 使用不同的持久记录。先给同一 Turn 留下“未启动”的确定回执，
+            // TaskRun 绑定持久成功之后才可写 InProgress 并首次激活；中途重启不能生成无主执行。
+            let mut not_started = candidate.clone();
+            not_started.status = ThreadStatus::Idle;
+            let staged_turn = not_started.turns.last_mut().unwrap();
+            staged_turn.status = TurnStatus::Failed;
+            staged_turn.started_at = None;
+            staged_turn.trace = Default::default();
+            staged_turn.completed_at = Some(now());
+            staged_turn.duration_ms = Some(0);
+            staged_turn.error = Some(areal_protocol::TurnError {
+                message:"TaskRun worker admission did not complete; worker was not started".into(),outcome:None
+            });
+            if let Err(error) = engine.persist(&not_started).await {
+                slot.recover(&worker, &mut worker_state).await;
+                return Err(error);
+            }
+            prepared.retain_scratch();
+            worker_state.thread = not_started;
+            slot.publish(&worker).await;
             engine.save_tasks(&mut tasks,next,&task_id,true).await?;
             drop(tasks);
-            worker_state.thread=candidate;
+            drop(parent_state);
+            drop(admission);
+            // 原 TaskRun 现已拥有该 worker；取消或停服必须经 worker.state 看到同一次激活/拒绝。
+            if let Err(error) = engine.persist(&candidate).await {
+                worker_state.poisoned = true;
+                return Err(error);
+            }
+            worker_state.thread = candidate;
             engine.activate(&worker,&mut worker_state,&turn,engine.shutdown.child_token(),permit);
-            Ok(json!({"taskId":task_id,"runId":run_id,"threadId":thread.id,"turnId":turn.id,"status":"running","lifetime":"taskRun"}))
+            Ok(json!({"taskId":task_id,"runId":run_id,"threadId":worker.id,"turnId":turn.id,"status":"running","lifetime":"taskRun"}))
         })
         .await
     }
@@ -132,16 +195,99 @@ impl Engine {
             Vec::new()
         };
         for worker in &workers {
-            let outcome = self.task_worker_outcome(&thread.id, worker, false).await?;
-            if !worker.settled
-                || outcome.is_none_or(|(status, _)| successful && status != "completed")
-            {
+            if !worker.settled {
+                return Err(invalid(
+                    "TaskRun workers must settle successfully before completion",
+                ));
+            }
+            let outcome = self
+                .task_worker_outcome(Some(thread), &thread.id, worker, false)
+                .await?;
+            if outcome.is_none_or(|(status, _)| successful && status != "completed") {
                 return Err(invalid(
                     "TaskRun workers must settle successfully before completion",
                 ));
             }
         }
         Ok(())
+    }
+
+    pub(crate) async fn precheck_goal_workers_settled(
+        &self,
+        thread: &Thread,
+    ) -> Result<PrecheckedGoalWorkers> {
+        self.task_workers_settled(thread, false).await?;
+        let Some(goal) = thread.goals.goal.as_ref() else {
+            return Ok(PrecheckedGoalWorkers {
+                goal_id: None,
+                workers: Vec::new(),
+            });
+        };
+        let snapshot = self.task_modes.state.lock().await;
+        let workers = snapshot
+            .tasks
+            .values()
+            .flat_map(|task| &task.runs)
+            .find(|run| run.goal_id.as_deref() == Some(&goal.id))
+            .map(|run| {
+                run.workers
+                    .iter()
+                    .map(|w| {
+                        (
+                            w.execution_id.clone(),
+                            w.thread_id.clone(),
+                            w.turn_id.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(PrecheckedGoalWorkers {
+            goal_id: Some(goal.id.clone()),
+            workers,
+        })
+    }
+
+    pub(crate) async fn verify_prechecked_goal_workers(
+        &self,
+        thread: &Thread,
+        prechecked: &PrecheckedGoalWorkers,
+    ) -> Result<bool> {
+        let Some(goal) = thread.goals.goal.as_ref() else {
+            return Ok(prechecked.goal_id.is_none());
+        };
+        let snapshot = self.task_modes.state.lock().await;
+        let workers = if let Some(run) = snapshot
+            .tasks
+            .values()
+            .flat_map(|task| &task.runs)
+            .find(|run| run.goal_id.as_deref() == Some(&goal.id))
+        {
+            &run.workers
+        } else {
+            if snapshot.cold_run(Some(&goal.id), None)?.is_some() {
+                return Err(Error::Conflict);
+            }
+            return Ok(
+                prechecked.goal_id.as_deref() == Some(&goal.id) && prechecked.workers.is_empty()
+            );
+        };
+        for worker in workers {
+            if !worker.settled {
+                return Err(invalid(
+                    "TaskRun workers must settle successfully before completion",
+                ));
+            }
+        }
+        let matches = prechecked.goal_id.as_deref() == Some(&goal.id)
+            && workers.len() == prechecked.workers.len()
+            && workers
+                .iter()
+                .zip(&prechecked.workers)
+                .all(|(w, (exec_id, tid, turn_id))| {
+                    &w.execution_id == exec_id && &w.thread_id == tid && &w.turn_id == turn_id
+                });
+        Ok(matches)
     }
 
     pub(super) async fn settle_task_workers(self: &Arc<Self>, task: &Task) -> Result<()> {
@@ -220,8 +366,9 @@ impl Engine {
                 self.finish_execution_delivery(owner_thread, execution_id)
                     .await?;
             }
-            let Some((status, report)) =
-                self.task_worker_outcome(owner_thread, worker, stop).await?
+            let Some((status, report)) = self
+                .task_worker_outcome(None, owner_thread, worker, stop)
+                .await?
             else {
                 continue;
             };
@@ -311,12 +458,17 @@ impl Engine {
 
     async fn task_worker_outcome(
         &self,
+        owner_snapshot: Option<&Thread>,
         owner_thread: &str,
         worker: &TaskWorker,
         stopped: bool,
     ) -> Result<Option<(String, String)>> {
         if let Some(execution_id) = &worker.execution_id {
-            let value = self.execution_read(owner_thread, execution_id).await?;
+            let value = match owner_snapshot {
+                // 调用方已持有协调者会话锁时直接从当前快照投影，禁止重入加锁同一 cell.state。
+                Some(thread) => self.execution_read_in_thread(thread, execution_id).await?,
+                None => self.execution_read(owner_thread, execution_id).await?,
+            };
             if stopped
                 && value["status"] == "awaitingDelivery"
                 && value["resourcesReleased"] == true

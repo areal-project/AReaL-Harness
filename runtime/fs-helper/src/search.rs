@@ -114,6 +114,7 @@ fn search(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         matches: 0,
         limit: request.limit,
         limited: false,
+        text_omitted: false,
         scanned: 0,
     };
     let mut searcher = SearcherBuilder::new()
@@ -150,8 +151,17 @@ fn search(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             break;
         }
     }
-    Ok(json!({"matches":output.rows,"limited":output.limited,
-        "guidance":"Narrow path/pattern when limited; no matches is meaningful only when limited=false."}))
+    let guidance = if output.text_omitted {
+        "Narrow path/pattern when limited; no matches is meaningful only when limited=false. Rows with textOmitted=true keep path/line coordinates; inspect them with read_file."
+    } else {
+        "Narrow path/pattern when limited; no matches is meaningful only when limited=false."
+    };
+    Ok(json!({
+        "matches": output.rows,
+        "limited": output.limited,
+        "textOmitted": output.text_omitted,
+        "guidance": guidance,
+    }))
 }
 
 struct Output {
@@ -161,27 +171,55 @@ struct Output {
     matches: usize,
     limit: usize,
     limited: bool,
+    text_omitted: bool,
     scanned: usize,
 }
 impl Output {
     fn row(&mut self, line: Option<u64>, bytes: &[u8], kind: &str) -> io::Result<bool> {
-        self.scanned = self.scanned.saturating_add(bytes.len());
+        const MAX_INLINE_LINE_BYTES: usize = 2048;
+        const MAX_OUTPUT_BYTES: usize = 13000;
         if kind == "match" {
             self.matches += 1;
+            if self.matches > self.limit {
+                self.limited = true;
+                return Ok(false);
+            }
         }
-        let row = json!({"path":self.path.to_str(), "line":line,
-            "text":std::str::from_utf8(bytes).ok(), "kind":kind});
-        let size = serde_json::to_vec(&row)?.len() + 1;
-        if self.matches > self.limit
-            || bytes.len() > 65536
-            || self.scanned > 8 * 1024 * 1024
-            || self.bytes + size > 13000
-        {
+        self.scanned = self.scanned.saturating_add(bytes.len());
+        let scan_exhausted = self.scanned > 8 * 1024 * 1024;
+        // 超长单行或非 UTF-8 行保留 {path, line, kind, lineBytes} 坐标并标记 textOmitted=true，继续后续行扫描。
+        let inline_text = (bytes.len() <= MAX_INLINE_LINE_BYTES)
+            .then(|| std::str::from_utf8(bytes).ok())
+            .flatten();
+        let mut omitted_text = inline_text.is_none();
+        let mut row = if let Some(text) = inline_text {
+            json!({"path":self.path.to_str(), "line":line, "text":text, "kind":kind})
+        } else {
+            json!({"path":self.path.to_str(), "line":line, "text":Value::Null, "kind":kind,
+                "lineBytes":bytes.len(), "textOmitted":true})
+        };
+        let mut size = serde_json::to_vec(&row)?.len() + 1;
+        if self.bytes + size > MAX_OUTPUT_BYTES && inline_text.is_some() {
+            let compact = json!({"path":self.path.to_str(), "line":line, "text":Value::Null, "kind":kind,
+                "lineBytes":bytes.len(), "textOmitted":true});
+            let compact_size = serde_json::to_vec(&compact)?.len() + 1;
+            if self.bytes + compact_size <= MAX_OUTPUT_BYTES {
+                row = compact;
+                size = compact_size;
+                omitted_text = true;
+            }
+        }
+        if self.bytes + size > MAX_OUTPUT_BYTES {
             self.limited = true;
             return Ok(false);
         }
+        self.text_omitted |= omitted_text;
         self.bytes += size;
         self.rows.push(row);
+        if scan_exhausted {
+            self.limited = true;
+            return Ok(false);
+        }
         Ok(true)
     }
 }
@@ -229,5 +267,141 @@ mod tests {
         std::os::unix::fs::symlink(root.join("src"), root.join("link")).unwrap();
         request["path"] = json!("workspace://repo/link");
         assert!(run(&request).unwrap_err().contains("symlink"));
+    }
+
+    #[test]
+    fn ultra_long_minified_lines_keep_coordinates_and_do_not_abort_later_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        std::fs::create_dir_all(root.join("a_dist")).unwrap();
+        std::fs::create_dir_all(root.join("z_src")).unwrap();
+        std::fs::write(
+            root.join("a_dist/bundle.min.js"),
+            format!(
+                "{}needle_target{}\n",
+                "x".repeat(40_000),
+                "y".repeat(40_000)
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("z_src/clean.ts"),
+            "export const needle_target = 42;\n",
+        )
+        .unwrap();
+        let request = json!({
+            "path": "workspace://repo",
+            "roots": {"repo": root},
+            "pattern": "needle_target",
+            "context": 0,
+            "limit": 10
+        });
+        let result = execute(serde_json::from_value(request).unwrap()).unwrap();
+        assert_eq!(result["limited"], false, "{result}");
+        let matches = result["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 2, "{result}");
+        let bundle = matches
+            .iter()
+            .find(|m| m["path"].as_str().unwrap().ends_with("bundle.min.js"))
+            .unwrap();
+        assert_eq!(bundle["line"], 1);
+        assert_eq!(bundle["kind"], "match");
+        assert!(bundle["text"].is_null());
+        assert_eq!(bundle["textOmitted"], true);
+        let clean = matches
+            .iter()
+            .find(|m| m["path"].as_str().unwrap().ends_with("clean.ts"))
+            .unwrap();
+        assert_eq!(clean["line"], 1);
+        assert_eq!(clean["text"], "export const needle_target = 42;\n");
+    }
+
+    #[test]
+    fn over_64kib_first_line_and_normal_second_line_report_text_omitted_while_completing_scan() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let first_line = format!(
+            "{}needle_same_file{}\n",
+            "a".repeat(36_000),
+            "b".repeat(36_000)
+        );
+        assert!(first_line.len() > 65_536);
+        let second_line = "const second = 'needle_same_file';\n";
+        std::fs::write(
+            root.join("src/mixed.js"),
+            format!("{first_line}{second_line}"),
+        )
+        .unwrap();
+        let result = execute(
+            serde_json::from_value(json!({
+                "path": "workspace://repo/src/mixed.js",
+                "roots": {"repo": &root},
+                "pattern": "needle_same_file",
+                "context": 0,
+                "limit": 10
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            result["limited"], false,
+            "entire file was scanned; limited must remain false: {result}"
+        );
+        assert_eq!(
+            result["textOmitted"], true,
+            "top-level textOmitted must explicitly signal omitted inline match text when limited=false: {result}"
+        );
+        let matches = result["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 2, "{result}");
+        assert_eq!(matches[0]["line"], 1);
+        assert_eq!(matches[0]["kind"], "match");
+        assert!(matches[0]["text"].is_null());
+        assert_eq!(matches[0]["lineBytes"], first_line.len());
+        assert_eq!(matches[0]["textOmitted"], true);
+        assert_eq!(matches[1]["line"], 2);
+        assert_eq!(matches[1]["kind"], "match");
+        assert_eq!(matches[1]["text"], second_line);
+        assert!(matches[1].get("textOmitted").is_none());
+
+        // 完整文本均已内联返回的正对照：limited=false 且 textOmitted=false。
+        std::fs::write(root.join("src/short.js"), second_line).unwrap();
+        let full_inline = execute(
+            serde_json::from_value(json!({
+                "path": "workspace://repo/src/short.js",
+                "roots": {"repo": &root},
+                "pattern": "needle_same_file",
+                "context": 0,
+                "limit": 10
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(full_inline["limited"], false);
+        assert_eq!(full_inline["textOmitted"], false);
+
+        // 13,000 B 契约约束的是 matches 行数组序列化字节，紧凑定位行仍放不下时才置 limited=true。
+        let many_lines: String = (0..220)
+            .map(|i| format!("{}needle_cap_{i:03}\n", "m".repeat(500)))
+            .collect();
+        std::fs::write(root.join("src/cap.js"), many_lines).unwrap();
+        let capped = execute(
+            serde_json::from_value(json!({
+                "path": "workspace://repo/src/cap.js",
+                "roots": {"repo": &root},
+                "pattern": "needle_cap_",
+                "context": 0,
+                "limit": 1000
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let rows_bytes = serde_json::to_vec(&capped["matches"]).unwrap().len();
+        assert!(
+            rows_bytes <= 13_000,
+            "matches row array exceeded 13000 B contract: {rows_bytes}"
+        );
+        assert_eq!(capped["limited"], true);
+        assert_eq!(capped["textOmitted"], true);
     }
 }

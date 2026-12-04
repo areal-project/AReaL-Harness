@@ -71,68 +71,53 @@ fn resolve_selection(
 }
 
 impl Engine {
+    // 准备期间可读取历史和媒体而不占生命周期门。提交时来源仍须允许这份冻结的配置。
+    fn side_source_configuration(&self, cell: &Cell, state: &State) -> Result<EffectiveConfig> {
+        if !self.accepting_work() {
+            return Err(Error::Closed);
+        }
+        cell.ensure_unarchived(state)?;
+        if state.thread.is_side()
+            || state.thread.parent_thread_id.is_some()
+            || state
+                .thread
+                .desktop
+                .as_ref()
+                .is_some_and(|d| d.workflow_run.is_some())
+        {
+            return Err(invalid("SOURCE_KIND_UNSUPPORTED"));
+        }
+        Ok(state
+            .thread
+            .desktop
+            .as_ref()
+            .map(|d| d.configuration.clone())
+            .unwrap_or_default())
+    }
+
     pub(crate) async fn reserve_side_creation(
         &self,
         source_id: &str,
-    ) -> Result<tokio::sync::MutexGuard<'_, ()>> {
-        'validate: loop {
-            let gate = self.thread_creation.lock().await;
-            let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
-            let mut deployment = 0;
-            let mut source = 0;
-            for cell in cells {
-                let state = match cell.state.try_lock() {
-                    Ok(state) => state,
-                    Err(_) => {
-                        // 既有 worker 持 parent.state 调用创建；不能反向持创建准入等待状态锁。
-                        drop(gate);
-                        drop(cell.state.lock().await);
-                        continue 'validate;
-                    }
-                };
-                if state.active.is_some()
-                    && state.thread.is_read_only_side()
-                    && let Some(areal_protocol::Conversation::Side { origin, .. }) =
-                        &state.thread.conversation
-                {
-                    deployment += 1;
-                    if origin.source_thread_id == source_id {
-                        source += 1;
-                    }
-                }
-            }
-            if source >= self.limits.max_side_turns_per_source {
-                return Err(Error::Exhausted("SIDE_SOURCE_CAPACITY_REACHED".into()));
-            }
-            if deployment >= self.limits.max_side_turns_per_deployment {
-                return Err(Error::Exhausted("SIDE_DEPLOYMENT_CAPACITY_REACHED".into()));
-            }
-            return Ok(gate);
-        }
+    ) -> Result<crate::sessions::ThreadSlot<'_>> {
+        self.check_side_capacity(source_id, None).await?;
+        self.reserve_thread_slot().await
     }
     pub(crate) async fn check_side_capacity(
         &self,
         source_id: &str,
         exclude_thread_id: Option<&str>,
     ) -> Result<()> {
-        let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
+        let cells = self.threads.read().await;
         let mut deployment = 0;
         let mut source = 0;
-        for cell in cells {
-            if exclude_thread_id == Some(cell.id.as_str()) {
-                continue;
-            }
-            let state = cell.state.lock().await;
-            if state.active.is_none() || !state.thread.is_read_only_side() {
-                continue;
-            }
-            if let Some(areal_protocol::Conversation::Side { origin, .. }) =
-                &state.thread.conversation
+        // Side 身份不会原地改变；settled 在同一 Turn 激活/完成临界区发布。
+        for cell in cells.values() {
+            if let Some(origin) = &cell.read_only_side_source
+                && exclude_thread_id != Some(cell.id.as_str())
+                && !*cell.settled.borrow()
             {
                 deployment += 1;
-                if origin.source_thread_id == source_id {
-                    source += 1;
-                }
+                source += usize::from(origin == source_id);
             }
         }
         if source >= self.limits.max_side_turns_per_source {
@@ -263,8 +248,6 @@ impl Engine {
         request: SideStart,
     ) -> Result<(Thread, Turn)> {
         self.mutate(move |engine| async move {
-            let _serial = engine.desktop.creation.lock().await;
-            let _admission_gate = engine.desktop.lifecycle.gate.lock().await;
             if request.reset_model && request.model.is_some() {
                 return Err(invalid("resetModel and model cannot be combined"));
             }
@@ -273,33 +256,31 @@ impl Engine {
             if !valid_id(&request.request_id) {
                 return Err(invalid("invalid requestId"));
             }
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
-            for cell in cells {
-                let state = cell.state.lock().await;
-                if let Some(data) = &state.thread.desktop
-                    && let Some(found) = data.receipts.iter().find(|r| {
-                        r.identity == identity
-                            && r.request_id == request.request_id
-                            && r.method == method
-                    })
-                {
-                    if found.digest != hash {
-                        return Err(Error::Conflict);
-                    }
-                    // 归档和压缩会释放驻留 Turn，回执必须从完整持久历史恢复首轮。
-                    let saved = engine
-                        .store
-                        .read_thread(&state.thread.id)
-                        .await
-                        .map_err(|error| Error::Storage(error.to_string()))?;
-                    let turn = match found.result.get("turnId").and_then(Value::as_str) {
-                        Some(id) => saved.turns.iter().find(|turn| turn.id == id),
-                        None => saved.turns.first(),
-                    }
-                    .cloned()
-                    .ok_or_else(|| Error::Storage("Side first Turn missing".into()))?;
-                    return Ok((state.thread.clone(), turn));
+            let _request = engine
+                .desktop
+                .creation
+                .lock(digest(&(&identity, method, &request.request_id))?)
+                .await;
+            if let Some((thread, result)) = engine
+                .original_thread_receipt(&identity, &request.request_id, method, &hash)
+                .await?
+            {
+                // 归档和压缩会释放驻留 Turn；回到原目标的完整持久历史恢复同一首轮。
+                let saved = engine
+                    .store
+                    .read_thread(&thread.id)
+                    .await
+                    .map_err(|e| Error::Storage(e.to_string()))?;
+                let turn = match result.get("turnId").and_then(Value::as_str) {
+                    Some(id) => saved.turns.iter().find(|turn| turn.id == id),
+                    None => saved.turns.first(),
                 }
+                .cloned()
+                .ok_or_else(|| Error::Storage("Side first Turn missing".into()))?;
+                return Ok((thread, turn));
+            }
+            if !engine.accepting_work() {
+                return Err(Error::Closed);
             }
             if !matches!(request.workspace_access.as_str(), "none" | "readOnly") {
                 return Err(invalid("invalid workspaceAccess"));
@@ -311,21 +292,13 @@ impl Engine {
                 return Err(invalid("Side first question must be one text input"));
             }
             let source_cell = engine.raw_cell(&request.source_thread_id).await?;
-            let source_state = source_cell.state.lock().await;
-            if source_state.thread.parent_thread_id.is_some()
-                || source_state.thread.is_side()
-                || source_state
-                    .thread
-                    .desktop
-                    .as_ref()
-                    .is_some_and(|d| d.workflow_run.is_some() || d.archived)
-            {
-                return Err(invalid("SOURCE_KIND_UNSUPPORTED"));
-            }
+            let (prepare_gate, source_state) = engine.turn_admission(&source_cell).await;
+            let source_config = engine.side_source_configuration(&source_cell, &source_state)?;
+            let slot = engine.reserve_side_creation(&source_cell.id).await?;
             let cwd = source_state.thread.cwd.clone();
-            // 锚点只固定模型与证据；当前来源策略限制新旁路的读取授权。
-            let source_allowlist = desktop(&source_state.thread).configuration.tool_allowlist;
+            let source_allowlist = &source_config.tool_allowlist;
             drop(source_state);
+            drop(prepare_gate);
             let source = engine
                 .store
                 .read_thread(&request.source_thread_id)
@@ -533,6 +506,16 @@ impl Engine {
             {
                 record.result = json!({"threadId":thread_id,"turnId":turn.id});
             }
+            #[cfg(feature = "test-support")]
+            engine.test_derivation_barrier(method).await;
+            let (_commit, source_state) = engine.turn_admission(&source_cell).await;
+            if engine.side_source_configuration(&source_cell, &source_state)? != source_config
+                || (request.workspace_access == "readOnly"
+                    && !engine.side_workspace_read_available())
+            {
+                return Err(Error::Conflict);
+            }
+            drop(source_state);
             engine.check_side_capacity(&source.id, None).await?;
             let admission = engine.reserve_active_turn()?;
             let cell = Cell::new(
@@ -548,22 +531,17 @@ impl Engine {
                 },
                 None,
             );
-            let _creation = engine.reserve_side_creation(&source.id).await?;
-            if engine.threads.read().await.len() >= engine.limits.max_threads {
-                return Err(Error::Exhausted("thread capacity reached".into()));
-            }
             if let Err(error) = engine.persist(&thread).await {
-                if let Ok(saved) = engine.store.read_thread(&thread_id).await
-                    && saved.desktop.as_ref().is_some_and(|d| {
-                        receipt(d, &identity, &request.request_id, method, &hash)
-                            .ok()
-                            .flatten()
-                            .is_some()
-                    })
-                {
-                    cell.state.lock().await.poisoned = true;
-                    engine.threads.write().await.insert(thread_id, cell);
-                }
+                engine
+                    .recover_derived_creation(
+                        slot,
+                        &cell,
+                        &identity,
+                        &request.request_id,
+                        method,
+                        &hash,
+                    )
+                    .await;
                 return Err(error);
             }
             let mut state = cell.state.lock().await;
@@ -575,7 +553,7 @@ impl Engine {
                 admission,
             );
             drop(state);
-            engine.threads.write().await.insert(thread_id, cell);
+            slot.publish(&cell).await;
             Ok((thread, turn))
         })
         .await
@@ -591,62 +569,49 @@ impl Engine {
     ) -> Result<(Thread, Option<Turn>)> {
         self.refresh_plugins().await?;
         self.mutate(move |engine| async move {
-            let _serial = engine.desktop.creation.lock().await;
-            let _admission = engine.desktop.lifecycle.gate.lock().await;
             let method = "areal/side/create";
             let hash = digest(&request)?;
             if !valid_id(&request.request_id) {
                 return Err(invalid("invalid requestId"));
             }
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
-            for cell in cells {
-                let state = cell.state.lock().await;
-                if let Some(data) = &state.thread.desktop
-                    && let Some(found) = data.receipts.iter().find(|r| {
-                        r.identity == identity
-                            && r.request_id == request.request_id
-                            && r.method == method
-                    })
-                {
-                    if found.digest != hash {
-                        return Err(Error::Conflict);
-                    }
-                    let turn = if let Some(id) = found.result.get("turnId").and_then(Value::as_str)
-                    {
-                        Some(
-                            engine
-                                .store
-                                .read_thread(&state.thread.id)
-                                .await
-                                .map_err(invalid)?
-                                .turns
-                                .into_iter()
-                                .find(|turn| turn.id == id)
-                                .ok_or_else(|| Error::Storage("Side first turn missing".into()))?,
-                        )
-                    } else {
-                        None
-                    };
-                    return Ok((state.thread.clone(), turn));
-                }
+            let _request = engine
+                .desktop
+                .creation
+                .lock(digest(&(&identity, method, &request.request_id))?)
+                .await;
+            if let Some((thread, result)) = engine
+                .original_thread_receipt(&identity, &request.request_id, method, &hash)
+                .await?
+            {
+                let turn = if let Some(id) = result.get("turnId").and_then(Value::as_str) {
+                    Some(
+                        engine
+                            .store
+                            .read_thread(&thread.id)
+                            .await
+                            .map_err(invalid)?
+                            .turns
+                            .into_iter()
+                            .find(|t| t.id == id)
+                            .ok_or_else(|| Error::Storage("Side first turn missing".into()))?,
+                    )
+                } else {
+                    None
+                };
+                return Ok((thread, turn));
             }
             // 准入持久化之前的失败确定没有创建聊天；持久化失败仍需核对原回执。
-            let (thread_id, thread, turn, cell, admission, _creation) = async {
-                if !engine.accepting_work() {
-                    return Err(Error::Closed);
-                }
-                let source_cell = engine.cell(&request.source_thread_id).await?;
-                let source_state = source_cell.state.lock().await;
-                if source_state.thread.is_side()
-                    || source_state.thread.parent_thread_id.is_some()
-                    || source_state
-                        .thread
-                        .desktop
-                        .as_ref()
-                        .is_some_and(|d| d.workflow_run.is_some())
-                {
-                    return Err(invalid("SOURCE_KIND_UNSUPPORTED"));
-                }
+            let source_cell = engine
+                .raw_cell(&request.source_thread_id)
+                .await
+                .map_err(|error| Error::Rejected(Box::new(error)))?;
+            let (thread, turn, cell, admission, slot, _commit) = async {
+                let (prepare_gate, source_state) = engine.turn_admission(&source_cell).await;
+                let source_config =
+                    engine.side_source_configuration(&source_cell, &source_state)?;
+                let source_toolset = source_state.thread.toolset_revision;
+                let slot = engine.reserve_thread_slot().await?;
+                drop(prepare_gate);
                 // 浏览器执行权来自源会话的实际绑定。提交 Side 的共享连接可以与它不同。
                 let browser = areal_protocol::desktop::browser_v1_tool();
                 let host = if can_inherit_browser
@@ -667,8 +632,7 @@ impl Engine {
                 } else {
                     None
                 };
-                let config =
-                    engine.next_request_configuration(desktop(&source_state.thread).configuration);
+                let config = engine.next_request_configuration(source_config.clone());
                 if config
                     .profile
                     .as_ref()
@@ -789,6 +753,26 @@ impl Engine {
                     hash.clone(),
                     result,
                 );
+                #[cfg(feature = "test-support")]
+                engine.test_derivation_barrier(method).await;
+                let (commit, source_state) = engine.turn_admission(&source_cell).await;
+                if engine.side_source_configuration(&source_cell, &source_state)? != source_config
+                    || source_state.thread.toolset_revision != source_toolset
+                {
+                    return Err(Error::Conflict);
+                }
+                if let Some(original) = &host
+                    && source_cell
+                        .bindings
+                        .read()
+                        .await
+                        .host
+                        .as_ref()
+                        .is_none_or(|now| !Arc::ptr_eq(now, original) || now.is_closed())
+                {
+                    return Err(Error::Conflict);
+                }
+                drop(source_state);
                 let admission = turn
                     .as_ref()
                     .map(|_| engine.reserve_active_turn())
@@ -804,31 +788,21 @@ impl Engine {
                     },
                     None,
                 );
-                let _creation = engine.thread_creation.lock().await;
-                if engine.threads.read().await.len() >= engine.limits.max_threads {
-                    return Err(Error::Exhausted("thread capacity reached".into()));
-                }
-                Ok((thread_id, thread, turn, cell, admission, _creation))
+                Ok((thread, turn, cell, admission, slot, commit))
             }
             .await
             .map_err(|error| Error::Rejected(Box::new(error)))?;
             if let Err(error) = engine.persist(&thread).await {
-                if engine
-                    .store
-                    .read_thread(&thread_id)
-                    .await
-                    .is_ok_and(|saved| {
-                        saved.desktop.as_ref().is_some_and(|data| {
-                            receipt(data, &identity, &request.request_id, method, &hash)
-                                .ok()
-                                .flatten()
-                                .is_some()
-                        })
-                    })
-                {
-                    cell.state.lock().await.poisoned = true;
-                    engine.threads.write().await.insert(thread_id, cell);
-                }
+                engine
+                    .recover_derived_creation(
+                        slot,
+                        &cell,
+                        &identity,
+                        &request.request_id,
+                        method,
+                        &hash,
+                    )
+                    .await;
                 return Err(error);
             }
             if let (Some(turn), Some(admission)) = (&turn, admission) {
@@ -841,7 +815,7 @@ impl Engine {
                     admission,
                 );
             }
-            engine.threads.write().await.insert(thread_id, cell);
+            slot.publish(&cell).await;
             Ok((thread, turn))
         })
         .await
@@ -855,11 +829,10 @@ impl Engine {
         self.mutate(move |engine| async move {
             let method = "areal/side/close";
             let hash = digest(&request)?;
-            let admission = engine.desktop.lifecycle.gate.lock().await;
             let cell = engine.raw_cell(&request.thread_id).await?;
+            let (admission, mut state) = engine.turn_admission(&cell).await;
             let mut settled = cell.settled.subscribe();
             {
-                let mut state = cell.state.lock().await;
                 if !state.thread.is_executable_side() { return Err(invalid("SIDE_POLICY_VIOLATION")); }
                 let data = desktop(&state.thread);
                 if let Some(result) = receipt(&data, &identity, &request.request_id, method, &hash)? { return Ok(close_reply(result)); }
@@ -890,6 +863,7 @@ impl Engine {
                 if let Some(owner) = &state.compaction_owner { owner.cancellation.cancel(); }
                 cell.emit("areal/queue/updated", json!({"threadId":request.thread_id,"queue":state.thread.desktop.as_ref().unwrap().queue}));
             }
+            drop(state);
             drop(admission);
             let cleanup_engine = engine.clone();
             let cleanup_cell = cell.clone();

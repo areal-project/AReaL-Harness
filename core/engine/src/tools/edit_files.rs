@@ -46,6 +46,9 @@ pub(super) fn receipt(items: &[Item], parent: &str, arguments: &Value) -> Value 
                 let mut native = program::child_view(item);
                 file["status"] = json!(match native["outcome"].as_str() {
                     Some("succeeded") if native["success"] == true => "APPLIED",
+                    Some("cancelled")
+                        if native["data"]["error"]["details"]["dispatch"] == "not_sent" =>
+                        "NOT_RUN",
                     Some("failed") => "FAILED",
                     _ => "UNKNOWN",
                 });
@@ -141,13 +144,20 @@ impl Engine {
                 let value = self
                     .dispatch_nested_tool(invocation, &cancel, call, &mut remaining, deadline)
                     .await?;
-                if matches!(
-                    value["outcome"].as_str(),
-                    Some("unknown" | "running" | "cancelled")
-                ) {
+                if matches!(value["outcome"].as_str(), Some("unknown" | "running")) {
                     return Err(rt::Error::new(
                         rt::ErrorCode::Unavailable,
                         "edit outcome UNKNOWN; inspect receipts; later files were not dispatched",
+                    ));
+                }
+                if value["outcome"] == "cancelled" {
+                    return Err(rt::Error::new(
+                        if value["data"]["error"]["details"]["dispatch"] == "not_sent" {
+                            rt::ErrorCode::ScopeClosed
+                        } else {
+                            rt::ErrorCode::Unavailable
+                        },
+                        "edit cancelled; inspect original file and hook receipts; later files were not dispatched",
                     ));
                 }
                 if value["success"] != true {

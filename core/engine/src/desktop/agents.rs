@@ -323,7 +323,7 @@ impl Engine {
             ..Default::default()
         };
         worker
-            .create_inner(cwd, None, None, vec![], None, Some(data), false)
+            .create_inner(cwd, None, None, vec![], None, Some(data))
             .await
             .map(|(t, _)| t)
     }
@@ -399,7 +399,7 @@ impl Engine {
             })
             .ok_or(Error::Conflict)?;
         if cell.depth >= self.limits.max_agent_depth
-            || active.children.len() + active.isolated_children >= self.limits.max_children_per_turn
+            || active.child_count() >= self.limits.max_children_per_turn
         {
             return Err(Error::Exhausted(
                 "agent depth or parent Turn child limit reached".into(),
@@ -466,15 +466,15 @@ impl Engine {
             workers: Some(1),
             admission: crate::workgroup::Admission::Fixed,
         };
-        let _workspace = self.workspace_snapshot_guard(&cancel).await?;
+        let workspace = self.workspace_snapshot_guard(&cancel).await?;
         let result = self
-            .workgroups()
-            .map_err(invalid)?
-            .start_with_goal(
+            .admit_workgroup(
+                self.workgroups().map_err(invalid)?,
                 owner.clone(),
                 request,
                 cancel,
                 self.goal_for_owner(&owner).await,
+                workspace,
             )
             .await
             .map_err(invalid)?;

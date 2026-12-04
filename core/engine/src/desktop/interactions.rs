@@ -426,8 +426,15 @@ impl Engine {
         if needs_approval {
             if !tool.starts_with("hook:") {
                 let (name, input) = crate::plugin_hooks::tool_input(tool, arguments);
-                let effects=self.plugin_hook_event(cell,areal_plugins::hooks::HookEvent::PermissionRequest,
-                    json!({"tool_name":name,"tool_input":input,"__areal_caller_admitted":backend.as_ref().is_some_and(|b|!matches!(b,Backend::Agent|Backend::Coordination|Backend::Core))}),cancel).await.map_err(|e|RuntimeError::new(ErrorCode::Unavailable,e.to_string()))?;
+                let effects = self
+                    .plugin_hook_event(
+                        cell,
+                        areal_plugins::hooks::HookEvent::PermissionRequest,
+                        json!({"tool_name":name,"tool_input":input}),
+                        cancel,
+                    )
+                    .await
+                    .map_err(|e| RuntimeError::new(ErrorCode::Unavailable, e.to_string()))?;
                 match effects.permission {
                     Some(crate::plugin_hooks::output::PermissionDecision::Deny { reason }) => {
                         return Err(RuntimeError::new(ErrorCode::PermissionDenied, reason));

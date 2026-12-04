@@ -221,7 +221,7 @@ impl Engine {
                         return Ok(());
                     };
                     host.prepare_schedule(json!({"taskId":task.id,"runId":run.id,"threadId":thread_id,"scheduledAt":run.scheduled_at,"intent":"resume"}), self.shutdown.child_token()).await.map_err(invalid)?;
-                    if !self.host_current(&host).await {
+                    if !self.host_current(&host).await || !self.accepting_work() {
                         return Ok(());
                     }
                     let provider = self.schedule_tools(&task.owner).await;
@@ -414,15 +414,8 @@ impl Engine {
         }
         let task = self.task_read(task_id).await?;
         let host = self.schedule_host(&task.owner).await;
-        {
-            // A trigger and ifIdle drain share admission: either the queued Run is
-            // visible to the safety check or drain prevents its creation.
-            let _admission = self.desktop.lifecycle.gate.lock().await;
-            if self.accepting_work() {
-                self.admit_schedule_due(task_id, host.is_some(), self.schedule_now())
-                    .await?;
-            }
-        }
+        self.admit_schedule_due(task_id, host.is_some(), self.schedule_now())
+            .await?;
         let task = self.task_read(task_id).await?;
         let Some(run) = task
             .runs

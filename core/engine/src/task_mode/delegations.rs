@@ -144,6 +144,42 @@ impl Engine {
         task.revision += 1;
         self.save_tasks(&mut state, candidate, task_id, true).await
     }
+
+    pub(crate) async fn unregister_unstarted_task_execution(
+        &self,
+        owner: &ExecutionOwner,
+        execution_id: &str,
+    ) -> Result<()> {
+        let ExecutionOwner::TaskRun {
+            task_id,
+            run_id,
+            thread_id,
+            goal_id,
+        } = owner
+        else {
+            return Ok(());
+        };
+        let mut state = self.task_modes.state.lock().await;
+        let mut candidate = state.clone();
+        let Some(task) = candidate.tasks.get_mut(task_id) else {
+            return Ok(());
+        };
+        let Some(run) = task.runs.iter_mut().find(|run| &run.id == run_id) else {
+            return Ok(());
+        };
+        if run.thread_id.as_ref() != Some(thread_id) || run.goal_id.as_ref() != Some(goal_id) {
+            return Ok(());
+        }
+        let before = run.workers.len();
+        run.workers.retain(|worker| {
+            worker.execution_id.as_deref() != Some(execution_id) || worker.settled
+        });
+        if run.workers.len() == before {
+            return Ok(());
+        }
+        task.revision += 1;
+        self.save_tasks(&mut state, candidate, task_id, true).await
+    }
 }
 
 #[cfg(test)]

@@ -1054,18 +1054,22 @@ pub(crate) fn write_metadata(root: &Path, name: &str, bytes: &[u8]) -> Result<()
     write_metadata_after_replace(root, name, bytes, || Ok(()))
 }
 
+pub(crate) fn stage_metadata(root: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+    std::fs::create_dir_all(root)?;
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    Ok(file)
+}
+
 pub(crate) fn write_metadata_after_replace(
     root: &Path,
     name: &str,
     bytes: &[u8],
     after_replace: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    use std::io::Write;
-    std::fs::create_dir_all(root)?;
-    let mut file = tempfile::NamedTempFile::new_in(root)?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(root.join(format!("{name}.json")))?;
+    stage_metadata(root, bytes)?.persist(root.join(format!("{name}.json")))?;
     after_replace()?;
     #[cfg(unix)]
     File::open(root)?.sync_all()?;

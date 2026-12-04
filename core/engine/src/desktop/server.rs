@@ -1,10 +1,47 @@
 //! Drain 将资源结算与历史执行结果分开报告。
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tokio::sync::MutexGuard;
+
+#[derive(Default)]
+pub(crate) struct AdmissionGate {
+    serialize: Mutex<()>,
+    revision: AtomicU64,
+}
+impl AdmissionGate {
+    pub(crate) async fn lock(&self) -> MutexGuard<'_, ()> {
+        let guard = self.serialize.lock().await;
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        guard
+    }
+    pub(crate) fn try_lock(
+        &self,
+    ) -> std::result::Result<MutexGuard<'_, ()>, tokio::sync::TryLockError> {
+        let guard = self.serialize.try_lock()?;
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        Ok(guard)
+    }
+    // 只读盘点必须在已开始的准入提交之后取样，但不占门等 Cell、Runtime 或 Workgroup。
+    pub(super) async fn sample(&self) -> u64 {
+        let _guard = self.serialize.lock().await;
+        self.revision.load(Ordering::Relaxed)
+    }
+    fn validate(&self, sampled: u64) -> Option<MutexGuard<'_, ()>> {
+        let guard = self.serialize.try_lock().ok()?;
+        if self.revision.load(Ordering::Relaxed) != sampled {
+            return None;
+        }
+        // 条件提交本身也失效其它盘点，例如模型变更与 Runtime 轮换同时准备。
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        Some(guard)
+    }
+}
+
 pub(crate) struct Lifecycle {
     pub draining: AtomicBool,
     pub execution_enabled: AtomicBool,
-    pub gate: Mutex<()>,
+    pub gate: AdmissionGate,
+    drain_gate: Mutex<()>,
     idle_clock: std::sync::Mutex<IdleClock>,
 }
 struct IdleClock {
@@ -16,7 +53,8 @@ impl Default for Lifecycle {
         Self {
             draining: AtomicBool::new(false),
             execution_enabled: AtomicBool::new(true),
-            gate: Mutex::new(()),
+            gate: AdmissionGate::default(),
+            drain_gate: Mutex::new(()),
             idle_clock: std::sync::Mutex::new(IdleClock {
                 since: std::time::Instant::now(),
                 busy: false,
@@ -92,13 +130,43 @@ impl Engine {
             && !self.is_closed()
             && !self.desktop.lifecycle.draining.load(Ordering::Acquire)
     }
+    pub(super) fn validate_idle_admission(
+        &self,
+        sampled: u64,
+        status: &Value,
+    ) -> Option<MutexGuard<'_, ()>> {
+        let guard = self.desktop.lifecycle.gate.validate(sampled)?;
+        // 子工作可能先预留容量再发布到目录；不能把此刻的空目录当作空闲。
+        (status["capacity"]["activeTurns"].as_u64()
+            == Some((self.limits.max_active_turns - self.active_turns.available_permits()) as u64)
+            && self.desktop.plugin_mcp.pending_preparations() == 0
+            && self.pending_thread_creations.load(Ordering::Acquire) == 0
+            && self.pending_task_creations() == 0
+            && [self.workgroups.get(), self.automatic_workgroups.get()]
+                .into_iter()
+                .flatten()
+                .all(|service| service.pending_starts() == 0))
+        .then_some(guard)
+    }
     pub async fn server_status(&self) -> Value {
+        self.server_status_bounded(None)
+            .await
+            .expect("unbounded server_status")
+    }
+    pub(super) async fn server_status_bounded(
+        &self,
+        cell_lock_timeout: Option<std::time::Duration>,
+    ) -> Option<Value> {
+        // 准备可能正在换成已发布记录。先看准备，再扫描目录；只看扫描后的计数会两头落空。
+        let preparing_tasks = self.pending_task_creations();
+        let preparing_threads = self.pending_thread_creations.load(Ordering::Acquire);
         let active_tasks = self.task_active_count().await;
         let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
         let mut active = Vec::new();
         let mut resources = Vec::new();
         let mut unknown = Vec::new();
         let mut uninspected_outcomes = 0usize;
+        let mut quarantined_permits = 0;
         let mut compacting = Vec::new();
         let mut active_goals = Vec::new();
         let mut pending_queue_items = 0usize;
@@ -111,9 +179,18 @@ impl Engine {
                 resource["state"] = json!("cleanupUnknown");
                 resources.push(resource);
             }
-            let s = cell.state.lock().await;
+            let s = match cell_lock_timeout {
+                Some(limit) => tokio::time::timeout(limit, cell.state.lock()).await.ok()?,
+                None => cell.state.lock().await,
+            };
             // 冷目录保留全部持久轮次的最大活动时间，不能只用尾轮摘要提前回收。
             latest_activity = latest_activity.max(s.latest_activity_at());
+            if cell.archiving.load(Ordering::Acquire) {
+                resources.push(json!({"threadId":s.thread.id,"kind":"archive","state":"closing"}));
+            }
+            if let Some((turn_id, _)) = &s.quarantined_hook_workspace {
+                resources.push(json!({"threadId":s.thread.id,"turnId":turn_id,"kind":"hookWorkspace","state":"cleanupUnknown"}));
+            }
             if cell.hooks.closing.load(Ordering::Acquire)
                 && !cell.hooks.ended.load(Ordering::Acquire)
             {
@@ -131,6 +208,7 @@ impl Engine {
             if s.compacting {
                 compacting.push(s.thread.id.clone());
             }
+            quarantined_permits += usize::from(s.quarantined_admission.is_some());
             if let Some(a) = &s.active {
                 active.push(json!({"threadId":s.thread.id,"turnId":a.id}));
             }
@@ -232,6 +310,10 @@ impl Engine {
             let Some(service) = service else {
                 continue;
             };
+            let preparing = service.pending_starts();
+            if preparing > 0 {
+                resources.push(json!({"kind":"workgroupPreparation","state":"preparing","count":preparing,"automatic":automatic}));
+            }
             for mut group in service.list().await.as_array().cloned().unwrap_or_default() {
                 unsettled |= group["status"] == "running" || group["cleanupConfirmed"] != true;
                 if let Some(id) = group["id"].as_str() {
@@ -250,12 +332,28 @@ impl Engine {
                 groups.push(group);
             }
         }
+        let in_use = self.limits.max_active_turns - self.active_turns.available_permits();
+        let unpublished = in_use.saturating_sub(active.len() + quarantined_permits);
+        if unpublished > 0 {
+            resources.push(json!({"kind":"turnAdmission","state":"preparing","count":unpublished}));
+        }
+        let pending_tasks = preparing_tasks.max(self.pending_task_creations());
+        if pending_tasks > 0 {
+            resources
+                .push(json!({"kind":"taskPreparation","state":"running","count":pending_tasks}));
+        }
+        let pending_threads =
+            preparing_threads.max(self.pending_thread_creations.load(Ordering::Acquire));
+        if pending_threads > 0 {
+            resources
+                .push(json!({"kind":"threadCreation","state":"preparing","count":pending_threads}));
+        }
         let preparations = self.desktop.plugin_mcp.pending_preparations();
         if preparations > 0 {
             resources
                 .push(json!({"kind":"pluginPreparation","state":"running","count":preparations}));
         }
-        let mut status = json!({"readReady":!self.is_closed(),"executionReady":self.desktop.lifecycle.execution_enabled.load(Ordering::Acquire),"configuration":self.configuration_status.read().unwrap().clone(),"activeTasks":active_tasks,"activeGoals":active_goals,"pendingQueueItems":pending_queue_items,"compactions":compacting,"workgroups":groups,"apiVersion":API_VERSION,"stateVersion":crate::store::STATE_VERSION,"productVersion":env!("CARGO_PKG_VERSION"),"draining":self.desktop.lifecycle.draining.load(Ordering::Acquire),"closed":self.is_closed(),"acceptingWork":self.accepting_work(),"activeTurns":active,"resources":resources,"unresolvedTools":unknown,"runtime":runtime,"capacity":{"threads":cells.len(),"maxThreads":self.limits.max_threads,"activeTurns":self.limits.max_active_turns-self.active_turns.available_permits(),"maxActiveTurns":self.limits.max_active_turns,"historyBytesPerThread":self.limits.max_history_bytes,"blobBytes":512*1024*1024u64}});
+        let mut status = json!({"readReady":!self.is_closed(),"executionReady":self.desktop.lifecycle.execution_enabled.load(Ordering::Acquire),"configuration":self.configuration_status.read().unwrap().clone(),"activeTasks":active_tasks,"activeGoals":active_goals,"pendingQueueItems":pending_queue_items,"compactions":compacting,"workgroups":groups,"apiVersion":API_VERSION,"stateVersion":crate::store::STATE_VERSION,"productVersion":env!("CARGO_PKG_VERSION"),"draining":self.desktop.lifecycle.draining.load(Ordering::Acquire),"closed":self.is_closed(),"acceptingWork":self.accepting_work(),"activeTurns":active,"resources":resources,"unresolvedTools":unknown,"runtime":runtime,"capacity":{"threads":cells.len(),"maxThreads":self.limits.max_threads,"activeTurns":in_use,"maxActiveTurns":self.limits.max_active_turns,"historyBytesPerThread":self.limits.max_history_bytes,"blobBytes":512*1024*1024u64}});
         status["lifecycle"] = lifecycle_assessment(&status, unsettled, uninspected_outcomes);
         status["queues"] = json!(queues);
         status["restartSafe"] = status["lifecycle"]["settled"]["allowed"].clone();
@@ -281,7 +379,7 @@ impl Engine {
                 .min(persisted_idle)
                 .min(u64::MAX as u128) as u64
         );
-        status
+        Some(status)
     }
     pub async fn drain(self: &Arc<Self>, strategy: String, timeout_ms: u64) -> Result<Value> {
         self.drain_with_idle(strategy, timeout_ms, None).await
@@ -303,28 +401,29 @@ impl Engine {
             ));
         }
         let engine = self.clone();
+        // 宿主持有这次维护调用的响应窗口为 3 秒。过慢的只读盘点可继续结算，
+        // 但不能在窗口耗尽后才关闭仍由旧实例提供的服务。
+        let rotation_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         // 断线只放弃响应；已开始的结算仍由进程持有。
         tokio::spawn(async move {
-            let _guard = engine.desktop.lifecycle.gate.lock().await;
-            if strategy == "runtimeRotation" {
-                // 不接管其它停止/排空意图；成功响应必须证明本次维护取得了准入关闭权。
-                if !engine.accepting_work() {
+            let lifecycle = &engine.desktop.lifecycle;
+            let conditional = matches!(strategy.as_str(), "ifIdle" | "runtimeRotation");
+            let observed = if conditional {
+                let sampled = lifecycle.gate.sample().await;
+                Some((sampled, engine.server_status().await))
+            } else {
+                None
+            };
+            // 条件盘点不独占任何门；显式停止和无关 Turn 可以在慢 RPC 完成前受理。
+            let _drain = lifecycle.drain_gate.lock().await;
+            let admission = if let Some((sampled, mut status)) = observed {
+                if strategy == "runtimeRotation" && !engine.accepting_work() {
                     return Err(Error::Closed);
                 }
-                // 与新工作准入共用锁；忙碌时保持开放，不能为容量维护暂停 Goal 或队列。
-                let status = engine.server_status().await;
-                if status["lifecycle"]["ifIdle"]["allowed"] == true {
-                    engine
-                        .desktop
-                        .lifecycle
-                        .draining
-                        .store(true, Ordering::Release);
-                    return Ok(engine.server_status().await);
+                if strategy == "runtimeRotation" && tokio::time::Instant::now() >= rotation_deadline
+                {
+                    return Ok(status);
                 }
-                return Ok(status);
-            }
-            if strategy == "ifIdle" {
-                let status = engine.server_status().await;
                 if idle_timeout_ms
                     .is_some_and(|minimum| status["idleForMs"].as_u64().unwrap_or(0) < minimum)
                 {
@@ -332,77 +431,82 @@ impl Engine {
                         "service idle timeout has not elapsed",
                     ))));
                 }
-                if status["lifecycle"]["ifIdle"]["allowed"] != true {
+                let validated = (status["lifecycle"]["ifIdle"]["allowed"] == true)
+                    .then(|| engine.validate_idle_admission(sampled, &status))
+                    .flatten();
+                let Some(guard) = validated else {
+                    if strategy == "runtimeRotation" {
+                        // 这次轮换没有关闭准入。若盘点期间来了新工作，用新状态说明推迟原因。
+                        drop(_drain);
+                        let latest = if status["lifecycle"]["ifIdle"]["allowed"] == true {
+                            engine.server_status().await
+                        } else {
+                            status
+                        };
+                        return if latest["draining"] == true {
+                            Err(Error::Closed)
+                        } else {
+                            Ok(latest)
+                        };
+                    }
                     return Err(Error::Rejected(Box::new(invalid(
                         "service is busy; wait for work to settle or stop with --cancel",
                     ))));
+                };
+                if strategy == "runtimeRotation" {
+                    // 已在同一代际校验全部证据；把本次关闭的状态随回执返回，
+                    // 避免已关闭后又在第二次 Runtime RPC 上超时而遗失轮换权。
+                    lifecycle.draining.store(true, Ordering::Release);
+                    status["draining"] = json!(true);
+                    status["acceptingWork"] = json!(false);
+                    status["lifecycle"]["admission"] = json!("draining");
+                    return Ok(status);
+                }
+                guard
+            } else {
+                lifecycle.gate.lock().await
+            };
+            lifecycle.draining.store(true, Ordering::Release);
+            if strategy == "cancel" {
+                // 先向已在做快照的原请求广播停止，不能等到慢会话全部完成排空才关掉派发。
+                for service in [engine.workgroups.get(), engine.automatic_workgroups.get()]
+                    .into_iter()
+                    .flatten()
+                {
+                    service.request_stop();
                 }
             }
-            engine
-                .desktop
-                .lifecycle
-                .draining
-                .store(true, Ordering::Release);
+            // 准入已关闭；仍持工作区租约的请求必须能取得准入门，观察 draining 并退出。
+            drop(admission);
             engine.drain_task_modes().await?;
-            let cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
+            let mut cells: Vec<_> = engine.threads.read().await.values().cloned().collect();
+            let mut seen: std::collections::HashSet<String> =
+                cells.iter().map(|cell| cell.id.clone()).collect();
             for cell in &cells {
-                if !cell.state.is_loaded()
-                    && cell
-                        .state
-                        .lock()
-                        .await
-                        .thread
-                        .desktop
-                        .as_ref()
-                        .is_some_and(|d| d.archived)
-                {
-                    continue;
-                }
-                engine.materialize_cell(cell).await?;
-                let mut state = cell.state.lock().await;
-                if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-                    continue;
-                }
-                let mut candidate = state.thread.clone();
-                if let Some(goal) = &mut candidate.goals.goal
-                    && goal.status == areal_protocol::goals::GoalStatus::Active
-                {
-                    goal.status = areal_protocol::goals::GoalStatus::Paused;
-                    goal.reason = Some("serverDraining".into());
-                    candidate.goals.revision += 1;
-                    candidate.goals.event_sequence += 1;
-                    if let Some(budget) = engine.goals.budget(&candidate) {
-                        budget.configure(
-                            candidate.goals.goal.as_ref().and_then(|g| g.token_budget),
-                            strategy == "wait",
-                        );
-                    }
-                }
-                if let Some(d) = &mut candidate.desktop {
-                    d.queue.paused = true;
-                    d.queue.pause_reason = Some("serverDraining".into());
-                    d.queue.revision += 1;
-                }
-                engine.persist(&candidate).await?;
-                state.thread = candidate;
-                engine.goal_emit(cell, &state.thread);
-                if strategy == "cancel"
-                    && let Some(active) = &mut state.active
-                {
-                    active.request_stop(crate::outcome::StopRequest::ServerDrain);
-                }
-                if strategy == "cancel" {
-                    cell.hooks.cancel.cancel();
-                    if let Some(owner) = &state.compaction_owner {
-                        owner.cancellation.cancel();
-                    }
-                }
-                cell.emit(
-                    "areal/server/draining",
-                    json!({"threadId":state.thread.id,"strategy":strategy}),
-                );
+                engine.apply_drain_to_cell(cell, &strategy).await?;
             }
             let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+            if tokio::time::timeout_at(deadline, engine.wait_task_creations())
+                .await
+                .is_err()
+                || tokio::time::timeout_at(deadline, engine.wait_thread_creations())
+                    .await
+                    .is_err()
+            {
+                return Ok(engine.server_status().await);
+            }
+            let late_cells: Vec<_> = engine
+                .threads
+                .read()
+                .await
+                .values()
+                .filter(|cell| seen.insert(cell.id.clone()))
+                .cloned()
+                .collect();
+            for cell in &late_cells {
+                engine.apply_drain_to_cell(cell, &strategy).await?;
+            }
+            cells.extend(late_cells);
             for cell in &cells {
                 let mut settled = cell.settled.subscribe();
                 if tokio::time::timeout_at(deadline, settled.wait_for(|v| *v))
@@ -416,6 +520,19 @@ impl Engine {
                         return Ok(engine.server_status().await);
                     }
                     tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }
+            if strategy == "wait" {
+                for service in [engine.workgroups.get(), engine.automatic_workgroups.get()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if tokio::time::timeout_at(deadline, service.wait_settled())
+                        .await
+                        .is_err()
+                    {
+                        return Ok(engine.server_status().await);
+                    }
                 }
             }
             if strategy == "cancel" {
@@ -444,6 +561,64 @@ impl Engine {
         })
         .await
         .map_err(|_| invalid("drain task failed"))?
+    }
+    async fn apply_drain_to_cell(self: &Arc<Self>, cell: &Arc<Cell>, strategy: &str) -> Result<()> {
+        if !cell.state.is_loaded()
+            && cell
+                .state
+                .lock()
+                .await
+                .thread
+                .desktop
+                .as_ref()
+                .is_some_and(|d| d.archived)
+        {
+            return Ok(());
+        }
+        self.materialize_cell(cell).await?;
+        let mut state = cell.state.lock().await;
+        if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
+            return Ok(());
+        }
+        let mut candidate = state.thread.clone();
+        if let Some(goal) = &mut candidate.goals.goal
+            && goal.status == areal_protocol::goals::GoalStatus::Active
+        {
+            goal.status = areal_protocol::goals::GoalStatus::Paused;
+            goal.reason = Some("serverDraining".into());
+            candidate.goals.revision += 1;
+            candidate.goals.event_sequence += 1;
+            if let Some(budget) = self.goals.budget(&candidate) {
+                budget.configure(
+                    candidate.goals.goal.as_ref().and_then(|g| g.token_budget),
+                    strategy == "wait",
+                );
+            }
+        }
+        if let Some(d) = &mut candidate.desktop {
+            d.queue.paused = true;
+            d.queue.pause_reason = Some("serverDraining".into());
+            d.queue.revision += 1;
+        }
+        self.persist(&candidate).await?;
+        state.thread = candidate;
+        self.goal_emit(cell, &state.thread);
+        if strategy == "cancel"
+            && let Some(active) = &mut state.active
+        {
+            active.request_stop(crate::outcome::StopRequest::ServerDrain);
+        }
+        if strategy == "cancel" {
+            cell.hooks.cancel.cancel();
+            if let Some(owner) = &state.compaction_owner {
+                owner.cancellation.cancel();
+            }
+        }
+        cell.emit(
+            "areal/server/draining",
+            json!({"threadId":state.thread.id,"strategy":strategy}),
+        );
+        Ok(())
     }
     pub async fn model_catalog(&self) -> Value {
         let last_accepted_model = self.last_accepted_model().await;

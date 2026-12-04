@@ -44,13 +44,19 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::{Instrument, info_span};
 
 pub fn router(engine: Arc<Engine>) -> Router {
-    configured_router(engine, None, None, None)
+    configured_router(engine, None, None, None, SocketLifetime::default())
+}
+#[derive(Clone, Default)]
+struct SocketLifetime {
+    stop: CancellationToken,
+    handlers: TaskTracker,
 }
 fn configured_router(
     engine: Arc<Engine>,
     authentication: Option<auth::Authentication>,
     service: Option<areal_protocol::service::Identity>,
     configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
+    sockets: SocketLifetime,
 ) -> Router {
     engine.start_task_scheduler();
     Router::new()
@@ -75,6 +81,7 @@ fn configured_router(
         .layer(Extension(authentication))
         .layer(Extension(service))
         .layer(Extension(configuration))
+        .layer(Extension(sockets))
         .with_state(engine)
 }
 
@@ -267,22 +274,43 @@ pub async fn serve_service_with_configuration(
         listener.local_addr()?.ip().is_loopback(),
         "Core listener must bind to loopback"
     );
-    axum::serve(
+    let sockets = SocketLifetime {
+        stop: stop.child_token(),
+        handlers: TaskTracker::new(),
+    };
+    let result = axum::serve(
         listener,
-        configured_router(engine, authentication, identity, configuration),
+        configured_router(
+            engine,
+            authentication,
+            identity,
+            configuration,
+            sockets.clone(),
+        ),
     )
     .with_graceful_shutdown(stop.cancelled_owned())
-    .await?;
+    .await;
+    // HTTP 升级之后的连接由独立任务持有 Core。已有连接须实际退出，才能交接目录锁。
+    sockets.stop.cancel();
+    sockets.handlers.close();
+    tokio::time::timeout(Duration::from_secs(2), sockets.handlers.wait())
+        .await
+        .map_err(|_| anyhow::anyhow!("WebSocket cleanup unconfirmed at shutdown deadline"))?;
+    result?;
     Ok(())
 }
 
 async fn upgrade(
     State(engine): State<Arc<Engine>>,
+    Extension(sockets): Extension<SocketLifetime>,
     Extension(configuration): Extension<Option<Arc<dyn configuration::ModelConfigurationControl>>>,
     Extension(authentication): Extension<Option<auth::Authentication>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
+    if sockets.stop.is_cancelled() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     if from_browser(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -293,9 +321,15 @@ async fn upgrade(
         },
         None => auth::Principal::embedded(),
     };
+    // 在 HTTP 返回 101 前登记；若升级失败，Axum 丢弃回调也会释放该凭证。
+    let registered = sockets.handlers.token();
+    let stop = sockets.stop.child_token();
     ws.max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| connection(socket, engine, principal, configuration))
+        .on_upgrade(move |socket| async move {
+            let _registered = registered;
+            connection(socket, engine, principal, configuration, stop).await;
+        })
         .into_response()
 }
 
@@ -378,10 +412,11 @@ async fn connection(
     engine: Arc<Engine>,
     principal: Arc<auth::Principal>,
     configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
+    stop: CancellationToken,
 ) {
     let (sink, mut stream) = socket.split();
     let (tx, rx) = mpsc::channel::<Outbound>(256);
-    let stop = ConnectionStop::new();
+    let stop = ConnectionStop::with_parent(stop);
     let writer = tokio::spawn(connection_transport::write_connection(
         sink,
         rx,

@@ -2,13 +2,10 @@
 use super::*;
 use futures_util::SinkExt;
 use std::{collections::HashMap, sync::Arc, time::Instant};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
-    tungstenite::{Message as WsMessage, client::IntoClientRequest},
-};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message as WsMessage};
+mod handshake;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Socket = WebSocketStream<reqwest::Upgraded>;
 type Owner = (String, String);
 const MAX_SESSIONS: usize = 16;
 const MAX_POOL_BYTES: usize = 32 * 1024 * 1024;
@@ -133,9 +130,17 @@ impl HttpModel {
             None
         };
         // 不同网关对无 previous_response_id 的同连接请求有隐式追加行为。
-        // 不能续接时必须关闭旧连接，用新连接发送完整输入，避免历史重复。
-        let cached = cached.and_then(|cached| {
-            continuation(&cached.request, &cached.output, &body).map(|delta| (cached, delta))
+        // 不能续接或对端已在空闲期关闭连接时，丢弃旧连接并用新连接发送完整输入。
+        let cached = cached.and_then(|mut cached| {
+            let delta = continuation(&cached.request, &cached.output, &body)?;
+            use futures_util::FutureExt;
+            while let Some(event) = cached.socket.next().now_or_never() {
+                match event {
+                    Some(Ok(WsMessage::Ping(_))) | Some(Ok(WsMessage::Pong(_))) => {}
+                    _ => return None,
+                }
+            }
+            Some((cached, delta))
         });
         let mut wire = body.clone();
         wire.as_object_mut().unwrap().remove("stream");
@@ -158,105 +163,11 @@ impl HttpModel {
         let socket = if let Some(socket) = cached_socket {
             socket
         } else {
-            let mut url = reqwest::Url::parse(&self.endpoint)?;
-            let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
-            url.set_scheme(scheme)
-                .map_err(|_| anyhow::anyhow!("invalid WebSocket scheme"))?;
-            let mut request = url.as_str().into_client_request()?;
-            request.headers_mut().insert(
-                "OpenAI-Beta",
-                "responses_websockets=2026-02-06".parse().unwrap(),
-            );
-            // 与 Codex 的 Responses 会话标识一致；只发送 Core 生成的身份，不推断后端路由。
-            if purpose == RequestPurpose::Solve
-                && let Some((thread, _)) = &owner
-            {
-                let value = thread
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("invalid thread identity header"))?;
-                request.headers_mut().insert("session-id", value);
-                request.headers_mut().insert(
-                    "thread-id",
-                    thread
-                        .parse()
-                        .map_err(|_| anyhow::anyhow!("invalid thread identity header"))?,
-                );
-            }
-            if let Some(key) = &self.key {
-                request.headers_mut().insert(
-                    "Authorization",
-                    format!("Bearer {key}")
-                        .parse()
-                        .map_err(|_| anyhow::anyhow!("invalid model credential"))?,
-                );
-            }
-            // 明确选择本连接的 crypto provider；workspace 同时链接 ring/aws-lc，不能依赖全局推断。
-            let connector = if scheme == "wss" {
-                let certificates = rustls_native_certs::load_native_certs();
-                let mut roots = rustls::RootCertStore::empty();
-                roots.add_parsable_certificates(certificates.certs);
-                anyhow::ensure!(!roots.is_empty(), "no system TLS trust roots available");
-                let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-                    rustls::crypto::ring::default_provider(),
-                ))
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-                Some(tokio_tungstenite::Connector::Rustls(Arc::new(config)))
-            } else {
-                None
-            };
-            RequestCapacity::check_dispatch(&mut audit, audit::DispatchStage::WebsocketHandshake)?;
-            audit.value["httpAttempts"] = json!(1);
-            let result = tokio::time::timeout(
-                Duration::from_secs(10),
-                tokio_tungstenite::connect_async_tls_with_config(
-                    request,
-                    Some({
-                        let mut config =
-                            tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-                        config.max_message_size = Some(MAX_SSE_BYTES);
-                        config.max_frame_size = Some(MAX_SSE_BYTES);
-                        config
-                    }),
-                    false,
-                    connector,
-                ),
-            )
-            .await;
-            match result {
-                Ok(Ok((socket, response))) => {
-                    audit.value["httpStatus"] = json!(response.status().as_u16());
-                    socket
-                }
-                Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
-                    let status = reqwest::StatusCode::from_u16(response.status().as_u16()).unwrap();
-                    audit.value["httpStatus"] = json!(status.as_u16());
-                    audit.value["outcome"] = json!("failed");
-                    audit.value["error"] = json!("websocket handshake rejected");
-                    let error: anyhow::Error = match status {
-                        reqwest::StatusCode::REQUEST_TIMEOUT => {
-                            ModelFailure::ResponseTimeout.into()
-                        }
-                        reqwest::StatusCode::TOO_MANY_REQUESTS => ModelFailure::RateLimited.into(),
-                        s if s.is_server_error() => ModelFailure::Unavailable.into(),
-                        _ => HttpFailure {
-                            request_id: None,
-                            guidance: "",
-                            status,
-                            detail: None,
-                        }
-                        .into(),
-                    };
-                    audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
-                    return Err(error);
-                }
-                _ => {
-                    audit.value["outcome"] = json!("failed");
-                    audit.value["error"] = json!("websocket handshake failed");
-                    return Err(ModelFailure::Transport.into());
-                }
-            }
+            self.websocket_handshake(owner.as_ref(), purpose, &mut audit)
+                .await
+                .inspect_err(|error| {
+                    audit_http_error(&mut audit, error);
+                })?
         };
         let mut socket = socket;
         // 发送失败也可能已被接收；不在此处降级 HTTP 或重放。
@@ -374,7 +285,18 @@ impl HttpModel {
                             .map_err(|_| ModelFailure::Transport)?;
                         let text = match message {
                             WsMessage::Text(text) => text.to_string(),
-                            WsMessage::Ping(_) | WsMessage::Pong(_) => {
+                            WsMessage::Ping(_) => {
+                                // 静默思考期间只轮询接收端不会自动把 tungstenite 排队的 Pong 刷入套接字。
+                                state
+                                    .socket
+                                    .as_mut()
+                                    .unwrap()
+                                    .flush()
+                                    .await
+                                    .map_err(|_| ModelFailure::Transport)?;
+                                return Ok(vec![ModelEvent::Activity]);
+                            }
+                            WsMessage::Pong(_) => {
                                 return Ok(vec![ModelEvent::Activity]);
                             }
                             WsMessage::Close(_) => return Err(ModelFailure::Incomplete.into()),
@@ -385,8 +307,12 @@ impl HttpModel {
                             text.len() <= MAX_SSE_BYTES,
                             "WebSocket frame exceeds budget"
                         );
-                        let event: Value = serde_json::from_str(&text)
-                            .context("invalid Responses WebSocket JSON")?;
+                        let event: Value = serde_json::from_str(&text).map_err(|_| {
+                            anyhow::Error::new(super::ProviderProtocolError {
+                                message: "invalid Responses WebSocket JSON",
+                                reason: "invalid_websocket_json",
+                            })
+                        })?;
                         let is_complete = event["type"] == "response.completed";
                         // 续接只信终态完整 output；逐项缓存一份随即被替换的副本会反复扫描历史。
                         let events = state.decoder.feed(format!("data: {text}\n\n").as_bytes());
@@ -410,7 +336,16 @@ impl HttpModel {
                                 .filter(|items| !items.is_empty())
                             {
                                 if state.owner.is_some() && state.response_id.is_some() {
-                                    state.output = output.clone();
+                                    // 缓存与历史回放一致的合并后 ProviderContext 项，避免终态 summary/密文为 null 时同轮续接比对失配。
+                                    let merged = events.iter().find_map(|ev| match ev {
+                                        ModelEvent::ProviderContext(ctx)
+                                            if ctx["type"] == "areal_response_output" =>
+                                        {
+                                            ctx["items"].as_array().cloned()
+                                        }
+                                        _ => None,
+                                    });
+                                    state.output = merged.unwrap_or_else(|| output.clone());
                                 }
                             } else {
                                 // 没有完整输出基线时不能发送 delta，否则会重复回放已生成文本。
@@ -418,7 +353,9 @@ impl HttpModel {
                             }
                             state.complete = true;
                         }
-                        if events.is_empty() {
+                        if state.decoder.take_progress() {
+                            events.push(ModelEvent::Progress);
+                        } else if events.is_empty() {
                             events.push(ModelEvent::Activity);
                         }
                         Ok(events)
@@ -885,6 +822,97 @@ mod rejection_tests {
         assert!(!error.to_string().contains("private"));
         server.abort();
     }
+
+    #[tokio::test]
+    async fn permanent_quota_429_does_not_retry_across_http_retries_or_websocket_handshake() {
+        use axum::http::StatusCode;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let post_calls = Arc::new(AtomicUsize::new(0));
+        let seen_posts = post_calls.clone();
+        let app = Router::new().route(
+            "/",
+            get(|| async {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    json!({"error":{"code":"insufficient_quota","message":"private-balance-detail"}})
+                        .to_string(),
+                )
+            })
+            .post(move || {
+                let seen_posts = seen_posts.clone();
+                async move {
+                    seen_posts.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        json!({"error":{"code":"insufficient_quota","message":"private-balance-detail"}})
+                            .to_string(),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // 1) HTTP max_retries=2 下遇到 429 insufficient_quota 只允许发送 1 次 POST，且不归类为可重试网络错误。
+        let mut http_model = HttpModel::with_protocol(
+            format!("http://{addr}/"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            max_retries: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        http_model.client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http_err = http_model
+            .chat(vec![Message::text("user", "hello")], vec![])
+            .await
+            .err()
+            .expect("must reject HTTP 429 insufficient_quota");
+        assert_eq!(
+            post_calls.load(Ordering::SeqCst),
+            1,
+            "permanent 429 insufficient_quota must not be retried by HttpModel max_retries"
+        );
+        assert!(!is_network_error(&http_err));
+        assert_eq!(
+            terminal_outcome(&http_err).unwrap().code,
+            "LLM_RESPONSE_FAILED"
+        );
+
+        // 2) WebSocket 握手遇到 429 insufficient_quota 同样不得分类为可重试网络错误。
+        let ws_model = HttpModel::with_protocol(
+            format!("http://{addr}/"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            responses_websocket: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let ws_err = ws_model
+            .chat(vec![Message::text("user", "hello")], vec![])
+            .await
+            .err()
+            .expect("must reject WS 429 insufficient_quota");
+        assert!(
+            !is_network_error(&ws_err),
+            "WS 429 insufficient_quota must not be classified as retryable network error"
+        );
+        assert_eq!(
+            terminal_outcome(&ws_err).unwrap().code,
+            "LLM_RESPONSE_FAILED"
+        );
+        assert!(!ws_err.to_string().contains("private-balance-detail"));
+        server.abort();
+    }
 }
 
 #[cfg(test)]
@@ -902,7 +930,16 @@ mod expiry_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+        let model = HttpModel::with_protocol(
+            format!("http://{addr}/"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap();
+        let mut audit = audit::Audit::new(None, &json!({}), RequestPurpose::Solve);
+        let socket = model
+            .websocket_handshake(None, RequestPurpose::Solve, &mut audit)
             .await
             .unwrap();
         let mut pool = Pool::default();
@@ -917,7 +954,8 @@ mod expiry_tests {
                 bytes: 2,
             },
         );
-        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+        let socket = model
+            .websocket_handshake(None, RequestPurpose::Solve, &mut audit)
             .await
             .unwrap();
         pool.insert(
@@ -934,6 +972,111 @@ mod expiry_tests {
         assert_eq!(pool.entries.len(), 1);
         assert!(pool.entries.contains_key(&("new".into(), "turn".into())));
         drop(pool);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn ping_flushes_pong_during_silent_stream_and_idle_ping_close_falls_back_cleanly() {
+        let (pong_tx, pong_rx) = tokio::sync::oneshot::channel::<Vec<u8>>();
+        let pong_tx = Arc::new(std::sync::Mutex::new(Some(pong_tx)));
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_connections = connections.clone();
+        let app = Router::new().route(
+            "/responses",
+            get(move |ws: WebSocketUpgrade| {
+                let pong_tx = pong_tx.clone();
+                let seen_connections = seen_connections.clone();
+                async move {
+                    ws.on_upgrade(move |mut socket| async move {
+                        let conn_idx =
+                            seen_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let Some(Ok(axum::extract::ws::Message::Text(_))) = socket.recv().await
+                        else {
+                            return;
+                        };
+                        if conn_idx == 0 {
+                            socket
+                                .send(axum::extract::ws::Message::Ping(b"keepalive".to_vec().into()))
+                                .await
+                                .unwrap();
+                            // 服务端在发出 completed 之前必须先收到客户端 flush 出来的 Pong。
+                            if let Ok(Some(Ok(axum::extract::ws::Message::Pong(bytes)))) =
+                                tokio::time::timeout(Duration::from_secs(2), socket.recv()).await
+                                && let Some(tx) = pong_tx.lock().unwrap().take()
+                            {
+                                let _ = tx.send(bytes.to_vec());
+                            }
+                            let output = json!({"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]});
+                            let completed = json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[output],"usage":{"input_tokens":4,"output_tokens":1}}});
+                            socket
+                                .send(axum::extract::ws::Message::Text(completed.to_string().into()))
+                                .await
+                                .unwrap();
+                            // 空闲期连续发送 Ping 与 Close，验证连接池借出时会排空多帧并感知对端关闭。
+                            let _ = socket
+                                .send(axum::extract::ws::Message::Ping(b"idle".to_vec().into()))
+                                .await;
+                            let _ = socket.send(axum::extract::ws::Message::Close(None)).await;
+                        } else {
+                            let output = json!({"type":"message","id":"msg_2","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok2","annotations":[]}]});
+                            let completed = json!({"type":"response.completed","response":{"id":"resp_2","status":"completed","output":[output],"usage":{"input_tokens":6,"output_tokens":1}}});
+                            socket
+                                .send(axum::extract::ws::Message::Text(completed.to_string().into()))
+                                .await
+                                .unwrap();
+                        }
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let model = HttpModel::with_protocol(
+            format!("http://{addr}/responses"),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            responses_websocket: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let mut history = vec![Message::text("user", "first")];
+        let first_events = REQUEST_OWNER
+            .scope(("thread".into(), "turn".into()), async {
+                model
+                    .chat(history.clone(), vec![])
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(first_events.iter().all(Result::is_ok));
+        assert_eq!(pong_rx.await.unwrap(), b"keepalive");
+
+        // 等待空闲帧到达本地缓冲区后发起续轮，应自动丢弃已关闭旧连接并重连成功。
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        history.extend([
+            Message::text("assistant", "ok"),
+            Message::text("user", "second"),
+        ]);
+        let second_events = REQUEST_OWNER
+            .scope(("thread".into(), "turn".into()), async {
+                model
+                    .chat(history, vec![])
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(second_events.iter().all(Result::is_ok));
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 2);
         server.abort();
     }
 }

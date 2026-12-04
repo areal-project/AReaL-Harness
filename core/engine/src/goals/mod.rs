@@ -207,9 +207,9 @@ impl Engine {
         request: GoalCreate,
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
-            let cell = engine.cell(&request.thread_id).await?;
-            let mut state = cell.state.lock().await;
+            let cell = engine.raw_cell(&request.thread_id).await?;
+            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            cell.ensure_unarchived(&state)?;
             if state.thread.is_side() {
                 return Err(Error::Invalid("SIDE_POLICY_VIOLATION".into()));
             }
@@ -388,44 +388,70 @@ impl Engine {
         expected_task: Option<(String, u64)>,
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
-            // Task 和 Goal 的用户控制共享此锁；旧调度快照不能撤销刚受理的控制。
-            // 检查返回即释放 Task 锁，之后仍按既有顺序获取 Thread/Task 锁。
-            if let Some((task_id, revision)) = &expected_task
-                && !engine
-                    .task_goal_control_current(task_id, *revision, &request, &action)
-                    .await
-            {
-                return Err(Error::Conflict);
-            }
-            let cell = engine.cell(&request.thread_id).await?;
-            let mut state = cell.state.lock().await;
-            if state.thread.is_side() {
-                return Err(Error::Invalid("SIDE_POLICY_VIOLATION".into()));
-            }
+            let cell = engine.raw_cell(&request.thread_id).await?;
             let method = format!("areal/goal/{action}");
             let hash = desktop::digest(&(&request, &update))?;
-            let mut candidate = state.thread.clone();
-            let data = candidate.desktop.get_or_insert_with(Default::default);
-            if let Some(value) =
-                desktop::receipt(data, &identity, &request.request_id, &method, &hash)?
-            {
-                return Ok(value);
-            }
-            if candidate.goals.revision != request.expected_revision
-                || (candidate.parent_thread_id.is_some() || candidate.goal_owner.is_some())
-            {
-                return Err(Error::Conflict);
-            }
-            engine
-                .check_goal_task_control(&request.goal_id, &action)
-                .await?;
-            if action == "resume" && !engine.task_goal_can_resume(&request.goal_id).await? {
-                return Err(Error::Conflict);
-            }
-            if action != "pause" {
-                engine.task_workers_settled(&candidate, false).await?;
-            }
+            let mut attempt = 0u8;
+            let (_gate, mut state, mut candidate) = loop {
+                // 先在全局准入门外核对原回执及已委派 worker 结算，避免慢子会话物化或跨 cell 锁占用 lifecycle.gate。
+                let prechecked = if action != "pause" {
+                    let preview = cell.state.lock().await.thread.clone();
+                    if let Some(data) = preview.desktop.as_ref()
+                        && let Some(value) =
+                            desktop::receipt(data, &identity, &request.request_id, &method, &hash)?
+                    {
+                        return Ok(value);
+                    }
+                    Some(engine.precheck_goal_workers_settled(&preview).await?)
+                } else {
+                    None
+                };
+                let (gate, state) = engine.turn_admission(&cell).await;
+                cell.ensure_unarchived(&state)?;
+                // Task 和 Goal 的用户控制共享此锁；旧调度快照不能撤销刚受理的控制。
+                // 检查返回即释放 Task 锁，之后仍按既有顺序获取 Thread/Task 锁。
+                if let Some((task_id, revision)) = &expected_task
+                    && !engine
+                        .task_goal_control_current(task_id, *revision, &request, &action)
+                        .await
+                {
+                    return Err(Error::Conflict);
+                }
+                if state.thread.is_side() {
+                    return Err(Error::Invalid("SIDE_POLICY_VIOLATION".into()));
+                }
+                let mut candidate = state.thread.clone();
+                let data = candidate.desktop.get_or_insert_with(Default::default);
+                if let Some(value) =
+                    desktop::receipt(data, &identity, &request.request_id, &method, &hash)?
+                {
+                    return Ok(value);
+                }
+                if candidate.goals.revision != request.expected_revision
+                    || (candidate.parent_thread_id.is_some() || candidate.goal_owner.is_some())
+                {
+                    return Err(Error::Conflict);
+                }
+                engine
+                    .check_goal_task_control(&request.goal_id, &action)
+                    .await?;
+                if action == "resume" && !engine.task_goal_can_resume(&request.goal_id).await? {
+                    return Err(Error::Conflict);
+                }
+                if let Some(prechecked) = &prechecked
+                    && !engine
+                        .verify_prechecked_goal_workers(&candidate, prechecked)
+                        .await?
+                {
+                    drop((gate, state));
+                    attempt += 1;
+                    if attempt >= 2 {
+                        return Err(Error::Conflict);
+                    }
+                    continue;
+                }
+                break (gate, state, candidate);
+            };
             let budget = engine.goals.budget(&candidate).ok_or(Error::NotFound)?;
             engine.refresh_goal_usage(&mut candidate);
             let previous_goal = candidate.goals.goal.clone();

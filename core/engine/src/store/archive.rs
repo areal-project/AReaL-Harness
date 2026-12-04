@@ -520,7 +520,8 @@ mod tests {
         let project = |snapshot: &Thread, store: &Store, policy| {
             let view = store.model_thread(snapshot, policy).unwrap();
             project_history(
-                crate::history::history_with_tool_sources(view.as_ref(), store, None).unwrap(),
+                crate::history::history_with_tool_sources(view.as_ref(), store, None, None)
+                    .unwrap(),
                 policy,
             )
         };

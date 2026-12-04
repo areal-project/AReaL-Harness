@@ -2,11 +2,13 @@
 use super::registry::RegisteredTool;
 use super::*;
 use std::time::Instant;
+mod batch;
 mod js;
 
 const PROGRAM_DESCRIPTION: &str = include_str!("program/description.md");
 
 const MAX_CALLS: usize = 64;
+const JS_READ_BATCH: &str = "\0readBatch";
 const MAX_CODE: usize = 64 * 1024;
 const MAX_TEXT: usize = 1024 * 1024;
 const RECEIPT_RESERVE: usize = 96 * 1024;
@@ -106,7 +108,12 @@ fn child_receipts(items: &[Item], parent: &str) -> Vec<Value> {
         .filter_map(receipt).collect()
 }
 
-fn selected_observation(part: &mut Value, items: &[Item], parent: &str) {
+fn selected_observation(
+    part: &mut Value,
+    items: &[Item],
+    parent: &str,
+    process_commands: Option<&BTreeMap<String, Vec<String>>>,
+) {
     // WeakMap 来源还需对照权威子调用；被程序修改或自行拼接的对象不是原始观察。
     let native_id = part.as_object_mut().and_then(|p| p.remove("nativeItemId"));
     let Some(native_id) = native_id.and_then(|v| v.as_str().map(str::to_owned)) else {
@@ -127,6 +134,13 @@ fn selected_observation(part: &mut Value, items: &[Item], parent: &str) {
         js_observation_equal(selected, &json!({"itemId":native_id,"data":child["data"]}))
     }) {
         return;
+    }
+    part["nativeTool"] = json!(tool);
+    if child["data"]["requestedOutputView"] == "auto"
+        && let Some(pid) = child["data"]["processId"].as_str()
+        && let Some(argv) = process_commands.and_then(|m| m.get(pid))
+    {
+        part["nativeArgv"] = json!(argv);
     }
     if let Some(key) = results::observation_key(tool, &child["data"]) {
         part["nativeObservationKey"] = json!(key);
@@ -393,6 +407,35 @@ impl Engine {
                     arguments,
                     reply,
                 } = request;
+                if name == JS_READ_BATCH {
+                    let value = self
+                        .run_program_reads(
+                            invocation,
+                            &allowed,
+                            arguments,
+                            &cancel,
+                            deadline,
+                            (&mut remaining, &mut reserved_calls),
+                        )
+                        .await;
+                    match value {
+                        Ok(results) => {
+                            executed += results.len();
+                            if reply.send(Ok(Value::Array(results))).is_err() {
+                                fatal = Some(error(
+                                    rt::ErrorCode::InvalidArgument,
+                                    "program stopped before observing batch results; effects retained",
+                                ));
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            fatal = Some(e);
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 // 批量入口的叶子也计入程序上限，不能通过容器扩大执行预算。
                 let work = 1 + if name == "edit_files" {
                     arguments["files"].as_array().map_or(0, Vec::len)
@@ -454,6 +497,7 @@ impl Engine {
             }
             let state = invocation.cell.state.lock().await;
             let items = &state.thread.turns.last().unwrap().items;
+            let process_commands = state.active.as_ref().map(|a| &a.handles.process_commands);
             let receipts = child_receipts(items, &invocation.call.id);
             let mut content = vec![program_receipt(
                 executed,
@@ -471,7 +515,7 @@ impl Engine {
                             "program selected output exceeds limit",
                         ));
                     }
-                    selected_observation(&mut part, items, &invocation.call.id);
+                    selected_observation(&mut part, items, &invocation.call.id, process_commands);
                     content.push(part);
                 } else if part["type"] == "programImage" {
                     let original = items
@@ -556,7 +600,7 @@ mod tests {
         displayed["mtimeNs"] = json!(1789799245140574000_i64);
         let original = json!({"type":"inputText","nativeItemId":"child","text":json!({"itemId":"child","data":displayed}).to_string()});
         let mut part = original.clone();
-        selected_observation(&mut part, std::slice::from_ref(&item), "parent");
+        selected_observation(&mut part, std::slice::from_ref(&item), "parent", None);
         assert!(part["nativeObservationKey"].is_string());
         assert!(part.get("nativeItemId").is_none());
         for mode in [
@@ -581,7 +625,7 @@ mod tests {
                 "failed" => { if let Item::DynamicToolCall { success, .. } = &mut child { *success = Some(false); } },
                 _ => unreachable!(),
             }
-            selected_observation(&mut part, &[child], parent);
+            selected_observation(&mut part, &[child], parent, None);
             assert!(part.get("nativeObservationKey").is_none(), "{mode}");
             assert!(part.get("nativeItemId").is_none());
         }

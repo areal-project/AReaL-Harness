@@ -1,0 +1,269 @@
+{
+  "base": "ad7fdbb8f81c83b59b31525f57280f857a5c8df9",
+  "testedCommit": "6a914bcda1c6865edce20d0f7935b447d1d9494a",
+  "platform": "macOS arm64",
+  "executableSha256": {
+    "areal": "a11aa8044e1eb5c86a6406ec1f5a9eb5c845950b2d0f5236c1cb579c79d4b4c8",
+    "areal-runtime": "73d55ee532834cd61ea6264dec32747f022604ea0cf72cf0419b4ba7eac97cba",
+    "areal-runtime-fs": "12fdd3c794e8082e4228da7a7778b3800fd9eb8c5a673ff3ca0a56ff308271f5"
+  },
+  "packageTests": {
+    "engineAndAppServer": {
+      "passed": 1090,
+      "failed": 0,
+      "ignored": 21
+    },
+    "runtimeAndSupervisor": {
+      "passed": 74,
+      "failed": 0,
+      "ignored": 0
+    },
+    "projectServer": {
+      "passed": 27,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "nativeReadBatch": {
+    "configuredWidth": 4,
+    "peakFileHelperReaders": 4,
+    "peakRuntimeExecuting": 4,
+    "history": [
+      {
+        "tool": "tool_program",
+        "outcome": "succeeded"
+      },
+      {
+        "tool": "read_file",
+        "outcome": "succeeded"
+      },
+      {
+        "tool": "read_file",
+        "outcome": "succeeded"
+      },
+      {
+        "tool": "read_file",
+        "outcome": "succeeded"
+      },
+      {
+        "tool": "read_file",
+        "outcome": "succeeded"
+      }
+    ],
+    "exit": 0
+  },
+  "heldReplies": {
+    "gateread": {
+      "successfulReplyHeldUntilCoreTerminal": true,
+      "turn": "completed",
+      "modelRequests": 2,
+      "history": [
+        {
+          "tool": "tool_program",
+          "outcome": "failed"
+        },
+        {
+          "tool": "fs_stat",
+          "outcome": "cancelled"
+        }
+      ],
+      "diskText": "read input"
+    },
+    "gatewrite": {
+      "successfulReplyHeldUntilCoreTerminal": true,
+      "turn": "failed",
+      "modelRequests": 1,
+      "history": [
+        {
+          "tool": "tool_program",
+          "outcome": "unknown"
+        },
+        {
+          "tool": "fs_create",
+          "outcome": "unknown"
+        }
+      ],
+      "diskText": "accepted bytes"
+    },
+    "gatebatch": {
+      "successfulReplyHeldUntilCoreTerminal": true,
+      "turn": "failed",
+      "modelRequests": 1,
+      "history": [
+        {
+          "tool": "tool_program",
+          "outcome": "unknown"
+        },
+        {
+          "tool": "edit_files",
+          "outcome": "unknown"
+        },
+        {
+          "tool": "fs_create",
+          "outcome": "unknown"
+        }
+      ],
+      "diskText": "accepted batch bytes",
+      "leafStatuses": [
+        "UNKNOWN",
+        "NOT_RUN"
+      ]
+    }
+  },
+  "queuedObservation": {
+    "requestsReachingRuntime": 0,
+    "holderRepliesStillHeld": true,
+    "history": [
+      {
+        "tool": "tool_program",
+        "outcome": "failed"
+      },
+      {
+        "tool": "fs_stat",
+        "outcome": "cancelled"
+      }
+    ]
+  },
+  "approvals": {
+    "pendingBeforeRead": 4,
+    "pendingAfterRead": 4,
+    "readOutcome": "succeeded"
+  },
+  "repeatGuard": {
+    "limit": 2,
+    "attempts": 4,
+    "diskMarkers": "xx",
+    "history": [
+      {
+        "tool": "tool_program",
+        "outcome": "failed"
+      },
+      {
+        "tool": "run_command",
+        "outcome": "failed"
+      },
+      {
+        "tool": "run_command",
+        "outcome": "failed"
+      },
+      {
+        "tool": "run_command",
+        "outcome": "failed"
+      },
+      {
+        "tool": "run_command",
+        "outcome": "failed"
+      }
+    ]
+  },
+  "commandCancellation": {
+    "checkscope": {
+      "history": [
+        {
+          "tool": "tool_program",
+          "outcome": "failed"
+        },
+        {
+          "tool": "run_command",
+          "outcome": "succeeded"
+        },
+        {
+          "tool": "run_command",
+          "outcome": "failed"
+        },
+        {
+          "tool": "read_process",
+          "outcome": "succeeded"
+        },
+        {
+          "tool": "fs_stat",
+          "outcome": "succeeded"
+        }
+      ],
+      "originalProcessExitCode": 0,
+      "originalProcessDiskText": "survived"
+    },
+    "checkread": {
+      "history": [
+        {
+          "tool": "tool_program",
+          "outcome": "failed"
+        },
+        {
+          "tool": "run_command",
+          "outcome": "succeeded"
+        },
+        {
+          "tool": "read_process",
+          "outcome": "cancelled"
+        },
+        {
+          "tool": "read_process",
+          "outcome": "succeeded"
+        },
+        {
+          "tool": "fs_stat",
+          "outcome": "succeeded"
+        }
+      ],
+      "originalProcessExitCode": 0,
+      "originalProcessDiskText": "survived"
+    }
+  },
+  "explicitNativeWorkgroup": {
+    "model": "scripted",
+    "tests": [
+      {
+        "name": "real_core_workers_use_private_runtimes_and_final_combination_is_verified",
+        "exit": 0,
+        "liveSampledDescendantsAfterCleanup": 0
+      },
+      {
+        "name": "real_verification_inherits_the_configured_runtime_command_deadline",
+        "exit": 0,
+        "liveSampledDescendantsAfterCleanup": 0
+      },
+      {
+        "name": "real_runtime_checkpoint_settles_writers_and_requires_independent_checks",
+        "exit": 0,
+        "liveSampledDescendantsAfterCleanup": 0
+      },
+      {
+        "name": "thirty_two_real_runtimes_isolate_writes_and_settle_before_final_publication",
+        "exit": 0,
+        "liveSampledDescendantsAfterCleanup": 0
+      }
+    ],
+    "temporaryDirectoryRemoved": true
+  },
+  "liveBenchmark": {
+    "case": "python-fix-001",
+    "reasoningEffort": "medium",
+    "rounds": 4,
+    "elapsedSeconds": 34.53,
+    "modelUsage": {
+      "cache_read_input_tokens": 0,
+      "input_tokens": 58897,
+      "output_tokens": 348
+    },
+    "agentExit": 0,
+    "graderExit": 0,
+    "graderTestsPassed": 2,
+    "visibleTestsUnchanged": true,
+    "firstProgramAndCommandFailed": true
+  },
+  "hostCli": {
+    "cliMatchedAuthoritativeThread": true,
+    "turnStatus": "completed",
+    "cleanupConfirmed": true,
+    "doctorChecks": {
+      "buildIdentity": false,
+      "hostProcess": true,
+      "localModel": true,
+      "hostOwnership": true,
+      "webUiReady": true,
+      "webDevicesReadable": true,
+      "serviceInventoryReadable": true
+    }
+  }
+}

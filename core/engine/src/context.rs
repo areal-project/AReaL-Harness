@@ -1007,26 +1007,28 @@ impl Engine {
         force: bool,
         hook_trigger: &str,
     ) -> anyhow::Result<()> {
-        let snapshot = cell.state.lock().await.thread.clone();
-        let active = cell.state.lock().await.active.is_some();
-        let configured = self.configured_model(&self.context_configuration(&snapshot, active))?;
-        let model = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|a| a.model.clone())
-            .unwrap_or(configured);
+        let (snapshot, active_model, receipt) = {
+            let state = cell.state.lock().await;
+            (
+                state.thread.clone(),
+                state.active.as_ref().map(|a| a.model.clone()),
+                workspace::pending_workspace_receipt(&state).map(str::to_owned),
+            )
+        };
+        let configured =
+            self.configured_model(&self.context_configuration(&snapshot, active_model.is_some()))?;
+        let model = active_model.unwrap_or(configured);
         let budget = ContextBudget::resolve(&self.limits, model.as_ref())?;
         let pages = self
             .read_cold_pages(&snapshot, model.history_thinking())
             .await?;
-        let (messages, _) = observations::project(
+        let mut watch = receipt.as_deref().map(history::ReceiptWatch::new);
+        let (messages, _) = observations::project_watching(
             pages.apply(&snapshot).as_ref(),
             &self.store,
             &self.limits,
             model.as_ref(),
+            watch.as_mut(),
         )?;
         let before_bytes = message_bytes(&messages);
         let raw_estimate = estimate_tokens(&messages).saturating_add(overhead_tokens);
@@ -1067,9 +1069,11 @@ impl Engine {
         if storage_trigger && !force && !token_trigger && !byte_trigger {
             let mut state = cell.state.lock().await;
             let pending = state.active.as_ref().map(|a| &a.pending_skill_loads);
+            let workspace_receipt = workspace::pending_workspace_receipt(&state);
             let items: Vec<_> = state.thread.turns.iter().flat_map(|t| &t.items).collect();
             let barrier = items.iter().position(|item| {
-                pending.is_some_and(|ids| ids.contains_key(item.id()))
+                workspace_receipt == Some(item.id())
+                    || pending.is_some_and(|ids| ids.contains_key(item.id()))
                     || matches!(item, Item::DynamicToolCall { status, execution, .. }
                         if *status == areal_protocol::ToolStatus::InProgress
                         || matches!(execution.outcome, areal_protocol::ToolOutcome::Running | areal_protocol::ToolOutcome::Unknown)
@@ -1200,18 +1204,17 @@ impl Engine {
                 }
             }
         }
-        let pending_skill_loads: HashSet<String> = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|a| a.pending_skill_loads.keys().cloned().collect())
-            .unwrap_or_default();
-        let pending_skill = items
-            .iter()
-            .position(|item| pending_skill_loads.contains(item.id()));
-        if let Some(index) = pending_skill {
+        let protected: HashSet<String> = {
+            let state = cell.state.lock().await;
+            state
+                .active
+                .iter()
+                .flat_map(|a| a.pending_skill_loads.keys().cloned())
+                .chain(workspace::pending_workspace_receipt(&state).map(str::to_owned))
+                .collect()
+        };
+        let pending_receipt = items.iter().position(|item| protected.contains(item.id()));
+        if let Some(index) = pending_receipt {
             boundaries.retain(|(cut, _, _)| *cut <= index);
         }
         let unresolved = items.iter().position(|item| {
@@ -1289,7 +1292,7 @@ impl Engine {
             && items.len() > previous
             && matches!(items.last(), Some(Item::DynamicToolCall { status, .. }) if *status != areal_protocol::ToolStatus::InProgress)
             && unresolved.is_none()
-            && pending_skill.is_none()
+            && pending_receipt.is_none()
         {
             candidates.push(items.len());
         }
@@ -1530,7 +1533,9 @@ impl Engine {
                         let Some(event) = event else { break; };
                         let event = event?;
                         self.trace_content(cell, &mut summary_trace, &event).await?;
-                        response_deadline.observe_event();
+                        if event.is_substantive_progress() {
+                            response_deadline.observe_event();
+                        }
                         request.observe(&event);
                         match event {
                             ModelEvent::TextDelta(text) => {
@@ -1549,7 +1554,7 @@ impl Engine {
                                 rejected_tools.push(json!({"name":call.name,"arguments":tools::prefix(&call.arguments,4096)}));
                                 anyhow::bail!("context summary must be text without tools");
                             }
-                            ModelEvent::Activity | ModelEvent::ProviderContext(_) | ModelEvent::ReasoningDelta { .. } => {}
+                            ModelEvent::Activity | ModelEvent::Progress | ModelEvent::ProviderContext(_) | ModelEvent::ReasoningDelta { .. } => {}
                             ModelEvent::Binary { .. } => { validation_failed = true; anyhow::bail!("context summary must be text"); },
                         }
                     }

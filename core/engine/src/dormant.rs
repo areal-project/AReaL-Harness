@@ -28,6 +28,7 @@ impl State {
             compacting: false,
             compaction_owner: None,
             quarantined_admission: None,
+            quarantined_hook_workspace: None,
         }
     }
 }
@@ -181,6 +182,7 @@ impl Drop for Guard<'_> {
             || state.compacting
             || state.compaction_owner.is_some()
             || state.quarantined_admission.is_some()
+            || state.quarantined_hook_workspace.is_some()
             || state.prediction_source.is_some()
         {
             *pinned = Some(state);

@@ -290,8 +290,7 @@ impl Engine {
                 .filter(|a| !a.sealed && !a.cancel.is_cancelled())
                 .ok_or(Error::Conflict)?;
             if parent.depth >= self.limits.max_agent_depth
-                || active.children.len() + active.isolated_children
-                    >= self.limits.max_children_per_turn
+                || active.child_count() >= self.limits.max_children_per_turn
             {
                 return Err(Error::Exhausted("child admission exhausted".into()));
             }
@@ -496,6 +495,7 @@ impl Engine {
         // 创建意图先落盘，丢失响应时只读取原执行，不再派发。
         self.save_execution(&request.parent_thread_id, record.clone())
             .await?;
+        let mut rollback_unstarted_task_worker = false;
         let execution: Result<ExecutionRef> = async {
             if isolated {
                 let service = self.execution_workgroups(automatic)?.clone();
@@ -580,9 +580,7 @@ impl Engine {
                         .as_mut()
                         .filter(|a| a.id == turn_id && !a.sealed && !a.cancel.is_cancelled())
                         .ok_or(Error::Conflict)?;
-                    if active.children.len() + active.isolated_children
-                        >= self.limits.max_children_per_turn
-                    {
+                    if active.child_count() >= self.limits.max_children_per_turn {
                         return Err(Error::Exhausted(
                             "child admission exhausted during capability check".into(),
                         ));
@@ -594,26 +592,57 @@ impl Engine {
                         active.cancel.child_token()
                     }
                 };
+                let release_isolated_slot = || async {
+                    if let Some(active) = parent.state.lock().await.active.as_mut()
+                        && active.id == turn_id
+                    {
+                        active.isolated_children = active.isolated_children.saturating_sub(1);
+                    }
+                };
                 let budget = self
                     .goal_for_owner(&format!("{}/{}", request.parent_thread_id, turn_id))
                     .await;
                 // 冻结基线必须与当前工作区写入互斥；释放后作者在私有工作区运行。
-                let _workspace = tokio::select! {biased;
-                    _=token.cancelled()=>return Err(Error::Closed),
+                let workspace = tokio::select! {biased;
+                    _=token.cancelled()=>{
+                        release_isolated_slot().await;
+                        return Err(Error::Closed);
+                    }
                     guard=self.workspace_gate.clone().write_owned()=>guard,
                 };
-                self.ensure_workspace_processes_settled().await?;
+                if let Err(error) = self.ensure_workspace_processes_settled().await {
+                    release_isolated_slot().await;
+                    return Err(error);
+                }
                 record.execution = Some(reference.clone());
-                self.save_execution(&request.parent_thread_id, record.clone())
-                    .await?;
+                if let Err(error) = self
+                    .save_execution(&request.parent_thread_id, record.clone())
+                    .await
+                {
+                    record.execution = None;
+                    release_isolated_slot().await;
+                    return Err(error);
+                }
                 if matches!(owner, ExecutionOwner::TaskRun { .. }) {
                     self.register_task_execution(&owner, &record.execution_id, &reference)
                         .await?;
                 }
-                service
-                    .start_with_goal(key, start, token, budget)
-                    .await
-                    .map_err(invalid)?;
+                let start_result = self
+                    .admit_workgroup(&service, key, start, token, budget, workspace)
+                    .await;
+                if let Err(error) = start_result {
+                    if error
+                        .downcast_ref::<crate::workgroup::service::WorkgroupNotStarted>()
+                        .is_some()
+                    {
+                        // 确定尚未持久化 workgroup intent 且零个 worker 启动时，先回滚父会话执行引用落盘再清理 TaskRun worker，避免产生孤立 UNKNOWN。
+                        record.execution = None;
+                        release_isolated_slot().await;
+                        rollback_unstarted_task_worker =
+                            matches!(owner, ExecutionOwner::TaskRun { .. });
+                    }
+                    return Err(invalid(error));
+                }
                 if self
                     .execution_record(&request.parent_thread_id, &record.execution_id)
                     .await?
@@ -636,7 +665,9 @@ impl Engine {
                         .collect::<Vec<_>>()
                         .join("\n")
                 );
-                let result = self.spawn_task_worker(&parent, &args).await?;
+                let result = self
+                    .spawn_task_worker(&parent, &turn_id, &args, Some(&owner))
+                    .await?;
                 Ok(ExecutionRef::Thread {
                     thread_id: result["threadId"]
                         .as_str()
@@ -689,6 +720,10 @@ impl Engine {
         }
         self.save_execution(&request.parent_thread_id, record.clone())
             .await?;
+        if rollback_unstarted_task_worker {
+            self.unregister_unstarted_task_execution(&owner, &record.execution_id)
+                .await?;
+        }
         drop(serial);
         self.execution_read(&request.parent_thread_id, &record.execution_id)
             .await
@@ -696,6 +731,18 @@ impl Engine {
 
     pub async fn execution_read(&self, parent: &str, execution_id: &str) -> Result<Value> {
         self.execution_read_page(parent, execution_id, 0).await
+    }
+    pub(crate) async fn execution_read_in_thread(
+        &self,
+        thread: &Thread,
+        execution_id: &str,
+    ) -> Result<Value> {
+        let record = thread
+            .desktop
+            .as_ref()
+            .and_then(|d| d.executions.iter().find(|r| r.execution_id == execution_id))
+            .ok_or(Error::NotFound)?;
+        self.project_execution(record).await
     }
     pub async fn execution_read_page(
         &self,

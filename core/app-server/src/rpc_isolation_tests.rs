@@ -5,8 +5,8 @@ use std::sync::{LazyLock, RwLock};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message as Wire;
 
-type Barrier = (String, Arc<Notify>, Arc<Notify>);
-static BARRIER: LazyLock<RwLock<Option<Barrier>>> = LazyLock::new(|| RwLock::new(None));
+type Barriers = HashMap<String, (Arc<Notify>, Arc<Notify>)>;
+static BARRIERS: LazyLock<RwLock<Barriers>> = LazyLock::new(Default::default);
 pub(super) async fn pause(params: &mut Value) {
     let Some(token) = params
         .as_object_mut()
@@ -14,13 +14,79 @@ pub(super) async fn pause(params: &mut Value) {
     else {
         return;
     };
-    let selected = BARRIER.read().unwrap().clone();
-    if let Some((key, entered, release)) = selected
-        && token == key
-    {
+    let selected = token
+        .as_str()
+        .and_then(|key| BARRIERS.read().unwrap().get(key).cloned());
+    if let Some((entered, release)) = selected {
         entered.notify_one();
         release.notified().await;
     }
+}
+
+#[tokio::test]
+async fn stopping_service_bounds_a_stuck_accepted_websocket_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let model =
+        areal_engine::model::ChatModel::new("http://127.0.0.1:9".into(), "fixture".into(), None)
+            .unwrap();
+    let engine = Engine::open(
+        directory.path(),
+        Arc::new(model),
+        areal_engine::Limits::default(),
+    )
+    .unwrap();
+    let source = engine
+        .create(directory.path().to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(serve(listener, engine.clone(), stop.clone()));
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
+        .await
+        .unwrap();
+    socket.send(Wire::Text(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"closing","version":"1"}}}).to_string().into())).await.unwrap();
+    assert!(socket.next().await.unwrap().unwrap().is_text());
+    socket
+        .send(Wire::Text(
+            json!({"method":"initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    BARRIERS.write().unwrap().insert(
+        "pending-at-shutdown".into(),
+        (entered.clone(), release.clone()),
+    );
+    socket.send(Wire::Text(json!({"id":2,"method":"areal/thread/fork","params":{
+        "_testBarrier":"pending-at-shutdown","requestId":"original","sourceThreadId":source.id,
+        "anchor":{"turnId":"absent","boundary":"before"},"workspaceMode":"sharedCurrent"
+    }}).to_string().into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .unwrap();
+    stop.cancel();
+    let response = tokio::time::timeout(Duration::from_secs(5), server).await;
+    release.notify_one();
+    BARRIERS.write().unwrap().remove("pending-at-shutdown");
+    let error = response
+        .expect("service did not bound pending RPC")
+        .unwrap()
+        .expect_err("accepted RPC had no cleanup receipt");
+    assert!(error.to_string().contains("WebSocket cleanup unconfirmed"));
+    engine.shutdown().await;
+    let owner = Arc::downgrade(&engine);
+    drop(engine);
+    // 错误不强行释放目录；原受理任务退出后旧 Core 才真正消失。
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while owner.strong_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -72,7 +138,10 @@ async fn slow_derivation_does_not_starve_same_connection_control() {
         let token = format!("slow-{index}");
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
-        *BARRIER.write().unwrap() = Some((token.clone(), entered.clone(), release.clone()));
+        BARRIERS
+            .write()
+            .unwrap()
+            .insert(token.clone(), (entered.clone(), release.clone()));
         let params = match method {
             "areal/thread/fork" => {
                 json!({"_testBarrier":token,"requestId":"barrier-fork","sourceThreadId":source.id,"anchor":{"turnId":"missing-anchor","boundary":"before"},"workspaceMode":"sharedCurrent"})
@@ -106,6 +175,7 @@ async fn slow_derivation_does_not_starve_same_connection_control() {
         })
         .await;
         release.notify_one();
+        BARRIERS.write().unwrap().remove(&token);
         // 先释放本测试的屏障，再断言；失败不遗留卡住的任务。
         assert!(
             control.unwrap_or(false),
@@ -122,7 +192,10 @@ async fn slow_derivation_does_not_starve_same_connection_control() {
     // 占满 12 个非控制名额；第 13 个必须拒绝，保留的控制名额仍可读取 MCP。
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    *BARRIER.write().unwrap() = Some(("saturation".into(), entered.clone(), release.clone()));
+    BARRIERS
+        .write()
+        .unwrap()
+        .insert("saturation".into(), (entered.clone(), release.clone()));
     for id in 100..112 {
         socket.send(Wire::Text(json!({"id":id,"method":"areal/conversation/history","params":{"_testBarrier":"saturation","threadId":source.id,"view":"inherited"}}).to_string().into())).await.unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
@@ -193,7 +266,7 @@ async fn slow_derivation_does_not_starve_same_connection_control() {
         );
     }
     assert!(replies[&202].get("result").is_some(), "{}", replies[&202]);
-    *BARRIER.write().unwrap() = None;
+    BARRIERS.write().unwrap().remove("saturation");
     socket.close(None).await.unwrap();
     stop.cancel();
     server.await.unwrap().unwrap();

@@ -95,7 +95,7 @@ pub(super) fn run_with_input(
                         .map_err(|_| Exception::throw_message(&ctx, "program dispatcher closed"))?;
                     loop {
                         // 同步边界只阻塞此专属解释器线程。Core 异步执行并结算原生工具；
-                        // 不产生脱离 Turn 的 Promise 或操作，Promise.all 仍保持串行上限。
+                        // 普通调用仍同步；显式批读由 Core 独立推进并收齐，不产生脱离 Turn 的 Promise。
                         match received.recv_timeout(std::time::Duration::from_millis(20)) {
                             Ok(Ok(result)) => return Ok(result.to_string()),
                             Ok(Err(error)) => return Err(Exception::throw_message(&ctx, &error)),

@@ -28,6 +28,8 @@ pub(super) struct BoundHook {
     pub(super) data_root: PathBuf,
     pub(super) definition: HookDefinition,
     pub(super) caller_admitted: bool,
+    // 只给已经持久受理的子 Turn 调用设置；Session 后台 hook 不借用 Turn 租约。
+    turn_owner: Option<String>,
     pub(super) packaged: bool,
     pub(super) read_only: bool,
 }
@@ -208,6 +210,7 @@ pub(super) fn bind(c: &areal_plugins::InstalledComponents) -> anyhow::Result<Vec
             data_root: c.data_root.clone(),
             definition,
             caller_admitted: false,
+            turn_owner: None,
             packaged: true,
             read_only: false,
         })
@@ -226,6 +229,7 @@ pub(super) fn bind_source(source: &areal_plugins::hook_sources::HookSource) -> V
             data_root: source.data_root.clone(),
             definition,
             caller_admitted: false,
+            turn_owner: None,
             packaged: false,
             read_only: false,
         })
@@ -299,12 +303,31 @@ pub(super) async fn ensure_current(
         "hook disabled or review changed"
     );
     let state = cell.state.lock().await;
+    if let Some(owner) = &hook.turn_owner {
+        anyhow::ensure!(
+            state
+                .active
+                .as_ref()
+                .is_some_and(|active| &active.id == owner),
+            "hook Turn owner ended"
+        );
+    }
     anyhow::ensure!(
         hook_scope(&state.thread, cell.research) == Some(hook.read_only)
             && (!hook.read_only || engine.plugin_hooks.read_only_allowed(hook)),
         "hook scope or independent read-only consent excluded"
     );
     Ok(())
+}
+pub(super) fn unresolved_turn_hook(thread: &Thread, turn_id: &str) -> bool {
+    thread.parent_thread_id.is_some()
+        && thread.desktop.as_ref().is_some_and(|d| {
+            d.hook_runs.iter().any(|r| {
+                r.turn_id.as_deref() == Some(turn_id)
+                    && (r.outcome == "running"
+                        || (r.outcome == "unknown" && r.inspection.is_none()))
+            })
+        })
 }
 impl Engine {
     pub(super) fn ensure_hook_session_open(&self, cell: &Cell, thread: &Thread) -> Result<()> {
@@ -490,6 +513,15 @@ impl Engine {
         r.inspection = Some(p.inspection);
         self.persist(&candidate).await?;
         state.thread = candidate;
+        if !state.poisoned
+            && state
+                .quarantined_hook_workspace
+                .as_ref()
+                .is_some_and(|(turn, _)| !unresolved_turn_hook(&state.thread, turn))
+        {
+            // 原执行域已确认证销，所有原回执也已检查，才准许工作区交接。
+            state.quarantined_hook_workspace.take();
+        }
         self.finish_side_close(&cell, &mut state).await?;
         Ok(json!({"threadId":p.thread_id,"invocationId":p.invocation_id,"acknowledged":true}))
     }
