@@ -5,7 +5,7 @@ import {
   cleanupSyntheticHostKeychain,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
-import { launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
+import { launchWebWorkbenchBrowser, submitProjectPath } from "./support/journey-fixture.mjs";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import {
@@ -259,9 +259,9 @@ try {
   await page.evaluate(() => localStorage.setItem("areal-gui:theme", "data-dense"));
   await page.reload();
   await page.getByTestId("areal-workbench").waitFor();
-  page.once("dialog", (dialog) => dialog.accept(workspace));
   await button("不在项目中工作").click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
+  await submitProjectPath(page, workspace);
   await until((s) => project(s)?.state?.connected, "project ready");
   const pid = project(await state()).id;
   const selectFixtureProfile = async () => {
@@ -765,7 +765,7 @@ try {
         arch: process.arch,
         runtime:
           "Headless GuiSourceSession (no Electron) + real Rust Host/Core/Runtime + Chromium Renderer + deterministic local HTTP/SSE model",
-        nativeDialogs: "Web prompt dialog accepted for workspace selection",
+        projectSelection: "Workspace path submitted in the project dialog",
         scratch,
         frames,
         checks,

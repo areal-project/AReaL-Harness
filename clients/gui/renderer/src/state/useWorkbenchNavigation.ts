@@ -1,3 +1,4 @@
+import { useChooseProject } from "../ProjectPathDialog.js";
 import { useCallback } from "react";
 import { type PlatformServices } from "../services.js";
 import type { ResourceDraftSeed } from "../settings/PluginSkillsPage.js";
@@ -31,11 +32,12 @@ export function useWorkbenchNavigation(
     restoreConversation,
     workspaceHistory,
   } = session;
+  const chooseProject = useChooseProject();
   const { settingsOpen } = surfaces;
   const choose = async () => {
     if (!initialReleased || services.capabilities?.mutations === false) return;
     try {
-      const id = await services.chooseProject();
+      const id = await chooseProject();
       if (id) {
         onResetDraftEnvironment?.();
         workspacePanels.selectPanel("");

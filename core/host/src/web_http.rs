@@ -12,6 +12,27 @@ fn response(status: StatusCode, bytes: impl Into<Bytes>, mime: &str) -> Response
         .unwrap()
 }
 
+pub(super) fn reject_invalid_target<B>(
+    origin: &str,
+    request: &Request<B>,
+) -> Option<Response<Full<Bytes>>> {
+    let valid = request.uri().query().is_none()
+        && request.uri().authority().is_none()
+        && request.headers().get_all("host").iter().count() == 1
+        && request
+            .headers()
+            .get("host")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|host| Some(host) == origin.strip_prefix("http://"));
+    (!valid).then(|| {
+        response(
+            StatusCode::FORBIDDEN,
+            format!("Open {origin}/ to use the local web interface.\n"),
+            "text/plain; charset=utf-8",
+        )
+    })
+}
+
 pub(super) async fn request(
     host: &Rc<Host>,
     endpoint: &LoopbackEndpoint,
@@ -92,7 +113,7 @@ pub(super) async fn request(
     let Some(root) = host.loopback.ui_root.borrow().clone() else {
         return response(
             StatusCode::SERVICE_UNAVAILABLE,
-            Bytes::from_static(b"Shared web interface is unavailable. It is supplied by AReaL Harness GUI.app, not the standalone CLI. Install or upgrade the desktop application. When Host is idle, run areal host stop, then open the desktop application (or run its Contents/Resources/areal-core/bin/areal host run) and retry areal web. Do not restart Host while tasks are active."),
+            Bytes::from_static(b"Shared web interface is unavailable. For a source build, build the renderer or set AREAL_WEB_UI_ROOT to its absolute dist directory before starting Host. The packaged interface is supplied by AReaL Harness GUI.app, not the standalone CLI. Install or upgrade the desktop application. When Host is idle, run areal host stop, then open the desktop application (or run its Contents/Resources/areal-core/bin/areal host run) and retry areal web. Do not restart Host while tasks are active."),
             "text/plain",
         );
     };
@@ -146,4 +167,44 @@ pub(super) async fn request(
         endpoint.websocket_url.trim_end_matches("/host/socket")
     )).unwrap());
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn invalid_target_shows_only_the_bound_origin() {
+        let origin = "http://127.0.0.1:3210";
+        for (uri, hosts) in [
+            ("/", vec!["localhost:3210"]),
+            ("/", vec!["example.invalid"]),
+            ("/", vec!["127.0.0.1:3211"]),
+            ("/", vec![]),
+            ("/", vec!["127.0.0.1:3210", "127.0.0.1:3210"]),
+            ("/?query", vec!["127.0.0.1:3210"]),
+            ("http://example.invalid/", vec!["127.0.0.1:3210"]),
+        ] {
+            let mut request = Request::builder().uri(uri);
+            for host in hosts {
+                request = request.header("host", host);
+            }
+            let response = reject_invalid_target(origin, &request.body(()).unwrap()).unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()["content-type"],
+                "text/plain; charset=utf-8"
+            );
+            assert_eq!(
+                response.into_body().collect().await.unwrap().to_bytes(),
+                "Open http://127.0.0.1:3210/ to use the local web interface.\n"
+            );
+        }
+        let valid = Request::builder()
+            .uri("/")
+            .header("host", "127.0.0.1:3210")
+            .body(())
+            .unwrap();
+        assert!(reject_invalid_target(origin, &valid).is_none());
+    }
 }

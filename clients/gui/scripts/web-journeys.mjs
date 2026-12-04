@@ -17,6 +17,7 @@ import {
   reply,
   sendReady,
   startModel,
+  submitProjectPath,
 } from "./support/journey-fixture.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { expectFeedback, inspectPage, recordToasts } from "./ux-checks.mjs";
@@ -254,6 +255,13 @@ try {
   const pending = page.getByText(/areal host web approve [0-9a-f-]{36}/);
   await pending.waitFor({ timeout: 60_000 });
   // 批准页按设计要显示带设备标识的命令，不做“无原始标识”检查。
+  const background = page.locator("#root [inert][aria-hidden=true]");
+  assert.equal(await background.count(), 1);
+  assert.doesNotMatch(
+    await page.locator("body").ariaSnapshot(),
+    /正在加载|启动时间比平时稍长|打开设置/,
+  );
+  await page.getByText(/--scope observe,submit,approve,manage/).waitFor();
   await shot("pairing");
   const device = (await pending.innerText()).match(/approve ([0-9a-f-]{36})/)[1];
   execFileSync(
@@ -266,12 +274,15 @@ try {
   record(await inspectPage(page, "W0 批准后进入工作台"));
 
   // 旅程 W1：网页里按路径打开项目，新建对话。
-  page.once("dialog", (dialog) => dialog.accept(scene.project));
   const categories = page.locator('button[aria-label="项目分类"]');
   if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();
   await page.locator('button[aria-label="打开项目"]').click();
   const choice = page.getByRole("menuitem").first();
   if (await choice.isVisible().catch(() => false)) await choice.click();
+  const picker = page.getByRole("dialog", { name: "打开项目" });
+  await submitProjectPath(page, "relative-folder");
+  await picker.getByRole("alert").waitFor();
+  await submitProjectPath(page, scene.project);
   const create = page.locator('button[aria-label="在项目 demo 中新建对话"]');
   await create.waitFor({ timeout: 60_000 });
   await page.waitForFunction(

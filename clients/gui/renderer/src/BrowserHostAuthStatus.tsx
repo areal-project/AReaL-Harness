@@ -1,6 +1,7 @@
-import { useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@areal/ui";
+import { BrowserApprovalPending } from "./state/useStartupPresentation.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import {
@@ -9,8 +10,26 @@ import {
   subscribeBrowserHostAuth,
 } from "./browser-host-bootstrap.js";
 
-export function BrowserHostAuthStatus() {
-  const state = useSyncExternalStore(subscribeBrowserHostAuth, getBrowserHostAuthStatus);
+export function BrowserHostAuthGate({ children }: { children: ReactNode }) {
+  const state = useSyncExternalStore(
+    subscribeBrowserHostAuth,
+    getBrowserHostAuthStatus,
+    getBrowserHostAuthStatus,
+  );
+  const blocked = state.state === "pairing" || state.state === "error";
+  return (
+    <>
+      <BrowserHostAuthStatus state={state} />
+      <div className="contents" inert={blocked} aria-hidden={blocked || undefined}>
+        <BrowserApprovalPending.Provider value={blocked}>
+          {children}
+        </BrowserApprovalPending.Provider>
+      </div>
+    </>
+  );
+}
+
+function BrowserHostAuthStatus({ state }: { state: ReturnType<typeof getBrowserHostAuthStatus> }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   if (state.state === "idle" || state.state === "authenticated") return null;
@@ -81,6 +100,9 @@ export function BrowserHostAuthStatus() {
                 {copied ? <Check size={14} /> : <Copy size={14} />}
               </Button>
             </div>
+            <p className="text-ui-caption text-foreground-subtle">
+              {t("browserHost.fullAccess", { scope: "--scope observe,submit,approve,manage" })}
+            </p>
             <div className="space-y-1">
               <p className="text-ui-caption text-foreground-subtle">
                 {t("browserHost.fingerprint")}

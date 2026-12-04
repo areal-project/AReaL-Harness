@@ -401,7 +401,6 @@ it("reads queued attachment bytes from the original Host project in bounded chun
 });
 
 it("registers a browser-selected project through Host and refreshes the Shell", async () => {
-  vi.stubGlobal("prompt", () => " /fixture/workspace ");
   const wire = transport();
   const register = vi.fn().mockResolvedValue({ projectId: "browser-project" });
   const services = createHostReadServices(
@@ -418,7 +417,11 @@ it("registers a browser-selected project through Host and refreshes the Shell", 
   try {
     await until(services);
     const previous = wire.requests.filter((call) => call.method === "shell.subscribe").length;
-    expect(await services.chooseProject()).toBe("browser-project");
+    expect(await services.chooseProject(async () => null)).toBeNull();
+    expect(register).not.toHaveBeenCalled();
+    expect(await services.chooseProject((registerPath) => registerPath("/fixture/workspace"))).toBe(
+      "browser-project",
+    );
     expect(register).toHaveBeenCalledWith(
       "worktree.project.add",
       { root: "/fixture/workspace" },

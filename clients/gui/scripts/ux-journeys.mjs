@@ -15,6 +15,7 @@ import {
   playwright,
   sendReady,
   startModel,
+  submitProjectPath,
 } from "./support/journey-fixture.mjs";
 import {
   cleanupSyntheticHostKeychain,
@@ -88,12 +89,12 @@ async function launch(name, withModel) {
 }
 
 async function openProjectInWeb(page, projectDir) {
-  page.once("dialog", (dialog) => dialog.accept(projectDir));
   const categories = page.locator('button[aria-label="项目分类"]');
   if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();
   await page.locator('button[aria-label="打开项目"]').click();
   const choice = page.getByRole("menuitem").first();
   if (await choice.isVisible().catch(() => false)) await choice.click();
+  await submitProjectPath(page, projectDir);
   const create = page.locator('button[aria-label="在项目 demo 中新建对话"]');
   await create.waitFor({ timeout: 60_000 });
   await page.waitForFunction(

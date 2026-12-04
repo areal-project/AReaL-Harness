@@ -7,7 +7,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { makeTempDir } from "./support/temp.mjs";
 import { cleanupSyntheticHostKeychain, stopAndAssertFixtureHost } from "./application-cleanup.mjs";
-import { launchWebWorkbenchBrowser, sendReady } from "./support/journey-fixture.mjs";
+import {
+  launchWebWorkbenchBrowser,
+  sendReady,
+  submitProjectPath,
+} from "./support/journey-fixture.mjs";
 import {
   captureSmokeFailure,
   createProjectConversation,
@@ -133,9 +137,9 @@ try {
     async () => (await readDesktopSnapshot(page)).connection?.state === "ready",
     "desktop connection ready",
   );
-  page.once("dialog", (dialog) => dialog.accept(workspace));
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
+  await submitProjectPath(page, workspace);
   await until(async () => {
     const project = (await readDesktopSnapshot(page)).projects.find((p) => p.root === workspace);
     return (

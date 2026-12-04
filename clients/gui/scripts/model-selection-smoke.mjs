@@ -2,7 +2,7 @@ import { readCoreThread as observeCoreThread } from "./support/core-observation.
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import { desktopBridge, until as untilValue } from "./support/desktop-fixture.mjs";
-import { launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
+import { launchWebWorkbenchBrowser, submitProjectPath } from "./support/journey-fixture.mjs";
 import {
   assertApplicationStopped,
   cleanupSyntheticHostKeychain,
@@ -486,35 +486,19 @@ async function waitForServiceIdle({ canStop = false } = {}) {
     throw error;
   }
 }
-async function openProjectPath(path) {
-  let handled = false;
-  const dialogPromise = new Promise((resolveDialog, rejectDialog) => {
-    page.once("dialog", (dialog) => {
-      handled = true;
-      dialog.accept(path).then(resolveDialog, rejectDialog);
-    });
-  });
+async function openProjectDialog() {
   await button("打开项目").click();
-  if (!handled) {
-    const choice = page.getByRole("menuitem").first();
-    if (await choice.isVisible().catch(() => false)) await choice.click();
-  }
-  await dialogPromise;
+  const choice = page.getByRole("menuitem").first();
+  if (await choice.isVisible().catch(() => false)) await choice.click();
+  return page.getByRole("dialog", { name: "打开项目" });
+}
+async function openProjectPath(path) {
+  await openProjectDialog();
+  await submitProjectPath(page, path);
 }
 async function cancelOpenProject() {
-  let handled = false;
-  const dialogPromise = new Promise((resolveDialog, rejectDialog) => {
-    page.once("dialog", (dialog) => {
-      handled = true;
-      dialog.dismiss().then(resolveDialog, rejectDialog);
-    });
-  });
-  await button("打开项目").click();
-  if (!handled) {
-    const choice = page.getByRole("menuitem").first();
-    if (await choice.isVisible().catch(() => false)) await choice.click();
-  }
-  await dialogPromise;
+  const dialog = await openProjectDialog();
+  await dialog.getByRole("button", { name: "取消" }).click();
 }
 const fixtureProject = (snapshot) =>
   snapshot.projects.find((project) => project.root === workspace);

@@ -112,16 +112,29 @@ struct BrowserBinding {
 }
 
 pub(super) fn ui_root(bin: &Path) -> Option<PathBuf> {
-    [
-        bin.join("../../areal-gui"),
-        bin.join("../share/areal-gui"),
-        bin.join("../../clients/gui/renderer/dist"),
-    ]
-    .into_iter()
-    .find_map(|candidate| {
-        let root = candidate.canonicalize().ok()?;
-        root.join("index.html").is_file().then_some(root)
-    })
+    let configured = std::env::var_os("AREAL_WEB_UI_ROOT").map(PathBuf::from);
+    #[cfg(debug_assertions)]
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
+    #[cfg(not(debug_assertions))]
+    let source = None;
+    find_ui_root(bin, configured.as_deref(), source)
+}
+
+fn find_ui_root(bin: &Path, configured: Option<&Path>, source: Option<&Path>) -> Option<PathBuf> {
+    let installed = [bin.join("../../areal-gui"), bin.join("../share/areal-gui")];
+    installed
+        .into_iter()
+        .chain(
+            configured
+                .filter(|path| path.is_absolute())
+                .map(Path::to_owned),
+        )
+        .chain([bin.join("../../clients/gui/renderer/dist")])
+        .chain(source.map(|root| root.join("clients/gui/renderer/dist")))
+        .find_map(|candidate| {
+            let root = candidate.canonicalize().ok()?;
+            root.join("index.html").is_file().then_some(root)
+        })
 }
 
 struct Ticket {
@@ -449,32 +462,16 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         .borrow()
         .clone()
         .context("loopback disabled")?;
-    let authority = endpoint
-        .origin
-        .strip_prefix("http://")
-        .context("loopback authority")?
-        .to_owned();
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));
     let http_host = host.clone();
     let service = service_fn(move |mut request: Request<Incoming>| {
-        let authority = authority.clone();
         let endpoint = endpoint.clone();
         let sender = sender.clone();
         let host = http_host.clone();
         async move {
-            let valid = request.uri().query().is_none()
-                && request.uri().authority().is_none()
-                && request.headers().get_all("host").iter().count() == 1
-                && request.headers().get("host").and_then(|v| v.to_str().ok())
-                    == Some(authority.as_str());
-            if !valid {
-                return Ok::<_, Infallible>(
-                    Response::builder()
-                        .status(403)
-                        .body(Full::new(Bytes::new()))
-                        .unwrap(),
-                );
+            if let Some(rejection) = http::reject_invalid_target(&endpoint.origin, &request) {
+                return Ok::<_, Infallible>(rejection);
             }
             if request.uri().path() != "/host/socket" {
                 return Ok(http::request(&host, &endpoint, request).await);

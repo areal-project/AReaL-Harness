@@ -1282,7 +1282,7 @@ export function createHostReadServices(
   };
   const result: PlatformServices = {
     ...(desktop ?? {
-      chooseProject: () => chooseHostProject(client),
+      chooseProject: (pick) => chooseHostProject(client, pick),
       theme: async (id) => {
         selectedThemeId = id || "system";
         return resolveBrowserTheme(selectedThemeId);

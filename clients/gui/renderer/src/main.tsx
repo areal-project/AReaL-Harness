@@ -1,6 +1,6 @@
 import { markRendererStartup } from "./state/startupTiming.js";
 markRendererStartup("module_eval");
-import { BrowserHostAuthStatus } from "./BrowserHostAuthStatus.js";
+import { BrowserHostAuthGate } from "./BrowserHostAuthStatus.js";
 import {
   getApplicationPreferences,
   subscribeApplicationPreferences,
@@ -127,13 +127,17 @@ async function start() {
       configurable: true,
     });
     if (!rootElement) throw new Error("Missing #root mount element");
+    const workbench = (
+      <>
+        {services.reads && <HostReadStatus reads={services.reads} />}
+        <App services={services} />
+      </>
+    );
     createRoot(rootElement).render(
       <ErrorBoundary level="root" scope="workbench.root">
         <ApplicationIntlProvider>
           <TooltipProvider>
-            {!desktop && <BrowserHostAuthStatus />}
-            {services.reads && <HostReadStatus reads={services.reads} />}
-            <App services={services} />
+            {desktop ? workbench : <BrowserHostAuthGate>{workbench}</BrowserHostAuthGate>}
           </TooltipProvider>
         </ApplicationIntlProvider>
       </ErrorBoundary>,

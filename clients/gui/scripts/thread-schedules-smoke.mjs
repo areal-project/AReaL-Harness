@@ -1108,7 +1108,7 @@ try {
     scope:
       "Real headless Chromium web workbench with real isolated Host/Core/Runtime and deterministic external SSE provider. UI scenarios and supplemental Core protocol fault injections are reported separately.",
     injectedBoundaries: [
-      "Web project prompt selects the owned workspace",
+      "Web project dialog selects the owned workspace",
       "External model response barriers control navigation and busy-run ordering",
       "Supplemental Core client discards one successful mutation response and closes that socket",
     ],

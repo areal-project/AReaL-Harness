@@ -291,12 +291,14 @@ async function main() {
     await page.getByTestId("chat-input").first().waitFor({ timeout: 30_000 });
 
     // 3. 打开种子项目并创建新对话草稿（chat-open-project）
-    page.once("dialog", (dialog) => dialog.accept(session.projectDir));
     const categories = page.locator('button[aria-label="项目分类"]');
     if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();
     await page.locator('button[aria-label="打开项目"]').click();
     const choice = page.getByRole("menuitem").first();
     if (await choice.isVisible().catch(() => false)) await choice.click();
+    const folder = page.getByRole("dialog").getByRole("textbox");
+    await folder.fill(session.projectDir);
+    await folder.press("Enter");
     const createBtn = page.locator('button[aria-label="在项目 demo 中新建对话"]');
     await createBtn.waitFor({ timeout: 30_000 });
     await page.waitForFunction(

@@ -219,6 +219,10 @@ export interface PlatformReadServices {
   loadOlder(pageId?: string, generation?: string): Promise<void>;
   loadItem(itemId: string, target?: { projectId: string; threadId: string }): Promise<void>;
 }
+export type PickBrowserProject = (
+  register: (root: string) => Promise<string>,
+) => Promise<string | null>;
+
 export interface PlatformServices {
   capabilities?: {
     mutations: boolean;
@@ -266,7 +270,7 @@ export interface PlatformServices {
   onUpdate?(listener: (state: UpdateState) => void): () => void;
   snapshot(): Promise<Snapshot>;
   onState(listener: (state: Snapshot) => void): () => void;
-  chooseProject(): Promise<string | null>;
+  chooseProject(pick: PickBrowserProject): Promise<string | null>;
   chooseTaskDirectory?(): Promise<{ cwd: string } | null>;
   chooseProjectlessDirectory?(): Promise<{ directory: string } | null>;
   /** 用系统浏览器打开外部链接（登录授权页等）。 */

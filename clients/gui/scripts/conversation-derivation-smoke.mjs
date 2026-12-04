@@ -21,7 +21,7 @@ import {
   readFixtureHost,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
-import { launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
+import { launchWebWorkbenchBrowser, submitProjectPath } from "./support/journey-fixture.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
@@ -668,10 +668,10 @@ try {
   });
   page = session.page;
   windowBounds = { x: 0, y: 0, width: 1440, height: 960 };
-  page.once("dialog", (dialog) => dialog.accept(workspace));
   // 冷启动下 build_identity + ensure_host + host_client_ready 可能超过默认 15s，首次点击等待按钮就绪。
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click({ timeout: 60000 });
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
+  await submitProjectPath(page, workspace);
   const registered = await until((snapshot) => project(snapshot), "workspace registration");
   projectId = project(registered).id;
   await page.waitForFunction(
@@ -1295,7 +1295,7 @@ try {
       "retired read-only Side UI is not exercised; Core side_access/side_history_recovery/side_workspace_read preserve legacy contracts; current Side parity covers P1-P6",
       "local fixture model, not a real provider",
       "source build, not a copied installed package",
-      "Web prompt dialog accepted for workspace selection; no Electron native-dialog acceptance claim",
+      "Workspace path submitted in the web project dialog",
       "Browser preview is outside this journey",
       "IME uses Chromium CDP composition and a candidate Enter event, not a physical input method",
     ],

@@ -1,4 +1,17 @@
 export const browserHostMessages = {
+  "browserHost.projectFolder": { "zh-CN": "项目文件夹完整路径", en: "Full project folder path" },
+  "browserHost.fullPath": {
+    "zh-CN": "请输入项目文件夹的完整路径。",
+    en: "Enter the full path to the project folder.",
+  },
+  "browserHost.openFailed": {
+    "zh-CN": "无法打开项目。请检查文件夹路径和访问权限。",
+    en: "Couldn’t open the project. Check the folder path and access permissions.",
+  },
+  "browserHost.fullAccess": {
+    "zh-CN": "如需提交、审批和管理所有项目，在命令末尾添加 {scope}。",
+    en: "To submit, approve, and manage across all projects, append {scope} to the command.",
+  },
   "browserHost.pairingTitle": {
     "zh-CN": "批准此浏览器",
     en: "Approve this browser",

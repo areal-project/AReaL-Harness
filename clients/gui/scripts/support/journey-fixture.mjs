@@ -375,14 +375,22 @@ export async function launchWebWorkbenchBrowser({
   }
 }
 
+export async function submitProjectPath(page, path) {
+  const folder = page
+    .getByRole("dialog", { name: "打开项目" })
+    .getByRole("textbox", { name: "项目文件夹完整路径" });
+  await folder.fill(path);
+  await folder.press("Enter");
+}
+
 /** 在网页工作台里通过路径提示框把示例项目加进侧边栏，再新建一个对话。 */
 export async function openProjectInWeb(page, projectDir, projectName = "demo") {
-  page.once("dialog", (dialog) => dialog.accept(projectDir));
   const categories = page.locator('button[aria-label="项目分类"]');
   if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();
   await page.locator('button[aria-label="打开项目"]').click();
   const choice = page.getByRole("menuitem").first();
   if (await choice.isVisible().catch(() => false)) await choice.click();
+  await submitProjectPath(page, projectDir);
   const create = page.locator(`button[aria-label="在项目 ${projectName} 中新建对话"]`);
   await create.waitFor({ timeout: 60_000 });
   await page.waitForFunction(

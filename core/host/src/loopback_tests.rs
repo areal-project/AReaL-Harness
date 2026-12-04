@@ -1,4 +1,36 @@
 use super::*;
+
+#[test]
+fn ui_root_finds_the_source_renderer_with_a_symlinked_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let cache = temp.path().join("cache/target");
+    let bin = cache.join("debug");
+    let dist = repo.join("clients/gui/renderer/dist");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&dist).unwrap();
+    std::os::unix::fs::symlink(&cache, repo.join("target")).unwrap();
+    let bin = repo.join("target/debug").canonicalize().unwrap();
+    assert!(find_ui_root(&bin, None, Some(&repo)).is_none());
+    std::fs::write(dist.join("index.html"), "source").unwrap();
+    assert_eq!(
+        find_ui_root(&bin, None, Some(&repo)),
+        Some(dist.canonicalize().unwrap())
+    );
+    assert!(find_ui_root(&bin, Some(Path::new(".")), None).is_none());
+    assert_eq!(
+        find_ui_root(&bin, Some(&dist), None),
+        Some(dist.canonicalize().unwrap())
+    );
+    let packaged = bin.join("../../areal-gui");
+    std::fs::create_dir_all(&packaged).unwrap();
+    std::fs::write(packaged.join("index.html"), "packaged").unwrap();
+    assert_eq!(
+        find_ui_root(&bin, Some(&dist), Some(&repo)),
+        Some(packaged.canonicalize().unwrap())
+    );
+}
+
 #[tokio::test]
 async fn oversized_response_keeps_connection_and_original_command_recoverable() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

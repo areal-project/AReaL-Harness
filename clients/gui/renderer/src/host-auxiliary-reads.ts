@@ -1,4 +1,5 @@
 import type { HostClient } from "@areal/client";
+import type { PickBrowserProject } from "./services.js";
 import { configurationIdentity, type ReadProject } from "./host-snapshot.js";
 
 type Cache = Map<
@@ -202,14 +203,14 @@ export function refreshInspections(
 }
 
 /** 本机网页接受文件夹路径，由 Host 登记后刷新项目列表。 */
-export async function chooseHostProject(client: HostClient) {
+export async function chooseHostProject(client: HostClient, pick: PickBrowserProject) {
   if (!client.writable("worktree.project.add")) throw new Error("当前连接无法登记项目");
-  const path = globalThis.prompt("输入项目文件夹的完整路径")?.trim();
-  if (!path) return null;
-  const value = await client.workbench("worktree.project.add", { root: path });
-  if (!object(value) || typeof value.projectId !== "string") throw new Error("项目登记结果无效");
-  await client.refreshShell();
-  return value.projectId;
+  return pick(async (root) => {
+    const value = await client.workbench("worktree.project.add", { root });
+    if (!object(value) || typeof value.projectId !== "string") throw new Error("项目登记结果无效");
+    await client.refreshShell();
+    return value.projectId;
+  });
 }
 
 export async function reviewToken(

@@ -13,7 +13,11 @@ import {
   readFixtureHost,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
-import { callWorkbenchCommand, launchWebWorkbenchBrowser } from "./support/journey-fixture.mjs";
+import {
+  callWorkbenchCommand,
+  launchWebWorkbenchBrowser,
+  submitProjectPath,
+} from "./support/journey-fixture.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import {
   captureSmokeFailure,
@@ -309,9 +313,9 @@ async function verifyInteraction(scope, inputId, id, expected, screenshot) {
 }
 try {
   await launch();
-  page.once("dialog", (dialog) => dialog.accept(workspace));
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
+  await submitProjectPath(page, workspace);
   await until((snapshot) => project(snapshot)?.state?.connected, "project connected");
   projectId = project(await state()).id;
   const created = await call("create", {
@@ -577,7 +581,7 @@ try {
           "deterministic local provider, not real provider quality or billing",
           "zero-Electron Chromium Web workbench with real Host/Core, not a packaged app",
           "Chromium composition events, not physical IME",
-          "Web prompt dialog accepted for workspace selection",
+          "Workspace path submitted in the web project dialog",
         ],
       },
       null,

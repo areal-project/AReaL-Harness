@@ -25,7 +25,7 @@ Preconditions:
 - `verify-env.mjs doctor --session <sessionFile>` reports `"passed": true`.
 - Browser device is paired and approved with `--scope observe,submit,approve,manage`, and `[data-testid="chat-input"]` is visible.
 
-- **Open project and draft.** Ensure `button[aria-label="项目分类"]` has `aria-expanded="true"`, trigger `button[aria-label="打开项目"]` and accept the path prompt with `<projectDir>`, then click `button[aria-label="在项目 demo 中新建对话"]`. `[data-testid="areal-workbench"]` shows a non-empty `data-project-id` and an empty `data-thread-id`.
+- **Open project and draft.** Ensure `button[aria-label="项目分类"]` has `aria-expanded="true"`, trigger `button[aria-label="打开项目"]` and fill the dialog’s `项目文件夹完整路径` field with `<projectDir>` and press `Enter`, then click `button[aria-label="在项目 demo 中新建对话"]`. `[data-testid="areal-workbench"]` shows a non-empty `data-project-id` and an empty `data-thread-id`.
 - **Select model and send first turn.** Click `button[aria-label^="选择模型"]`, pick `role="radio"` named `fixture`, fill `[data-testid="chat-input"]` with `给 src/math.ts 加一个 clamp 函数`, wait for `button[aria-label="发送"]:not([disabled])`, and press `Enter`. The message appears in `.messages`, `[data-testid="areal-workbench"]` gains a UUID `data-thread-id`, and `.decision-card[data-interaction="approval"]` appears while `[data-testid="chat-input"]` remains visible.
 - **Queue while awaiting approval.** With the approval card still open, fill `[data-testid="chat-input"]` with `顺便把 README 也更新` and press `Enter`. `.composer-queue` appears containing the queued prompt.
 - **Approve first turn and verify authoritative Core.** Click `允许` inside `.decision-card[data-interaction="approval"]`. Wait for `已添加 clamp` to render. Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs core-thread --session <sessionFile> --thread <threadId> --out <evidenceDir>/conversation-turn1.json`. Core `turns[0].status` is `"completed"`.
@@ -39,6 +39,5 @@ Preconditions:
 
 - Pressing `Enter` before `button[aria-label="发送"]:not([disabled])` inserts a newline instead of submitting; wait for the send button to enable after project connection and model catalog load.
 - Full Workbench UI (`打开项目`, shared model catalog `fixture`/`fixture-alt`, `定时任务`, `插件`) works in the default `--mode web` launch via headless `GuiSourceSession` without Electron; `--mode host` alone shows `暂无可用模型` and omits desktop-owned workbench actions, while `--mode desktop` is only needed for Electron native shell verification.
-- On the browser surface, clicking `打开项目` triggers a native browser `window.prompt` dialog for the directory path; register a dialog handler (or accept it via `preview_dialog`) before clicking.
 - A visible reply alone does not prove authoritative settlement; always pair UI checks with `verify-env.mjs core-thread` and `verify-env.mjs model-log`.
 - Using the local deterministic model proves Host/Core/Runtime/UI behavior, not real remote LLM provider credentials or streaming latency.

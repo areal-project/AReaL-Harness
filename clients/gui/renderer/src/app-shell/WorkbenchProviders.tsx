@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PlatformServices, QuitProgress, SnapShotServices } from "../services.js";
+import { ProjectChooserProvider } from "../ProjectPathDialog.js";
 import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { QuitProgressDialog } from "../QuitProgressDialog.js";
 import { UnsavedChangesProvider } from "../settings/UnsavedChanges.js";
@@ -76,7 +77,7 @@ export function AppProviders({
       conversationCreateReadOnly={(flags & 16) !== 0}
     >
       <UnsavedChangesProvider>
-        {children}
+        <ProjectChooserProvider services={services}>{children}</ProjectChooserProvider>
         <QuitProgressDialog progress={quitProgress} />
       </UnsavedChangesProvider>
     </PlatformReadProvider>

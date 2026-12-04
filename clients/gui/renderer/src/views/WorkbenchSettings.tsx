@@ -1,3 +1,4 @@
+import { useChooseProject } from "../ProjectPathDialog.js";
 import { SnapShotSettings } from "../snapshots/SnapShotSettings.js";
 import { BackendServiceStatus } from "../BackendStatusNotice.js";
 import { lazy, Suspense, type ReactNode } from "react";
@@ -67,6 +68,7 @@ export function WorkbenchSettings({
   const { snapshot, project, thread, projects, resourceAction, contextualFileOpen, setSnapshot } =
     session;
   const { settingsTab, setSettingsTab, worktreeSettingsTarget, onTrajectoryStatus } = surfaces;
+  const chooseProject = useChooseProject();
   const { choose, open } = navigationCommands;
   const onTask = (projectId: string, taskId: string) => {
     surfaces.leaveSettings();
@@ -145,7 +147,7 @@ export function WorkbenchSettings({
       ) : settingsTab === "Worktrees" ? (
         <WorktreesSettings
           onAddProject={async () => {
-            const id = await services.chooseProject();
+            const id = await chooseProject();
             if (id) setSnapshot(await services.snapshot());
             return id || undefined;
           }}

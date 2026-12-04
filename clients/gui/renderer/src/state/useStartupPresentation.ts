@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, createContext, useContext } from "react";
 import type { PlatformServices } from "../services.js";
 import type { RecoveryOwner } from "../recoveryPresentation.js";
 import { markRendererStartup } from "./startupTiming.js";
+
+export const BrowserApprovalPending = createContext(false);
 
 type PresentationGate = {
   themeReady: boolean;
@@ -22,6 +24,7 @@ export function useStartupPresentation(
     "pending",
   );
   const initialReleased = initialPresentation === "ready";
+  const authBlocked = useContext(BrowserApprovalPending);
   const [startupDelayed, setStartupDelayed] = useState(false);
   useEffect(() => {
     if (restorationFailed || startupReady || projectFailureReady)
@@ -34,7 +37,7 @@ export function useStartupPresentation(
   }, [startupReady, restorationFailed, projectFailureReady]);
   useEffect(() => {
     setStartupDelayed(false);
-    if (initialReleased) return;
+    if (initialReleased || authBlocked) return;
     const timer = window.setTimeout(() => {
       markRendererStartup("startup_delayed");
       setStartupDelayed(true);
@@ -42,6 +45,7 @@ export function useStartupPresentation(
     return () => window.clearTimeout(timer);
   }, [
     initialReleased,
+    authBlocked,
     restoration,
     restorationOwner.projectId,
     restorationOwner.threadId,

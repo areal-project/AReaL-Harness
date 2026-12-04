@@ -14,6 +14,7 @@ import {
   playwright,
   sendReady,
   startModel,
+  submitProjectPath,
 } from "./support/journey-fixture.mjs";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
@@ -894,12 +895,12 @@ try {
   });
 
   stage = explorationMode ? "prerequisites" : "automaticRecovery";
-  page.once("dialog", (dialog) => dialog.accept(scene.project));
   const categories = page.locator('button[aria-label="项目分类"]');
   if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();
   await page.locator('button[aria-label="打开项目"]').click();
   const choice = page.getByRole("menuitem").first();
   if (await choice.isVisible().catch(() => false)) await choice.click();
+  await submitProjectPath(page, scene.project);
   // 打开项目本身会选中项目并清空 Thread；直接使用该空草稿，不再点击悬停工具栏的新建按钮。
   const workbench = page.getByTestId("areal-workbench");
   const { projectId, uiProjectId } = await until(async () => {
