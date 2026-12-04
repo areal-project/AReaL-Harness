@@ -263,28 +263,26 @@ function parseSubmissionOutcomes(value) {
   if (!isSubmissionOutcomes(value)) throw new Error("Invalid submission outcome journal");
   return value;
 }
-/** @typedef {'stopDesktop'|'updateDesktop'|'stopProject'|'updateProject'|'interruptTurn'} LifecycleKind */
+/** @typedef {'stopProject'|'updateProject'|'interruptTurn'} LifecycleKind */
 /** @typedef {'ifIdle'|'cancel'} LifecycleMode */
 /** @typedef {'notAttempted'|'acceptedPending'|'blocked'|'admissionUnconfirmed'|'settlementIncomplete'|'completed'} TargetPhase */
 /** @typedef {{projectId:string,serviceId:string,generation:string}} LifecycleIdentity */
 /** @typedef {LifecycleIdentity & {requestId?:string,phase:TargetPhase,hostReceipt?:unknown,error?:unknown,scheduleActivationSuppressed?:boolean}} LifecycleTarget */
 /** @typedef {{version:1,requestId:string,desktopGeneration:string,kind:LifecycleKind,mode:LifecycleMode,targets:LifecycleTarget[],phase:Exclude<TargetPhase,'notAttempted'>|'partial',desktopExit:'notRequested'|'requested',threadId?:string,turnId?:string,message?:string,logicalProjectId?:string,harnessHome?:string,desktopError?:unknown}} LifecycleReceipt */
 /** @type {readonly LifecycleKind[]} */
-const KINDS = Object.freeze([
-  "stopDesktop",
-  "updateDesktop",
-  "stopProject",
-  "updateProject",
-  "interruptTurn",
-]);
+const KINDS = Object.freeze(["stopProject", "updateProject", "interruptTurn"]);
 /** @param {unknown} value @returns {value is LifecycleReceipt} */
 function isLifecycleReceipt(value) {
+  return isLifecycleReceiptBody(value) && KINDS.some((kind) => value.kind === kind);
+}
+/** @param {unknown} value @returns {value is Omit<LifecycleReceipt,"kind"> & {kind:string}} */
+function isLifecycleReceiptBody(value) {
   return (
     modelRecord(value) &&
     value.version === 1 &&
     typeof value.requestId === "string" &&
     typeof value.desktopGeneration === "string" &&
-    KINDS.some((kind) => value.kind === kind) &&
+    typeof value.kind === "string" &&
     (value.mode === "ifIdle" || value.mode === "cancel") &&
     [
       "acceptedPending",
@@ -333,9 +331,9 @@ function readLifecycleReceipt(value) {
   return value;
 }
 /** @typedef {{projectId:string,phase:string,message?:string}} LifecycleViewTarget */
-/** @typedef {{requestId:string,kind:LifecycleKind|'stopHost',phase:string,targets:LifecycleViewTarget[],threadId?:string,turnId?:string,desktopExit?:'notRequested'|'requested',message?:string}} LifecycleViewOperation */
+/** @typedef {{requestId:string,kind:LifecycleKind|'stopHost'|'originalRequest',phase:string,targets:LifecycleViewTarget[],threadId?:string,turnId?:string,desktopExit?:'notRequested'|'requested',message?:string}} LifecycleViewOperation */
 /** @typedef {{canRecover:boolean,message:string,requestId?:string,projects:Array<{projectId:string,root:string,state:string,message:string}>}} RecoveryView */
-/** @typedef {{supported:boolean,operations:LifecycleViewOperation[],phase?:string,message?:string,error?:string,requestId?:string,kind?:LifecycleKind|'stopHost',desktopExit?:'notRequested'|'requested',targets?:LifecycleViewTarget[],recovery?:RecoveryView}} LifecycleProjection */
+/** @typedef {{supported:boolean,operations:LifecycleViewOperation[],phase?:string,message?:string,error?:string,requestId?:string,kind?:LifecycleKind|'stopHost'|'originalRequest',desktopExit?:'notRequested'|'requested',targets?:LifecycleViewTarget[],recovery?:RecoveryView}} LifecycleProjection */
 /** @param {unknown} value @returns {value is LifecycleViewTarget} */
 function lifecycleViewTarget(value) {
   return (
@@ -350,7 +348,9 @@ function lifecycleViewOperation(value) {
   return (
     modelRecord(value) &&
     typeof value.requestId === "string" &&
-    (value.kind === "stopHost" || KINDS.some((kind) => value.kind === kind)) &&
+    (value.kind === "stopHost" ||
+      value.kind === "originalRequest" ||
+      KINDS.some((kind) => value.kind === kind)) &&
     typeof value.phase === "string" &&
     ["threadId", "turnId", "message"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
@@ -389,6 +389,7 @@ function isLifecycleProjection(value) {
     ) &&
     (value.kind === undefined ||
       value.kind === "stopHost" ||
+      value.kind === "originalRequest" ||
       KINDS.some((kind) => value.kind === kind)) &&
     (value.desktopExit === undefined ||
       value.desktopExit === "requested" ||
@@ -729,6 +730,7 @@ module.exports = {
   isReceipt,
   KINDS,
   isLifecycleReceipt,
+  isLifecycleReceiptBody,
   lifecycleViewOperation,
   readLifecycleReceipt,
   isLifecycleProjection,

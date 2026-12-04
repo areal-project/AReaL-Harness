@@ -186,6 +186,40 @@ test("old stop is dispatched once and a reopened desktop completes the authentic
   const reuse = await ensureDesktopHost(f.client, f.options);
   await reuse();
   assert.equal((await ledger(f)).attached.settledHandoff.requestId, id);
+  // 新界面导入缺回执的旧引用后，只附着这一代 Host；健康项目仍可登记。
+  const beforeImport = await ledger(f);
+  const original = {
+    kind: "updateDesktop",
+    requestId: randomUUID(),
+    desktopGeneration: randomUUID(),
+    mode: "cancel",
+    desktop: { pid: process.pid, identity: "old-ui" },
+    targets: [{ projectId: "old-project", serviceId: "old-service", generation: "old-generation" }],
+  };
+  const reopened = new SharedCoreBackend({ ...options, app: { getPath: () => profile } });
+  await writeFile(
+    reopened.controlPath,
+    JSON.stringify({ version: 3, home: await realpath(core), references: [original] }),
+  );
+  try {
+    await reopened.init({ automatic: true });
+    assert.deepEqual(reopened.verifiedDesktopHost, {
+      hostId: resumed.hostId,
+      generation: resumed.generation,
+    });
+    assert.equal(reopened.lifecycleProjection().requestId, original.requestId);
+    assert.equal(reopened.lifecycleProjection().phase, "admissionUnconfirmed");
+    const healthy = join(f.home, "healthy-project");
+    await mkdir(healthy);
+    assert.match(await reopened.addProject(healthy), /^[a-f0-9]{24}$/);
+    await assert.rejects(reopened.requestHostStop({ strategy: "cancel" }), {
+      requestId: original.requestId,
+    });
+    assert.deepEqual(await ledger(f), beforeImport);
+  } finally {
+    reopened.disposed = true;
+    reopened.closeNativeBrowser();
+  }
   assert.deepEqual(
     (await stops(f)).map((r) => r.requestId),
     [id],

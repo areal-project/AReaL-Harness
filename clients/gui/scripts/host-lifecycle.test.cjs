@@ -431,7 +431,7 @@ test("lost stop response and reopened Main only query the durable original ID", 
   });
   assert.equal(starts, 1);
 });
-test("missing original receipt stays UNKNOWN and preserves old Desktop references", async (t) => {
+test("missing original receipt stays UNKNOWN and preserves project references", async (t) => {
   const f = await fixture(t),
     requestId = randomUUID();
   const original = {
@@ -443,7 +443,7 @@ test("missing original receipt stays UNKNOWN and preserves old Desktop reference
     strategy: "cancel",
   };
   const desktop = {
-    kind: "stopDesktop",
+    kind: "stopProject",
     requestId: randomUUID(),
     desktopGeneration: randomUUID(),
     mode: "cancel",
@@ -2508,7 +2508,7 @@ test("offline unconfirmed handoff binds confirmation identity, blocks unconfirme
   f.backend.lifecycleReceipts.set(historicalId, {
     version: 1,
     requestId: historicalId,
-    kind: "stopDesktop",
+    kind: "stopProject",
     mode: "ifIdle",
     desktopGeneration: randomUUID(),
     phase: "blocked",
@@ -2644,26 +2644,6 @@ test("unified recovery state clears offline handoff even with settled stopHost w
     return { stopped: hostStopState === "completed", receipt };
   };
 
-  // 1. 原 stopHost 未确认时：即便同时存在已完成的 stopDesktop 引用，投影与 recoverBackend 均必须以未确认 stopHost 为准并阻断恢复。
-  const completedDesktopStopId = randomUUID();
-  f.backend.lifecycleReferences.set(completedDesktopStopId, {
-    requestId: completedDesktopStopId,
-    desktopGeneration: randomUUID(),
-    kind: "stopDesktop",
-    mode: "cancel",
-    targets: [],
-    desktop: { pid: 999999, identity: "test" },
-  });
-  f.backend.lifecycleReceipts.set(completedDesktopStopId, {
-    version: 1,
-    requestId: completedDesktopStopId,
-    desktopGeneration: f.backend.lifecycleReferences.get(completedDesktopStopId).desktopGeneration,
-    kind: "stopDesktop",
-    mode: "cancel",
-    phase: "completed",
-    targets: [],
-  });
-  f.backend.readLifecycle = async (ref) => f.backend.lifecycleReceipts.get(ref.requestId);
   await f.backend.checkLifecycle();
   assert.equal(f.backend.offlineHandoff?.requestId, handoffRequestId);
   assert.equal(f.backend.lifecycleProjection().recovery, undefined);
@@ -2675,10 +2655,6 @@ test("unified recovery state clears offline handoff even with settled stopHost w
     /原 Host 操作仍待确认/,
   );
   assert.equal(clearedIds.length, 0);
-  f.backend.lifecycleReferences.delete(completedDesktopStopId);
-  f.backend.lifecycleReceipts.delete(completedDesktopStopId);
-  await f.backend.persistReferences();
-
   // 2. 原 stopHost 已 completed 结算时：投影暴露离线恢复，确认后先清理 desktop-upgrade.json 再重连。
   hostStopState = "completed";
   await f.backend.checkLifecycle();
@@ -2738,4 +2714,238 @@ test("external stayStopped blocks automatic startup and explicit reconnect resum
   });
   assert.equal(f.backend.status.connected, true);
   assert.equal(f.backend.stayStoppedTarget, null);
+});
+
+// 固定来源样本只替换隔离目录与已退出的测试进程身份。
+function controlSample(kind, index = 1) {
+  return {
+    kind,
+    requestId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    desktopGeneration: "00000000-0000-4000-8000-000000000010",
+    desktop: { pid: process.pid, identity: "original desktop" },
+    mode: "cancel",
+    targets: [
+      { projectId: `project-${index}`, serviceId: `service-${index}`, generation: "first" },
+    ],
+    ...(kind === "interruptTurn" ? { threadId: "thread", turnId: "turn" } : {}),
+  };
+}
+async function copyControlSample(f, value) {
+  const path = join(f.root, "source.json");
+  const bytes = typeof value === "string" ? value : JSON.stringify(value);
+  await writeFile(path, bytes);
+  await require("node:fs/promises").copyFile(path, f.backend.controlPath);
+  return bytes;
+}
+for (const sample of [
+  "stopDesktop",
+  "updateDesktop",
+  "stopped",
+  "unconfirmed",
+  "corrupt",
+  "foreign",
+]) {
+  test(`control import preserves startup intent across two reopens: ${sample}`, async (t) => {
+    const f = await fixture(t);
+    const reference = controlSample(sample);
+    let value = { home: f.home, state: sample };
+    if (sample.endsWith("Desktop")) {
+      const exited = require("node:child_process").spawnSync(process.execPath, ["-e", ""]);
+      assert.equal(exited.status, 0);
+      reference.desktop.pid = exited.pid;
+      const directory = join(f.home, "lifecycle-operations");
+      await mkdir(directory);
+      await writeFile(
+        join(directory, reference.requestId + ".json"),
+        JSON.stringify({
+          ...reference,
+          version: 1,
+          phase: "completed",
+          desktopExit: "requested",
+          targets: reference.targets.map((target) => ({
+            ...target,
+            phase: "completed",
+            scheduleActivationSuppressed: true,
+          })),
+        }),
+      );
+      value = { version: 2, home: f.home, references: [reference] };
+    }
+    if (sample === "corrupt") value = "{";
+    if (sample === "foreign") value = { home: join(f.root, "other"), state: "stopped" };
+    const original = await copyControlSample(f, value);
+    let starts = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const backend = new SharedCoreBackend({ ...f.backend.options, app: f.backend.app });
+      backend.initialize = async () => {
+        starts++;
+      };
+      await backend.init({ automatic: attempt > 0, resumeStopped: false });
+      const saved = await readFile(backend.controlPath, "utf8");
+      if (["corrupt", "foreign", "unconfirmed"].includes(sample)) {
+        assert.equal(saved, original);
+        await assert.rejects(backend.persistReferences());
+      } else {
+        assert.equal(JSON.parse(saved).version, 4);
+        assert.deepEqual(JSON.parse(saved).references, []);
+        assert.equal(JSON.parse(saved).stoppedByUser, sample !== "updateDesktop");
+      }
+    }
+    assert.equal(starts, sample === "updateDesktop" ? 2 : 0);
+    if (["stopped", "stopDesktop"].includes(sample)) {
+      f.backend.initialize = async () => {
+        starts++;
+      };
+      await f.backend.init();
+      assert.equal(starts, 1);
+      assert.equal(await f.backend.readControl(), null);
+    }
+    assert.deepEqual(f.calls, []);
+  });
+}
+for (const crash of ["before", "after"]) {
+  test(`control import survives process exit ${crash} atomic rename with original scopes and update receipt`, async (t) => {
+    const f = await fixture(t, ["updates"]);
+    const desktop = controlSample("updateDesktop");
+    const projects = ["stopProject", "updateProject", "interruptTurn"].map((kind, i) =>
+      controlSample(kind, i + 2),
+    );
+    const update = {
+      requestId: randomUUID(),
+      hostId: f.hostId,
+      generation: f.generation,
+      action: "prepare",
+      targetVersion: "0.1.28",
+    };
+    const stopped = controlSample("stopDesktop", 5);
+    const exited = require("node:child_process").spawnSync(process.execPath, ["-e", ""]);
+    stopped.desktop.pid = exited.pid;
+    const dir = join(f.home, "lifecycle-operations");
+    await mkdir(dir);
+    const stoppedBytes = JSON.stringify({
+      ...stopped,
+      version: 1,
+      phase: "completed",
+      desktopExit: "requested",
+      targets: stopped.targets.map((target) => ({
+        ...target,
+        phase: "completed",
+        scheduleActivationSuppressed: true,
+      })),
+    });
+    await writeFile(join(dir, stopped.requestId + ".json"), stoppedBytes);
+    const original = await copyControlSample(f, {
+      version: 3,
+      home: f.home,
+      references: [desktop, ...projects, stopped],
+      hostUpdate: update,
+    });
+    const script = `
+      const [modulePath,profile,home,hostHome,crash] = process.argv.slice(1);
+      const fs = require('node:fs/promises');
+      const rename = fs.rename;
+      fs.rename = async (from,to) => {
+        if (to !== require('node:path').join(profile,'service-control.json')) return rename(from,to);
+        if (crash === 'after') await rename(from,to);
+        process.exit(73);
+      };
+      const {SharedCoreBackend} = require(modulePath);
+      new SharedCoreBackend({app:{getPath:()=>profile},home,hostHome}).readControl();`;
+    const child = require("node:child_process").spawnSync(process.execPath, [
+      "-e",
+      script,
+      require.resolve("../app/src/core/service-client.cjs"),
+      f.profile,
+      f.home,
+      f.hostHome,
+      crash,
+    ]);
+    assert.equal(child.status, 73, child.stderr.toString());
+    if (crash === "before") assert.equal(await readFile(f.backend.controlPath, "utf8"), original);
+    let committed;
+    for (let i = 0; i < 2; i++) {
+      const backend = new SharedCoreBackend({ ...f.backend.options, app: f.backend.app });
+      backend.initialize = async () => assert.fail("explicit stop must hold");
+      await backend.init({ automatic: true });
+      const bytes = await readFile(backend.controlPath, "utf8");
+      if (committed) assert.equal(bytes, committed);
+      committed = bytes;
+      const saved = JSON.parse(bytes);
+      assert.equal(saved.version, 4);
+      assert.equal(saved.stoppedByUser, true);
+      assert.deepEqual(saved.references, [
+        { ...desktop, kind: "originalRequest", originalKind: desktop.kind, afterExit: "release" },
+        ...projects,
+      ]);
+      assert.deepEqual(saved.hostUpdate, update);
+      const view = await backend.checkLifecycle();
+      assert.ok(isLifecycleProjection(view));
+      assert.equal(
+        view.operations.find((op) => op.requestId === desktop.requestId).phase,
+        "admissionUnconfirmed",
+      );
+      for (const ref of [desktop, ...projects])
+        assert.throws(
+          () =>
+            backend.assertLifecycleScope("browserClaim", {
+              projectId: ref.targets[0].projectId,
+              threadId: "thread",
+            }),
+          { requestId: ref.requestId },
+        );
+      backend.assertLifecycleScope("browserClaim", { projectId: "healthy" });
+      backend.assertLifecycleScope("browserClaim", { projectId: "project-4", threadId: "other" });
+      await assert.rejects(backend.requestHostStop({ strategy: "cancel" }), {
+        code: "LIFECYCLE_INCOMPLETE",
+      });
+      await assert.rejects(backend.applyUpdate(), { code: "LIFECYCLE_INCOMPLETE" });
+      const checked = await backend.hostUpdate({ operation: "check" });
+      assert.equal(checked.operation.state, "admissionUnknown");
+      assert.equal(checked.operation.requestId, update.requestId);
+      assert.equal(await readFile(join(dir, stopped.requestId + ".json"), "utf8"), stoppedBytes);
+    }
+    assert.ok(f.calls.every((call) => ["hello", "host.operation"].includes(call.method)));
+    assert.equal(
+      f.calls.filter(
+        (call) => call.method === "host.operation" && call.params.requestId === update.requestId,
+      ).length,
+      2,
+    );
+  });
+}
+
+test("an imported original stop waits for matching generation, targets and exit evidence", async (t) => {
+  const f = await fixture(t);
+  const original = controlSample("stopDesktop");
+  original.desktop.pid = require("node:child_process").spawnSync(process.execPath, ["-e", ""]).pid;
+  const receipt = {
+    ...original,
+    version: 1,
+    targets: original.targets.map((target) => ({ ...target, phase: "completed" })),
+    phase: "acceptedPending",
+    desktopExit: "notRequested",
+  };
+  await copyControlSample(f, { home: f.home, version: 3, references: [original] });
+  const dir = join(f.home, "lifecycle-operations");
+  await mkdir(dir);
+  const path = join(dir, original.requestId + ".json");
+  for (const evidence of [
+    receipt,
+    { ...receipt, desktopExit: "requested", desktopGeneration: randomUUID() },
+    { ...receipt, desktopExit: "requested", targets: [] },
+  ]) {
+    await writeFile(path, JSON.stringify(evidence));
+    const view = await f.backend.checkLifecycle();
+    assert.equal(view.requestId, original.requestId);
+    await assert.rejects(f.backend.requestHostStop({ strategy: "cancel" }), {
+      requestId: original.requestId,
+    });
+    assert.equal((await f.backend.readControl()).references.length, 1);
+  }
+  await writeFile(path, JSON.stringify({ ...receipt, desktopExit: "requested" }));
+  await f.backend.checkLifecycle();
+  const saved = await f.backend.readControl();
+  assert.equal(saved.stoppedByUser, true);
+  assert.deepEqual(saved.references, []);
+  assert.deepEqual(f.calls, []);
 });

@@ -8,7 +8,10 @@
       "type": "object",
       "properties": {},
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
     },
     "OpaquePayload": {
       "x-opaque": true,
@@ -43323,8 +43326,6 @@
         "kind": {
           "type": "string",
           "enum": [
-            "stopDesktop",
-            "updateDesktop",
             "stopProject",
             "updateProject",
             "interruptTurn"

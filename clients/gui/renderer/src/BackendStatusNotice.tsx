@@ -90,16 +90,6 @@ function backendPresentation({
     diagnostic = error || lifecycle.recovery.message;
     action = "check";
   } else if (
-    lifecycle?.phase === "completed" &&
-    lifecycle.desktopExit === "requested" &&
-    ["updateDesktop", "stopDesktop"].includes(lifecycle.kind ?? "")
-  ) {
-    const updateCompleted = lifecycle.kind === "updateDesktop";
-    message = updateCompleted ? "backend.updateStopped" : "backend.stoppedConfirmed";
-    diagnostic = error;
-    tone = "info";
-    action = updateCompleted ? "update" : "reconnect";
-  } else if (
     lifecycle?.phase &&
     ["acceptedPending", "admissionUnconfirmed", "partial", "settlementIncomplete"].includes(
       lifecycle.phase,
@@ -156,28 +146,18 @@ function backendPresentation({
     diagnostic = error || detail;
     action = "status";
   }
-  const retryUpdate =
-    action === "check" &&
-    lifecycle?.kind === "updateDesktop" &&
-    lifecycle.desktopExit !== "requested" &&
-    lifecycle.targets !== undefined &&
-    lifecycle.targets.every((target) =>
-      ["completed", "blocked", "settlementIncomplete"].includes(target.phase),
-    ) &&
-    ["partial", "settlementIncomplete", "acceptedPending"].includes(lifecycle.phase ?? "");
   const notify =
     !!action &&
     ![
       "backend.reconnecting",
       "backend.checkState",
       "backend.stopped",
-      "backend.stoppedConfirmed",
       "backend.updating",
       "backend.operationPending",
       // 发送按钮处已说明原因；用户去发送时才需要知道。
       "backend.updateRequired",
     ].includes(message);
-  return { message, diagnostic, tone, action, retryUpdate, notify };
+  return { message, diagnostic, tone, action, notify };
 }
 
 export function BackendStatusNotice(props: BackendStatusProps) {
@@ -251,7 +231,7 @@ export function BackendServiceStatus(props: BackendStatusProps) {
   }, [canRecoverOffline]);
   const presentation = backendPresentation(props);
   if (!presentation) return null;
-  const { message, diagnostic, tone, action, retryUpdate } = presentation;
+  const { message, diagnostic, tone, action } = presentation;
   const { lifecycle, pending, update, onAction } = props;
   const applying = action === "update" && (pending || update?.state === "applying");
   // 后台设置页的操作状态和控件属于页面内容，不能随操作通知消失。
@@ -275,17 +255,6 @@ export function BackendServiceStatus(props: BackendStatusProps) {
                 }
               >
                 {t("backend.recover")}
-              </Button>
-            )}
-            {retryUpdate && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={pending || update?.state === "applying"}
-                onClick={() => onAction("update")}
-              >
-                {t("backend.update")}
               </Button>
             )}
             {action && action !== "status" && (

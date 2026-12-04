@@ -275,7 +275,6 @@ test("corrupt service-control.json (including {}) blocks init, submitHostStop, a
     const validForeign = JSON.stringify({ home: "/var/other-home", state: "stopped" });
     await fs.writeFile(controlPath, validForeign);
     assert.equal((await backend.readControl())?.foreignControl, true);
-    backend.controlCorrupt = false;
     backend.hostReferences.set("11111111-1111-4111-8111-111111111111", {
       kind: "stopHost",
       requestId: "11111111-1111-4111-8111-111111111111",

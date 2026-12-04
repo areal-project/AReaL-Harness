@@ -6,14 +6,7 @@ thread_local! {
     static GATES: RefCell<BTreeMap<PathBuf, Rc<Mutex<()>>>> = RefCell::default();
     static OWNERS: RefCell<BTreeMap<String, (String,String)>> = RefCell::default();
 }
-#[cfg(test)]
-const KINDS: &[&str] = &[
-    "stopDesktop",
-    "updateDesktop",
-    "stopProject",
-    "updateProject",
-    "interruptTurn",
-];
+const KINDS: &[&str] = &["stopProject", "updateProject", "interruptTurn"];
 const UNRESOLVED: &[&str] = &[
     "acceptedPending",
     "admissionUnconfirmed",
@@ -65,6 +58,11 @@ fn read(directory: &Path, request: &str) -> Result<Option<Value>> {
     );
     Ok(Some(value))
 }
+fn supported(record: &Value) -> bool {
+    record["kind"]
+        .as_str()
+        .is_some_and(|kind| KINDS.contains(&kind))
+}
 fn records(directory: &Path) -> Result<Vec<Value>> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -85,7 +83,7 @@ fn records(directory: &Path) -> Result<Vec<Value>> {
             }
         }
     }
-    Ok(records)
+    Ok(records.into_iter().filter(supported).collect())
 }
 fn store(host: &Host, directory: &Path, record: &Value) -> Result<()> {
     areal_local_service::storage::private_dir(directory)?;
@@ -108,9 +106,6 @@ fn public_record(mut record: Value) -> Value {
     }
     record
 }
-fn desktop(kind: &str) -> bool {
-    matches!(kind, "stopDesktop" | "updateDesktop")
-}
 fn derive(record: &mut Value) {
     let phases: Vec<_> = record["targets"]
         .as_array()
@@ -126,11 +121,7 @@ fn derive(record: &mut Value) {
     record["phase"] = json!(if record.get("desktopError").is_some() {
         "settlementIncomplete"
     } else if phases.iter().all(|phase| phase == "completed") {
-        if desktop(record["kind"].as_str().unwrap_or("")) {
-            "acceptedPending"
-        } else {
-            "completed"
-        }
+        "completed"
     } else if phases.iter().any(|phase| phase != &phases[0]) {
         "partial"
     } else if phases[0] == "notAttempted" {
@@ -329,7 +320,7 @@ pub(super) async fn read_request(
     let id = params["requestId"]
         .as_str()
         .context("LIFECYCLE_INVALID_REQUEST")?;
-    let Some(mut record) = read(&directory, id)? else {
+    let Some(mut record) = read(&directory, id)?.filter(supported) else {
         return Ok(Value::Null);
     };
     let verify_generation = |record: &Value| -> Result<()> {
@@ -371,8 +362,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, input: Value) -> Resu
     ensure!(
         KINDS.contains(&request.kind.as_str())
             && matches!(request.mode.as_str(), "ifIdle" | "cancel")
-            && (desktop(&request.kind) || request.expected_targets.len() == 1)
-            && request.expected_targets.len() <= 65536,
+            && request.expected_targets.len() == 1,
         "LIFECYCLE_INVALID_REQUEST"
     );
     if request.kind == "interruptTurn" {
@@ -435,23 +425,6 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, input: Value) -> Resu
     let bindings = bindings(host, source)?;
     for target in &targets {
         checked_target(host, &bindings, &serde_json::to_value(target)?)?;
-    }
-    if desktop(&request.kind) {
-        let slots = host.slots.borrow();
-        let mut current: Vec<Target> = bindings
-            .iter()
-            .filter_map(|(alias, canonical)| {
-                let slot = slots.get(canonical)?;
-                let service = slot.service.as_ref()?;
-                (slot.state != "stopped").then(|| Target {
-                    project_id: alias.clone(),
-                    service_id: service.identity.service_id.clone(),
-                    generation: service.identity.generation.clone(),
-                })
-            })
-            .collect();
-        current.sort();
-        ensure!(current == targets, "CONFIRMATION_STALE");
     }
     for prior in records(&directory)? {
         if prior["rustOwner"] != true {

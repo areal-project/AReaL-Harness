@@ -527,8 +527,8 @@ function startDesktop() {
           backend = serviceBackend;
           let connectedOnce = false;
           const connectBackend = async () => {
-            // 重新打开应用是显式连接；成功连接过的窗口才按自动重连保留停止意图。
-            await serviceBackend.init({ automatic: connectedOnce });
+            // 首次打开仍检查启动依赖。只有用户选择重新连接才能解除导入的停止意图。
+            await serviceBackend.init({ automatic: connectedOnce, resumeStopped: false });
             if (serviceBackend.status.connected) {
               connectedOnce = true;
               void serviceBackend
@@ -625,7 +625,7 @@ function startDesktop() {
               app.exit(0);
               return;
             }
-            await serviceBackend.init({ automatic: false });
+            await serviceBackend.init({ automatic: false, resumeStopped: false });
             publish();
             windowController.revealWindow({ checkBundle: false });
           };

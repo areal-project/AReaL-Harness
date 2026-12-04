@@ -280,7 +280,7 @@ try {
         supported: true,
         operations: [],
         requestId: "stopped",
-        kind: "stopDesktop",
+        kind: "stopHost",
         phase: "completed",
         desktopExit: "requested",
       },
