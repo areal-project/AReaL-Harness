@@ -88,7 +88,7 @@
 .usage-calendar {
   display: flex;
   gap: var(--spacing-inline);
-  min-width: 680px;
+  min-width: 0;
 }
 .usage-weekdays {
   flex: none;
@@ -121,7 +121,7 @@
     repeat(7, calc(var(--spacing-inline) * 3 / 2));
   gap: var(--border-width-default);
   flex: 1;
-  min-width: var(--spacing-inline);
+  min-width: calc(var(--spacing-inline) * 3 / 4);
   position: relative;
 }
 .usage-month {

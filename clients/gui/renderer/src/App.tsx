@@ -457,7 +457,6 @@ function AppContent({ services }: { services: PlatformServices }) {
       runtime={feedbackRuntime}
     />
   );
-  const pluginCenterActive = surfaces.pluginCenterActive;
   const applicationRail = (
     <WorkbenchRail
       session={session}
@@ -702,12 +701,14 @@ function AppContent({ services }: { services: PlatformServices }) {
                   />
                   {
                     <WorkbenchPlugins
+                      surface="workspace"
+                      active={surfaces.pluginsOpen}
                       session={session}
                       surfaces={surfaces}
                       navigationCommands={navigationCommands}
                     />
                   }
-                  {pluginCenterActive ? null : taskSurface === "inbox" ? (
+                  {surfaces.pluginsOpen ? null : taskSurface === "inbox" ? (
                     <ErrorBoundary level="panel" scope="workbench.inbox">
                       <Inbox
                         projects={snapshot.projects}
@@ -864,7 +865,17 @@ function AppContent({ services }: { services: PlatformServices }) {
                         <DismissIcon size={16} />
                       </Button>
                     </div>
-                    {settingsPage}
+                    {surfaces.pluginSettingsOpen ? (
+                      <WorkbenchPlugins
+                        surface="settings"
+                        active={true}
+                        session={session}
+                        surfaces={surfaces}
+                        navigationCommands={navigationCommands}
+                      />
+                    ) : (
+                      settingsPage
+                    )}
                   </div>
                 </div>
               </div>

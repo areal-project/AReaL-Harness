@@ -92,7 +92,7 @@ export function WorkbenchSettings({
   return (
     <SettingsPage
       key={settingsTab}
-      width={pageClass === "model-settings-page" ? "wide" : "default"}
+      width={pageClass === "model-settings-page" || settingsTab === "usage" ? "wide" : "default"}
       className={pageClass}
       title={settingsLabel(settingsTab, t)}
       subtitle={settingsSubtitle(settingsTab, t)}

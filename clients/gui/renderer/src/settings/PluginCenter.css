@@ -211,6 +211,13 @@
   max-width: 1000px;
   padding-top: calc(var(--spacing-field) * 2);
 }
+.settings-modal-dialog .plugin-center-settings {
+  background: transparent;
+}
+.settings-modal-dialog .plugin-center-settings .plugin-center-content {
+  padding: calc(var(--spacing-field) * 3) calc(var(--spacing-field) * 3)
+    calc(var(--spacing-field) * 2.5);
+}
 .plugin-center-settings .plugin-catalog-row,
 .plugin-skills-compact .plugin-catalog-row {
   min-height: 62px;

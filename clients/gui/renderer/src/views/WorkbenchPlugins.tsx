@@ -6,10 +6,14 @@ export function WorkbenchPlugins({
   session,
   surfaces,
   navigationCommands,
+  surface,
+  active,
 }: {
   session: ReturnType<typeof useSessionNavigation>;
   surfaces: ReturnType<typeof useWorkbenchSurfaces>;
   navigationCommands: ReturnType<typeof useWorkbenchNavigation>;
+  surface?: "workspace" | "settings";
+  active?: boolean;
 }) {
   const { project, snapshot, thread, threadId, resourceAction } = session;
   const {
@@ -21,11 +25,13 @@ export function WorkbenchPlugins({
     returnToPluginTask,
   } = surfaces;
   const { open, choose, startResourceDraft } = navigationCommands;
+  const resolvedSurface = surface ?? (pluginSettingsOpen ? "settings" : "workspace");
+  const resolvedActive = active ?? pluginCenterActive;
   return (
     <PluginCenter
-      active={pluginCenterActive}
+      active={resolvedActive}
       marketRequest={pluginMarketRequest}
-      surface={pluginSettingsOpen ? "settings" : "workspace"}
+      surface={resolvedSurface}
       initialTab={settingsTab === "Skills" ? "skills" : settingsTab === "MCP" ? "mcp" : "plugins"}
       project={project}
       projects={snapshot.projects}

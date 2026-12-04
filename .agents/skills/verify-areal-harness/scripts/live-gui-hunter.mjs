@@ -854,7 +854,82 @@ async function main() {
       const label = (await item.innerText()).trim().replace(/\s+/g, " ");
       const beforeTab = i === 0 ? beforeSettings : await snapBefore(`settings-tab-${i}`);
       await item.click();
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(250);
+      // 确定性下沉探针 1（源自 ORC-001）：验证「使用情况」热力图在设置弹窗内不向右截断 11–12 月
+      if (label.includes("使用情况")) {
+        await page
+          .locator('[role="dialog"] .usage-calendar')
+          .waitFor({ timeout: 5000 })
+          .catch(() => {});
+        const heatmapCheck = await page.evaluate(() => {
+          const scroll = document.querySelector('[role="dialog"] .usage-calendar-scroll');
+          const calendar = document.querySelector('[role="dialog"] .usage-calendar');
+          if (!scroll || !calendar) return { ok: false, reason: "missing-usage-calendar" };
+          const sr = scroll.getBoundingClientRect();
+          const cr = calendar.getBoundingClientRect();
+          const overflowX = Math.round(scroll.scrollWidth - scroll.clientWidth);
+          const months = [...calendar.querySelectorAll(".usage-month")]
+            .map((el) => ({
+              text: (el.textContent || "").trim(),
+              right: Math.round(el.getBoundingClientRect().right),
+            }))
+            .filter((m) => m.text.length > 0);
+          const clippedMonths = months.filter((m) => m.right > sr.right + 4);
+          return {
+            ok: overflowX <= 2 && cr.right <= sr.right + 4 && clippedMonths.length === 0,
+            overflowX,
+            scrollWidth: Math.round(scroll.scrollWidth),
+            clientWidth: Math.round(scroll.clientWidth),
+            monthCount: months.length,
+            lastMonth: months.at(-1) ?? null,
+            clippedMonths,
+          };
+        });
+        if (!heatmapCheck.ok) {
+          addFinding({
+            category: "usage-heatmap-clipped",
+            severity: "P1",
+            oracle: "usage-heatmap-bounds",
+            detail: heatmapCheck,
+            shot: `05-settings-tab-${i}-${label.slice(0, 12)}.png`,
+          });
+        }
+      }
+      // 确定性下沉探针 2（源自 ORC-002）：验证「设置 → 插件」真实渲染在前景弹窗内且不切走背景主画布
+      if (label === "插件") {
+        await page
+          .locator('[role="dialog"] .plugin-center-settings')
+          .waitFor({ timeout: 5000 })
+          .catch(() => {});
+        const pluginsHostCheck = await page.evaluate(() => {
+          const dialog = document.querySelector('[role="dialog"]');
+          const inModal = dialog?.querySelector(".plugin-center-settings");
+          const modalText = (dialog?.textContent || "").trim();
+          const bgWorkspacePlugins = document.querySelector(".work-area .plugin-center-workspace");
+          const inModalVisible = Boolean(
+            inModal &&
+              !inModal.hasAttribute("hidden") &&
+              inModal.getBoundingClientRect().height > 100,
+          );
+          const bgHidden = !bgWorkspacePlugins || bgWorkspacePlugins.hasAttribute("hidden");
+          const hasFallbackSelectTask = modalText.includes("请先选择任务");
+          return {
+            ok: inModalVisible && bgHidden && !hasFallbackSelectTask,
+            inModalVisible,
+            bgHidden,
+            hasFallbackSelectTask,
+          };
+        });
+        if (!pluginsHostCheck.ok) {
+          addFinding({
+            category: "settings-plugins-misrouted",
+            severity: "P1",
+            oracle: "settings-plugins-host",
+            detail: pluginsHostCheck,
+            shot: `05-settings-tab-${i}-${label.slice(0, 12)}.png`,
+          });
+        }
+      }
       await oracleStep(`05-settings-tab-${i}-${label.slice(0, 12)}`, {
         axe: true,
         blindGoal: label.includes("模型")
