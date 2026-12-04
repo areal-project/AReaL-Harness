@@ -1695,6 +1695,46 @@ fn worktree_cancel_uses_control_lane_without_reclassifying_creation() {
 }
 
 #[test]
+fn desktop_command_terminal_and_review_reads_use_query_lane() {
+    for (command, op) in [
+        ("manage", "processOutput"),
+        ("manage", "process"),
+        ("manage", "processes"),
+        ("manage", "processWait"),
+        ("manage", "processSubmission"),
+        ("workspace", "review"),
+        ("workspace", "reviewCommits"),
+        ("workspace", "reviewBranches"),
+        ("workspace", "turnReview"),
+        ("workspace", "status"),
+        ("workspace", "gitState"),
+    ] {
+        assert_eq!(
+            request_lane(
+                "desktop.command",
+                &json!({"command": command, "request": {"operation": op}})
+            ),
+            Some(RemoteMethodLane::Query),
+            "{command}/{op} must route to Query lane"
+        );
+    }
+    for (command, op) in [
+        ("manage", "processStart"),
+        ("manage", "processTerminate"),
+        ("workspace", "gitCommit"),
+    ] {
+        assert_eq!(
+            request_lane(
+                "desktop.command",
+                &json!({"command": command, "request": {"operation": op}})
+            ),
+            Some(RemoteMethodLane::Mutation),
+            "{command}/{op} must stay on Mutation lane"
+        );
+    }
+}
+
+#[test]
 fn structured_read_error_preserves_cloud_stage_diagnostic_id_and_sanitizes_secrets() {
     let err = crate::wire::staged_error(
         "CLOUD_AUTH_REJECTED",

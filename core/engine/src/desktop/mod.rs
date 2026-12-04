@@ -52,6 +52,8 @@ pub(crate) struct Desktop {
     model_revision: std::sync::atomic::AtomicU64,
     creation: Mutex<()>,
     credentials: std::sync::RwLock<BTreeMap<String, String>>,
+    /// 仅记录当前 Runtime epoch 内以 `tty: true` 启动的交互式进程，不落盘不改 Core Store 格式。
+    tty_processes: std::sync::RwLock<std::collections::HashSet<String>>,
 }
 impl Desktop {
     pub fn open(root: &Path) -> anyhow::Result<Self> {
@@ -73,7 +75,17 @@ impl Desktop {
             model_revision: std::sync::atomic::AtomicU64::new(0),
             creation: Mutex::new(()),
             credentials: std::sync::RwLock::new(BTreeMap::new()),
+            tty_processes: std::sync::RwLock::new(std::collections::HashSet::new()),
         })
+    }
+    pub(crate) fn mark_tty_process(&self, id: &str) {
+        self.tty_processes.write().unwrap().insert(id.to_owned());
+    }
+    pub(crate) fn unmark_tty_process(&self, id: &str) {
+        self.tty_processes.write().unwrap().remove(id);
+    }
+    pub(crate) fn is_tty_process(&self, id: &str) -> bool {
+        self.tty_processes.read().unwrap().contains(id)
     }
 }
 impl Engine {

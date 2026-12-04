@@ -636,6 +636,23 @@ pub(crate) async fn run_local_mode(
     drop(lock);
     Ok(HostExit::Stopped)
 }
+const MAX_CONCURRENT_LOCAL_REQUESTS: usize = 64;
+
+fn is_concurrent_local_method(method: &str) -> bool {
+    matches!(
+        method,
+        "desktop.core.call"
+            | "desktop.command"
+            | "host.status"
+            | "lifecycle.read"
+            | "tasks.read"
+            | "tasks.command"
+            | "worktree.read"
+            | "worktree.command"
+            | "remote.gateway.state"
+    )
+}
+
 async fn write_local_frame(
     writer: &mut (impl tokio::io::AsyncWrite + Unpin),
     value: &Value,
@@ -705,11 +722,17 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let (credential_results, mut credential_responses) =
         tokio::sync::mpsc::unbounded_channel::<Value>();
     let mut credential_requests = 0usize;
+    let (local_results, mut local_responses) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let mut local_in_flight = 0usize;
     loop {
         tokio::select! {
             response=credential_responses.recv(), if credential_requests > 0 => {
                 credential_requests -= 1;
                 write_local_frame(&mut writer,&response.context("credential response task ended")?,frame_limit).await?;
+            },
+            response=local_responses.recv(), if local_in_flight > 0 => {
+                local_in_flight -= 1;
+                write_local_frame(&mut writer,&response.context("local response task ended")?,frame_limit).await?;
             },
             value=wire::read_buffered_limit(&mut reader,&mut frame_bytes,frame_limit)=> {
                 let Some(value)=value? else {return Ok(());};
@@ -743,6 +766,40 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                         }
                         Err(error) => write_local_frame(&mut writer,&json!({"version":VERSION,"id":request.id,"error":local_command_error(&error)}),frame_limit).await?,
                     }
+                    continue;
+                }
+                if request.version == VERSION
+                    && !request.id.is_empty()
+                    && is_concurrent_local_method(&request.method)
+                {
+                    // 桌面主进程复用单条 control.sock；终端长轮询或仓库审查不能队头阻塞同连接的其他请求。
+                    if local_in_flight >= MAX_CONCURRENT_LOCAL_REQUESTS {
+                        let response = json!({
+                            "version": VERSION,
+                            "id": request.id,
+                            "error": {
+                                "code": "CAPACITY_EXCEEDED",
+                                "message": "too many concurrent requests on local connection"
+                            }
+                        });
+                        write_local_frame(&mut writer, &response, frame_limit).await?;
+                        continue;
+                    }
+                    local_in_flight += 1;
+                    let owned = host.clone();
+                    let responses = local_results.clone();
+                    let request_id = request.id;
+                    let method = request.method;
+                    let params = request.params;
+                    // 不把 ConnectionGuard 移入子任务，确保客户端断连时立即触发清理。
+                    tokio::task::spawn_local(async move {
+                        let result = Box::pin(owned.dispatch_concurrent_local(&method, params)).await;
+                        let response = match result {
+                            Ok(value) => json!({"version": VERSION, "id": request_id, "result": value}),
+                            Err(e) => json!({"version": VERSION, "id": request_id, "error": local_command_error(&e)}),
+                        };
+                        let _ = responses.send(response);
+                    });
                     continue;
                 }
                 let result=if request.version!=VERSION {Err(error("unsupportedVersion","Host requires version 1"))} else if request.id.is_empty() {Err(error("invalidRequest","id must be nonempty"))} else if request.method=="host.subscribe" {serde_json::from_value::<Empty>(request.params).map_err(anyhow::Error::from)?;let id=uuid::Uuid::new_v4().to_string();subscription=Some((id.clone(),0));let status=host.status().await;previous=serde_json::to_value(&status)?;Ok(json!({"subscriptionId":id,"generation":host.identity.generation,"sequence":0,"status":status}))} else if request.method=="remote.gateway.subscribe" {
@@ -1435,19 +1492,8 @@ impl Host {
         params: Value,
         connection: &ConnectionGuard,
     ) -> Result<Value> {
-        if method == "lifecycle.read" {
-            let input: areal_protocol::host::LocalLifecycleReadParams =
-                serde_json::from_value(params.clone()).context("INVALID_PARAMS")?;
-            let profile = std::fs::canonicalize(&input.profile)?;
-            let source = self
-                .migration
-                .navigation_source_id(&profile)?
-                .context("FORBIDDEN")?;
-            let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
-            return Box::pin(workbench_lifecycle::read_request(
-                self, &source, operation, &params,
-            ))
-            .await;
+        if is_concurrent_local_method(method) {
+            return self.dispatch_concurrent_local(method, params).await;
         }
         if method == "desktop.core.terminals.close" {
             ensure!(
@@ -1459,46 +1505,8 @@ impl Host {
                 params["sourceId"].as_str().context("INVALID_PARAMS")?,
             );
         }
-        if method == "desktop.core.call" {
-            return self
-                .schedules
-                .connections
-                .frontend_call(self, &params)
-                .await;
-        }
-        if method == "desktop.command" {
-            let input = serde_json::from_value(params).context("INVALID_PARAMS")?;
-            return self
-                .schedules
-                .connections
-                .frontend_desktop_command(self, input)
-                .await;
-        }
         if method == "desktop.core.callback" {
             return self.schedules.connections.frontend_reply(&params);
-        }
-        if method == "tasks.read" {
-            serde_json::from_value::<areal_protocol::host::LocalTasksReadParams>(params.clone())?;
-            return task_catalog::read(self, "local", &params).await;
-        }
-        if method == "tasks.command" {
-            serde_json::from_value::<areal_protocol::host::LocalTasksCommandParams>(
-                params.clone(),
-            )?;
-            return task_catalog::native_command(self, "local", &params).await;
-        }
-        if method == "worktree.read" {
-            serde_json::from_value::<areal_protocol::host::LocalWorktreeReadParams>(
-                params.clone(),
-            )?;
-            let source = params["sourceId"].as_str().unwrap_or("host").to_owned();
-            return worktree_catalog::read(self, &source, params).await;
-        }
-        if method == "worktree.command" {
-            serde_json::from_value::<areal_protocol::host::LocalWorktreeCommandParams>(
-                params.clone(),
-            )?;
-            return workbench_route::backend_command(self,"local",&json!({"method":method,"commandId":params["commandId"],"params":params["request"]})).await;
         }
         if bots::METHODS.contains(&method) {
             return bots::request(self, method, &params).await;
@@ -1560,13 +1568,6 @@ impl Host {
         }
         if method == "web.revoke" {
             return self.loopback.revoke(self, params);
-        }
-        if method == "remote.gateway.state" {
-            self.validate_client_state(method, &params)?;
-            let source = params["sourceId"]
-                .as_str()
-                .context("missing Remote source")?;
-            return self.gateway_state_async(source).await;
         }
         if method == "remote.gateway.control" {
             return connection.host.gateway_control(params).await;
@@ -1640,6 +1641,77 @@ impl Host {
             || method.starts_with("remote.")
         {
             return self.client_state(method, params, connection);
+        }
+        self.dispatch(method, params).await
+    }
+    async fn dispatch_concurrent_local(
+        self: &Rc<Self>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        if method == "lifecycle.read" {
+            let input: areal_protocol::host::LocalLifecycleReadParams =
+                serde_json::from_value(params.clone()).context("INVALID_PARAMS")?;
+            let profile = std::fs::canonicalize(&input.profile)?;
+            let source = self
+                .migration
+                .navigation_source_id(&profile)?
+                .context("FORBIDDEN")?;
+            let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
+            return Box::pin(workbench_lifecycle::read_request(
+                self, &source, operation, &params,
+            ))
+            .await;
+        }
+        if method == "desktop.core.call" {
+            return self
+                .schedules
+                .connections
+                .frontend_call(self, &params)
+                .await;
+        }
+        if method == "desktop.command" {
+            let input = serde_json::from_value(params).context("INVALID_PARAMS")?;
+            return self
+                .schedules
+                .connections
+                .frontend_desktop_command(self, input)
+                .await;
+        }
+        if method == "tasks.read" {
+            serde_json::from_value::<areal_protocol::host::LocalTasksReadParams>(params.clone())?;
+            return task_catalog::read(self, "local", &params).await;
+        }
+        if method == "tasks.command" {
+            serde_json::from_value::<areal_protocol::host::LocalTasksCommandParams>(
+                params.clone(),
+            )?;
+            return task_catalog::native_command(self, "local", &params).await;
+        }
+        if method == "worktree.read" {
+            serde_json::from_value::<areal_protocol::host::LocalWorktreeReadParams>(
+                params.clone(),
+            )?;
+            let source = params["sourceId"].as_str().unwrap_or("host").to_owned();
+            return worktree_catalog::read(self, &source, params).await;
+        }
+        if method == "worktree.command" {
+            serde_json::from_value::<areal_protocol::host::LocalWorktreeCommandParams>(
+                params.clone(),
+            )?;
+            return workbench_route::backend_command(
+                self,
+                "local",
+                &json!({"method":method,"commandId":params["commandId"],"params":params["request"]}),
+            )
+            .await;
+        }
+        if method == "remote.gateway.state" {
+            self.validate_client_state(method, &params)?;
+            let source = params["sourceId"]
+                .as_str()
+                .context("missing Remote source")?;
+            return self.gateway_state_async(source).await;
         }
         self.dispatch(method, params).await
     }

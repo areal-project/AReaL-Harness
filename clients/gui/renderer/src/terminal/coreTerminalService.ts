@@ -53,6 +53,8 @@ export function createTerminalServices(
     decoder: TextDecoder;
     failed?: Error;
     controls: number;
+    lastCols?: number;
+    lastRows?: number;
     cleanupDone?: boolean;
     partialOutput?: boolean;
   };
@@ -113,13 +115,17 @@ export function createTerminalServices(
       throw unknown("原终端创建记录不可用，请从进程管理核对资源；不会自动重建。");
     }
   };
-  // CoreBackend's durable journal admits one mutation per owning Thread.
-  // Multiple PTYs share that owner; serialize writes/resize/create/terminate
-  // across instances while keeping long-poll output reads independent.
   let mutations: Promise<unknown> = Promise.resolve();
   const api = <P extends CommandParams<"manage">>(params: P) => {
     const request = () => action("manage", params);
-    if (params.operation === "processOutput") return request();
+    // 读取与交互式 TTY 流控制各自已有独立顺序保证，不与其他终端创建/关闭串行。
+    if (
+      params.operation === "processOutput" ||
+      params.operation === "process" ||
+      params.operation === "processWrite" ||
+      params.operation === "processResize"
+    )
+      return request();
     const result = mutations.then(request);
     mutations = result.catch(() => {});
     return result;
@@ -154,8 +160,7 @@ export function createTerminalServices(
     }
     p.exit.forEach((fn) => fn(code));
   };
-  // Runtime records at most 256 controls per process, including terminate.
-  // Reserve cleanup capacity and never silently create a replacement shell.
+  // Core 对交互式 TTY 的 write/resize 不再受 256 条非交互日志上限限制，仍留出 Runtime 4096 操作余量。
   const control = (
     id: string,
     p: Process,
@@ -164,7 +169,7 @@ export function createTerminalServices(
     p.chain = p.chain
       .then(async () => {
         if (p.failed || p.closed) return;
-        if (p.controls >= 240) {
+        if (p.controls >= 3500) {
           p.closed = true;
           clearTimeout(p.timer);
           p.buffer = "";
@@ -302,6 +307,8 @@ export function createTerminalServices(
           exit: new Set(),
           chain: Promise.resolve(),
           controls: "controls" in result ? (result.controls ?? 0) : 0,
+          lastCols: cols,
+          lastRows: rows,
           buffer: "",
           decoder: new TextDecoder(),
         };
@@ -341,15 +348,10 @@ export function createTerminalServices(
       },
       async resize({ id, cols, rows }) {
         const p = processes.get(id);
-        if (p)
-          return control(id, p, {
-            projectId,
-            threadId,
-            id,
-            operation: "processResize",
-            cols,
-            rows,
-          });
+        if (!p || (p.lastCols === cols && p.lastRows === rows)) return;
+        p.lastCols = cols;
+        p.lastRows = rows;
+        return control(id, p, { projectId, threadId, id, operation: "processResize", cols, rows });
       },
       async write({ id, data }) {
         const p = processes.get(id);

@@ -1,6 +1,12 @@
 import { TitleTooltip } from "@areal/ui";
-import { errorText } from "./errors/errorCopy.js";
+import { presentError, type PresentedError } from "./errors/errorCopy.js";
 import { JumpToFileIcon } from "./GitPaneChangeCard.js";
+import {
+  EMPTY_REVIEW_FLAGS,
+  GitPaneEmptyView,
+  GitPaneErrorView,
+  type ReviewStatusFlags,
+} from "./GitPaneStatusView.js";
 import {
   views,
   commitAge,
@@ -17,7 +23,6 @@ import { useOperation } from "./useOperation.js";
 import { Button } from "./components/ui/button.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import {
-  ReviewEmptyGlyph,
   ReviewDiffLayoutGlyph,
   ReviewOptionGlyph,
   RefreshIcon as RefreshCw,
@@ -367,9 +372,10 @@ export function GitPane({
     textFiles.length > 0 &&
     textFiles.every((file) => file.beforeText !== undefined && file.afterText !== undefined);
   const [busy, setBusy] = useState(true),
-    [error, setError] = useState("");
+    [error, setError] = useState<PresentedError | null>(null);
   const [revision, refresh] = useState(0);
   const [notice, setNotice] = useState("");
+  const [statusFlags, setStatusFlags] = useState<ReviewStatusFlags>(EMPTY_REVIEW_FLAGS);
   const shownReference =
     !busy &&
     !error &&
@@ -415,8 +421,9 @@ export function GitPane({
     let active = true;
     setBusy(true);
     setSelection(undefined);
-    setError("");
+    setError(null);
     setNotice("");
+    setStatusFlags(EMPTY_REVIEW_FLAGS);
     setUnavailableFiles([]);
     const request =
       scope === "last-turn" || scope === "turn"
@@ -448,6 +455,11 @@ export function GitPane({
             : undefined,
         );
         setNotice(result.notice ?? "");
+        setStatusFlags({
+          nonGit: result.git === false,
+          truncated: result.truncated === true,
+          inProgress: result.inProgress === true,
+        });
         setUnavailableFiles(result.unavailableFiles ?? []);
         const patches = result.diff.split(/(?=^diff --git )/m).filter(Boolean);
         const nextFiles: FileChange[] = result.files.map(
@@ -489,8 +501,9 @@ export function GitPane({
       })
       .catch((e) => {
         if (active) {
-          setError(errorText(t, e));
+          setError(presentError(t, e));
           setReference(undefined);
+          setStatusFlags(EMPTY_REVIEW_FLAGS);
           setFiles([]);
         }
       })
@@ -764,7 +777,7 @@ export function GitPane({
     ],
   );
   const copy = (path: string) =>
-    void navigator.clipboard.writeText(path).catch((e) => setError(errorText(t, e)));
+    void navigator.clipboard.writeText(path).catch((e) => setError(presentError(t, e)));
   const setPreview = (value: boolean) => {
     setSelection(undefined);
     setRenderPreview(value);
@@ -1175,6 +1188,11 @@ export function GitPane({
           </Button>
         </form>
       )}
+      {!busy && !error && statusFlags.truncated && notice && (
+        <p role="status" className="shrink-0 px-3 py-2 text-ui-sm text-foreground-subtle">
+          {notice}
+        </p>
+      )}
       {!busy && !error && unavailableFiles.length > 0 && (
         <SettingsDisclosure
           className="shrink-0 px-3 py-2 text-ui-sm text-foreground-subtle"
@@ -1229,9 +1247,7 @@ export function GitPane({
           }}
         >
           {error ? (
-            <p role="alert" className="p-3 text-ui-base text-destructive whitespace-pre-wrap">
-              {error}
-            </p>
+            <GitPaneErrorView presented={error} onRetry={() => refresh((n) => n + 1)} />
           ) : busy ? (
             <p role="status" className="p-3 text-ui-base text-foreground-subtle">
               正在读取…
@@ -1285,37 +1301,20 @@ export function GitPane({
               ))
             )
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-foreground-subtle">
-              {scope === "staged" ? (
-                <>
-                  <p className="text-ui-base font-medium text-foreground">没有已暂存的更改</p>
-                  <p className="text-ui-base">暂存文件后可在这里审查</p>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setManualRef(false);
-                      setScope("branch");
-                      resetReading();
-                    }}
-                  >
-                    查看分支差异
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <ReviewEmptyGlyph className="review-empty-illustration" />
-                  <div className="review-empty-copy">
-                    <p className="review-empty-heading">
-                      {unavailableFiles.length ? t("chat.files.unavailable") : "暂无文件改动"}
-                    </p>
-                    <p className="review-empty-description">
-                      {unavailableFiles.length ? notice : "此项目中的改动将显示在这里。"}
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
+            <GitPaneEmptyView
+              scope={scope}
+              flags={statusFlags}
+              notice={notice}
+              hasUnavailableFiles={unavailableFiles.length > 0}
+              unavailableHeading={t("chat.files.unavailable")}
+              hasTurn={!!turnId}
+              onSelectScope={(next) => {
+                setManualRef(false);
+                setScope(next);
+                resetReading();
+              }}
+              onRefresh={() => refresh((n) => n + 1)}
+            />
           )}
           <div className="grid gap-2 px-3 pb-3">
             {newEditing && !anchored(newEditing) && renderComment(newEditing)}

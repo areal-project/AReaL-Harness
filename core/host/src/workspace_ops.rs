@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
+    ffi::OsStr,
     fs::OpenOptions,
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -18,7 +19,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
 };
 
@@ -802,7 +803,13 @@ async fn read_git_pipe(pipe: impl AsyncRead + Unpin, limit: usize) -> Result<Vec
     Ok(bytes)
 }
 
-async fn run_git_raw(root: &Path, args: &[&str], timeout: Duration) -> Result<GitOutput> {
+async fn run_git_raw_with_options(
+    root: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &OsStr)],
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<GitOutput> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(root)
@@ -810,21 +817,38 @@ async fn run_git_raw(root: &Path, args: &[&str], timeout: Duration) -> Result<Gi
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| cmd_err(format!("无法启动 Git：{e}")))?;
+    let mut stdin = child.stdin.take();
     let stdout = child.stdout.take().context("missing Git stdout")?;
     let stderr = child.stderr.take().context("missing Git stderr")?;
     let capture = async {
-        tokio::try_join!(
+        let write_stdin = async {
+            if let (Some(mut pipe), Some(bytes)) = (stdin.take(), stdin_bytes) {
+                let _ = pipe.write_all(bytes).await;
+                let _ = pipe.shutdown().await;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let ((), stdout, stderr, status) = tokio::try_join!(
+            write_stdin,
             read_git_pipe(stdout, DIFF_LIMIT * 2),
             read_git_pipe(stderr, DIFF_LIMIT * 2),
             async { Ok(child.wait().await?) },
-        )
+        )?;
+        Ok::<_, anyhow::Error>((stdout, stderr, status))
     };
     let result = tokio::time::timeout(timeout, capture)
         .await
@@ -839,6 +863,319 @@ async fn run_git_raw(root: &Path, args: &[&str], timeout: Duration) -> Result<Gi
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+async fn run_git_raw(root: &Path, args: &[&str], timeout: Duration) -> Result<GitOutput> {
+    run_git_raw_with_options(root, args, &[], None, timeout).await
+}
+
+/// 读取有界 Git diff 输出；超出 `limit` 时按行边界截断并提前结束子进程，不再以错误中断整页审查。
+async fn run_git_diff_bounded(
+    root: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &OsStr)],
+    limit: usize,
+    timeout: Duration,
+) -> Result<(String, bool)> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(root)
+        .args(["-c", "core.quotePath=false"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| cmd_err(format!("无法启动 Git：{e}")))?;
+    let mut stdout = child.stdout.take().context("missing Git stdout")?;
+    let stderr = child.stderr.take().context("missing Git stderr")?;
+    let capture = async {
+        let read_stdout = async {
+            let mut bytes = Vec::new();
+            let mut buf = [0u8; 32 * 1024];
+            let mut truncated = false;
+            loop {
+                let n = stdout.read(&mut buf).await?;
+                if n == 0 {
+                    break;
+                }
+                let remaining = (limit + 1).saturating_sub(bytes.len());
+                bytes.extend_from_slice(&buf[..n.min(remaining)]);
+                if bytes.len() > limit {
+                    bytes.truncate(limit);
+                    truncated = true;
+                    break;
+                }
+            }
+            drop(stdout);
+            Ok::<_, anyhow::Error>((bytes, truncated))
+        };
+        let read_stderr = async {
+            let mut bytes = Vec::new();
+            let _ = stderr.take(256 * 1024).read_to_end(&mut bytes).await;
+            Ok::<_, anyhow::Error>(bytes)
+        };
+        let ((stdout_bytes, truncated), stderr_bytes) = tokio::try_join!(read_stdout, read_stderr)?;
+        if truncated {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let mut text = String::from_utf8_lossy(&stdout_bytes).into_owned();
+            if let Some(last_nl) = text.rfind('\n') {
+                text.truncate(last_nl + 1);
+            }
+            return Ok::<_, anyhow::Error>((text, true));
+        }
+        let status = child.wait().await?;
+        if !status.success() {
+            let msg = String::from_utf8_lossy(&stderr_bytes);
+            let trimmed = msg.trim();
+            let detail = if trimmed.is_empty() {
+                format!("Git 命令失败（{status}）")
+            } else {
+                trimmed.to_owned()
+            };
+            return Err(cmd_err(detail));
+        }
+        Ok((String::from_utf8_lossy(&stdout_bytes).into_owned(), false))
+    };
+    let result = tokio::time::timeout(timeout, capture)
+        .await
+        .map_err(|_| cmd_err("Git 操作超时"))
+        .and_then(|output| output);
+    if result.is_err() {
+        let _ = child.kill().await;
+    }
+    result
+}
+
+async fn git_toplevel_optional(workspace: &Path) -> Result<Option<PathBuf>> {
+    let out = run_git_raw(
+        workspace,
+        &["rev-parse", "--show-toplevel"],
+        GIT_TIMEOUT_READ,
+    )
+    .await?;
+    if !out.status.success() {
+        if out.stderr.to_lowercase().contains("not a git repository") {
+            return Ok(None);
+        }
+        let msg = out.stderr.trim();
+        let detail = if msg.is_empty() {
+            format!("Git 命令失败（{}）", out.status)
+        } else {
+            msg.to_owned()
+        };
+        return Err(cmd_err(detail));
+    }
+    Ok(Some(PathBuf::from(out.stdout.trim())))
+}
+
+/// 临时 Git 索引文件守卫（复用 T3Code 的临时 GIT_INDEX_FILE + intent-to-add 方案），Drop 时清理临时索引与锁文件。
+struct TempGitIndex(PathBuf);
+
+impl Drop for TempGitIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let mut lock = self.0.as_os_str().to_os_string();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(PathBuf::from(lock));
+    }
+}
+
+async fn prepare_untracked_review_index(
+    top: &Path,
+    home: &Path,
+    head: &str,
+) -> Result<Option<TempGitIndex>> {
+    let untracked_out = run_git_raw(
+        top,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        GIT_TIMEOUT_READ,
+    )
+    .await?;
+    if !untracked_out.status.success() {
+        return Ok(None);
+    }
+    // ls-files 以尾部斜杠标记嵌套 Git 仓库；排除嵌套仓库目录，避免 diff 与文件列表失配。
+    let mut untracked_paths: Vec<String> = untracked_out
+        .stdout
+        .split('\0')
+        .filter(|s| !s.is_empty() && !s.ends_with('/'))
+        .map(str::to_owned)
+        .collect();
+    if untracked_paths.is_empty() {
+        return Ok(None);
+    }
+    // 复用 T3Code 策略：排除已在暂存区标记删除的同名路径，防止 intent-to-add 污染暂存删除。
+    if !head.is_empty() {
+        let staged_del = run_git_raw(
+            top,
+            &[
+                "diff",
+                "--cached",
+                "--no-renames",
+                "--name-only",
+                "--diff-filter=D",
+                "-z",
+                "HEAD",
+                "--",
+            ],
+            GIT_TIMEOUT_READ,
+        )
+        .await?;
+        if staged_del.status.success() {
+            let deleted: BTreeSet<&str> = staged_del
+                .stdout
+                .split('\0')
+                .filter(|s| !s.is_empty())
+                .collect();
+            untracked_paths.retain(|p| !deleted.contains(p.as_str()));
+        }
+    }
+    if untracked_paths.is_empty() {
+        return Ok(None);
+    }
+
+    let index_raw = run_git(top, &["rev-parse", "--git-path", "index"], GIT_TIMEOUT_FAST).await?;
+    let index_trimmed = index_raw.trim();
+    let real_index = if Path::new(index_trimmed).is_absolute() {
+        PathBuf::from(index_trimmed)
+    } else {
+        top.join(index_trimmed)
+    };
+    let scratch_dir = home.join("tmp");
+    let temp_dir = if std::fs::create_dir_all(&scratch_dir).is_ok() {
+        scratch_dir
+    } else {
+        std::env::temp_dir()
+    };
+    let temp_index_path = temp_dir.join(format!(
+        "areal-review-index-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let guard = TempGitIndex(temp_index_path.clone());
+    let index_exists = tokio::task::spawn_blocking({
+        let src = real_index.clone();
+        let dst = temp_index_path.clone();
+        move || -> std::io::Result<bool> {
+            if src.exists() {
+                std::fs::copy(&src, &dst)?;
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+    })
+    .await??;
+
+    let env = [("GIT_INDEX_FILE", temp_index_path.as_os_str())];
+    if !index_exists {
+        let _ =
+            run_git_raw_with_options(top, &["read-tree", "--empty"], &env, None, GIT_TIMEOUT_FAST)
+                .await?;
+    } else {
+        let _ = run_git_raw_with_options(
+            top,
+            &[
+                "-c",
+                "core.splitIndex=false",
+                "-c",
+                "splitIndex.sharedIndexExpire=never",
+                "update-index",
+                "--no-split-index",
+            ],
+            &env,
+            None,
+            GIT_TIMEOUT_FAST,
+        )
+        .await?;
+    }
+
+    // 并发写文件期间未跟踪文件可能刚被 Agent 删除；过滤已消失路径最多重试两次，不中断审查。
+    let mut candidates = untracked_paths;
+    for attempt in 0..3 {
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let mut stdin_buf = Vec::new();
+        for p in &candidates {
+            stdin_buf.extend_from_slice(p.as_bytes());
+            stdin_buf.push(0);
+        }
+        let add_out = run_git_raw_with_options(
+            top,
+            &[
+                "-c",
+                "core.splitIndex=false",
+                "-c",
+                "splitIndex.sharedIndexExpire=never",
+                "-c",
+                "core.preloadIndex=false",
+                "-c",
+                "core.sparseCheckout=false",
+                "--literal-pathspecs",
+                "add",
+                "--intent-to-add",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            &env,
+            Some(&stdin_buf),
+            GIT_TIMEOUT_READ,
+        )
+        .await?;
+        if add_out.status.success() {
+            return Ok(Some(guard));
+        }
+        if attempt == 2 {
+            return Ok(None);
+        }
+        candidates.retain(|rel| top.join(rel).symlink_metadata().is_ok());
+    }
+    Ok(None)
+}
+
+fn parse_git_numstat_z(raw: &str) -> Vec<(String, u64, u64, bool)> {
+    let mut out = Vec::new();
+    let mut iter = raw.split('\0').peekable();
+    while let Some(entry) = iter.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        let mut parts = entry.splitn(3, '\t');
+        let Some(add_raw) = parts.next() else {
+            continue;
+        };
+        let Some(del_raw) = parts.next() else {
+            continue;
+        };
+        let Some(path_part) = parts.next() else {
+            continue;
+        };
+        let binary = add_raw == "-" && del_raw == "-";
+        let additions = add_raw.parse::<u64>().unwrap_or(0);
+        let deletions = del_raw.parse::<u64>().unwrap_or(0);
+        let path = if path_part.is_empty() {
+            // `-z` 下重命名记录格式为 `<add>\t<del>\t\0<old>\0<new>\0`。
+            let _old = iter.next();
+            match iter.next() {
+                Some(new_path) if !new_path.is_empty() => new_path.to_owned(),
+                _ => continue,
+            }
+        } else {
+            path_part.to_owned()
+        };
+        out.push((path, additions, deletions, binary));
+    }
+    out
 }
 
 async fn run_git(root: &Path, args: &[&str], timeout: Duration) -> Result<String> {
@@ -1064,13 +1401,9 @@ async fn workspace_info(workspace: &Path, home: &Path) -> Result<Value> {
 }
 
 async fn review_commits(workspace: &Path) -> Result<Value> {
-    let top_raw = run_git(
-        workspace,
-        &["rev-parse", "--show-toplevel"],
-        GIT_TIMEOUT_READ,
-    )
-    .await?;
-    let top = PathBuf::from(top_raw.trim());
+    let Some(top) = git_toplevel_optional(workspace).await? else {
+        return Ok(json!({ "head": "", "commits": [], "truncated": false }));
+    };
     let head = rev_parse_head_optional(&top).await?;
     if head.is_empty() {
         return Ok(json!({ "head": "", "commits": [], "truncated": false }));
@@ -1112,13 +1445,9 @@ async fn review_commits(workspace: &Path) -> Result<Value> {
 }
 
 async fn review_branches(workspace: &Path) -> Result<Value> {
-    let top_raw = run_git(
-        workspace,
-        &["rev-parse", "--show-toplevel"],
-        GIT_TIMEOUT_READ,
-    )
-    .await?;
-    let top = PathBuf::from(top_raw.trim());
+    let Some(top) = git_toplevel_optional(workspace).await? else {
+        return Ok(json!({ "branches": [] }));
+    };
     let rows = run_git(
         &top,
         &[
@@ -1182,6 +1511,14 @@ fn parse_git_diff_path_pair(header: &str) -> String {
 }
 
 fn parse_git_patch(diff: &str, paths: Option<&[String]>) -> Result<Vec<Value>> {
+    parse_git_patch_with_options(diff, paths, false)
+}
+
+fn parse_git_patch_with_options(
+    diff: &str,
+    paths: Option<&[String]>,
+    truncated: bool,
+) -> Result<Vec<Value>> {
     let mut files: Vec<ParsedDiffFile> = Vec::new();
     let mut old_name = String::new();
     let mut new_name = String::new();
@@ -1228,10 +1565,18 @@ fn parse_git_patch(diff: &str, paths: Option<&[String]>) -> Result<Vec<Value>> {
             let Some(file) = current.as_mut() else {
                 continue;
             };
-            let (old, rest) = header.split_once(" +").context("invalid diff hunk")?;
-            let (new, _) = rest.split_once(" @@").context("invalid diff hunk")?;
-            let (old_start, old_lines) = parse_hunk_range(old)?;
-            let (new_start, new_lines) = parse_hunk_range(new)?;
+            let parsed_header = (|| -> Result<(u64, u64, u64, u64)> {
+                let (old, rest) = header.split_once(" +").context("invalid diff hunk")?;
+                let (new, _) = rest.split_once(" @@").context("invalid diff hunk")?;
+                let (old_start, old_lines) = parse_hunk_range(old)?;
+                let (new_start, new_lines) = parse_hunk_range(new)?;
+                Ok((old_start, old_lines, new_start, new_lines))
+            })();
+            let (old_start, old_lines, new_start, new_lines) = match parsed_header {
+                Ok(v) => v,
+                Err(_) if truncated => break,
+                Err(e) => return Err(e),
+            };
             old_line = old_start;
             new_line = new_start;
             old_rem = old_lines;
@@ -1248,10 +1593,18 @@ fn parse_git_patch(diff: &str, paths: Option<&[String]>) -> Result<Vec<Value>> {
         }
         if in_hunk && let Some(file) = current.as_mut() {
             if let Some(header) = line.strip_prefix("@@ -") {
-                let (old, rest) = header.split_once(" +").context("invalid diff hunk")?;
-                let (new, _) = rest.split_once(" @@").context("invalid diff hunk")?;
-                let (old_start, old_lines) = parse_hunk_range(old)?;
-                let (new_start, new_lines) = parse_hunk_range(new)?;
+                let parsed_header = (|| -> Result<(u64, u64, u64, u64)> {
+                    let (old, rest) = header.split_once(" +").context("invalid diff hunk")?;
+                    let (new, _) = rest.split_once(" @@").context("invalid diff hunk")?;
+                    let (old_start, old_lines) = parse_hunk_range(old)?;
+                    let (new_start, new_lines) = parse_hunk_range(new)?;
+                    Ok((old_start, old_lines, new_start, new_lines))
+                })();
+                let (old_start, old_lines, new_start, new_lines) = match parsed_header {
+                    Ok(v) => v,
+                    Err(_) if truncated => break,
+                    Err(e) => return Err(e),
+                };
                 old_line = old_start;
                 new_line = new_start;
                 old_rem = old_lines;
@@ -1332,25 +1685,32 @@ fn parse_git_patch(diff: &str, paths: Option<&[String]>) -> Result<Vec<Value>> {
                 hunks: Vec::new(),
             });
         }
-        if let Some(p) = line.strip_prefix("--- ") {
+        if let Some(p) = line.strip_prefix("rename to ") {
+            if let Some(file) = current.as_mut() {
+                file.path = p.trim().to_owned();
+            }
+        } else if let Some(p) = line.strip_prefix("--- ") {
             old_name = p.trim().strip_prefix("a/").unwrap_or(p.trim()).to_owned();
         } else if let Some(p) = line.strip_prefix("+++ ") {
             new_name = p.trim().strip_prefix("b/").unwrap_or(p.trim()).to_owned();
+            if new_name != "/dev/null"
+                && !new_name.is_empty()
+                && let Some(file) = current.as_mut()
+            {
+                file.path = new_name.clone();
+            }
         }
     }
     flush(&mut files, &mut current, &mut old_name, &mut new_name);
 
-    if let Some(paths) = paths
-        && files.len() != paths.len()
-    {
-        return Err(cmd_err("审查期间文件列表已变化，请刷新"));
-    }
+    // 仅在路径列表数量完全一致时覆盖路径；并发增删文件导致数量变化时直接使用 diff 内解析路径，不再误报失败。
+    let aligned_paths = paths.filter(|list| list.len() == files.len());
 
     Ok(files
         .into_iter()
         .enumerate()
         .map(|(index, file)| {
-            let file_path = paths
+            let file_path = aligned_paths
                 .and_then(|list| list.get(index))
                 .cloned()
                 .unwrap_or(file.path);
@@ -1379,6 +1739,15 @@ fn parse_git_patch(diff: &str, paths: Option<&[String]>) -> Result<Vec<Value>> {
         .collect())
 }
 
+fn is_transient_working_tree_diff_error(err: &anyhow::Error) -> bool {
+    let lower = err.to_string().to_lowercase();
+    lower.contains("short read while indexing")
+        || lower.contains("failed to insert into database")
+        || lower.contains("cannot hash")
+        || lower.contains("no such file or directory")
+        || lower.contains("unable to stat")
+}
+
 async fn git_review(
     workspace: &Path,
     home: &Path,
@@ -1391,16 +1760,65 @@ async fn git_review(
     ) {
         return Err(cmd_err("不支持的审查范围"));
     }
-    let top_raw = run_git(
-        workspace,
-        &["rev-parse", "--show-toplevel"],
-        GIT_TIMEOUT_READ,
-    )
-    .await?;
-    let top = PathBuf::from(top_raw.trim());
+    let Some(top) = git_toplevel_optional(workspace).await? else {
+        return Ok(json!({
+            "git": false,
+            "head": "",
+            "base": "",
+            "diff": "",
+            "files": [],
+            "scope": scope,
+            "root": workspace.to_string_lossy(),
+            "dirty": false,
+            "target": Value::Null,
+            "branch": "",
+            "targetDirty": false,
+            "conflicts": [],
+            "token": "",
+            "notice": "当前目录不是 Git 仓库；可切换到「本轮更改」查看 Agent 文件修改，或先初始化 Git 仓库。",
+        }));
+    };
     let record = worktree_metadata(&top, home);
     let head = rev_parse_head_optional(&top).await?;
     let status = run_git(&top, &["status", "--porcelain"], GIT_TIMEOUT_READ).await?;
+    let branch_raw = run_git(&top, &["branch", "--show-current"], GIT_TIMEOUT_READ).await?;
+    let branch_trimmed = branch_raw.trim();
+    let branch = if branch_trimmed.is_empty() {
+        "(detached)"
+    } else {
+        branch_trimmed
+    };
+
+    if matches!(scope, "branch" | "commit") && head.is_empty() {
+        let target_val = record
+            .as_ref()
+            .and_then(|r| r.get("target"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let token_payload = serde_json::to_vec(&json!({
+            "head": "",
+            "status": status,
+            "diff": "",
+            "scope": scope,
+            "base": "",
+        }))?;
+        return Ok(json!({
+            "git": true,
+            "head": "",
+            "base": "",
+            "diff": "",
+            "files": [],
+            "scope": scope,
+            "root": top.to_string_lossy(),
+            "dirty": !status.is_empty(),
+            "target": target_val,
+            "branch": branch,
+            "targetDirty": false,
+            "conflicts": [],
+            "token": sha256_hex(&token_payload),
+            "notice": "当前仓库尚无提交；请先创建提交，或切换到「未暂存的更改」查看当前文件。",
+        }));
+    }
 
     let mut base = if scope != "uncommitted" {
         record
@@ -1445,9 +1863,6 @@ async fn git_review(
         .trim()
         .to_owned();
         if scope == "branch" {
-            if head.is_empty() {
-                return Err(cmd_err("当前分支尚无提交"));
-            }
             base = run_git(
                 &top,
                 &["merge-base", &head, &resolved_ref],
@@ -1499,7 +1914,7 @@ async fn git_review(
         "branch" => vec![&base, &head],
         _ => vec![&base],
     };
-    let mut diff_args: Vec<&str> = if scope == "commit" {
+    let diff_args: Vec<&str> = if scope == "commit" {
         vec![
             "show",
             "--format=",
@@ -1516,71 +1931,36 @@ async fn git_review(
         v.push("--");
         v
     };
-    let mut diff = run_git(&top, &diff_args, GIT_TIMEOUT_READ).await?;
 
-    let names_raw = if scope == "commit" {
-        run_git(
-            &top,
-            &[
-                "show",
-                "--format=",
-                "--diff-merges=first-parent",
-                "--name-only",
-                "-z",
-                &base,
-                "--",
-            ],
-            GIT_TIMEOUT_READ,
-        )
-        .await?
-    } else {
-        diff_args.clear();
-        diff_args.extend(["diff", "--name-only", "-z"]);
-        diff_args.extend_from_slice(&range_args);
-        diff_args.push("--");
-        run_git(&top, &diff_args, GIT_TIMEOUT_READ).await?
-    };
-    let mut paths: Vec<String> = names_raw
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-
-    if matches!(scope, "task" | "uncommitted" | "unstaged") {
-        let untracked_raw = run_git(
-            &top,
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-            GIT_TIMEOUT_READ,
-        )
-        .await?;
-        for file in untracked_raw.split('\0').filter(|s| !s.is_empty()) {
-            let out = run_git_raw(
-                &top,
-                &[
-                    "diff",
-                    "--no-index",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--binary",
-                    "--",
-                    "/dev/null",
-                    file,
-                ],
-                GIT_TIMEOUT_READ,
-            )
-            .await?;
-            let added = if out.status.success() || out.status.code() == Some(1) {
-                out.stdout
-            } else {
-                return Err(cmd_err(out.stderr.trim().to_owned()));
-            };
-            diff.push_str(&added);
-            if diff.len() > DIFF_LIMIT {
-                return Err(cmd_err("改动过大，请缩小任务范围后审查"));
+    // 复用 T3Code 的临时索引 + intent-to-add 方案，将 N 次串行 git diff --no-index 合并为单次 git diff。
+    // 若 Agent 并发截断或删除工作区文件导致 git diff 出现瞬态哈希/短读失败，重建临时索引最多重试两次。
+    let mut temp_index = None;
+    let mut diff_result = None;
+    for attempt in 0..3 {
+        temp_index = if matches!(scope, "task" | "uncommitted" | "unstaged") {
+            prepare_untracked_review_index(&top, home, &head).await?
+        } else {
+            None
+        };
+        let diff_env: Vec<(&str, &OsStr)> = temp_index
+            .as_ref()
+            .map(|idx| vec![("GIT_INDEX_FILE", idx.0.as_os_str())])
+            .unwrap_or_default();
+        match run_git_diff_bounded(&top, &diff_args, &diff_env, DIFF_LIMIT, GIT_TIMEOUT_READ).await
+        {
+            Ok(outcome) => {
+                diff_result = Some(outcome);
+                break;
             }
-            paths.push(file.to_owned());
+            Err(err) if attempt < 2 && is_transient_working_tree_diff_error(&err) => continue,
+            Err(err) => return Err(err),
         }
     }
+    let (diff, truncated) = diff_result.context("missing bounded diff result")?;
+    let diff_env: Vec<(&str, &OsStr)> = temp_index
+        .as_ref()
+        .map(|idx| vec![("GIT_INDEX_FILE", idx.0.as_os_str())])
+        .unwrap_or_default();
 
     let mut target_head: Option<String> = None;
     let mut target_status = String::new();
@@ -1609,18 +1989,51 @@ async fn git_review(
             .collect();
     }
 
-    let files = parse_git_patch(&diff, Some(&paths))?;
-    let branch_raw = run_git(&top, &["branch", "--show-current"], GIT_TIMEOUT_READ).await?;
-    let branch_trimmed = branch_raw.trim();
-    let branch = if branch_trimmed.is_empty() {
-        "(detached)"
-    } else {
-        branch_trimmed
-    };
+    let mut files = parse_git_patch_with_options(&diff, None, truncated)?;
+    if truncated {
+        let numstat_args: Vec<&str> = if scope == "commit" {
+            vec![
+                "show",
+                "--format=",
+                "--diff-merges=first-parent",
+                "--numstat",
+                "-z",
+                &base,
+                "--",
+            ]
+        } else {
+            let mut v = vec!["diff", "--numstat", "-z"];
+            v.extend_from_slice(&range_args);
+            v.push("--");
+            v
+        };
+        if let Ok(numstat_out) =
+            run_git_raw_with_options(&top, &numstat_args, &diff_env, None, GIT_TIMEOUT_READ).await
+            && numstat_out.status.success()
+        {
+            let mut seen: BTreeSet<String> = files
+                .iter()
+                .filter_map(|f| f["path"].as_str().map(str::to_owned))
+                .collect();
+            for (path, additions, deletions, binary) in parse_git_numstat_z(&numstat_out.stdout) {
+                if seen.insert(path.clone()) {
+                    files.push(json!({
+                        "path": path,
+                        "additions": additions,
+                        "deletions": deletions,
+                        "hunks": [],
+                        "binary": binary,
+                    }));
+                }
+            }
+        }
+    }
+
     let token_payload = serde_json::to_vec(&json!({
         "head": head,
         "status": status,
         "diff": diff,
+        "truncated": truncated,
         "targetHead": target_head,
         "targetStatus": target_status,
         "scope": scope,
@@ -1632,6 +2045,7 @@ async fn git_review(
         .cloned()
         .unwrap_or(Value::Null);
     let mut res = json!({
+        "git": true,
         "head": head,
         "base": base,
         "diff": diff,
@@ -1645,6 +2059,10 @@ async fn git_review(
         "conflicts": conflicts,
         "token": sha256_hex(&token_payload),
     });
+    if truncated {
+        res["truncated"] = json!(true);
+        res["notice"] = json!("改动内容超过 8 MiB，已截断差异预览；文件列表仍展示全部变更文件。");
+    }
     if let Some(reference) = reference {
         res["reference"] = reference;
     }
@@ -1653,6 +2071,9 @@ async fn git_review(
 
 async fn git_state(workspace: &Path, home: &Path) -> Result<Value> {
     let staged = git_review(workspace, home, "staged", None).await?;
+    if staged.get("git") == Some(&json!(false)) {
+        return Err(cmd_err("当前目录不是 Git 仓库"));
+    }
     let unstaged = git_review(workspace, home, "unstaged", None).await?;
     if staged["head"] != unstaged["head"] || staged["branch"] != unstaged["branch"] {
         return Err(cmd_err("Git 状态已变化，请刷新后重试"));
@@ -2414,6 +2835,24 @@ async fn turn_review(
     } else {
         fetch_live_turn_and_blobs(host, &scope.canonical_id, thread_id, turn_id, item_id).await?
     };
+
+    if turn["status"] == "inProgress" && item_id.is_none() {
+        let turn_id_out = turn["id"].as_str().unwrap_or(turn_id);
+        let version = format!("turn:{turn_id_out}");
+        return Ok(json!({
+            "root": scope.workspace.to_string_lossy(),
+            "diff": "",
+            "unavailableFiles": [],
+            "files": [],
+            "scope": "last-turn",
+            "turnId": turn_id_out,
+            "head": format!("{version}:after"),
+            "base": format!("{version}:before"),
+            "token": "",
+            "inProgress": true,
+            "notice": "本轮正在进行中，完成后可查看本轮更改；你也可以切换到「未暂存的更改」查看实时改动。",
+        }));
+    }
 
     let (changes, unavailable_files) =
         reconstruct_turn_changes(&turn, item_id, &file_befores, true)?;
@@ -3561,6 +4000,198 @@ mod tests {
                         .shared_identity(&host, "project")
                         .is_err()
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn review_handles_non_git_unborn_nested_repo_many_untracked_and_large_diff() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+
+        // R1: 非 Git 目录返回结构化 git=false，而不是 COMMAND_FAILED。
+        let non_git = temp.path().join("plain-dir");
+        std::fs::create_dir_all(&non_git).unwrap();
+        std::fs::write(non_git.join("notes.txt"), "hello\n").unwrap();
+        let r1 = git_review(&non_git, &home, "unstaged", None).await.unwrap();
+        assert_eq!(r1["git"], false);
+        assert_eq!(r1["files"].as_array().unwrap().len(), 0);
+        assert!(r1["notice"].as_str().is_some_and(|s| !s.is_empty()));
+        let commits = review_commits(&non_git).await.unwrap();
+        assert_eq!(commits["commits"].as_array().unwrap().len(), 0);
+        let branches = review_branches(&non_git).await.unwrap();
+        assert_eq!(branches["branches"].as_array().unwrap().len(), 0);
+
+        // R5: 新建无提交仓库（unborn HEAD）切换 branch / commit 返回空态提示。
+        let unborn = temp.path().join("unborn-repo");
+        std::fs::create_dir_all(&unborn).unwrap();
+        run_git(&unborn, &["init", "-b", "main"], GIT_TIMEOUT_FAST)
+            .await
+            .unwrap();
+        std::fs::write(unborn.join("draft.txt"), "draft\n").unwrap();
+        let r5_branch = git_review(&unborn, &home, "branch", Some("main"))
+            .await
+            .unwrap();
+        assert_eq!(r5_branch["git"], true);
+        assert_eq!(r5_branch["files"].as_array().unwrap().len(), 0);
+        assert!(r5_branch["notice"].as_str().is_some_and(|s| !s.is_empty()));
+        let r5_commit = git_review(&unborn, &home, "commit", Some("HEAD"))
+            .await
+            .unwrap();
+        assert_eq!(r5_commit["git"], true);
+        assert_eq!(r5_commit["files"].as_array().unwrap().len(), 0);
+        let r5_unstaged = git_review(&unborn, &home, "unstaged", None).await.unwrap();
+        assert_eq!(r5_unstaged["files"].as_array().unwrap().len(), 1);
+        assert_eq!(r5_unstaged["files"][0]["path"], "draft.txt");
+
+        // R2 + R6: 批量未跟踪文件走临时索引 + 忽略嵌套 .git 子仓库。
+        let repo = temp.path().join("main-repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"], GIT_TIMEOUT_FAST)
+            .await
+            .unwrap();
+        run_git(
+            &repo,
+            &["config", "user.email", "test@example.com"],
+            GIT_TIMEOUT_FAST,
+        )
+        .await
+        .unwrap();
+        run_git(&repo, &["config", "user.name", "Test"], GIT_TIMEOUT_FAST)
+            .await
+            .unwrap();
+        std::fs::write(repo.join("base.txt"), "base\n").unwrap();
+        run_git(&repo, &["add", "base.txt"], GIT_TIMEOUT_FAST)
+            .await
+            .unwrap();
+        run_git(&repo, &["commit", "-m", "init"], GIT_TIMEOUT_FAST)
+            .await
+            .unwrap();
+
+        let nested = repo.join("subrepo");
+        std::fs::create_dir_all(&nested).unwrap();
+        run_git(&nested, &["init", "-b", "main"], GIT_TIMEOUT_FAST)
+            .await
+            .unwrap();
+        std::fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+        for i in 0..60 {
+            std::fs::write(repo.join(format!("gen-{i:03}.txt")), format!("line {i}\n")).unwrap();
+        }
+        let r2_r6 = git_review(&repo, &home, "unstaged", None).await.unwrap();
+        assert_eq!(r2_r6["git"], true);
+        assert_eq!(r2_r6["files"].as_array().unwrap().len(), 60);
+        assert!(
+            !r2_r6["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["path"].as_str().unwrap_or("").starts_with("subrepo"))
+        );
+
+        // R3: 超过 8 MiB 差异返回 truncated=true 并保留完整 numstat 文件列表，而不是报错。
+        let large_chunk = "x".repeat(256) + "\n";
+        let big_payload = large_chunk.repeat(36_000); // ~9.2 MiB
+        std::fs::write(repo.join("zzz-large.txt"), &big_payload).unwrap();
+        std::fs::write(repo.join("zzz-tail.txt"), "tail file\n").unwrap();
+        let r3 = git_review(&repo, &home, "unstaged", None).await.unwrap();
+        assert_eq!(r3["truncated"], true);
+        assert!(r3["notice"].as_str().is_some_and(|s| s.contains("8 MiB")));
+        assert!(r3["diff"].as_str().unwrap().len() <= DIFF_LIMIT);
+        assert!(
+            r3["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["path"] == "zzz-tail.txt"),
+            "numstat 合并后应保留截断点之后的文件"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn turn_review_returns_in_progress_notice_instead_of_error() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let base = root.path().canonicalize().unwrap();
+                let (host, _source, alias, workspace) = test_host(&base);
+                let registration = host.slots.borrow()["project"].registration.clone();
+
+                storage::private_dir(&registration.data_dir).unwrap();
+                let registry_dir =
+                    storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
+                storage::private_dir(&registry_dir).unwrap();
+                for path in [
+                    registry_dir.join("start.lock"),
+                    registration.data_dir.join("service.lock"),
+                    registration.data_dir.join("owner.lock"),
+                ] {
+                    storage::open_private(&path, true).unwrap();
+                }
+                storage::write(
+                    &registration.data_dir.join("service-workspace"),
+                    &registration.workspace,
+                )
+                .unwrap();
+                let service: areal_protocol::service::Service = serde_json::from_value(json!({
+                    "protocolVersion": 1,
+                    "serviceId": Host::service_id(&registration),
+                    "generation": "gen-stopped",
+                    "workspace": registration.workspace,
+                    "dataDir": registration.data_dir,
+                    "configFingerprint": "fixture",
+                    "endpoint": "ws://127.0.0.1:1",
+                    "webUrl": "http://127.0.0.1:1",
+                    "authFile": registry_dir.join("auth.json"),
+                    "logFile": registry_dir.join("host.log"),
+                    "hostPid": 99999999,
+                    "corePid": 99999998,
+                    "state": "stopped"
+                }))
+                .unwrap();
+                storage::write(&registry_dir.join("service.json"), &service).unwrap();
+
+                let thread_id = uuid::Uuid::new_v4().to_string();
+                let record = json!({
+                    "version": 17,
+                    "thread": {
+                        "id": thread_id,
+                        "sessionId": thread_id,
+                        "parentThreadId": Value::Null,
+                        "preview": "in progress review",
+                        "modelProvider": "fixture",
+                        "createdAt": 1,
+                        "updatedAt": 2,
+                        "status": { "type": "active", "activeFlags": [] },
+                        "cwd": workspace,
+                        "cliVersion": "fixture",
+                        "source": "cli",
+                        "ephemeral": false,
+                        "turns": [{
+                            "id": "turn-active",
+                            "status": "inProgress",
+                            "items": []
+                        }]
+                    }
+                });
+                let record_path = registration.data_dir.join(format!("{thread_id}.json"));
+                storage::write(&record_path, &record).unwrap();
+
+                let res = run_cmd(
+                    &host,
+                    json!({
+                        "projectId": alias,
+                        "operation": "turnReview",
+                        "threadId": thread_id,
+                        "turnId": "turn-active"
+                    }),
+                )
+                .await
+                .unwrap();
+                assert_eq!(res["scope"], "last-turn");
+                assert_eq!(res["inProgress"], true);
+                assert_eq!(res["files"].as_array().unwrap().len(), 0);
+                assert!(res["notice"].as_str().is_some_and(|s| s.contains("进行中")));
             })
             .await;
     }
