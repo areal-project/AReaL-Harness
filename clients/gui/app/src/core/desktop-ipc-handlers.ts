@@ -418,12 +418,11 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
             : params.operation === "stop"
               ? await requestStopService()
               : params.operation === "recover"
-                ? await serviceBackend.recoverBackend({
-                    allowOfflineHandoffClear: true,
-                    ...(typeof params.requestId === "string"
-                      ? { expectedRequestId: params.requestId }
-                      : {}),
-                  })
+                ? await serviceBackend.recoverBackend(
+                    typeof params.requestId === "string"
+                      ? { allowOfflineHandoffClear: true, expectedRequestId: params.requestId }
+                      : { allowOfflineHandoffClear: false },
+                  )
                 : await serviceBackend.checkLifecycle();
         return { ok: true, value };
       }

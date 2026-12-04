@@ -515,9 +515,9 @@ export const TrajectoryTimeline = memo(function TrajectoryTimeline({
                   boundary.time >= domainStart &&
                   boundary.time <= domainStart + domainDuration,
               )
-              .map((boundary) => (
+              .map((boundary, boundaryIndex) => (
                 <span
-                  key={boundary.turnKey}
+                  key={`${boundary.turnKey}:${boundary.time}:${boundaryIndex}`}
                   className="trajectory-timeline-boundary"
                   style={
                     {

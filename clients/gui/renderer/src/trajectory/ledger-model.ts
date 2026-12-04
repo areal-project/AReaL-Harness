@@ -472,6 +472,7 @@ export function buildLedgerProjection(
           referencedExecutionIds: [],
           entryIds,
           entry: modelEntry,
+          sourceEntries: [modelEntry, ...pendingReasoningEntries],
           path: pathBase,
         });
         boundary.resultRecordId = created.id;
@@ -533,6 +534,7 @@ export function buildLedgerProjection(
           referencedExecutionIds: [],
           entryIds,
           entry: primary,
+          sourceEntries: [...(modelEntry ? [modelEntry] : []), ...pendingReasoningEntries],
           path: pathBase,
         });
         if (boundary) boundary.resultRecordId = created.id;
@@ -764,6 +766,7 @@ export function buildLedgerProjection(
             referencedExecutionIds: [],
             entryIds,
             entry,
+            sourceEntries: [...(modelEntry ? [modelEntry] : []), ...pendingReasoningEntries, entry],
             path: pathBase,
           });
           if (boundary) boundary.resultRecordId = created.id;
@@ -846,6 +849,10 @@ export function buildLedgerProjection(
                 ...pendingReasoningEntries.map((r) => `${node.threadId}:${turn.id}:${r.id}`),
               ],
               entry: syntheticEntry,
+              sourceEntries:
+                modelEntry || pendingReasoningEntries.length > 0
+                  ? [...(modelEntry ? [modelEntry] : []), ...pendingReasoningEntries]
+                  : [syntheticEntry],
               path: pathBase,
             });
             if (boundary) boundary.resultRecordId = createdAssistant.id;

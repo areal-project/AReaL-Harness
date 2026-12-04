@@ -451,10 +451,10 @@ async function inspectOfflineDesktopHandoff(home, options = {}) {
   };
 }
 /**
- * 仅在用户明确确认后调用：通过 Host 二进制在同一 home 的排他 host.lock 内核对身份并原子移除阻塞记录。
+ * 仅在用户明确确认或同代权威干净退出自动自愈时调用：通过 Host 二进制在排他锁内重读核对身份并原子移除阻塞记录。
  * @param {string} home
  * @param {{requestId:string,hostId:string,generation:string}} expected
- * @param {{binary:string}} options
+ * @param {{binary:string,allowLiveSuccessor?:boolean}} options
  * @returns {Promise<{cleared:boolean}>}
  */
 async function clearOfflineDesktopHandoff(home, expected, options) {
@@ -464,24 +464,22 @@ async function clearOfflineDesktopHandoff(home, expected, options) {
     });
   }
   const resolved = await realpath(options.binary);
-  const result = await executeHost(
-    resolved,
-    [
-      "host",
-      "clear-offline-handoff",
-      "--request-id",
-      expected.requestId,
-      "--host-id",
-      expected.hostId,
-      "--generation",
-      expected.generation,
-      "--json",
-    ],
-    {
-      env: hostCommandEnv(home),
-      timeout: 10000,
-    },
-  );
+  const args = [
+    "host",
+    "clear-offline-handoff",
+    "--request-id",
+    expected.requestId,
+    "--host-id",
+    expected.hostId,
+    "--generation",
+    expected.generation,
+    ...(options.allowLiveSuccessor ? ["--allow-live-successor"] : []),
+    "--json",
+  ];
+  const result = await executeHost(resolved, args, {
+    env: hostCommandEnv(home),
+    timeout: 10000,
+  });
   const parsed = JSON.parse(result.stdout);
   if (parsed?.code === "DESKTOP_HANDOFF_HOST_ALIVE") {
     throw Object.assign(new Error("检测到后台仍在运行，无法重置启动记录，请先检查后台。"), {
@@ -713,11 +711,30 @@ async function ensureDesktopHost(client, options) {
             liveSuccessor,
           });
           if (cleanStop) {
-            // 同代 Host 已由另一笔权威完成的停止请求干净退出；清理失效的 stopping 记录，
-            // 交给正常身份检查/启动流程接入既有继任后台或拉起新版后台。
-            await unlinkIfMatching(path, record.requestId, record.generation);
-            record = null;
-            waitForLockNext = hostOffline;
+            // 同代 Host 已由另一笔权威完成的停止请求干净退出；在排他锁内核对身份并清理失效的 stopping 记录，
+            // 避免多桌面配置文件并发替换时误删新交接记录。
+            try {
+              await clearOfflineDesktopHandoff(
+                options.home,
+                {
+                  requestId: record.requestId,
+                  hostId: record.hostId,
+                  generation: record.generation,
+                },
+                { binary, allowLiveSuccessor: liveSuccessor },
+              );
+              record = null;
+              waitForLockNext = hostOffline;
+            } catch (clearError) {
+              const code = errorCode(clearError);
+              if (code !== "DESKTOP_HANDOFF_HOST_ALIVE" && code !== "DESKTOP_HANDOFF_CHANGED")
+                throw clearError;
+              // 期间已有其他进程拉起 Host 或发布替代交接记录：重读磁盘最新记录再继续。
+              client.close();
+              const latest = await readPrivate(path);
+              if (latest && !isValidUpgradeRecord(latest)) throw new Error("应用交接记录无效");
+              record = latest;
+            }
             continue;
           }
         }

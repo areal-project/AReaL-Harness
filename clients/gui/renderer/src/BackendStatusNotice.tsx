@@ -313,7 +313,7 @@ export function BackendServiceStatus(props: BackendStatusProps) {
       {canRecoverOffline && (
         <OfflineHandoffRecoverDialog
           open={recoverConfirmOpen}
-          requestId={lifecycle?.requestId}
+          requestId={lifecycle?.recovery?.requestId}
           pending={pending}
           onOpenChange={setRecoverConfirmOpen}
           onConfirm={(requestId) => onAction("recover", requestId)}

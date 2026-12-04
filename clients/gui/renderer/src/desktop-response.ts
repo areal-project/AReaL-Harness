@@ -77,6 +77,7 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
         .object({
           canRecover: z.boolean(),
           message: z.string(),
+          requestId: z.string().optional(),
           projects: z.array(
             z.object({
               projectId: z.string(),

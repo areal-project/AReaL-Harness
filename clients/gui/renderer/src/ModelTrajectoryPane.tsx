@@ -74,6 +74,7 @@ export function ModelTrajectoryPane({
   const [revision, setRevision] = useState(0);
   const [focusRevision, setFocusRevision] = useState(0);
   const [focusRecordId, setFocusRecordId] = useState<string | null>(null);
+  const [pendingJumpExecutionId, setPendingJumpExecutionId] = useState<string | null>(null);
 
   const paneRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -345,14 +346,29 @@ export function ModelTrajectoryPane({
     setOpenExecutions((prev) => ({ ...prev, [executionId]: !prev[executionId] }));
   }, []);
 
-  const jumpExecution = useCallback((executionId: string) => {
-    setOpenExecutions((prev) => ({ ...prev, [executionId]: true }));
-    requestAnimationFrame(() => {
+  const jumpExecution = useCallback(
+    (executionId: string) => {
+      // 耗时降序平铺模式没有子代理折叠块，跳转子代理时切回按时间顺序以呈现目标位置。
+      if (sort === "duration") {
+        setSort("chronological");
+      }
+      setOpenExecutions((prev) => ({ ...prev, [executionId]: true }));
+      setPendingJumpExecutionId(executionId);
+    },
+    [sort],
+  );
+
+  useEffect(() => {
+    if (!pendingJumpExecutionId || sort === "duration") return;
+    const targetId = pendingJumpExecutionId;
+    const raf = requestAnimationFrame(() => {
       paneRef.current
-        ?.querySelector(`[data-execution-id="${CSS.escape(executionId)}"]`)
+        ?.querySelector(`[data-execution-id="${CSS.escape(targetId)}"]`)
         ?.scrollIntoView({ block: "nearest" });
+      setPendingJumpExecutionId(null);
     });
-  }, []);
+    return () => cancelAnimationFrame(raf);
+  }, [pendingJumpExecutionId, sort, openExecutions]);
 
   const resetFilters = useCallback(() => {
     setQuery("");
@@ -442,10 +458,12 @@ export function ModelTrajectoryPane({
           setTimelineRange(null);
         }}
         allTurnsCollapsed={allTurnsCollapsed}
-        hasCollapsibleTurns={projection.collapsibleTurnKeys.length > 0}
+        hasCollapsibleTurns={sort !== "duration" && projection.collapsibleTurnKeys.length > 0}
         onToggleAllTurns={toggleAllTurns}
         allAssistantsCollapsed={allAssistantsCollapsed}
-        hasCollapsibleAssistants={projection.collapsibleAssistantIds.length > 0}
+        hasCollapsibleAssistants={
+          sort !== "duration" && projection.collapsibleAssistantIds.length > 0
+        }
         onToggleAllAssistants={toggleAllAssistants}
         filtersOpen={filtersOpen}
         onToggleFilters={() => setFiltersOpen((prev) => !prev)}
@@ -521,7 +539,7 @@ export function ModelTrajectoryPane({
 
       <div className="trajectory-split">
         <div className="trajectory-ledger-scroll trajectory-scroll">
-          {!tree.turns.length ? (
+          {projection.allRecords.length === 0 && !tree.turns.length && !tree.children.length ? (
             <div className="trajectory-empty">
               <EmptyState
                 size="compact"

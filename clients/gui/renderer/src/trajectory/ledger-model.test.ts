@@ -342,6 +342,12 @@ describe("deriveTimelineModel and filtering", () => {
               success: true,
               contentItems: [{ type: "inputText", text: "spawned-secret-needle" }],
             },
+            {
+              id: "r-merged",
+              type: "reasoning",
+              summary: ["reasoning-only-needle"],
+              content: [],
+            },
             { id: "a-final", type: "agentMessage", text: "done parent" },
           ],
           trace: {
@@ -374,8 +380,12 @@ describe("deriveTimelineModel and filtering", () => {
     expect(spawnTool?.pairedResultEntry?.text).toContain("spawned-secret-needle");
     expect(spawnTool?.sourceEntries).toHaveLength(2);
 
-    // 2. 流式活动 ID 合并到最终助手消息后，可通过 recordIdByEntryId 映射保留选区
+    // 2. 流式活动 ID 合并到最终助手消息后，可通过 recordIdByEntryId 映射保留选区，且 sourceEntries 包含合并的思考条目
     expect(projection.recordIdByEntryId.get("root:t1:m2")).toBe("root:t1:a-final");
+    const finalAssistant = projection.recordsById.get("root:t1:a-final");
+    expect(
+      finalAssistant?.sourceEntries?.some((e) => e.text.includes("reasoning-only-needle")),
+    ).toBe(true);
 
     // 3. 一轮有 2 次模型请求且无逐请求用量时，不得把整轮 usage 重复归属到每个请求边界
     const parentModelReqs = [...projection.requestsById.values()].filter(

@@ -2483,8 +2483,24 @@ test("offline unconfirmed handoff binds confirmation identity, blocks unconfirme
   });
   const projection = f.backend.lifecycleProjection();
   assert.equal(projection.recovery?.canRecover, true);
-  assert.equal(projection.requestId, requestIdA);
+  assert.equal(projection.recovery?.requestId, requestIdA);
   assert.deepEqual(projection.recovery?.projects, []);
+
+  // 0. 即使 lifecycleReceipts 保留了历史被拒操作的回执，recovery.requestId 仍必须指向当前离线交接 A。
+  const historicalId = randomUUID();
+  f.backend.lifecycleReceipts.set(historicalId, {
+    version: 1,
+    requestId: historicalId,
+    kind: "stopDesktop",
+    mode: "ifIdle",
+    desktopGeneration: randomUUID(),
+    phase: "blocked",
+    targets: [],
+  });
+  const withHistorical = f.backend.lifecycleProjection();
+  assert.equal(withHistorical.requestId, historicalId);
+  assert.equal(withHistorical.recovery?.requestId, requestIdA);
+  f.backend.lifecycleReceipts.delete(historicalId);
 
   let initCount = 0;
   f.backend.init = async () => {
@@ -2492,9 +2508,11 @@ test("offline unconfirmed handoff binds confirmation identity, blocks unconfirme
     f.backend.status = { connected: true };
   };
 
-  // 1. 未经显式确认的 recoverResources 入口不得清除交接记录。
+  // 1. 未经显式确认或缺少 requestId 的恢复请求绝不得清除交接记录。
   const unconfirmed = await f.backend.recoverBackend({ allowOfflineHandoffClear: false });
   assert.equal(unconfirmed.recovered, false);
+  const idLess = await f.backend.recoverBackend({ allowOfflineHandoffClear: true });
+  assert.equal(idLess.recovered, false);
   assert.equal(clearedIds.length, 0);
   assert.equal(initCount, 0);
 
@@ -2521,14 +2539,13 @@ test("offline unconfirmed handoff binds confirmation identity, blocks unconfirme
   assert.equal(clearedIds.length, 0);
   assert.equal(JSON.parse(await readFile(handoffPath, "utf8")).requestId, requestIdB);
 
-  // 3. 重新针对 B 确认后，仅清理 B 并拉起后台。
-  assert.deepEqual(
-    await f.backend.recoverBackend({
-      allowOfflineHandoffClear: true,
-      expectedRequestId: requestIdB,
-    }),
-    { recovered: true },
-  );
+  // 3. 进行中的只读检查（allowOfflineHandoffClear=false）绝不能吞掉随后到达的显式确认 B。
+  const [checkOutcome, clearOutcome] = await Promise.all([
+    f.backend.recoverBackend({ allowOfflineHandoffClear: false }),
+    f.backend.recoverBackend({ allowOfflineHandoffClear: true, expectedRequestId: requestIdB }),
+  ]);
+  assert.equal(checkOutcome.recovered, false);
+  assert.deepEqual(clearOutcome, { recovered: true });
   assert.deepEqual(clearedIds, [requestIdB]);
   assert.equal(initCount, 1);
   assert.equal(f.backend.offlineHandoff, null);

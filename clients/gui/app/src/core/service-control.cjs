@@ -182,6 +182,7 @@ function lifecycleProjection() {
     : offlineHandoff
       ? {
           canRecover: true,
+          requestId: offlineHandoff.requestId,
           projects: [],
           message: offlineHandoffMessage,
         }
@@ -190,7 +191,6 @@ function lifecycleProjection() {
     supported: this.status.lifecycle?.version === 2,
     operations,
     ...(recovery ? { recovery } : {}),
-    ...(!latest && !legacy && offlineHandoff ? { requestId: offlineHandoff.requestId } : {}),
     ...((latest ?? legacy)
       ? (latest ?? {
           phase: "admissionUnconfirmed",

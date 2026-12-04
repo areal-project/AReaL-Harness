@@ -319,24 +319,33 @@ export function TrajectoryInspector({
   const tabIdsKey = tabs.map((tab) => tab.id).join("|");
   const lastSelectionRef = useRef<{
     targetKey: string;
+    recordId: string | undefined;
     preferredTab: InspectorTabId | undefined;
   } | null>(null);
+  const currentRecordId = target.type === "record" ? target.recordId : undefined;
+  const currentEntryIdsKey = record ? record.entryIds.join("|") : "";
 
   useEffect(() => {
     const validTabIds = tabIdsKey.split("|").filter(Boolean) as InspectorTabId[];
     const fallback = validTabIds[0] ?? "summary";
+    const prev = lastSelectionRef.current;
+    const isIdentityRemap =
+      Boolean(prev?.recordId) &&
+      Boolean(currentRecordId) &&
+      prev!.recordId !== currentRecordId &&
+      currentEntryIdsKey.split("|").includes(prev!.recordId!);
     const selectionChanged =
-      !lastSelectionRef.current ||
-      lastSelectionRef.current.targetKey !== targetKey ||
-      lastSelectionRef.current.preferredTab !== preferredTab;
-    lastSelectionRef.current = { targetKey, preferredTab };
+      !prev ||
+      (!isIdentityRemap && prev.targetKey !== targetKey) ||
+      prev.preferredTab !== preferredTab;
+    lastSelectionRef.current = { targetKey, recordId: currentRecordId, preferredTab };
     if (selectionChanged) {
       setActiveTab(preferredTab && validTabIds.includes(preferredTab) ? preferredTab : fallback);
     } else {
-      // 实时刷新同一目标时保留用户当前标签，仅当该标签不再存在时才回退。
-      setActiveTab((prev) => (validTabIds.includes(prev) ? prev : fallback));
+      // 实时刷新或流式活动合并改绑到同一最终记录时保留用户当前标签，仅当标签不可用才回退。
+      setActiveTab((active) => (validTabIds.includes(active) ? active : fallback));
     }
-  }, [targetKey, preferredTab, tabIdsKey]);
+  }, [targetKey, currentRecordId, currentEntryIdsKey, preferredTab, tabIdsKey]);
 
   if (!record && !request && !turnMeta) return null;
 

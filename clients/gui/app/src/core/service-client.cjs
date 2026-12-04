@@ -108,7 +108,7 @@ class SharedCoreBackend {
     this.referenceWrite = undefined;
     /** @type {Promise<void>|undefined} */
     this.shutdownPromise = undefined;
-    /** @type {Promise<unknown>|null|undefined} */
+    /** @type {{key:string,promise:Promise<unknown>}|null|undefined} */
     this.recoveryInFlight = undefined;
     /** @type {(()=>void)|undefined} */
     this.onBrowserDisconnected = undefined;
@@ -1470,8 +1470,16 @@ class SharedCoreBackend {
   }
   /** @param {{allowOfflineHandoffClear?:boolean,expectedRequestId?:string}} [options] @returns {Promise<unknown>} */
   async recoverBackend({ allowOfflineHandoffClear = false, expectedRequestId = undefined } = {}) {
-    if (this.recoveryInFlight) return this.recoveryInFlight;
-    this.recoveryInFlight = (async () => {
+    const canClearOffline =
+      allowOfflineHandoffClear === true && typeof expectedRequestId === "string";
+    const key = canClearOffline ? `clear:${expectedRequestId}` : "check";
+    if (this.recoveryInFlight) {
+      if (this.recoveryInFlight.key === key) return this.recoveryInFlight.promise;
+      // 权限或目标不同的恢复请求绝不复用进行中的只读检查，等前序请求落定后再执行本次确认。
+      await this.recoveryInFlight.promise.catch(() => {});
+      return this.recoverBackend({ allowOfflineHandoffClear, expectedRequestId });
+    }
+    const promise = (async () => {
       // 在刷新磁盘状态前锁定用户确认针对的原交接记录，避免确认 A 却清掉变化后的 B。
       const confirmedTarget = this.offlineHandoff ? { ...this.offlineHandoff } : null;
       if (
@@ -1513,7 +1521,7 @@ class SharedCoreBackend {
             code: "DESKTOP_HANDOFF_CHANGED",
           });
         }
-        if (!allowOfflineHandoffClear) {
+        if (!canClearOffline) {
           return { recovered: false, lifecycle: this.lifecycleProjection() };
         }
         if (currentTarget && confirmedTarget) {
@@ -1557,9 +1565,10 @@ class SharedCoreBackend {
       // actions. A resource inspection must not introduce a new update intent.
       return { recovered: false, lifecycle: this.lifecycleProjection() };
     })().finally(() => {
-      this.recoveryInFlight = null;
+      if (this.recoveryInFlight?.promise === promise) this.recoveryInFlight = null;
     });
-    return this.recoveryInFlight;
+    this.recoveryInFlight = { key, promise };
+    return promise;
   }
   async checkLifecycle() {
     this.loadReferences(await this.readControl());

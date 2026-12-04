@@ -128,6 +128,7 @@ export interface Snapshot {
     recovery?: {
       canRecover: boolean;
       message: string;
+      requestId?: string;
       projects: { projectId: string; root: string; state: string; message: string }[];
     };
     supported: boolean;

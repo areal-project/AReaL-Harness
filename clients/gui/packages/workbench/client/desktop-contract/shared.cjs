@@ -334,7 +334,7 @@ function readLifecycleReceipt(value) {
 }
 /** @typedef {{projectId:string,phase:string,message?:string}} LifecycleViewTarget */
 /** @typedef {{requestId:string,kind:LifecycleKind|'stopHost',phase:string,targets:LifecycleViewTarget[],threadId?:string,turnId?:string,desktopExit?:'notRequested'|'requested',message?:string}} LifecycleViewOperation */
-/** @typedef {{canRecover:boolean,message:string,projects:Array<{projectId:string,root:string,state:string,message:string}>}} RecoveryView */
+/** @typedef {{canRecover:boolean,message:string,requestId?:string,projects:Array<{projectId:string,root:string,state:string,message:string}>}} RecoveryView */
 /** @typedef {{supported:boolean,operations:LifecycleViewOperation[],phase?:string,message?:string,error?:string,requestId?:string,kind?:LifecycleKind|'stopHost',desktopExit?:'notRequested'|'requested',targets?:LifecycleViewTarget[],recovery?:RecoveryView}} LifecycleProjection */
 /** @param {unknown} value @returns {value is LifecycleViewTarget} */
 function lifecycleViewTarget(value) {
@@ -368,6 +368,7 @@ function isRecoveryView(value) {
     modelRecord(value) &&
     typeof value.canRecover === "boolean" &&
     typeof value.message === "string" &&
+    (value.requestId === undefined || typeof value.requestId === "string") &&
     Array.isArray(value.projects) &&
     value.projects.every(
       (project) =>

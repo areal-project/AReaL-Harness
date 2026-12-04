@@ -86,6 +86,8 @@ pub enum HostCommand {
         #[arg(long)]
         generation: String,
         #[arg(long)]
+        allow_live_successor: bool,
+        #[arg(long)]
         json: bool,
     },
     Install,
@@ -320,12 +322,14 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             request_id,
             host_id,
             generation,
+            allow_live_successor,
             ..
         } => areal_host::clear_offline_desktop_handoff(
             &areal_local_service::home()?,
             &request_id,
             &host_id,
             &generation,
+            allow_live_successor,
         )?,
         HostCommand::Operation { request_id, .. } => {
             let operation = match Client::connect().await {

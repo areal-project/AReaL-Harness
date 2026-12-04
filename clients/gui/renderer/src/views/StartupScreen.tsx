@@ -225,7 +225,7 @@ export function StartupScreen({
               {canRecoverOffline && (
                 <OfflineHandoffRecoverDialog
                   open={recoverConfirmOpen}
-                  requestId={state.lifecycle?.requestId}
+                  requestId={state.lifecycle?.recovery?.requestId}
                   pending={busy}
                   onOpenChange={setRecoverConfirmOpen}
                   onConfirm={(requestId) => onBackendAction("recover", requestId)}
