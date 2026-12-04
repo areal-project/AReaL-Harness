@@ -2,8 +2,22 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { TurnActivity, TurnExecution } from "./TurnExecution.js";
+import {
+  hasTraceProgressSteps,
+  traceProgressSteps,
+  TurnTraceSteps,
+} from "./ConversationTimeline.js";
 
-vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
+vi.mock("./i18n/IntlProvider.js", () => ({
+  useI18n: () => ({
+    t: (id: string, values?: Record<string, unknown>) =>
+      values
+        ? `${id}(${Object.entries(values)
+            .map(([key, value]) => `${key}=${String(value)}`)
+            .join(",")})`
+        : id,
+  }),
+}));
 
 const project = { state: { connected: true, threads: { thread: { executionConnected: true } } } };
 const command = [
@@ -107,5 +121,143 @@ describe("TurnActivity attention states", () => {
   });
   it("keeps ordinary running work without an attention tone", () => {
     expect(render({})).not.toContain("data-tone");
+  });
+  it("stays quiet during transient retry backoff and active retry attempts", () => {
+    const shortWait = render({
+      turn: {
+        items: [],
+        trace: {
+          activities: [
+            { id: "m1", logicalId: "req", kind: "model", status: "failed" },
+            {
+              id: "w1",
+              logicalId: "req",
+              kind: "retryWait",
+              status: "running",
+              retryDelayMs: 250,
+            },
+          ],
+        },
+      },
+    });
+    expect(shortWait).not.toContain('data-tone="attention"');
+    expect(shortWait).toContain('data-lines="single"');
+
+    const activeRetry = render({
+      turn: {
+        items: [],
+        trace: {
+          activities: [
+            { id: "m1", logicalId: "req", kind: "model", status: "failed" },
+            {
+              id: "w1",
+              logicalId: "req",
+              kind: "retryWait",
+              status: "completed",
+              retryDelayMs: 250,
+            },
+            { id: "m2", logicalId: "req", kind: "model", status: "running" },
+          ],
+        },
+      },
+    });
+    expect(activeRetry).not.toContain('data-tone="attention"');
+    expect(activeRetry).not.toContain("chat.timeline.retry.retrying");
+    expect(activeRetry).toContain('data-lines="single"');
+
+    const shortWatchdog = render({
+      turn: { items: [], modelRetry: { retry: 1, purpose: "solve", delayMs: 250 } },
+    });
+    expect(shortWatchdog).not.toContain('data-tone="attention"');
+    expect(shortWatchdog).toContain('data-lines="single"');
+  });
+  it("still alerts during longer retry cooldown waits", () => {
+    const longWait = render({
+      turn: {
+        items: [],
+        trace: {
+          activities: [
+            { id: "m1", logicalId: "req", kind: "model", status: "failed" },
+            {
+              id: "w1",
+              logicalId: "req",
+              kind: "retryWait",
+              status: "running",
+              retryDelayMs: 2000,
+            },
+          ],
+        },
+      },
+    });
+    expect(longWait).toContain('data-tone="attention"');
+    expect(longWait).toContain("chat.timeline.retry.waiting");
+  });
+});
+
+describe("TurnTraceSteps", () => {
+  const multiAttemptTurn = {
+    id: "turn-trace",
+    status: "inProgress",
+    trace: {
+      activities: [
+        {
+          id: "m1",
+          logicalId: "req",
+          kind: "model",
+          label: "qwen-test-model",
+          status: "failed",
+          durationMs: 386_000,
+          error: "LLM_RESPONSE_FAILED: upstream stream request failed",
+        },
+        {
+          id: "w1",
+          logicalId: "req",
+          kind: "retryWait",
+          label: "retry wait",
+          status: "completed",
+          durationMs: 250,
+        },
+        {
+          id: "m2",
+          logicalId: "req",
+          kind: "model",
+          label: "qwen-test-model",
+          status: "running",
+        },
+      ],
+    },
+  };
+
+  it("filters transient retry waits and exposes concrete model execution steps", () => {
+    expect(traceProgressSteps(multiAttemptTurn).map((step) => step.id)).toEqual(["m1", "m2"]);
+    expect(hasTraceProgressSteps(multiAttemptTurn)).toBe(true);
+    expect(
+      hasTraceProgressSteps({
+        status: "completed",
+        trace: {
+          activities: [{ id: "m1", kind: "model", status: "completed", durationMs: 1200 }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      hasTraceProgressSteps({
+        status: "failed",
+        trace: {
+          activities: [{ id: "m1", kind: "model", status: "failed", durationMs: 5000 }],
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("renders failed and running steps with durations and without raw internal errors", () => {
+    const markup = renderToStaticMarkup(createElement(TurnTraceSteps, { turn: multiAttemptTurn }));
+    expect(markup).toContain('data-testid="turn-trace-steps"');
+    expect(markup).toContain("qwen-test-model");
+    expect(markup).toContain('data-tone="failed"');
+    expect(markup).toContain("chat.trace.model");
+    expect(markup).toContain("chat.progress.duration(minutes=6,seconds=26)");
+    expect(markup).toContain("chat.activity.status(state=running)");
+    expect(markup).not.toContain("LLM_RESPONSE_FAILED");
+    expect(markup).not.toContain("retryWait");
   });
 });

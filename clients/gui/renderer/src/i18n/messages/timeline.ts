@@ -32,6 +32,18 @@ export const timelineMessages = {
     "zh-CN": "计划等待 {seconds} 秒。",
     en: "Scheduled wait {seconds} seconds.",
   },
+  "chat.trace.model": {
+    "zh-CN": "请求模型",
+    en: "Model request",
+  },
+  "chat.trace.compaction": {
+    "zh-CN": "整理上下文",
+    en: "Compacting context",
+  },
+  "chat.trace.capacityWait": {
+    "zh-CN": "排队等待模型",
+    en: "Waiting for model slot",
+  },
   "chat.timeline.interruption.userPause": {
     "zh-CN": "本轮执行已暂停",
     en: "This turn was paused",

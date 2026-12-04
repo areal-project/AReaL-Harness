@@ -298,6 +298,10 @@ export class CoreTaskModel {
         if (at < 0) activities.push(activity);
         else activities[at] = activity;
         turn.trace = { ...trace, activities };
+        // 新一次模型请求已开始执行时清除短暂退避提示，避免在正常等待模型期间一直停留“正在重试”。
+        if (activity.kind === "model" && activity.status === "running") {
+          turn.modelRetry = undefined;
+        }
       } else if (method === "areal/model/watchdogRetry") {
         if (
           turn.status !== "inProgress" ||

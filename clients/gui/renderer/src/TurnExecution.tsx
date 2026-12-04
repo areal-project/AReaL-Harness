@@ -43,11 +43,18 @@ function ReadingActivityGroup({
   );
 }
 
+function visibleModelRetry(turn: Data) {
+  return turn.modelRetry &&
+    (typeof turn.modelRetry.delayMs !== "number" || turn.modelRetry.delayMs >= 1000)
+    ? turn.modelRetry
+    : undefined;
+}
+
 function canAnimateTurn(project: Data, threadId: string, turn: Data) {
   return (
     turn.status === "inProgress" &&
     (project.state?.threads?.[threadId]?.executionConnected ?? !!project.state?.connected) &&
-    !turn.modelRetry &&
+    !visibleModelRetry(turn) &&
     !project.state?.interactions?.[threadId]?.data?.some((item: Data) => item.status === "pending")
   );
 }
@@ -76,9 +83,11 @@ export function TurnActivity({
     project.state?.interactions?.[threadId]?.data?.some((item: Data) => item.status === "pending")
   )
     return null;
+  // 短暂退避（< 1 秒）或已重新进入运行态的重试请求在后台静默恢复，不持续用警示“正在重试”覆盖实时状态。
   const retry = retryProgress(turn).findLast(
-    (entry) => entry.state === "waiting" || entry.state === "retrying",
+    (entry) => entry.state === "waiting" && (entry.delayMs ?? 0) >= 1000,
   );
+  const modelRetry = visibleModelRetry(turn);
   const animate = canAnimateTurn(project, threadId, turn) && !retry;
   const items = processItems(dataItems(turn.items), turn.status);
   const currentTool =
@@ -98,12 +107,12 @@ export function TurnActivity({
   const retrying =
     retry && (project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected);
   const label = retrying
-    ? `${t(retry.state === "waiting" ? "chat.timeline.retry.waiting" : "chat.timeline.retry.retrying", { attempts: retry.attempts })}${retry.state === "waiting" && retry.delayMs != null ? ` ${t("chat.timeline.retry.delay", { seconds: retry.delayMs / 1000 })}` : ""}`
-    : activityLabel(project, threadId, turn);
+    ? `${t("chat.timeline.retry.waiting", { attempts: retry.attempts })}${retry.delayMs != null ? ` ${t("chat.timeline.retry.delay", { seconds: retry.delayMs / 1000 })}` : ""}`
+    : activityLabel(project, threadId, modelRetry ? turn : { ...turn, modelRetry: undefined });
   // 需要你注意的状态只在这一行表达：图标着色、文字加深，不再在过程标题或其他位置重复。
   const tone =
     !(project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected) ||
-    turn.modelRetry ||
+    modelRetry ||
     retry ||
     project.state?.interactions?.[threadId]?.data?.some((item: Data) => item.status === "pending")
       ? "attention"

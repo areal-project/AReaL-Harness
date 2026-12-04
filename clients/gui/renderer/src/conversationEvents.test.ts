@@ -114,3 +114,29 @@ test("an inner HTTP retry budget does not announce terminal exhaustion while Cor
     })[0].state,
   ).toBe("retrying");
 });
+
+test("CoreTaskModel clears transient modelRetry once a new model request begins running", () => {
+  const model = new CoreTaskModel();
+  model.replace({
+    id: "thread",
+    turns: [{ id: "turn", status: "inProgress", items: [] }],
+  });
+  model.event("areal/model/watchdogRetry", {
+    threadId: "thread",
+    turnId: "turn",
+    purpose: "solve",
+    retry: 2,
+    delayMs: 250,
+  });
+  expect(model.state.threads.thread.turns?.[0].modelRetry).toEqual({
+    purpose: "solve",
+    retry: 2,
+    delayMs: 250,
+  });
+  model.event("areal/turn/traceActivity", {
+    threadId: "thread",
+    turnId: "turn",
+    activity: activity("m2", "model", "running"),
+  });
+  expect(model.state.threads.thread.turns?.[0].modelRetry).toBeUndefined();
+});

@@ -9,8 +9,10 @@ import {
   MessageTime,
   ModelChanges,
   TurnRetries,
+  TurnTraceSteps,
   TimelineNotice,
   CompactionNotices,
+  hasTraceProgressSteps,
 } from "./ConversationTimeline.js";
 import {
   beginReadingRestore,
@@ -1483,9 +1485,29 @@ export function Messages({
                             {group.entries.some(
                               ({ item }) => !thread.cloud && item === initialUser,
                             ) &&
-                              firstProgress < 0 && (
+                              firstProgress < 0 &&
+                              (hasTraceProgressSteps(turn) ? (
+                                <TurnProgress
+                                  readingKey={JSON.stringify([
+                                    project.id,
+                                    thread.id,
+                                    turn.id,
+                                    "trace",
+                                  ])}
+                                  summaryAvailable
+                                  turn={turn}
+                                  {...approval.elapsed}
+                                  settled={
+                                    turn.status === "completed" &&
+                                    hasReadingSummary &&
+                                    !pendingInput
+                                  }
+                                >
+                                  <TurnTraceSteps turn={turn} />
+                                </TurnProgress>
+                              ) : (
                                 <TurnElapsed turn={turn} {...approval.elapsed} />
-                              )}
+                              ))}
                           </Fragment>
                         );
                       })}
