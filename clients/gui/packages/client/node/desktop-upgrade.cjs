@@ -277,13 +277,14 @@ function isValidUpgradeRecord(record) {
   );
 }
 /**
- * 核实同一 (hostId, generation) 是否已由另一笔权威完成的停止请求干净退出（离线状态）。
+ * 核实同一 (hostId, generation) 是否已由另一笔权威完成的停止请求干净退出。
  * 仅在 stopping 阶段、stop.json 全项目完成且具备显式无未知结果证明、且 service-run.json 持有同代干净退出身份时返回。
  * @param {string} home
  * @param {Upgrade} record
+ * @param {{liveSuccessor?:boolean}} [options]
  * @returns {Promise<Receipt|null>}
  */
-async function readCleanGenerationStop(home, record) {
+async function readCleanGenerationStop(home, record, { liveSuccessor = false } = {}) {
   if (record.phase !== "stopping") return null;
   let stop;
   let serviceRun;
@@ -348,14 +349,19 @@ async function readCleanGenerationStop(home, record) {
     )
       return null;
   }
-  // 退出证据必须绑定到同一 (hostId, generation) 且当前已非活动状态。
+  // 退出证据必须绑定到同一 (hostId, generation)。
   if (
-    serviceRun.active !== false ||
     serviceRun.lastExitKind !== "clean" ||
     serviceRun.lastCleanExitHostId !== record.hostId ||
     serviceRun.lastCleanExitGeneration !== record.generation
   )
     return null;
+  if (liveSuccessor) {
+    if (serviceRun.active !== true || serviceRun.acknowledgedStopRequestId !== stop.requestId)
+      return null;
+  } else if (serviceRun.active !== false) {
+    return null;
+  }
   return /** @type {Receipt} */ (stop);
 }
 /** @param {string} home */
@@ -730,19 +736,46 @@ async function ensureDesktopHost(client, options) {
               latest &&
               latest.requestId === record.requestId &&
               latest.generation === record.generation;
-            if (unchanged && code === "DESKTOP_HANDOFF_HOST_ALIVE") {
-              // host.lock 仍被持有（可能正在启动或清理），做有限次退避后交还调用方，避免无限重试。
+            if (unchanged) {
+              // 同一条记录遇到 host.lock 或 desktop-upgrade.lock 持续竞争时共用有限次退避预算，避免无限重试。
               if (cleanStopRetryCount < 3) {
                 cleanStopRetryCount += 1;
                 await delay(200);
                 continue;
               }
-              hostOffline = false;
+              if (code === "DESKTOP_HANDOFF_HOST_ALIVE") hostOffline = false;
             } else {
               record = latest;
               cleanStopRetryCount = 0;
               continue;
             }
+          }
+        }
+      }
+      if (
+        !receipt &&
+        !preAdmissionRefused &&
+        connectedNow &&
+        record.phase === "stopping" &&
+        client.hostId === record.hostId &&
+        client.generation !== record.generation &&
+        client.hello?.executableDigest === targetDigest
+      ) {
+        // 继任 Host 已运行目标二进制且同代干净退出证据完整：不执行无锁删除，直接允许该继任者完成正常接入与配置迁移。
+        const cleanSuccessorStop = await readCleanGenerationStop(options.home, record, {
+          liveSuccessor: true,
+        });
+        if (cleanSuccessorStop) {
+          const backend = await client.request("backend.status", {}).catch(() => null);
+          const active = await readPrivate(activePath).catch(() => null);
+          if (
+            backend?.owned === false &&
+            (!active ||
+              active.generation !== client.generation ||
+              active.identity === options.buildIdentity)
+          ) {
+            record = null;
+            return makeComplete(client.hostId, client.generation);
           }
         }
       }

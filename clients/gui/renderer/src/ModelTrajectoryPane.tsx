@@ -445,6 +445,7 @@ export function ModelTrajectoryPane({
     openExecutions,
     collapsedTurns,
     collapsedAssistants,
+    projection,
   ]);
 
   const resetFilters = useCallback(() => {

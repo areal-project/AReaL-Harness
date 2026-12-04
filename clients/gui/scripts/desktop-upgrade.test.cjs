@@ -820,11 +820,20 @@ test("stopping handoff with missing receipt defers safely when a live successor 
     strategy: "ifIdle",
   });
   await writeFile(path, persisted, { mode: 0o600 });
-  // 存在存活继任 Host 时绝不执行无 host.lock 的删除，改为只读延后接入并保留记录。
-  const deferred = await ensureDesktopHost(f.client, { ...f.options, allowDeferred: true });
-  assert.equal(deferred.deferred, true);
-  assert.equal(deferred.hostId, hostId);
-  assert.equal(deferred.generation, successorGeneration);
+  // 存在存活目标继任 Host 时：既不执行无 host.lock 的删除，也允许待迁移配置正常完成接入。
+  f.client.sourceState = async () => ({
+    sourceId: "pending-source",
+    migration: { state: "pending" },
+  });
+  const complete = await ensureDesktopHost(f.client, {
+    ...f.options,
+    allowDeferred: true,
+    source: { profile: "p", coreHome: f.home, legacyServiceHome: f.home },
+  });
+  assert.notEqual(complete.deferred, true);
+  await complete();
+  assert.equal(f.client.hostId, hostId);
+  assert.equal(f.client.generation, successorGeneration);
   assert.equal(await readFile(path, "utf8"), persisted);
 });
 
