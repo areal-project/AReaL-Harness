@@ -349,7 +349,7 @@ for (const claimedByCli of [false, true]) {
     );
   });
 }
-test("explicit stop stays stopped until the original generation is explicitly resumed", async (t) => {
+test("explicit stop stays stopped on automatic reconnect until explicitly resumed", async (t) => {
   const f = await fixture(t);
   const id = randomUUID();
   const target = { hostId: f.original.hostId, generation: f.original.generation };
@@ -358,7 +358,7 @@ test("explicit stop stays stopped until the original generation is explicitly re
   f.client.close();
   await waitFor(() => !alive(f.original.pid), "explicit stop did not exit");
   await assert.rejects(
-    ensureDesktopHost(f.client, f.options),
+    ensureDesktopHost(f.client, { ...f.options, reconcileOnly: true }),
     (e) => e.recovery?.reason === "stayStopped" && e.recovery.operation.requestId === id,
   );
   assert.equal((await ledger(f)).intent, "stayStopped");

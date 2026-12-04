@@ -428,6 +428,7 @@ async fn reconcile_stop(
 fn offline_stop_blocker(home: &Path, ledger: &Ledger, options: &Options) -> Result<Option<Value>> {
     if let Some(proof) = &ledger.stopped
         && ledger.intent == Intent::StayStopped
+        && options.reconcile_only
         && options.stopped_generation.as_ref() != Some(&proof.host)
     {
         return Ok(Some(pending("stayStopped", Some(proof.clone()), None)));
@@ -435,6 +436,9 @@ fn offline_stop_blocker(home: &Path, ledger: &Ledger, options: &Options) -> Resu
     if let Some(stop) = stop_pointer(home)?
         && !crate::server::settled_refusal(&stop)
     {
+        if stop["state"] != "completed" {
+            return update_blocker(home, "unsettled").map(Some);
+        }
         let stopped: Target = serde_json::from_value(stop.clone())?;
         let original = ledger.active.as_ref().and_then(Active::proof);
         let authorized = original
@@ -445,13 +449,13 @@ fn offline_stop_blocker(home: &Path, ledger: &Ledger, options: &Options) -> Resu
         });
         let run = storage::read_optional::<Value>(&home.join("host/service-run.json"))?;
         let acknowledged = run.is_some_and(|r| r["acknowledgedStopRequestId"] == stop["requestId"]);
-        if stop["state"] != "completed"
-            || !(authorized
+        if options.reconcile_only
+            && !(authorized
                 || options.stopped_generation.as_ref() == Some(&stopped)
                 || idle
                 || acknowledged)
         {
-            if stop["state"] == "completed" && ledger.active.is_none() {
+            if ledger.active.is_none() {
                 let _guard = lock(home)?;
                 let mut saved = load(home)?;
                 ensure!(
@@ -462,15 +466,7 @@ fn offline_stop_blocker(home: &Path, ledger: &Ledger, options: &Options) -> Resu
                 saved.stopped = Some(serde_json::from_value(stop.clone())?);
                 save(home, &saved)?;
             }
-            return update_blocker(
-                home,
-                if stop["state"] == "completed" {
-                    "stayStopped"
-                } else {
-                    "unsettled"
-                },
-            )
-            .map(Some);
+            return update_blocker(home, "stayStopped").map(Some);
         }
     }
 
