@@ -1,0 +1,25 @@
+clients/gui/renderer/src/host-workbench.test.ts
+  s_dfa214738b8d9f::t_1098aa2899ea95 12,838
+clients/gui/packages/workbench/client/desktop-contract/transport.cjs
+  s_dfa214738b8d9f::t_6e0191bf8be9fd 272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e419c73caf7b42649d9886f516455791c1585225",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1098aa2899ea95": 3,
+    "t_6e0191bf8be9fd": 3
+  }
+}
