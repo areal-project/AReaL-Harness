@@ -300,6 +300,9 @@ async fn quarantined_session_counts_toward_thread_capacity_across_restart() {
         matches!(err, Error::Exhausted(_)),
         "unexpected error: {err}"
     );
+    let status = reopened.server_status().await;
+    assert_eq!(status["capacity"]["maxThreads"], limits.max_threads);
+    assert_eq!(status["capacity"]["threads"], limits.max_threads);
     reopened.shutdown().await;
     drop(reopened);
 
