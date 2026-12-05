@@ -124,6 +124,19 @@ impl Fixture {
                         );
                         json!({"processId":format!("{epoch}:process:{}",uuid::Uuid::new_v4()),"scopeId":params["scopeId"]})
                     }
+                    "process.get" => {
+                        json!({"processId":params["processId"],"scopeId":"fixture","state":"exited","exitCode":1,"signal":null,"sandboxDenied":false,"cleanupError":null})
+                    }
+                    "output.read" => {
+                        use base64::{Engine as _, engine::general_purpose::STANDARD};
+                        let output = if params["after"].is_null() {
+                            ["xcrun: er", "ror: developer directory unavailable"]
+                        } else {
+                            ["service ", "stopped"]
+                        };
+                        let chunks: Vec<_> = output.into_iter().map(|text| json!({"cursor":"1","stream":"stderr","dataBase64":STANDARD.encode(text)})).collect();
+                        json!({"chunks":chunks,"nextCursor":"2","gap":false,"truncated":false,"closed":true})
+                    }
                     "fs.execute" => {
                         peer_write.write_all(format!("{}\n",json!({"id":request["id"],"error":{"code":"PERMISSION_DENIED","message":"fixture denied write after admission"}})).as_bytes()).await.unwrap();
                         continue;
@@ -748,5 +761,50 @@ async fn disconnect_during_parent_resolution_rejects_before_persistent_admission
             .iter()
             .any(|call| call["method"] == "scope.create" || call["method"] == "process.start")
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn development_service_inspect_guides_only_observed_shim_failures() {
+    let fixture = Fixture::new(false).await;
+    let thread = fixture.thread().await;
+    let cell = fixture.engine.cell(&thread.id).await.unwrap();
+    let cancel = CancellationToken::new();
+    let process = fixture
+        .engine
+        .core_tool(
+            &cell,
+            "turn",
+            "start",
+            "development_service_start",
+            &json!({"argv":["python3","serve.py"]}),
+            &cancel,
+        )
+        .await
+        .unwrap();
+    let mut args = json!({"id":process["process"]["id"]});
+    for diagnostic in [true, false] {
+        let result = fixture
+            .engine
+            .core_tool(
+                &cell,
+                "turn",
+                "inspect",
+                "development_service_inspect",
+                &args,
+                &cancel,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["output"]["closed"], true);
+        assert_eq!(result["runtime"]["sandboxDenied"], false);
+        assert_eq!(
+            result["guidance"]
+                .as_str()
+                .is_some_and(|g| g.contains("python3") && g.contains("PATH")),
+            diagnostic
+        );
+        args["after"] = result["output"]["nextCursor"].clone();
+    }
     fixture.close().await;
 }

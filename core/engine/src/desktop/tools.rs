@@ -25,6 +25,18 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
         ("skill_resource_read","Read a referenced skill attachment, up to 8192 bytes; SKILL.md is rejected. Use skill_load for the complete SKILL.md before applying a skill. When eof=false, content is incomplete: pass nextRead unchanged to continue. eof=true is not proof of earlier coverage. A changed expectedVersion rejects continuation; restart at offset 0.",json!({"skill":reference,"resource":{"type":"string","minLength":1,"maxLength":1024},"offset":{"type":"integer","minimum":0},"maxBytes":{"type":"integer","minimum":1,"maximum":8192},"expectedVersion":{"type":"string","minLength":64,"maxLength":64}}),vec!["skill","resource"]),
     ].into_iter().map(|(name, description, properties, required)|ToolDefinition {name:name.into(),description:description.into(),input_schema:json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),output_schema:None}).chain(crate::task_mode::schedule_tool_definitions()).collect()
 }
+fn service_shim_guidance(chunks: &[Value]) -> Option<&'static str> {
+    // Runtime 的读取边界可以落在一条诊断中间，按输出流拼接同一页内的分片。
+    ["stdout", "stderr", "pty"].into_iter().find_map(|stream| {
+        let text: String = chunks
+            .iter()
+            .filter(|c| c["stream"] == stream)
+            .filter_map(|c| c["text"].as_str())
+            .collect();
+        crate::tools::developer_shim_guidance(&text)
+    })
+}
+
 impl Engine {
     pub(crate) async fn core_tool(
         self: &Arc<Self>,
@@ -88,6 +100,20 @@ impl Engine {
                             json!({"stream":chunk["stream"],"text":String::from_utf8_lossy(&bytes)})
                         })
                         .collect();
+                    if let Some(guidance) = service_shim_guidance(&chunks)
+                        && let Some(runtime) = &self.runtime
+                        && let Some(scope_id) = result["process"]["scopeId"].as_str()
+                        && let Ok(scope) = runtime
+                            .client
+                            .call::<_, areal_runtime_protocol::ScopeInfo>(
+                                "scope.get",
+                                json!({"scopeId":scope_id}),
+                            )
+                            .await
+                        && crate::tools::restricted_process_scope(&scope)
+                    {
+                        result["guidance"] = json!(guidance);
+                    }
                     result["output"] = json!({"chunks":chunks,"nextCursor":page["nextCursor"],
                         "gap":page["gap"],"truncated":page["truncated"],"closed":page["closed"],
                         "encoding":"utf8-lossy"});

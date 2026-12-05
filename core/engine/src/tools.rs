@@ -481,6 +481,7 @@ mod composition;
 mod conversation_context;
 mod edit_files;
 mod extensions;
+pub(crate) use extensions::{developer_shim_guidance, restricted_process_scope};
 mod file_before;
 mod images;
 mod navigation;

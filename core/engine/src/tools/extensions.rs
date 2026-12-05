@@ -820,11 +820,7 @@ impl Invocation<'_> {
                         .client
                         .call("scope.get", json!({"scopeId":self.execution_scope()}))
                         .await?;
-                    restricted_command_scope = !scope
-                        .write_roots
-                        .iter()
-                        .any(|root| root == "workspace://host")
-                        || scope.network == rt::NetworkRequest::Deny;
+                    restricted_command_scope = restricted_process_scope(&scope);
                     command.timeout_ms = command.timeout_ms.min(scope.limits.wall_time_ms);
                     if call.name == "verify_command" {
                         let scratch = self.engine.command_scratch(self.cell).ok_or_else(|| {
@@ -946,7 +942,11 @@ impl Invocation<'_> {
                     }
                 }
                 if !success && self.call.name == "run_command" {
-                    add_command_sandbox_guidance(&mut result, restricted_command_scope);
+                    add_command_sandbox_guidance(
+                        &mut result,
+                        restricted_command_scope,
+                        command_argv.as_deref().unwrap_or_default(),
+                    );
                 }
                 return Ok((success, result));
             }
@@ -1443,21 +1443,91 @@ fn creation_conflict_hint(
     None
 }
 
-// 保留 Runtime 的 sandboxDenied 退出事实不变；仅在受限作用域出现典型沙箱报错时补充排障指引。
-fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool) {
+pub(crate) fn restricted_process_scope(scope: &rt::ScopeInfo) -> bool {
+    !scope
+        .write_roots
+        .iter()
+        .any(|root| root == "workspace://host")
+        || scope.network == rt::NetworkRequest::Deny
+}
+
+pub(crate) fn developer_shim_guidance(output: &str) -> Option<&'static str> {
+    ["xcode-select: error:", "xcrun: error:", "developer directory '/Library/Developer/CommandLineTools' isn't accessible"].iter().any(|s| output.contains(s)).then_some(
+        "Use python3 from the controlled Runtime PATH in scripts and commands instead of hard-coding /usr/bin/python3. Use the Runtime PATH for git or cc as well."
+    )
+}
+
+fn browser_termination(
+    result: &Value,
+    stdout: &str,
+    stderr: &str,
+    argv: &[String],
+) -> Option<&'static str> {
+    if !argv
+        .iter()
+        .map(String::as_str)
+        .chain([stdout, stderr])
+        .any(|part| {
+            let part = part.to_ascii_lowercase();
+            ["chrome", "chromium", "playwright"]
+                .iter()
+                .any(|name| part.contains(name))
+        })
+    {
+        return None;
+    }
+    if let Some(signal) = result["signal"].as_str() {
+        return match signal {
+            "6" | "SIGABRT" => Some("Process terminated by SIGABRT (signal 6)."),
+            "11" | "SIGSEGV" => Some("Process terminated by SIGSEGV (signal 11)."),
+            _ => None,
+        };
+    }
+    for output in [stderr, stdout] {
+        let mut words = output
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .peekable();
+        while let Some(word) = words.next() {
+            let number = word
+                .eq_ignore_ascii_case("signal")
+                .then(|| words.peek().copied())
+                .flatten();
+            if word.eq_ignore_ascii_case("SIGABRT") || number == Some("6") {
+                return Some("Process output reports SIGABRT (signal 6).");
+            }
+            if word.eq_ignore_ascii_case("SIGSEGV") || number == Some("11") {
+                return Some("Process output reports SIGSEGV (signal 11).");
+            }
+        }
+    }
+    match result["exitCode"].as_i64() {
+        Some(134) => Some("Observed exit code 134, consistent with SIGABRT (signal 6)."),
+        Some(139) => Some("Observed exit code 139, consistent with SIGSEGV (signal 11)."),
+        _ => None,
+    }
+}
+
+fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool, argv: &[String]) {
     if !restricted_scope {
         return;
     }
     let stdout = result["stdout"].as_str().unwrap_or("");
     let stderr = result["stderr"].as_str().unwrap_or("");
-    let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
-    if has("xcode-select: error:") || has("xcrun: error:") {
+    if let Some(signal) = browser_termination(result, stdout, stderr, argv) {
+        result["guidance"] = json!(format!(
+            "{signal} For browser tasks, prefer the managed browser_v1 tool."
+        ));
+    } else if let Some(guidance) =
+        developer_shim_guidance(stdout).or_else(|| developer_shim_guidance(stderr))
+    {
+        result["guidance"] = json!(guidance);
+    } else if [stdout, stderr]
+        .iter()
+        .any(|s| s.contains("Operation not permitted") || s.contains("Permission denied"))
+    {
         result["guidance"] = json!(
-            "If a macOS developer shim reported this error, use the Runtime PATH to select python3, git, or cc. The diagnostic alone does not establish why the tool failed."
-        );
-    } else if has("Operation not permitted") || has("Permission denied") {
-        result["guidance"] = json!(
-            "This diagnostic alone does not identify the cause. Use $TMPDIR for temporary files needed by later calls; /tmp may be private to one command or unwritable. If the task needs access outside this call's scope and additional access is allowed, use permissionRequest for the specific existing directory. Inspect any partial effects before deciding on another call."
+            "This diagnostic alone does not identify the cause. Use $TMPDIR for temporary files needed by later calls; /tmp may be private to one command or unwritable. If additional access is allowed, permissionRequest grants incremental access for this call. The base scope already includes workspace://repo; omit it from readRoots and writeRoots. Request only the specific existing directory needed outside that scope. Inspect any partial effects before deciding on another call."
         );
     }
 }
@@ -1501,12 +1571,12 @@ mod guidance_tests {
     #[test]
     fn command_sandbox_guidance_preserves_exit_facts_and_scopes_to_restricted_runs() {
         let mut xcrun = json!({"sandboxDenied":false,"stdout":"","stderr":"xcode-select: error: unable to read data link at '/var/select/developer_dir'"});
-        add_command_sandbox_guidance(&mut xcrun, true);
+        add_command_sandbox_guidance(&mut xcrun, true, &[]);
         assert_eq!(xcrun["sandboxDenied"], false);
         assert!(xcrun["guidance"].as_str().unwrap().contains("PATH"));
 
         let mut eperm = json!({"sandboxDenied":false,"stdout":"","stderr":"PermissionError: [Errno 1] Operation not permitted: '/tmp/pkgset.json'"});
-        add_command_sandbox_guidance(&mut eperm, true);
+        add_command_sandbox_guidance(&mut eperm, true, &[]);
         assert_eq!(eperm["sandboxDenied"], false);
         assert!(
             eperm["guidance"].as_str().unwrap().contains("$TMPDIR")
@@ -1516,21 +1586,77 @@ mod guidance_tests {
                     .contains("permissionRequest")
         );
 
+        let hint = eperm["guidance"].as_str().unwrap();
+        for root in ["workspace://repo", "readRoots", "writeRoots", "incremental"] {
+            assert!(hint.contains(root));
+        }
         let mut eacces = json!({"sandboxDenied":true,"exitCode":1,"stderr":"Permission denied"});
         let facts = eacces.clone();
-        add_command_sandbox_guidance(&mut eacces, true);
+        add_command_sandbox_guidance(&mut eacces, true, &[]);
         assert!(eacces.as_object_mut().unwrap().remove("guidance").is_some());
         assert_eq!(eacces, facts);
 
         let mut missing =
             json!({"sandboxDenied":false,"exitCode":1,"stderr":"No such file or directory"});
         let facts = missing.clone();
-        add_command_sandbox_guidance(&mut missing, true);
+        add_command_sandbox_guidance(&mut missing, true, &[]);
         assert_eq!(missing, facts);
 
         let mut unrestricted = eperm.clone();
         unrestricted.as_object_mut().unwrap().remove("guidance");
-        add_command_sandbox_guidance(&mut unrestricted, false);
+        add_command_sandbox_guidance(&mut unrestricted, false, &[]);
         assert!(unrestricted.get("guidance").is_none());
+    }
+
+    #[test]
+    fn browser_crash_guidance_identifies_observed_signals_without_changing_exit_facts() {
+        for (evidence, argv, restricted, observed) in [
+            (
+                json!({"signal":"6"}),
+                "chromium",
+                true,
+                Some("terminated by SIGABRT"),
+            ),
+            (
+                json!({"stderr":"Chrome process received signal 11"}),
+                "node",
+                true,
+                Some("reports SIGSEGV"),
+            ),
+            (
+                json!({"stdout":"playwright: SIGABRT"}),
+                "node",
+                true,
+                Some("reports SIGABRT"),
+            ),
+            (
+                json!({"exitCode":139}),
+                "playwright",
+                true,
+                Some("exit code 139"),
+            ),
+            (
+                json!({"exitCode":134}),
+                "chrome",
+                true,
+                Some("exit code 134"),
+            ),
+            (json!({"exitCode":134}), "compiler", true, None),
+            (json!({"exitCode":139}), "compiler", true, None),
+            (json!({"signal":"6"}), "chromium", false, None),
+            (json!({"stderr":"signal 110"}), "chromium", true, None),
+        ] {
+            let mut result = evidence;
+            result["sandboxDenied"] = json!(false);
+            let facts = result.clone();
+            add_command_sandbox_guidance(&mut result, restricted, &[argv.into()]);
+            let guidance = result.as_object_mut().unwrap().remove("guidance");
+            assert_eq!(result, facts);
+            assert_eq!(guidance.is_some(), observed.is_some());
+            if let Some(signal) = observed {
+                let hint = guidance.as_ref().unwrap().as_str().unwrap();
+                assert!(hint.contains(signal) && hint.contains("browser_v1"));
+            }
+        }
     }
 }
