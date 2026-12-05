@@ -16,7 +16,7 @@ const feedback = require("./desktop-contract/feedback.cjs");
 const management = require("./desktop-contract/management.cjs");
 const cloud = require("./desktop-contract/cloud.cjs");
 const workspace = require("./desktop-contract/workspace.cjs");
-const libraryMedia = require("./desktop-contract/library-media.cjs");
+const libraryMedia = require("@areal/workbench/desktop-contract/library-media");
 const {
   commandDefinitions,
   commandSemantics,
@@ -159,10 +159,10 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * trajectory:TrajectoryRequest,feedback:import('./desktop-contract/feedback.cjs').Request<'feedback'>,
  * manage:import('./desktop-contract/management.cjs').ManagementRequest,
  * workspace:import('./desktop-contract/workspace.cjs').WorkspaceRequest,
- * library:import('./desktop-contract/library-media.cjs').LibraryRequest,
+ * library:import('@areal/workbench/desktop-contract/library-media').LibraryRequest,
  * cloud:import('./desktop-contract/cloud.cjs').SettingsRequest,
  * cloudSession:import('./desktop-contract/cloud.cjs').SessionRequest,
- * media:import('./desktop-contract/library-media.cjs').MediaRequest
+ * media:import('@areal/workbench/desktop-contract/library-media').MediaRequest
  * }} Requests */
 /** @template {string} N @typedef {N extends keyof Requests ? Requests[N] : never} CommandParams */
 /** @typedef {{[N in CommandName]:{name:N,request:CommandParams<N>}}[CommandName]} CommandInvocation */
@@ -192,10 +192,10 @@ function isCommandInvocation(invocation, options) {
  * : N extends 'feedback' ? import('./desktop-contract/feedback.cjs').Response<N,P>
  * : N extends 'manage' ? import('./desktop-contract/management.cjs').ManagementResponse<Extract<P,Requests['manage']>>
  * : N extends 'workspace' ? import('./desktop-contract/workspace.cjs').WorkspaceResponse<Extract<P,Requests['workspace']>>
- * : N extends 'library' ? import('./desktop-contract/library-media.cjs').LibraryState
+ * : N extends 'library' ? import('@areal/workbench/desktop-contract/library-media').LibraryState
  * : N extends 'cloud' ? import('./desktop-contract/cloud.cjs').SettingsResponse
  * : N extends 'cloudSession' ? import('./desktop-contract/cloud.cjs').SessionResponse<Extract<P,Requests['cloudSession']>>
- * : N extends 'media' ? import('./desktop-contract/library-media.cjs').MediaResponse<Extract<P,Requests['media']>> : never} CommandResponse */
+ * : N extends 'media' ? import('@areal/workbench/desktop-contract/library-media').MediaResponse<Extract<P,Requests['media']>> : never} CommandResponse */
 /** @typedef {{mode:'auto'}|{mode:'device',width:number,height:number}} PreviewViewport */
 /** @typedef {'setViewport'|'show'|'navigate'|'back'|'forward'|'reload'|'stop'|'state'|'external'|'devtools'|'openLink'|'release'|'claim'|'takeover'|'captureRegion'|'captureElement'|'selectElement'|'cancelElementSelection'|'checkElement'|'endRegion'|'beginStyleTrial'|'applyStyleTrial'|'undoStyleTrial'|'redoStyleTrial'|'styleTrialState'|'captureStyleTrialAfter'|'clearStyleTrial'|'newPage'|'selectPage'|'subscribe'|'unsubscribe'|'allowNextDownload'|'cancelFileHandoff'|'cancelDownload'|'authorizeFrameOrigin'|'reloadFrameOrigin'|'revokeFrameOrigin'} OwnedPreviewOperation */
 /** @typedef {{projectId:string,threadId:string,pageId?:string,captureId?:string,downloadId?:string,url?:string,userIntent?:boolean,visible?:boolean,bounds?:{x:number,y:number,width:number,height:number},[key:string]:unknown}} PreviewOwner */

@@ -4,7 +4,16 @@ const { test } = require("node:test");
 const { resolve, join } = require("node:path");
 const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { spawnSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
+// 暂存快照只有源码和已安装的依赖，在快照中构建本次待验证的解码器。
+const gui = resolve(__dirname, "..");
+execFileSync(
+  process.execPath,
+  [join(gui, "node_modules/vite-plus/bin/vp"), "run", "workbench-build"],
+  {
+    cwd: gui,
+  },
+);
 const {
   commandDefinitions,
   validateCommandResponse,

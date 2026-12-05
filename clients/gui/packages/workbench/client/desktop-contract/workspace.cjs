@@ -7,20 +7,20 @@ const {
   environmentDefinition,
   isWorktreeRequest,
   environmentAttempt,
-} = require("./workspace-worktrees.cjs");
+} = require("@areal/workbench/desktop-contract/workspace-worktrees");
 /** @typedef {{projectId:string} & ({operation:'list',path:string,showAll?:boolean}|{operation:'search',query:string}|{operation:'localDirectoryReference',path:string}|{operation:'read',path:string}|{operation:'save',path:string,text:string,revision:string}|{operation:'review',scope?:'task'|'uncommitted'|'unstaged'|'staged'|'branch'|'commit',ref?:string,summaryOnly?:boolean}|{operation:'reviewCommits'|'reviewBranches'|'status'|'info'|'gitState'}|{operation:'turnReview',threadId:string,turnId:string,itemId?:string}|{operation:'gitStage'|'gitUnstage',token:string}|{operation:'gitCommit',token:string,message:string}|{operation:'gitPush',token:string,remote:string,targetBranch:string})} FileRequest */
-/** @typedef {{operation:'worktreeList',projectId?:string}|{operation:'worktreeSettings',projectId?:string,worktreeRoot:string,branchPrefix:string,fetchBeforeCreate?:boolean,autoCleanup?:boolean,keepCount?:number,expectedRevision?:number}|({projectId:string}&({operation:'worktreeOptions',sourceRoot?:string}|{operation:'worktreeEnvironmentSave',environment:import('./workspace-worktrees.cjs').EnvironmentDefinition,expectedRevision:number}|{operation:'worktreeEnvironmentDelete',environmentId:string,expectedRevision:number}|{operation:'worktreeRead',requestId:string,snapshotOnly?:boolean}|{operation:'worktreeCancel',requestId:string,worktreeRequestId?:string}|{operation:'worktreeOpen',requestId:string}|{operation:'worktreeAction',requestId:string,worktreeRequestId:string,actionId:string}|{operation:'worktreeDelete',requestId:string,worktreeRequestId:string}|{operation:'worktreeCreate',requestId:string,source?:'head'|'branch',sourceRoot?:string,ref?:string,worktreeRoot?:string,branch?:string,branchPrefix?:string}))} WorktreeCommandRequest */
+/** @typedef {{operation:'worktreeList',projectId?:string}|{operation:'worktreeSettings',projectId?:string,worktreeRoot:string,branchPrefix:string,fetchBeforeCreate?:boolean,autoCleanup?:boolean,keepCount?:number,expectedRevision?:number}|({projectId:string}&({operation:'worktreeOptions',sourceRoot?:string}|{operation:'worktreeEnvironmentSave',environment:import('@areal/workbench/desktop-contract/workspace-worktrees').EnvironmentDefinition,expectedRevision:number}|{operation:'worktreeEnvironmentDelete',environmentId:string,expectedRevision:number}|{operation:'worktreeRead',requestId:string,snapshotOnly?:boolean}|{operation:'worktreeCancel',requestId:string,worktreeRequestId?:string}|{operation:'worktreeOpen',requestId:string}|{operation:'worktreeAction',requestId:string,worktreeRequestId:string,actionId:string}|{operation:'worktreeDelete',requestId:string,worktreeRequestId:string}|{operation:'worktreeCreate',requestId:string,source?:'head'|'branch',sourceRoot?:string,ref?:string,worktreeRoot?:string,branch?:string,branchPrefix?:string}))} WorktreeCommandRequest */
 /** @typedef {FileRequest|WorktreeCommandRequest} WorkspaceRequest */
 /** @typedef {{kind:'add'|'del'|'context'|'meta',text:string,oldLine:number|null,newLine:number|null}} ReviewLine */
 /** @typedef {{oldStart:number,oldLines:number,newStart:number,newLines:number,lines:ReviewLine[]}} ReviewHunk */
 /** @typedef {{path:string,additions:number,deletions:number,hunks:ReviewHunk[],binary:boolean,beforeText?:string,afterText?:string}} ReviewFile */
 /** @typedef {{root:string,head:string,base:string,diff:string,files:ReviewFile[],scope:string,token:string,reference?:{id:string,label:string}|null,dirty?:boolean,target?:string|null,branch?:string,targetDirty?:boolean,conflicts?:string[],turnId?:string,itemId?:string,notice?:string,unavailableFiles?:Array<{path:string,reason:string}>,git?:boolean,truncated?:boolean,inProgress?:boolean}} Review */
 /** @typedef {{worktreeRoot:string,branchPrefix:string,fetchBeforeCreate:boolean,autoCleanup:boolean,keepCount:number}} Settings */
-/** @typedef {{environments:import('./workspace-worktrees.cjs').EnvironmentDefinition[],environmentRevision:number}} EnvironmentStore */
+/** @typedef {{environments:import('@areal/workbench/desktop-contract/workspace-worktrees').EnvironmentDefinition[],environmentRevision:number}} EnvironmentStore */
 /** @typedef {{root:string,head:string,branch:string,staged:string[],unstaged:string[],remotes:string[],token:string}} GitState */
 /** @typedef {{directory:string,root:string,git:false}|{directory:string,root:string,branch:string,head:string,dirty:boolean,target?:string,base?:string,source?:string,sourceRef?:string|null,createdAt?:string}} WorkspaceInfo */
 /** @typedef {{root:string,head:string|null,branch:string|null,detached?:boolean,bare?:boolean,locked?:boolean,prunable?:boolean}} GitWorktree */
-/** @typedef {{settings:Settings,defaultRoot:string,revision:number,projects:Array<{id:string,root:string,name:string}&EnvironmentStore>,worktrees:Array<import('./workspace-worktrees.cjs').WorktreeOperation&{directory:string,branch:string,deleted:boolean}>}} WorktreeList */
+/** @typedef {{settings:Settings,defaultRoot:string,revision:number,projects:Array<{id:string,root:string,name:string}&EnvironmentStore>,worktrees:Array<import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation&{directory:string,branch:string,deleted:boolean}>}} WorktreeList */
 /** @typedef {{worktrees:GitWorktree[],branches:string[],settings:Settings,defaultRoot:string}&EnvironmentStore} WorktreeOptions */
 /** @typedef {{
  * localDirectoryReference:{path:string,name:string,type:'directory'},
@@ -30,9 +30,9 @@ const {
  * status:{available:boolean,entries:Array<{path:string,status:'U'|'C'|'D'|'R'|'A'|'M'}>},info:WorkspaceInfo,gitState:GitState,
  * gitStage:{applied:true},gitUnstage:{applied:true},gitCommit:{applied:true,head:string},gitPush:{applied:true,head:string,remote:string,targetBranch:string},
  * worktreeList:WorktreeList,worktreeSettings:Settings,worktreeOptions:WorktreeOptions,worktreeEnvironmentSave:EnvironmentStore,worktreeEnvironmentDelete:EnvironmentStore,
- * worktreeRead:import('./workspace-worktrees.cjs').WorktreeOperation|{state:'missing'},worktreeCreate:import('./workspace-worktrees.cjs').WorktreeOperation,
- * worktreeCancel:import('./workspace-worktrees.cjs').WorktreeOperation&{cancelResult?:'tooLate'},worktreeAction:import('./workspace-worktrees.cjs').EnvironmentAttempt|null,
- * worktreeDelete:import('./workspace-worktrees.cjs').WorktreeOperation,worktreeOpen:{projectId:string,root:string,threadId?:string,requestId?:string}
+ * worktreeRead:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation|{state:'missing'},worktreeCreate:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation,
+ * worktreeCancel:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation&{cancelResult?:'tooLate'},worktreeAction:import('@areal/workbench/desktop-contract/workspace-worktrees').EnvironmentAttempt|null,
+ * worktreeDelete:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation,worktreeOpen:{projectId:string,root:string,threadId?:string,requestId?:string}
  * }} WorkspaceResponseMap */
 /** @template {WorkspaceRequest} P @typedef {WorkspaceResponseMap[P['operation']]} WorkspaceResponse */
 /** @param {unknown} value @returns {value is string[]} */

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isLibraryRequest } from "@areal/workbench/desktop-contract/library-media";
 import { createRequire } from "node:module";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -313,13 +314,7 @@ test("IPC fields reject arbitrary file paths, malformed sources and incomplete p
     }),
     false,
   );
-  const library = require(
-    join(gui, "packages/workbench/client/desktop-contract/library-media.cjs"),
-  );
-  assert.equal(
-    library.isLibraryRequest({ operation: "settings", key: "snapShot", value: enabled }),
-    true,
-  );
+  assert.equal(isLibraryRequest({ operation: "settings", key: "snapShot", value: enabled }), true);
 });
 
 test("destroyed WebContents releases shortcut recording and permits application shutdown", async (t) => {

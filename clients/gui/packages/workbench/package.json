@@ -79,12 +79,14 @@
       "default": "./client/desktop-contract/management-tasks.cjs"
     },
     "./desktop-contract/workspace-worktrees": {
-      "types": "./client/desktop-contract/workspace-worktrees.cjs",
-      "default": "./client/desktop-contract/workspace-worktrees.cjs"
+      "types": "./client/desktop-contract/workspace-worktrees.ts",
+      "browser": "./client/desktop-contract/workspace-worktrees.ts",
+      "default": "./dist/desktop-contract/workspace-worktrees.js"
     },
     "./desktop-contract/library-media": {
-      "types": "./client/desktop-contract/library-media.cjs",
-      "default": "./client/desktop-contract/library-media.cjs"
+      "types": "./client/desktop-contract/library-media.ts",
+      "browser": "./client/desktop-contract/library-media.ts",
+      "default": "./dist/desktop-contract/library-media.js"
     },
     "./desktop-contract/management": {
       "types": "./client/desktop-contract/management.cjs",
@@ -123,7 +125,7 @@
     "pkijs": "3.4.1"
   },
   "scripts": {
-    "build": "esbuild client/history-projection.ts client/model-selection.ts --outdir=dist --format=esm --target=node22"
+    "build": "esbuild client/history-projection.ts client/model-selection.ts client/desktop-contract/workspace-worktrees.ts client/desktop-contract/library-media.ts --outdir=dist --format=esm --target=node22"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

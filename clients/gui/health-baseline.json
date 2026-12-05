@@ -13,7 +13,7 @@
   },
   "$revision": "0378a5253cc93b2915a7fa7f620ae836220d31e5",
   "productionCjsFiles": {
-    "value": 100,
+    "value": 98,
     "direction": "down",
     "owner": "app/src packages ../../schemas"
   },
@@ -412,7 +412,6 @@
     "packages/workbench/client/desktop-contract/desktop-control-resources.cjs": 306,
     "packages/workbench/client/desktop-contract/desktop-control.cjs": 409,
     "packages/workbench/client/desktop-contract/feedback.cjs": 136,
-    "packages/workbench/client/desktop-contract/library-media.cjs": 282,
     "packages/workbench/client/desktop-contract/management-context.cjs": 158,
     "packages/workbench/client/desktop-contract/management-mcp.cjs": 20,
     "packages/workbench/client/desktop-contract/management-tasks.cjs": 281,
@@ -423,7 +422,6 @@
     "packages/workbench/client/desktop-contract/shared.cjs": 684,
     "packages/workbench/client/desktop-contract/trajectory.cjs": 217,
     "packages/workbench/client/desktop-contract/transport.cjs": 281,
-    "packages/workbench/client/desktop-contract/workspace-worktrees.cjs": 280,
     "packages/workbench/client/desktop-contract/workspace.cjs": 402,
     "packages/workbench/client/model-selection.js": 1,
     "packages/workbench/client/state-projection.cjs": 0,

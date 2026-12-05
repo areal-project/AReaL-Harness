@@ -2264,8 +2264,15 @@ mod tests {
                 record(home.path(), request, "logical").unwrap()["deletion"]["stopReceipt"]["phase"],
                 phase
             );
-            let result = std::process::Command::new(&node).current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-                .arg("-e").arg("const fs=require('node:fs');const {readOperation}=require('./clients/gui/packages/workbench/client/desktop-contract/workspace-worktrees.cjs');readOperation(JSON.parse(fs.readFileSync(process.argv[1],'utf8')));").arg(path).output();
+            // Rust 分片单独运行，用包的源码导出读取同一解码器。
+            let result = std::process::Command::new(&node)
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../clients/gui/packages/workbench"))
+                .args(["--conditions=browser", "-e", r#"
+                    const { readOperation } = require("@areal/workbench/desktop-contract/workspace-worktrees");
+                    readOperation(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")));
+                "#])
+                .arg(path)
+                .output();
             match result {
                 Ok(output) => assert!(
                     output.status.success(),

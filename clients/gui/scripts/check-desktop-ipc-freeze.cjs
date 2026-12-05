@@ -7,11 +7,23 @@ const os = require("node:os");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const contract = "clients/gui/packages/workbench/client/desktop-contract.cjs";
-const modules = "clients/gui/packages/workbench/client";
+const workbench = "clients/gui/packages/workbench";
+const contract = `${workbench}/client/desktop-contract.cjs`;
 
 function registry(file) {
-  const definitions = require(file).commandDefinitions;
+  // 历史提交只有源码。两端都用各自的包导出装载实际桌面命令表。
+  const definitions = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        "--conditions=browser",
+        "-p",
+        "JSON.stringify(require(process.argv[1]).commandDefinitions)",
+        file,
+      ],
+      { encoding: "utf8" },
+    ),
+  );
   return new Map(
     Object.entries(definitions).map(([name, definition]) => {
       const semantics = definition[2];
@@ -37,10 +49,14 @@ function main() {
   if (base !== args[1]) throw new Error("Base must be an immutable commit SHA");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "areal-ipc-base-"));
   try {
-    const archive = execFileSync("git", ["archive", base, contract, modules], {
-      cwd: root,
-      maxBuffer: 32 * 1024 * 1024,
-    });
+    const archive = execFileSync(
+      "git",
+      ["archive", base, `${workbench}/client`, `${workbench}/package.json`],
+      {
+        cwd: root,
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
     const extract = spawnSync("tar", ["-xf", "-", "-C", temp], { input: archive });
     if (extract.status !== 0) throw new Error(`Cannot extract base contract: ${extract.stderr}`);
     const previous = registry(path.join(temp, contract));

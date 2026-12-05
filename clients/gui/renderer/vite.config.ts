@@ -119,7 +119,7 @@ export default defineConfig(({ mode }): UserConfig => ({
       "@areal/workbench/desktop-contract",
       // 拆分后的契约仍是 CommonJS；开发预览也要经过预打包才能使用具名导出。
       "@areal/workbench/desktop-contract/transport",
-      "@areal/workbench/desktop-contract/library-media",
+      "@areal/workbench/desktop-contract/generated/management-processes-protocol",
       "@areal/workbench/desktop-contract/conversation-history",
       "@areal/workbench/desktop-contract/conversation",
       "@areal/workbench/desktop-contract/management",

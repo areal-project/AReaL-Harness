@@ -1,26 +1,153 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("../core-model-contract.js");
-/** @typedef {{default:string,macos?:string,linux?:string}} EnvironmentScript */
-/** @typedef {{id:string,name:string,setup:EnvironmentScript,cleanup:EnvironmentScript,actions:Array<{id:string,name:string,script:EnvironmentScript}>}} EnvironmentDefinition */
-/** @typedef {{worktreeRoot:string,branchPrefix:string,fetchBeforeCreate:boolean,autoCleanup:boolean,keepCount:number}} WorktreeSettings */
-/** @typedef {Record<string,unknown> & {requestId?:string,projectId?:string,threadId?:string,sourceThreadId?:string,parentThreadId?:string,threadIds?:string[],logicalProjectId?:string,taskId?:string,executionProjectId?:string,operation?:string,source?:string,sourceRoot?:string,ref?:string,worktreeRoot?:string,branch?:string,branchPrefix?:string,worktree?:import('../desktop-contract.cjs').WorktreeSpec,environmentId?:string,environment?:EnvironmentDefinition,expectedRevision?:number,worktreeRequestId?:string,actionId?:string,automatic?:boolean,fetchBeforeCreate?:boolean,autoCleanup?:boolean,keepCount?:number}} WorktreeRequest */
-/** @typedef {Record<string,unknown> & {directory:string,branch:string,base:string,target:string,cwd?:string,requestId?:string,sourceCwd?:string,relativeCwd?:string,sourceHead?:string,source?:string,sourceRef?:string|null,commonDir?:string,copied?:string[],createdAt?:string}} WorktreeRecord */
-/** @typedef {'creating'|'created'|'binding'|'settingUp'|'ready'|'cancelled'|'failed'|'unknown'} WorktreeState */
-/** @typedef {{requestId:string,kind:'setup'|'cleanup'|'action',script:string,status:'running'|'unknown'|'succeeded'|'failed'|'cancelled',startedAt?:string,timeoutMs?:number,output?:string,actionId?:string,processId?:string,receipt?:import('./generated/management-processes-protocol.cjs').ResponseMap['processStart'],message?:string,terminateRequestId?:string,closeRequestId?:string,cursor?:string|null,outputTruncated?:boolean,runtime?:import('./generated/management-processes-protocol.cjs').ResponseMap['process']['runtime'],managed?:import('./generated/management-processes-protocol.cjs').ResponseMap['process']['process'],finishedAt?:string,exitCode?:number|null}} EnvironmentAttempt */
-/** @typedef {{requestId:string,status:'running'|'unknown'|'succeeded'|'blocked',blockers?:string[],stopRequestId?:string,stopReceipt?:import('./shared.cjs').LifecycleReceipt,result?:WorktreeRemoval}} DeletionAttempt */
-/** @typedef {Record<string,unknown> & {kind:'thread'|'checkout',requestId:string,projectId:string,parameters:WorktreeRequest,state:WorktreeState,events?:Array<{id:string,state:WorktreeState,time:string,message?:string}>,record?:WorktreeRecord,executionProjectId?:string,threadId?:string,sourceRoot?:string,environment?:EnvironmentDefinition,environmentRevision?:number,settings?:WorktreeSettings,intent?:string,createdAt?:string,automatic?:boolean,usesSource?:boolean,message?:string,setup?:EnvironmentAttempt,cleanup?:EnvironmentAttempt,actions?:Record<string,EnvironmentAttempt>,deletion?:DeletionAttempt,deleted?:boolean,deletedAt?:string}} WorktreeOperation */
-/** @typedef {{requestId:string,creationId:string,directory:string,branch:string,target:string,removed:boolean}} WorktreeRemoval */
-/** @param {unknown} value @returns {value is EnvironmentScript} */
-function environmentScript(value) {
+import { modelRecord } from "@areal/workbench/core-model-contract";
+import {
+  responses,
+  type ResponseMap,
+} from "@areal/workbench/desktop-contract/generated/management-processes-protocol";
+import {
+  isLifecycleReceipt,
+  type LifecycleReceipt,
+} from "@areal/workbench/desktop-contract/shared";
+import type { WorktreeSpec } from "../desktop-contract.cjs";
+
+export type EnvironmentScript = { default: string; macos?: string; linux?: string };
+export type EnvironmentDefinition = {
+  id: string;
+  name: string;
+  setup: EnvironmentScript;
+  cleanup: EnvironmentScript;
+  actions: Array<{ id: string; name: string; script: EnvironmentScript }>;
+};
+export type WorktreeSettings = {
+  worktreeRoot: string;
+  branchPrefix: string;
+  fetchBeforeCreate: boolean;
+  autoCleanup: boolean;
+  keepCount: number;
+};
+export type WorktreeRequest = Record<string, unknown> & {
+  requestId?: string;
+  projectId?: string;
+  threadId?: string;
+  sourceThreadId?: string;
+  parentThreadId?: string;
+  threadIds?: string[];
+  logicalProjectId?: string;
+  taskId?: string;
+  executionProjectId?: string;
+  operation?: string;
+  source?: string;
+  sourceRoot?: string;
+  ref?: string;
+  worktreeRoot?: string;
+  branch?: string;
+  branchPrefix?: string;
+  worktree?: WorktreeSpec;
+  environmentId?: string;
+  environment?: EnvironmentDefinition;
+  expectedRevision?: number;
+  worktreeRequestId?: string;
+  actionId?: string;
+  automatic?: boolean;
+  fetchBeforeCreate?: boolean;
+  autoCleanup?: boolean;
+  keepCount?: number;
+};
+export type WorktreeRecord = Record<string, unknown> & {
+  directory: string;
+  branch: string;
+  base: string;
+  target: string;
+  cwd?: string;
+  requestId?: string;
+  sourceCwd?: string;
+  relativeCwd?: string;
+  sourceHead?: string;
+  source?: string;
+  sourceRef?: string | null;
+  commonDir?: string;
+  copied?: string[];
+  createdAt?: string;
+};
+export type WorktreeState =
+  | "creating"
+  | "created"
+  | "binding"
+  | "settingUp"
+  | "ready"
+  | "cancelled"
+  | "failed"
+  | "unknown";
+export type EnvironmentAttempt = {
+  requestId: string;
+  kind: "setup" | "cleanup" | "action";
+  script: string;
+  status: "running" | "unknown" | "succeeded" | "failed" | "cancelled";
+  startedAt?: string;
+  timeoutMs?: number;
+  output?: string;
+  actionId?: string;
+  processId?: string;
+  receipt?: ResponseMap["processStart"];
+  message?: string;
+  terminateRequestId?: string;
+  closeRequestId?: string;
+  cursor?: string | null;
+  outputTruncated?: boolean;
+  runtime?: ResponseMap["process"]["runtime"];
+  managed?: ResponseMap["process"]["process"];
+  finishedAt?: string;
+  exitCode?: number | null;
+};
+export type DeletionAttempt = {
+  requestId: string;
+  status: "running" | "unknown" | "succeeded" | "blocked";
+  blockers?: string[];
+  stopRequestId?: string;
+  stopReceipt?: LifecycleReceipt;
+  result?: WorktreeRemoval;
+};
+export type WorktreeOperation = Record<string, unknown> & {
+  kind: "thread" | "checkout";
+  requestId: string;
+  projectId: string;
+  parameters: WorktreeRequest;
+  state: WorktreeState;
+  events?: Array<{ id: string; state: WorktreeState; time: string; message?: string }>;
+  record?: WorktreeRecord;
+  executionProjectId?: string;
+  threadId?: string;
+  sourceRoot?: string;
+  environment?: EnvironmentDefinition;
+  environmentRevision?: number;
+  settings?: WorktreeSettings;
+  intent?: string;
+  createdAt?: string;
+  automatic?: boolean;
+  usesSource?: boolean;
+  message?: string;
+  setup?: EnvironmentAttempt;
+  cleanup?: EnvironmentAttempt;
+  actions?: Record<string, EnvironmentAttempt>;
+  deletion?: DeletionAttempt;
+  deleted?: boolean;
+  deletedAt?: string;
+};
+export type WorktreeRemoval = {
+  requestId: string;
+  creationId: string;
+  directory: string;
+  branch: string;
+  target: string;
+  removed: boolean;
+};
+function environmentScript(value: unknown): value is EnvironmentScript {
   return (
     modelRecord(value) &&
     typeof value.default === "string" &&
     ["macos", "linux"].every((key) => value[key] === undefined || typeof value[key] === "string")
   );
 }
-/** @param {unknown} value @returns {value is EnvironmentDefinition} */
-function environmentDefinition(value) {
+export function environmentDefinition(value: unknown): value is EnvironmentDefinition {
   return (
     modelRecord(value) &&
     typeof value.id === "string" &&
@@ -37,8 +164,7 @@ function environmentDefinition(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is WorktreeSettings} */
-function worktreeSettings(value) {
+export function worktreeSettings(value: unknown): value is WorktreeSettings {
   return (
     modelRecord(value) &&
     typeof value.worktreeRoot === "string" &&
@@ -48,8 +174,7 @@ function worktreeSettings(value) {
     typeof value.keepCount === "number"
   );
 }
-/** @param {unknown} value @returns {value is WorktreeRecord} */
-function isWorktreeRecord(value) {
+export function isWorktreeRecord(value: unknown): value is WorktreeRecord {
   return (
     modelRecord(value) &&
     ["directory", "branch", "base", "target"].every((key) => typeof value[key] === "string") &&
@@ -68,13 +193,11 @@ function isWorktreeRecord(value) {
       (Array.isArray(value.copied) && value.copied.every((item) => typeof item === "string")))
   );
 }
-/** @param {unknown} value @returns {WorktreeRequest} */
-function readWorktreeRequest(value) {
+export function readWorktreeRequest(value: unknown): WorktreeRequest {
   if (!isWorktreeRequest(value)) throw new Error("工作树请求字段无效");
   return value;
 }
-/** @param {unknown} value @returns {value is WorktreeRequest} */
-function isWorktreeRequest(value) {
+export function isWorktreeRequest(value: unknown): value is WorktreeRequest {
   const worktree = modelRecord(value) && modelRecord(value.worktree) ? value.worktree : {};
   return (
     modelRecord(value) &&
@@ -118,8 +241,7 @@ function isWorktreeRequest(value) {
           value.worktree.mode === "worktree")))
   );
 }
-/** @param {unknown} value @returns {value is EnvironmentAttempt} */
-function environmentAttempt(value) {
+export function environmentAttempt(value: unknown): value is EnvironmentAttempt {
   return (
     modelRecord(value) &&
     ["requestId", "script"].every((key) => typeof value[key] === "string") &&
@@ -141,24 +263,20 @@ function environmentAttempt(value) {
     (value.cursor == null || typeof value.cursor === "string") &&
     (value.outputTruncated === undefined || typeof value.outputTruncated === "boolean") &&
     (value.exitCode == null || typeof value.exitCode === "number") &&
-    (value.receipt === undefined ||
-      require("./generated/management-processes-protocol.cjs").responses.processStart(
-        value.receipt,
-      )) &&
+    (value.receipt === undefined || responses.processStart(value.receipt)) &&
     (value.runtime === undefined ||
       value.runtime === null ||
-      require("./generated/management-processes-protocol.cjs").responses.processWait({
+      responses.processWait({
         timedOut: false,
         runtime: value.runtime,
       })) &&
     (value.managed === undefined ||
-      require("./generated/management-processes-protocol.cjs").responses.processes({
+      responses.processes({
         data: [value.managed],
       }))
   );
 }
-/** @param {unknown} value @returns {value is DeletionAttempt} */
-function deletionAttempt(value) {
+function deletionAttempt(value: unknown): value is DeletionAttempt {
   return (
     modelRecord(value) &&
     typeof value.requestId === "string" &&
@@ -168,18 +286,15 @@ function deletionAttempt(value) {
       (Array.isArray(value.blockers) &&
         value.blockers.every((item) => typeof item === "string"))) &&
     (value.stopRequestId === undefined || typeof value.stopRequestId === "string") &&
-    (value.stopReceipt === undefined ||
-      require("./shared.cjs").isLifecycleReceipt(value.stopReceipt)) &&
+    (value.stopReceipt === undefined || isLifecycleReceipt(value.stopReceipt)) &&
     (value.result === undefined || isWorktreeRemoval(value.result))
   );
 }
-/** @param {unknown} value @returns {WorktreeOperation} */
-function readOperation(value) {
+export function readOperation(value: unknown): WorktreeOperation {
   if (!isOperation(value)) throw new Error("工作树创建日志无效");
   return value;
 }
-/** @param {unknown} value @returns {value is WorktreeOperation} */
-function isOperation(value) {
+export function isOperation(value: unknown): value is WorktreeOperation {
   return (
     modelRecord(value) &&
     ["requestId", "projectId"].every((key) => typeof value[key] === "string") &&
@@ -219,23 +334,7 @@ function isOperation(value) {
   );
 }
 
-module.exports = {
-  environmentDefinition,
-  worktreeSettings,
-  isWorktreeRecord,
-  readWorktreeRequest,
-  isWorktreeRequest,
-  readOperation,
-  isOperation,
-  environmentAttempt,
-  isWorktreeRemoval,
-  readWorktreeRemoval,
-  readEnvironmentProcess,
-  readEnvironmentOutput,
-};
-
-/** @param {unknown} value @returns {value is WorktreeRemoval} */
-function isWorktreeRemoval(value) {
+export function isWorktreeRemoval(value: unknown): value is WorktreeRemoval {
   return (
     modelRecord(value) &&
     ["requestId", "creationId", "directory", "branch", "target"].every(
@@ -244,26 +343,20 @@ function isWorktreeRemoval(value) {
     typeof value.removed === "boolean"
   );
 }
-/** @param {unknown} value @returns {WorktreeRemoval} */
-function readWorktreeRemoval(value) {
+export function readWorktreeRemoval(value: unknown): WorktreeRemoval {
   if (!isWorktreeRemoval(value)) throw new Error("工作树删除回执结构无效");
   return value;
 }
-/** @param {unknown} value @returns {import('./generated/management-processes-protocol.cjs').ResponseMap['process']} */
-function readEnvironmentProcess(value) {
-  if (!require("./generated/management-processes-protocol.cjs").responses.process(value))
-    throw new Error("环境脚本运行状态无效");
+export function readEnvironmentProcess(value: unknown): ResponseMap["process"] {
+  if (!responses.process(value)) throw new Error("环境脚本运行状态无效");
   return value;
 }
-/** @param {unknown} value @returns {import('./generated/management-processes-protocol.cjs').ResponseMap['processOutput']} */
-function readEnvironmentOutput(value) {
-  if (!require("./generated/management-processes-protocol.cjs").responses.processOutput(value))
-    throw new Error("环境脚本输出页无效");
+export function readEnvironmentOutput(value: unknown): ResponseMap["processOutput"] {
+  if (!responses.processOutput(value)) throw new Error("环境脚本输出页无效");
   return value;
 }
 
-/** @param {unknown} value @returns {value is WorktreeState} */
-function worktreeState(value) {
+function worktreeState(value: unknown): value is WorktreeState {
   return (
     typeof value === "string" &&
     [

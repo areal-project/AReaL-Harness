@@ -174,7 +174,7 @@ export default defineConfig({
         cwd: "packages/workbench",
         cache: {
           input: [
-            { pattern: "packages/workbench/client/*.ts", base: "workspace" },
+            { pattern: "packages/workbench/client/**/*.ts", base: "workspace" },
             { pattern: "packages/workbench/package.json", base: "workspace" },
             { pattern: "pnpm-lock.yaml", base: "workspace" },
           ],

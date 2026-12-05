@@ -1,18 +1,104 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("../core-model-contract.js");
-const { environmentDefinition } = require("./workspace-worktrees.cjs");
-/** @typedef {{id:string,parentThreadId?:string,conversation?:{kind:string},name?:string,preview?:string,createdAt?:number,updatedAt?:number,desktop?:{archived:boolean}}} NavigationSummary */
-/** @typedef {{name?:string,worktreeEnvironments?:import("./workspace-worktrees.cjs").EnvironmentDefinition[],worktreeEnvironmentRevision?:number,title?:string,pinned?:boolean,sectionId?:string|null,unread?:boolean,completionId?:string,scheduledCompletionId?:string,hidden?:boolean,threadOrder?:string[],navigationSummaries?:NavigationSummary[]}} LibraryMetadata */
-/** @typedef {{projects:Record<string,LibraryMetadata>,threads:Record<string,LibraryMetadata>,projectOrder:string[],sections:Array<{id:string,title:string}>,sidebarThreadOrder:string[],sidebarRevision:number,settings:Record<string,unknown> & Partial<LibrarySettingValues> & {blockPrivatePreviewNetworks?:boolean,worktrees?:Partial<import("./workspace-worktrees.cjs").WorktreeSettings>,worktreeRevision?:number,projectlessDirectory?:string,browserLinkTarget?:'internal'|'external',browserLocalTarget?:'internal'|'external',browserFullAddress?:boolean}}} LibraryState */
-/** @typedef {{type:string,id?:string,projectId?:string,group?:string}} SidebarItem */
-/** @typedef {{projectId?:string,threadId?:string,title?:string,before?:string|null,sectionId?:string|null,hidden?:boolean,pinned?:boolean,read?:boolean,completionId?:string,key?:string,value?:unknown,order?:string[],source?:SidebarItem,target?:SidebarItem,anchor?:string|null,edge?:string,expectedSidebarRevision?:number} & ({operation:'dropSidebar',source:SidebarItem,target:SidebarItem,expectedSidebarRevision:number}|{operation:'renameProject',projectId:string,title:string}|{operation:'renameThread',projectId:string,threadId:string,title:string}|{operation:'pinThread',projectId:string,threadId:string,pinned:boolean}|{operation:'pinProject',projectId:string,pinned:boolean}|{operation:'createSection',title:string}|{operation:'renameSection',sectionId:string,title:string}|{operation:'removeSection'|'orderSection',sectionId:string}|{operation:'moveThread'|'orderThread'|'orderSidebarThread',projectId:string,threadId:string}|{operation:'moveProject'|'orderProject',projectId:string}|{operation:'readThread',projectId:string,threadId:string,read:boolean}|{operation:'markAllRead'}|{operation:'hideProject',projectId:string,hidden:boolean}|LibrarySettingRequest)} LibraryRequest */
-/** @param {unknown} value @returns {value is string[]} */
-function strings(value) {
+import { modelRecord } from "@areal/workbench/core-model-contract";
+import {
+  environmentDefinition,
+  type EnvironmentDefinition,
+  type WorktreeSettings,
+} from "@areal/workbench/desktop-contract/workspace-worktrees";
+import {
+  isSnapShotSettings,
+  type SnapShotSettings,
+} from "@areal/workbench/desktop-contract/snapshots";
+
+export type NavigationSummary = {
+  id: string;
+  parentThreadId?: string;
+  conversation?: { kind: string };
+  name?: string;
+  preview?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  desktop?: { archived: boolean };
+};
+export type LibraryMetadata = {
+  name?: string;
+  worktreeEnvironments?: EnvironmentDefinition[];
+  worktreeEnvironmentRevision?: number;
+  title?: string;
+  pinned?: boolean;
+  sectionId?: string | null;
+  unread?: boolean;
+  completionId?: string;
+  scheduledCompletionId?: string;
+  hidden?: boolean;
+  threadOrder?: string[];
+  navigationSummaries?: NavigationSummary[];
+};
+export type LibraryState = {
+  projects: Record<string, LibraryMetadata>;
+  threads: Record<string, LibraryMetadata>;
+  projectOrder: string[];
+  sections: Array<{ id: string; title: string }>;
+  sidebarThreadOrder: string[];
+  sidebarRevision: number;
+  settings: Record<string, unknown> &
+    Partial<LibrarySettingValues> & {
+      blockPrivatePreviewNetworks?: boolean;
+      worktrees?: Partial<WorktreeSettings>;
+      worktreeRevision?: number;
+      projectlessDirectory?: string;
+      browserLinkTarget?: "internal" | "external";
+      browserLocalTarget?: "internal" | "external";
+      browserFullAddress?: boolean;
+    };
+};
+export type SidebarItem = { type: string; id?: string; projectId?: string; group?: string };
+export type LibraryRequest = {
+  projectId?: string;
+  threadId?: string;
+  title?: string;
+  before?: string | null;
+  sectionId?: string | null;
+  hidden?: boolean;
+  pinned?: boolean;
+  read?: boolean;
+  completionId?: string;
+  key?: string;
+  value?: unknown;
+  order?: string[];
+  source?: SidebarItem;
+  target?: SidebarItem;
+  anchor?: string | null;
+  edge?: string;
+  expectedSidebarRevision?: number;
+} & (
+  | {
+      operation: "dropSidebar";
+      source: SidebarItem;
+      target: SidebarItem;
+      expectedSidebarRevision: number;
+    }
+  | { operation: "renameProject"; projectId: string; title: string }
+  | { operation: "renameThread"; projectId: string; threadId: string; title: string }
+  | { operation: "pinThread"; projectId: string; threadId: string; pinned: boolean }
+  | { operation: "pinProject"; projectId: string; pinned: boolean }
+  | { operation: "createSection"; title: string }
+  | { operation: "renameSection"; sectionId: string; title: string }
+  | { operation: "removeSection" | "orderSection"; sectionId: string }
+  | {
+      operation: "moveThread" | "orderThread" | "orderSidebarThread";
+      projectId: string;
+      threadId: string;
+    }
+  | { operation: "moveProject" | "orderProject"; projectId: string }
+  | { operation: "readThread"; projectId: string; threadId: string; read: boolean }
+  | { operation: "markAllRead" }
+  | { operation: "hideProject"; projectId: string; hidden: boolean }
+  | LibrarySettingRequest
+);
+function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
-/** @param {unknown} value @returns {value is LibraryMetadata} */
-function metadata(value) {
+function metadata(value: unknown): value is LibraryMetadata {
   return (
     modelRecord(value) &&
     ["name", "title", "completionId", "scheduledCompletionId"].every(
@@ -33,8 +119,7 @@ function metadata(value) {
         value.navigationSummaries.every(navigationSummary)))
   );
 }
-/** @param {unknown} value @returns {value is NavigationSummary} */
-function navigationSummary(value) {
+function navigationSummary(value: unknown): value is NavigationSummary {
   return (
     modelRecord(value) &&
     typeof value.id === "string" &&
@@ -50,15 +135,13 @@ function navigationSummary(value) {
       (modelRecord(value.desktop) && typeof value.desktop.archived === "boolean"))
   );
 }
-/** @param {unknown} raw @param {LibraryState} defaults @returns {LibraryState} */
-function readLibraryState(raw, defaults) {
+export function readLibraryState(raw: unknown, defaults: LibraryState): LibraryState {
   if (!modelRecord(raw)) throw new Error("无效侧栏整理记录");
   const value = { ...defaults, ...raw };
   if (!isLibraryState(value)) throw new Error("无效侧栏整理记录");
   return value;
 }
-/** @param {unknown} value @returns {value is LibraryState} */
-function isLibraryState(value) {
+export function isLibraryState(value: unknown): value is LibraryState {
   return (
     modelRecord(value) &&
     modelRecord(value.projects) &&
@@ -102,8 +185,7 @@ function isLibraryState(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is SidebarItem} */
-function sidebarItem(value) {
+function sidebarItem(value: unknown): value is SidebarItem {
   return (
     modelRecord(value) &&
     typeof value.type === "string" &&
@@ -112,13 +194,11 @@ function sidebarItem(value) {
     )
   );
 }
-/** @param {unknown} value @returns {LibraryRequest} */
-function readLibraryRequest(value) {
+export function readLibraryRequest(value: unknown): LibraryRequest {
   if (!isLibraryRequest(value)) throw new Error("无效整理操作");
   return value;
 }
-/** @param {unknown} value @returns {value is LibraryRequest} */
-function isLibraryRequest(value) {
+export function isLibraryRequest(value: unknown): value is LibraryRequest {
   return (
     modelRecord(value) &&
     libraryOperation(value) &&
@@ -139,12 +219,45 @@ function isLibraryRequest(value) {
   );
 }
 
-/** @typedef {{snapShot:import("./snapshots.cjs").SnapShotSettings,showPinned:boolean,showCompleted:boolean,permissionNotifications:boolean,questionNotifications:boolean,preventSleep:boolean,showInMenuBar:boolean,betaUpdates:boolean,terminalInheritSystemProfile:boolean,hardwareAcceleration:boolean,taskNotifications:boolean,browserFullAddress:boolean,terminalFontFamily:string,httpProxy:string,httpProxyNoProxy:string,httpProxyCaCertPath:string,busyEnter:'queue'|'steer',sidebarSort:'manual'|'updated_at'|'priority',sidebarSortChats:'manual'|'updated_at'|'priority',sidebarSortProjects:'manual'|'updated_at'|'priority',sidebarSortPinned:'manual'|'updated_at'|'priority',turnNotifications:'always'|'unfocused'|'never',notificationSound:'default'|'silent',fileOpenTarget:'system'|'finder'|'zed'|'vscode'|'cursor',browserLinkTarget:'internal'|'external',browserLocalTarget:'internal'|'external'}} LibrarySettingValues */
-/** @typedef {{[K in keyof LibrarySettingValues]:{operation:'settings',key:K,value:LibrarySettingValues[K],order?:string[]}}[keyof LibrarySettingValues]} LibrarySettingRequest */
-/** @typedef {'snapShot'|'showPinned'|'showCompleted'|'busyEnter'|'sidebarSort'|'sidebarSortChats'|'sidebarSortProjects'|'sidebarSortPinned'|'turnNotifications'|'permissionNotifications'|'questionNotifications'|'notificationSound'|'preventSleep'|'showInMenuBar'|'betaUpdates'|'fileOpenTarget'|'terminalInheritSystemProfile'|'hardwareAcceleration'|'taskNotifications'|'browserLinkTarget'|'browserLocalTarget'|'browserFullAddress'|'terminalFontFamily'|'httpProxy'|'httpProxyNoProxy'|'httpProxyCaCertPath'} LibrarySettingKey */
-/** @typedef {string|boolean} LibrarySettingValue */
-/** @param {Record<string,unknown>} value */
-function libraryOperation(value) {
+export type LibrarySettingValues = {
+  snapShot: SnapShotSettings;
+  showPinned: boolean;
+  showCompleted: boolean;
+  permissionNotifications: boolean;
+  questionNotifications: boolean;
+  preventSleep: boolean;
+  showInMenuBar: boolean;
+  betaUpdates: boolean;
+  terminalInheritSystemProfile: boolean;
+  hardwareAcceleration: boolean;
+  taskNotifications: boolean;
+  browserFullAddress: boolean;
+  terminalFontFamily: string;
+  httpProxy: string;
+  httpProxyNoProxy: string;
+  httpProxyCaCertPath: string;
+  busyEnter: "queue" | "steer";
+  sidebarSort: "manual" | "updated_at" | "priority";
+  sidebarSortChats: "manual" | "updated_at" | "priority";
+  sidebarSortProjects: "manual" | "updated_at" | "priority";
+  sidebarSortPinned: "manual" | "updated_at" | "priority";
+  turnNotifications: "always" | "unfocused" | "never";
+  notificationSound: "default" | "silent";
+  fileOpenTarget: "system" | "finder" | "zed" | "vscode" | "cursor";
+  browserLinkTarget: "internal" | "external";
+  browserLocalTarget: "internal" | "external";
+};
+export type LibrarySettingRequest = {
+  [K in keyof LibrarySettingValues]: {
+    operation: "settings";
+    key: K;
+    value: LibrarySettingValues[K];
+    order?: string[];
+  };
+}[keyof LibrarySettingValues];
+export type LibrarySettingKey = keyof LibrarySettingValues;
+export type LibrarySettingValue = string | boolean;
+function libraryOperation(value: Record<string, unknown>) {
   const required = {
     dropSidebar: ["source", "target", "expectedSidebarRevision"],
     renameProject: ["projectId", "title"],
@@ -174,9 +287,8 @@ function libraryOperation(value) {
     (typeof value.key === "string" && librarySetting(value.key, value.value))
   );
 }
-/** @param {string} key @param {unknown} value */
-function librarySetting(key, value) {
-  if (key === "snapShot") return require("./snapshots.cjs").isSnapShotSettings(value);
+function librarySetting(key: string, value: unknown) {
+  if (key === "snapShot") return isSnapShotSettings(value);
   const kind = Object.entries(librarySettingKinds).find(([name]) => name === key)?.[1];
   return Array.isArray(kind)
     ? kind.some((candidate) => candidate === value)
@@ -184,11 +296,21 @@ function librarySetting(key, value) {
       ? typeof value === "string"
       : kind === "boolean" && typeof value === "boolean";
 }
-/** @typedef {{uri:string,mimeType:string,sizeBytes:number}} MediaReference */
-/** @typedef {{projectId:string,threadId:string} & ({operation:'list'}|{operation:'read',uri:string}|{operation:'release',uri:string,requestId?:string}|{operation:'upload',bytes:Uint8Array,mime:string})} MediaRequest */
-/** @template {MediaRequest} P @typedef {P extends {operation:'list'} ? {uploads:MediaReference[],archived:boolean} : P extends {operation:'read'} ? {bytes:Uint8Array,mime:string|null} : P extends {operation:'release'} ? {released:true} : MediaReference} MediaResponse */
-/** @param {unknown} value @returns {value is MediaReference} */
-function mediaReference(value) {
+export type MediaReference = { uri: string; mimeType: string; sizeBytes: number };
+export type MediaRequest = { projectId: string; threadId: string } & (
+  | { operation: "list" }
+  | { operation: "read"; uri: string }
+  | { operation: "release"; uri: string; requestId?: string }
+  | { operation: "upload"; bytes: Uint8Array; mime: string }
+);
+export type MediaResponse<P extends MediaRequest> = P extends { operation: "list" }
+  ? { uploads: MediaReference[]; archived: boolean }
+  : P extends { operation: "read" }
+    ? { bytes: Uint8Array; mime: string | null }
+    : P extends { operation: "release" }
+      ? { released: true }
+      : MediaReference;
+export function mediaReference(value: unknown): value is MediaReference {
   return (
     modelRecord(value) &&
     typeof value.uri === "string" &&
@@ -198,8 +320,7 @@ function mediaReference(value) {
     value.sizeBytes >= 0
   );
 }
-/** @param {unknown} value @returns {value is MediaRequest} */
-function isMediaRequest(value) {
+export function isMediaRequest(value: unknown): value is MediaRequest {
   if (
     !modelRecord(value) ||
     typeof value.projectId !== "string" ||
@@ -218,13 +339,11 @@ function isMediaRequest(value) {
     typeof value.mime === "string"
   );
 }
-/** @param {unknown} value @returns {MediaRequest} */
-function readMediaRequest(value) {
+export function readMediaRequest(value: unknown): MediaRequest {
   if (!isMediaRequest(value)) throw new Error("附件请求结构无效");
   return value;
 }
-/** @param {MediaRequest} request @param {unknown} value */
-function validateMediaResponse(request, value) {
+export function validateMediaResponse(request: MediaRequest, value: unknown) {
   const valid =
     request.operation === "upload"
       ? mediaReference(value)
@@ -240,16 +359,6 @@ function validateMediaResponse(request, value) {
             typeof value.archived === "boolean";
   if (!valid) throw new Error("附件响应结构无效");
 }
-module.exports = {
-  isLibraryState,
-  readLibraryState,
-  readLibraryRequest,
-  isLibraryRequest,
-  isMediaRequest,
-  readMediaRequest,
-  validateMediaResponse,
-  mediaReference,
-};
 
 const librarySettingKinds = {
   showPinned: "boolean",

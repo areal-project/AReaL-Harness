@@ -15,6 +15,8 @@ test("desktop IPC freeze compares the actual base registry", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "areal-ipc-test-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.cpSync(path.join(source, client), path.join(root, client), { recursive: true });
+  const manifest = "clients/gui/packages/workbench/package.json";
+  fs.copyFileSync(path.join(source, manifest), path.join(root, manifest));
   fs.mkdirSync(path.join(root, "clients/gui/scripts"), { recursive: true });
   fs.copyFileSync(path.join(source, script), path.join(root, script));
   const git = (...args) =>
