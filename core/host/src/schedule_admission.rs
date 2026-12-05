@@ -1029,6 +1029,7 @@ async fn directory_admission_inner<R: AdmissionRpc>(
     own_preparation: Option<&str>,
 ) -> Result<()> {
     let root = workspace_root(workspace(project)).await?;
+    let author_project_id = project.legacy_project_id.as_str();
     let checkout_peers = checkout_peers(project, peers, &root, exclusive).await?;
     let check_catalogs = async || -> Result<()> {
         for owner in std::iter::once(project).chain(checkout_peers.iter().copied()) {
@@ -1114,7 +1115,8 @@ async fn directory_admission_inner<R: AdmissionRpc>(
                 .write(true)
                 .mode(0o600)
                 .open(&temporary)?;
-            let mut value = json!({"version":1,"root":root,"projectId":project.legacy_project_id,"sessionId":session});
+            let mut value =
+                json!({"version":1,"root":root,"projectId":author_project_id,"sessionId":session});
             if let Some(claim) = creation {
                 value["requestId"] = json!(claim.request_id);
                 value["creationDigest"] = json!(claim.digest);
@@ -1137,10 +1139,10 @@ async fn directory_admission_inner<R: AdmissionRpc>(
         }
     }
     ensure!(
-        author
-            .is_some_and(|author| author.session_id == session
-                && creation.is_none_or(|claim| author.project_id == project.legacy_project_id
-                    && claim.matches(&author))),
+        author.is_some_and(|author| author.session_id == session
+            && creation.is_none_or(
+                |claim| author.project_id == author_project_id && claim.matches(&author)
+            )),
         reject("此执行目录已保留给另一个会话及其后台任务")
     );
     Ok(())
