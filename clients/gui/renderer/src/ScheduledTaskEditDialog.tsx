@@ -84,9 +84,7 @@ export function ScheduledTaskDialog({
   );
   const [advanced, setAdvanced] = useState(false);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
-  const [model, setModel] = useState<string>(() =>
-    task?.model ? modelKey(task.model) : "default",
-  );
+  const [model, setModel] = useState<string>(() => (task?.model ? modelKey(task.model) : ""));
   const [effort, setEffort] = useState<string>(task?.parameters?.reasoningEffort ?? "default");
   const [newThread, setNewThread] = useState(editing && task.delivery !== "thread");
   const [saving, setSaving] = useState(false),
@@ -96,14 +94,28 @@ export function ScheduledTaskDialog({
     void action("projectless", { operation: "catalog" })
       .then((value) => {
         if (!live) return;
-        const data = ((value as Data)?.models ?? []) as CatalogModel[];
-        setModels(data.filter((entry) => entry.available && entry.providerId));
-        // 新建时把当前默认模型直接填进来，创建即固定。
-        if (!task) {
-          const current = data.find((entry) => entry.isDefault && entry.providerId);
-          if (current) {
-            setModel(modelKey(current));
-            setEffort(current.parameters?.reasoningEffort ?? "default");
+        const catalog = value as Data;
+        const data = ((catalog?.models ?? []) as CatalogModel[]).filter(
+          (entry) => entry.available && entry.providerId,
+        );
+        setModels(data);
+        // 定时任务显式绑定模型：新建（或未绑定模型的旧任务）按上次受理模型 > 首个可用模型预填，不再跟随全局默认。
+        if (!task?.model) {
+          const last = catalog?.lastAcceptedModel;
+          const remembered = last
+            ? data.find(
+                (entry) =>
+                  entry.providerId === last.model?.providerId && entry.modelId === last.modelId,
+              )
+            : undefined;
+          const initial = remembered ?? data[0];
+          if (initial) {
+            setModel(modelKey(initial));
+            setEffort(
+              (remembered ? last?.reasoningEffort : undefined) ??
+                initial.parameters?.reasoningEffort ??
+                "default",
+            );
           }
         }
       })
@@ -119,6 +131,11 @@ export function ScheduledTaskDialog({
     const scheduleV2 = scheduleIntent(form, task ?? {});
     if (!objective || !scheduleV2) {
       setError(t("operations.schedules.invalidEdit"));
+      return;
+    }
+    if (!selected?.providerId) {
+      setAdvanced(true);
+      setError(t("operations.schedules.modelRequired"));
       return;
     }
     setSaving(true);
@@ -318,14 +335,11 @@ export function ScheduledTaskDialog({
                     <SelectValue>
                       {(value: string) =>
                         models?.find((entry) => modelKey(entry) === value)?.displayName ??
-                        t("operations.schedules.modelDefault")
+                        t("operations.schedules.chooseModel")
                       }
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="default">
-                      {t("operations.schedules.modelDefault")}
-                    </SelectItem>
                     {(models ?? []).map((entry) => (
                       <SelectItem key={modelKey(entry)} value={modelKey(entry)}>
                         {entry.displayName}

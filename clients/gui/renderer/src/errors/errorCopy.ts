@@ -100,6 +100,8 @@ export const ERROR_CODES = {
   storageAuthorizationRequired: { action: "none", retryable: false },
   storageMissing: { action: "none", retryable: false },
   storageLocked: { action: "retry", retryable: true },
+  storageTimeout: { action: "retry", retryable: true },
+  envelopeCorrupted: { action: "none", retryable: false },
   credentialHostRestartRequired: { action: "none", retryable: false },
   remoteCredentialUnreadable: { action: "none", retryable: false },
   remoteStateUnavailable: { action: "retry", retryable: true },

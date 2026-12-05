@@ -1,0 +1,426 @@
+use super::*;
+use anyhow::Context;
+use std::collections::BTreeSet;
+use std::fs::File;
+
+#[derive(Serialize, Deserialize)]
+struct ResetPlan {
+    #[serde(default)]
+    completed: bool,
+    missing_master: bool,
+    entries: BTreeSet<String>,
+    slots: Vec<ResetSlot>,
+}
+#[derive(Serialize, Deserialize)]
+struct ResetSlot {
+    slot: Slot,
+    revision: u64,
+    entry: String,
+}
+
+impl Vault {
+    pub(crate) fn reset_plan_path(&self, scope: &str, command: &str) -> PathBuf {
+        self.home
+            .join("host/vault-resets")
+            .join(scope)
+            .join(format!("{command}.json"))
+    }
+
+    fn reset_files(&self) -> (&str, &str) {
+        #[cfg(test)]
+        if self.isolated_files {
+            return ("vault", "json");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            ("vault-sealed", "bin")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            ("vault", "json")
+        }
+    }
+
+    fn missing_master(&self) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        if self.reset_files().0 == "vault-sealed"
+            && crate::credential_io::sealed_credentials_exist(&self.home)?
+        {
+            let owner = self.owner.lock().unwrap().clone();
+            let authority = self.authority.lock().unwrap().clone();
+            return match crate::credential_io::execute_with_cancel(
+                owner.as_deref(),
+                authority.as_ref(),
+                crate::credential_io::Request::CheckMaster,
+                Some(&self.closing),
+            ) {
+                Ok(_) => Ok(false),
+                Err(cause)
+                    if cause
+                        .downcast_ref::<wire::Error>()
+                        .is_some_and(|e| e.code == "storageMissing") =>
+                {
+                    Ok(true)
+                }
+                Err(cause) => Err(cause),
+            };
+        }
+        // 文件后端没有共享主密钥，单条读失败不能作为全库损坏证据。
+        Ok(false)
+    }
+
+    fn plan_reset(&self, owners: Vec<(Slot, Option<Receipt>)>, global: bool) -> Result<ResetPlan> {
+        let mut plan = ResetPlan {
+            completed: false,
+            missing_master: global,
+            entries: BTreeSet::new(),
+            slots: vec![],
+        };
+        if owners.is_empty() && !global {
+            return Ok(plan);
+        }
+        let mut slots = BTreeMap::new();
+        for (slot, seed) in owners {
+            slots.insert(self.state_path(&slot)?, (slot, seed));
+        }
+        if global {
+            let (dir, ext) = self.reset_files();
+            for entry in std::fs::read_dir(self.home.join("host").join(dir))? {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == ext) {
+                    let id = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .context("invalid sealed credential filename")?;
+                    wire::request_id(id)?;
+                    plan.entries.insert(id.into());
+                }
+            }
+            let migration = Migration::new(&self.home)?;
+            for seed in migration.reset_seeds()? {
+                if seed.slot == Slot::RemoteIdentity {
+                    ensure!(
+                        !plan.entries.contains(&seed.entry_id),
+                        error("storageMissing", "remote credentials require recovery")
+                    );
+                } else {
+                    slots
+                        .entry(self.state_path(&seed.slot)?)
+                        .or_insert((seed.slot.clone(), Some(seed)));
+                }
+            }
+            // Remote 有独立的回执与配对状态；该所有者尚在引用的密文须保留。
+            let remote = storage::read_json::<Value>(&self.home.join("host/remote-state.json"))?;
+            ensure!(
+                !remote.is_some_and(|r| r["entryId"]
+                    .as_str()
+                    .is_some_and(|id| plan.entries.contains(id))),
+                error("storageMissing", "remote credentials require recovery")
+            );
+            for path in storage::json_records(&self.home.join("host/remote-operations"), false)? {
+                let op: Value = storage::read(&path)?;
+                ensure!(
+                    op["state"] != "acceptedPending",
+                    error("operationPending", "remote credential write pending")
+                );
+            }
+            for path in storage::json_records(&self.home.join("host/vault-slots"), false)? {
+                let state: SlotState = storage::read(&path)?;
+                ensure!(
+                    path == self.state_path(&state.slot)?,
+                    "vault slot metadata mismatch"
+                );
+                slots.entry(path).or_insert((state.slot, None));
+            }
+        }
+        self.check_reset_pending(&slots.keys().cloned().collect(), global)?;
+        let mut states = Vec::new();
+        for (path, (slot, seed)) in slots {
+            // 空槽不需要为只读检查创建文件。
+            let mut state = storage::read_json::<SlotState>(&path)?.unwrap_or_else(|| SlotState {
+                slot: slot.clone(),
+                revision: seed.as_ref().map_or(0, |r| r.revision),
+                entry_id: seed.map(|r| r.entry_id),
+                receipt: None,
+            });
+            ensure!(state.slot == slot, "vault slot metadata mismatch");
+            self.recover_for_write(&mut state)?;
+            if let Some(entry) = state.entry_id {
+                wire::request_id(&entry)?;
+                states.push(ResetSlot {
+                    slot,
+                    revision: state.revision,
+                    entry,
+                });
+            }
+        }
+        // 已证实缺失主密钥的密文无需再解密；旧钥匙串项仍按单条结果处理。
+        let ids: Vec<_> = states
+            .iter()
+            .filter(|s| !plan.entries.contains(&s.entry))
+            .map(|s| s.entry.clone())
+            .collect();
+        let mut clear = plan.entries.clone();
+        if !ids.is_empty() {
+            let mut batch = self.without_interaction(|v| v.read_entries_batch(&ids, true))?;
+            for entry in ids.into_iter().collect::<BTreeSet<_>>() {
+                match batch
+                    .remove(&entry)
+                    .context("missing credential batch result")?
+                {
+                    Ok(Some(_)) => continue,
+                    Ok(None) => {}
+                    Err(e)
+                        if e.downcast_ref::<wire::Error>().is_some_and(|e| {
+                            matches!(e.code, "storageMissing" | "envelopeCorrupted")
+                        }) => {}
+                    Err(e) => return Err(e),
+                }
+                let (dir, ext) = self.reset_files();
+                if self
+                    .home
+                    .join("host")
+                    .join(dir)
+                    .join(format!("{entry}.{ext}"))
+                    .try_exists()?
+                {
+                    plan.entries.insert(entry.clone());
+                }
+                clear.insert(entry);
+            }
+        }
+        plan.slots = states
+            .into_iter()
+            .filter(|s| clear.contains(&s.entry))
+            .collect();
+        ensure!(
+            plan.slots.iter().all(|s| s.revision < u64::MAX),
+            "vault revision exhausted"
+        );
+        Ok(plan)
+    }
+
+    fn require_no_unfinished_reset(&self) -> Result<()> {
+        let scopes = match std::fs::read_dir(self.home.join("host/vault-resets")) {
+            Ok(scopes) => scopes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        for scope in scopes {
+            for path in storage::json_records(&scope?.path(), false)? {
+                let plan = storage::read_json::<ResetPlan>(&path)?;
+                ensure!(
+                    plan.is_some_and(|plan| plan.completed),
+                    error("storageBusy", "another credential reset must finish first")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn check_reset_pending(&self, slots: &BTreeSet<PathBuf>, global: bool) -> Result<()> {
+        for path in storage::json_records(&self.home.join("host/vault-operations"), false)? {
+            let op: Value = storage::read(&path)?;
+            if op["state"] == "acceptedPending" {
+                let slot: Slot = serde_json::from_value(op["slot"].clone())?;
+                ensure!(
+                    !global && !slots.contains(&self.state_path(&slot)?),
+                    error("operationPending", "credential write pending")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_reset(&self, plan: &ResetPlan, scope: &str, command: &str) -> Result<usize> {
+        let (dir, ext) = self.reset_files();
+        let host = self.home.join("host");
+        let live = host.join(dir);
+        let archive = host
+            .join(format!("{dir}-archived"))
+            .join(scope)
+            .join(command);
+        self.check_reset_pending(
+            &plan
+                .slots
+                .iter()
+                .map(|t| self.state_path(&t.slot))
+                .collect::<Result<_>>()?,
+            false,
+        )?;
+        let mut states = Vec::new();
+        for target in &plan.slots {
+            let mut state = storage::read_json::<SlotState>(&self.state_path(&target.slot)?)?
+                .unwrap_or_else(|| SlotState {
+                    slot: target.slot.clone(),
+                    entry_id: Some(target.entry.clone()),
+                    revision: target.revision,
+                    receipt: None,
+                });
+            ensure!(state.slot == target.slot, "vault slot metadata mismatch");
+            self.recover_for_write(&mut state)?;
+            if state.revision == target.revision {
+                ensure!(
+                    state.entry_id.as_ref() == Some(&target.entry),
+                    "reset slot changed"
+                );
+                state.entry_id = None;
+                state.receipt = None;
+                state.revision = target
+                    .revision
+                    .checked_add(1)
+                    .context("vault revision exhausted")?;
+                states.push(state);
+            } else {
+                ensure!(
+                    state.revision > target.revision
+                        && state.entry_id.as_ref() != Some(&target.entry),
+                    "reset slot revision changed"
+                );
+            }
+        }
+        if !plan.entries.is_empty() {
+            durable_directory(&host, &archive)?;
+            for entry in &plan.entries {
+                wire::request_id(entry)?;
+                let filename = format!("{entry}.{ext}");
+                let destination = archive.join(&filename);
+                let source = live.join(filename);
+                if destination.try_exists()? {
+                    ensure!(
+                        destination.is_file() && !source.try_exists()?,
+                        "credential archive conflicts with source"
+                    );
+                } else {
+                    std::fs::rename(source, destination)?;
+                }
+            }
+            File::open(&archive)?.sync_all()?;
+            File::open(live)?.sync_all()?;
+        }
+        for state in states {
+            self.save_state(&state)?;
+        }
+        self.provider_reads.lock().unwrap().clear();
+        Ok(plan.entries.len())
+    }
+
+    pub(crate) async fn reset_provider_storage(
+        &self,
+        source: &str,
+        references: &[String],
+        scope: &str,
+        command: &str,
+        migration: &Migration,
+    ) -> Result<usize> {
+        wire::request_id(source)?;
+        wire::request_id(command)?;
+        let path = self.reset_plan_path(scope, command);
+        let mut owners = vec![];
+        if !path.try_exists()? {
+            for reference in references {
+                let slot = Slot::ProviderCredential {
+                    source_id: source.into(),
+                    reference: reference.clone(),
+                };
+                let seed = migration.vault_seed(&slot)?;
+                owners.push((slot, seed));
+            }
+        }
+        let scope = scope.to_owned();
+        let command = command.to_owned();
+        self.run_locked(json!({"reset":command}), true, move |worker| {
+            let unknown = || anyhow::anyhow!("SUBMISSION_UNKNOWN");
+            let mut plan = match storage::read_json::<ResetPlan>(&path).map_err(|_| unknown())? {
+                Some(plan) if plan.completed => return Ok(plan.entries.len()),
+                Some(plan) => {
+                    // 中断期间用户可能恢复了原钥匙串。再次移动剩余密文前重新证明主密钥缺失。
+                    if plan.missing_master {
+                        let (dir, ext) = worker.reset_files();
+                        for entry in &plan.entries {
+                            wire::request_id(entry).map_err(|_| unknown())?;
+                            if worker
+                                .home
+                                .join("host")
+                                .join(dir)
+                                .join(format!("{entry}.{ext}"))
+                                .try_exists()
+                                .map_err(|_| unknown())?
+                            {
+                                ensure!(worker.missing_master().map_err(|_| unknown())?, unknown());
+                                break;
+                            }
+                        }
+                    }
+                    plan
+                }
+                None => {
+                    worker.require_no_unfinished_reset()?;
+                    let plan = worker.plan_reset(owners, worker.missing_master()?)?;
+                    if plan.slots.is_empty() && plan.entries.is_empty() {
+                        return Ok(0);
+                    }
+                    durable_directory(&worker.home.join("host"), path.parent().unwrap())
+                        .map_err(|_| unknown())?;
+                    storage::write(&path, &plan).map_err(|_| unknown())?;
+                    plan
+                }
+            };
+            let archived = worker
+                .finish_reset(&plan, &scope, &command)
+                .map_err(|_| unknown())?;
+            plan.completed = true;
+            storage::write(&path, &plan).map_err(|_| unknown())?;
+            Ok(archived)
+        })
+        .await
+    }
+}
+
+fn durable_directory(host: &Path, directory: &Path) -> Result<()> {
+    storage::private_dir(directory)?;
+    for parent in directory.ancestors().skip(1) {
+        File::open(parent)?.sync_all()?;
+        if parent == host {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_storage_recovery_missing_master_plan_accounts_for_all_owned_slots_and_orphans() {
+        let dir = tempfile::tempdir().unwrap();
+        let migration = Migration::new(dir.path()).unwrap();
+        let vault = Vault::isolated_files(dir.path());
+        let source = uuid::Uuid::new_v4().to_string();
+        let slot = Slot::SubscriptionTransport { source_id: source };
+        let owned = uuid::Uuid::new_v4().to_string();
+        let orphan = uuid::Uuid::new_v4().to_string();
+        for id in [&owned, &orphan] {
+            vault.write(id, &json!("synthetic")).unwrap();
+        }
+        vault
+            .save_state(&SlotState {
+                slot: slot.clone(),
+                revision: 5,
+                entry_id: Some(owned.clone()),
+                receipt: None,
+            })
+            .unwrap();
+        let empty = vault
+            .plan_reset(vec![], vault.missing_master().unwrap())
+            .unwrap();
+        assert!(empty.entries.is_empty() && empty.slots.is_empty());
+        let command = uuid::Uuid::new_v4().to_string();
+        let plan = vault.plan_reset(vec![], true).unwrap();
+        assert_eq!(plan.entries, BTreeSet::from([owned, orphan]));
+        assert_eq!(vault.finish_reset(&plan, "local", &command).unwrap(), 2);
+        let saved: SlotState = storage::read(&migration.vault.state_path(&slot).unwrap()).unwrap();
+        assert_eq!((saved.entry_id, saved.revision), (None, 6));
+    }
+}

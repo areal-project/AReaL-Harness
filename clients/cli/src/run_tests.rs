@@ -48,6 +48,11 @@ async fn capture_configuration(
             let result = match method {
                 "initialize" => json!({}),
                 "areal/capabilities" => json!({"features":{"automaticSessionName":supported}}),
+                "areal/model/list"
+                    if std::env::var("AREAL_TEST_ENDPOINT_MODEL").as_deref() == Ok("default") =>
+                {
+                    json!({"data":[{"providerId":null,"modelId":"terra","available":true}]})
+                }
                 "areal/model/list" => json!({"data":[
                     {"providerId":"arena","modelId":"terra"},
                     {"providerId":"other","modelId":"terra"}
@@ -131,7 +136,9 @@ async fn naming_choice_reaches_core_and_survives_cli_resume() {
         (true, false, Some(true), Some(true)),
         (true, true, Some(true), Some(false)),
     ] {
-        let (requests, error) = configure_requests(supported, disable, previous, None).await;
+        let explicit_model = previous.is_none().then_some("arena:terra");
+        let (requests, error) =
+            configure_requests(supported, disable, previous, explicit_model).await;
         assert!(error.contains("configuration captured"), "{error}");
         let configure = requests
             .iter()
@@ -202,6 +209,140 @@ async fn ambiguous_model_is_rejected_before_creating_a_session() {
         "{error}"
     );
     assert!(requests.iter().all(|r| r["method"] != "areal/thread/start"));
+}
+
+#[tokio::test]
+async fn multiple_models_without_explicit_flag_fail_before_creating_session() {
+    let (requests, error) = configure_requests(true, false, None, None).await;
+    assert!(
+        error.contains("multiple models are available")
+            && error.contains("arena:terra")
+            && error.contains("other:terra"),
+        "{error}"
+    );
+    assert!(requests.iter().all(|r| r["method"] != "areal/thread/start"));
+}
+
+#[test]
+fn resolve_exec_model_selects_sole_available_model_and_accepts_slash_syntax() {
+    let single = vec![
+        json!({"providerId": "arena", "modelId": "terra", "available": true}),
+        json!({"providerId": "disabled", "modelId": "other", "available": false}),
+    ];
+    let selected = resolve_exec_model(None, None, &single).unwrap().unwrap();
+    assert_eq!(selected["providerId"], "arena");
+    assert_eq!(selected["modelId"], "terra");
+
+    let multi = vec![
+        json!({"providerId": "arena", "modelId": "terra", "available": true}),
+        json!({"providerId": "other", "modelId": "terra", "available": true}),
+    ];
+    let via_slash = resolve_exec_model(Some("other/terra"), None, &multi)
+        .unwrap()
+        .unwrap();
+    assert_eq!(via_slash["providerId"], "other");
+    let env = |key: &str| {
+        Some(
+            match key {
+                "AREAL_HARNESS_MODEL" => "terra",
+                "AREAL_MODEL" => "ignored",
+                "AREAL_HARNESS_MODEL_PROVIDER" => "other",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    };
+    assert!(requested_exec_model(None, true, env).is_none());
+    let (name, provider) = requested_exec_model(None, false, env).unwrap();
+    assert_eq!(
+        resolve_exec_model(Some(&name), provider.as_deref(), &multi).unwrap(),
+        Some(multi[1].clone())
+    );
+    let alias = json!({"providerId":null,"modelId":"terra"});
+    assert_eq!(
+        resolve_exec_model(Some("terra"), Some("default"), std::slice::from_ref(&alias))
+            .unwrap()
+            .as_ref(),
+        Some(&alias)
+    );
+    let mut named_default = single[0].clone();
+    named_default["isDefault"] = json!(true);
+    let aliases = [alias.clone(), named_default.clone()];
+    for requested in [None, Some("terra")] {
+        assert_eq!(
+            resolve_exec_model(requested, None, &aliases)
+                .unwrap()
+                .as_ref(),
+            Some(&named_default)
+        );
+    }
+    assert_eq!(
+        resolve_exec_model(Some("default:terra"), None, &aliases)
+            .unwrap()
+            .as_ref(),
+        Some(&alias)
+    );
+    let independent = [alias.clone(), multi[1].clone()];
+    let choices = resolve_exec_model(None, None, &independent)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        choices.contains("default:terra") && choices.contains("other:terra"),
+        "{choices}"
+    );
+    assert!(resolve_exec_model(Some("terra"), None, &independent).is_err());
+    for row in &independent {
+        assert_eq!(
+            resolve_exec_model(Some(&format_model_choice(row)), None, &independent)
+                .unwrap()
+                .as_ref(),
+            Some(row)
+        );
+    }
+    let mut with_alias = multi.clone();
+    with_alias.push(alias);
+    for row in &multi {
+        assert_eq!(
+            resolve_exec_model(Some(&format_model_choice(row)), None, &with_alias)
+                .unwrap()
+                .as_ref(),
+            Some(row)
+        );
+    }
+    let err = resolve_exec_model(None, None, &multi)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("arena:terra") && err.contains("other:terra"),
+        "{err}"
+    );
+}
+
+#[test]
+fn explicit_provider_selects_original_catalog_row_even_with_default_alias() {
+    let alias = json!({"providerId":null,"modelId":"terra","available":true});
+    let named = json!({"providerId":"arena","modelId":"terra","isDefault":true,"available":true});
+    let entries = [alias.clone(), named.clone()];
+    for (flag, expected) in [
+        (None, &alias),
+        (Some("default:terra"), &alias),
+        (Some("default/terra"), &alias),
+        (Some("arena:terra"), &named),
+        (Some("arena/terra"), &named),
+    ] {
+        let (name, provider) = requested_exec_model(flag, false, |key| match key {
+            "AREAL_HARNESS_MODEL" => Some("terra".into()),
+            "AREAL_HARNESS_MODEL_PROVIDER" => Some("default".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(
+            resolve_exec_model(Some(&name), provider.as_deref(), &entries)
+                .unwrap()
+                .as_ref(),
+            Some(expected)
+        );
+    }
 }
 
 #[tokio::test]
@@ -324,4 +465,62 @@ fn terminal_subtype_takes_typed_max_turns_over_dynamic_message() {
         terminal_subtype(false, &json!({"message":"MAX_MODEL_ROUNDS"})),
         "error_during_execution"
     );
+}
+
+#[tokio::test]
+async fn endpoint_uses_cli_environment_model_in_start_and_configure() {
+    // 独立进程持有这组环境，避免影响并行执行的其他 CLI 测试。
+    if std::env::var_os("AREAL_TEST_ENDPOINT_MODEL").is_none() {
+        let executable = std::env::current_exe().unwrap();
+        #[cfg(target_os = "macos")]
+        let mut child = {
+            // 与 CLI 集成测试共用 macOS 启动方式，确保新构建的测试程序进入 main。
+            let mut child = std::process::Command::new("/usr/bin/python3");
+            child
+                .args([
+                    "-c",
+                    "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))",
+                ])
+                .arg(executable);
+            child
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut child = std::process::Command::new(executable);
+        child
+            .args([
+                "--exact",
+                "run::tests::endpoint_uses_cli_environment_model_in_start_and_configure",
+            ])
+            .env("AREAL_HARNESS_MODEL", "terra")
+            .env("AREAL_MODEL", "ignored");
+        for (mode, provider) in [
+            ("named", Some("other")),
+            ("default", None),
+            ("default", Some("default")),
+        ] {
+            child.env("AREAL_TEST_ENDPOINT_MODEL", mode);
+            if let Some(provider) = provider {
+                child.env("AREAL_HARNESS_MODEL_PROVIDER", provider);
+            } else {
+                child.env_remove("AREAL_HARNESS_MODEL_PROVIDER");
+            }
+            let status = child.status().unwrap();
+            assert!(
+                status.success(),
+                "{mode} endpoint fixture with provider {provider:?} exited with {status}"
+            );
+        }
+        return;
+    }
+    let (requests, error) = configure_requests(true, false, None, None).await;
+    assert!(error.contains("configuration captured"), "{error}");
+    let expected = if std::env::var("AREAL_TEST_ENDPOINT_MODEL").unwrap() == "default" {
+        Value::Null
+    } else {
+        json!({"providerId":"other","modelId":"terra"})
+    };
+    for method in ["areal/thread/start", "areal/thread/configure"] {
+        let sent = requests.iter().find(|r| r["method"] == method).unwrap();
+        assert_eq!(sent["params"]["model"], expected);
+    }
 }

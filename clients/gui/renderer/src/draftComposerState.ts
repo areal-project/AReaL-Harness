@@ -10,6 +10,22 @@ import {
   safeWritePreference,
 } from "./resilience/safeStorage.js";
 
+const MODEL_EFFORTS_STORAGE_KEY = "areal-gui:model-efforts";
+const MAX_SAVED_MODEL_EFFORTS = 64;
+
+function isEffortMap(value: unknown): value is Record<string, string> {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every((item) => typeof item === "string")
+  );
+}
+
+function readSavedModelEfforts(): Record<string, string> {
+  return safeReadPreferenceJson<Record<string, string>>(MODEL_EFFORTS_STORAGE_KEY, {}, isEffortMap);
+}
+
 export function useDraftComposerState(
   key: string,
   api: RefObject<LexicalChatInputHandle | null>,
@@ -46,17 +62,33 @@ export function useDraftComposerState(
   }, []);
   const [efforts, setEfforts] = useState<Record<string, string>>(() =>
     safeReadString(`${key}:model`) !== null
-      ? safeReadPreferenceJson<Record<string, string>>(
-          `${key}:efforts`,
-          {},
-          (value): value is Record<string, string> =>
-            !!value &&
-            typeof value === "object" &&
-            !Array.isArray(value) &&
-            Object.values(value).every((item) => typeof item === "string"),
-        )
+      ? safeReadPreferenceJson<Record<string, string>>(`${key}:efforts`, {}, isEffortMap)
       : {},
   );
+  const [savedModelEfforts, setSavedModelEfforts] = useState<Record<string, string>>(() =>
+    readSavedModelEfforts(),
+  );
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === MODEL_EFFORTS_STORAGE_KEY || event.key === null)
+        setSavedModelEfforts(readSavedModelEfforts());
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  const rememberModelEffort = (modelKey: string, effortValue: string) => {
+    if (!modelKey) return;
+    const next = readSavedModelEfforts();
+    delete next[modelKey];
+    next[modelKey] = effortValue;
+    const entries = Object.entries(next);
+    const bounded =
+      entries.length > MAX_SAVED_MODEL_EFFORTS
+        ? Object.fromEntries(entries.slice(entries.length - MAX_SAVED_MODEL_EFFORTS))
+        : next;
+    safeWritePreference(MODEL_EFFORTS_STORAGE_KEY, JSON.stringify(bounded));
+    setSavedModelEfforts(bounded);
+  };
   const [requestedServiceTier, setRequestedServiceTier] = useState<"fast" | "default" | undefined>(
     () => {
       const saved = safeReadString(`${key}:service-tier`);
@@ -87,6 +119,8 @@ export function useDraftComposerState(
     setProfileSelection,
     efforts,
     setEfforts,
+    savedModelEfforts,
+    rememberModelEffort,
     requestedServiceTier,
     setRequestedServiceTier,
     mounted,

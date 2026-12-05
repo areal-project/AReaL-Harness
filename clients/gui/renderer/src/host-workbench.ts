@@ -501,6 +501,8 @@ export function createWorkbenchRoutes(
                     "removeAndApply",
                     "probe",
                     "discover",
+                    "authorizeStorage",
+                    "resetStorage",
                   ].includes(operation)
                 : name === "manage"
                   ? MANAGE_WRITES.has(operation)
@@ -510,7 +512,7 @@ export function createWorkbenchRoutes(
         if (!read && !write) return undefined;
         const method = `${domain}.${read ? "read" : "command"}`;
         if (!client.writable(method)) return undefined;
-        const payload = params as Parameters<HostClient["workbench"]>[1];
+        const payload = params as NonNullable<Parameters<HostClient["workbench"]>[1]>;
         if (read) {
           const value = await client.workbench(method, payload);
           if (name === "providers") modelServiceObserved(client, value);
@@ -518,9 +520,16 @@ export function createWorkbenchRoutes(
         }
         backendReady();
         // 保留领域请求 ID；Host commandId 管跨端派发，后台原 journal 管领域生命周期。
-        const commandId = crypto.randomUUID();
+        const resetStorage = name === "providers" && operation === "resetStorage";
+        const commandId =
+          resetStorage && typeof params.commandId === "string"
+            ? params.commandId
+            : crypto.randomUUID();
+        const commandPayload = resetStorage
+          ? { operation, expectedRevision: payload.expectedRevision }
+          : payload;
         try {
-          const result = (await client.workbench(method, payload, commandId)) as {
+          const result = (await client.workbench(method, commandPayload, commandId)) as {
             commandId?: string;
             method?: string;
             admissionState?: string;

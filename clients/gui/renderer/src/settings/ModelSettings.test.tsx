@@ -1,13 +1,22 @@
 import { createElement, type ReactNode, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const credential = vi.hoisted(() => ({
   state: "unavailable",
+  error: "storageLocked" as string,
   selected: false,
   application: "applied",
+  revision: "revision-A",
   refresh: vi.fn(),
   probe: undefined as (() => void) | undefined,
+  recheck: undefined as (() => void) | undefined,
+  reset: undefined as (() => void) | undefined,
+  confirmReset: undefined as (() => void) | undefined,
+  resumeReset: undefined as (() => void) | undefined,
+  dialogStates: undefined as Map<number, boolean> | undefined,
+  booleanHook: 0,
+  authorize: undefined as (() => void) | undefined,
 }));
 vi.mock("../components/ui/button.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../components/ui/button.js")>();
@@ -16,6 +25,20 @@ vi.mock("../components/ui/button.js", async (importOriginal) => {
     Button: (props: ComponentProps<typeof original.Button>) => {
       if (props.children === "settings.modelSettings.testConnection" && !props.disabled)
         credential.probe = props.onClick as (() => void) | undefined;
+      if (
+        (props.children === "settings.modelSettings.authorizeKeychain" ||
+          props.children === "settings.modelSettings.unlockKeychain") &&
+        !props.disabled
+      )
+        credential.authorize = props.onClick as (() => void) | undefined;
+      if (props.children === "settings.modelSettings.resetCredentialStorage")
+        credential.reset = props.onClick as () => void;
+      if (props.children === "settings.modelSettings.confirmResetStorage")
+        credential.confirmReset = props.onClick as () => void;
+      if (props.children === "settings.modelSettings.resumeResetStorage" && !props.disabled)
+        credential.resumeReset = props.onClick as () => void;
+      if (props.children === "settings.modelSettings.retryCredentialCheck")
+        credential.recheck = props.onClick as (() => void) | undefined;
       return createElement(original.Button, props);
     },
   };
@@ -30,7 +53,13 @@ vi.mock("react", async (importOriginal) => {
         credential.selected = true;
         return react.useState("provider");
       }
-      return react.useState(initial);
+      const state = react.useState(initial);
+      if (credential.dialogStates && typeof initial === "boolean") {
+        const states = credential.dialogStates;
+        const index = credential.booleanHook++;
+        return [states.get(index) ?? initial, (next: boolean) => states.set(index, next)];
+      }
+      return state;
     },
   };
 });
@@ -58,7 +87,7 @@ vi.mock("./common.js", async (importOriginal) => {
     SettingsDialog: ({ children }: { children: ReactNode }) => children,
     useResource: () => ({
       value: {
-        revision: 1,
+        revision: credential.revision,
         data: [
           {
             id: "provider",
@@ -73,10 +102,11 @@ vi.mock("./common.js", async (importOriginal) => {
         ],
         credentialStates: { provider: credential.state },
         application: { kind: credential.application, message: "old application failure" },
-        credentialErrors: { provider: "storageLocked" },
+        credentialErrors: { provider: credential.error },
       },
       loading: false,
       refresh: credential.refresh,
+      refreshWith: (loader: () => Promise<unknown>) => loader(),
       accept: vi.fn(),
     }),
   };
@@ -89,10 +119,19 @@ import { catalogs } from "../i18n/messages.js";
 beforeEach(() => {
   credential.selected = false;
   credential.state = "unavailable";
+  credential.error = "storageLocked";
   credential.application = "applied";
   credential.probe = undefined;
+  credential.authorize = undefined;
+  credential.recheck = undefined;
+  credential.dialogStates = undefined;
+  credential.reset = undefined;
+  credential.confirmReset = undefined;
+  credential.resumeReset = undefined;
+  credential.revision = "revision-A";
   credential.refresh.mockReset();
 });
+afterEach(() => vi.unstubAllGlobals());
 
 it("defaults a new model to five thinking levels and enables vision input", () => {
   const markup = renderToStaticMarkup(
@@ -116,13 +155,130 @@ it("defaults a new model to five thinking levels and enables vision input", () =
 });
 
 describe("locked provider credential", () => {
-  it("shows the recovery status in the provider and API key area", () => {
-    const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+  it("shows the recovery status and unlock action in the provider and API key area", async () => {
+    const action = vi.fn().mockResolvedValue({ revision: 2, data: [] });
+    const markup = renderToStaticMarkup(createElement(ModelSettings, { action }));
     expect(markup.match(/settings\.modelSettings\.keychainLocked/g)).toHaveLength(3);
+    expect(markup).toContain("settings.modelSettings.unlockKeychain");
     expect(markup).not.toContain("settings.modelSettings.connectionConfigured");
     expect(markup).toMatch(
       /<button[^>]*disabled[^>]*>settings\.modelSettings\.testConnection<\/button>/,
     );
+    credential.authorize!();
+    await vi.waitFor(() =>
+      expect(action).toHaveBeenCalledWith("providers", { operation: "authorizeStorage" }),
+    );
+  });
+
+  it.each(["success", "rejection", "success after reconnect"])(
+    "resumes the stored reset after remount until %s",
+    async (outcome) => {
+      credential.error = "storageMissing";
+      credential.dialogStates = new Map();
+      const key = "areal-gui:pending-reset-storage";
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      });
+      let savedBeforeDispatch: unknown;
+      const action = vi.fn().mockImplementationOnce(async () => {
+        savedBeforeDispatch = JSON.parse(storage.get(key) ?? "null");
+        throw Object.assign(new Error("unknown"), { submissionUnknown: true });
+      });
+      if (outcome === "success after reconnect")
+        action.mockRejectedValueOnce(
+          Object.assign(new Error("unavailable"), {
+            code: "CAPABILITY_UNAVAILABLE",
+            submissionUnknown: false,
+          }),
+        );
+      if (outcome === "rejection")
+        action.mockRejectedValueOnce(
+          Object.assign(new Error("changed"), { code: "TARGET_CHANGED" }),
+        );
+      else action.mockResolvedValueOnce({ data: [] });
+      const render = () => {
+        credential.booleanHook = 0;
+        credential.selected = false;
+        return renderToStaticMarkup(createElement(ModelSettings, { action }));
+      };
+      render();
+      credential.reset!();
+      expect(render()).toContain("settings.modelSettings.confirmResetStorage");
+      credential.confirmReset!();
+      await vi.waitFor(() => expect(credential.refresh).toHaveBeenCalledOnce());
+      const identity = { expectedRevision: "revision-A", commandId: expect.any(String) };
+      expect(savedBeforeDispatch).toEqual(identity);
+      const stored = JSON.parse(storage.get(key)!);
+      expect(stored).toEqual(savedBeforeDispatch);
+      credential.revision = "revision-B";
+      credential.error = "";
+      const recovered = render();
+      expect(recovered).not.toContain("settings.modelSettings.confirmResetStorage");
+      expect(recovered).toContain("settings.modelSettings.pendingResetStorage");
+      expect(recovered).toContain("settings.modelSettings.resumeResetStorage");
+      expect(action.mock.calls).toEqual([["providers", { operation: "resetStorage", ...stored }]]);
+      credential.resumeReset!();
+      if (outcome === "success after reconnect") {
+        await vi.waitFor(() => {
+          credential.resumeReset = undefined;
+          render();
+          expect(credential.resumeReset).toBeDefined();
+        });
+        expect(JSON.parse(storage.get(key)!)).toEqual(stored);
+        credential.resumeReset!();
+        expect(action.mock.calls[2]).toEqual(action.mock.calls[0]);
+      }
+      await vi.waitFor(() => expect(storage.has(key)).toBe(false));
+      expect(action.mock.calls[1]).toEqual(action.mock.calls[0]);
+      expect(render()).not.toContain("settings.modelSettings.resumeResetStorage");
+    },
+  );
+
+  it("requests a fresh credential check when the user retries a timeout", () => {
+    credential.error = "storageTimeout";
+    const action = vi.fn().mockResolvedValue({ data: [] });
+    renderToStaticMarkup(createElement(ModelSettings, { action }));
+    credential.recheck!();
+    expect(action).toHaveBeenCalledWith("providers", { operation: "list", recheck: true });
+  });
+
+  it("shows targeted recovery actions for authorization, restart, and corrupted storage errors", () => {
+    for (const [code, label, button] of [
+      [
+        "storageAuthorizationRequired",
+        "settings.modelSettings.keychainAuthorizationRequired",
+        "settings.modelSettings.authorizeKeychain",
+      ],
+      [
+        "credentialHostRestartRequired",
+        "settings.modelSettings.credentialHostRestartRequired",
+        "settings.modelSettings.retryCredentialCheck",
+      ],
+      [
+        "envelopeCorrupted",
+        "settings.modelSettings.envelopeCorrupted",
+        "settings.modelSettings.resetCredentialStorage",
+      ],
+      [
+        "storageMissing",
+        "settings.modelSettings.storedCredentialMissing",
+        "settings.modelSettings.resetCredentialStorage",
+      ],
+      [
+        "storageTimeout",
+        "settings.modelSettings.storageTimeout",
+        "settings.modelSettings.retryCredentialCheck",
+      ],
+    ] as const) {
+      credential.selected = false;
+      credential.error = code;
+      const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+      expect(markup).toContain(label);
+      expect(markup).toContain(button);
+    }
   });
 });
 

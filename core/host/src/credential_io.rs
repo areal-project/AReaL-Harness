@@ -32,6 +32,15 @@ pub(crate) enum Request {
         entry: String,
         interaction_allowed: bool,
     },
+    ReadBatch {
+        inspect_only: bool,
+        entries: Vec<String>,
+        interaction_allowed: bool,
+    },
+    CheckMaster,
+    Authorize {
+        entries: Vec<String>,
+    },
     Write {
         entry: String,
         value: Value,
@@ -285,11 +294,21 @@ pub(crate) fn execute_with_cancel(
         Request::Read {
             interaction_allowed: true,
             ..
-        } => DEFAULT_INTERACTIVE_TIMEOUT,
+        }
+        | Request::ReadBatch {
+            interaction_allowed: true,
+            ..
+        }
+        | Request::Authorize { .. } => DEFAULT_INTERACTIVE_TIMEOUT,
         Request::Read {
             interaction_allowed: false,
             ..
         } => DEFAULT_READ_TIMEOUT,
+        Request::ReadBatch {
+            interaction_allowed: false,
+            ..
+        } => Duration::from_secs(8),
+        Request::CheckMaster => DEFAULT_READ_TIMEOUT,
         Request::Write { .. } => DEFAULT_WRITE_TIMEOUT,
         #[cfg(test)]
         Request::Hold | Request::Hang | Request::ReplyThenHang => DEFAULT_READ_TIMEOUT,
@@ -469,6 +488,8 @@ const SEAL_TAG_BYTES: usize = 16;
 const SEAL_NONCE_BYTES: usize = 12;
 const ENVELOPE_INVALID: i32 = -2;
 const EXECUTABLE_MISMATCH: i32 = -3;
+const STORAGE_MISSING: i32 = -4;
+const MAX_BATCH_ENTRIES: usize = 64;
 
 #[derive(Debug)]
 pub(crate) struct EnvelopeInvalid(&'static str);
@@ -530,7 +551,7 @@ fn reply_value(response: Reply) -> Result<Option<Value>> {
             "Keychain authorization does not permit this application identity; authorize access or re-enter the credential",
         )),
         ENVELOPE_INVALID => Err(error(
-            "storageLocked",
+            "envelopeCorrupted",
             response
                 .diagnostic
                 .unwrap_or_else(|| "credential envelope could not be verified".into()),
@@ -541,6 +562,12 @@ fn reply_value(response: Reply) -> Result<Option<Value>> {
             response.diagnostic.unwrap_or_else(|| {
                 "Host executable was replaced on disk; restart the background Host".into()
             }),
+        )),
+        STORAGE_MISSING => Err(error(
+            "storageMissing",
+            response
+                .diagnostic
+                .unwrap_or_else(|| "credential master key is missing".into()),
         )),
         -1 => Err(error(
             "storageLocked",
@@ -553,6 +580,21 @@ fn reply_value(response: Reply) -> Result<Option<Value>> {
             format!("Host Keychain access failed (OSStatus {status})"),
         )),
     }
+}
+
+pub(crate) fn parse_batch_reply(
+    value: Option<Value>,
+) -> Result<std::collections::BTreeMap<String, Result<Option<Value>>>> {
+    let entries = value
+        .and_then(|value| value.as_object().cloned())
+        .ok_or_else(|| error("storageLocked", "invalid credential batch response"))?;
+    let mut parsed = std::collections::BTreeMap::new();
+    for (entry, item) in entries {
+        let reply: Reply = serde_json::from_value(item)
+            .map_err(|_| error("storageLocked", "invalid credential batch item"))?;
+        parsed.insert(entry, reply_value(reply));
+    }
+    Ok(parsed)
 }
 
 fn credential_reply(result: Result<Option<Value>>) -> Reply {
@@ -577,6 +619,8 @@ fn credential_reply(result: Result<Option<Value>>) -> Reply {
                     -25293
                 } else if known.is_some_and(|error| error.code == "credentialHostRestartRequired") {
                     EXECUTABLE_MISMATCH
+                } else if known.is_some_and(|error| error.code == "storageMissing") {
+                    STORAGE_MISSING
                 } else {
                     -1
                 },
@@ -812,15 +856,33 @@ where
     };
     let service = master_key_service(&home);
     match &invocation.request {
+        Request::CheckMaster => {}
         Request::Read { entry, .. } | Request::Write { entry, .. } => ensure!(
             entry_is_owned(&home, entry)?,
             "credential entry has no Host admission evidence"
         ),
+        Request::ReadBatch { entries, .. } | Request::Authorize { entries } => {
+            ensure!(
+                entries.len() <= MAX_BATCH_ENTRIES,
+                "credential batch exceeds limit"
+            );
+            for entry in entries {
+                ensure!(
+                    entry_is_owned(&home, entry)?,
+                    "credential entry has no Host admission evidence"
+                );
+            }
+        }
         #[cfg(test)]
         Request::Hold | Request::Hang | Request::ReplyThenHang => {}
     }
     let request = invocation.request;
     let response = match request {
+        Request::CheckMaster => {
+            let _interaction =
+                security_framework::os::macos::keychain::SecKeychain::disable_user_interaction()?;
+            credential_reply(master_key(&home, &service, false).map(|_| None))
+        }
         Request::Read {
             entry,
             interaction_allowed,
@@ -834,6 +896,24 @@ where
                 )
             };
             credential_reply(read_sealed(&home, &service, &entry))
+        }
+        Request::ReadBatch {
+            entries,
+            inspect_only,
+            interaction_allowed,
+        } => {
+            let _interaction = if interaction_allowed {
+                None
+            } else {
+                Some(
+                    security_framework::os::macos::keychain::SecKeychain::disable_user_interaction(
+                    )?,
+                )
+            };
+            credential_reply(read_sealed_batch(&home, &service, &entries, inspect_only).map(Some))
+        }
+        Request::Authorize { entries } => {
+            credential_reply(authorize_sealed(&home, &service, &entries).map(Some))
         }
         Request::Write { entry, value } => {
             let bytes = serde_json::to_vec(&value)?;
@@ -891,7 +971,7 @@ fn sealed_path(home: &Path, entry: &str) -> PathBuf {
     home.join("host/vault-sealed").join(format!("{entry}.bin"))
 }
 
-fn sealed_credentials_exist(home: &Path) -> Result<bool> {
+pub(crate) fn sealed_credentials_exist(home: &Path) -> Result<bool> {
     let directory = home.join("host/vault-sealed");
     match std::fs::read_dir(directory) {
         Ok(entries) => {
@@ -996,10 +1076,75 @@ fn read_sealed_file(home: &Path, service: &str, entry: &str) -> Result<Option<Va
         return Ok(None);
     };
     let key = master_key(home, service, false)?;
-    let plaintext = unseal(&key, &sealed)?;
-    serde_json::from_slice(&plaintext)
-        .map(Some)
-        .map_err(|_| error("storageLocked", "invalid stored credential"))
+    unseal_json(&key, &sealed).map(Some)
+}
+
+fn unseal_json(key: &[u8; MASTER_KEY_BYTES], sealed: &[u8]) -> Result<Value> {
+    let plaintext = unseal(key, sealed)?;
+    serde_json::from_slice(&plaintext).map_err(|_| {
+        error("envelopeCorrupted", "invalid stored credential")
+            .context(EnvelopeInvalid("stored credential JSON is invalid"))
+    })
+}
+
+/// 批量读取只需查一次主密钥，单条密文损坏不连累同批其他凭据。
+fn read_sealed_batch(
+    home: &Path,
+    service: &str,
+    entries: &[String],
+    inspect_only: bool,
+) -> Result<Value> {
+    read_batch_with_key(home, service, entries, inspect_only, || {
+        master_key(home, service, false)
+    })
+}
+
+fn read_batch_with_key(
+    home: &Path,
+    service: &str,
+    entries: &[String],
+    inspect_only: bool,
+    key: impl FnOnce() -> Result<[u8; MASTER_KEY_BYTES]>,
+) -> Result<Value> {
+    let cached_key = std::cell::LazyCell::new(key);
+    let mut results = serde_json::Map::new();
+    for entry in entries {
+        let reply = match storage::read_bytes(&sealed_path(home, entry)) {
+            Err(cause) => credential_reply(Err(cause)),
+            Ok(Some(sealed)) => match &*cached_key {
+                Ok(key) => credential_reply(unseal_json(key, &sealed).map(Some)),
+                Err(cause) => {
+                    let err = cause.downcast_ref::<crate::wire::Error>();
+                    credential_reply(Err(error(
+                        err.map_or("storageLocked", |e| e.code),
+                        "credential master key unavailable",
+                    )))
+                }
+            },
+            // 重置预检不能在归档清单落盘前迁移或删除旧钥匙串项。
+            // 过渡：到 0.2.0 删；仅检查旧项是否可读。
+            Ok(None) if inspect_only => {
+                credential_reply(legacy_secret(home, entry).map(|v| v.map(|_| Value::Bool(true))))
+            }
+            Ok(None) => credential_reply(read_sealed(home, service, entry)),
+        };
+        results.insert(entry.clone(), serde_json::to_value(reply)?);
+    }
+    Ok(Value::Object(results))
+}
+
+/// 显式交互式授权或解锁钥匙串；不返回任何明文凭据。
+fn authorize_sealed(home: &Path, service: &str, entries: &[String]) -> Result<Value> {
+    if sealed_credentials_exist(home)? {
+        let _ = master_key(home, service, false)?;
+    }
+    for entry in entries {
+        if storage::read_bytes(&sealed_path(home, entry))?.is_none() {
+            // 过渡期旧版 Keychain 项顺带借本次显式授权完成读取与迁移。
+            let _ = read_sealed(home, service, entry)?;
+        }
+    }
+    Ok(serde_json::json!({"authorized": true}))
 }
 
 /// 旧版条目按「Home + 每凭据一条」存放，只为迁移读取。
@@ -1445,7 +1590,7 @@ fn sealed_credentials_round_trip_and_bind_to_the_master_key() {
     assert!(failure.is::<EnvelopeInvalid>());
     assert_eq!(
         failure.downcast_ref::<crate::wire::Error>().unwrap().code,
-        "storageLocked"
+        "envelopeCorrupted"
     );
     let mobile = crate::remote_state::remote_credential_error(failure);
     assert_eq!(
@@ -1517,5 +1662,91 @@ fn executable_mismatch_replies_over_channel_instead_of_exiting_empty() {
     assert_eq!(
         err.downcast_ref::<crate::wire::Error>().unwrap().code,
         "credentialHostRestartRequired"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn storage_missing_survives_helper_reply_without_downgrading_to_locked() {
+    let failure = reply_value(credential_reply(Err(error(
+        "storageMissing",
+        "credential master key is missing",
+    ))))
+    .unwrap_err();
+    assert_eq!(
+        failure.downcast_ref::<crate::wire::Error>().unwrap().code,
+        "storageMissing"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn parse_batch_reply_isolates_corrupted_entries_from_healthy_ones() {
+    let good = credential_reply(Ok(Some(serde_json::json!("sk-good"))));
+    let corrupt = credential_reply(Err(anyhow::Error::new(EnvelopeInvalid(
+        "credential envelope failed authentication",
+    ))));
+    let missing = credential_reply(Err(error(
+        "storageMissing",
+        "credential master key is missing",
+    )));
+    let payload = serde_json::json!({
+        "entry-good": good,
+        "entry-corrupt": corrupt,
+        "entry-missing": missing,
+    });
+    let parsed = parse_batch_reply(Some(payload)).unwrap();
+    assert_eq!(
+        parsed["entry-good"].as_ref().unwrap().as_ref(),
+        Some(&serde_json::json!("sk-good"))
+    );
+    assert_eq!(
+        parsed["entry-corrupt"]
+            .as_ref()
+            .unwrap_err()
+            .downcast_ref::<crate::wire::Error>()
+            .unwrap()
+            .code,
+        "envelopeCorrupted"
+    );
+    assert_eq!(
+        parsed["entry-missing"]
+            .as_ref()
+            .unwrap_err()
+            .downcast_ref::<crate::wire::Error>()
+            .unwrap()
+            .code,
+        "storageMissing"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn read_batch_retains_healthy_entries_around_a_file_error() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let key = [7; MASTER_KEY_BYTES];
+    let ids = ["one".into(), "unreadable".into(), "two".into()];
+    storage::private_dir(&sealed_path(home, "unreadable")).unwrap();
+    for id in ["one", "two"] {
+        storage::write_bytes(
+            &sealed_path(home, id),
+            &seal(&key, &serde_json::to_vec(id).unwrap()).unwrap(),
+        )
+        .unwrap();
+    }
+    let raw = read_batch_with_key(home, "fixture", &ids, true, || Ok(key)).unwrap();
+    let batch = parse_batch_reply(Some(raw)).unwrap();
+    for id in ["one", "two"] {
+        assert_eq!(batch[id].as_ref().unwrap().as_ref().unwrap(), id);
+    }
+    assert_eq!(
+        batch["unreadable"]
+            .as_ref()
+            .unwrap_err()
+            .downcast_ref::<crate::wire::Error>()
+            .unwrap()
+            .code,
+        "storageLocked"
     );
 }

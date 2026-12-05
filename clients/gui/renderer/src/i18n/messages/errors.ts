@@ -363,9 +363,17 @@ export const errorMessages = {
     "zh-CN": "暂时无法读取本地凭据。请检查凭据存储是否可访问后重试。",
     en: "Local credentials are unavailable. Check access to credential storage and try again.",
   },
+  "errors.storageTimeout": {
+    "zh-CN": "读取系统安全存储超时，请稍后重试。",
+    en: "Reading system credential storage timed out. Try again.",
+  },
+  "errors.envelopeCorrupted": {
+    "zh-CN": "已保存的加密凭据无法校验，请重新输入并保存密钥或重置凭据存储。",
+    en: "Saved encrypted credentials could not be verified. Re-enter your API key or reset credential storage.",
+  },
   "errors.credentialHostRestartRequired": {
-    "zh-CN": "正在运行的版本无法读取凭据。请完成版本切换后重试。",
-    en: "The running version can’t read credentials. Finish switching versions and try again.",
+    "zh-CN": "后台服务版本已更新，请重启应用或后台服务以恢复凭据访问。",
+    en: "The background service was updated. Restart the app or Host service to restore credential access.",
   },
   "errors.remoteCredentialUnreadable": {
     "zh-CN": "无法解密手机连接凭据，请从同份备份恢复钥匙串，或重新配置并配对。",

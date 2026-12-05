@@ -250,3 +250,36 @@ describe("ComposerWorkspaceContext", () => {
     },
   );
 });
+
+it("merges another window's model effort and follows storage updates in an open composer", async () => {
+  const { useDraftComposerState } = await import("./draftComposerState.js");
+  const values = new Map<string, string>();
+  const previous = globalThis.localStorage;
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+  let snapshot: ReturnType<typeof useDraftComposerState>;
+  function Draft() {
+    snapshot = useDraftComposerState("draft", { current: null }, "ask");
+    return null;
+  }
+  const render = () => {
+    hooks.mounted = true;
+    hooks.stateIdx = hooks.refIdx = hooks.effectIdx = 0;
+    renderToStaticMarkup(createElement(Draft));
+    return snapshot;
+  };
+  const key = "areal-gui:model-efforts";
+  try {
+    const open = render();
+    values.set(key, JSON.stringify({ other: "low" }));
+    open.rememberModelEffort("first", "high");
+    expect(JSON.parse(values.get(key)!)).toEqual({ other: "low", first: "high" });
+    values.set(key, JSON.stringify({ other: "medium", first: "high" }));
+    window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+    expect(render().savedModelEfforts).toEqual({ other: "medium", first: "high" });
+  } finally {
+    vi.stubGlobal("localStorage", previous);
+  }
+});

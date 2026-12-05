@@ -611,7 +611,10 @@ fn loopback_errors_distinguish_reads_and_unknown_writes() {
             "COMMAND_CONFLICT",
             "CAPABILITY_UNAVAILABLE",
             "LIMIT_EXCEEDED",
-        ] {
+        ]
+        .into_iter()
+        .chain(crate::server::provider_probe::CODES.iter().copied())
+        {
             let rejected = loopback_error(&request, &anyhow::anyhow!("{code}"));
             assert_eq!(rejected["submissionUnknown"], false, "{method}: {code}");
             assert_eq!(rejected["code"], code);

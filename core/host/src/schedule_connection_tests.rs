@@ -1,3 +1,21 @@
+#[test]
+fn unbound_schedule_requires_a_single_available_model() {
+    let row = json!({"providerId":"p","modelId":"m"});
+    let alias = json!({"providerId":null,"modelId":"m"});
+    assert!(unbound_schedule_model(&json!({"data":[row,alias]})).is_err());
+    let named_default = json!({"providerId":"p","modelId":"m","isDefault":true});
+    assert_eq!(
+        unbound_schedule_model(&json!({"data":[alias,named_default]})).unwrap(),
+        &named_default
+    );
+    assert!(unbound_schedule_model(&json!({"data":[]})).is_err());
+    assert!(unbound_schedule_model(&json!({"data":[row,{"isDefault":true}]})).is_err());
+    assert_eq!(
+        unbound_schedule_model(&json!({"data":[row,{"available":false}]})).unwrap(),
+        &row
+    );
+}
+
 struct ScheduleHeaders;
 impl tokio_tungstenite::tungstenite::handshake::server::Callback for ScheduleHeaders {
     fn on_request(

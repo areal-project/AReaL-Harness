@@ -1656,7 +1656,9 @@ async fn callback(
         .iter()
         .find(|project| project.registration.project_id == connection.project_id)
         .context("schedule project missing")?;
-    schedule_admission::prepare(project, &peers, params, &Admission { host, connection }).await?;
+    let bound_model =
+        schedule_admission::prepare(project, &peers, params, &Admission { host, connection })
+            .await?;
     connection.require_current(host)?;
     if params["intent"] == "resume" || params["intent"] == "create" {
         return Ok(json!({}));
@@ -1711,12 +1713,13 @@ async fn callback(
             );
         }
     }
+    if let Some(model) = bound_model {
+        result["model"] = json!(model);
+        return Ok(result);
+    }
     let models = connection.request("areal/model/list", json!({})).await?;
     connection.require_current(host)?;
-    let model = models["data"]
-        .as_array()
-        .and_then(|models| models.iter().find(|model| model["isDefault"] == true))
-        .context("schedule default model is unavailable")?;
+    let model = unbound_schedule_model(&models)?;
     if model["providerId"].is_string() {
         result["model"] = json!({"providerId":model["providerId"],"modelId":model["modelId"]});
     }
@@ -1724,6 +1727,17 @@ async fn callback(
         result["parameters"] = model["parameters"].clone();
     }
     Ok(result)
+}
+
+fn unbound_schedule_model(models: &Value) -> Result<&Value> {
+    let entries = models["data"].as_array().context("invalid model catalog")?;
+    let available: Vec<_> = areal_protocol::desktop::model_candidates(entries)
+        .filter(|model| model["available"] != false)
+        .collect();
+    let [model] = available.as_slice() else {
+        anyhow::bail!("scheduled task requires an explicit model");
+    };
+    Ok(model)
 }
 
 #[derive(Serialize, Deserialize)]

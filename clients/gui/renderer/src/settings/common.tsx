@@ -14,11 +14,11 @@ export function useResource(load: () => Promise<Data>, identity: string) {
     loading: boolean;
     error?: string;
   }>({ loading: true });
-  const refresh = useCallback(async () => {
+  const refreshWith = useCallback(async (load: () => Promise<Data>) => {
     const request = ++epoch.current;
     setState((s) => ({ ...s, loading: true, error: undefined }));
     try {
-      const value = await loader.current();
+      const value = await load();
       if (request === epoch.current) setState({ value, loading: false });
       return value;
     } catch (error) {
@@ -34,6 +34,7 @@ export function useResource(load: () => Promise<Data>, identity: string) {
       return undefined;
     }
   }, []);
+  const refresh = useCallback(() => refreshWith(loader.current), [refreshWith]);
   useEffect(() => {
     void refresh();
     return () => {
@@ -45,7 +46,7 @@ export function useResource(load: () => Promise<Data>, identity: string) {
     epoch.current++;
     setState({ value, loading: false });
   }, []);
-  return { ...state, refresh, accept };
+  return { ...state, refresh, refreshWith, accept };
 }
 export { Feedback } from "../components/ui/feedback.js";
 export { EmptySettings } from "@areal/ui/compositions";

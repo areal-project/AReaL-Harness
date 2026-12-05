@@ -341,7 +341,7 @@ function modelCapabilities(raw) {
 /** @typedef {Pick<ModelCapabilities,'tools'|'vision'|'reasoning'> & {reasoningEffortOptions?:ReasoningEffort[]}} ModelInputCapabilities */
 /** @typedef {{id?:string,name:string,baseUrl:string,protocol:'chatCompletions'|'responses',enabled?:boolean,models:Array<{id:string,displayName?:string,enabled?:boolean,parameters?:ModelInputParameters,capabilities?:ModelInputCapabilities}>,parameters?:ModelInputParameters}} ProviderDraft */
 /** @typedef {{baseUrl:string,protocol:'chatCompletions'|'responses',credential:{kind:'none'}|{kind:'draft',value:string}|{kind:'saved',providerId:string,expectedRevision:string}}} DiscoveryConnection */
-/** @typedef {{operation:'list'}|{operation:'revealKey'|'remove'|'removeAndApply',id:string,expectedRevision:string}|{operation:'apply',expectedRevision:string}|{operation:'default'|'defaultAndApply',expectedRevision:string,model?:ModelRef|null}|{operation:'save'|'saveAndApply',expectedRevision:string,provider:ProviderDraft,authentication?:'none'|'apiKey',apiKey?:string,discoverModels?:boolean}|{operation:'probe',id:string,model:string}|{operation:'discover',id:string,connection?:never}|{operation:'discover',connection:DiscoveryConnection,id?:never}} ProviderRequest */
+/** @typedef {{operation:'list',recheck?:boolean}|{operation:'authorizeStorage'}|{operation:'revealKey'|'remove'|'removeAndApply',id:string,expectedRevision:string}|{operation:'apply',expectedRevision:string}|{operation:'resetStorage',expectedRevision:string,commandId?:string}|{operation:'default'|'defaultAndApply',expectedRevision:string,model?:ModelRef|null}|{operation:'save'|'saveAndApply',expectedRevision:string,provider:ProviderDraft,authentication?:'none'|'apiKey',apiKey?:string,discoverModels?:boolean}|{operation:'probe',id:string,model:string}|{operation:'discover',id:string,connection?:never}|{operation:'discover',connection:DiscoveryConnection,id?:never}} ProviderRequest */
 /** @typedef {{provider?:'openai'} & ({operation:'status'|'forget'|'logout'|'cancel'}|{operation:'login',newAccount?:boolean,accountId?:string}|{operation:'selectAccount',accountId:string}|{operation:'probe',model?:string})} ChatGPTRequest */
 /** @typedef {{kind:'saved'|'applied'|'unknown',revision:string}|{kind:'deferred',revision:string,reason:'disconnected'|'busy'}|{kind:'failed',revision:string,message:string}} ApplicationState */
 /** @typedef {{strategy:string,path:string,shape:string}} Discovery */
@@ -355,7 +355,7 @@ function modelCapabilities(raw) {
 /** @typedef {{authenticated:boolean,state:string,email:string|null,planType:string|null,modelError:string|null,models:SubscriptionModel[],diagnostic:Diagnostic|null,login:Login|null,error:string|null,activeAccountId?:string|null,accounts?:Array<{id:string,label:string,email:string|null,active:boolean,state:string,billing:string}>}} AccountStatus */
 /** @typedef {AccountStatus & {availability?:'checking'|'available'|'unavailable',refreshing?:boolean,billing:string,catalog:{source:string,fetchedAt:number|null,fresh:boolean,sessionRevision:number|null,overrides:boolean}|null}} ChatGPTStatus */
 /** @template {string} N @typedef {N extends 'providers' ? ProviderRequest : N extends 'chatgpt' ? ChatGPTRequest : never} Request */
-/** @template {string} N @template P @typedef {N extends 'providers' ? P extends {operation:'revealKey'} ? {apiKey:string} : P extends {operation:'probe'} ? {state:'connected',networkRoute?:'proxy'|'direct'} : P extends {operation:'discover'} ? {models:string[],modelParameters?:Record<string,ModelParameters>} : P extends {operation:'list'|'apply'|'save'|'saveAndApply'|'removeAndApply'|'defaultAndApply'|'remove'|'default'} ? ProviderStatus : never : N extends 'chatgpt' ? P extends {operation:'login'} ? Login : P extends {operation:'probe'} ? {state:'connected'} : P extends {operation:'status'|'forget'|'logout'|'selectAccount'|'cancel'} ? ChatGPTStatus : never : never} Response */
+/** @template {string} N @template P @typedef {N extends 'providers' ? P extends {operation:'revealKey'} ? {apiKey:string} : P extends {operation:'probe'} ? {state:'connected',networkRoute?:'proxy'|'direct'} : P extends {operation:'discover'} ? {models:string[],modelParameters?:Record<string,ModelParameters>} : P extends {operation:'list'|'apply'|'save'|'saveAndApply'|'removeAndApply'|'defaultAndApply'|'remove'|'default'|'authorizeStorage'|'resetStorage'} ? ProviderStatus : never : N extends 'chatgpt' ? P extends {operation:'login'} ? Login : P extends {operation:'probe'} ? {state:'connected'} : P extends {operation:'status'|'forget'|'logout'|'selectAccount'|'cancel'} ? ChatGPTStatus : never : never} Response */
 /** @param {unknown} value @returns {value is string} */
 function text(value) {
   return typeof value === "string";
@@ -424,12 +424,24 @@ function checkRequest(name, value) {
     return value.operation === "probe" && (value.model === undefined || text(value.model));
   }
   if (name !== "providers") return false;
-  if (value.operation === "list") return true;
+  if ("commandId" in value && value.operation !== "resetStorage") return false;
+  if (value.operation === "list")
+    return value.recheck === undefined || typeof value.recheck === "boolean";
+  if (value.operation === "authorizeStorage") return true;
   if (value.operation === "probe") return text(value.id) && text(value.model);
   if (value.operation === "discover")
     return value.connection === undefined ? text(value.id) : discoveryConnection(value.connection);
   if (!text(value.expectedRevision)) return false;
   if (value.operation === "apply") return true;
+  if (value.operation === "resetStorage")
+    return (
+      (value.commandId === undefined ||
+        (text(value.commandId) &&
+          /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.commandId))) &&
+      Object.keys(value).every((key) =>
+        ["operation", "expectedRevision", "commandId"].includes(key),
+      )
+    );
   if (value.operation === "revealKey")
     return (
       text(value.id) &&
@@ -661,6 +673,8 @@ function isResponse(name, request, value) {
         "defaultAndApply",
         "remove",
         "default",
+        "authorizeStorage",
+        "resetStorage",
       ].some((entry) => entry === request.operation) && providerStatus(value)
     );
   }

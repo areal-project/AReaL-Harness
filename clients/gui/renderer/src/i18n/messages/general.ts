@@ -720,8 +720,72 @@ export const generalMessages = {
     en: "Credential unavailable",
   },
   "settings.modelSettings.keychainAuthorizationRequired": {
-    "zh-CN": "读取已保存的密钥需要授权。请选择“显示密钥”并按系统提示操作。",
-    en: "Access to the saved key needs authorization. Choose Show API key and follow the system prompt.",
+    "zh-CN": "读取已保存的密钥需要系统授权，请点击“授权访问钥匙串”并按提示确认。",
+    en: "Access to saved keys needs system authorization. Choose Authorize Keychain and follow the prompt.",
+  },
+  "settings.modelSettings.credentialHostRestartRequired": {
+    "zh-CN": "后台服务版本已更新，请重启应用或后台服务以恢复凭据访问。",
+    en: "The background service was updated. Restart the app or Host service to restore credential access.",
+  },
+  "settings.modelSettings.storageTimeout": {
+    "zh-CN": "读取系统安全存储超时，配置已保留，请重新检查。",
+    en: "Reading credential storage timed out. Your configuration is preserved; retry the check.",
+  },
+  "settings.modelSettings.envelopeCorrupted": {
+    "zh-CN": "已保存的加密密钥无法校验，请重新输入并保存或重置凭据存储。",
+    en: "The saved encrypted key could not be verified. Re-enter and save it, or reset credential storage.",
+  },
+  "settings.modelSettings.authorizeKeychain": {
+    "zh-CN": "授权访问钥匙串",
+    en: "Authorize Keychain",
+  },
+  "settings.modelSettings.unlockKeychain": {
+    "zh-CN": "解锁钥匙串",
+    en: "Unlock Keychain",
+  },
+  "settings.modelSettings.resetCredentialStorage": {
+    "zh-CN": "重置凭据存储",
+    en: "Reset credential storage",
+  },
+  "settings.modelSettings.resetCredentialStorageTitle": {
+    "zh-CN": "重置凭据存储？",
+    en: "Reset credential storage?",
+  },
+  "settings.modelSettings.resetCredentialStorageDescription": {
+    "zh-CN": "归档无法解密的密钥文件并保留供应商配置，随后请重填密钥。",
+    en: "Archives unreadable key files and keeps providers. Re-enter keys after.",
+  },
+  "settings.modelSettings.confirmResetStorage": {
+    "zh-CN": "确认重置",
+    en: "Reset",
+  },
+  "settings.modelSettings.resettingStorage": {
+    "zh-CN": "正在重置…",
+    en: "Resetting…",
+  },
+  "settings.modelSettings.pendingResetStorage": {
+    "zh-CN": "上次凭据存储重置结果待确认。",
+    en: "The previous credential storage reset is unconfirmed.",
+  },
+  "settings.modelSettings.resumeResetStorage": {
+    "zh-CN": "继续原重置",
+    en: "Resume previous reset",
+  },
+  "settings.modelSettings.resetRecordUnavailable": {
+    "zh-CN": "无法读写本地重置记录，请检查本地存储后重试。",
+    en: "Check local storage access and try the reset again.",
+  },
+  "settings.modelSettings.retryCredentialCheck": {
+    "zh-CN": "重新检查",
+    en: "Retry check",
+  },
+  "settings.modelSettings.keychainAuthorized": {
+    "zh-CN": "已重新授权钥匙串，正在刷新凭据状态。",
+    en: "Keychain authorized. Refreshing credential status.",
+  },
+  "settings.modelSettings.credentialStorageReset": {
+    "zh-CN": "已重置无法解密的凭据存储，请重新输入并保存 API Key。",
+    en: "Reset unreadable credential storage. Re-enter and save your API key.",
   },
   "settings.modelSettings.credentialCheckUnavailable": {
     "zh-CN": "凭据检查暂时无法完成，配置已保留。请稍后重试。",

@@ -1,6 +1,14 @@
 import { DelayedVisible, EmptyState } from "@areal/ui";
 import { withDefaultModelCapabilities } from "@areal/provider-config";
 import { formatUiMessage, useI18n, UiMessageError } from "../i18n/IntlProvider.js";
+import { outcomeUnknown } from "../host-workbench.js";
+import { errorCode } from "../errors/errorCopy.js";
+import { isHostUuid } from "@areal/client/host-uuid";
+import {
+  readSubmissionIdentityJson,
+  safeRemoveItem,
+  writeSubmissionIdentity,
+} from "../resilience/safeStorage.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
@@ -47,6 +55,28 @@ import "./ModelSettings.css";
 import type { Action, CommandParams, Data } from "../services.js";
 
 const CHATGPT = "chatgpt";
+const RESET_STORAGE_KEY = "areal-gui:pending-reset-storage";
+const RESET_CONNECTION_ERRORS = new Set([
+  "CAPABILITY_UNAVAILABLE",
+  "RECONNECTING",
+  "DISCONNECTED",
+  "TIMEOUT",
+  "CORE_UNAVAILABLE",
+  "methodNotFound",
+]);
+type ResetIdentity = { commandId: string; expectedRevision: string };
+function readPendingReset() {
+  return readSubmissionIdentityJson(
+    RESET_STORAGE_KEY,
+    (value): value is ResetIdentity =>
+      typeof value === "object" &&
+      value !== null &&
+      "commandId" in value &&
+      isHostUuid(value.commandId) &&
+      "expectedRevision" in value &&
+      typeof value.expectedRevision === "string",
+  );
+}
 export function ModelSettings({
   action,
   subscription,
@@ -87,6 +117,58 @@ export function ModelSettings({
   const { busy, error, errorDetail, message, setError, setMessage, run, execute } =
     useSettingsOperation();
   const [remove, setRemove] = useState<Data | null>(null);
+  const [resetStorageOpen, setResetStorageOpen] = useState(false);
+  const [pendingReset, setPendingReset] = useState(readPendingReset);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === RESET_STORAGE_KEY || event.key === null)
+        setPendingReset(readPendingReset());
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  const resetStorage = (original?: ResetIdentity) =>
+    run(async () => {
+      const current = readPendingReset();
+      if (
+        current.status === "corrupt" ||
+        (current.status === "ok" ? current.value.commandId : undefined) !== original?.commandId
+      ) {
+        setPendingReset(current);
+        setResetStorageOpen(false);
+        return;
+      }
+      const identity = original ?? {
+        commandId: crypto.randomUUID(),
+        expectedRevision: state.value?.revision,
+      };
+      if (!original && !writeSubmissionIdentity(RESET_STORAGE_KEY, JSON.stringify(identity)).ok)
+        throw new UiMessageError({ id: "settings.modelSettings.resetRecordUnavailable" });
+      setPendingReset({ status: "ok", value: identity });
+      const settle = () => {
+        const stored = readPendingReset();
+        if (stored.status === "ok" && stored.value.commandId === identity.commandId)
+          safeRemoveItem(RESET_STORAGE_KEY);
+        setPendingReset(readPendingReset());
+      };
+      try {
+        state.accept(await api({ operation: "resetStorage", ...identity }));
+      } catch (cause) {
+        // 续跑未送达时，原命令的结果仍然未知。
+        const resumeUnavailable = original && RESET_CONNECTION_ERRORS.has(errorCode(cause) ?? "");
+        if (!outcomeUnknown(cause) && !resumeUnavailable) {
+          settle();
+          throw cause;
+        }
+        setResetStorageOpen(false);
+        await state.refresh();
+        return;
+      }
+      settle();
+      setResetStorageOpen(false);
+      await state.refresh();
+      setMessage({ id: "settings.modelSettings.credentialStorageReset" });
+    });
   const [modelDraft, setModelDraft] = useState<{ model: Data; index: number } | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [probe, setProbe] = useState<Data>({});
@@ -218,15 +300,21 @@ export function ModelSettings({
             ? t("settings.modelSettings.credentialMigrating")
             : credentialError(item.id) === "storageAuthorizationRequired"
               ? t("settings.modelSettings.keychainAuthorizationRequired")
-              : credentialError(item.id) === "checkUnavailable"
-                ? t("settings.modelSettings.credentialCheckUnavailable")
-                : credentialError(item.id) === "storageLocked"
-                  ? t("settings.modelSettings.keychainLocked")
-                  : credentialError(item.id) === "storageMissing"
-                    ? t("settings.modelSettings.storedCredentialMissing")
-                    : state.value?.credentialStates?.[item.id] === "unavailable"
-                      ? t("settings.modelSettings.missingCredentials")
-                      : t("settings.modelSettings.available");
+              : credentialError(item.id) === "credentialHostRestartRequired"
+                ? t("settings.modelSettings.credentialHostRestartRequired")
+                : credentialError(item.id) === "storageTimeout"
+                  ? t("settings.modelSettings.storageTimeout")
+                  : credentialError(item.id) === "envelopeCorrupted"
+                    ? t("settings.modelSettings.envelopeCorrupted")
+                    : credentialError(item.id) === "checkUnavailable"
+                      ? t("settings.modelSettings.credentialCheckUnavailable")
+                      : credentialError(item.id) === "storageLocked"
+                        ? t("settings.modelSettings.keychainLocked")
+                        : credentialError(item.id) === "storageMissing"
+                          ? t("settings.modelSettings.storedCredentialMissing")
+                          : state.value?.credentialStates?.[item.id] === "unavailable"
+                            ? t("settings.modelSettings.missingCredentials")
+                            : t("settings.modelSettings.available");
   const dirty =
     key !== undefined ||
     (draft !== null &&
@@ -356,6 +444,25 @@ export function ModelSettings({
   const feedbackDetail = !state.error && error ? errorDetail : undefined;
   return (
     <div className="model-settings">
+      {pendingReset.status === "corrupt" && (
+        <FeedbackNotice tone="error" message={t("settings.modelSettings.resetRecordUnavailable")} />
+      )}
+      {pendingReset.status === "ok" && !resetStorageOpen && (
+        <FeedbackNotice
+          tone="warning"
+          message={t("settings.modelSettings.pendingResetStorage")}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void resetStorage(pendingReset.value)}
+            >
+              {t("settings.modelSettings.resumeResetStorage")}
+            </Button>
+          }
+        />
+      )}
       {feedbackError && feedbackDetail ? (
         <FeedbackNotice
           tone="error"
@@ -662,24 +769,78 @@ export function ModelSettings({
                 </div>
                 {authentication === "apiKey" && (
                   <div>
-                    {provider.id && providerCredentialError === "migrationPending" && !key && (
-                      <p role="status">{t("settings.modelSettings.credentialMigrating")}</p>
-                    )}
-                    {provider.id && providerCredentialError === "storageLocked" && !key && (
-                      <p role="status">{t("settings.modelSettings.keychainLocked")}</p>
-                    )}
-                    {provider.id &&
-                      providerCredentialError === "storageAuthorizationRequired" &&
-                      !key && (
+                    {provider.id && providerCredentialError && !key && (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <p role="status">
-                          {t("settings.modelSettings.keychainAuthorizationRequired")}
+                          {providerCredentialError === "migrationPending"
+                            ? t("settings.modelSettings.credentialMigrating")
+                            : providerCredentialError === "storageLocked"
+                              ? t("settings.modelSettings.keychainLocked")
+                              : providerCredentialError === "storageAuthorizationRequired"
+                                ? t("settings.modelSettings.keychainAuthorizationRequired")
+                                : providerCredentialError === "credentialHostRestartRequired"
+                                  ? t("settings.modelSettings.credentialHostRestartRequired")
+                                  : providerCredentialError === "storageTimeout"
+                                    ? t("settings.modelSettings.storageTimeout")
+                                    : providerCredentialError === "envelopeCorrupted"
+                                      ? t("settings.modelSettings.envelopeCorrupted")
+                                      : providerCredentialError === "checkUnavailable"
+                                        ? t("settings.modelSettings.credentialCheckUnavailable")
+                                        : providerCredentialError === "storageMissing"
+                                          ? t("settings.modelSettings.storedCredentialMissing")
+                                          : t("settings.modelSettings.missingCredentials")}
                         </p>
-                      )}
-                    {provider.id && providerCredentialError === "checkUnavailable" && !key && (
-                      <p role="status">{t("settings.modelSettings.credentialCheckUnavailable")}</p>
-                    )}
-                    {provider.id && providerCredentialError === "storageMissing" && !key && (
-                      <p role="status">{t("settings.modelSettings.storedCredentialMissing")}</p>
+                        {(providerCredentialError === "storageAuthorizationRequired" ||
+                          providerCredentialError === "storageLocked") && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              void run(async () => {
+                                const result = await api({ operation: "authorizeStorage" });
+                                state.accept(result);
+                                await state.refresh();
+                                setMessage({ id: "settings.modelSettings.keychainAuthorized" });
+                              })
+                            }
+                          >
+                            {providerCredentialError === "storageAuthorizationRequired"
+                              ? t("settings.modelSettings.authorizeKeychain")
+                              : t("settings.modelSettings.unlockKeychain")}
+                          </Button>
+                        )}
+                        {(providerCredentialError === "storageMissing" ||
+                          providerCredentialError === "envelopeCorrupted") && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy || pendingReset.status !== "missing"}
+                            onClick={() => setResetStorageOpen(true)}
+                          >
+                            {t("settings.modelSettings.resetCredentialStorage")}
+                          </Button>
+                        )}
+                        {(providerCredentialError === "storageTimeout" ||
+                          providerCredentialError === "checkUnavailable" ||
+                          providerCredentialError === "credentialHostRestartRequired") && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              void state.refreshWith(() =>
+                                api({ operation: "list", recheck: true }),
+                              )
+                            }
+                          >
+                            {t("settings.modelSettings.retryCredentialCheck")}
+                          </Button>
+                        )}
+                      </div>
                     )}
                     <ProviderApiKeySection
                       apiKeyConfigured={apiKeyConfigured}
@@ -1073,6 +1234,38 @@ export function ModelSettings({
             setModelDraft(null);
           }}
         />
+      )}
+
+      {resetStorageOpen && (
+        <SettingsDialog
+          className="settings-confirm-dialog"
+          title={t("settings.modelSettings.resetCredentialStorageTitle")}
+          description={t("settings.modelSettings.resetCredentialStorageDescription")}
+          onClose={() => setResetStorageOpen(false)}
+          busy={busy}
+        >
+          <Feedback error={error} />
+          <DialogFooter className="mt-1">
+            <Button
+              variant="outline"
+              className="min-w-22"
+              disabled={busy}
+              onClick={() => setResetStorageOpen(false)}
+            >
+              {t("settings.modelSettings.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              className="min-w-22"
+              disabled={busy || typeof state.value?.revision !== "string"}
+              onClick={() => void resetStorage()}
+            >
+              {busy
+                ? t("settings.modelSettings.resettingStorage")
+                : t("settings.modelSettings.confirmResetStorage")}
+            </Button>
+          </DialogFooter>
+        </SettingsDialog>
       )}
 
       {remove && (

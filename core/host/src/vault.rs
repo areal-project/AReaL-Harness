@@ -119,6 +119,7 @@ pub(crate) struct Vault {
     worker: bool,
     closing: Arc<AtomicBool>,
     idle_notice: Arc<tokio::sync::Notify>,
+    reset_gate: Arc<tokio::sync::RwLock<()>>,
     gates: Arc<Mutex<BTreeMap<String, Weak<tokio::sync::Mutex<()>>>>>,
     interaction_allowed: bool,
     home: PathBuf,
@@ -158,6 +159,9 @@ impl Drop for FlightGuard {
         self.notice.notify_one();
     }
 }
+
+#[path = "vault_reset.rs"]
+mod reset;
 
 impl Vault {
     pub(crate) fn hold_owner(
@@ -242,7 +246,8 @@ impl Vault {
     pub(crate) fn slot_in_flight(&self, slot: &Slot) -> bool {
         let slot = serde_json::to_value(slot).expect("serializable vault slot");
         self.flight.lock().unwrap().values().any(|active| {
-            active["slot"] == slot
+            active["reset"].is_string()
+                || active["slot"] == slot
                 || active["slots"]
                     .as_array()
                     .is_some_and(|slots| slots.contains(&slot))
@@ -253,6 +258,21 @@ impl Vault {
         intent: Value,
         work: impl FnOnce(Self) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.run_locked(intent, false, work).await
+    }
+    async fn run_locked<T: Send + 'static>(
+        &self,
+        intent: Value,
+        exclusive: bool,
+        work: impl FnOnce(Self) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let mut reader = None;
+        let mut writer = None;
+        if exclusive {
+            writer = Some(self.reset_gate.clone().write_owned().await);
+        } else {
+            reader = Some(self.reset_gate.clone().read_owned().await);
+        }
         let mut keys = Vec::new();
         if !intent["slot"].is_null() {
             keys.push(Self::slot_key(&intent["slot"])?);
@@ -313,7 +333,7 @@ impl Vault {
         worker.worker = true;
         // 生命周期归 Host 凭据事务；丢弃连接的等待者不会取消线程或提前释放准入。
         tokio::task::spawn_blocking(move || {
-            let _guard = guard;
+            let _leases = (guard, reader, writer);
             work(worker)
         })
         .await?
@@ -516,6 +536,163 @@ impl Vault {
                 &json!({"owner":"nativeV1","sourceId":source,"requestId":request,"accountRevision":account_revision,"transportRevision":transport_revision}))
         }).await
     }
+    pub(crate) async fn read_provider_batch(
+        &self,
+        source: &str,
+        references: &[String],
+        generation: &str,
+        migration: &Migration,
+    ) -> Result<BTreeMap<String, Result<Option<Value>>>> {
+        if references.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        wire::request_id(source)?;
+        let mut slots = Vec::with_capacity(references.len());
+        let mut seeds = Vec::with_capacity(references.len());
+        for reference in references {
+            let slot = Slot::ProviderCredential {
+                source_id: source.to_owned(),
+                reference: reference.clone(),
+            };
+            let _ = slot.source_id()?;
+            seeds.push(migration.vault_seed(&slot));
+            slots.push(slot);
+        }
+        let generation = generation.to_owned();
+        let intent_slots = slots.clone();
+        self.run(json!({"slots": intent_slots}), move |worker| {
+            worker.without_interaction(|vault| {
+                let mut outcomes: BTreeMap<String, Result<Option<Value>>> = BTreeMap::new();
+                let mut pending: Vec<(String, String, u64, String)> = Vec::new();
+                for (slot, seed) in slots.into_iter().zip(seeds.into_iter()) {
+                    let Slot::ProviderCredential { ref reference, .. } = slot else {
+                        continue;
+                    };
+                    let mut state = match seed.and_then(|seed| vault.state_seed(&slot, seed)) {
+                        Ok(state) => state,
+                        Err(cause) => {
+                            outcomes.insert(reference.clone(), Err(cause));
+                            continue;
+                        }
+                    };
+                    if let Err(cause) = vault.recover(&mut state) {
+                        outcomes.insert(reference.clone(), Err(cause));
+                        continue;
+                    }
+                    let key = Self::slot_key(&serde_json::to_value(&slot)?)?;
+                    if let Some(cached) = vault.provider_reads.lock().unwrap().get(&key)
+                        && cached.generation == generation
+                        && cached.revision == state.revision
+                        && cached.entry_id == state.entry_id
+                    {
+                        outcomes.insert(reference.clone(), Ok(Some(cached.value.clone())));
+                        continue;
+                    }
+                    match state.entry_id {
+                        Some(entry_id) => {
+                            pending.push((reference.clone(), key, state.revision, entry_id))
+                        }
+                        None => {
+                            outcomes.insert(reference.clone(), Ok(None));
+                        }
+                    }
+                }
+                if pending.is_empty() {
+                    return Ok(outcomes);
+                }
+                let entry_ids: Vec<String> = pending
+                    .iter()
+                    .map(|(_, _, _, entry_id)| entry_id.clone())
+                    .collect();
+                match vault.read_entries_batch(&entry_ids, false) {
+                    Ok(mut batch) => {
+                        for (reference, key, revision, entry_id) in pending {
+                            match batch.remove(&entry_id) {
+                                Some(Ok(Some(value))) => {
+                                    vault.provider_reads.lock().unwrap().insert(
+                                        key,
+                                        ProviderRead {
+                                            generation: generation.clone(),
+                                            revision,
+                                            entry_id: Some(entry_id),
+                                            value: value.clone(),
+                                        },
+                                    );
+                                    outcomes.insert(reference, Ok(Some(value)));
+                                }
+                                Some(Ok(None)) | None => {
+                                    outcomes.insert(
+                                        reference,
+                                        Err(error(
+                                            "storageMissing",
+                                            "current vault entry is missing",
+                                        )),
+                                    );
+                                }
+                                Some(Err(cause)) => {
+                                    outcomes.insert(reference, Err(cause));
+                                }
+                            }
+                        }
+                    }
+                    Err(cause) => {
+                        let code = cause
+                            .downcast_ref::<crate::wire::Error>()
+                            .map(|err| (err.code, err.message.clone()));
+                        let fallback = cause.to_string();
+                        for (reference, _, _, _) in pending {
+                            let err = match &code {
+                                Some((c, msg)) => error(c, msg.clone()),
+                                None => anyhow::anyhow!("{fallback}"),
+                            };
+                            outcomes.insert(reference, Err(err));
+                        }
+                    }
+                }
+                Ok(outcomes)
+            })
+        })
+        .await
+    }
+
+    pub(crate) async fn authorize_provider_storage(
+        &self,
+        source: &str,
+        references: &[String],
+        migration: &Migration,
+    ) -> Result<()> {
+        wire::request_id(source)?;
+        let mut slots = Vec::with_capacity(references.len());
+        let mut seeds = Vec::with_capacity(references.len());
+        for reference in references {
+            let slot = Slot::ProviderCredential {
+                source_id: source.to_owned(),
+                reference: reference.clone(),
+            };
+            let _ = slot.source_id()?;
+            seeds.push(migration.vault_seed(&slot)?);
+            slots.push(slot);
+        }
+        let intent_slots = slots.clone();
+        self.run(json!({"slots": intent_slots}), move |worker| {
+            let mut entries = Vec::new();
+            for (slot, seed) in slots.into_iter().zip(seeds.into_iter()) {
+                let mut state = worker.state_seed(&slot, seed)?;
+                worker.recover(&mut state)?;
+                if let Some(entry_id) = state.entry_id {
+                    entries.push(entry_id);
+                }
+            }
+            worker.authorize_entries(&entries)?;
+            worker.provider_reads.lock().unwrap().clear();
+            Ok(())
+        })
+        .await
+    }
+
+    pub(crate) fn invalidate_provider_reads(&self) {
+        self.provider_reads.lock().unwrap().clear();
+    }
     pub(crate) fn provider_references(
         &self,
         source: &str,
@@ -616,8 +793,17 @@ impl Vault {
         self.state_seed(slot, migration.vault_seed(slot)?)
     }
     fn state_seed(&self, slot: &Slot, seed: Option<Receipt>) -> Result<SlotState> {
-        if let Some(state) = storage::read_json::<SlotState>(&self.state_path(slot)?)? {
-            ensure!(state.slot == *slot, "vault slot metadata mismatch");
+        if let Some(state) = storage::read_json::<SlotState>(&self.state_path(slot)?)
+            .map_err(Self::stored_read_error)?
+        {
+            ensure!(
+                state.slot == *slot
+                    && state
+                        .entry_id
+                        .as_deref()
+                        .is_none_or(|id| wire::request_id(id).is_ok()),
+                error("envelopeCorrupted", "invalid vault slot metadata")
+            );
             return Ok(state);
         }
         let state = SlotState {
@@ -1190,6 +1376,7 @@ impl Vault {
             worker: false,
             closing: Arc::new(AtomicBool::new(false)),
             idle_notice: Arc::new(tokio::sync::Notify::new()),
+            reset_gate: Arc::default(),
             gates: Arc::new(Mutex::new(BTreeMap::new())),
             interaction_allowed: true,
             #[cfg(test)]
@@ -1224,6 +1411,7 @@ impl Vault {
             worker: false,
             closing: Arc::new(AtomicBool::new(false)),
             idle_notice: Arc::new(tokio::sync::Notify::new()),
+            reset_gate: Arc::default(),
             gates: Arc::new(Mutex::new(BTreeMap::new())),
             interaction_allowed: true,
             isolated_files: true,
@@ -1318,7 +1506,7 @@ impl Vault {
         }
         #[cfg(test)]
         if self.isolated_files {
-            return storage::read_json(&self.path(entry));
+            return self.read_file(entry);
         }
         #[cfg(target_os = "macos")]
         {
@@ -1335,8 +1523,85 @@ impl Vault {
             )
         }
         #[cfg(not(target_os = "macos"))]
-        storage::read_json(&self.path(entry))
+        self.read_file(entry)
     }
+
+    fn read_entries_batch(
+        &self,
+        entries: &[String],
+        _inspect_only: bool,
+    ) -> Result<BTreeMap<String, Result<Option<Value>>>> {
+        self.idle()?;
+        for entry in entries {
+            crate::wire::request_id(entry)?;
+        }
+        #[cfg(test)]
+        if self.isolated_files {
+            let mut results = BTreeMap::new();
+            for entry in entries {
+                results.insert(entry.clone(), self.read(entry));
+            }
+            return Ok(results);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let owner = self.owner.lock().unwrap().clone();
+            let authority = self.authority.lock().unwrap().clone();
+            let raw = crate::credential_io::execute_with_cancel(
+                owner.as_deref(),
+                authority.as_ref(),
+                crate::credential_io::Request::ReadBatch {
+                    inspect_only: _inspect_only,
+                    entries: entries.to_vec(),
+                    interaction_allowed: self.interaction_allowed,
+                },
+                Some(&self.closing),
+            )?;
+            crate::credential_io::parse_batch_reply(raw)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let mut results = BTreeMap::new();
+            for entry in entries {
+                results.insert(entry.clone(), self.read(entry));
+            }
+            Ok(results)
+        }
+    }
+
+    fn authorize_entries(&self, entries: &[String]) -> Result<()> {
+        self.idle()?;
+        for entry in entries {
+            crate::wire::request_id(entry)?;
+        }
+        #[cfg(test)]
+        if self.isolated_files {
+            if self.locked.get() {
+                return Err(error("storageLocked", "isolated vault is locked"));
+            }
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let owner = self.owner.lock().unwrap().clone();
+            let authority = self.authority.lock().unwrap().clone();
+            let _ = crate::credential_io::execute_with_cancel(
+                owner.as_deref(),
+                authority.as_ref(),
+                crate::credential_io::Request::Authorize {
+                    entries: entries.to_vec(),
+                },
+                Some(&self.closing),
+            )?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = entries;
+            Ok(())
+        }
+    }
+
     #[cfg(all(test, target_os = "macos"))]
     fn service(&self) -> String {
         format!(
@@ -1347,6 +1612,17 @@ impl Vault {
     #[cfg(any(test, not(target_os = "macos")))]
     fn path(&self, entry: &str) -> PathBuf {
         self.home.join("host/vault").join(format!("{entry}.json"))
+    }
+    #[cfg(any(test, not(target_os = "macos")))]
+    fn read_file(&self, entry: &str) -> Result<Option<Value>> {
+        storage::read_json(&self.path(entry)).map_err(Self::stored_read_error)
+    }
+    fn stored_read_error(cause: anyhow::Error) -> anyhow::Error {
+        if cause.is::<serde_json::Error>() {
+            error("envelopeCorrupted", "invalid stored credential data")
+        } else {
+            error("storageLocked", "credential file cannot be read")
+        }
     }
     #[cfg(any(test, not(target_os = "macos")))]
     fn write_file(&self, entry: &str, value: &Value) -> Result<()> {
@@ -1490,6 +1766,192 @@ mod tests {
                 &self.migration,
             )
         }
+    }
+
+    #[tokio::test]
+    async fn provider_storage_recovery_preserves_other_slots_and_declines_temporary_failures() {
+        let fixture = Fixture::new();
+        let vault = &fixture.migration.vault;
+        let source = fixture.slot.source_id().unwrap();
+        fixture
+            .replace(
+                &uuid::Uuid::new_v4().to_string(),
+                0,
+                json!({"token":"subscription"}),
+            )
+            .unwrap();
+        let remote = uuid::Uuid::new_v4().to_string();
+        vault.write(&remote, &json!("pairing")).unwrap();
+        let command = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            vault
+                .reset_provider_storage(source, &[], "local", &command, &fixture.migration)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(fixture.read().unwrap()["value"]["token"], "subscription");
+        assert_eq!(vault.read(&remote).unwrap(), Some(json!("pairing")));
+        let reference = "AREAL_CREDENTIAL_fixture".to_string();
+        let slot = Slot::ProviderCredential {
+            source_id: source.into(),
+            reference: reference.clone(),
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        vault.write(&id, &json!("provider")).unwrap();
+        vault
+            .save_state(&SlotState {
+                slot: slot.clone(),
+                revision: 1,
+                entry_id: Some(id.clone()),
+                receipt: None,
+            })
+            .unwrap();
+        for code in [
+            "storageLocked",
+            "storageTimeout",
+            "storageAuthorizationRequired",
+            "credentialHostRestartRequired",
+        ] {
+            vault.read_failure.set(Some(code));
+            let cause = vault
+                .reset_provider_storage(
+                    source,
+                    std::slice::from_ref(&reference),
+                    "local",
+                    &command,
+                    &fixture.migration,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(cause.downcast_ref::<wire::Error>().unwrap().code, code);
+            assert!(!vault.reset_plan_path("local", &command).exists());
+        }
+        vault.read_failure.set(None);
+        let pending = json!({"state":"acceptedPending","requestId":uuid::Uuid::new_v4().to_string(),"slot":slot,"previousRevision":1,"entryId":uuid::Uuid::new_v4().to_string()});
+        vault.save_operation(&pending).unwrap();
+        let cause = vault
+            .reset_provider_storage(source, &[reference], "local", &command, &fixture.migration)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            cause.downcast_ref::<wire::Error>().unwrap().code,
+            "operationPending"
+        );
+        assert_eq!(vault.read(&id).unwrap(), Some(json!("provider")));
+        assert_eq!(
+            storage::read::<SlotState>(&vault.state_path(&slot).unwrap())
+                .unwrap()
+                .revision,
+            1
+        );
+        assert_eq!(
+            storage::read::<Value>(&vault.operation_path(pending["requestId"].as_str().unwrap()))
+                .unwrap(),
+            pending
+        );
+    }
+
+    #[tokio::test]
+    async fn vault_reset_rejects_competing_commands_and_replays_original_after_first_rename() {
+        let f = Fixture::new();
+        let vault = &f.migration.vault;
+        let source = f.slot.source_id().unwrap();
+        let mut ids = [
+            uuid::Uuid::new_v4().to_string(),
+            uuid::Uuid::new_v4().to_string(),
+        ];
+        ids.sort();
+        let mut references = Vec::new();
+        let mut slots = Vec::new();
+        for id in &ids {
+            let reference = format!("AREAL_CREDENTIAL_{}", id.replace('-', ""));
+            let slot = Slot::ProviderCredential {
+                source_id: source.into(),
+                reference: reference.clone(),
+            };
+            vault.write(id, &json!("value")).unwrap();
+            storage::write_bytes(&vault.path(id), b"{").unwrap();
+            vault
+                .save_state(&SlotState {
+                    slot: slot.clone(),
+                    revision: 1,
+                    entry_id: Some(id.clone()),
+                    receipt: None,
+                })
+                .unwrap();
+            slots.push(slot);
+            references.push(reference);
+        }
+        let command = uuid::Uuid::new_v4().to_string();
+        let archive = vault.home.join("host/vault-archived/local").join(&command);
+        let conflict = archive.join(format!("{}.json", ids[1]));
+        storage::private_dir(&conflict).unwrap();
+        let failure = vault
+            .reset_provider_storage(source, &references, "local", &command, &f.migration)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.to_string(), "SUBMISSION_UNKNOWN");
+        assert!(archive.join(format!("{}.json", ids[0])).is_file());
+        assert!(vault.path(&ids[1]).is_file());
+        std::fs::remove_dir(conflict).unwrap();
+        let competing = uuid::Uuid::new_v4().to_string();
+        for scope in ["local", "another-principal"] {
+            let error = vault
+                .reset_provider_storage(source, &references, scope, &competing, &f.migration)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<wire::Error>().unwrap().code,
+                "storageBusy"
+            );
+            assert!(!vault.reset_plan_path(scope, &competing).exists());
+            assert!(
+                !vault
+                    .home
+                    .join("host/vault-archived")
+                    .join(scope)
+                    .join(&competing)
+                    .exists()
+            );
+            assert!(vault.path(&ids[1]).is_file());
+        }
+        let replacement = uuid::Uuid::new_v4().to_string();
+        vault.write(&replacement, &json!("replacement")).unwrap();
+        vault
+            .save_state(&SlotState {
+                slot: slots[0].clone(),
+                revision: 2,
+                entry_id: Some(replacement.clone()),
+                receipt: None,
+            })
+            .unwrap();
+        let restarted = Vault::isolated_files(&vault.home);
+        for _ in 0..2 {
+            assert_eq!(
+                restarted
+                    .reset_provider_storage(source, &[], "local", &command, &f.migration)
+                    .await
+                    .unwrap(),
+                2
+            );
+            assert!(
+                ids.iter()
+                    .all(|id| archive.join(format!("{id}.json")).is_file()
+                        && !vault.path(id).exists())
+            );
+            let first: SlotState = storage::read(&vault.state_path(&slots[0]).unwrap()).unwrap();
+            assert_eq!(first.entry_id.as_ref(), Some(&replacement));
+            let second: SlotState = storage::read(&vault.state_path(&slots[1]).unwrap()).unwrap();
+            assert_eq!((second.entry_id, second.revision), (None, 2));
+        }
+        assert_eq!(
+            restarted
+                .reset_provider_storage(source, &references, "local", &competing, &f.migration)
+                .await
+                .unwrap(),
+            0
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -121,42 +121,59 @@ pub(super) async fn execute_with_options(
             inputs.env.insert(name.into(), value.into());
         }
         let catalog = models_catalog(host, source, &options)?;
-        let references = catalog["data"]
+        let references: Vec<String> = catalog["data"]
             .as_array()
             .context("INVALID_RESPONSE")?
             .iter()
             .filter_map(|provider| provider["apiKeyEnv"].as_str())
             .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
             .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>();
-        for reference in references {
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for reference in &references {
             credential_references.push(reference.clone());
-            inputs.env.remove(OsString::from(&reference).as_os_str());
-            let value = host.migration.vault.dispatch_async("vault.read", json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"interactionAllowed":false}), &host.identity.generation, &host.migration).await;
-            match value {
-                Ok(value) => {
-                    if let Some(value) = value["value"].as_str() {
+            inputs.env.remove(OsString::from(reference).as_os_str());
+        }
+        let batch = host
+            .migration
+            .vault
+            .read_provider_batch(
+                source,
+                &references,
+                &host.identity.generation,
+                &host.migration,
+            )
+            .await?;
+        for reference in references {
+            match batch.get(&reference) {
+                Some(Ok(Some(value))) => {
+                    if let Some(value) = value.as_str() {
                         inputs.env.insert(reference.clone().into(), value.into());
                         credential_values.insert(reference.clone(), value.to_owned());
                         stored.push(reference);
                     }
                 }
-                Err(error)
-                    if error
+                Some(Ok(None)) | None => {}
+                Some(Err(error)) => {
+                    let reason = error
                         .downcast_ref::<crate::wire::Error>()
-                        .is_some_and(|error| {
+                        .map(|e| e.code)
+                        .filter(|code| {
                             matches!(
-                                error.code,
-                                "storageLocked" | "storageMissing" | "storageAuthorizationRequired"
+                                *code,
+                                "storageLocked"
+                                    | "storageMissing"
+                                    | "storageAuthorizationRequired"
+                                    | "credentialHostRestartRequired"
+                                    | "storageTimeout"
+                                    | "envelopeCorrupted"
+                                    | "migrationPending"
                             )
-                        }) =>
-                {
-                    credential_errors.insert(
-                        reference,
-                        error.downcast_ref::<crate::wire::Error>().unwrap().code,
-                    );
+                        })
+                        .unwrap_or("checkUnavailable");
+                    credential_errors.insert(reference, reason);
                 }
-                Err(error) => return Err(error),
             }
         }
     }
