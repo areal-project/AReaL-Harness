@@ -138,6 +138,15 @@ class HostProtocolSchemaTests(unittest.TestCase):
             {"type": ["string", "null"]},
             {"$ref": "#/missing"},
             {"type": "object", "patternProperties": {".*": {"type": "string"}}},
+            {"x-opaque": True, "description": "opaque", "x-source": "fixture", "if": {}},
+            {"type": "object", "if": {"required": ["undeclared"]}, "then": {"properties": {}}},
+            {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "count": {"type": "integer"}},
+                "required": ["count"],
+                "if": {"required": ["id"]},
+                "then": {"properties": {"count": {"minimum": 1}}},
+            },
             {
                 "type": "array",
                 "prefixItems": [{"type": "string"}],
@@ -190,6 +199,15 @@ for (const transport of ['local','remote','loopback']) {
   }
 }
 const canonicalUuid = '01234567-89ab-cdef-0123-456789abcdef';
+const managedResource = '#/$defs/WorkbenchManagedServerResult/properties/resources/items';
+const preparation = {kind:'taskPreparation',state:'running',count:2};
+validate(managedResource, {...preparation,futureExtension:true});
+validate(managedResource, {...preparation,preparationId:canonicalUuid,count:1});
+validate(managedResource, {...preparation,preparationId:canonicalUuid}, false);
+validate(managedResource, {...preparation,preparationId:canonicalUuid.replaceAll('-',''),count:1}, false);
+validate(managedResource, {...preparation,count:0}, false);
+validate(managedResource, {kind:'hookWorkspace',state:'cleanupUnknown',threadId:'thread',turnId:'turn'});
+validate('#/$defs/WorkbenchManagedServerResult/properties/unresolvedTools/items', {kind:'hook',threadId:'thread',invocationId:'hook'});
 const projectStatus = {registration:{projectId:'project',workspace:'/isolated/project',dataDir:'/isolated/data',source:{kind:'cli'},defaultBinding:true},state:'stopped'};
 validate('#/$defs/ProjectStatus', {...projectStatus,usesSharedModelConfig:true});
 validate('#/$defs/ProjectStatus', {...projectStatus,usesSharedModelConfig:false});

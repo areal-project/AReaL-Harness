@@ -259,9 +259,13 @@ function desktopError(error) {
         }
       : undefined;
   const originalId = outcome && "operation" in outcome ? outcome.operation.requestId : requestId;
+  // 桌面直连有时只返回错误码；有原回执或明确标志时以它们为准。
+  const reportedUnknown = "submissionUnknown" in value ? value.submissionUnknown : undefined;
   const unknown = outcome
     ? outcome.kind === "admitted" || outcome.kind === "unconfirmed"
-    : "submissionUnknown" in value && value.submissionUnknown === true;
+    : typeof reportedUnknown === "boolean"
+      ? reportedUnknown
+      : code === "SUBMISSION_UNKNOWN";
   return {
     message: typeof value.message === "string" ? value.message.slice(0, 4096) : "桌面操作失败",
     ...(typeof code === "string" || typeof code === "number" ? { code } : {}),

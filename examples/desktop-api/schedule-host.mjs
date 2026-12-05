@@ -1,6 +1,7 @@
 // 真实 Core/WS、持久重启和连接权限；Host 只返回配置，不实现调度。
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { validateCommandResponse } from "../../clients/gui/packages/workbench/client/desktop-contract.cjs";
 import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -77,6 +78,17 @@ async function host(params) {
     assert.equal(preparing[0].preparationId, params.preparationId);
     assert.equal(preparing[0].count, 1);
     assert.equal(status.lifecycle.ifIdle.allowed, false);
+    const request = { operation: "server", projectId: "schedule-contract" };
+    validateCommandResponse("manage", request, status);
+    // 聚合准备没有唯一归属，只有单项状态可以带原准备 ID。
+    const combined = { kind: "taskPreparation", state: "running", count: 2 };
+    validateCommandResponse("manage", request, { ...status, resources: [combined] });
+    assert.throws(() =>
+      validateCommandResponse("manage", request, {
+        ...status,
+        resources: [{ ...combined, preparationId: params.preparationId }],
+      }),
+    );
     createProbe.calls++;
     return {};
   }
@@ -455,7 +467,7 @@ try {
   assert.equal(createProbe.calls, 1);
   await control(prepared.id, "cancel");
   checks.push(
-    "strict client matches the sole Core preparation during create; replay reuses its receipt",
+    "Core and desktop contracts accept a sole preparation or anonymous aggregate, reject a combined ID, and replay the original create receipt",
   );
   assert.deepEqual(model.failures, []);
   console.log(JSON.stringify({ passed: true, root, checks }));

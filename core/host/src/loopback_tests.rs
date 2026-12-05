@@ -845,6 +845,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                                                 "compactions": [],
                                                 "configuration": Value::Null,
                                                 "draining": false,
+                                                "executionReady": true,
                                                 "idleForMs": 0,
                                                 "lifecycle": {
                                                     "admission": "open",
@@ -856,6 +857,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                                                 "pendingQueueItems": 0,
                                                 "queues": [],
                                                 "productVersion": "fixture",
+                                                "readReady": true,
                                                 "resources": [],
                                                 "restartSafe": true,
                                                 "runtime": Value::Null,
