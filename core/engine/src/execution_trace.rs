@@ -978,7 +978,7 @@ mod tests {
                 retry_delay_ms: None,
                 retry_disposition: None,
                 after_item_id: Some("mc-tail".into()),
-                id: "legacy-mc-compact".into(),
+                id: "model-context-compaction".into(),
                 kind: "compaction".into(),
                 label: "上下文压缩".into(),
                 call_id: None,
@@ -1049,7 +1049,7 @@ mod tests {
         let observed_activities = observed_turn["trace"]["activities"].as_array().unwrap();
         let remapped = observed_activities
             .iter()
-            .find(|a| a["id"] == "legacy-mc-compact")
+            .find(|a| a["id"] == "model-context-compaction")
             .unwrap();
         assert_eq!(remapped["afterItemId"], "tool-defer");
         let unloaded = observed_activities
@@ -1121,7 +1121,7 @@ mod tests {
             .unwrap();
         let inherited_remapped = inherited_activities
             .iter()
-            .find(|a| a["id"] == "legacy-mc-compact")
+            .find(|a| a["id"] == "model-context-compaction")
             .unwrap();
         assert_eq!(inherited_remapped["afterItemId"], "tool-defer");
         engine.shutdown().await;

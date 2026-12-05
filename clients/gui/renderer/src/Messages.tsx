@@ -1190,6 +1190,7 @@ export function Messages({
                     (item: Data) => item.status === "pending" && item.turnId === turn.id,
                   );
                   const approval = approvalProgress(project, thread.id);
+                  // 过渡：到 0.2.0 删；仅无消息阶段的旧快照需要从末条消息推断最终回复。
                   const legacyReply =
                     turn.status === "completed" &&
                     tail?.type === "agentMessage" &&
@@ -1212,7 +1213,7 @@ export function Messages({
                   const trailingNotices: TurnTimelineNotice[] =
                     rawTrailingNotices.filter(isTurnTimelineNotice);
                   const hasReadingSummary = hasFinal || !!legacyReply;
-                  // 带phase与旧快照共用同一过程总组；从运行期起保留挂载，
+                  // 过渡：到 0.2.0 删；旧快照使用推断的回复来折叠过程。从运行期起保留挂载，
                   // 完成收敛只隐藏内容，不重置工具详情或改变历史顺序。
                   // 非运行终态（如 interrupted）若无 final_answer，则将末尾部分正文留在过程组外，
                   // 避免纯文本中断轮次把半截答复误包进展开态 TurnProgress。

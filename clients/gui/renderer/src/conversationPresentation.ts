@@ -866,6 +866,7 @@ export function executionSegments(
 export function progressGroups(
   segments: Data[],
   turnId: string,
+  // 过渡：到 0.2.0 删；旧快照缺少消息阶段，需用回复 ID 区分过程消息。
   legacyReplyId?: string,
   terminalReplyId?: string,
 ) {
@@ -936,6 +937,7 @@ export function splitTurnTrailingNotices(
   allSegments: Data[],
   turnStatus: string,
   finalMessage?: Data,
+  // 过渡：到 0.2.0 删；旧快照用推断的最终回复定位其后的通知。
   legacyReply?: Data,
 ): { segments: Data[]; trailingNotices: Data[] } {
   if (turnStatus === "inProgress") {
