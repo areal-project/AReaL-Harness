@@ -1,0 +1,88 @@
+clients/gui/packages/client/src/node/desktop-upgrade.ts
+  s_9c3af83aba8e9b::t_67aff63c815d6b 1-6,9-44,46-88,132-174,191-281,283-286,292-296,301-305
+  s_9c3af83aba8e9b::t_2e235c6df83981 7-8,45,89-131,175-190,282,287-291,297-300
+clients/gui/package.json
+  s_9c3af83aba8e9b::t_2e235c6df83981 46,79-81,144,192
+  s_9c3af83aba8e9b::t_c02fb780d60c06 196-197,204
+clients/gui/packages/client/package.json
+  s_9c3af83aba8e9b::t_2e235c6df83981 9
+  s_9c3af83aba8e9b::t_83dd0f94dad392 8,17-24,27-35
+clients/gui/scripts/packaging-dependencies.test.cjs
+  s_9c3af83aba8e9b::t_2e235c6df83981 29-32
+  s_9c3af83aba8e9b::t_2778a18930b20a 23-28,33-36
+clients/gui/scripts/signed-handoff.test.cjs
+  s_9c3af83aba8e9b::t_cfe63573094ca0 12
+  s_9c3af83aba8e9b::t_8689a8802e2cb9 11,13
+clients/gui/packages/client/src/node/gui-source.ts
+  s_9c3af83aba8e9b::t_2e235c6df83981 16-20,22-27,37-38,84,124,126-131,227,439-445,488-494,499-500,503,505-506,512-515,559,573
+  s_9c3af83aba8e9b::t_67aff63c815d6b 1-15,28-36,39-83,85-121,125,132-226,228-250,252-438,446-487,496,508-511,516-558,560-572,574-595
+  s_9c3af83aba8e9b::t_a2385939364651 21,122-123,251,495,497-498,501-502,504,507
+scripts/check-transitional-baseline.json
+  s_9c3af83aba8e9b::t_f3c8884e58daea 10-11
+clients/gui/scripts/host-prerequisites.test.mjs
+  s_9c3af83aba8e9b::t_2e235c6df83981 164
+  s_9c3af83aba8e9b::t_b233f968fb6911 161-163
+clients/gui/packages/client/src/node/host-client.ts
+  s_9c3af83aba8e9b::t_2e235c6df83981 2-9,17-20,70-75,78-82,88,90-93,162-166,243,247-253,265-271,330-333,346-347,384,481-485,498,559,594,643-647
+  s_9c3af83aba8e9b::t_67aff63c815d6b 1,10,12-16,22-69,94-161,167-242,244-246,254-264,272-329,334-345,348-383,385-437,439-444,446-480,486-497,499-558,560-593,595-610,612-642,648-665
+  s_9c3af83aba8e9b::t_d1c283db0ec0f9 11,21,76-77,83-87,89,438,445,611
+clients/gui/AGENTS.md
+  s_9c3af83aba8e9b::t_3f3bfa37111a31 7
+clients/gui/app/src/core/service-client.cjs
+  s_9c3af83aba8e9b::t_86b3c7854bbdec 231,753-754
+clients/gui/health-baseline.json
+  s_9c3af83aba8e9b::t_e49631748fa82e 16
+clients/gui/packages/client/scripts/build.mts
+  s_9c3af83aba8e9b::t_f15cb4708a78cb 1-14
+clients/gui/pnpm-lock.yaml
+  s_9c3af83aba8e9b::t_c1ff06f2a7770a 51-53,218-227,774
+clients/gui/scripts/desktop-upgrade.test.cjs
+  s_9c3af83aba8e9b::t_673002c513d898 10,16,144,390
+clients/gui/scripts/gui-source-blockers.test.cjs
+  s_9c3af83aba8e9b::t_637b49483979b8 108,159
+clients/gui/scripts/host-activation-smoke.mjs
+  s_9c3af83aba8e9b::t_f8695ee462fd8e 10
+clients/gui/scripts/host-idle-smoke.mjs
+  s_9c3af83aba8e9b::t_e751fbfaf3a949 9
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_9c3af83aba8e9b::t_997aa161a0e48d 2218,2399-2400,2561,2699
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_9c3af83aba8e9b::t_5c69eea54a08a8 9
+clients/gui/scripts/package.mjs
+  s_9c3af83aba8e9b::t_b0dcf7cc30f3de 174
+clients/gui/scripts/shared-host-source-handoff.mjs
+  s_9c3af83aba8e9b::t_682505e1d77e8d 1770-1771
+clients/gui/scripts/signed-package-handoff.mjs
+  s_9c3af83aba8e9b::t_532dbd22c41ba4 11-13
+clients/gui/scripts/stage-app.mjs
+  s_9c3af83aba8e9b::t_22336a2aa3069c 207-209
+clients/gui/vite.config.mts
+  s_9c3af83aba8e9b::t_b88f3eb5366e97 172-184,200
+docs/design/backend-lifecycle.en.md
+  s_9c3af83aba8e9b::t_49e2a95a60a37b 30
+docs/design/backend-lifecycle.md
+  s_9c3af83aba8e9b::t_495290fead13b7 30,37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8ed72165ca83ea4697b84a20e4437688d91bd94a",
+  "prompts": {},
+  "sessions": {
+    "s_9c3af83aba8e9b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245af-5853-7e71-9798-3bbd49f5739f",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_062cb38a19ad19": 1,
+    "t_2e235c6df83981": 1,
+    "t_67aff63c815d6b": 1,
+    "t_cfe63573094ca0": 1,
+    "t_f3c8884e58daea": 1
+  }
+}
