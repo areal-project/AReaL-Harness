@@ -369,6 +369,12 @@ pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg --sign
 pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --signing notarized --identity "$CSC_NAME" --keychain-profile "$APPLE_KEYCHAIN_PROFILE"
 ```
 
+两份支持后台快照、后台构建身份不同的 Developer ID 签名包，可用以下命令验收覆盖升级。在临时安装目录中让旧 Host 保持长任务，核对覆盖前后与新 Host 接班后三次凭据读回，并验证新建项目与重新唤醒。验收只使用随机测试凭据。
+
+```sh
+pnpm --dir clients/gui run test:signed-package-handoff "/path/to/old.app" "/path/to/new.app"
+```
+
 打包按输入与输出内容摘要复用 GUI 构建；回执缺失、输入变化或产物损坏时自动重建。依赖仍按锁文件同步一次。`dist --signing none` 可复用输入一致且全部二进制通过原构建回执校验的 release Core；`package-evidence.json` 分别记录整包源码与 Core 实际构建提交，不将旧 Core 标成新提交。正式签名保留严格提交校验。`package-timings.json` 记录各阶段耗时、缓存命中与总耗时；本次暂存目录在成功或异常退出时清理。同一工作树的并行打包被锁拒绝，异常强杀后需先核对锁的所有者再清理。
 
 Relay 的 `node_modules` 通过独立资源映射打包，避免 electron-builder 的默认目录过滤丢失 `ws`。`test:relay-service` 包含真实打包复制回归检查，逐项核对 Relay 清单哈希并加载包内依赖；运行前须构建 GUI 静态资源。

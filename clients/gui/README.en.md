@@ -370,6 +370,13 @@ pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --
 pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg --signing adhoc
 pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --signing notarized --identity "$CSC_NAME" --keychain-profile "$APPLE_KEYCHAIN_PROFILE"
 ```
+
+To exercise replacement with two snapshot-capable Developer ID apps that have distinct backend builds, run the command below. It holds a turn on the old Host in a temporary installation, checks a synthetic credential before and after replacement and after the new Host takes over, and exercises project creation and wake-up.
+
+```sh
+pnpm --dir clients/gui run test:signed-package-handoff "/path/to/old.app" "/path/to/new.app"
+```
+
 Packaging reuses GUI builds only when input and output content hashes match; missing receipts, changed inputs, or damaged artifacts trigger a rebuild. Locked dependencies are synchronized once. `dist --signing none` can reuse a release Core with matching inputs and binaries verified against its original build receipt. `package-evidence.json` records the package source and the actual Core build revision separately; formal signing retains strict revision checks. `package-timings.json` records stage durations, cache hits, and total time. Staging is removed on success or exceptions. A lock rejects concurrent packaging in the same checkout; inspect its owner before removing a lock left by a forcibly terminated process.
 
 
