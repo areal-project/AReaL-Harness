@@ -175,6 +175,7 @@
     "test:copy-budget": "node scripts/copy-budget.mjs",
     "test:ui-honesty": "node scripts/ui-honesty-lint.mjs",
     "measure:gui": "node scripts/gui-performance.mjs",
+    "contracts:generate": "python3 scripts/generate-management-contracts.py",
     "contracts:check": "python3 scripts/generate-management-contracts.py --check",
     "test:cloud-contracts": "node --test scripts/cloud-*.test.cjs",
     "test:resize-observer": "node scripts/resize-observer-smoke.mjs",

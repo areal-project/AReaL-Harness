@@ -67,6 +67,12 @@ function main() {
     );
     const extract = spawnSync("tar", ["-xf", "-", "-C", temp], { input: archive });
     if (extract.status !== 0) throw new Error(`Cannot extract base contract: ${extract.stderr}`);
+    // 归档只含源码。静态导入的校验器需从工作台包解析已安装的外部依赖。
+    fs.symlinkSync(
+      path.join(root, workbench, "node_modules"),
+      path.join(temp, workbench, "node_modules"),
+      "dir",
+    );
     const previous = registry(temp);
     const current = registry(root);
     let added = [];

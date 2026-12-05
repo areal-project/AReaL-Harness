@@ -1,6 +1,6 @@
 // 插件库登记归 Host（plugins.read / plugins.command）；这里是这些操作在界面侧的请求与回执形状。
 import { modelRecord } from "@areal/workbench/core-model-contract";
-import type { ResponseMap as ProtocolResponseMap } from "./generated/management-protocol.cjs";
+import type { ResponseMap as ProtocolResponseMap } from "@areal/workbench/desktop-contract/generated/management-protocol";
 export type { ProtocolResponseMap };
 export type Base = { projectId?: string; requestId?: string; expectedRevision: number };
 export type PluginStoreRequestMap = {

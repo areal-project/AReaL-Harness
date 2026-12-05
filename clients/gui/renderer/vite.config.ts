@@ -114,15 +114,6 @@ export default defineConfig(({ mode }): UserConfig => ({
     ...(mode === "design-system" ? [designLibraryAssets] : [remoteShell]),
   ],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  optimizeDeps: {
-    include: [
-      "@areal/workbench/desktop-contract/generated/management-protocol",
-      "@areal/workbench/desktop-contract/generated/management-owner-directory-protocol",
-      "@areal/workbench/desktop-contract/generated/management-tasks-protocol",
-      "@areal/workbench/desktop-contract/generated/management-plugins-protocol",
-      "@areal/workbench/desktop-contract/generated/management-processes-protocol",
-    ],
-  },
   build: {
     outDir: mode === "design-system" ? "../dist/design-system" : "dist",
     emptyOutDir: true,

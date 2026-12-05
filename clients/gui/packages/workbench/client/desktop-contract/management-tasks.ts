@@ -1,5 +1,5 @@
-import protocol from "@areal/workbench/desktop-contract/generated/management-tasks-protocol";
-import ownerProtocol from "@areal/workbench/desktop-contract/generated/management-owner-directory-protocol";
+import * as protocol from "@areal/workbench/desktop-contract/generated/management-tasks-protocol";
+import * as ownerProtocol from "@areal/workbench/desktop-contract/generated/management-owner-directory-protocol";
 import { isCoreThread, modelRecord } from "@areal/workbench/core-model-contract";
 import * as conversation from "@areal/workbench/desktop-contract/conversation";
 export type ScheduleRule = Schedule["rule"];

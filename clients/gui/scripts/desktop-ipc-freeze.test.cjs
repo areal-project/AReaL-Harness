@@ -32,12 +32,15 @@ test("desktop IPC freeze compares the actual base registry", (t) => {
   git("config", "user.name", "Freeze Test");
   git("add", ".");
   git("commit", "-qm", "base");
+  const dependencies = "clients/gui/packages/workbench/node_modules";
+  fs.symlinkSync(path.join(source, dependencies), path.join(root, dependencies), "dir");
   const base = git("rev-parse", "HEAD");
   const original = fs.readFileSync(path.join(root, transport), "utf8");
   const write = (content) => fs.writeFileSync(path.join(root, transport), content);
   const check = (revision = base) =>
     spawnSync(process.execPath, [script, "--base", revision], { cwd: root, encoding: "utf8" });
-  assert.equal(check().status, 0);
+  const baseline = check();
+  assert.equal(baseline.status, 0, baseline.stderr);
   const deleted = original
     .replace('  list: ["service", "project", read],\n', "")
     .replace('"pluginComponents pluginStoreSnapshot', '"pluginStoreSnapshot');

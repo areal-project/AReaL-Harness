@@ -3,7 +3,7 @@ import { protocolFor } from "@areal/workbench/desktop-contract/generated/managem
 import * as pluginStore from "@areal/workbench/desktop-contract/plugin-store";
 import * as managementTasks from "@areal/workbench/desktop-contract/management-tasks";
 import * as shared from "@areal/workbench/desktop-contract/shared";
-import managementPluginsProtocol from "@areal/workbench/desktop-contract/generated/management-plugins-protocol";
+import * as managementPluginsProtocol from "@areal/workbench/desktop-contract/generated/management-plugins-protocol";
 export type PluginMutation =
   | "pluginArchiveImport"
   | "pluginConnection"

@@ -145,14 +145,18 @@
       "browser": "./client/desktop-contract/shell-capabilities.ts",
       "default": "./dist/desktop-contract/shell-capabilities.js"
     },
-    "./desktop-contract/generated/*": "./client/desktop-contract/generated/*.cjs"
+    "./desktop-contract/generated/*": {
+      "types": "./client/desktop-contract/generated/*.ts",
+      "browser": "./client/desktop-contract/generated/*.ts",
+      "default": "./dist/desktop-contract/generated/*.js"
+    }
   },
   "dependencies": {
     "@modelcontextprotocol/core": "2.3.0",
     "pkijs": "3.4.1"
   },
   "scripts": {
-    "build": "esbuild client/history-projection.ts client/model-selection.ts client/desktop-contract.ts client/desktop-contract/*.ts --outdir=dist --format=esm --target=node22"
+    "build": "esbuild client/history-projection.ts client/model-selection.ts client/desktop-contract.ts client/desktop-contract/*.ts client/desktop-contract/generated/*.ts --outdir=dist --format=esm --target=node22"
   },
   "devDependencies": {
     "esbuild": "0.25.12"
