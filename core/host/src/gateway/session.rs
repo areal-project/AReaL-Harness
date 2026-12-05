@@ -41,6 +41,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+pub(crate) use uploads::UploadAdmissions;
 
 const METHODS: &[&str] = &[
     "session.create",
@@ -843,6 +844,9 @@ impl Session {
         {
             response["error"]["coreError"] = native.0.clone();
         }
+        self.uploads
+            .admitted
+            .annotate_error(request, &mut response["error"]);
         if matches!(
             method,
             Some(
@@ -1058,6 +1062,9 @@ impl Session {
         session.peer = format!("browser-{device}");
         session.browser_device = Some(device);
         Ok(session)
+    }
+    pub(super) fn upload_admissions(&self) -> UploadAdmissions {
+        self.uploads.admitted.clone()
     }
     /// 本机写请求沿用远程封装；上下文里的网关代次与授权版本由本连接补齐。
     pub(crate) async fn local_request(&mut self, request: &Value) -> Result<Value> {

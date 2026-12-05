@@ -1208,11 +1208,37 @@ test("attachment upload preserves the caller's UUID in the canonical Host spelli
 test("attachment upload recovers a committed receipt only with the same id after temporary Core unavailability", async (t) => {
   const { wire, upload } = await uploadWire(t, (p, state) => {
     if (state.calls.length === 1)
-      throw Object.assign(new Error("cannot deliver yet"), { code: "CORE_UNAVAILABLE" });
+      throw Object.assign(new Error("cannot deliver yet"), {
+        code: "CORE_UNAVAILABLE",
+        submissionUnknown: true,
+      });
     return uploadReply(p);
   });
   assert.equal((await upload("abc")).uri, uploadUri);
   assert.deepEqual(wire.calls[0], wire.calls[1]);
+});
+
+test("an upload rejected before Core admission leaves the draft retryable", async (t) => {
+  for (const rejection of [
+    { code: "RESOURCE_UNAVAILABLE" },
+    { code: "CLOUD_DISCONNECTED", stage: "cloud_connect", submissionUnknown: false },
+  ]) {
+    const { wire, upload } = await uploadWire(t, (params, state) => {
+      if (state.calls.length === 1) throw Object.assign(new Error(rejection.code), rejection);
+      return uploadReply(params);
+    });
+    await assert.rejects(
+      upload("abc"),
+      (error) =>
+        error.code === rejection.code &&
+        error.stage === rejection.stage &&
+        error.submissionUnknown !== true,
+    );
+    assert.equal(wire.calls.length, 1);
+    assert.equal((await upload("abc")).uri, uploadUri);
+    assert.equal(wire.calls.length, 2);
+    assert.notEqual(wire.calls[0].params.uploadId, wire.calls[1].params.uploadId);
+  }
 });
 
 test("attachment upload keeps the original identity and separates prefix failure from unknown submission", async (t) => {
@@ -1225,6 +1251,7 @@ test("attachment upload keeps the original identity and separates prefix failure
     "timeout then rejection",
     "explicit unknown",
     "prefix explicit unknown",
+    "prefix pending in full queue",
     "wrong final receipt",
     "explicit rejection",
     "unavailable final",
@@ -1263,6 +1290,12 @@ test("attachment upload keeps the original identity and separates prefix failure
           throw Object.assign(new Error("rejected"), { code: "INVALID_PARAMS" });
         if (scenario === "not sent")
           throw Object.assign(new Error("local"), { code: "LOCAL_NOT_SENT" });
+        if (scenario === "prefix pending in full queue")
+          throw Object.assign(new Error("original upload may have been dispatched"), {
+            code: "CAPACITY_EXCEEDED",
+            reason: "commandQueueFull",
+            submissionUnknown: true,
+          });
         if (scenario.endsWith("explicit unknown"))
           throw Object.assign(new Error("original outcome unknown"), {
             code: "SUBMISSION_UNKNOWN",

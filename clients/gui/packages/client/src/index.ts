@@ -789,19 +789,23 @@ export class HostClient {
           break;
         } catch (error) {
           const code = record(error) && typeof error.code === "string" ? error.code : undefined;
-          // Host 可能在重传首块时确认这个 ID 的原上传已处于未决状态。
-          if (code === "SUBMISSION_UNKNOWN") throw uploadFailure(error, true);
+          // Host 的未决标记属于原上传；传输超时只涉及当前块，不能把未发末块的前缀当成已提交。
+          const chunkTransportError =
+            !code || code === "REQUEST_TIMEOUT" || code === "CONNECTION_CLOSED";
+          const recoverOriginalReceipt = final && code === "CORE_UNAVAILABLE";
+          if (
+            code === "SUBMISSION_UNKNOWN" ||
+            (!chunkTransportError &&
+              !recoverOriginalReceipt &&
+              record(error) &&
+              error.submissionUnknown === true)
+          )
+            throw uploadFailure(error, true);
           if (record(error) && error.submissionUnknown === false)
             throw uploadFailure(error, pendingFinal);
-          const rejected =
-            code &&
-            UPLOAD_REJECTIONS.has(code) &&
-            !(record(error) && error.submissionUnknown === true);
-          if (rejected) throw uploadFailure(error, pendingFinal);
-          const network = !code || code === "REQUEST_TIMEOUT" || code === "CONNECTION_CLOSED";
+          if (code && UPLOAD_REJECTIONS.has(code)) throw uploadFailure(error, pendingFinal);
           // 代际或授权可能在 Core 落盘后才失效；不可把交付失败当作拒绝，也不向新授权重发。
-          if (!network && !(final && code === "CORE_UNAVAILABLE"))
-            throw uploadFailure(error, final);
+          if (!chunkTransportError && !recoverOriginalReceipt) throw uploadFailure(error, final);
           // 已派发的末块只能靠原连接的成功回执结算，重试本身的拒绝不能推翻第一次提交。
           pendingFinal = final;
           if (attempt === 1) throw uploadFailure(error, pendingFinal);

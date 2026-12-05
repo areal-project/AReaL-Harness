@@ -3,7 +3,10 @@ use crate::server::conversation_media;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+};
 
 pub(super) const METHODS: &[&str] = &["attachment.upload", "attachment.read"];
 
@@ -13,12 +16,75 @@ const ACTIVE: usize = 4;
 const RECEIPTS: usize = 64;
 const UPLOAD_IDS: usize = 4096;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UploadPhase {
+    Buffered,
+    Dispatched,
+}
+
+// 同一连接的队列和实际写入者共用这份有界记录；回收大缓冲、淘汰回执都不能抹去派发事实。
+#[derive(Clone, Default)]
+pub(crate) struct UploadAdmissions(Rc<RefCell<HashMap<String, UploadPhase>>>);
+
+impl UploadAdmissions {
+    pub(crate) fn request_id(request: &Value) -> Option<String> {
+        let id = request["params"]["uploadId"].as_str()?;
+        if request["method"] != "attachment.upload" || id.len() != 36 {
+            return None;
+        }
+        uuid::Uuid::parse_str(id).ok().map(|uuid| uuid.to_string())
+    }
+
+    pub(crate) fn never_dispatched(&self, id: &str) -> bool {
+        self.0.borrow().get(id) != Some(&UploadPhase::Dispatched)
+    }
+
+    pub(crate) fn annotate_error(&self, request: &Value, error: &mut Value) {
+        let Some(id) = Self::request_id(request) else {
+            return;
+        };
+        if self.never_dispatched(&id) {
+            error["submissionUnknown"] = json!(false);
+        } else if matches!(
+            error["code"].as_str(),
+            Some(
+                "CORE_UNAVAILABLE"
+                    | "CLOUD_DISCONNECTED"
+                    | "CLOUD_CONNECTION_CLOSED"
+                    | "RESYNC_REQUIRED"
+                    | "GRANT_CHANGED"
+                    | "FORBIDDEN"
+                    | "CAPACITY_EXCEEDED"
+                    | "SUBMISSION_UNKNOWN"
+            )
+        ) {
+            // 收到这些错误只说明当前不能取得原回执，前缀重传也不能把原写入降为未发生。
+            error["submissionUnknown"] = json!(true);
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.0.borrow().contains_key(id)
+    }
+
+    fn admit(&self, id: String) -> Result<()> {
+        let mut ids = self.0.borrow_mut();
+        ensure!(ids.len() < UPLOAD_IDS, "CAPACITY_EXCEEDED");
+        ids.insert(id, UploadPhase::Buffered);
+        Ok(())
+    }
+
+    fn mark_dispatched(&self, id: &str) {
+        *self.0.borrow_mut().get_mut(id).expect("admitted upload") = UploadPhase::Dispatched;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Uploads {
     active: HashMap<String, Upload>,
     done: VecDeque<UploadReceipt>,
     // 即使回执过期或旧代缓冲回收，原 ID 也不能再被当作新提交。
-    admitted: HashSet<String>,
+    pub(super) admitted: UploadAdmissions,
     unconfirmed: HashMap<String, UploadTarget>,
 }
 
@@ -111,7 +177,7 @@ fn upload_buffers_require_a_verified_cloud_lease_even_when_generation_is_unchang
     let mut uploads = Uploads::default();
     for index in 0..ACTIVE {
         let id = index.to_string();
-        uploads.admitted.insert(id.clone());
+        uploads.admitted.admit(id.clone()).unwrap();
         uploads.active.insert(
             id,
             Upload {
@@ -331,7 +397,7 @@ impl Session {
     }
 
     /// 附件按 uploadId 分块送进 Host，收齐后由 Host 交给 Core；
-    /// 末块重发返回同一份回执，Core 按内容去重，所以重试不会多存一份。
+    /// 末块重发核对原回执；已交付但结果未知时不再写入 Core。
     pub(super) async fn upload_attachment(
         &mut self,
         project: &str,
@@ -414,7 +480,15 @@ impl Session {
             self.confirm_upload_receipt(project, &target).await?;
             return self.uploads.done[index].replay(&chunk, &bytes);
         }
-        let (_, current) = self.project(project)?;
+        let (_, current) = self.project(project).map_err(|error| {
+            if error.to_string() == "CORE_UNAVAILABLE"
+                && self.uploads.admitted.never_dispatched(&upload_id)
+            {
+                fail("RESOURCE_UNAVAILABLE")
+            } else {
+                error
+            }
+        })?;
         ensure!(current == generation, "RESYNC_REQUIRED");
         if let Some(original) = self.uploads.unconfirmed.get(&upload_id) {
             ensure!(*original == target, "COMMAND_CONFLICT");
@@ -433,11 +507,8 @@ impl Session {
                     "COMMAND_CONFLICT"
                 );
                 ensure!(chunk.offset == 0, "TARGET_CHANGED");
-                ensure!(
-                    self.uploads.active.len() < ACTIVE && self.uploads.admitted.len() < UPLOAD_IDS,
-                    "CAPACITY_EXCEEDED"
-                );
-                self.uploads.admitted.insert(upload_id.clone());
+                ensure!(self.uploads.active.len() < ACTIVE, "CAPACITY_EXCEEDED");
+                self.uploads.admitted.admit(upload_id.clone())?;
                 self.uploads
                     .active
                     .entry(upload_id.clone())
@@ -466,6 +537,7 @@ impl Session {
             bytes: body,
         } = self.uploads.active.remove(&upload_id).unwrap();
         // 派发前记下原身份，即使在等待 HTTP 时取消也不能重新 POST 已被别处释放的附件。
+        self.uploads.admitted.mark_dispatched(&upload_id);
         self.uploads.unconfirmed.insert(upload_id.clone(), target);
         let uploaded = async {
             if let Some(scope) = cloud_scope {
@@ -480,7 +552,7 @@ impl Session {
                     .borrow()
                     .get(&id)
                     .and_then(|slot| slot.service.clone())
-                    .context("CORE_UNAVAILABLE")?;
+                    .context("RESOURCE_UNAVAILABLE")?;
                 conversation_media::upload(&service, &chunk.thread_id, &chunk.mime_type, body).await
             }
         }

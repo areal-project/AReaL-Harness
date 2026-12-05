@@ -1695,6 +1695,75 @@ fn worktree_cancel_uses_control_lane_without_reclassifying_creation() {
 }
 
 #[test]
+fn full_queue_distinguishes_fresh_pending_and_dispatched_upload_ids() {
+    let id = "a912a870-5804-4317-af86-f6a63fc79eef";
+    let other = "f8b2da57-4c1e-445e-82b9-5a4557f96a11";
+    let chunk =
+        |id: &str| json!({"method":"attachment.upload","params":{"uploadId":id,"offset":0}});
+    let replay = chunk(&id.to_uppercase());
+    let unrelated = VecDeque::from([chunk(other)]);
+    assert!(!queued_upload_outcome_unknown(
+        &replay,
+        Some(other),
+        &unrelated,
+        |seen| seen == id
+    ));
+    assert!(queued_upload_outcome_unknown(
+        &replay,
+        None,
+        &unrelated,
+        |_| false
+    ));
+    assert!(queued_upload_outcome_unknown(
+        &replay,
+        Some(id),
+        &unrelated,
+        |_| true
+    ));
+    let same_prefix = VecDeque::from([chunk(&id.to_uppercase())]);
+    assert!(queued_upload_outcome_unknown(
+        &replay,
+        None,
+        &same_prefix,
+        |_| true
+    ));
+    let ordinary = json!({"method":"session.send","params":{"uploadId":id}});
+    assert!(!queued_upload_outcome_unknown(
+        &ordinary,
+        Some(id),
+        &same_prefix,
+        |_| unreachable!()
+    ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn loopback_upload_failure_retains_the_original_error_and_reports_no_dispatch() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let ticket = fixture.client().await.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+        let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+        let mut greeting = hello(&ticket);
+        greeting["params"]["capabilities"] = json!(["gui-read-v1","gui-write-v1"]);
+        write(&mut socket, greeting).await;
+        assert_eq!(read(&mut socket).await["result"]["negotiatedCapabilities"], json!(["gui-read-v1","gui-write-v1"]));
+        let mut raw = json!({"version":2,"id":"upload","method":"attachment.upload","params":{"uploadId":uuid::Uuid::new_v4().to_string()}});
+        write(&mut socket, raw.clone()).await;
+        let failure = read(&mut socket).await;
+        assert_eq!(failure["id"], "upload");
+        assert_eq!(failure["error"]["code"], "unsupportedVersion");
+        assert_eq!(failure["error"]["message"], "Host requires version 1");
+        assert!(failure["error"]["diagnosticId"].is_string());
+        assert_eq!(failure["error"]["submissionUnknown"], false, "{failure}");
+        raw["id"] = json!("malformed");
+        raw["params"]["uploadId"] = json!("invalid");
+        write(&mut socket, raw).await;
+        let malformed = read(&mut socket).await;
+        assert_eq!(malformed["error"]["code"], "unsupportedVersion");
+        assert!(malformed["error"].get("submissionUnknown").is_none(), "{malformed}");
+    }).await;
+}
+
+#[test]
 fn structured_read_error_preserves_cloud_stage_diagnostic_id_and_sanitizes_secrets() {
     let err = crate::wire::staged_error(
         "CLOUD_AUTH_REJECTED",

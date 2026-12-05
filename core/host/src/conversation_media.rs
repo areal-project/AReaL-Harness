@@ -325,14 +325,22 @@ async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> 
     );
     let expected = format!("areal://blob/{:x}", Sha256::digest(&bytes));
     let size = bytes.len() as u64;
-    let response = core_client()?
+    let response = core_client()
+        .map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?
         .post(url)
         .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, mime)
         .body(bytes)
         .send()
         .await
-        .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
+        .map_err(|error| {
+            // 直连客户端不重试、不跟随重定向；建连失败时请求体尚未交付。
+            if error.is_connect() {
+                anyhow::anyhow!("RESOURCE_UNAVAILABLE")
+            } else {
+                anyhow::anyhow!("SUBMISSION_UNKNOWN")
+            }
+        })?;
     let status = response.status().as_u16();
     match status {
         200 | 201 | 400 => {}
@@ -347,8 +355,8 @@ async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> 
     if status == 400 {
         match body["error"]["code"].as_i64() {
             Some(-32001) => anyhow::bail!("LIMIT_EXCEEDED"),
-            Some(-32004 | -32009) => anyhow::bail!("RESOURCE_UNAVAILABLE"),
-            Some(-32000) => anyhow::bail!("CORE_UNAVAILABLE"),
+            // Closed 在接收新工作前返回；它与写入后无法取得原回执不同。
+            Some(-32000 | -32004 | -32009) => anyhow::bail!("RESOURCE_UNAVAILABLE"),
             Some(-32602) => anyhow::bail!("ATTACHMENT_UNSUPPORTED"),
             // 内部持久化错误未证明原操作被拒绝；不把它归为内容不支持。
             _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
@@ -924,7 +932,7 @@ mod tests {
             (
                 "400 Bad Request",
                 json!({"error":{"code":-32000}}),
-                "CORE_UNAVAILABLE",
+                "RESOURCE_UNAVAILABLE",
             ),
             (
                 "400 Bad Request",
@@ -978,6 +986,17 @@ mod tests {
             assert_eq!(result.unwrap_err().to_string(), expected);
         }
     }
+    #[tokio::test]
+    async fn upload_connection_refused_before_http_is_a_definite_rejection() {
+        // 保留端口但不监听，确认连接被拒发生在任何 HTTP 请求字节发出之前。
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let service = service(root.path(), socket.local_addr().unwrap());
+        let result = upload(&service, "selected", "text/plain", b"example".to_vec()).await;
+        assert_eq!(result.unwrap_err().to_string(), "RESOURCE_UNAVAILABLE");
+    }
+
     #[tokio::test]
     async fn native_media_preserves_audio_and_binary_attachments() {
         for (mime, bytes) in [

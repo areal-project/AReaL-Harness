@@ -30,10 +30,14 @@ async fn serve_http(
     reply: Value,
     before_reply: impl FnOnce(),
 ) {
-    let mut socket = receive_http(listener, method, path, bytes).await;
+    let socket = receive_http(listener, method, path, bytes).await;
     before_reply();
+    reply_http(socket, "200 OK", reply).await;
+}
+
+async fn reply_http(mut socket: tokio::net::TcpStream, status: &str, reply: Value) {
     let reply = reply.to_string();
-    socket.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).as_bytes()).await.unwrap();
+    socket.write_all(format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).as_bytes()).await.unwrap();
 }
 
 fn local_chunk(
@@ -48,6 +52,90 @@ fn local_chunk(
         "params":{"threadId":thread,"uploadId":id,"mimeType":"text/plain","sizeBytes":size,"offset":offset,
             "base64":base64::engine::general_purpose::STANDARD.encode(bytes)},
         "context":{"projectId":"project","gatewayGeneration":f.host.identity.generation,"grantRevision":0,"serviceGeneration":"core-generation"}})
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn explicitly_rejected_upload_allows_a_new_upload_without_reclassifying_old_receipts() {
+    tokio::task::LocalSet::new().run_until(async {
+        let f = Fixture::new().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        f.host.slots.borrow_mut().get_mut("project").unwrap().service.as_mut().unwrap().endpoint =
+            format!("ws://{}/", listener.local_addr().unwrap());
+        let mut session = Session::local(f.host.clone(), "original-connection".into()).unwrap();
+        let bytes = b"retry this attachment";
+        let fresh = || local_chunk(&f, &uuid::Uuid::new_v4().to_string(), "thread", bytes.len(), 0, bytes);
+        let exchange = async |session: &mut Session, request: &Value, status: &str, reply: Value| {
+            let mut pending = Box::pin(session.local_request(request));
+            let socket = tokio::select! {
+                socket = receive_http(&listener, "post", "/areal/blobs?threadid=thread", bytes) => socket,
+                result = &mut pending => panic!("upload returned before the original Core received the POST: {result:?}"),
+            };
+            reply_http(socket, status, reply).await;
+            pending.await
+        };
+        let original = fresh();
+        let error = exchange(&mut session, &original, "400 Bad Request", json!({"error":{"code":-32000,"message":"closed"}})).await.unwrap_err();
+        let response = session.format_error_response(&original, &error);
+        assert_eq!(response["id"], original["id"]);
+        assert_eq!(response["error"]["code"], "RESOURCE_UNAVAILABLE");
+
+        let next = fresh();
+        let media = json!({"uri":format!("areal://blob/{}", storage::digest(bytes)),"sizeBytes":bytes.len(),"mimeType":"text/plain"});
+        let receipt = exchange(&mut session, &next, "201 Created", media.clone()).await.unwrap();
+        assert_eq!(receipt["attachment"], media);
+
+        f.host.slots.borrow_mut().get_mut("project").unwrap().state = "unavailable".into();
+        for (request, expected) in [(fresh(), "RESOURCE_UNAVAILABLE"), (next, "CORE_UNAVAILABLE")] {
+            let error = tokio::select! {
+                result = session.local_request(&request) => result.unwrap_err(),
+                _ = listener.accept() => panic!("unavailable slot received a POST"),
+            };
+            let response = session.format_error_response(&request, &error);
+            assert_eq!(response["error"]["code"], expected);
+            assert_eq!(response["error"]["submissionUnknown"], expected == "CORE_UNAVAILABLE");
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn disconnected_cloud_upload_preserves_its_diagnostic_and_proves_the_new_id_was_not_sent() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    tokio::task::LocalSet::new().run_until(async {
+        let f = Fixture::new().await;
+        let record = uuid::Uuid::new_v4().to_string();
+        let home = crate::server::library_store::source_home(&f.host, &f.source).unwrap();
+        storage::write(&home.join("cloud-sessions.json"), &json!([
+            {"id":record,"projectId":f.alias,"binding":{"threadId":"cloud-thread"}}
+        ])).unwrap();
+        let mut upload = local_chunk(&f, &uuid::Uuid::new_v4().to_string(), "cloud-thread", 1, 0, b"x");
+        upload["context"]["projectId"] = json!(format!("cloud-session:{}:{record}", f.source));
+        let mut session = Session::local(f.host.clone(), "local-cloud".into()).unwrap();
+        let error = session.local_request(&upload).await.unwrap_err();
+        let gateway = session.format_error_response(&upload, &error);
+
+        let mut listener = crate::server::loopback::bind(f.host.clone(), true).await.unwrap();
+        let ticket = f.host.loopback.ticket(areal_protocol::host::LocalWebTicketParams {
+            expected_generation: f.host.identity.generation.clone(), origin: "areal-ui://app".into(), profile: None,
+        }).unwrap();
+        let _server = tokio_util::task::AbortOnDropHandle::new(tokio::task::spawn_local(async move { listener.run().await }));
+        let mut ws = ticket.websocket_url.into_client_request().unwrap();
+        ws.headers_mut().insert("origin", "areal-ui://app".parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(ws).await.unwrap();
+        let mut exchange = async |frame: Value| {
+            socket.send(Message::Text(frame.to_string().into())).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(5), socket.next()).await.expect("loopback upload response").unwrap().unwrap();
+            serde_json::from_str::<Value>(reply.to_text().unwrap()).unwrap()
+        };
+        let hello = exchange(json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],
+            "capabilities":["gui-read-v1","gui-write-v1"],"ticket":ticket.ticket,"expectedGeneration":ticket.generation}})).await;
+        assert_eq!(hello["result"]["gatewayGeneration"], upload["context"]["gatewayGeneration"]);
+        upload["version"] = json!(1);
+        for response in [gateway, exchange(upload).await] {
+            assert_eq!(response["error"]["code"], "CLOUD_DISCONNECTED");
+            assert_eq!(response["error"]["stage"], "cloud_connect");
+            assert_eq!(response["error"]["submissionUnknown"], false);
+        }
+    }).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -71,6 +159,15 @@ async fn unknown_upload_never_reposts_after_another_connection_releases_the_refe
         drop(receive_http(&listener, "post", path, body).await);
         let (mut session, unknown) = sending.await.unwrap();
         assert_eq!(unknown.unwrap_err().to_string(), "SUBMISSION_UNKNOWN");
+        f.host.slots.borrow_mut().get_mut("project").unwrap().state = "unavailable".into();
+        let error = tokio::select! {
+            value = session.request(&last) => value.unwrap_err(),
+            _ = listener.accept() => panic!("unavailable slot replayed the unconfirmed POST"),
+        };
+        let response = session.format_error_response(&last, &error);
+        assert!(matches!(response["error"]["code"].as_str(), Some("CORE_UNAVAILABLE" | "SUBMISSION_UNKNOWN")));
+        assert_eq!(response["error"]["submissionUnknown"], true);
+        f.host.slots.borrow_mut().get_mut("project").unwrap().state = "ready".into();
         let mut foreign = Session::local(f.host.clone(), "other-connection".into()).unwrap();
         assert_eq!(foreign.request(&last).await.unwrap_err().to_string(), "TARGET_CHANGED");
         let uri = format!("areal://blob/{}", storage::digest(body));
@@ -230,7 +327,7 @@ async fn superseded_uploads_release_capacity_without_retiring_an_unobserved_or_u
                     .await
                     .unwrap_err()
                     .to_string(),
-                "CORE_UNAVAILABLE"
+                "RESOURCE_UNAVAILABLE"
             );
             assert_eq!(
                 session.request(&in_other).await.unwrap_err().to_string(),

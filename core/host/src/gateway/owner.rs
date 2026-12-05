@@ -13,7 +13,9 @@ mod push;
 #[path = "session.rs"]
 mod session;
 pub(crate) use session::models::projectless_models;
-pub(crate) use session::{error_code, rich_message_input_with_command, write_limits};
+pub(crate) use session::{
+    UploadAdmissions, error_code, rich_message_input_with_command, write_limits,
+};
 
 /// 执行方明确报出的失败：结果已知，不记成“结果未知”，也不需要事后核对。
 /// 后台中途退出时未完成的请求也是 CAPABILITY_UNAVAILABLE，所以它和兜底的 CORE_UNAVAILABLE 不算。
@@ -52,6 +54,9 @@ impl LocalSession {
         Ok(Self(session::Session::browser_with_key(
             host, connection, device, token_key,
         )?))
+    }
+    pub(crate) fn upload_admissions(&self) -> UploadAdmissions {
+        self.0.upload_admissions()
     }
     pub(crate) async fn request(&mut self, request: &Value) -> Result<Value> {
         self.0.local_request(request).await
