@@ -45,7 +45,9 @@ describe("approval and activity summaries", () => {
     expect(html).toContain("是否允许修改文件？");
     expect(html).toContain("README.md · 1 处修改");
     expect(html).toContain("guide.md · 新建");
-    expect(html).toContain("自动审批超时，请你确认。");
+    expect(html).toContain("自动审批超时 · 转人工");
+    expect(html).toContain("自动安全审批超时，已转为手动确认；操作尚未执行。");
+    expect(html).not.toContain('data-slot="callout"');
     expect(html).not.toContain("edit_files");
   });
   it("shows a command, its working directory, and the model error fallback", () => {
@@ -60,7 +62,10 @@ describe("approval and activity summaries", () => {
     expect(html).toContain("Allow running this command?");
     expect(html).toContain("ls &quot;a b&quot;");
     expect(html).toContain("src");
-    expect(html).toContain("Automatic review could not finish.");
+    expect(html).toContain("Auto-review unavailable");
+    expect(html).toContain(
+      "Automatic safety review could not finish and fell back to manual approval. Nothing has run yet.",
+    );
   });
   it("keeps the tool identity when a plugin supplies a command argument", () => {
     const html = approval({ tool: "publish_package", effectiveArguments: { command: "build" } });

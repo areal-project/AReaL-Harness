@@ -12,9 +12,10 @@
 }
 .decision-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-field);
+  gap: var(--spacing-inline) var(--spacing-field);
   min-height: var(--line-height-ui);
   margin-bottom: calc(var(--spacing-inline) / 2);
 }
@@ -231,6 +232,11 @@
 .decision-card-details > div {
   padding-top: calc(var(--spacing-inline) / 2);
 }
+.approval-summary {
+  margin: 0 0 var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  overflow-wrap: anywhere;
+}
 .approval-target {
   margin: 0 0 var(--spacing-inline);
   color: var(--color-foreground-subtle);
@@ -264,6 +270,11 @@
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.approval-summary {
+  margin: 0 0 var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  overflow-wrap: anywhere;
 }
 .approval-target {
   overflow: hidden;

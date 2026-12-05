@@ -1,10 +1,10 @@
 import { useI18n } from "./i18n/IntlProvider.js";
 import { editFileEntries, toolVerb } from "./conversationPresentation.js";
 import { useEffect, useRef, useState } from "react";
-import { Callout } from "@areal/ui";
+import { Badge, Callout, TitleTooltip } from "@areal/ui";
 import { Button } from "./components/ui/button.js";
 import { DecisionCard } from "./DecisionCard.js";
-import { ChevronDown, Globe, SquareTerminal } from "lucide-react";
+import { AlertCircle, ChevronDown, Clock, Globe, SquareTerminal } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -203,11 +203,35 @@ export function ApprovalRequest({
       browserPlan?.url)
     : (args?.path ?? args?.file_path ?? args?.cwd);
   const fallback = item.effectivePermissions?.reviewFallback;
+  const hasReviewFallback = fallback === "timeout" || fallback === "unavailable";
+  const fallbackLabel = hasReviewFallback
+    ? t(fallback === "timeout" ? "decision.reviewTimeout" : "decision.reviewUnavailable")
+    : undefined;
+  const fallbackDetail = hasReviewFallback
+    ? t(
+        fallback === "timeout"
+          ? "decision.reviewTimeoutDetail"
+          : "decision.reviewUnavailableDetail",
+      )
+    : undefined;
   return (
     <DecisionCard
       kind="approval"
       label={isBrowser ? "浏览器" : isTerminal ? "终端" : "工具"}
       icon={isBrowser ? <Globe /> : <SquareTerminal />}
+      headerActions={
+        hasReviewFallback && fallbackLabel && fallbackDetail ? (
+          <TitleTooltip title={fallbackDetail}>
+            <Badge
+              tone="warning"
+              size="sm"
+              icon={fallback === "timeout" ? <Clock size={12} /> : <AlertCircle size={12} />}
+            >
+              {fallbackLabel}
+            </Badge>
+          </TitleTooltip>
+        ) : undefined
+      }
       busy={busy}
       error={error}
       onKeyDown={(e) => {
@@ -229,6 +253,12 @@ export function ApprovalRequest({
       details={
         <>
           <dl className="approval-request-context">
+            {fallbackDetail && (
+              <div>
+                <dt>{t("decision.reviewFallbackLabel")}</dt>
+                <dd>{fallbackDetail}</dd>
+              </div>
+            )}
             {typeof item.reason === "string" && item.reason && (
               <div>
                 <dt>{t("decision.reason")}</dt>
@@ -501,7 +531,7 @@ export function ApprovalRequest({
       <h3 className="decision-card-title">
         {t("decision.authorize", { action: actionLabel, name: item.tool ?? "" })}
       </h3>
-      {summary && <p>{summary}</p>}
+      {summary && <p className="approval-summary">{summary}</p>}
       {typeof target === "string" && target && <p className="approval-target">{target}</p>}
       {files.map((file, index) => (
         <p className="approval-target" key={index}>
@@ -513,11 +543,6 @@ export function ApprovalRequest({
               : ""}
         </p>
       ))}
-      {(fallback === "timeout" || fallback === "unavailable") && (
-        <Callout tone="warning">
-          {t(fallback === "timeout" ? "decision.reviewTimeout" : "decision.reviewUnavailable")}
-        </Callout>
-      )}
       {detailPending && !detailFailed && (
         <p className="text-ui-sm text-foreground-subtle">{t("decision.loadingDetails")}</p>
       )}

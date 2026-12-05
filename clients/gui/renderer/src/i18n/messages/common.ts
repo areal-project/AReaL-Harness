@@ -528,13 +528,25 @@ export const commonMessages = {
     en: "{count, plural, one {# edit} other {# edits}}",
   },
   "decision.createFile": { "zh-CN": "新建", en: "Create" },
+  "decision.reviewFallbackLabel": {
+    "zh-CN": "审批来源",
+    en: "Review source",
+  },
   "decision.reviewTimeout": {
-    "zh-CN": "自动审批超时，请你确认。",
-    en: "Automatic review timed out. Please review this request.",
+    "zh-CN": "自动审批超时 · 转人工",
+    en: "Auto-review timed out",
+  },
+  "decision.reviewTimeoutDetail": {
+    "zh-CN": "自动安全审批超时，已转为手动确认；操作尚未执行。",
+    en: "Automatic safety review timed out and fell back to manual approval. Nothing has run yet.",
   },
   "decision.reviewUnavailable": {
-    "zh-CN": "自动审批未能完成，请你确认。",
-    en: "Automatic review could not finish. Please review this request.",
+    "zh-CN": "自动审批未完成 · 转人工",
+    en: "Auto-review unavailable",
+  },
+  "decision.reviewUnavailableDetail": {
+    "zh-CN": "自动安全审批未能完成，已转为手动确认；操作尚未执行。",
+    en: "Automatic safety review could not finish and fell back to manual approval. Nothing has run yet.",
   },
   "decision.commandPreview": { "zh-CN": "命令预览", en: "Command preview" },
   "decision.loadingDetails": {
