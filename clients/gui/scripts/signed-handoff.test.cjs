@@ -162,7 +162,9 @@ test(
       b = await buildFixture(root, "B", binary);
     const A = await publishDesktopSnapshot(home, join(a, coreBin));
     assert.deepEqual(await publishDesktopSnapshot(home, join(a, coreBin)), A);
-    await client.connectOrStart(home, A.binary);
+    const cold = await ensureDesktopHost(client, { home, ...A });
+    await cold();
+    assert.equal(cold.runningBinary, A.binary);
     pid = client.identity.pid;
     const generation = client.generation;
     const guiOnly = await buildFixture(root, "desktop-only", binary, "A");

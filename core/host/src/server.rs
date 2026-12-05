@@ -749,9 +749,9 @@ async fn run_local_mode_inner(
         std::env::var_os("AREAL_HOST_WEBSOCKET").is_none_or(|value| value != "0"),
     )
     .await?;
+    crate::handoff::mark_started(&host.home, &host.identity)?;
     storage::write(&directory.join("host.json"), &host.identity)?;
     discovery_guard.mark_discovery_written();
-    crate::handoff::mark_started(&host.home, &host.identity)?;
     host.settle_update_start()?;
     host.refresh_update_stop_reservation();
     let active_stop_id = host

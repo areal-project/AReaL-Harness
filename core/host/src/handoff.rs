@@ -500,7 +500,7 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
         let ledger = load(home)?;
         let mut active = ledger.active.clone();
         let expecting_exit = active.is_some() || options.stopped_generation.is_some();
-        let mut live = match discover(home).await {
+        let live = match discover(home).await {
             Ok(live) => live,
             Err(e) if expecting_exit && transient_teardown_error(&e) => {
                 // 旧代 Host 正在退出关 socket 时可能中断握手；按总期限重试等待退出收敛，绝不提前中止交接。
@@ -566,11 +566,11 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
             if let Some(blocker) = offline_stop_blocker(home, &ledger, options)? {
                 return Ok(blocker);
             }
-            live = Some(
-                Client::connect_or_start_at(home.into())
-                    .await
-                    .context("DESKTOP_HANDOFF_START_FAILED")?,
-            );
+            let _ = Client::connect_or_start_at(home.into())
+                .await
+                .context("DESKTOP_HANDOFF_START_FAILED")?;
+            // 新启动的快照 Host 在发布 host.json 前会登记 ledger.current；重新进入循环读取最新账本，不放松并发 CAS。
+            continue;
         }
         let client = live.context("missing Host connection")?;
         let observed = target(client.identity())?;
