@@ -1,0 +1,82 @@
+clients/gui/scripts/host-client.test.mjs
+  s_dfa214738b8d9f::t_7992222af31de6 1230-1236
+  s_dfa214738b8d9f::t_66ef55827f3333 1222-1229,1237-1241
+  s_dfa214738b8d9f::t_bc1d8fc6acfd3f 1211-1214
+  s_dfa214738b8d9f::t_14714697925422 1221,1242-1243
+  s_dfa214738b8d9f::t_d2d0a29cdd819b 1254,1293-1298
+docs/api/host.md
+  s_dfa214738b8d9f::t_14714697925422 139
+  s_dfa214738b8d9f::t_f2564c9a0f1f9e 138
+core/host/src/gateway/session.rs
+  s_dfa214738b8d9f::t_ee0908314a64e8 44,847-849,1066-1067
+  s_dfa214738b8d9f::t_e362a68c7062c8 1068
+core/host/src/gateway/owner.rs
+  s_dfa214738b8d9f::t_ee0908314a64e8 16-18,58-59
+  s_dfa214738b8d9f::t_29ed452310e60d 60
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_dfa214738b8d9f::t_6106b05af735a4 3,58,73
+  s_dfa214738b8d9f::t_879372fbd683b8 2
+  s_dfa214738b8d9f::t_33cfce1b160bdc 64
+docs/api/host.en.md
+  s_dfa214738b8d9f::t_14714697925422 139
+  s_dfa214738b8d9f::t_5e24a68f1422e4 138
+core/host/src/loopback.rs
+  s_dfa214738b8d9f::t_f2d46c3f0bd3c8 644-645,664,690,752-755,1052-1068,1104-1106
+core/host/src/loopback_tests.rs
+  s_dfa214738b8d9f::t_e492770bab5b01 1698-1700,1703-1704,1723,1730,1737-1765
+  s_dfa214738b8d9f::t_97dba0000e2056 1701-1702,1705-1722,1724-1729,1731-1736
+  s_dfa214738b8d9f::t_5f08f48ad1a25a 1697
+core/host/src/conversation_media.rs
+  s_dfa214738b8d9f::t_8331382f2630a0 328-329,336-343,358-359
+  s_dfa214738b8d9f::t_ed48b65964126f 935,989-999
+clients/gui/packages/client/src/index.ts
+  s_dfa214738b8d9f::t_879372fbd683b8 806
+  s_dfa214738b8d9f::t_33cfce1b160bdc 792-794,796-797,802-803
+  s_dfa214738b8d9f::t_bc1d8fc6acfd3f 795,798-801,808
+core/host/src/gateway/uploads.rs
+  s_dfa214738b8d9f::t_33cfce1b160bdc 32-35,43-46,48-62
+  s_dfa214738b8d9f::t_ee0908314a64e8 6-9,19-31,36-42,47,63-81,87,180,484-485,510-511,540
+  s_dfa214738b8d9f::t_8331382f2630a0 400,483,487-491,555
+  s_dfa214738b8d9f::t_0f53213c6aa3dc 486
+core/host/src/gateway/upload_settlement_tests.rs
+  s_dfa214738b8d9f::t_879372fbd683b8 95,169
+  s_dfa214738b8d9f::t_1e3d97c4bdd4ee 89-90,92-94,98,101-125,127-140,163-164,166-168
+  s_dfa214738b8d9f::t_580f49c19c78c0 33,35-38,40,57-88,91,96-97,100,162,165,170,330
+  s_dfa214738b8d9f::t_3b634c0ccf58cf 126
+  s_dfa214738b8d9f::t_8679c126ec5b17 99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fb264e913d6dd06722fea12be9ec8775225f5b5d",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f53213c6aa3dc": 3,
+    "t_14714697925422": 3,
+    "t_1e3d97c4bdd4ee": 1,
+    "t_33cfce1b160bdc": 3,
+    "t_3b634c0ccf58cf": 1,
+    "t_4fe7c6be1e8d70": 3,
+    "t_580f49c19c78c0": 1,
+    "t_6106b05af735a4": 3,
+    "t_7992222af31de6": 3,
+    "t_8331382f2630a0": 3,
+    "t_879372fbd683b8": 3,
+    "t_97dba0000e2056": 1,
+    "t_bc1d8fc6acfd3f": 3,
+    "t_d2d0a29cdd819b": 3,
+    "t_e492770bab5b01": 1,
+    "t_ee0908314a64e8": 3,
+    "t_f2d46c3f0bd3c8": 1
+  }
+}
