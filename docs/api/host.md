@@ -441,6 +441,8 @@ Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、
 
 ## 桌面构建交接
 
+签名快照使用本机认证方法 `host.handoffWait {hostId,generation,snapshotId,strategy?}`。目标由本机发布记录解析。默认 `ifIdle`，桌面确认后可提交 `cancel`。`hello.backendIdentity` 标识运行代的后台完整内容。发布、空闲推进与就绪结算见[后台生命周期](../design/backend-lifecycle.md)。
+
 `areal host handoff advance --input '<JSON>' --deadline-ms 30000 --json` 在指定 Host home 内发现并认证当前代际。输入包含 `buildIdentity`，可选 `strategy`（`ifIdle` 或 `cancel`）、`allowDeferred`、已发布的 `source`、`reconcileOnly`、确认时的 `expectedTarget` 或显式重连的 `stoppedGeneration`。两个代际参数均包含 `hostId` 和 `generation`。总期限上限为 120 秒。每次命令输出一份 JSON。
 
 | `status` | 调用方动作 |

@@ -593,7 +593,9 @@ test("concurrent stop callers share one dispatch and a new intent follows settle
     assert.equal(request.method, "host.stop");
     count++;
     await new Promise((done) => setTimeout(done, 10));
-    return f.receipt(request.params.requestId, count === 1 ? "blocked" : "completed");
+    return count === 1
+      ? { ...f.receipt(request.params.requestId, "blocked"), hostBlocked: true }
+      : f.receipt(request.params.requestId);
   });
   const [a, b] = await Promise.all([
     f.backend.requestHostStop({ strategy: "cancel" }),
@@ -707,7 +709,7 @@ test("new explicit stop targets a successor generation after the original comple
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 2);
   assert.equal(f.backend.hostReferences.get(first.operation.requestId).generation, f.generation);
 });
-test("blocked automatic startup exposes explicit reconnect and recovery starts only on user action", async (t) => {
+test("blocked automatic startup checks an unproven refusal until the original receipt settles", async (t) => {
   const f = await fixture(t),
     requestId = randomUUID();
   f.operations.set(requestId, f.receipt(requestId, "blocked"));
@@ -726,7 +728,9 @@ test("blocked automatic startup exposes explicit reconnect and recovery starts o
   };
   await f.backend.init({ automatic: true });
   assert.equal(starts, 0);
-  assert.equal(f.backend.connectionState.recovery, "reconnect");
+  assert.equal(f.backend.connectionState.recovery, "check");
+  assert.equal(f.backend.hostReferences.has(requestId), true);
+  f.operations.set(requestId, { ...f.receipt(requestId, "blocked"), preparationInterrupted: true });
   assert.deepEqual(await f.backend.recoverBackend(), {
     recovered: true,
   });
@@ -3155,4 +3159,12 @@ test("an imported original stop waits for matching generation, targets and exit 
   assert.equal(saved.stoppedByUser, true);
   assert.deepEqual(saved.references, []);
   assert.deepEqual(f.calls, []);
+});
+
+test("Host-managed waiting leaves idle admission with the running generation", async (t) => {
+  const { backend, hostId, generation } = await fixture(t);
+  backend.verifiedDesktopHost = { hostId, generation };
+  backend.backendUpdate = { state: "pending", kind: "busy", hostManaged: true };
+  backend.scheduleIdleUpdate();
+  assert.equal(backend.idleUpdateTimer, undefined);
 });

@@ -96,6 +96,9 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     let Some(mut policy) = storage::read_optional::<ReleasePolicy>(&path)? else {
         return Ok("unarmed");
     };
+    if crate::handoff::reserves_release(&host.home)? {
+        return Ok("desktopHandoff");
+    }
     if policy.generation != host.identity.generation || host.has_external_clients() {
         return Ok("externalClients");
     }
@@ -148,20 +151,28 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
             return Ok("enabledSchedule");
         }
     }
-    if storage::read_optional::<ReleasePolicy>(&path)?
-        .is_none_or(|current| current.stop_request_id != policy.stop_request_id)
+    let guard = host.host_stop_gate.lock().await;
+    if crate::handoff::reserves_release(&host.home)? {
+        return Ok("desktopHandoff");
+    }
+    if host.has_external_clients()
+        || storage::read_optional::<ReleasePolicy>(&path)?
+            .is_none_or(|current| current.stop_request_id != policy.stop_request_id)
     {
         return Ok("policyWithdrawn");
     }
     let receipt = host
-        .stop_host(Stop {
-            request_id: policy.stop_request_id,
-            expected_generation: host.identity.generation.clone(),
-            strategy: StopStrategy::IfIdle,
-            suppress_scheduling: false,
-            project_id: None,
-            service_generation: None,
-        })
+        .stop_host_locked(
+            Stop {
+                request_id: policy.stop_request_id,
+                expected_generation: host.identity.generation.clone(),
+                strategy: StopStrategy::IfIdle,
+                suppress_scheduling: false,
+                project_id: None,
+                service_generation: None,
+            },
+            guard,
+        )
         .await?;
     if receipt["state"] == "completed" {
         host.exit.notify_one();
@@ -444,6 +455,31 @@ mod tests {
         window.reset();
         assert!(!window.observe(true, start + TTL * 3, TTL));
         assert!(window.observe(true, start + TTL * 4, TTL));
+    }
+
+    #[tokio::test]
+    async fn release_rechecks_handoff_registered_while_waiting_for_stop_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(schedules::tests::fixture(root.path()));
+        host.slots.borrow_mut().clear();
+        host.dispatch(
+            "host.release",
+            json!({"requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation}),
+        )
+        .await
+        .unwrap();
+        let gate = host.host_stop_gate.lock().await;
+        let release = try_release(&host);
+        tokio::pin!(release);
+        assert!(futures_util::poll!(&mut release).is_pending());
+        storage::write(
+            &host.home.join("host/desktop-upgrade.json"),
+            &json!({"active":{"snapshot":{}}}),
+        )
+        .unwrap();
+        drop(gate);
+        assert_eq!(release.await.unwrap(), "desktopHandoff");
+        assert!(host.stop.borrow().is_none());
     }
 
     #[test]

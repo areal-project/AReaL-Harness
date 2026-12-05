@@ -3996,3 +3996,25 @@ async fn interaction_page_validates_target_bounds_single_page_keys_and_remote_at
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn handoff_requires_enabled_direct_listener_and_scheduler_readiness() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::new().await;
+        let host = &fixture.host;
+        let assets = fixture.root.path().join("web");
+        std::fs::create_dir(&assets).unwrap();
+        let mut entries = Vec::new();
+        for path in ["remote.html", "remote-sw.js"] {
+            std::fs::write(assets.join(path), path).unwrap();
+            entries.push(json!({"path":path,"mime":"text/plain","sha256":storage::digest(path.as_bytes())}));
+        }
+        std::fs::write(assets.join("remote-assets.json"), json!({"schema":1,"entry":"remote.html","assets":[entries[0]],"worker":entries[1]}).to_string()).unwrap();
+        host.schedules.ready.set(true);
+        assert!(!host.handoff_ready().unwrap());
+        host.gateway_control(json!({"requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation,"sourceId":fixture.source,"request":{"operation":"enableDirect"},"assetRoot":assets})).await.unwrap();
+        assert!(host.handoff_ready().unwrap());
+        host.schedules.ready.set(false);
+        assert!(!host.handoff_ready().unwrap());
+    }).await;
+}

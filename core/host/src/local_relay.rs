@@ -203,28 +203,7 @@ pub(crate) async fn discover_bundle(
         return Err(fail("bundle signature verification failed".into()));
     }
     let root = contents.join("Resources").join(name);
-    let manifest_file = File::open(root.join("bundle.json"))
-        .map_err(|error| fail(format!("bundle manifest missing: {error}")))?;
-    if manifest_file
-        .metadata()
-        .map_err(|error| fail(format!("bundle manifest stat failed: {error}")))?
-        .len()
-        > 256 * 1024
-    {
-        return Err(fail("bundle manifest too large".into()));
-    }
-    let mut manifest_bytes = Vec::new();
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(manifest_file, 256 * 1024 + 1),
-        &mut manifest_bytes,
-    )
-    .map_err(|error| fail(format!("bundle manifest read failed: {error}")))?;
-    if manifest_bytes.len() > 256 * 1024 {
-        return Err(fail("bundle manifest too large".into()));
-    }
-    let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|error| fail(format!("bundle manifest invalid: {error}")))?;
-    verify_files(&root, &manifest, required)
+    let manifest = verified_manifest(&root, required)
         .map_err(|error| fail(format!("bundle verification failed: {error}")))?;
     Ok(Bundle {
         runtime: contents.join("MacOS/AReaL Harness GUI"),
@@ -233,6 +212,24 @@ pub(crate) async fn discover_bundle(
         assets: None,
         version: manifest.version,
     })
+}
+pub(crate) fn verify_packaged_relay(root: &Path) -> Result<()> {
+    verified_manifest(
+        root,
+        &["src/host-runner.mjs", "node_modules/ws/package.json"],
+    )?;
+    Ok(())
+}
+fn verified_manifest(root: &Path, required: &[&str]) -> Result<Manifest> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    File::open(root.join("bundle.json"))?
+        .take(256 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 256 * 1024, "bundle manifest too large");
+    let manifest = serde_json::from_slice(&bytes)?;
+    verify_files(root, &manifest, required)?;
+    Ok(manifest)
 }
 fn verify_files(root: &Path, manifest: &Manifest, required: &[&str]) -> Result<BTreeSet<PathBuf>> {
     let mut expected = BTreeSet::from([PathBuf::from("bundle.json")]);

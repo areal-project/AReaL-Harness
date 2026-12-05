@@ -15,6 +15,19 @@ pub async fn run_when_available(options: crate::RunOptions) -> Result<crate::Hos
         .await
 }
 
+pub(crate) fn exec_host(exe: &Path, home: &Path, managed: bool) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["host", "run"])
+        .env("AREAL_HARNESS_HOME", home)
+        .env("AREAL_HARNESS_SERVICE_HOME", home);
+    if managed {
+        command.arg("--managed");
+    }
+    command.exec()
+}
+
 pub(crate) async fn acquire_host_lock(home: &Path, wait: bool) -> Result<Option<File>> {
     let lock = storage::open_private(&home.join("host.lock"), true)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(14);

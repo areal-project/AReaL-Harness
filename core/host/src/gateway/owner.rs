@@ -584,6 +584,11 @@ async fn prepare_direct(
     })
 }
 fn asset_root(host: &Host) -> Result<PathBuf> {
+    if let Some(snapshot) = &host.stop_admission.desktop_snapshot {
+        return Ok(snapshot
+            .app(&host.home)
+            .join("Contents/Resources/areal-gui"));
+    }
     host.remote
         .native_owner()?
         .and_then(|receipt| receipt["assetRoot"].as_str().map(PathBuf::from))

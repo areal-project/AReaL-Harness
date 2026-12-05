@@ -1623,6 +1623,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "backendIdentity": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [
@@ -51948,6 +51952,86 @@
           }
         }
       ]
+    },
+    "LocalHandoffWaitParams": {
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "format": "uuid"
+        },
+        "snapshotId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "ifIdle",
+            "cancel"
+          ]
+        }
+      },
+      "required": [
+        "hostId",
+        "generation",
+        "snapshotId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "hostId": "11111111-1111-4111-8111-111111111111",
+          "generation": "22222222-2222-4222-8222-222222222222",
+          "snapshotId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    "LocalHandoffWaitRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.handoffWait"
+        },
+        "params": {
+          "$ref": "#/$defs/LocalHandoffWaitParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "example",
+          "method": "host.handoffWait",
+          "params": {
+            "hostId": "11111111-1111-4111-8111-111111111111",
+            "generation": "22222222-2222-4222-8222-222222222222",
+            "snapshotId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
     }
   },
   "x-current": {
@@ -52282,6 +52366,11 @@
         "host.stopState": {
           "request": "#/$defs/LocalHostStopStateRequest",
           "result": "#/$defs/LocalHostStopStateResult",
+          "source": "core/host/src/server.rs"
+        },
+        "host.handoffWait": {
+          "request": "#/$defs/LocalHandoffWaitRequest",
+          "result": "#/$defs/EmptyParams",
           "source": "core/host/src/server.rs"
         }
       },

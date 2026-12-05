@@ -725,6 +725,10 @@ impl Host {
         require_upgrade(&input.target_version, &self.identity.executable_version)
             .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
         ensure!(
+            !crate::handoff::reserves_release(&self.home)?,
+            wire::error("stopInProgress", "desktop handoff is pending")
+        );
+        ensure!(
             matches!(self.reserved_update_stop()?, UpdateStopReservation::None),
             wire::error(
                 "stopInProgress",
@@ -842,14 +846,17 @@ impl Host {
                     &operation,
                 )?;
                 match self
-                    .stop_host_new(Stop {
-                        request_id: stop_id,
-                        expected_generation: self.identity.generation.clone(),
-                        strategy,
-                        suppress_scheduling: true,
-                        project_id: None,
-                        service_generation: None,
-                    })
+                    .stop_host_new(
+                        Stop {
+                            request_id: stop_id,
+                            expected_generation: self.identity.generation.clone(),
+                            strategy,
+                            suppress_scheduling: true,
+                            project_id: None,
+                            service_generation: None,
+                        },
+                        false,
+                    )
                     .await
                 {
                     Ok(stop) => {
@@ -1108,7 +1115,6 @@ impl Host {
     }
 
     pub(super) fn exec_update(&self, managed: bool) -> Result<()> {
-        use std::os::unix::process::CommandExt;
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
             Ok(None) => return Ok(()),
@@ -1174,15 +1180,7 @@ impl Host {
         }
         let previous =
             crate::service_run::ServiceRun::acknowledge_controlled_stop(&self.home, &stop_id)?;
-        let mut command = std::process::Command::new(target.executable());
-        command
-            .args(["host", "run"])
-            .env("AREAL_HARNESS_HOME", &self.home)
-            .env("AREAL_HARNESS_SERVICE_HOME", &self.home);
-        if managed {
-            command.arg("--managed");
-        }
-        let error = command.exec();
+        let error = crate::service_run::exec_host(&target.executable(), &self.home, managed);
         crate::service_run::ServiceRun::undo_controlled_stop(&self.home, &stop_id, previous)?;
         record.receipt["state"] = json!("blocked");
         record.receipt["message"] = json!(format!(

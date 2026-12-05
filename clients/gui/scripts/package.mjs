@@ -319,13 +319,18 @@ try {
       const app = join(output, "package/mac-arm64/AReaL Harness GUI.app");
       // 与实际封装的字节绑定，签名前写入；安装路径和后续原生签名不参与内容身份。
       const resources = join(app, "Contents/Resources");
+      const asar = await readFile(join(resources, "app.asar"));
       const desktopIdentity = createHash("sha256")
-        .update(await readFile(join(resources, "app.asar")))
+        .update(asar)
         .update(await treeHash([join(resources, "areal-gui")]))
         .digest("hex");
       await writeFile(
         join(resources, "desktop-build.json"),
-        JSON.stringify({ version: 1, identity: desktopIdentity }) + "\n",
+        JSON.stringify({
+          version: 1,
+          identity: desktopIdentity,
+          files: { "app.asar": createHash("sha256").update(asar).digest("hex") },
+        }) + "\n",
       );
       if (release) {
         const native = require("yaml").parse(

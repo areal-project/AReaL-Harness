@@ -1,5 +1,10 @@
 {
   "description": "Shared cross-language contract vectors for Host/Desktop lifecycle persistence and stop-receipt settlement invariants.",
+  "retryableIdleRefusal": [
+    "blocked-hostBlocked-empty-projects",
+    "blocked-preparationInterrupted-empty-projects",
+    "blocked-preparationInterrupted-all-notStarted-blocked"
+  ],
   "settledRefusal": [
     {
       "name": "blocked-hostBlocked-empty-projects",

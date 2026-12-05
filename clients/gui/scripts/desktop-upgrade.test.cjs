@@ -366,3 +366,11 @@ test("explicit stop stays stopped on automatic reconnect until explicitly resume
   await complete();
   assert.notEqual(f.client.generation, target.generation);
 });
+
+test("desktop refusal settlement matches the Host lifecycle vectors", () => {
+  const vectors = require("../../../schemas/host-lifecycle-contract-vectors.json");
+  const { isSettledHostRefusal } = require("../app/src/core/host-lifecycle.cjs");
+  for (const row of vectors.settledRefusal) {
+    assert.equal(isSettledHostRefusal(row.receipt), row.expected, row.name);
+  }
+});

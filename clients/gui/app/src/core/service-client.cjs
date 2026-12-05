@@ -101,7 +101,7 @@ class SharedCoreBackend {
     this.offlineHandoff = null;
     /** @type {string|null|undefined} */
     this.lifecycleError = undefined;
-    /** @type {{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',message?:string}|undefined} */
+    /** @type {{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,message?:string}|undefined} */
     this.backendUpdate = undefined;
     /** @type {NodeJS.Timeout|undefined} */
     this.idleUpdateTimer = undefined;
@@ -139,6 +139,9 @@ class SharedCoreBackend {
     this.onNotification = onNotification;
     this.app = app;
     this.options = options;
+    this.installedBinary = options.binary;
+    /** @type {{binary:string,buildIdentity:string}|undefined} */
+    this.desktopSnapshot = undefined;
     this.home = options.home;
     this.onChange = onChange;
     /** @type {import("@areal/workbench/desktop-contract/shared").DesktopSnapshot} */
@@ -739,12 +742,26 @@ class SharedCoreBackend {
           }
         })()
       : Promise.resolve();
-    const binary = options.binary;
+    const hostHome = options.hostHome;
+    const installedBinary = this.installedBinary ?? options.binary;
     const identityPromise = (async () => {
       const identityTrace = startupTrace("service.build_identity");
       try {
+        if (
+          this.app.isPackaged &&
+          process.platform === "darwin" &&
+          installedBinary === join(process.resourcesPath, "areal-core/bin/areal")
+        ) {
+          this.desktopSnapshot ??=
+            await require("@areal/client/desktop-upgrade").publishDesktopSnapshot(
+              hostHome,
+              installedBinary,
+            );
+          identityTrace.finish("ok");
+          return this.desktopSnapshot;
+        }
         const buildIdentity = await desktopBuildIdentity(
-          binary,
+          installedBinary,
           [
             join(__dirname, ".."),
             join(__dirname, "../../../renderer/dist"),
@@ -754,7 +771,7 @@ class SharedCoreBackend {
           this.app.isPackaged ? join(process.resourcesPath, "desktop-build.json") : undefined,
         );
         identityTrace.finish("ok");
-        return { buildIdentity };
+        return { buildIdentity, binary: installedBinary };
       } catch (error) {
         identityTrace.finish("error", error);
         throw error;
@@ -772,7 +789,10 @@ class SharedCoreBackend {
       this.setStartupStage(undefined);
       throw error;
     }
-    const { buildIdentity } = identity;
+    const { buildIdentity, binary } = identity;
+    options.binary = binary;
+    this.options.binary = binary;
+    if (this.desktopSnapshot && options.defaultProfile) delete options.desktopConfig;
     // 初次旧凭据导入仍由持有原单实例和 safeStorage 的 Main 完成。
     const { GuiSourceSession, canonicalSource } = require("@areal/client/gui-source");
     const rawSource = {
@@ -782,7 +802,7 @@ class SharedCoreBackend {
     };
     const sourceSpec = await canonicalSource(rawSource).catch(() => undefined);
     const source = new GuiSourceSession({
-      binary: options.binary,
+      binary,
       home: options.hostHome,
       source: rawSource,
       encryption: require("electron").safeStorage,
@@ -795,7 +815,7 @@ class SharedCoreBackend {
         ? await this.attachForRecovery(source.client, options.hostHome, binary)
         : await ensureDesktopHost(source.client, {
             home: options.hostHome,
-            binary: options.binary,
+            binary,
             buildIdentity,
             closed: () => this.disposed === true,
             allowDeferred: true,
@@ -815,6 +835,14 @@ class SharedCoreBackend {
         await source.init({ deferCredentials: true });
       }
       this.setStartupStage("workbench");
+      if (this.desktopSnapshot) {
+        options.binary =
+          "runningBinary" in completeUpgrade && completeUpgrade.runningBinary
+            ? completeUpgrade.runningBinary
+            : completeUpgrade.deferred
+              ? installedBinary
+              : binary;
+      }
       const prepared = await source.prepareNative(options, process.env);
       if (this.disposed) throw new Error("GUI 连接已关闭");
       this.setStartupStage("attach");
@@ -841,6 +869,9 @@ class SharedCoreBackend {
       this.backendUpdate = completeUpgrade.deferred
         ? {
             state: "pending",
+            ...("hostManaged" in completeUpgrade && completeUpgrade.hostManaged
+              ? { hostManaged: true }
+              : {}),
             kind: completeUpgrade.kind ?? "unresolved",
             message: completeUpgrade.reason || "已连接当前后台，新版后台可在空闲或手动更新时生效。",
           }
@@ -1624,7 +1655,14 @@ class SharedCoreBackend {
     this.idleUpdateTimer = undefined;
     const pending = this.backendUpdate;
     const target = this.verifiedDesktopHost;
-    if (!target || this.disposed || pending?.state !== "pending" || pending.kind !== "busy") return;
+    if (
+      !target ||
+      this.disposed ||
+      pending?.hostManaged ||
+      pending?.state !== "pending" ||
+      pending.kind !== "busy"
+    )
+      return;
     this.idleUpdateTimer = setTimeout(async () => {
       this.idleUpdateTimer = undefined;
       const available = () =>

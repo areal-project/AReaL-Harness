@@ -98,10 +98,11 @@ function hostCommandEnv(home) {
 }
 /** @typedef {{hostId:string,generation:string}} Target */
 /** @typedef {Target & {requestId:string}} StopOperation */
-/** @typedef {{status:'readyToAttach',hostId:string,generation:string,handoffId:string,targetDigest:string,targetIdentity:string,settledHandoff?:StopOperation|null} | {status:'deferredAttach',hostId:string,generation:string,targetDigest:string,kind:'busy'|'unresolved',reason:string} | {status:'decision',reason:'activeTasks',expectedTarget:Target} | {status:'decision',reason:'offlineUnconfirmed',handoff:StopOperation} | {status:'reconcile',reason:string,operation:StopOperation|null,projects:unknown[],updateRequestId?:string,stopRequestId?:string}} AdvanceResult */
-/** @typedef {(() => Promise<void>) & {deferred?:boolean,kind?:'busy'|'unresolved',reason?:string,hostId:string,generation:string,targetDigest:string}} UpgradeCompletion */
+/** @typedef {{status:'readyToAttach',hostId:string,generation:string,runningBinary?:string,handoffId:string,targetDigest:string,targetIdentity:string,settledHandoff?:StopOperation|null} | {status:'deferredAttach',hostId:string,generation:string,targetDigest:string,kind:'busy'|'unresolved',reason:string,hostManaged?:boolean,runningBinary?:string} | {status:'decision',reason:'activeTasks',expectedTarget:Target} | {status:'decision',reason:'offlineUnconfirmed',handoff:StopOperation} | {status:'reconcile',reason:string,operation:StopOperation|null,projects:unknown[],updateRequestId?:string,stopRequestId?:string}} AdvanceResult */
+/** @typedef {(() => Promise<void>) & {deferred?:boolean,hostManaged?:boolean,runningBinary?:string,kind?:'busy'|'unresolved',reason?:string,hostId:string,generation:string,targetDigest:string}} UpgradeCompletion */
 /** @param {string} home @param {string} binary @param {string} action @param {object} input */
 async function handoff(home, binary, action, input) {
+  const deadline = action === "publish-snapshot" ? 120000 : 30000;
   const { stdout } = await executeHost(
     await realpath(binary),
     [
@@ -111,10 +112,10 @@ async function handoff(home, binary, action, input) {
       "--input",
       JSON.stringify(input),
       "--deadline-ms",
-      "30000",
+      String(deadline),
       "--json",
     ],
-    { env: hostCommandEnv(home), timeout: 35000, maxBuffer: 256 * 1024 },
+    { env: hostCommandEnv(home), timeout: deadline + 5000, maxBuffer: 256 * 1024 },
   );
   const result = JSON.parse(stdout);
   if (result.status === "error")
@@ -228,6 +229,8 @@ async function ensureDesktopHost(client, options) {
       generation,
       targetDigest,
       deferred,
+      runningBinary: result.runningBinary,
+      hostManaged: "hostManaged" in result && result.hostManaged === true,
       kind: "kind" in result ? result.kind : undefined,
       reason:
         "kind" in result
@@ -251,7 +254,15 @@ async function clearOfflineDesktopHandoff(home, expected, options) {
     throw Object.assign(new Error("后台恢复记录已变化"), { code: "DESKTOP_HANDOFF_CHANGED" });
   return { cleared: true };
 }
+/** @param {string} home @param {string} binary @returns {Promise<{binary:string,buildIdentity:string}>} */
+async function publishDesktopSnapshot(home, binary) {
+  const result = await handoff(home, binary, "publish-snapshot", {});
+  if (typeof result.binary !== "string" || !/^[a-f0-9]{64}$/.test(result.buildIdentity))
+    throw new Error("后台快照发布回执无效");
+  return { binary: result.binary, buildIdentity: result.buildIdentity };
+}
 module.exports = {
+  publishDesktopSnapshot,
   desktopBuildIdentity,
   ensureDesktopHost,
   requireDesktopHostAttachable,

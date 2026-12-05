@@ -441,6 +441,8 @@ Host crash closes its owned lifetime pipes. The existing service-host, launcher,
 
 ## Desktop build handoff
 
+The authenticated local method `host.handoffWait {hostId,generation,snapshotId,strategy?}` resolves the target from the local snapshot publication record. The default strategy is `ifIdle`. The desktop can submit `cancel` after confirmation. `hello.backendIdentity` identifies the running backend payload. See [Backend lifecycle](../design/backend-lifecycle.en.md) for publication, idle progression and successor settlement.
+
 `areal host handoff advance --input '<JSON>' --deadline-ms 30000 --json` discovers and authenticates the current generation in the selected Host home. Input contains `buildIdentity` and optionally `strategy` (`ifIdle` or `cancel`), `allowDeferred`, a published `source`, `reconcileOnly`, the confirmation's `expectedTarget`, or an explicitly resumed `stoppedGeneration`. Both target fields contain `hostId` and `generation`. The total deadline is capped at 120 seconds. Each invocation emits one JSON result.
 
 | `status` | Caller action |

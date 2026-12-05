@@ -1,6 +1,12 @@
 //! 桌面交接。准备与附着各有独立的持久提交点，锁内不等待远端响应。
+pub(crate) mod snapshot;
+pub(crate) mod unattended;
+use snapshot::Snapshot;
+pub(crate) use unattended::{
+    finish_stop, mark_started, register_snapshot, reserves_release, startup_target,
+};
 mod store;
-use crate::{Client, HostIdentity, ProjectActivity, StopStrategy};
+use crate::{Client, HostIdentity, StopStrategy};
 use anyhow::{Context, Result, bail, ensure};
 use areal_local_service::storage;
 use serde::{Deserialize, Serialize};
@@ -104,7 +110,7 @@ pub(crate) fn commit_attachment(
     save(home, &state)
 }
 fn ready(handoff: &Active, observed: &Target, ledger: &Ledger) -> Value {
-    json!({"status":"readyToAttach","hostId":observed.host_id,"generation":observed.generation,"targetDigest":handoff.target_digest,"targetIdentity":handoff.target_identity,"handoffId":handoff.request_id,"settledHandoff":handoff.proof().or_else(||ledger.attached.as_ref().and_then(|b|b.settled_handoff.clone()))})
+    json!({"status":"readyToAttach","runningBinary":ledger.current.as_ref().map(|s|s.exe(&ledger.home)),"hostId":observed.host_id,"generation":observed.generation,"targetDigest":handoff.target_digest,"targetIdentity":handoff.target_identity,"handoffId":handoff.request_id,"settledHandoff":handoff.proof().or_else(||ledger.attached.as_ref().and_then(|b|b.settled_handoff.clone()))})
 }
 fn pending(reason: &str, proof: Option<Proof>, receipt: Option<&Value>) -> Value {
     let projects = receipt.and_then(|r| r["projects"].as_array());
@@ -120,6 +126,15 @@ fn pending(reason: &str, proof: Option<Proof>, receipt: Option<&Value>) -> Value
         })
         .collect();
     json!({"status":"reconcile","reason":reason,"operation":proof,"projects":evidence,"totalProjects":projects.map(Vec::len)})
+}
+pub fn retryable_idle_refusal(receipt: &Value) -> bool {
+    receipt["strategy"] == "ifIdle"
+        && receipt["state"] == "blocked"
+        && (receipt["hostBlocked"] == true || receipt["preparationInterrupted"] == true)
+        && receipt["projects"]
+            .as_array()
+            .is_some_and(|targets| targets.iter().all(|p| p["receipt"]["state"] == "blocked"))
+        && crate::settled_refusal(receipt)
 }
 fn receipt_state<'handoff>(r: &'handoff Value, handoff: &Active) -> Result<&'handoff str> {
     let proof = handoff.proof().context("missing original stop")?;
@@ -479,6 +494,7 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
     );
     let digest =
         tokio::task::spawn_blocking(|| storage::file_digest(&std::env::current_exe()?)).await??;
+    let snapshot = Snapshot::current(home, &std::env::current_exe()?.canonicalize()?)?;
     let strategy = options.strategy.unwrap_or(StopStrategy::IfIdle);
     loop {
         let ledger = load(home)?;
@@ -493,6 +509,34 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
             }
             Err(e) => return Err(e),
         };
+        if let Some(reason) = active.as_ref().and_then(|a| a.failure.as_ref()) {
+            return Ok(pending(
+                reason,
+                active.as_ref().and_then(Active::proof),
+                None,
+            ));
+        }
+        if let Some(handoff) = &active
+            && handoff.snapshot.is_some()
+            && handoff.phase != Phase::WaitingForIdle
+        {
+            if handoff.phase == Phase::Stopping
+                && original_disk(
+                    home,
+                    handoff.stop_request_id.context("missing original stop")?,
+                )?
+                .as_ref()
+                .is_none_or(|r| r["state"] != "completed")
+            {
+                return Ok(pending("originalStopPending", handoff.proof(), None));
+            }
+            if live.is_none() && host_lock(home)?.is_some() {
+                // 原 stop 已完成，恢复只启动受锁入口，由它核对干净退出与冻结目标。
+                Client::connect_or_start_at(home.into()).await?;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            continue;
+        }
         if let Some(handoff) = &mut active
             && handoff.phase == Phase::Stopping
         {
@@ -557,16 +601,78 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
             return update_blocker(home, &stop_state);
         }
         ensure!(has(&hello, "stopOperations"), "DESKTOP_HANDOFF_CAPABILITY");
-        let same = hello["executableDigest"] == digest;
+        if active.as_ref().is_some_and(|a| a.snapshot.is_some()) && snapshot.is_none() {
+            return Ok(pending("waitingForIdle", None, None));
+        }
+        let packaged = snapshot.as_ref().filter(|_| has(&hello, "idleHandoffV1"));
+        let same = hello["executableDigest"] == digest
+            && snapshot
+                .as_ref()
+                .is_none_or(|s| hello["backendIdentity"] == s.backend);
+        if let Some(s) = packaged
+            && (!same
+                || active
+                    .as_ref()
+                    .is_some_and(|a| a.phase == Phase::WaitingForIdle))
+            && active
+                .as_ref()
+                .is_none_or(|a| a.phase == Phase::WaitingForIdle)
+        {
+            if active.as_ref().is_none_or(|a| {
+                a.snapshot.as_ref() != Some(s)
+                    || (a.strategy != strategy && strategy == StopStrategy::Cancel)
+            }) {
+                let _: Value = client.call("host.handoffWait", json!({"hostId":observed.host_id,"generation":observed.generation,"snapshotId":s.id,"strategy":strategy})).await?;
+            }
+            if let Some(mut deferred) = defer(
+                &client,
+                &observed,
+                &hello,
+                options,
+                &digest,
+                "busy",
+                "waitingForIdle",
+            )
+            .await?
+            {
+                deferred["hostManaged"] = json!(true);
+                deferred["runningBinary"] = json!(ledger.current.as_ref().map(|s| s.exe(home)));
+                if same {
+                    continue;
+                }
+                return Ok(deferred);
+            }
+            if !options.allow_deferred
+                && !client.activity().await?.is_idle()
+                && strategy == StopStrategy::IfIdle
+            {
+                return Ok(decision(&observed));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            continue;
+        }
         let reuse = if same {
             let backend: Value = client.call("backend.status", json!({})).await?;
             backend["owned"] == false
-                && ledger.attached.as_ref().is_none_or(|b| {
-                    b.generation != observed.generation || b.identity == options.build_identity
-                })
+                && (packaged.is_some()
+                    || ledger.attached.as_ref().is_none_or(|b| {
+                        b.generation != observed.generation || b.identity == options.build_identity
+                    }))
         } else {
             false
         };
+        if reuse
+            && packaged.is_some()
+            && active.is_none()
+            && let Some(attached) = &ledger.attached
+            && attached.generation == observed.generation
+            && attached.identity == options.build_identity
+            && let Some(id) = attached.handoff_id
+        {
+            return Ok(
+                json!({"status":"readyToAttach","runningBinary":ledger.current.as_ref().map(|s|s.exe(home)),"hostId":observed.host_id,"generation":observed.generation,"targetDigest":digest,"targetIdentity":attached.identity,"handoffId":id,"settledHandoff":attached.settled_handoff}),
+            );
+        }
         if let Some(handoff) = &active {
             ensure!(
                 handoff.original_host_id == observed.host_id,
@@ -596,6 +702,9 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
             target_identity: options.build_identity.clone(),
             phase: Phase::Stopping,
             successor: None,
+            snapshot: None,
+            failure: None,
+            starts: 0,
         });
         if reuse {
             ensure!(
@@ -611,23 +720,7 @@ async fn advance(home: &Path, options: &Options) -> Result<Value> {
         }
         if options.reconcile_only || strategy == StopStrategy::IfIdle {
             let idle = if !options.reconcile_only && has(&hello, "activity") {
-                client.activity().await.is_ok_and(|r| {
-                    r.complete
-                        && r.total_active_tasks == 0
-                        && r.projects.iter().all(|p| {
-                            matches!(
-                                p,
-                                ProjectActivity::Observed {
-                                    idle_allowed: true,
-                                    active_tasks: 0,
-                                    active_turns: 0,
-                                    active_goals: 0,
-                                    pending_queue_items: 0,
-                                    ..
-                                }
-                            )
-                        })
-                })
+                client.activity().await.is_ok_and(|r| r.is_idle())
             } else {
                 false
             };
@@ -761,6 +854,14 @@ pub async fn execute(action: &str, input: Value, deadline_ms: u64) -> Value {
         let home = storage::prepare_host_home(&areal_local_service::raw_home()?)?;
         storage::private_dir(&home.join("host"))?;
         match action {
+            "publish-snapshot" => {
+                let snapshot = tokio::task::spawn_blocking({
+                    let home = home.clone();
+                    move || snapshot::publish(&home, &std::env::current_exe()?)
+                })
+                .await??;
+                Ok(json!({"binary":snapshot.exe(&home),"buildIdentity":snapshot.backend}))
+            }
             "advance" => advance(&home, &serde_json::from_value(input)?).await,
             "complete" => {
                 let client = Client::connect_at(home).await?;

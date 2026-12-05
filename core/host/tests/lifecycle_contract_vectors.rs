@@ -14,6 +14,7 @@ use std::time::Duration;
 #[serde(rename_all = "camelCase")]
 struct LifecycleContractVectors {
     settled_refusal: Vec<SettledRefusalCase>,
+    retryable_idle_refusal: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -39,6 +40,12 @@ fn settled_refusal_matches_shared_lifecycle_contract_vectors() {
     );
 
     for case in parsed.settled_refusal {
+        assert_eq!(
+            areal_host::handoff::retryable_idle_refusal(&case.receipt),
+            parsed.retryable_idle_refusal.contains(&case.name),
+            "{}",
+            case.name
+        );
         let actual = areal_host::settled_refusal(&case.receipt);
         assert_eq!(
             actual, case.expected,

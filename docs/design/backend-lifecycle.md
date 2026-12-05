@@ -15,7 +15,9 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 3. 空闲连续十五分钟后允许项目休眠。Core 原子确认空闲，Host 使用原项目代际及停止回执结算；休眠不改变用户的调度启停意图。未来定时任务只保留 Host，按 published 的下一次触发时间提前唤醒 Core；到期准入与去重仍由 Core 完成。退出需求登记后，无其他客户端或在途写入时立即回收空闲项目。其他客户端、桌面资源与在途操作不得被 GUI 退出误停。没有后台需求时允许 Host 退出；明确停止与自动休眠是不同意图。
 4. 按方法、消费者、持久职责逐项迁移工作台到现有 Host/Core owner，同一职责的调用方切换后删除旧实现。原生能力留在 Main。剩余领域仍被使用时不能宣称工作台已退役。
 
-GUI 因 `busy` 延后升级期间，每 30 秒核查一次全 Host 活动。所有项目确认空闲后，GUI 以原 Host 身份和代际发起 `ifIdle` 交接。再次忙碌时继续等待，交接未决或失败时转为人工核查。
+macOS 打包态由 Electron 调用 `areal host handoff publish-snapshot`，将完整签名 `.app` 发布到 Host home 的 `runtime/bundles/`。发布使用同卷临时目录，复核副本签名及 Core、Relay、网页清单后原子改名。Host、Core、Runtime 和凭据助手使用快照内的物理路径。Electron 继续监控原安装位置。
+
+支持 `idleHandoffV1` 的 Host 接受 `host.handoffWait`，将目标和发布顺序写入 `host/desktop-upgrade.json` 的 `waitingForIdle` 阶段。派发前可登记较新的快照。派发时冻结目标和独立的 `stopRequestId`。只有带正证据的空闲拒绝才能再次等待，部分停止和未知准入只核对原请求。Host 自行在旧代退出证明落盘后执行目标，后继代在调度及已启用的远程入口就绪后结算。旧 Host 仍由 GUI 每 30 秒核查活动。
 
 ## 持久状态与不变量速查
 
@@ -23,7 +25,7 @@ GUI 因 `busy` 延后升级期间，每 30 秒核查一次全 Host 活动。所�
 
 | 持久文件 | 写所有者 | 作用与核心不变量 |
 | --- | --- | --- |
-| `host/desktop-upgrade.json` | 桌面 `desktop-upgrade.cjs`（写），Host `clear-offline-handoff`（持锁删） | 升级交接原操作身份（`requestId`/`hostId`/`generation`/`phase`）；禁止在无锁状态下“先读后删”，清理须在 `desktop-upgrade.lock -> host.lock` 排他锁内重读核对三元组后删除。 |
+| `host/desktop-upgrade.json` | Rust 交接协调器（短锁内更新） | 升级交接原操作身份（`requestId`/`hostId`/`generation`/`phase`）；禁止在无锁状态下“先读后删”，清理须在 `desktop-upgrade.lock -> host.lock` 排他锁内重读核对三元组后删除。 |
 | `host/stop.json` | Host `server.rs` | Host 级停止回执权威；桌面预检仅允许有界非阻塞读取本地 `stop.json`（禁止请求可能超过 `core/host/src/wire.rs` 1 MiB 帧上限的全量 `host.status`）。`{}`/`null` 或缺 `hostId`/`generation`/`state` 一律拒写新交接。 |
 | `host/service-run.json` | Host `service_run.rs` | 运行态与干净退出证明；`lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，不能用更早一代的 `clean` 证明当前代退出。 |
 | `host/desktop-build.json` | 桌面 `desktop-upgrade.cjs` | 当前认证 Host 构建指纹与 `settledHandoff` 证明；`generation` 与 `identity` 必须为非空字符串，损坏 JSON 或 `{}` 必须抛错并保留原文件。 |

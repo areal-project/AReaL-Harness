@@ -15,7 +15,9 @@ Host is the only client entry and owns project registration, activation, and cro
 3. Allow project hibernation after fifteen continuous idle minutes. Core atomically confirms idleness; Host settles the stop receipt against the original generation. Hibernation preserves user scheduling intent. Future schedules retain only Host, which wakes Core ahead of the published next occurrence; Core retains trigger admission and deduplication. An armed release reclaims idle projects immediately when no other clients or in-flight writes remain. GUI exit must not stop another client's resources or in-flight work. Host may exit without background demand; explicit stop differs from automatic hibernation.
 4. Move workbench methods, consumers, and persistent responsibilities to existing Host/Core owners, deleting each old implementation after its callers switch. Native capabilities stay in Main. Workbench retirement is incomplete while supported domains still depend on it.
 
-While an upgrade is deferred as `busy`, the GUI checks whole-Host activity every 30 seconds. Once every project is confirmed idle, it requests an `ifIdle` handoff bound to the original Host and generation. A busy refusal resumes observation. An unresolved or failed handoff requires explicit review.
+On macOS the packaged desktop calls `areal host handoff publish-snapshot` to publish the signed app in `runtime/bundles/` under the Host home. Publication stages on the destination volume, checks the copy's signature and Core, Relay and web inventories, then renames the directory atomically. Host, Core, Runtime and the credential helper use this physical snapshot. Electron continues monitoring the installed application.
+
+Hosts advertising `idleHandoffV1` accept `host.handoffWait` and persist the target and publication order in the `waitingForIdle` phase of `host/desktop-upgrade.json`. A later publication may supersede a waiting target. Dispatch freezes the target and a separate `stopRequestId`. Only a positively proven idle refusal re-arms the wait. Partial or unknown stops reconcile the original request. The Host executes its successor after recording the original clean exit. The successor settles after scheduling and enabled remote endpoints become ready. With an older Host the GUI checks activity every 30 seconds.
 
 ## Persisted state and invariants map
 
@@ -23,10 +25,10 @@ Before editing `clients/gui/packages/client/node/desktop-upgrade.cjs`, `clients/
 
 | Persisted file | Write owner | Purpose and core invariants |
 | --- | --- | --- |
-| `host/desktop-upgrade.json` | Desktop `desktop-upgrade.cjs` (publish), Host `clear-offline-handoff` (locked clear) | Original upgrade handoff identity (`requestId`/`hostId`/`generation`/`phase`). Never perform an unlocked read-then-unlink; cleanup must acquire `desktop-upgrade.lock -> host.lock`, re-read, and match all three identifiers before removal. |
+| `host/desktop-upgrade.json` | Rust handoff coordinator (publish), Host `clear-offline-handoff` (locked clear) | Original upgrade handoff identity (`requestId`/`hostId`/`generation`/`phase`). Never perform an unlocked read-then-unlink; cleanup must acquire `desktop-upgrade.lock -> host.lock`, re-read, and match all three identifiers before removal. |
 | `host/stop.json` | Host `server.rs` | Authoritative Host stop receipt. Desktop preflight reads local `stop.json` with a bounded nonblocking read (never full `host.status`, which can exceed the 1 MiB frame limit in `core/host/src/wire.rs`). `{}`/`null` or missing `hostId`/`generation`/`state` must block new handoff publication. |
 | `host/service-run.json` | Host `service_run.rs` | Runtime state and clean-exit proof. `lastCleanExitHostId` and `lastCleanExitGeneration` must bind to the same generation; an earlier generation's `clean` exit never proves the current generation exited cleanly. |
-| `host/desktop-build.json` | Desktop `desktop-upgrade.cjs` | Active authenticated Host build fingerprint and `settledHandoff` proof. Both `generation` and `identity` must be non-empty strings; malformed JSON or `{}` must fail closed and preserve the file. |
+| `host/desktop-build.json` | Desktop (previous format) | Active authenticated Host build fingerprint and `settledHandoff` proof. Both `generation` and `identity` must be non-empty strings; malformed JSON or `{}` must fail closed and preserve the file. |
 | `profile/service-control.json` | Electron Main `service-control.cjs` | Desktop-initiated `stopHost` / `stopDesktop` references. Startup blocking and recovery projection share `classifyRecoveryState()` as a single precedence authority; explicit recovery binds to the displayed `recovery.requestId`. |
 
 - **Cross-language parity anchors**:

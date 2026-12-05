@@ -4,7 +4,7 @@ use std::fs::File;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Proof {
+pub(crate) struct Proof {
     pub request_id: Uuid,
     #[serde(flatten)]
     pub host: Target,
@@ -19,14 +19,15 @@ pub(super) struct Build {
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum Phase {
+pub(crate) enum Phase {
+    WaitingForIdle,
     Stopping,
     Starting,
     AwaitingDesktopAttach,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Active {
+pub(crate) struct Active {
     pub request_id: Uuid,
     pub stop_request_id: Option<Uuid>,
     pub original_host_id: Uuid,
@@ -36,6 +37,12 @@ pub(super) struct Active {
     pub target_identity: String,
     pub phase: Phase,
     pub successor: Option<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<Snapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    #[serde(default)]
+    pub starts: u8,
 }
 impl Active {
     pub fn original(&self) -> Target {
@@ -62,11 +69,13 @@ pub(super) enum Intent {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Ledger {
     version: u8,
-    home: PathBuf,
+    pub home: PathBuf,
     pub intent: Intent,
     pub stopped: Option<Proof>,
     pub active: Option<Active>,
     pub attached: Option<Build>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<Snapshot>,
 }
 fn path(home: &Path) -> PathBuf {
     home.join("host/desktop-upgrade.json")
@@ -78,7 +87,18 @@ pub(super) fn load(home: &Path) -> Result<Ledger> {
     {
         let ledger: Ledger = serde_json::from_value(v.clone())?;
         ensure!(ledger.home == home, "handoff belongs to another home");
+        if let Some(current) = &ledger.current {
+            ensure!(snapshot::valid(&current.id), "invalid current snapshot");
+        }
         if let Some(active) = &ledger.active {
+            if let Some(s) = &active.snapshot {
+                ensure!(
+                    snapshot::valid(&s.id)
+                        && s.backend == active.target_identity
+                        && s.digest == active.target_digest,
+                    "invalid target snapshot"
+                );
+            }
             ensure!(
                 active.target_digest.len() == 64
                     && active.target_digest.bytes().all(|b| b.is_ascii_hexdigit())
@@ -90,12 +110,20 @@ pub(super) fn load(home: &Path) -> Result<Ledger> {
                 matches!(
                     (&active.phase, &active.successor),
                     (Phase::AwaitingDesktopAttach, Some(_))
-                        | (Phase::Starting | Phase::Stopping, None)
+                        | (
+                            Phase::Starting | Phase::Stopping | Phase::WaitingForIdle,
+                            None
+                        )
                 ),
                 "invalid handoff phase"
             );
             ensure!(
-                active.stop_request_id.is_some() || active.phase == Phase::AwaitingDesktopAttach,
+                match active.phase {
+                    Phase::WaitingForIdle =>
+                        active.snapshot.is_some() && active.stop_request_id.is_none(),
+                    Phase::AwaitingDesktopAttach => true,
+                    _ => active.stop_request_id.is_some(),
+                },
                 "missing original stop ID"
             );
             ensure!(
@@ -146,6 +174,9 @@ pub(super) fn load(home: &Path) -> Result<Ledger> {
                     .unwrap_or(StopStrategy::Cancel),
                 phase: Phase::Stopping,
                 successor: None,
+                snapshot: None,
+                failure: None,
+                starts: 0,
             })
         })
         .transpose()?;
@@ -160,6 +191,7 @@ pub(super) fn load(home: &Path) -> Result<Ledger> {
         },
         active,
         attached,
+        current: None,
     })
 }
 pub(super) fn lock(home: &Path) -> Result<File> {
@@ -183,7 +215,10 @@ pub(super) fn replace(
     if let Some(target) = expected {
         check_disk_target(home, target)?;
     }
-    state.intent = if next.as_ref().is_some_and(|a| a.stop_request_id.is_some()) {
+    state.intent = if next
+        .as_ref()
+        .is_some_and(|a| a.snapshot.is_some() || a.stop_request_id.is_some())
+    {
         Intent::Upgrade
     } else {
         Intent::Attach

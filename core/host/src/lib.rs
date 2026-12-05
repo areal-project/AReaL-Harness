@@ -53,6 +53,7 @@ pub const CAPABILITIES: &[&str] = &[
     "projects",
     "stopOperations",
     "stopStateV1",
+    "idleHandoffV1",
     "subscriptions",
     "legacyMigration",
     "guiImport",
@@ -81,6 +82,25 @@ pub struct Activity {
     pub total_active_tasks: u64,
 }
 
+impl Activity {
+    pub(crate) fn is_idle(&self) -> bool {
+        self.complete
+            && self.total_active_tasks == 0
+            && self.projects.iter().all(|p| {
+                matches!(
+                    p,
+                    ProjectActivity::Observed {
+                        idle_allowed: true,
+                        active_tasks: 0,
+                        active_turns: 0,
+                        active_goals: 0,
+                        pending_queue_items: 0,
+                        ..
+                    }
+                )
+            })
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ProjectActivity {

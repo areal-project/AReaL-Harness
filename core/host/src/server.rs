@@ -78,6 +78,8 @@ mod vault_liveness_tests;
 #[path = "workbench_lifecycle.rs"]
 mod workbench_lifecycle;
 
+#[path = "handoff/progress.rs"]
+mod handoff_progress;
 #[path = "workbench_route.rs"]
 mod workbench_route;
 #[path = "workbench_submissions.rs"]
@@ -306,6 +308,7 @@ struct StopAdmission {
     stopping: Cell<bool>,
     exiting: Cell<bool>,
     update_reserved: Cell<bool>,
+    desktop_snapshot: Option<crate::handoff::snapshot::Snapshot>,
 }
 
 // 停止可能在首个回执落盘前等待项目锁，future 被取消时也要释放进行中标记。
@@ -532,6 +535,9 @@ async fn run_local_mode_inner(
     let lock = Arc::new(lock);
     let directory = home.join("host");
     storage::private_dir(&directory)?;
+    if !crate::handoff::startup_target(&home, managed)? {
+        return Ok(HostExit::Stopped);
+    }
     let Some(delay) = crate::service_run::ServiceRun::prepare(&home, managed)? else {
         return Ok(HostExit::Stopped);
     };
@@ -637,6 +643,8 @@ async fn run_local_mode_inner(
         }
     };
     let (changes, _) = watch::channel(0);
+    let desktop_snapshot =
+        crate::handoff::snapshot::Snapshot::current(&home, &options.bin_dir.join("areal"))?;
     let host = Rc::new(Host {
         schedules: schedules::Schedules::load(&home)?,
         bots: bots::Bots::load(&home)?,
@@ -647,7 +655,10 @@ async fn run_local_mode_inner(
         slots: RefCell::new(slots),
         stop: RefCell::new(stop),
         host_stop_gate: Mutex::new(()),
-        stop_admission: Default::default(),
+        stop_admission: StopAdmission {
+            desktop_snapshot,
+            ..Default::default()
+        },
         clients: Default::default(),
         changes,
         exit: Notify::new(),
@@ -740,6 +751,7 @@ async fn run_local_mode_inner(
     .await?;
     storage::write(&directory.join("host.json"), &host.identity)?;
     discovery_guard.mark_discovery_written();
+    crate::handoff::mark_started(&host.home, &host.identity)?;
     host.settle_update_start()?;
     host.refresh_update_stop_reservation();
     let active_stop_id = host
@@ -756,11 +768,20 @@ async fn run_local_mode_inner(
     let power = power::run(host.clone());
     // 生命周期巡检持有停止操作 future；堆上固定，避免把完整清理状态机叠进 Host 主循环栈。
     let idle = Box::pin(idle::run(host.clone()));
+    let handoff = Box::pin(host.progress_handoffs());
     let release = Box::pin(idle::release_unused(host.clone()));
     let read_models = Box::pin(shell_subscription::run(host.clone()));
     let discovery = crate::service_run::until_discovery_lost(&host.home, &host.identity.generation);
     tokio::pin!(scheduler, connections, gateway);
-    tokio::pin!(subscriptions, power, discovery, idle, release, read_models);
+    tokio::pin!(
+        subscriptions,
+        power,
+        discovery,
+        idle,
+        release,
+        handoff,
+        read_models
+    );
     let mut last_accept_error: Option<std::time::Instant> = None;
     let mut log_rotation_tick = tokio::time::interval(Duration::from_secs(60));
     log_rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -797,6 +818,7 @@ async fn run_local_mode_inner(
             _=&mut subscriptions=>unreachable!("subscription owners live with the Host"),
             _=&mut power=>unreachable!("power protection lives with the Host"),
             _=&mut idle=>unreachable!("idle collection lives with the Host"),
+            _=&mut handoff=>unreachable!("handoff lives with the Host"),
             _=&mut release=>unreachable!("release policy lives with the Host"),
             _=&mut read_models=>unreachable!("read projections live with the Host"),
             connection=listener.accept()=> match connection {
@@ -840,6 +862,7 @@ async fn run_local_mode_inner(
         &host.identity.host_id,
         &host.identity.generation,
     )?;
+    crate::handoff::finish_stop(&host.home, &host.identity, managed)?;
     host.exec_update(managed)?;
     drop(lock);
     Ok(HostExit::Stopped)
@@ -1154,7 +1177,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let hello: Hello = serde_json::from_value(request.params)?;
     ensure!(hello.auth_token == host.token, "unauthorized");
     let response = if hello.protocol_versions.contains(&VERSION) {
-        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone() }})
+        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), backend_identity: host.stop_admission.desktop_snapshot.as_ref().map(|s|s.backend.clone()) }})
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
@@ -2243,6 +2266,42 @@ impl Host {
             "host.stopState" => {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.attachment_state()?)?)
+            }
+            "host.handoffWait" => {
+                let input: areal_protocol::host::LocalHandoffWaitParams =
+                    serde_json::from_value(params)?;
+                self.generation(&input.generation)?;
+                ensure!(
+                    input.host_id == self.identity.host_id,
+                    "HOST_IDENTITY_CHANGED"
+                );
+                let _gate = self
+                    .host_stop_gate
+                    .try_lock()
+                    .context("HOST_STOP_IN_PROGRESS")?;
+                self.admission()?;
+                ensure!(
+                    matches!(
+                        self.reserved_update_stop()?,
+                        updates::UpdateStopReservation::None
+                    ),
+                    "HOST_STOP_IN_PROGRESS"
+                );
+                crate::handoff::register_snapshot(
+                    &self.home,
+                    &self.identity,
+                    &input.snapshot_id,
+                    if matches!(
+                        input.strategy,
+                        Some(areal_protocol::host::LocalHandoffWaitParamsFieldStrategy::Value2)
+                    ) {
+                        StopStrategy::Cancel
+                    } else {
+                        StopStrategy::IfIdle
+                    },
+                )?;
+                self.changed();
+                Ok(json!({}))
             }
             "host.handoffComplete" => {
                 let input = serde_json::from_value(params)?;
@@ -3820,9 +3879,24 @@ impl Host {
         Ok(receipt)
     }
     async fn stop_host(&self, input: Stop) -> Result<Value> {
-        let _host_guard = self.host_stop_gate.lock().await;
+        let guard = self.host_stop_gate.lock().await;
+        self.stop_host_locked(input, guard).await
+    }
+    async fn stop_host_locked(
+        &self,
+        input: Stop,
+        guard: tokio::sync::MutexGuard<'_, ()>,
+    ) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         let reservation = self.reserved_update_stop()?;
+        if let Some(id) = crate::handoff::unattended::frozen_stop(&self.home)?
+            && (id.to_string() != input.request_id || self.receipt(&input.request_id)?.is_none())
+        {
+            return Err(error(
+                "stopInProgress",
+                "reconcile the original desktop handoff stop",
+            ));
+        }
         match &reservation {
             updates::UpdateStopReservation::None => {}
             updates::UpdateStopReservation::BlockedUnknown => {
@@ -3849,16 +3923,16 @@ impl Host {
         }
         if self.receipt(&input.request_id)?.is_some() {
             self.accepted(&input.request_id, "host.stop", &input, "")?;
-            drop(_host_guard);
+            drop(guard);
             return self
                 .reconcile(&input.request_id)
                 .await?
                 .context("missing stop operation");
         }
         let _active = self.stop_admission.begin();
-        self.stop_host_new(input).await
+        self.stop_host_new(input, false).await
     }
-    async fn stop_host_new(&self, input: Stop) -> Result<Value> {
+    async fn stop_host_new(&self, input: Stop, idle_handoff: bool) -> Result<Value> {
         self.admission()?;
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
@@ -3947,6 +4021,21 @@ impl Host {
             receipt["projects"][i]["receipt"] = self
                 .stop_target(&id, service, &request, input.strategy)
                 .await;
+            // 首个 Core 原子拒绝 ifIdle 后，其余目标仍未派发，保留各自身份并重新等待。
+            if idle_handoff && i == 0 && receipt["projects"][i]["receipt"]["state"] == "blocked" {
+                for target in receipt["projects"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .skip(1)
+                {
+                    target["receipt"] = json!({"version":VERSION,"projectId":target["projectId"],"requestId":target["requestId"],"serviceId":target["serviceId"],"serviceGeneration":target["serviceGeneration"],"strategy":input.strategy,"state":"blocked"});
+                }
+                receipt["hostBlocked"] = json!(true);
+                receipt["state"] = json!(ReceiptState::Blocked);
+                self.save_host_stop(&input.request_id, &digest, &receipt)?;
+                return Ok(receipt);
+            }
             receipt["state"] = json!(aggregate(&receipt));
             self.save_host_stop(&input.request_id, &digest, &receipt)?;
         }

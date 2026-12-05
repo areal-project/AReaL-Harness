@@ -48,6 +48,7 @@ pub enum WebCommand {
 }
 #[derive(Clone, clap::ValueEnum)]
 pub enum HandoffAction {
+    PublishSnapshot,
     Advance,
     Complete,
     InspectAttach,

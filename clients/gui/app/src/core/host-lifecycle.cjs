@@ -116,7 +116,8 @@ async function readOfflineHostReceipt(binary, reference) {
 /** @param {HostReceipt|undefined} receipt */
 function isSettledHostRefusal(receipt) {
   if (!receipt || !Array.isArray(receipt.projects)) return false;
-  if (receipt.state === "blocked" && receipt.projects.length === 0) return true;
+  if (receipt.state === "blocked" && receipt.projects.length === 0 && receipt.hostBlocked === true)
+    return true;
   if (
     receipt.state === "blocked" &&
     receipt.preparationInterrupted === true &&
