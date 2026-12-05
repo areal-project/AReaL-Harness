@@ -1,0 +1,22 @@
+core/host/src/schedule_admission.rs
+  s_dfa214738b8d9f::t_a0703daf4d2788 1032,1118-1119,1142-1145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "44ebce9798238881140536a85d0d35c8e6094f11",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_65c06abc185791": 1
+  }
+}
