@@ -1,0 +1,139 @@
+clients/gui/scripts/bug-report-ui-smoke.mjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 126-137,139-146,148-166
+  s_54332ab66e8fc0::t_07fb43275d371d 59-73,75-94,98-107,122-125,167,302
+clients/gui/scripts/schedule-reliability-smoke.mjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 21
+  s_54332ab66e8fc0::t_620e77614e97ca 441
+clients/gui/app/src/core/preload.cjs
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 171-176
+clients/gui/renderer/src/services.ts
+  s_54332ab66e8fc0::t_3863cf63308e5c 389-391
+  s_54332ab66e8fc0::t_66e8be3b7ec1b7 236-237,239-240,387-388,392
+clients/gui/renderer/src/host-services.ts
+  s_54332ab66e8fc0::t_3863cf63308e5c 1414-1415
+  s_54332ab66e8fc0::t_ae7ba5247a9658 43,63,92
+clients/gui/renderer/src/host-workbench.ts
+  s_54332ab66e8fc0::t_3863cf63308e5c 331-335
+  s_54332ab66e8fc0::t_44c96bab2651d7 2,162,283,329,365-429,469,618,664
+clients/gui/packages/workbench/node/diagnostics.cjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 336-338
+clients/gui/scripts/automation-core-smoke.mjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 2-6
+  s_54332ab66e8fc0::t_ab5fd0b17ec735 1142
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 17-49
+  s_54332ab66e8fc0::t_04269d56f85da4 13-16,50-51,351,457-459,488
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.cjs
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 48-52,78
+  s_54332ab66e8fc0::t_3863cf63308e5c 33-37
+clients/gui/packages/workbench/package.json
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 8
+clients/gui/scripts/browser-human-smoke.mjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 2-6
+  s_54332ab66e8fc0::t_ea20bd8d09265b 436
+clients/gui/scripts/plugin-concepts-smoke.mjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 1297-1300,1302-1310
+  s_54332ab66e8fc0::t_d8ff4418cfc2bf 1,828,900,1624
+clients/gui/renderer/src/host-services.test.ts
+  s_54332ab66e8fc0::t_3863cf63308e5c 1810-1814
+  s_54332ab66e8fc0::t_873ebd49b68f46 404,422,426,1808
+clients/gui/scripts/shell-capabilities.test.cjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 61
+clients/gui/scripts/task-conversation-smoke.mjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 2-6
+  s_54332ab66e8fc0::t_58ba1b2a82d6f2 1080
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_54332ab66e8fc0::t_45c872f0480a9a 3000-3082
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 1-2,268,276,278,342-349,351-358,365-367,426
+  s_54332ab66e8fc0::t_3863cf63308e5c 359-364,368-425
+  s_54332ab66e8fc0::t_c2041917606253 350
+clients/gui/packages/workbench/client/desktop-contract.cjs
+  s_54332ab66e8fc0::t_3863cf63308e5c 333-337
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 33-38,111,329
+  s_54332ab66e8fc0::t_81b66903f4a9d7 127,145,180,532
+clients/gui/renderer/src/desktop-services.ts
+  s_54332ab66e8fc0::t_3863cf63308e5c 121-150
+  s_54332ab66e8fc0::t_04043203cdc9e7 8-9,11,19,29,111,151-165,168,281-291
+clients/gui/packages/workbench/client/shell-ipc.ts
+  s_54332ab66e8fc0::t_3863cf63308e5c 8-11,13-17,24-27,35-41,48-49
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 1-5,12,18-19,22,28-34,42-47,50-64,66-67
+  s_54332ab66e8fc0::t_1f9a00d26c5a9f 6-7,20-21,23,65
+clients/gui/packages/workbench/client/desktop-contract/transport.cjs
+  s_54332ab66e8fc0::t_8110cf8ac7e5ee 19,84,88,119,170-171,271-272
+clients/gui/packages/workbench/client/desktop-contract.js
+  s_54332ab66e8fc0::t_bb05573c608dc1 5,8,14
+clients/gui/renderer/src/desktop-response.ts
+  s_54332ab66e8fc0::t_5418902f315c90 155
+clients/gui/renderer/src/desktop-services.test.ts
+  s_54332ab66e8fc0::t_4441be026ee139 38-84
+clients/gui/renderer/src/host-snapshot.ts
+  s_54332ab66e8fc0::t_b63cec082ed80b 13,317
+clients/gui/renderer/src/host-workbench.test.ts
+  s_54332ab66e8fc0::t_b234a1093382bf 5,17-78,1086
+clients/gui/renderer/test-fixtures/history-navigation.ts
+  s_54332ab66e8fc0::t_b6250018d1070f 81-83,104-109
+clients/gui/scripts/architecture-smoke.mjs
+  s_54332ab66e8fc0::t_2b983ffb6305b5 1,195
+clients/gui/scripts/browser-actions-smoke.mjs
+  s_54332ab66e8fc0::t_cec8b35a988bc2 1,506
+clients/gui/scripts/browser-evidence-smoke.mjs
+  s_54332ab66e8fc0::t_9ccbb5390727d5 1,308
+clients/gui/scripts/browser-frame-origin-smoke.mjs
+  s_54332ab66e8fc0::t_575148ddef6e0d 1,249
+clients/gui/scripts/browser-google-smoke.mjs
+  s_54332ab66e8fc0::t_1ea5de294afdcc 1,379
+clients/gui/scripts/bug-report-electron-smoke.cjs
+  s_54332ab66e8fc0::t_2cf8e2124c3b85 73,98,108
+clients/gui/scripts/bug-report.test.cjs
+  s_54332ab66e8fc0::t_7eb267044225c6 9,209,211,219,222,274
+clients/gui/scripts/command-semantics.test.cjs
+  s_54332ab66e8fc0::t_a8d2a6d38eaebd 16
+clients/gui/scripts/desktop-exit-smoke.mjs
+  s_54332ab66e8fc0::t_772a4d3c32e04c 1,149
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_54332ab66e8fc0::t_9a20c07141ee60 185,190-192
+clients/gui/scripts/diagnostics-smoke.mjs
+  s_54332ab66e8fc0::t_d6f85b1a1a4a34 1,175,201
+clients/gui/scripts/gui-performance.mjs
+  s_54332ab66e8fc0::t_2f270764d5656a 1,314
+clients/gui/scripts/html-document-smoke.mjs
+  s_54332ab66e8fc0::t_ebb033bc2a2bae 1,274
+clients/gui/scripts/native-dialog-i18n.mjs
+  s_54332ab66e8fc0::t_8e6513c48f8c7a 53-54,57
+clients/gui/scripts/operation-contract.test.cjs
+  s_54332ab66e8fc0::t_afbe6609105dcd 77-78,81,87,89,92
+clients/gui/scripts/plugin-p0-smoke.mjs
+  s_54332ab66e8fc0::t_8cb62c29bca1a5 1,312
+clients/gui/scripts/plugin-p1-auth-smoke.mjs
+  s_54332ab66e8fc0::t_971d92e83c4705 1,352
+clients/gui/scripts/schedule-desktop-smoke.mjs
+  s_54332ab66e8fc0::t_b453391fbb1dfe 1,283
+clients/gui/scripts/schedule-reliability-lifecycle-smoke.mjs
+  s_54332ab66e8fc0::t_068992c9d1060d 1,478
+clients/gui/scripts/support/desktop-fixture.mjs
+  s_54332ab66e8fc0::t_4008c19fc8b1e8 90-93,113-120
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_54332ab66e8fc0::t_4747015887cb70 20-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "49f8b1fd2514114059a9dc53c1143df16ba1e13c",
+  "prompts": {},
+  "sessions": {
+    "s_54332ab66e8fc0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24562-4ff2-7981-b30d-d7d0befd6204",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3863cf63308e5c": 1,
+    "t_45c872f0480a9a": 1,
+    "t_8110cf8ac7e5ee": 1
+  }
+}
