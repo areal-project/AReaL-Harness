@@ -1,3 +1,4 @@
+import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -356,7 +357,7 @@ const errors = [],
   visualEvidence = [];
 let manualReady = false;
 const button = (name) => page.getByRole("button", { name, exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 async function call(name, params) {
   const result = await page.evaluate(
     async ({ name, params }) => window.arealDesktop.command(name, params),
@@ -410,20 +411,12 @@ async function fullShot(name) {
   frames.push(name + ".png");
 }
 async function recordCoreIdentity() {
-  const instanceId = project(await state()).core.instanceId;
-  const descriptor = JSON.parse(
-    execFileSync(binary, ["service", "status", "--instance", instanceId, "--json"], {
-      env,
-      encoding: "utf8",
-      timeout: 20000,
-    }),
-  );
-  assert.equal(descriptor.serviceId, instanceId);
+  const descriptor = await readProjectService(binary, env, project(await state()));
   assert.equal(descriptor.workspace, workspace);
   assert.ok(descriptor.dataDir.startsWith(scratch + "/"), "Core data belongs to the isolated run");
   identities.push({
     surface: "Desktop GUI",
-    serviceId: instanceId,
+    serviceId: descriptor.serviceId,
     generation: descriptor.generation,
     pid: descriptor.pid,
     workspace: descriptor.workspace,
@@ -733,10 +726,9 @@ try {
     pid,
   );
   if (forcedProfile) {
-    assert.ok(
-      project(await state()).profiles.some(
-        (item) => item.id === "standard" && item.revision === "v1",
-      ),
+    await until(
+      (s) => project(s)?.profiles.some((item) => item.id === "standard" && item.revision === "v1"),
+      "fixture profile available",
     );
     await page.evaluate((id) => {
       const key = `areal-gui:draft:${id}:new`;

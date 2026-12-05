@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -325,7 +326,7 @@ let app,
   page,
   projectId,
   passed = false;
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const coreObservation = { binary, env, gui, workspace };
 const approvals = (thread) =>
   (thread.desktop?.interactions ?? []).filter((item) => item.kind === "approval");

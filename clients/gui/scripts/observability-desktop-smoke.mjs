@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -87,7 +88,7 @@ const until = async (read, label, timeout = 60000) => {
   }
   throw new Error(`Timeout: ${label}`);
 };
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 const project = (value) => value.projects.find((item) => item.root === workspace);
 const workspaceService = (status) => {
   const matches = status.projects.filter((item) => item.registration.workspace === workspace);
@@ -101,10 +102,10 @@ const assertActiveWorkspace = async (threadId) => {
   assert.equal(await workbench.getAttribute("data-thread-id"), threadId);
   assert.ok(project(value).state.threads[threadId]);
 };
-const thread = (value) =>
-  project(value)?.state?.threads[
-    value.activeThreadId ?? Object.keys(project(value)?.state?.threads ?? {})[0]
-  ];
+const activeThread = async () => {
+  const id = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+  return project(await snapshot())?.state?.threads[id];
+};
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
@@ -132,8 +133,8 @@ const send = async (text) => {
   await until(() => streams.length > priorStreams, "new model request");
   await until(
     async () =>
-      thread(await snapshot())
-        ?.turns.at(-1)
+      (await activeThread())?.turns
+        .at(-1)
         ?.items.some(
           (item) => item.type === "agentMessage" && item.text?.includes("QUIT_FIXTURE_STREAM"),
         ),
@@ -144,7 +145,7 @@ const send = async (text) => {
       (await activity()).projects.some((item) => item.state === "observed" && item.activeTurns > 0),
     "Host observes active turn",
   );
-  return thread(await snapshot()).id;
+  return (await activeThread()).id;
 };
 const cleanupHost = async () => {
   const observer = new HostClient();
@@ -258,7 +259,7 @@ try {
       `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
     );
   await until(
-    async () => thread(await snapshot())?.turns.at(-1)?.status === "completed",
+    async () => (await activeThread())?.turns.at(-1)?.status === "completed",
     "first task completed",
   );
   const status = await host.status();
@@ -311,7 +312,7 @@ try {
   await page.getByRole("button", { name: "返回应用", exact: true }).click();
   const original = workspaceService(await host.status());
   assert.ok(original?.corePid, "Host identifies the isolated Core to fault");
-  const threadId = thread(await snapshot()).id;
+  const threadId = (await activeThread()).id;
   await assertActiveWorkspace(threadId);
   // 暂停本次隔离 Core 后通过真实 UI 提交，使请求在传输中断时失败；绝不重放该请求。
   faultPid = original.corePid;
@@ -346,7 +347,7 @@ try {
   );
   const successor = workspaceService(await host.status());
   corePids.push(successor.hostPid, successor.corePid);
-  assert.equal(thread(await snapshot()).id, threadId);
+  assert.equal((await activeThread()).id, threadId);
   await assertActiveWorkspace(threadId);
   await writeFile(
     join(scratch, "recovery-identities.json"),
@@ -367,7 +368,7 @@ try {
   await page.getByText("FIRST_DIAGNOSTIC_TASK", { exact: true }).waitFor();
   assert.equal(await page.getByText("历史内容加载失败，请重试。", { exact: true }).count(), 0);
   await page.screenshot({ path: join(scratch, "recovered.png"), animations: "disabled" });
-  const previousTurns = thread(await snapshot()).turns.length;
+  const previousTurns = (await activeThread()).turns.length;
   await send("SECOND_DIAGNOSTIC_TASK");
   streams
     .at(-1)
@@ -375,11 +376,11 @@ try {
       `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
     );
   await until(
-    async () => thread(await snapshot())?.turns.at(-1)?.status === "completed",
+    async () => (await activeThread())?.turns.at(-1)?.status === "completed",
     "continued task completed",
   );
   await assertActiveWorkspace(threadId);
-  assert.equal(thread(await snapshot()).turns.length, previousTurns + 1);
+  assert.equal((await activeThread()).turns.length, previousTurns + 1);
   await page.getByText("FIRST_DIAGNOSTIC_TASK", { exact: true }).waitFor();
   await page.getByText("SECOND_DIAGNOSTIC_TASK", { exact: true }).waitFor();
   assert.equal(await page.getByText("历史内容加载失败，请重试。", { exact: true }).count(), 0);

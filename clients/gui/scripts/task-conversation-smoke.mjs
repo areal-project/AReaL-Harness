@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import {
   chooseFixtureProject,
@@ -477,10 +478,8 @@ let app,
 const until = (read, label, timeout = 60000) => waitFor(read, label, { timeout, interval: 150 });
 const snapshot = () =>
   legacyTargetOnly
-    ? withSmokeDeadline("legacy target snapshot", () =>
-        page.evaluate(() => window.arealDesktop.snapshot()),
-      )
-    : page.evaluate(() => window.arealDesktop.snapshot());
+    ? withSmokeDeadline("legacy target snapshot", () => readHostSnapshot(page))
+    : readHostSnapshot(page);
 async function call(name, params) {
   if (name === "tasks") return fixtureWorkbench(page, "tasks.read", params);
   const invoke = () =>
@@ -1267,7 +1266,7 @@ try {
       assert.match(collision.error.message, /已有项目/);
       assert.equal(
         (await snapshot()).projects.find((p) => p.id === workspacePid).projectless,
-        undefined,
+        false,
       );
       checks.push(
         "production bridge preserves project directory containment and rejects independent reclassification of an existing project",

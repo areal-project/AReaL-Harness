@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -154,7 +155,7 @@ let app,
   application,
   passed = false;
 const button = (name) => page.getByRole("button", { name, exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const coreObservation = { binary, env, gui, workspace };
 const thread = (threadId) => readCoreThread({ ...coreObservation, threadId });
 const upload = { armed: false, attempts: 0 };

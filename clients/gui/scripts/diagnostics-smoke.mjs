@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -103,8 +104,7 @@ const launch = async () => {
   page.setDefaultTimeout(20000);
   await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
   await until(
-    async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "Desktop ready",
   );
   desktopPid = JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "service.json"), "utf8")).pid;
@@ -207,7 +207,7 @@ try {
   process.kill(desktopPid, "SIGKILL");
   await until(() => !alive(desktopPid), "Owned Desktop exited");
   await until(async () => {
-    offlineConnection = (await page.evaluate(() => window.arealDesktop.snapshot())).connection;
+    offlineConnection = (await readHostSnapshot(page)).connection;
     return ["connecting", "unavailable"].includes(offlineConnection?.state);
   }, "Offline projection");
   const offlinePath = join(scratch, "offline.json");

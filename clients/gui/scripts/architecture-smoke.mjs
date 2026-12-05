@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -156,8 +157,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.locator("[data-testid=areal-workbench]").waitFor({ timeout: 120000 });
   await until(
-    async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "background Core ready",
   );
   const providers = await call("providers", { operation: "list" });
@@ -477,9 +477,9 @@ try {
   );
   await until(
     async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).projects.find(
-        (project) => project.id === projectId,
-      )?.state?.threads[evicted.threadId]?.desktop?.archived,
+      (await readHostSnapshot(page)).projects
+        .find((project) => project.id === projectId)
+        ?.summaries?.find((thread) => thread.id === evicted.threadId)?.desktop?.archived,
     "archive snapshot",
   );
   const beforeInvalidOwner = await natives();
@@ -497,9 +497,7 @@ try {
     "hidden project releases all native pages",
   );
   await until(
-    async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).library.projects[projectId]
-        ?.hidden,
+    async () => (await readHostSnapshot(page)).library.projects[projectId]?.hidden,
     "hidden project snapshot",
   );
   await assert.rejects(() => preview({ operation: "show", projectId, threadId: owners[1], url }));

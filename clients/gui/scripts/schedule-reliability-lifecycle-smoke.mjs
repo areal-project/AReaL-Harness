@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -240,7 +241,7 @@ async function until(read, label, timeout = 60000) {
   }
   throw Error(`Timeout ${label}`);
 }
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 async function call(name, request) {
   const reply = await page.evaluate(
     ({ name, request }) => window.arealDesktop.command(name, request),

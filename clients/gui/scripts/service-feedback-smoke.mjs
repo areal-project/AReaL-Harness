@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { until } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -89,7 +90,7 @@ Object.assign(env, {
   AREAL_HARNESS_SERVICE_HOME: registry,
 });
 const execute = promisify(execFile);
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const readAttempts = () =>
   readFile(preparationObservation, "utf8")
     .then(JSON.parse)

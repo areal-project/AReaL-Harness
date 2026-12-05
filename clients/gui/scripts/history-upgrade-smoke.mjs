@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { createRequire } from "node:module";
@@ -315,12 +316,11 @@ try {
     projects[0].id,
   );
   assert.equal(result.ok, true, JSON.stringify(result.error));
-  const projectState = await page.evaluate(
-    async (id) =>
-      (await window.arealDesktop.snapshot()).projects.find((p) => p.id === id)?.state.connected,
-    projects[0].id,
+  await until(
+    async () =>
+      (await readHostSnapshot(page)).projects.find((p) => p.id === projects[0].id)?.state.connected,
+    "new project connected",
   );
-  assert.equal(projectState, true, "new project is not connected");
   evidence.checks.push({ stage: "new-connect", elapsedMs: performance.now() - start });
   const files = (await import("node:fs/promises")).readdir;
   const ids = (await files(join(core, projects[0].id, "state")))

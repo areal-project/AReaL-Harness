@@ -1,3 +1,5 @@
+import { readCoreThread } from "./support/core-observation.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 // 真实 Electron / Desktop adapter / Core；模型响应确定化，所有状态与权限来自生产路径。
@@ -214,7 +216,7 @@ async function until(fn, label, timeout = 60000) {
   }
   throw Error(`Timeout: ${label}`);
 }
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 async function call(name, params) {
   const reply = await page.evaluate(
     ({ name, params }) => window.arealDesktop.command(name, params),
@@ -445,20 +447,24 @@ try {
       330000,
     );
     await call("open", { projectId: pid, threadId: approvalRun.threadId });
-    const state = (await snapshot()).projects.find((p) => p.id === pid).state;
-    const before = state.threads[approvalRun.threadId];
-    const expired = state.interactions[approvalRun.threadId].data.find(
-      (i) => i.status === "expired",
-    );
+    const owner = (await snapshot()).projects.find((p) => p.id === pid);
+    assert.ok(owner, "scheduled run project is still registered");
+    const readRun = () =>
+      readCoreThread({
+        binary,
+        env,
+        gui,
+        project: owner,
+        workspace: owner.root,
+        threadId: approvalRun.threadId,
+      });
+    const before = await readRun();
+    const expired = before.desktop.interactions.find((i) => i.status === "expired");
     assert.ok(expired, "original approval expired");
     assert.equal(before.status.type, "idle", "expired Turn resources settled");
     await control(approval.id, "taskResumeRun", approvalRun.id);
     await until(async () => {
-      const _value = (await snapshot()).projects.find((p) => p.id === pid).state.threads[
-        approvalRun.threadId
-      ];
-      const state = (await snapshot()).projects.find((p) => p.id === pid).state;
-      return state.interactions[approvalRun.threadId].data.some(
+      return (await readRun()).desktop.interactions.some(
         (i) => i.status === "pending" && i.requestId !== expired.requestId,
       );
     }, "fresh approval after explicit same-run resume");

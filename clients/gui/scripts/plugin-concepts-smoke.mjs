@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject, createFixtureThread } from "./support/desktop-fixture.mjs";
 import { withCore } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -451,7 +452,7 @@ let passed = false;
 let cleanup = {};
 const button = (name) => page.getByRole("button", { name, exact: true });
 const primaryTabs = () => page.getByRole("tablist", { name: "已安装资源类型", exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 async function until(read, label) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {

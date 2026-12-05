@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -149,7 +150,7 @@ async function until(fn, label, timeout = 90000) {
   }
   throw Error(`Timeout: ${label}`);
 }
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 async function command(name, params) {
   const result = await page.evaluate(
     ({ name, params }) => window.arealDesktop.command(name, params),
@@ -395,13 +396,23 @@ try {
   });
   assert.equal((await preview(agent.threadId, "state")).url, agentUrl);
   checks.push("denied document approval preserves the existing page without replay");
-  await run(agent.threadId, {
-    id: "background-document",
-    input: { operation: "openDocument", parameters: { pageId: agentPage, path: outside } },
-    scope: "exactHtml",
-    background: true,
-    beforeApproval: () => selectConversation(page, human.threadId),
-  });
+  const release = await page.evaluateHandle(
+    ({ projectId, threadId }) =>
+      globalThis[Symbol.for("areal.host.read")].reads.watch({ projectId, threadId }),
+    { projectId, threadId: agent.threadId },
+  );
+  try {
+    await run(agent.threadId, {
+      id: "background-document",
+      input: { operation: "openDocument", parameters: { pageId: agentPage, path: outside } },
+      scope: "exactHtml",
+      background: true,
+      beforeApproval: () => selectConversation(page, human.threadId),
+    });
+  } finally {
+    await release.evaluate((unwatch) => unwatch());
+    await release.dispose();
+  }
   assert.equal(
     await page.getByTestId("areal-workbench").getAttribute("data-thread-id"),
     human.threadId,

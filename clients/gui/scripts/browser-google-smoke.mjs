@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -264,7 +265,7 @@ async function until(fn, label, timeout = 90000) {
   throw new Error(`Timeout: ${label}`);
 }
 async function state() {
-  return page.evaluate(() => window.arealDesktop.snapshot());
+  return readHostSnapshot(page);
 }
 async function command(name, params) {
   const result = await page.evaluate(
@@ -308,7 +309,7 @@ async function run(kind, text) {
     }
     const t = (await state()).projects.find((p) => p.id === projectId).state.threads[threadId];
     const v = t?.turns?.at(-1);
-    return t.turns.length > count && ["completed", "failed"].includes(v.status) ? v : null;
+    return t?.turns.length > count && ["completed", "failed"].includes(v.status) ? v : null;
   }, kind);
   evidence.turns.push({ scenario: kind, turn });
   assert.equal(turn.status, "completed", JSON.stringify(turn.error));

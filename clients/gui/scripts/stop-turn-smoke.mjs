@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -118,7 +119,9 @@ let application,
   passed = false,
   failure,
   cleanup;
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
+const nativeLifecycle = () =>
+  page.evaluate(async () => (await window.arealDesktop.nativeState()).lifecycle);
 async function acceptedCompletionReads(projectId, threadId, completionId) {
   const imports = join(env.AREAL_HARNESS_SERVICE_HOME, "host/imports");
   const migrations = await readdir(imports).catch((error) => {
@@ -526,7 +529,7 @@ try {
 
   assert.equal(pending.library.threads[`${projectId}:${stoppedThread.id}`].completionId, turnId);
   assert.equal(
-    pending.lifecycle.operations.some(
+    (await nativeLifecycle()).operations.some(
       (operation) =>
         operation.kind === "interruptTurn" &&
         operation.turnId === turnId &&
@@ -604,7 +607,7 @@ try {
   );
   await page.screenshot({ path: join(scratch, "before-followup.png") });
   assert.equal(
-    beforeFollowup.lifecycle.operations.some(
+    (await nativeLifecycle()).operations.some(
       (operation) =>
         operation.kind === "interruptTurn" &&
         operation.turnId === turnId &&
@@ -727,7 +730,7 @@ try {
     "Settled completion becomes read",
   );
   assert.ok(
-    (await snapshot()).lifecycle.operations.some(
+    (await nativeLifecycle()).operations.some(
       (operation) =>
         operation.kind === "interruptTurn" &&
         operation.turnId === turnId &&

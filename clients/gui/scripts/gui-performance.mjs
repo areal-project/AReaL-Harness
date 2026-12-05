@@ -1,3 +1,4 @@
+import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -288,8 +289,7 @@ async function run(variant, mode, round) {
     });
     await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
     await until(
-      async () =>
-        (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+      async () => (await readHostSnapshot(page)).connection?.state === "ready",
       "Desktop ready",
     );
     await application.evaluate(
@@ -314,7 +314,7 @@ async function run(variant, mode, round) {
     await chooseFixtureProject(page);
     const project = await until(
       async () =>
-        (await page.evaluate(() => window.arealDesktop.snapshot())).projects.find(
+        (await readHostSnapshot(page)).projects.find(
           (project) => project.root === workspace && project.state?.connected,
         ),
       "Project connected",
@@ -469,12 +469,7 @@ async function run(variant, mode, round) {
       servers.state.pageId = claim.browser.pageId;
       assert.ok(servers.state.pageId);
     } else await selectConversation(page, streamThread.threadId);
-    const descriptor = JSON.parse(
-      await readFile(
-        join(env.AREAL_HARNESS_SERVICE_HOME, "services", project.core.instanceId, "service.json"),
-        "utf8",
-      ),
-    );
+    const descriptor = await readProjectService(binary, env, project);
     const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
     const principal = auth.principals.find((item) => item.permissions?.includes("observe"));
     assert.ok(principal?.token);

@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -208,7 +209,7 @@ let app,
 const manualHandoff = { requested: manual, state: manual ? "pending-acceptance" : "not-requested" };
 const buildFiles = {};
 const button = (n) => page.getByRole("button", { name: n, exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 async function until(fn, label) {
   const end = Date.now() + 30_000;
   while (Date.now() < end) {
