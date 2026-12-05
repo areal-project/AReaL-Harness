@@ -22,12 +22,10 @@ impl Catalog {
         self.requested.notify_one();
     }
 
-    pub(super) fn snapshot(&self, revision: u64) -> Option<Value> {
-        self.value
-            .borrow()
-            .as_ref()
-            .filter(|(current, _)| *current == revision)
-            .map(|(_, value)| value.clone())
+    pub(super) fn snapshot(&self) -> Option<Value> {
+        // 同一 Core 连接重读新目录期间保留上一版已发布的实时目录，避免短暂回退到缺少运行时供应商、
+        // 思考强度档位与 Profile 的持久化快照；未发布的过时读不会写入 self.value，新目录落定后会推进 published 刷新客户端。
+        self.value.borrow().as_ref().map(|(_, value)| value.clone())
     }
 
     pub(super) fn latest_capabilities(&self) -> Option<Value> {

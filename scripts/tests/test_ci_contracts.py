@@ -187,10 +187,6 @@ class CiContracts(unittest.TestCase):
         quick = {item["id"] for item in plan["items"] if item["phase"] == "commit"}
         full = {item["id"] for item in plan["items"]}
         expensive = {
-            "relay:desktop",
-            "relay:ui",
-            "relay:renderer",
-            "relay:bundle",
             "macos:desktop",
             "macos:ui",
             "macos:renderer",
@@ -199,6 +195,8 @@ class CiContracts(unittest.TestCase):
         }
         self.assertTrue(expensive <= full)
         self.assertFalse(expensive & quick)
+        # Relay 契约复用 Linux GUI build 的 portable:* 产物，不再额外构建第三份 GUI。
+        self.assertFalse({"relay:desktop", "relay:ui", "relay:renderer", "relay:bundle"} & full)
         self.assertTrue({"portable:renderer", "portable:bundle"} <= quick)
         for item in plan["items"]:
             if item["id"] in quick:
@@ -571,7 +569,7 @@ class CiContracts(unittest.TestCase):
         smoke = workflow.split("  smoke:\n", 1)[1].split("  linux-feasibility:\n", 1)[0]
         gate_job = workflow.split("  gate:\n", 1)[1]
         self.assertIn("needs: [scope, gui]", core)
-        self.assertIn("max-parallel: 2", core)
+        self.assertIn("max-parallel: 1", core)
         self.assertIn("needs: [scope, gui]", smoke)
         self.assertIn("--dependencies target/ci/checks/gui-build/report.json", smoke)
         self.assertIn("core-contracts, smoke", gate_job.splitlines()[1])
@@ -712,13 +710,13 @@ class CiContracts(unittest.TestCase):
                     self.assertIn("test:script-units", portable["expectedTests"][platform])
                     self.assertIn("test:host-client", portable["expectedTests"][platform])
                     self.assertNotIn("test:core-observation", portable["expectedTests"][platform])
-                    core = [
-                        script
-                        for item in plan["items"]
-                        if item["group"] == "core-contracts"
-                        for script in item["expectedTests"][platform]
-                    ]
-                    self.assertEqual(core.count("test:core-observation"), 1)
+                linux_core = [
+                    script
+                    for item in plan["items"]
+                    if item["group"] == "linux-core-contracts"
+                    for script in item["expectedTests"]["linux"]
+                ]
+                self.assertEqual(linux_core.count("test:core-observation"), 1)
                 # 新合同即使未执行，也不能由剩余通过报告放行。
                 for report in reports:
                     for result in report["results"]:
@@ -756,23 +754,43 @@ class CiContracts(unittest.TestCase):
     def test_core_shards_cover_the_manifest_once_and_keep_native_requirements(self):
         plan, _ = self.gate_fixture()
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
-        shards = [item for item in plan["items"] if item["group"] == "core-contracts"]
-        self.assertEqual(len(shards), 2)
-        for platform in ("darwin", "linux"):
-            required = [
-                entry["script"]
-                for entry in manifest
-                if entry["layer"] != "e2e"
-                and "core-binary" in entry["requires"]
-                and platform in entry["platforms"]
-            ]
-            actual = [script for item in shards for script in item["expectedTests"][platform]]
-            self.assertCountEqual(actual, required)
-            self.assertEqual(len(actual), len(set(actual)))
-        for item in shards:
+        linux_shards = [item for item in plan["items"] if item["group"] == "linux-core-contracts"]
+        darwin_shards = [item for item in plan["items"] if item["group"] == "core-contracts"]
+        self.assertEqual(len(linux_shards), 1)
+        self.assertEqual(len(darwin_shards), 1)
+        linux_required = [
+            entry["script"]
+            for entry in manifest
+            if entry["layer"] != "e2e"
+            and "core-binary" in entry["requires"]
+            and "linux" in entry["platforms"]
+        ]
+        darwin_only_required = [
+            entry["script"]
+            for entry in manifest
+            if entry["layer"] != "e2e"
+            and "core-binary" in entry["requires"]
+            and "darwin" in entry["platforms"]
+            and "linux" not in entry["platforms"]
+        ]
+        linux_actual = [
+            script for item in linux_shards for script in item["expectedTests"]["linux"]
+        ]
+        darwin_actual = [
+            script for item in darwin_shards for script in item["expectedTests"]["darwin"]
+        ]
+        self.assertCountEqual(linux_actual, linux_required)
+        self.assertCountEqual(darwin_actual, darwin_only_required)
+        self.assertFalse(set(linux_actual) & set(darwin_actual))
+        for item in linux_shards:
+            self.assertEqual(item["platforms"], ["linux"])
+            self.assertIn("native-runtime", item["requires"])
+            self.assertIn("portable:desktop", item["dependsOn"])
+        for item in darwin_shards:
             self.assertEqual(item["platforms"], ["darwin"])
             self.assertIn("native-runtime", item["requires"])
             self.assertIn("macos:desktop", item["dependsOn"])
+        self.assertEqual(scope.CI_PLATFORMS["linux-core-contracts"], "linux")
         for group in ("gui-native-checks", "core-contracts", "smoke"):
             self.assertEqual(scope.CI_PLATFORMS[group], "darwin")
 
@@ -801,24 +819,26 @@ class CiContracts(unittest.TestCase):
         self.assertIn("--output target/ci/checks/core-native-checks", workflow)
 
     def test_gate_rejects_missing_and_duplicate_core_shards(self):
-        plan, reports = self.gate_fixture()
-        required = "core-contracts:2"
-        owner = next(
-            report
-            for report in reports
-            if any(result["id"] == required for result in report["results"])
-        )
-        result = next(result for result in owner["results"] if result["id"] == required)
-        owner["results"].remove(result)
-        self.assertIn(
-            "missing required check " + required,
-            gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")),
-        )
-        owner["results"].extend([result, copy.deepcopy(result)])
-        self.assertIn(
-            "duplicate required check " + required,
-            gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")),
-        )
+        plan, original = self.gate_fixture()
+        for required in ("linux-core-contracts", "core-contracts"):
+            with self.subTest(required=required):
+                reports = copy.deepcopy(original)
+                owner = next(
+                    report
+                    for report in reports
+                    if any(result["id"] == required for result in report["results"])
+                )
+                result = next(result for result in owner["results"] if result["id"] == required)
+                owner["results"].remove(result)
+                self.assertIn(
+                    "missing required check " + required,
+                    gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")),
+                )
+                owner["results"].extend([result, copy.deepcopy(result)])
+                self.assertIn(
+                    "duplicate required check " + required,
+                    gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")),
+                )
 
     def test_desktop_artifacts_include_all_consumed_modules_and_reject_missing_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -863,10 +883,12 @@ class CiContracts(unittest.TestCase):
         expected = {
             "scope",
             "gui-health",
+            "gui-linux-build",
             "gui-portable",
             "gui-browser",
             "gui-linux-core-build",
             "gui-web-core",
+            "linux-core-contracts",
             "relay-contracts",
             "gui",
             "core-contracts",
@@ -1085,19 +1107,29 @@ class CiContracts(unittest.TestCase):
                     self.assertIn(
                         "overwrite: true", block, f"{name}: missing overwrite: true in:\n{block}"
                     )
-        # Linux shadow 通道只编译一次 Rust Core，并行下载复用且不再各自运行 make build。
+        # Linux shadow、Web+Core、Core contracts 与 Relay 共用单次 Linux Core/GUI 构建，不再重复运行 make build。
         shadow_job = gui_text.split("  gui-web-core-shadow:\n", 1)[1].split(
-            "  relay-contracts:\n", 1
+            "  linux-core-contracts:\n", 1
         )[0]
-        self.assertIn("needs: [scope, gui-portable, gui-linux-core-build]", shadow_job)
+        self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", shadow_job)
         self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", shadow_job)
         self.assertIn("max-parallel: 5", shadow_job)
         self.assertNotIn("make build", shadow_job)
         self.assertIn("Acquire::Retries=", shadow_job)
+        linux_core_job = gui_text.split("  linux-core-contracts:\n", 1)[1].split(
+            "  relay-contracts:\n", 1
+        )[0]
+        self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", linux_core_job)
+        self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", linux_core_job)
+        self.assertNotIn("make build", linux_core_job)
+        relay_job = gui_text.split("  relay-contracts:\n", 1)[1].split("  gui:\n", 1)[0]
+        self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", relay_job)
+        self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", relay_job)
+        self.assertNotIn("make build", relay_job)
         required_job = gui_text.split("  gui-web-core:\n", 1)[1].split(
             "  # 非阻断 Linux 影子通道", 1
         )[0]
-        self.assertIn("needs: [scope, gui-portable, gui-linux-core-build]", required_job)
+        self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", required_job)
         self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", required_job)
         self.assertIn("max-parallel: 7", required_job)
         self.assertIn("--groups gui-web-core", required_job)
@@ -1105,7 +1137,7 @@ class CiContracts(unittest.TestCase):
             "--dependencies target/ci/checks/gui-linux-core-build/report.json", required_job
         )
         gate_job = gui_text.split("  gate:\n", 1)[1]
-        self.assertIn("gui-linux-core-build, gui-web-core", gate_job)
+        self.assertIn("gui-linux-core-build, gui-web-core, linux-core-contracts", gate_job)
 
     def test_qualified_linux_web_core_suites_move_out_of_macos_smoke_into_required_linux_gate(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())

@@ -339,7 +339,7 @@ impl Store {
         let mut record: Record = match serde_json::from_slice(&bytes) {
             Ok(record) => record,
             Err(parse_err) => {
-                // 更高版本写入的会话即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
+                // 更高版本写入的会话或未知的受限会话角色即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
                 #[derive(Deserialize)]
                 struct VersionHeader {
                     version: u32,
@@ -349,6 +349,17 @@ impl Store {
                 {
                     return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
                         "unsupported or inconsistent session: {}",
+                        path.display()
+                    ))));
+                }
+                if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    && let Some(kind) = raw
+                        .pointer("/thread/conversation/kind")
+                        .and_then(serde_json::Value::as_str)
+                    && !matches!(kind, "fork" | "side")
+                {
+                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                        "unsupported conversation kind '{kind}': {}",
                         path.display()
                     ))));
                 }
@@ -401,10 +412,11 @@ impl Store {
             ..
         }) = &record.thread.conversation
         {
-            anyhow::ensure!(
-                *version == 1 && record.version >= 14,
-                "unsupported fork conversation version"
-            );
+            if !(*version == 1 && record.version >= 14) {
+                return Err(anyhow::Error::new(UnsupportedSessionVersion(
+                    "unsupported fork conversation version".into(),
+                )));
+            }
             anyhow::ensure!(
                 origin.snapshot_id == history_seed.snapshot_id,
                 "fork snapshot reference mismatch"
@@ -455,15 +467,17 @@ impl Store {
             ..
         }) = &record.thread.conversation
         {
-            anyhow::ensure!(
-                record.version >= 14
-                    && matches!(
-                        (version, policy),
-                        (1, areal_protocol::SidePolicy::ReadOnlyV1 { .. })
-                            | (2, areal_protocol::SidePolicy::ExecutableV2)
-                    ),
-                "unsupported Side policy"
-            );
+            if !(record.version >= 14
+                && matches!(
+                    (version, policy),
+                    (1, areal_protocol::SidePolicy::ReadOnlyV1 { .. })
+                        | (2, areal_protocol::SidePolicy::ExecutableV2)
+                ))
+            {
+                return Err(anyhow::Error::new(UnsupportedSessionVersion(
+                    "unsupported Side policy".into(),
+                )));
+            }
             anyhow::ensure!(
                 record.thread.parent_thread_id.is_none()
                     && record.thread.session_id == record.thread.id

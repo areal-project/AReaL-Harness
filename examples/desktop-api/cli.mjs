@@ -24,7 +24,7 @@ const model = await fixture();
 const config = join(root, "config.toml");
 await writeFile(
   config,
-  `schema_version = 1\n[model]\nname = "fixture"\nprovider = "local"\n[model.providers.local]\nendpoint = "${model.endpoint}"\nprotocol = "chat-completions"\n`,
+  `schema_version = 1\n[model]\ncatalog_version = 1\nname = "fixture"\nprovider = "local"\n[model.providers.local]\nendpoint = "${model.endpoint}"\nprotocol = "chat-completions"\nmodels = [{ id = "fixture", enabled = true }]\n`,
 );
 const binary = process.env.AREAL_TEST_BIN_DIR
   ? resolve(process.env.AREAL_TEST_BIN_DIR, "areal")
