@@ -25701,6 +25701,9 @@
               "storageLocked",
               "storageMissing",
               "storageAuthorizationRequired",
+              "credentialHostRestartRequired",
+              "storageTimeout",
+              "envelopeCorrupted",
               "checkUnavailable",
               "migrationPending"
             ]
@@ -25797,6 +25800,9 @@
         "sourceId": {
           "type": "string",
           "minLength": 1
+        },
+        "recheck": {
+          "type": "boolean"
         },
         "operation": {
           "type": "string",
@@ -26010,6 +26016,48 @@
           "required": [
             "operation",
             "connection"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "authorizeStorage"
+              ]
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "resetStorage"
+              ]
+            },
+            "expectedRevision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "expectedRevision"
           ],
           "additionalProperties": false
         }

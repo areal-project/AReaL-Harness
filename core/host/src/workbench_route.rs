@@ -603,8 +603,26 @@ pub(super) async fn backend_command(
     };
     let digest =
         areal_local_service::storage::digest(&serde_json::to_vec(&json!([method, digest_params]))?);
-    if let Some(mut original) = backend_receipt_raw(host, principal, &command)? {
+    let scope = format!(
+        "workbench-{}",
+        areal_local_service::storage::digest(principal.as_bytes())
+    );
+    // 仅有原命令的持久归档清单时才能继续；其余未决写入仍只返回原回执。
+    let resume_reset = |original: &Value| -> Result<bool> {
         ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
+        Ok(method == "providers.command"
+            && params["operation"] == "resetStorage"
+            && original["submissionUnknown"] == true
+            && host
+                .migration
+                .vault
+                .reset_plan_path(&scope, &command)
+                .try_exists()
+                .context("SUBMISSION_UNKNOWN")?)
+    };
+    if let Some(mut original) = backend_receipt_raw(host, principal, &command)?
+        && !resume_reset(&original)?
+    {
         if let Some(code) = original["settledFailure"].as_str() {
             return Err(anyhow::anyhow!("{code}"));
         }
@@ -641,16 +659,12 @@ pub(super) async fn backend_command(
             "FORBIDDEN"
         );
     }
-    let scope = format!(
-        "workbench-{}",
-        areal_local_service::storage::digest(principal.as_bytes())
-    );
     let unknown = json!({"commandId":command,"method":method,"admissionState":"accepted","submissionUnknown":true,"semanticDigest":digest});
     if let Some(mut original) =
         host.journal
             .native_admit_workbench(&scope, &command, method, unknown.clone())?
+        && !resume_reset(&original)?
     {
-        ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
         if let Some(code) = original["settledFailure"].as_str() {
             return Err(anyhow::anyhow!("{code}"));
         }
@@ -680,6 +694,21 @@ pub(super) async fn backend_command(
     } else if native_provider {
         if super::provider_probe::native(&payload) {
             super::provider_probe::command(host, &source, &payload).await
+        } else if payload["operation"] == "authorizeStorage" {
+            host.gateway
+                .workbench
+                .providers
+                .authorize_storage(host, &source)
+                .await
+        } else if payload["operation"] == "resetStorage" {
+            let expected = payload["expectedRevision"]
+                .as_str()
+                .context("INVALID_PARAMS")?;
+            host.gateway
+                .workbench
+                .providers
+                .reset_storage(host, &source, &scope, &command, expected)
+                .await
         } else {
             host.gateway
                 .workbench
@@ -1073,6 +1102,9 @@ pub(super) async fn backend_read(
         return super::task_catalog::read(host, principal, &params).await;
     }
     if method == "providers.read" {
+        if params["recheck"] == true {
+            return host.gateway.workbench.providers.recheck(host, &source);
+        }
         return host.gateway.workbench.providers.read(host, &source);
     }
     if method == "trajectory.read" {

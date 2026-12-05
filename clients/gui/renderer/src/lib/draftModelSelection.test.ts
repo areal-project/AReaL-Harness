@@ -87,8 +87,18 @@ describe("desktop draft Fast intent", () => {
 });
 
 describe("new conversation model ownership", () => {
-  it("waits for a choice on first use instead of adopting a configured default", () => {
-    expect(draftModelSelection(project, { model }, null, {}).effectiveModel).toBe("");
+  it("preselects the first available model on first use when no lastAcceptedModel exists", () => {
+    const multi = {
+      ...project,
+      models: [
+        { ...model, providerId: "disabled", modelId: "offline", available: false },
+        model,
+        { ...model, providerId: "relay", modelId: "second" },
+      ],
+    };
+    expect(
+      draftModelSelection(multi, { model: { providerId: "old", modelId: "old" } }, null, {}),
+    ).toMatchObject({ effectiveModel: value, notice: "" });
   });
   it("uses the last accepted model over a preset and preserves a draft choice", () => {
     const remembered = {
@@ -104,16 +114,32 @@ describe("new conversation model ownership", () => {
     ).toMatchObject({ effectiveModel: value, effort: "high" });
     expect(draftModelSelection(remembered, undefined, value, {}).effectiveModel).toBe(value);
   });
+  it("restores per-model saved effort when switching models without a draft override", () => {
+    const multi = {
+      ...project,
+      models: [model, { ...model, providerId: "relay" }],
+    };
+    const saved = { "relay/family/shared-model": "high" };
+    expect(
+      draftModelSelection(multi, undefined, "relay/family/shared-model", {}, undefined, saved),
+    ).toMatchObject({
+      effectiveModel: "relay/family/shared-model",
+      effort: "high",
+    });
+  });
 });
 
-it("an unavailable remembered choice returns to the picker without selecting another model", () => {
+it("an unavailable remembered choice returns to the picker with a notice without silently switching", () => {
   const unavailable = {
     ...project,
-    models: [{ ...model, available: false }],
+    models: [
+      { ...model, available: false },
+      { ...model, providerId: "backup", modelId: "healthy", available: true },
+    ],
     lastAcceptedModel: { model: { providerId: "direct" }, modelId: model.modelId },
   };
   expect(draftModelSelection(unavailable, undefined, null, {})).toMatchObject({
     effectiveModel: "",
-    notice: "",
+    notice: "remembered-unavailable",
   });
 });

@@ -599,7 +599,11 @@ export const operationMessages = {
   "operations.schedules.objectivePlaceholder": { "zh-CN": "要做什么…", en: "What should it do…" },
   "operations.schedules.advanced": { "zh-CN": "高级", en: "Advanced" },
   "operations.schedules.model": { "zh-CN": "模型", en: "Model" },
-  "operations.schedules.modelDefault": { "zh-CN": "跟随当前默认", en: "Current default" },
+  "operations.schedules.chooseModel": { "zh-CN": "选择模型", en: "Choose model" },
+  "operations.schedules.modelRequired": {
+    "zh-CN": "请为定时任务选择一个可用模型。",
+    en: "Choose an available model for the scheduled task.",
+  },
   "operations.schedules.effort": { "zh-CN": "推理强度", en: "Effort" },
   "operations.schedules.newThreadEachRun": {
     "zh-CN": "每次运行新开对话",

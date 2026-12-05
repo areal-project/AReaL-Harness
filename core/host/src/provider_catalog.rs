@@ -14,6 +14,7 @@ use std::{
 pub(super) struct Providers {
     checked: RefCell<Option<Checked>>,
     checking: Cell<bool>,
+    pending_recheck: RefCell<Option<String>>,
     writing: tokio::sync::Mutex<()>,
 }
 impl Providers {
@@ -305,6 +306,97 @@ impl Providers {
         }
         self.read(host, source)
     }
+    pub(super) async fn authorize_storage(
+        self: &Rc<Self>,
+        host: &Rc<Host>,
+        source: &str,
+    ) -> Result<Value> {
+        let _guard = self.writing.lock().await;
+        host.admission()?;
+        let options = host.gateway.workbench.utility_options(source)?;
+        super::provider_config::import_saved_configuration(host, source, &options)?;
+        let catalog = workbench_utility::models_catalog(host, source, &options)?;
+        let references: Vec<String> = catalog["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|provider| provider["apiKeyEnv"].as_str())
+            .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        host.migration
+            .vault
+            .authorize_provider_storage(source, &references, &host.migration)
+            .await
+            .map_err(super::provider_probe::storage_failure)?;
+        *self.checked.borrow_mut() = None;
+        host.changed();
+        self.read(host, source)
+    }
+    pub(super) async fn reset_storage(
+        self: &Rc<Self>,
+        host: &Rc<Host>,
+        source: &str,
+        scope: &str,
+        command: &str,
+        expected_revision: &str,
+    ) -> Result<Value> {
+        let _guard = self.writing.lock().await;
+        let vault = &host.migration.vault;
+        let replay = vault
+            .reset_plan_path(scope, command)
+            .try_exists()
+            .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
+        let references = if replay {
+            vec![]
+        } else {
+            host.admission()?;
+            let options = host.gateway.workbench.utility_options(source)?;
+            super::provider_config::import_saved_configuration(host, source, &options)?;
+            let catalog = workbench_utility::models_catalog(host, source, &options)?;
+            ensure!(catalog["revision"] == expected_revision, "TARGET_CHANGED");
+            catalog["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|provider| provider["apiKeyEnv"].as_str())
+                .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        vault
+            .reset_provider_storage(source, &references, scope, command, &host.migration)
+            .await
+            .map_err(|cause| {
+                if replay
+                    || cause.to_string() == "SUBMISSION_UNKNOWN"
+                    || vault
+                        .reset_plan_path(scope, command)
+                        .try_exists()
+                        .unwrap_or(true)
+                {
+                    anyhow::anyhow!("SUBMISSION_UNKNOWN")
+                } else if cause
+                    .downcast_ref::<crate::wire::Error>()
+                    .is_some_and(|e| e.code == "storageBusy")
+                {
+                    super::provider_probe::failure(
+                        "RESOURCE_BUSY",
+                        "凭据存储正忙，请先核对原操作结果。",
+                    )
+                } else {
+                    super::provider_probe::storage_failure(cause)
+                }
+            })?;
+        *self.checked.borrow_mut() = None;
+        host.changed();
+        self.read(host, source)
+            .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))
+    }
     pub(super) fn revision(&self, host: &Host, source: &str) -> Result<String> {
         let options = host.gateway.workbench.utility_options(source)?;
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
@@ -315,6 +407,14 @@ impl Providers {
         let checked = self.checked.borrow();
         let current = checked.as_ref().filter(|checked| checked.stamp == stamp);
         projection_revision(&stamp, &execution, &project_executions, current)
+    }
+    pub(super) fn recheck(self: &Rc<Self>, host: &Rc<Host>, source: &str) -> Result<Value> {
+        if self.checking.get() {
+            *self.pending_recheck.borrow_mut() = Some(source.to_owned());
+        }
+        host.migration.vault.invalidate_provider_reads();
+        self.checked.borrow_mut().take();
+        self.read(host, source)
     }
     pub(super) fn read(self: &Rc<Self>, host: &Rc<Host>, source: &str) -> Result<Value> {
         let options = host.gateway.workbench.utility_options(source)?;
@@ -421,10 +521,18 @@ impl Providers {
             let source = source.to_owned();
             tokio::task::spawn_local(async move {
                 let result = tokio::time::timeout(
-                    Duration::from_secs(10),
+                    Duration::from_secs(12),
                     check(&host, &source, &targets, stamp.clone()),
                 )
                 .await;
+                this.checking.set(false);
+                let pending = this.pending_recheck.borrow_mut().take();
+                if let Some(source) = pending {
+                    // 旧批次可能在点击后回填 Vault 缓存，新一轮须重新读取凭据。
+                    host.migration.vault.invalidate_provider_reads();
+                    let _ = this.read(&host, &source);
+                    return;
+                }
                 let checked = match result {
                     Ok(Ok(checked)) => checked,
                     _ => {
@@ -452,7 +560,6 @@ impl Providers {
                 };
                 *this.checked.borrow_mut() = Some(checked);
                 host.changed();
-                this.checking.set(false);
                 // 等待期间的新配置不能丢掉检查机会；只继续读取，不重试任何写入。
                 if let Ok(options) = host.gateway.workbench.utility_options(&source)
                     && let Ok(catalog) = workbench_utility::models_catalog(&host, &source, &options)
@@ -478,19 +585,10 @@ async fn check(
     let snapshot = value["snapshot"].clone();
     let mut errors = json!({});
     for provider in snapshot["data"].as_array().context("INVALID_RESPONSE")? {
-        if let Some(reference) = provider["apiKeyEnv"].as_str() {
-            let error = &value["credentials"]["errors"][reference];
-            if matches!(
-                error.as_str(),
-                Some(
-                    "storageLocked"
-                        | "storageMissing"
-                        | "storageAuthorizationRequired"
-                        | "migrationPending"
-                )
-            ) {
-                errors[provider["id"].as_str().context("INVALID_RESPONSE")?] = error.clone();
-            }
+        if let Some(reference) = provider["apiKeyEnv"].as_str()
+            && let Some(reason) = value["credentials"]["errors"][reference].as_str()
+        {
+            errors[provider["id"].as_str().context("INVALID_RESPONSE")?] = json!(reason);
         }
     }
     let before_execution = execution_stamp(host, targets);

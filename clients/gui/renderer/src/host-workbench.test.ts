@@ -703,6 +703,22 @@ describe("provider Host routing", () => {
     },
   );
 
+  it("sends the original storage reset ID in the command envelope only", async () => {
+    const commandId = crypto.randomUUID();
+    const workbench = vi.fn(async (method, _params, id) => ({
+      method,
+      commandId: id,
+      admissionState: "accepted",
+      submissionUnknown: false,
+      receipt: {},
+    }));
+    const client = { writable: () => true, workbench } as unknown as HostClient;
+    const routes = createWorkbenchRoutes(client, undefined, undefined, undefined, () => "source");
+    const payload = { operation: "resetStorage", expectedRevision: "revision-A" };
+    await routes.call("providers", { ...payload, commandId });
+    expect(workbench).toHaveBeenCalledExactlyOnceWith("providers.command", payload, commandId);
+  });
+
   it("keeps discovery credentials on the managed command route and never exposes revealKey", async () => {
     const calls: Array<{ method: string; params: unknown; commandId?: string }> = [];
     const client = {

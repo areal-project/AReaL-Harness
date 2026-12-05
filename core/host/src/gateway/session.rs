@@ -196,19 +196,14 @@ impl RequestBudget {
 
 /// 远程与本机写入口共用的错误码；其余一律归为 CORE_UNAVAILABLE。
 pub(crate) fn error_code(message: &str) -> &str {
+    if let Some(code) = crate::server::provider_probe::known_code(message) {
+        return code;
+    }
     match message {
         "INVALID_PARAMS"
         | "ATTACHMENT_UNSUPPORTED"
         | "PROVIDER_CREDENTIAL_REQUIRED"
         | "EXECUTION_CONFIGURATION_UNAVAILABLE"
-        | "PROVIDER_CREDENTIAL_UNAVAILABLE"
-        | "PROVIDER_TIMEOUT"
-        | "PROVIDER_CONNECTION_FAILED"
-        | "PROVIDER_REDIRECT"
-        | "PROVIDER_AUTH_FAILED"
-        | "PROVIDER_HTTP_ERROR"
-        | "PROVIDER_STREAM_INVALID"
-        | "PROVIDER_DISCOVERY_INVALID"
         | "FORBIDDEN"
         | "GRANT_CHANGED"
         | "RESYNC_REQUIRED"
@@ -235,7 +230,6 @@ pub(crate) fn error_code(message: &str) -> &str {
         | "TASK_CONTROL_REQUIRED"
         | "MIGRATION_PENDING"
         | "migrationBlocked"
-        | "storageAuthorizationRequired"
         | "remoteCredentialUnreadable"
         | "localRelayAddressUnavailable"
         | "RECONNECTING"

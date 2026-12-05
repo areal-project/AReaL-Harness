@@ -234,6 +234,83 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
     result
 }
 
+fn format_model_choice(model: &Value) -> String {
+    let model_id = model["modelId"].as_str().unwrap_or("");
+    match model["providerId"].as_str() {
+        Some(provider) if !provider.is_empty() => format!("{provider}:{model_id}"),
+        _ => format!("default:{model_id}"),
+    }
+}
+
+fn requested_exec_model(
+    flag: Option<&str>,
+    resuming: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<(String, Option<String>)> {
+    if let Some(name) = flag {
+        return Some((name.into(), None));
+    }
+    if resuming {
+        return None;
+    }
+    let setting = |key| {
+        env(key)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let name = setting("AREAL_HARNESS_MODEL").or_else(|| setting("AREAL_MODEL"))?;
+    Some((name, setting("AREAL_HARNESS_MODEL_PROVIDER")))
+}
+
+fn resolve_exec_model(
+    requested: Option<&str>,
+    provider: Option<&str>,
+    entries: &[Value],
+) -> Result<Option<Value>> {
+    let candidates = areal_protocol::desktop::model_candidates(entries);
+    if let Some(name) = requested {
+        let mut matches: Vec<_> = entries
+            .iter()
+            .filter(|row| {
+                let row_provider = row["providerId"].as_str().unwrap_or("default");
+                let Some(id) = row["modelId"].as_str() else {
+                    return false;
+                };
+                provider.is_none_or(|p| p == row_provider)
+                    && ((provider.is_some() && id == name)
+                        || format!("{row_provider}:{id}") == name
+                        || format!("{row_provider}/{id}") == name)
+            })
+            .collect();
+        if matches.is_empty() && provider.is_none() {
+            matches = candidates.filter(|row| row["modelId"] == name).collect();
+        }
+        ensure!(
+            matches.len() == 1,
+            "model must identify exactly one configured API model"
+        );
+        return Ok(Some(matches[0].clone()));
+    }
+    let available: Vec<_> = candidates.filter(|m| m["available"] != false).collect();
+    if available.len() == 1 {
+        return Ok(Some(available[0].clone()));
+    }
+    if available.len() > 1 {
+        let choices = available
+            .iter()
+            .map(|m| format_model_choice(m))
+            .collect::<Vec<_>>()
+            .join(", ");
+        bail!(
+            "multiple models are available ({choices}); specify one with --model <provider>:<model> or AREAL_HARNESS_MODEL"
+        );
+    }
+    if !entries.is_empty() {
+        bail!("no available model in catalog; check provider credentials or specify --model");
+    }
+    Ok(None)
+}
+
 async fn execute_session(
     args: &Cli,
     local: &local::Local,
@@ -257,27 +334,21 @@ async fn execute_session(
             profile = Some(json!({"id":entry["id"],"revision":entry["revision"]}));
         }
     }
-    let selected_model = if let Some(name) = &args.model {
+    let requested = requested_exec_model(args.model.as_deref(), args.resume.is_some(), |key| {
+        std::env::var(key).ok()
+    });
+    let selected_model = if requested.is_some() || args.resume.is_none() {
         let catalog = rpc.call("areal/model/list", json!({})).await?;
         let entries = catalog["data"]
             .as_array()
             .context("invalid model catalog")?;
-        let matches: Vec<_> = entries
-            .iter()
-            .filter(|m| {
-                m["modelId"] == *name
-                    || format!(
-                        "{}:{}",
-                        m["providerId"].as_str().unwrap_or("default"),
-                        m["modelId"].as_str().unwrap_or("")
-                    ) == *name
-            })
-            .collect();
-        ensure!(
-            matches.len() == 1,
-            "model must identify exactly one configured API model"
-        );
-        Some(matches[0].clone())
+        resolve_exec_model(
+            requested.as_ref().map(|(name, _)| name.as_str()),
+            requested
+                .as_ref()
+                .and_then(|(_, provider)| provider.as_deref()),
+            entries,
+        )?
     } else {
         None
     };

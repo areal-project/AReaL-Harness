@@ -119,7 +119,7 @@ const commandDefinitions = Object.freeze({
       ...operations(read, "list revealKey discover"),
       ...operations(
         mutation,
-        "probe apply save saveAndApply removeAndApply defaultAndApply remove default",
+        "probe apply save saveAndApply removeAndApply defaultAndApply remove default authorizeStorage resetStorage",
       ),
     },
   ],

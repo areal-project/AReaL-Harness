@@ -176,6 +176,8 @@ export function DraftComposer({
     setProfileSelection,
     efforts,
     setEfforts,
+    savedModelEfforts,
+    rememberModelEffort,
     requestedServiceTier,
     setRequestedServiceTier,
     mounted,
@@ -202,8 +204,14 @@ export function DraftComposer({
     model,
     efforts,
     requestedServiceTier,
+    savedModelEfforts,
   );
-  const preferenceNotice = notice ? t("chat.composer.previousEffortUnsupported") : "";
+  const preferenceNotice =
+    notice === "remembered-unavailable"
+      ? t("chat.composer.previousModelUnavailable")
+      : notice === "effort-unsupported"
+        ? t("chat.composer.previousEffortUnsupported")
+        : "";
   /** 从单一权威记录读取未结算的草稿创建请求 ID（优先 `:pending-create-request`，兼容旧 `:pending-create`）。 */
   function readPendingCreateId(key: string): { requestId: string | null; corrupt: boolean } {
     const loaded = readSubmissionIdentityJson<{ requestId?: unknown }>(
@@ -1221,6 +1229,7 @@ export function DraftComposer({
                   const next = { ...efforts, [effectiveModel]: value };
                   setEfforts(next);
                   localStorage.setItem(`${key}:efforts`, JSON.stringify(next));
+                  rememberModelEffort(effectiveModel, value);
                 }}
                 options={models.options}
                 onChange={(value) => {

@@ -428,6 +428,20 @@ pub struct ModelRef {
     pub model_id: String,
 }
 
+/// Core 的具名默认行可代表同名的默认连接；其他供应商即使模型同名也是独立候选。
+pub fn model_candidates(entries: &[Value]) -> impl Iterator<Item = &Value> {
+    let named_default = entries
+        .iter()
+        .find(|row| row["providerId"].is_string() && row["isDefault"] == true);
+    entries.iter().filter(move |row| {
+        !row["providerId"].is_null()
+            || !named_default.is_some_and(|named| {
+                named["modelId"] == row["modelId"]
+                    && (named["available"] != false || row["available"] == false)
+            })
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelCapabilityConfig {

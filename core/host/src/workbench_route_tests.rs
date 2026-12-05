@@ -737,6 +737,64 @@ async fn provider_catalog_reads_configuration_without_opening_credentials() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn provider_catalog_isolates_unreadable_entries_and_corrupt_slot_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let (mut host, input, source) = resumable_host(&root);
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+        .unwrap()
+        .vault = crate::vault::Vault::isolated_files(&host.home);
+    let vault = &host.migration.vault;
+    let mut config = "schema_version=1\n[model]\nprovider='healthy'\nname='m'\n".to_owned();
+    for id in ["healthy", "broken"] {
+        let reference = format!("AREAL_CREDENTIAL_{id}");
+        let slot = json!({"kind":"providerCredential","sourceId":source,"reference":reference});
+        vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":slot,"expectedRevision":0,"value":format!("synthetic-{id}")}), &host.identity.generation, &host.migration).unwrap();
+        config.push_str(&format!("[model.providers.{id}]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\napi_key_env='{reference}'\n"));
+    }
+    std::fs::create_dir(root.join(".areal")).unwrap();
+    std::fs::write(root.join(".areal/config.toml"), config).unwrap();
+    let (path, state) = storage::json_records(&host.home.join("host/vault-slots"), false)
+        .unwrap()
+        .into_iter()
+        .map(|path| {
+            let state: Value = storage::read(&path).unwrap();
+            (path, state)
+        })
+        .find(|(_, state)| state["slot"]["reference"] == "AREAL_CREDENTIAL_broken")
+        .unwrap();
+    let entry = host
+        .home
+        .join("host/vault")
+        .join(format!("{}.json", state["entryId"].as_str().unwrap()));
+    std::fs::remove_file(&entry).unwrap();
+    std::fs::create_dir(&entry).unwrap();
+    for code in ["storageLocked", "envelopeCorrupted"] {
+        if code == "envelopeCorrupted" {
+            storage::write_bytes(&path, b"{").unwrap();
+        }
+        vault.invalidate_provider_reads();
+        let read = super::super::workbench_utility::execute_with_options(
+            &host,
+            &source,
+            json!({"operation":"modelsRead"}),
+            input.options.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            read["credentials"]["errors"],
+            json!({"AREAL_CREDENTIAL_broken":code})
+        );
+        assert_eq!(
+            read["credentials"]["values"],
+            json!({"AREAL_CREDENTIAL_healthy":"synthetic-healthy"})
+        );
+        assert_eq!(read["snapshot"]["credentialStates"]["healthy"], "available");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn provider_execution_reports_authorization_failure_without_losing_catalog() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
@@ -807,7 +865,7 @@ async fn provider_execution_reports_authorization_failure_without_losing_catalog
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn native_provider_settings_publish_credential_checks_and_invalidate_same_reference() {
+async fn provider_catalog_publishes_credential_checks_and_rechecks_in_flight() {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
@@ -846,6 +904,30 @@ async fn native_provider_settings_publish_credential_checks_and_invalidate_same_
         assert_ne!(host.gateway.workbench.provider_revision(&host, &source).unwrap(), first_revision);
         assert!(!ready.to_string().contains("synthetic-provider-secret"));
         let ready_revision = host.gateway.workbench.provider_revision(&host, &source).unwrap();
+        host.migration.vault.read_failure.set(Some("storageTimeout"));
+        let mut recheck = request.clone();
+        recheck["params"]["recheck"] = json!(true);
+        assert_eq!(backend_read(&host,"web:fixture",&recheck).await.unwrap()["refreshing"],true);
+        tokio::time::timeout(Duration::from_secs(5),changes.changed()).await.unwrap().unwrap();
+        assert_eq!(backend_read(&host,"web:fixture",&request).await.unwrap()["credentialErrors"]["fixture"],"storageTimeout");
+        host.migration.vault.read_failure.set(None);
+        backend_read(&host,"web:fixture",&recheck).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5),changes.changed()).await.unwrap().unwrap();
+        assert_eq!(backend_read(&host,"web:fixture",&request).await.unwrap()["credentialStates"]["fixture"],"available");
+        let vault = &host.migration.vault;
+        let gate = vault.hold_slot_for_test(&serde_json::from_value(slot.clone()).unwrap()).await;
+        vault.read_failure.set(Some("storageTimeout"));
+        vault.read_failure_once.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(backend_read(&host,"web:fixture",&recheck).await.unwrap()["refreshing"],true);
+        tokio::task::yield_now().await;
+        assert_eq!(backend_read(&host,"web:fixture",&recheck).await.unwrap()["refreshing"],true);
+        drop(gate);
+        tokio::time::timeout(Duration::from_secs(5),changes.changed()).await.unwrap().unwrap();
+        let refreshed = backend_read(&host,"web:fixture",&request).await.unwrap();
+        assert_eq!(refreshed["credentialStates"]["fixture"],"available");
+        assert_eq!(refreshed["credentialErrors"],json!({}));
+        assert!(!vault.read_failure_once.load(std::sync::atomic::Ordering::SeqCst));
+        vault.read_failure.set(None);
         replace(1, Value::Null);
         let checking = backend_read(&host,"web:fixture",&request).await.unwrap();
         assert_eq!(checking["credentialStates"]["fixture"], "checking");
@@ -1541,6 +1623,111 @@ async fn blocked_provider_credential_is_a_definitive_original_rejection() {
         assert_eq!(storage::read::<Value>(&receipt_path).unwrap(),receipt);
         assert_eq!(backend_read(&host,"web:fixture",&list).await.unwrap()["revision"],initial["revision"]);
         assert!(host.slots.borrow().values().all(|slot|slot.service.is_none()));
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (mut host, input, source) = resumable_host(&root);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault =
+            crate::vault::Vault::isolated_files(&host.home);
+        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
+        storage::write(&launch_record(&host), &input).unwrap();
+        let list = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
+        let initial = backend_read(&host, "web:fixture", &list).await.unwrap();
+        let save_cmd = uuid::Uuid::new_v4().to_string();
+        let saved = backend_command(
+            &host,
+            "web:fixture",
+            &json!({"method":"providers.command","commandId":save_cmd,"params":{
+                "sourceId":source,"operation":"save","expectedRevision":initial["revision"],
+                "authentication":"apiKey","apiKey":"synthetic-recovery-key",
+                "provider":{"name":"Recoverable","baseUrl":"https://example.invalid/v1","protocol":"responses",
+                    "models":[{"id":"fixture","enabled":true,"parameters":{}}]}}}),
+        )
+        .await
+        .unwrap();
+        let provider_id = saved["receipt"]["data"][0]["id"].as_str().unwrap().to_owned();
+        let revision = saved["receipt"]["revision"].as_str().unwrap().to_owned();
+
+        // 锁定安全存储时，probe 与 authorizeStorage 必须精确返回 storageLocked，而不是模糊的 PROVIDER_CREDENTIAL_UNAVAILABLE。
+        host.migration.vault.locked.set(true);
+        let probe_err = backend_command(
+            &host,
+            "web:fixture",
+            &json!({"method":"providers.command","commandId":uuid::Uuid::new_v4().to_string(),"params":{
+                "sourceId":source,"operation":"probe","id":provider_id,"model":"fixture"}}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            probe_err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "storageLocked"
+        );
+        let auth_err = backend_command(
+            &host,
+            "web:fixture",
+            &json!({"method":"providers.command","commandId":uuid::Uuid::new_v4().to_string(),"params":{
+                "sourceId":source,"operation":"authorizeStorage"}}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            auth_err.downcast_ref::<crate::wire::Error>().unwrap().code,
+            "storageLocked"
+        );
+
+        // 解锁后，authorizeStorage 成功并刷新状态。
+        host.migration.vault.locked.set(false);
+        let authorized = backend_command(
+            &host,
+            "web:fixture",
+            &json!({"method":"providers.command","commandId":uuid::Uuid::new_v4().to_string(),"params":{
+                "sourceId":source,"operation":"authorizeStorage"}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(authorized["receipt"]["data"][0]["id"], provider_id);
+
+        // resetStorage 必须检查 expectedRevision，通过后归档损坏凭据且保留供应商结构。
+        let stale = backend_command(
+            &host,
+            "web:fixture",
+            &json!({"method":"providers.command","commandId":uuid::Uuid::new_v4().to_string(),"params":{
+                "sourceId":source,"operation":"resetStorage","expectedRevision":"stale-revision"}}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(stale.to_string(), "TARGET_CHANGED");
+
+        let entry = std::fs::read_dir(host.home.join("host/vault")).unwrap().next().unwrap().unwrap().path();
+        storage::write_bytes(&entry, b"{").unwrap();
+        let reset_cmd = uuid::Uuid::new_v4().to_string();
+        let request = json!({"method":"providers.command","commandId":reset_cmd,"params":{
+            "sourceId":source,"operation":"resetStorage","expectedRevision":revision}});
+        let scope = format!("workbench-{}",storage::digest(b"web:fixture"));
+        let blocked = host.home.join("host/vault-archived").join(scope).join(&reset_cmd).join(entry.file_name().unwrap());
+        storage::private_dir(&blocked).unwrap();
+        let partial = backend_command(&host,"web:fixture",&request).await.unwrap();
+        assert_eq!(partial["submissionUnknown"], true);
+        assert_eq!(backend_receipt(&host,"web:fixture",&reset_cmd).unwrap().unwrap()["submissionUnknown"],true);
+        std::fs::remove_dir(&blocked).unwrap();
+        let mut competing = request.clone();
+        competing["commandId"] = json!(uuid::Uuid::new_v4());
+        for response in [backend_command(&host,"web:fixture",&competing).await,
+            backend_receipt(&host,"web:fixture",competing["commandId"].as_str().unwrap()).map(Option::unwrap)] {
+            assert_eq!(response.unwrap_err().downcast_ref::<crate::wire::Error>().unwrap().code, "RESOURCE_BUSY");
+        }
+        assert!(entry.is_file());
+        let reset = backend_command(&host,"web:fixture",&request).await.unwrap();
+        assert_eq!(reset["submissionUnknown"],false);
+        assert!(blocked.is_file());
+        assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reset);
+        assert_eq!(reset["receipt"]["data"][0]["id"], provider_id);
+        assert!(host.migration.vault.provider_references(&source).unwrap().is_empty());
     }).await;
 }
 

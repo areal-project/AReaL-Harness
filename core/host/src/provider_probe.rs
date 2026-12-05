@@ -20,6 +20,13 @@ pub(super) const CODES: &[&str] = &[
     "PROVIDER_HTTP_ERROR",
     "PROVIDER_STREAM_INVALID",
     "PROVIDER_DISCOVERY_INVALID",
+    "RESOURCE_BUSY",
+    "storageAuthorizationRequired",
+    "storageLocked",
+    "storageMissing",
+    "credentialHostRestartRequired",
+    "storageTimeout",
+    "envelopeCorrupted",
 ];
 pub(super) fn known_code(code: &str) -> Option<&'static str> {
     CODES.iter().copied().find(|known| *known == code)
@@ -47,8 +54,54 @@ fn snapshot(host: &Host, source: &str) -> Result<Value> {
     super::provider_config::import_saved_configuration(host, source, &options)?;
     super::workbench_utility::models_catalog(host, source, &options)
 }
+pub(super) fn storage_failure(cause: anyhow::Error) -> anyhow::Error {
+    if let Some(wire) = cause.downcast_ref::<crate::wire::Error>() {
+        let mapped = match wire.code {
+            "storageAuthorizationRequired" => Some((
+                "storageAuthorizationRequired",
+                "凭据访问需要系统授权，请在设置中授权访问钥匙串后重试。",
+            )),
+            "storageLocked" => Some((
+                "storageLocked",
+                "系统钥匙串已锁定或暂时不可用，请解锁钥匙串后重试。",
+            )),
+            "storageMissing" => Some((
+                "storageMissing",
+                "钥匙串主密钥缺失，请恢复原钥匙串或在模型设置中重置凭据存储后重新输入密钥。",
+            )),
+            "credentialHostRestartRequired" => Some((
+                "credentialHostRestartRequired",
+                "后台服务版本已更新，请重启后台服务或应用以恢复凭据访问。",
+            )),
+            "storageTimeout" => Some(("storageTimeout", "读取系统安全存储超时，请稍后重试。")),
+            "envelopeCorrupted" => Some((
+                "envelopeCorrupted",
+                "已保存的加密凭据无法校验，请重新输入并保存密钥，或重置凭据存储。",
+            )),
+            _ => None,
+        };
+        if let Some((code, message)) = mapped {
+            return failure(code, message);
+        }
+    }
+    failure(
+        "PROVIDER_CREDENTIAL_UNAVAILABLE",
+        "无法读取供应商凭据，请检查安全存储后重试。",
+    )
+}
+
 async fn key(host: &Host, source: &str, provider: &Value) -> Result<String> {
-    saved_key(host, source, provider, false).await
+    match saved_key(host, source, provider, false).await {
+        Err(cause)
+            if cause.downcast_ref::<Failure>().is_some_and(|failure| {
+                matches!(failure.0, "storageAuthorizationRequired" | "storageLocked")
+            }) =>
+        {
+            // 用户主动发起测试连接或模型发现时，允许唤醒一次系统钥匙串授权/解锁弹窗。
+            saved_key(host, source, provider, true).await
+        }
+        other => other,
+    }
 }
 pub(super) async fn saved_key(
     host: &Host,
@@ -67,8 +120,17 @@ pub(super) async fn saved_key(
         ));
     }
     if references.contains(reference) {
-        let value=host.migration.vault.dispatch_async("vault.read",json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"interactionAllowed":interaction_allowed}),&host.identity.generation,&host.migration).await
-            .map_err(|_|failure("PROVIDER_CREDENTIAL_UNAVAILABLE", "无法读取供应商凭据，请解锁安全存储后重试。"))?;
+        let value = host
+            .migration
+            .vault
+            .dispatch_async(
+                "vault.read",
+                json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"interactionAllowed":interaction_allowed}),
+                &host.identity.generation,
+                &host.migration,
+            )
+            .await
+            .map_err(storage_failure)?;
         return credential(
             value["value"]
                 .as_str()

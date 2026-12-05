@@ -36,11 +36,12 @@ export function draftModelSelection(
   model: string | null,
   efforts: Record<string, string>,
   requestedServiceTier?: "fast" | "default",
+  savedEfforts: Record<string, string> = {},
 ) {
   const initialSelection = resolveNewConversationModel(
     project.models,
     project.lastAcceptedModel,
-    project.state?.connected === true,
+    project.state?.connected === true || project.models.length > 0,
   );
   const initialModel = initialSelection.candidate;
   const requested = model ?? (initialModel ? modelValue(initialModel) : "");
@@ -56,11 +57,15 @@ export function draftModelSelection(
     project.models.find((item: Data) => modelValue(item) === effectiveModel) ??
     (initialModel && modelValue(initialModel) === effectiveModel ? initialModel : undefined);
   const rememberedEffort = model === null ? initialSelection.rememberedEffort : undefined;
-  const effort = efforts[effectiveModel] ?? resolveModelEffort(currentModel, rememberedEffort);
+  const savedModelEffort = effectiveModel ? savedEfforts[effectiveModel] : undefined;
+  const effort =
+    efforts[effectiveModel] ??
+    resolveModelEffort(currentModel, rememberedEffort ?? savedModelEffort);
   const notice =
     model === null
-      ? initialSelection.notice === "effort-unsupported"
-        ? "effort-unsupported"
+      ? initialSelection.notice === "effort-unsupported" ||
+        initialSelection.notice === "remembered-unavailable"
+        ? initialSelection.notice
         : ""
       : "";
   const serviceTier = requestedServiceTier ?? currentModel?.parameters?.serviceTier;
@@ -134,13 +139,28 @@ export function composerModelOption(model: {
       !!model.reasoningEffortOptions?.length,
     unavailableReason:
       model.unavailableReason === "storageLocked" ||
+      model.unavailableReason === "storageAuthorizationRequired" ||
+      model.unavailableReason === "credentialHostRestartRequired" ||
+      model.unavailableReason === "storageMissing" ||
+      model.unavailableReason === "envelopeCorrupted" ||
+      model.unavailableReason === "storageTimeout" ||
       model.availability === "unavailable" ||
       (model.available === false && model.availability !== "checking")
-        ? model.unavailableReason === "storageLocked"
-          ? currentTranslate("settings.modelSettings.keychainLocked")
-          : model.credentialState === "unavailable"
-            ? "缺少 API Key"
-            : model.unavailableReason || "模型不可用"
+        ? model.unavailableReason === "storageAuthorizationRequired"
+          ? currentTranslate("settings.modelSettings.keychainAuthorizationRequired")
+          : model.unavailableReason === "credentialHostRestartRequired"
+            ? currentTranslate("settings.modelSettings.credentialHostRestartRequired")
+            : model.unavailableReason === "storageMissing"
+              ? currentTranslate("settings.modelSettings.storedCredentialMissing")
+              : model.unavailableReason === "envelopeCorrupted"
+                ? currentTranslate("settings.modelSettings.envelopeCorrupted")
+                : model.unavailableReason === "storageTimeout"
+                  ? currentTranslate("settings.modelSettings.storageTimeout")
+                  : model.unavailableReason === "storageLocked"
+                    ? currentTranslate("settings.modelSettings.keychainLocked")
+                    : model.credentialState === "unavailable"
+                      ? "缺少 API Key"
+                      : model.unavailableReason || "模型不可用"
         : undefined,
   };
 }

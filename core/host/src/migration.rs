@@ -1614,6 +1614,20 @@ impl Migration {
         );
         Ok(None)
     }
+    /// 尚未物化的迁移槽也持有密文；全库恢复必须核对这些引用。
+    pub(crate) fn reset_seeds(&self) -> Result<Vec<vault::Receipt>> {
+        let mut seeds = Vec::new();
+        for record in self.records()? {
+            for receipt in record.vault_receipts {
+                ensure!(
+                    receipt.state == "completed",
+                    error("operationPending", "credential import is pending")
+                );
+                seeds.push(receipt);
+            }
+        }
+        Ok(seeds)
+    }
     pub fn vault_seed(&self, slot: &vault::Slot) -> Result<Option<vault::Receipt>> {
         let source = slot.source_id()?;
         for record in self.records()? {

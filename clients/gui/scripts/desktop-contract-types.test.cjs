@@ -448,6 +448,22 @@ bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = valu
   }
 });
 
+test("only resetStorage accepts a caller-supplied provider command ID", () => {
+  const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
+  const reset = { operation: "resetStorage", expectedRevision: "revision-A" };
+  const commandId = "df150392-1a00-46eb-98db-646ed7b704ad";
+  assert.doesNotThrow(() => readCommandInvocation("providers", reset));
+  assert.doesNotThrow(() => readCommandInvocation("providers", { ...reset, commandId }));
+  for (const invalid of [
+    { ...reset, commandId: 1 },
+    { ...reset, commandId: "" },
+    { ...reset, commandId, extra: true },
+    { ...reset, commandId, operation: "apply" },
+  ]) {
+    assert.throws(() => readCommandInvocation("providers", invalid));
+  }
+});
+
 test("execution trace reads cross the real desktop request validator as read operations", () => {
   const {
     readCommandInvocation,

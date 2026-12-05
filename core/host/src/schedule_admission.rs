@@ -43,6 +43,7 @@ struct Task {
     id: String,
     owner: String,
     mode: TaskMode,
+    model: Option<areal_protocol::desktop::ModelRef>,
     cancelled: bool,
     thread_id: Option<String>,
     source_thread_id: Option<String>,
@@ -1639,9 +1640,10 @@ pub(crate) async fn prepare<R: AdmissionRpc>(
     peers: &[AdmissionProject],
     params: &Value,
     rpc: &R,
-) -> Result<()> {
+) -> Result<Option<areal_protocol::desktop::ModelRef>> {
     if params["intent"] == "create" {
-        return prepare_create(project, peers, params, rpc).await;
+        prepare_create(project, peers, params, rpc).await?;
+        return Ok(None);
     }
     let task_id = params["taskId"].as_str().filter(|value| identifier(value));
     let run_id = params["runId"].as_str().filter(|value| identifier(value));
@@ -1700,7 +1702,7 @@ pub(crate) async fn prepare<R: AdmissionRpc>(
         thread.cwd.canonicalize()? == workspace.cwd(),
         reject("定时执行目录已变化，未放行执行")
     );
-    Ok(())
+    Ok(task.model)
 }
 
 async fn prepare_create<R: AdmissionRpc>(
@@ -1736,6 +1738,7 @@ async fn prepare_create<R: AdmissionRpc>(
             id: request_id.into(),
             owner: "desktop-owner".into(),
             mode: TaskMode::Scheduled,
+            model: None,
             cancelled: false,
             thread_id: Some(anchor_id.into()),
             source_thread_id: source_id,
@@ -2204,7 +2207,18 @@ mod tests {
     async fn source_preparation_checks_current_run_owner_and_physical_directory() {
         let base = tempfile::tempdir().unwrap();
         let (project, mut rpc) = fixture(base.path());
-        prepare(&project, &[], &params(), &rpc).await.unwrap();
+        assert!(
+            prepare(&project, &[], &params(), &rpc)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        rpc.task["model"] = json!({"providerId":"bound","modelId":"only"});
+        let bound = prepare(&project, &[], &params(), &rpc)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(json!(bound), rpc.task["model"]);
         rpc.run["reason"] = json!("stopRequested");
         assert!(prepare(&project, &[], &params(), &rpc).await.is_err());
         rpc.run["reason"] = Value::Null;
