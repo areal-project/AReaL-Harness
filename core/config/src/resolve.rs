@@ -366,6 +366,22 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         "catalog_version" if value != "1" => {
             return Err(reject("only model catalog_version = 1 is supported"));
         }
+        "review_model" => {
+            if !value.split_once('/').is_some_and(|(provider, model)| {
+                !provider.is_empty()
+                    && provider.len() <= 128
+                    && provider
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    && !model.trim().is_empty()
+                    && model.len() <= 256
+            }) {
+                return Err(reject("review_model must be provider-id/model-id"));
+            }
+        }
+        "review_failure_policy" if !matches!(value.as_str(), "ask" | "deny") => {
+            return Err(reject("review_failure_policy must be ask or deny"));
+        }
         "listen" => {
             let address: SocketAddr = value
                 .parse()
@@ -751,6 +767,7 @@ pub(crate) fn load_mode(
     let mut values = BTreeMap::new();
     for (field, value) in [
         ("delegation.inspection_permissions", "read-only"),
+        ("permissions.review_failure_policy", "ask"),
         ("permissions.mode", "YOLO"),
         ("permissions.allow", "[]"),
         ("permissions.ask", "[]"),
@@ -1109,6 +1126,20 @@ pub(crate) fn load_mode(
         )?,
         model_catalog: catalog,
         model_catalog_managed: catalog_managed,
+        permission_review_model: values.get("permissions.review_model").map(|v| {
+            let (provider, model) = v.value.split_once('/').expect("validated model reference");
+            models::ModelRef {
+                provider_id: provider.into(),
+                model_id: model.into(),
+            }
+        }),
+        permission_review_failure_policy: if values["permissions.review_failure_policy"].value
+            == "deny"
+        {
+            PermissionReviewFailurePolicy::Deny
+        } else {
+            PermissionReviewFailurePolicy::Ask
+        },
         permissions: PermissionConfig {
             mode: if values["permissions.mode"]
                 .value

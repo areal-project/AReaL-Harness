@@ -120,6 +120,14 @@ pub enum PermissionMode {
     AskPermissions,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionReviewFailurePolicy {
+    #[default]
+    Ask,
+    Deny,
+}
+
 /// 分析职责与执行权限分开；继承模式只由可信部署显式选择。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -407,6 +415,8 @@ pub struct ResolvedCoreConfig {
     pub max_tool_buffer_bytes: usize,
     pub context_window_bytes: usize,
     pub context_compaction_enabled: bool,
+    pub permission_review_model: Option<models::ModelRef>,
+    pub permission_review_failure_policy: PermissionReviewFailurePolicy,
     pub context_auto_compaction: bool,
     pub context_recent_tokens: usize,
     pub context_window_tokens: usize,
@@ -478,6 +488,7 @@ impl ResolvedCoreConfig {
                 "max_completion_retries": self.max_completion_retries, "watchdog_disable": self.watchdog_disable },
             "logging": { "filter": self.log_filter },
         });
+        result["permission_review"] = serde_json::json!({"model":self.permission_review_model,"failure_policy":self.permission_review_failure_policy});
         result["network"]["model_request_timeout_seconds"] =
             serde_json::json!(self.model_request_timeout_seconds);
         result["limits"]["model_request_timeout_seconds"] =

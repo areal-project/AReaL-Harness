@@ -841,6 +841,20 @@ impl Engine {
         }
         Ok(self.model.share_capacity(model))
     }
+    pub(crate) fn permission_reviewer(&self, active: Arc<dyn Model>) -> Result<Arc<dyn Model>> {
+        let Some(reference) = &self.limits.permission_review_model else {
+            return Ok(active);
+        };
+        let provider = self.provider(&reference.provider_id)?;
+        let selected = ModelRef {
+            provider_id: provider.id.clone(),
+            model_id: reference.model_id.clone(),
+        };
+        let parameters = self.model_parameters(&selected, &provider);
+        let reviewer = self.provider_model(&provider, &selected.model_id, &parameters, None)?;
+        // 目录适配器已共享部署容量；从本轮继承 Goal 用量账本。
+        Ok(active.share_context(reviewer))
+    }
     pub(crate) fn configured_model(
         &self,
         configuration: &EffectiveConfig,

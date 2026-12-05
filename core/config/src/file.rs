@@ -488,7 +488,10 @@ fn walk(
             ]
             | ["logging", "filter"]
             | ["tools", "extensions_file"]
-            | ["permissions", "mode"]
+            | [
+                "permissions",
+                "mode" | "review_model" | "review_failure_policy"
+            ]
             | ["delegation", "inspection_permissions"]
             | ["storage", "session_catalog"]
     );

@@ -1920,3 +1920,39 @@ fn tool_presentation_rejects_ambiguous_rules_and_invalid_custom_profiles() {
         assert_eq!(failure(&i).field, "tools.presentation");
     }
 }
+
+#[test]
+fn review_configuration_defaults_and_validates_a_catalog_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut i = inputs(dir.path());
+    let config = load_config(&i).unwrap();
+    assert!(config.permission_review_model.is_none());
+    assert_eq!(
+        config.permission_review_failure_policy,
+        PermissionReviewFailurePolicy::Ask
+    );
+    write(
+        &mut i,
+        "schema_version=2\n[permissions]\nreview_model='alternate/org/model'\nreview_failure_policy='deny'",
+    );
+    let config = load_config(&i).unwrap();
+    let reviewer = config.permission_review_model.unwrap();
+    assert_eq!(
+        (reviewer.provider_id.as_str(), reviewer.model_id.as_str()),
+        ("alternate", "org/model")
+    );
+    assert_eq!(
+        config.permission_review_failure_policy,
+        PermissionReviewFailurePolicy::Deny
+    );
+    for setting in [
+        "review_model='no-provider'",
+        "review_failure_policy='allow'",
+    ] {
+        write(
+            &mut i,
+            &format!("schema_version=2\n[permissions]\n{setting}"),
+        );
+        assert_eq!(failure(&i).kind, ConfigErrorKind::InvalidValue);
+    }
+}

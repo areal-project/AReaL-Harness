@@ -16,6 +16,8 @@ fn engine_limits(config: &ResolvedCoreConfig) -> Limits {
     Limits {
         session_catalog: config.session_catalog,
         inspection_permissions: config.inspection_permissions,
+        permission_review_model: config.permission_review_model.clone(),
+        permission_review_failure_policy: config.permission_review_failure_policy,
         goals: areal_engine::goals::Policy {
             max_turns: config.goals.max_turns,
             max_active_seconds: config.goals.max_active_seconds,
