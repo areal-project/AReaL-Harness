@@ -1591,7 +1591,7 @@ impl Session {
                 return Box::pin(self.read_attachment(&project, request)).await;
             }
             let generation = text(&request["context"], "serviceGeneration")?.to_owned();
-            return self.upload_attachment(&project, &generation, request).await;
+            return Box::pin(self.upload_attachment(&project, &generation, request)).await;
         }
         if method == "subscription.close" {
             return self.close_session(&project, params);
