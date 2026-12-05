@@ -51,8 +51,8 @@ function reference(value) {
     uuid(value.desktopGeneration) &&
     (kind(value.kind) ||
       (value.kind === "originalRequest" &&
-        typeof value.originalKind === "string" &&
-        (value.afterExit === "stayStopped" || value.afterExit === "release"))) &&
+        ((value.originalKind === "stopDesktop" && value.afterExit === "stayStopped") ||
+          (value.originalKind === "updateDesktop" && value.afterExit === "release")))) &&
     (value.mode === "ifIdle" || value.mode === "cancel") &&
     Array.isArray(value.targets) &&
     value.targets.every(referenceTarget) &&
@@ -70,7 +70,11 @@ function reference(value) {
 }
 /** @param {unknown} value @returns {(LifecycleReference|import("./host-lifecycle.cjs").HostReference)[]} */
 function readReferences(value) {
-  if (!Array.isArray(value) || !value.every((item) => reference(item) || hostReference(item)))
+  if (
+    !Array.isArray(value) ||
+    !value.every((item) => reference(item) || hostReference(item)) ||
+    new Set(value.map((item) => item.requestId.toLowerCase())).size !== value.length
+  )
     throw Object.assign(new Error("后台操作引用损坏，请保留记录并检查原后台"), {
       code: "LIFECYCLE_REFERENCE_INVALID",
     });
@@ -215,7 +219,6 @@ function lifecycleProjection() {
 const corruptControlMessage =
   "后台控制记录（service-control.json）已损坏，已保留原文件并阻止自动启动或覆盖；请检查后台状态或导出诊断后再显式恢复。";
 
-const unidentifiedMessage = "旧停止记录缺少可核查的操作身份。请检查原后台，原文件已保留。";
 /** @param {Record<string, unknown>|null} control */
 function controlIssue(control) {
   if (control?.corruptControl)
@@ -224,16 +227,15 @@ function controlIssue(control) {
     return Object.assign(new Error("后台控制记录属于其他工作目录，已保留原文件。"), {
       code: "CONTROL_FOREIGN",
     });
-  if (control?.blockedControl)
-    return Object.assign(new Error(unidentifiedMessage), { code: "LIFECYCLE_INCOMPLETE" });
   return null;
 }
 /** @param {unknown} update @returns {update is NonNullable<Backend['hostUpdateReference']>} */
 function updateReference(update) {
   return (
     record(update) &&
-    ["requestId", "hostId", "generation", "targetVersion"].every(
-      (key) => typeof update[key] === "string",
+    uuid(update.requestId) &&
+    ["hostId", "generation", "targetVersion"].every(
+      (key) => typeof update[key] === "string" && update[key].length > 0,
     ) &&
     (update.action === "prepare" || update.action === "apply")
   );
@@ -247,6 +249,7 @@ async function readControlJson(path) {
     if (
       !info.isFile() ||
       info.size > maxControlBytes ||
+      (process.platform !== "win32" && (info.mode & 0o077) !== 0) ||
       (process.geteuid && info.uid !== process.geteuid())
     )
       throw new Error("无效的后台记录文件");
@@ -263,12 +266,11 @@ async function readControlJson(path) {
     await file.close();
   }
 }
-/** @param {string} path @param {Record<string,unknown>} value @param {boolean} [importing] */
-async function writeControl(path, value, importing = false) {
+/** @param {string} path @param {Record<string,unknown>} value */
+async function writeControl(path, value) {
   const directory = dirname(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const temporary = importing ? `${path}.importing` : `${path}.${randomUUID()}.tmp`;
-  if (importing) await rm(temporary, { force: true });
+  const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const bytes = Buffer.from(JSON.stringify(value));
     if (bytes.length > maxControlBytes) throw new Error("后台控制记录超过读取上限");
@@ -279,8 +281,6 @@ async function writeControl(path, value, importing = false) {
     } finally {
       await file.close();
     }
-    if (importing && !isDeepStrictEqual(await readControlJson(temporary), value))
-      throw new Error("后台控制记录未完整落盘");
     await rename(temporary, path);
     if (process.platform !== "win32") {
       const dir = await open(directory, "r");
@@ -329,69 +329,34 @@ function loadReferences(control) {
     else this.lifecycleReferences.set(reference.requestId, reference);
   }
 }
-/** 过渡：到 0.2.0 删。仅在旧文件首次读取时转换，保留 Host 导入调度抑制使用的原始回执。
- * @param {Backend} backend @param {Record<string,unknown>} control @param {string} home
- */
-async function importControl(backend, control, home) {
-  const invalid = { corruptControl: true };
-  if (typeof control.home !== "string" || !control.home.trim()) return invalid;
-  if (control.version === 4) {
-    if (
-      typeof control.stoppedByUser !== "boolean" ||
-      (control.hostUpdate != null && !updateReference(control.hostUpdate))
-    )
-      return invalid;
-    readReferences(control.references);
-    return control.home === home ? control : { foreignControl: true };
-  }
-  const versioned = control.version === 2 || control.version === 3;
+/** @param {Record<string,unknown>} control @param {string} home */
+function decodeControlV4(control, home) {
+  if (typeof control.home !== "string" || !control.home.trim()) return { corruptControl: true };
   if (
-    !versioned &&
-    ((control.version !== undefined && control.version !== 1) ||
-      !["stopped", "unconfirmed"].includes(String(control.state)))
+    control.version !== 4 ||
+    typeof control.stoppedByUser !== "boolean" ||
+    (control.hostUpdate != null && !updateReference(control.hostUpdate))
   )
-    return invalid;
-  if (control.home !== home) return { foreignControl: true };
-  if (control.state === "unconfirmed") return { blockedControl: true };
-  if (!versioned && (control.references !== undefined || control.hostUpdate != null))
-    return invalid;
-  if (control.hostUpdate != null && !updateReference(control.hostUpdate)) return invalid;
-  let stoppedByUser = control.state === "stopped";
-  const references = [];
-  const entries = versioned ? control.references : [];
-  if (!Array.isArray(entries)) return invalid;
-  const ids = new Set();
-  for (const item of entries) {
-    if (!record(item) || ids.has(item.requestId)) return invalid;
-    ids.add(item.requestId);
-    if (item.kind !== "stopDesktop" && item.kind !== "updateDesktop") {
-      if (!(hostReference(item) || (reference(item) && kind(item.kind)))) return invalid;
-      references.push(item);
-      continue;
-    }
-    const original = {
-      ...item,
-      kind: "originalRequest",
-      originalKind: item.kind,
-      afterExit: item.kind === "stopDesktop" ? "stayStopped" : "release",
-    };
-    if (!reference(original)) return invalid;
-    const receipt = await readOfflineDesktopReceipt(home, original, backend.options.hostHome).catch(
-      () => null,
-    );
-    if (receipt?.phase === "blocked") continue;
-    if (receipt?.phase === "completed") stoppedByUser ||= original.afterExit === "stayStopped";
-    else references.push(original);
+    return { corruptControl: true };
+  const references = readReferences(control.references);
+  const update = control.hostUpdate;
+  if (
+    updateReference(update) &&
+    references.some((ref) => ref.requestId.toLowerCase() === update.requestId.toLowerCase())
+  )
+    return { corruptControl: true };
+  return control.home === home ? control : { foreignControl: true };
+}
+
+/** @param {string} path @param {string} home @returns {Promise<Record<string,unknown>|null>} */
+async function readControlV4(path, home) {
+  try {
+    const value = await readControlJson(path);
+    if (!record(value)) return { corruptControl: true };
+    return decodeControlV4(value, await realpath(home).catch(() => home));
+  } catch (error) {
+    return desktopError(error).code === "ENOENT" ? null : { corruptControl: true };
   }
-  const imported = {
-    version: 4,
-    home,
-    references,
-    hostUpdate: control.hostUpdate ?? null,
-    stoppedByUser,
-  };
-  await writeControl(backend.controlPath, imported, true);
-  return imported;
 }
 
 /** @param {string} home @param {Reference} reference @param {string} [hostHome] */
@@ -676,8 +641,7 @@ async function hostUpdate(request) {
   }
 }
 module.exports = {
-  readControlJson,
-  importControl,
+  readControlV4,
   hostUpdate,
   persistReferences,
   loadReferences,

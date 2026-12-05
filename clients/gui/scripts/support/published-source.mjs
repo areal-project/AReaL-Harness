@@ -8,7 +8,7 @@ const { GuiSourceSession } = require("@areal/client/gui-source");
 export async function attachPublishedGuiSource(client, { binary, home, source, user, config }) {
   const session = new GuiSourceSession({ binary, home, source, singletonHeld: true });
   try {
-    await session.publish({ deferCredentials: true });
+    await session.publish();
     assert.equal(session.client.hostId, client.hostId);
     assert.equal(session.client.generation, client.generation);
     const launch = await session.prepareNative(

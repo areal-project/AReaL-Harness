@@ -192,7 +192,7 @@ try {
   assert.equal(client.hello.backendIdentity, a.buildIdentity);
   const owner = new GuiSourceSession({ binary: a.binary, home, source, singletonHeld: true });
   try {
-    await owner.publish({ deferCredentials: true });
+    await owner.publish();
     slot = { kind: "providerCredential", sourceId: owner.sourceId, reference };
   } finally {
     owner.close();

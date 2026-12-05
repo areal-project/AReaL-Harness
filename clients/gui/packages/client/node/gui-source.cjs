@@ -518,8 +518,7 @@ class GuiSourceSession {
     this.environmentCredentials = result.configurationError ? undefined : credentials;
     return result.configurationError ? params : { ...params, environmentCredentials: credentials };
   }
-  /** @param {{deferCredentials?:boolean}} [options] */
-  async publish({ deferCredentials = false } = {}) {
+  async publish() {
     for (const path of Object.values(this.source))
       await mkdir(path, { recursive: true, mode: 0o700 });
     this.source = await canonicalSource(this.source);
@@ -527,47 +526,20 @@ class GuiSourceSession {
     this.client.requireCapability("scheduledActivation");
     this.client.requireCapability("scheduledPreparation");
     let state = await this.client.sourceState(this.source);
-    if (!state || (state.migration?.state === "pending" && this.options.singletonHeld)) {
+    if (!state) {
       if (!this.options.singletonHeld)
-        throw new Error("GUI source import requires the original singleton");
-      const adapter = new GuiSourceAdapter({
+        throw new Error("GUI source registration requires the original singleton");
+      await this.client.request("gui.registerSource", {
+        requestId: requestIdFor("gui.registerSource:" + JSON.stringify(this.source)),
+        expectedGeneration: this.client.generation,
         source: this.source,
-        hostHome: this.home,
-        encryption: this.options.encryption,
-        singletonHeld: true,
       });
-      const result = await adapter.import(requestIdFor(JSON.stringify(this.source)), {
-        publishOnly: deferCredentials,
-      });
-      if (result.kind !== "ready" && result.sourcePublished !== true) {
-        const reasons = new Set();
-        for (const blocker of Array.isArray(result.blockers) ? result.blockers : []) {
-          switch (blocker?.code) {
-            case "sourceGuardRequired":
-              reasons.add("请从持有原桌面单实例的应用恢复迁移。");
-              break;
-            case "credentialsRequired":
-              reasons.add("原凭据尚未完成导入，请检查凭据可用状态后重试。");
-              break;
-            case "legacyPending":
-              reasons.add("无法确认旧后台已完成清理，请先检查原任务和停止回执。");
-              break;
-            default:
-              reasons.add("无法确认迁移阻塞原因，请检查原后台状态。");
-          }
-        }
-        if (!reasons.size) reasons.add("无法确认迁移阻塞原因，请检查原后台状态。");
-        throw Object.assign(new Error(`GUI 数据迁移尚未完成。${[...reasons].join(" ")}`), {
-          code: "GUI_SOURCE_PENDING",
-          migration: result,
-        });
-      }
       state = await this.client.sourceState(this.source);
     }
     if (!state) throw new Error("Host source publication is unavailable");
     this.state = state;
     this.sourceId = state.sourceId;
-    this.migrationId = state.migrationId;
+    this.migrationId = state.migrationId ?? "";
   }
   /**
    * 延后接入既有旧代 Host 的只读路径：核对精确代际并复用已发布来源，不触发 connectOrStart、迁移或凭据写入。
@@ -585,12 +557,12 @@ class GuiSourceSession {
       throw new Error("Host source publication is unavailable for deferred attach");
     this.state = state;
     this.sourceId = state.sourceId;
-    this.migrationId = state.migrationId;
+    this.migrationId = state.migrationId ?? "";
   }
   /** @param {{deferCredentials?:boolean}} [options] */
   async init(options = {}) {
-    await this.publish(options);
-    if (!this.options.singletonHeld) return;
+    await this.publish();
+    if (!this.options.singletonHeld || !this.migrationId) return;
     const adapter = new GuiSourceAdapter({
       source: this.source,
       hostHome: this.home,

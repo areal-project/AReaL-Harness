@@ -35,7 +35,7 @@ macOS 打包态由 Electron 调用 `areal host handoff publish-snapshot`，将�
 | `host/stop.json` | Host `server.rs` | Host 级停止回执权威；桌面预检仅允许有界非阻塞读取本地 `stop.json`（禁止请求可能超过 `core/host/src/wire.rs` 1 MiB 帧上限的全量 `host.status`）。`{}`/`null` 或缺 `hostId`/`generation`/`state` 一律拒写新交接。 |
 | `host/service-run.json` | Host `service_run.rs` | 运行态与干净退出证明；`lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，不能用更早一代的 `clean` 证明当前代退出。 |
 | `host/desktop-build.json` | 桌面 `desktop-upgrade.cjs` | 当前认证 Host 构建指纹与 `settledHandoff` 证明；`generation` 与 `identity` 必须为非空字符串，损坏 JSON 或 `{}` 必须抛错并保留原文件。 |
-| `profile/service-control.json` | Electron Main `service-control.cjs` | 桌面主动发起的 `stopHost` / `stopDesktop` 引用；启动拦截与恢复投影必须共用 `classifyRecoveryState()` 单一优先级，确认动作必须绑定原 `recovery.requestId`。 |
+| `profile/service-control.json` | Electron Main `service-control.cjs` | v4 记录保留主动停止意图、升级引用及桌面发起 `stopHost` 或 `stopDesktop` 时的原请求。早期格式、重复操作 ID 和损坏文件阻止启动并保留原字节。启动拦截与恢复投影必须共用 `classifyRecoveryState()` 单一优先级，确认动作必须绑定原 `recovery.requestId`。 |
 
 - **跨语言对齐锚点**：
   - 私有文件读取：`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`、普通文件 + 属主 + `0600` 权限、256 KiB 上限（Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `readPrivateJson`）。

@@ -11,6 +11,10 @@
 | **v4 是在用的控制文件**。`service-client.cjs::readControl` 调用 `service-control.cjs::importControl`。同一函数既校验 v4 的 home、stoppedByUser、hostUpdate、references，又将 v1/无版本、v2、v3 转成 v4；stopDesktop/updateDesktop 转为 originalRequest 并核对离线回执。 | 先抽出独立 v4 reader，保留私有文件有界读取、外来 home/损坏隔离、畸形引用拒绝、原代际、原请求、主动停止状态。用有效/损坏 v4、跨 home、离线 UNKNOWN 和重启验证。旧 v2/v3 转换还会拒绝重复 ID；v4 的 `readReferences` 当前只校验逐项形状。旧 reader 退出前，处理完旧控制文件及调度抑制依赖的原始证据。 |
 | **Host 交接与迁移尾项**。`handoff.rs::offline_block` 特判 v1 `host/desktop-upgrade.json` 的孤立引用；`handoff/store.rs` 读取旧账本。`migration.rs::Alias::submission_file` 用旧项目别名定位提交文件。`cloud.rs::legacy_pending` 读取 `cloud.json`，旧密文阻止空 Vault 被新配置覆盖，Main 的 `cloud.import` 带原文摘要。 | 逐项迁移 v1 账本、旧别名的 pending/outcome、Cloud 凭据到相应所有者；核对原 stop ID、hostId、generation、文件摘要及 Vault revision。覆盖未受理、已完成、未知、锁定 Vault 和导入中断。只在原记录得到权威结算后删除旧格式例外，保留现行离线双锁、明确拒绝的核对和原回执读取。 |
 
+### Step 1 实施结果
+
+新 profile 经 `gui.registerSource` 发布。已迁移来源沿用原回执，待处理的凭据按原 `migrationId` 继续交接。Host 在 `writer.lock` 内冻结旧 Relay 写者，复制原数据库和 WAL，持久记录目标目录。Electron 读取 v4 控制文件时拒绝旧格式或重复请求 ID。离线缺少原停止回执时保留 UNKNOWN。Cloud 的零修订槽遇到未确认密文时阻止写入，保留原文件。手写生产 CommonJS 上限收紧为 103。
+
 ## Step 2–3 的桌面入口
 
 下表 R/M/T 为静态调用表达式数。取 Git 跟踪的 GUI JS/TS，排除 `generated/`、`vendor/`、`build/`、`dist/`；R 为 `renderer/src`，M 为 `app/src`，T 为 GUI 内 `.test`/`.spec` 及 `scripts/` 的测试与工具。按 TypeScript AST 计数：一次调用前两个实参中出现同名字符串或对象的字面量 `operation` 即计一次，含校验和测试调用。动态参数、分支比较和变量别名需沿表中分派点追踪，0 表示此口径未命中。bridge 三行另按实际 `.command()` 等成员调用计数，M 单列对应 `handleDesktopIpc` 注册。数字用于定位源码，不能推算运行频率。

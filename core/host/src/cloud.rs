@@ -89,60 +89,6 @@ impl Cloud {
             value["value"].clone(),
         ))
     }
-    // 过渡：到 0.2.0 删（Cloud 旧密文一次导入完成后移除）。
-    fn legacy_pending(host: &Host, source: &str) -> Result<bool> {
-        let path = library_store::source_home(host, source)?.join("cloud.json");
-        let Some(bytes) = areal_local_service::storage::read_bytes(&path)? else {
-            return Ok(false);
-        };
-        ensure!(bytes.len() <= 1024 * 1024, "LIMIT_EXCEEDED");
-        let value: Value = serde_json::from_slice(&bytes)?;
-        Ok(value["secret"]
-            .as_str()
-            .is_some_and(|secret| !secret.is_empty()))
-    }
-    pub(super) async fn import(
-        &self,
-        host: &Rc<Host>,
-        source: &str,
-        request: &Value,
-    ) -> Result<Value> {
-        let _: areal_protocol::host::LocalDesktopCloudImportParams =
-            serde_json::from_value(request.clone()).context("INVALID_PARAMS")?;
-        let request_id = request["requestId"].as_str().context("INVALID_PARAMS")?;
-        crate::wire::request_id(request_id)?;
-        let (revision, current) = self.current(host, source).await?;
-        if revision > 0 {
-            return public(&current);
-        }
-        let home = library_store::source_home(host, source)?;
-        let raw = crate::schedule_resources::bounded(&home.join("cloud.json"), 1024 * 1024)?;
-        ensure!(
-            raw.len() <= 1024 * 1024
-                && request["sourceDigest"] == areal_local_service::storage::digest(raw.as_bytes()),
-            "SOURCE_CHANGED"
-        );
-        let original: Value = serde_json::from_str(&raw)?;
-        ensure!(
-            original["secret"]
-                .as_str()
-                .is_some_and(|value| !value.is_empty()),
-            "CLOUD_IMPORT_REQUIRED"
-        );
-        let base = service_url(
-            original["baseURL"]
-                .as_str()
-                .context("invalid Cloud import target")?,
-        )?;
-        let secret = request["token"].as_str().context("INVALID_PARAMS")?;
-        token(secret)?;
-        let value = json!({"baseURL":base,"token":secret});
-        let result=host.migration.vault.dispatch_async("vault.replace",json!({"requestId":request_id,"expectedGeneration":host.identity.generation,"slot":Slot::CloudAccount{source_id:source.into()},"expectedRevision":0,"value":value}),&host.identity.generation,&host.migration).await?;
-        settled(&result)?;
-        host.schedules.connections.prune_cloud_revisions(host);
-        public(&value)
-    }
-
     pub(super) async fn attach(
         &self,
         host: &Rc<Host>,
@@ -267,15 +213,12 @@ impl Cloud {
         );
         host.admission()?;
         let (revision, previous) = self.current(host, source).await?;
+        if revision == 0 {
+            crate::vault::ensure_cloud_account_resolved(&library_store::source_home(
+                host, source,
+            )?)?;
+        }
         if operation == "status" {
-            // 过渡：到 0.2.0 删（旧 Cloud 导入完成后移除此检查）。
-            ensure!(
-                !previous.is_null() || !Self::legacy_pending(host, source)?,
-                crate::wire::error(
-                    "CLOUD_IMPORT_REQUIRED",
-                    "旧 Cloud 凭据尚待本机解密导入，原记录已保留"
-                )
-            );
             return public(&previous);
         }
         let base = service_url(request["baseURL"].as_str().context("INVALID_PARAMS")?)?;

@@ -283,7 +283,7 @@ export function recoverySettings(failure: RecoveryFailure): RecoveryNotice["sett
   if (
     code === "CLOUD_NOT_CONFIGURED" ||
     code === "CLOUD_AUTH_REJECTED" ||
-    code === "CLOUD_IMPORT_REQUIRED"
+    code === "CLOUD_ACCOUNT_UNRESOLVED"
   )
     return "Cloud";
   const reason = reasonAndCode(failure);

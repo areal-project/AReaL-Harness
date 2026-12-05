@@ -156,7 +156,7 @@ export async function startWebWorkbenchHost({
         ? { id: "areal-standard", revision: "v2" }
         : undefined;
   try {
-    await session.publish({ deferCredentials: true });
+    await session.publish();
     const launch = await session.prepareNative(
       {
         binary,

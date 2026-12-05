@@ -1456,6 +1456,12 @@ impl Host {
     ) -> Result<Value> {
         self.validate_client_state(method, &params)?;
         match method {
+            "gui.registerSource" => {
+                let input: crate::migration::Import = serde_json::from_value(params)?;
+                let result = self.migration.register_source(input)?;
+                self.changed();
+                Ok(result)
+            }
             "gui.source" => {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]

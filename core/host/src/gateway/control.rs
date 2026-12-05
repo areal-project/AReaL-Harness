@@ -1096,11 +1096,11 @@ impl Host {
         }
 
         if operation == "relayServiceStartLocal" {
-            let legacy_home = self.local_relay_source(&input.source_id)?;
+            let source_store = self.local_relay_source(&input.source_id)?;
             let result = self
                 .gateway
                 .local_relay
-                .start(&self.home, &self.bin, &config, legacy_home.as_deref())
+                .start(&self.home, &self.bin, &config, source_store.as_ref())
                 .await;
             self.changed();
             result?;

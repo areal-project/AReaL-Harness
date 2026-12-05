@@ -33,7 +33,7 @@ export const ERROR_CODES = {
   CLOUD_DISCONNECTED: { action: "reconnect", retryable: true },
   CLOUD_CONNECTION_CLOSED: { action: "reconnect", retryable: true },
   CLOUD_UNSUPPORTED_SESSION: { action: "none", retryable: false },
-  CLOUD_IMPORT_REQUIRED: { action: "openSettings", retryable: false },
+  CLOUD_ACCOUNT_UNRESOLVED: { action: "openSettings", retryable: false },
   SOURCE_CHANGED: { action: "refresh", retryable: false },
   CONFLICT: { action: "none", retryable: false },
   RESYNC_REQUIRED: { action: "refresh", retryable: false },

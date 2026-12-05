@@ -425,7 +425,6 @@ class HostClient {
   }
   /** @param {import('../src/protocol.js').Source} source */
   sourceState(source) {
-    this.requireCapability("guiImport");
     return this.request("gui.source", { source });
   }
   listProjects() {

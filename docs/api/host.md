@@ -195,7 +195,7 @@ GUI 的 `LaunchInputs.schedulePreparation` 显式选择 `managed` 或 `external`
 
 ## 停止回执与部分结算
 
-本机 Relay 纳入 `HostStopReceipt.localRelay` 的结算。该字段的 `state` 为 `acceptedPending`、`settlementIncomplete` 或 `completed`；后者要求服务关闭、受监督子进程退出及旧 Desktop 持锁进程退出。项目全部完成仍不足以结算尚未退出的 Relay。旧回执缺少此字段时保留原语义。
+本机 Relay 纳入 `HostStopReceipt.localRelay` 的结算。该字段的 `state` 为 `acceptedPending`、`settlementIncomplete` 或 `completed`；后者要求服务关闭、受监督子进程退出并释放 writer 锁。项目全部完成仍不足以结算尚未退出的 Relay。旧回执缺少此字段时保留原语义。
 
 Host 换代后，没有原子进程退出证明的未完成 Relay 目标保持 `settlementIncomplete`。新 Host 没有子进程句柄或观察到锁已释放，均不构成原请求成功结算；已经持久化的 `completed` 保留。
 
@@ -236,7 +236,8 @@ GUI 根目录中的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` �
 | 方法               | 请求 params                                                                   | result                                                                            |
 | ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `gui.attachSource` | `{source:GuiSource}`                                                          | 当前连接的来源 guard。                                                            |
-| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId,source,bindings,credentials}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
+| `gui.registerSource` | `{requestId,expectedGeneration,source:GuiSource}` | 为新 profile 持久登记 `sourceId`。重试使用原请求 ID 和来源。 |
+| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId?,source,bindings,credentials}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
 | `gui.import`       | `{requestId,expectedGeneration,source:GuiSource}`                             | 来源迁移状态，包括 `migrationId`、待提交秘密与已完成导入回执。                    |
 | `gui.importStatus` | `{migrationId}`                                                               | 原迁移状态，不推进来源写入。                                                      |
 | `gui.importSecret` | `{requestId,expectedGeneration,migrationId,slot,sourceDigest,value}`          | 密钥库写入并读回核验后的回执。`slot` 必须来自原 manifest，秘密不进入操作日志。    |
@@ -293,7 +294,7 @@ macOS 退役预检读取原 vault entry 时禁止弹出 Keychain 交互；需要
 | `remote.gateway.control` | `{requestId,expectedGeneration,sourceId,request,assetRoot?}` | 沿用本机 `RemoteRequest` 与响应形状；配对二维码由 GUI Main 生成。 |
 | `remote.gateway.replace` | `{requestId,expectedGeneration,expectedRevision,sourceId,config}` | 沿用 `remote.replace` 的持久回执与 CAS 语义。 |
 
-本机 Relay 控制沿用 `relayServiceStartLocal`、`relayServiceStopLocal` 及 `relayUse`（含 `origin`）。原请求回执的 `completed` 证明配置意图已保存，不能单独证明监听就绪或子进程退出；实际阶段读取 `RemoteStatus.relayService.local`。`relayUse` 只选择已登记 profile，本机 profile 必须已由 Host 运行，外部 profile 仍要求 HTTPS。包内运行时不可用时报告启动失败，不查找系统 Node。旧 Store 只从已提交的迁移来源取得，核对原导入配置及源文件隔离标记，并持有旧 Desktop 单实例锁；原本机 Store 丢失时拒绝以空 Store 替代。
+本机 Relay 控制沿用 `relayServiceStartLocal`、`relayServiceStopLocal` 及 `relayUse`（含 `origin`）。原请求回执的 `completed` 证明配置意图已保存，不能单独证明监听就绪或子进程退出；实际阶段读取 `RemoteStatus.relayService.local`。`relayUse` 只选择已登记 profile，本机 profile 必须已由 Host 运行，外部 profile 仍要求 HTTPS。包内运行时不可用时报告启动失败，不查找系统 Node。Host 在 `writer.lock` 内核验原来源标记，持久占住原桌面、服务及管理写者的锁。完整数据库与接管回执在 `host/local-relay` 落盘后才启动 runner。缺少原库时阻止接管。
 
 本机 Relay 优先使用局域网接口的私有 IPv4 或 IPv6 地址，其次使用 VPN 接口的私有地址。虚拟机和容器网桥不作为配对入口。保存的地址失效后，重新开启内网连接并生成新邀请即可，已有设备身份和授权会保留。
 
@@ -378,7 +379,7 @@ journal 快照为 `{version:1,pending:object[],outcomes:object}`，保留条目�
 
 ## 固定凭据槽
 
-`credentialVault` 只服务已发布 GUI 来源。槽位为 `{kind:"providerCredential",sourceId,reference}`、`{kind:"subscriptionAccount",sourceId,providerId}` 、`{kind:"subscriptionTransport",sourceId}` 或 `{kind:"cloudAccount",sourceId}`。`reference` 使用原 `AREAL_CREDENTIAL_*` 名称。不同来源的同名引用独立。Cloud 槽把服务地址与 token 保存在同一修订中，设置页只接收地址和是否已配置；连接时 Host 校验目标与原凭据修订，再发布远端 lease。旧 `cloud.json` 的一次解密导入由 Main 原生适配器执行，Host 校验原字节摘要且不覆盖已初始化槽，原密文保留。Remote 身份仍归 `remote.read/replace`；通过 vault 访问 `remoteIdentity` 返回 `remoteStateRequired`。
+`credentialVault` 只服务已发布 GUI 来源。槽位为 `{kind:"providerCredential",sourceId,reference}`、`{kind:"subscriptionAccount",sourceId,providerId}` 、`{kind:"subscriptionTransport",sourceId}` 或 `{kind:"cloudAccount",sourceId}`。`reference` 使用原 `AREAL_CREDENTIAL_*` 名称。不同来源的同名引用独立。Cloud 槽把服务地址与 token 保存在同一修订中，设置页只接收地址和是否已配置；连接时 Host 校验目标与原凭据修订，再发布远端 lease。Vault 修订为零且 `cloud.json` 仍含密文时，Host 阻止 Cloud 配置读写。用户确认并归档原文件后可重新配置。Remote 身份仍归 `remote.read/replace`；通过 vault 访问 `remoteIdentity` 返回 `remoteStateRequired`。
 
 | 方法            | 请求 params                                                  | result                                                                                                          |
 | --------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |

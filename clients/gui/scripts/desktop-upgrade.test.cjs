@@ -186,7 +186,7 @@ test("old stop is dispatched once and a reopened desktop completes the authentic
   const reuse = await ensureDesktopHost(f.client, f.options);
   await reuse();
   assert.equal((await ledger(f)).attached.settledHandoff.requestId, id);
-  // 新界面导入缺回执的旧引用后，只附着这一代 Host；健康项目仍可登记。
+  // 恢复 v4 原请求时只附着对应 Host，缺失回执仍允许登记健康项目。
   const beforeImport = await ledger(f);
   const original = {
     kind: "updateDesktop",
@@ -199,7 +199,20 @@ test("old stop is dispatched once and a reopened desktop completes the authentic
   const reopened = new SharedCoreBackend({ ...options, app: { getPath: () => profile } });
   await writeFile(
     reopened.controlPath,
-    JSON.stringify({ version: 3, home: await realpath(core), references: [original] }),
+    JSON.stringify({
+      version: 4,
+      home: await realpath(core),
+      stoppedByUser: false,
+      references: [
+        {
+          ...original,
+          kind: "originalRequest",
+          originalKind: "updateDesktop",
+          afterExit: "release",
+        },
+      ],
+    }),
+    { mode: 0o600 },
   );
   try {
     await reopened.init({ automatic: true });
@@ -270,7 +283,7 @@ test("closed confirmation cannot stop a newly discovered generation", async (t) 
   );
   assert.deepEqual(await stops(f), []);
 });
-test("offline release requires the original legacy reference and preserves imported build evidence", async () => {
+test("offline handoff preserves an orphaned original request across attempted release", async () => {
   const home = await trackedMkdtemp(join(tmpdir(), "ahu-"));
   const host = join(home, "host");
   await mkdir(host, { mode: 0o700 });
@@ -289,14 +302,11 @@ test("offline release requires the original legacy reference and preserves impor
     }),
     { mode: 0o600 },
   );
-  assert.deepEqual(await inspectOfflineDesktopHandoff(home, { binary }), p);
-  await assert.rejects(
-    clearOfflineDesktopHandoff(home, { ...p, requestId: randomUUID() }, { binary }),
-    { code: "DESKTOP_HANDOFF_CHANGED" },
-  );
-  await clearOfflineDesktopHandoff(home, p, { binary });
-  assert.equal((await ledger({ home })).attached.identity, build.identity);
   assert.equal(await inspectOfflineDesktopHandoff(home, { binary }), null);
+  await assert.rejects(clearOfflineDesktopHandoff(home, p, { binary }), {
+    code: "DESKTOP_HANDOFF_CHANGED",
+  });
+  assert.equal((await ledger({ home })).requestId, p.requestId);
   await rm(home, { recursive: true });
 });
 for (const claimedByCli of [false, true]) {
@@ -373,4 +383,86 @@ test("desktop refusal settlement matches the Host lifecycle vectors", () => {
   for (const row of vectors.settledRefusal) {
     assert.equal(isSettledHostRefusal(row.receipt), row.expected, row.name);
   }
+});
+
+test("fresh profiles retain separate sources and project bindings across Host restart", async (t) => {
+  const f = await fixture(t);
+  const { GuiSourceSession, requestIdFor } = require("../packages/client/node/gui-source.cjs");
+  const sessions = ["first", "second"].map(
+    (name) =>
+      new GuiSourceSession({
+        binary,
+        home: f.home,
+        singletonHeld: true,
+        source: {
+          profile: join(f.home, name, "profile"),
+          coreHome: join(f.home, name, "core"),
+          legacyServiceHome: f.home,
+        },
+      }),
+  );
+  t.after(() => sessions.forEach((session) => session.close()));
+  for (const session of sessions) {
+    await session.init();
+    assert.equal(session.migrationId, "");
+    const id = requestIdFor("gui.registerSource:" + JSON.stringify(session.source));
+    const registered = await session.client.request("gui.registerSource", {
+      requestId: id,
+      expectedGeneration: session.client.generation,
+      source: session.source,
+    });
+    assert.equal(registered.sourceId, session.sourceId);
+    assert.equal((await session.client.operation(id)).operation.method, "gui.registerSource");
+  }
+  const [first, second] = sessions;
+  const ids = sessions.map((session) => session.sourceId);
+  assert.notEqual(ids[0], ids[1]);
+  const alias = "a".repeat(24);
+  const workspace = join(f.home, "workspace");
+  await mkdir(workspace);
+  await first.client.registerProject(randomUUID(), {
+    projectId: alias,
+    workspace,
+    dataDir: join(first.source.coreHome, alias, "state"),
+    source: { kind: "gui", profile: first.source.profile, legacyProjectId: alias },
+    defaultBinding: true,
+  });
+  assert.equal((await first.client.sourceState(first.source)).bindings[0].projectId, alias);
+  assert.deepEqual((await second.client.sourceState(second.source)).bindings, []);
+  const stop = await first.client.stop(randomUUID(), first.client.generation, "cancel");
+  assert.equal(stop.state, "completed");
+  sessions.forEach((session) => session.close());
+  await waitFor(() => !alive(f.original.pid), "original Host survived stop");
+  for (const [index, session] of sessions.entries()) {
+    await session.init();
+    assert.equal(session.sourceId, ids[index]);
+    assert.deepEqual(
+      session.state.bindings.map((binding) => binding.projectId),
+      index === 0 ? [alias] : [],
+    );
+  }
+});
+
+test("v4 reader distinguishes missing records from loose, oversized, linked and FIFO records", async (t) => {
+  const { readControlV4 } = require("../app/src/core/service-control.cjs");
+  const fs = require("node:fs/promises");
+  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "control-v4-")));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const file = join(home, "control.json");
+  const value = { version: 4, home, stoppedByUser: true, references: [] };
+  assert.equal(await readControlV4(file, home), null);
+  await writeFile(file, JSON.stringify(value), { mode: 0o600 });
+  assert.deepEqual(await readControlV4(file, home), value);
+  assert.deepEqual(await readControlV4(file, join(home, "other")), { foreignControl: true });
+  const link = join(home, "link");
+  await fs.symlink(file, link);
+  assert.deepEqual(await readControlV4(link, home), { corruptControl: true });
+  await fs.chmod(file, 0o644);
+  assert.deepEqual(await readControlV4(file, home), { corruptControl: true });
+  await fs.chmod(file, 0o600);
+  await fs.truncate(file, 64 * 1024 * 1024 + 1);
+  assert.deepEqual(await readControlV4(file, home), { corruptControl: true });
+  const fifo = join(home, "fifo");
+  require("node:child_process").execFileSync("mkfifo", [fifo]);
+  assert.deepEqual(await readControlV4(fifo, home), { corruptControl: true });
 });

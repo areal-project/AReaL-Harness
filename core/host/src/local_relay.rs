@@ -1,9 +1,11 @@
+pub(crate) mod takeover;
 use anyhow::{Context, Result, ensure};
 use areal_local_service::{
     native_process::{TrustedChild, TrustedCommand},
     storage,
 };
 use base64::Engine;
+#[cfg(test)]
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,8 +37,6 @@ pub(crate) struct LocalRelay {
 struct Inner {
     bundle: Option<Bundle>,
     running: Option<Running>,
-    guard: Option<TrustedChild>,
-    guard_lost: bool,
     phase: String,
     address: String,
     version: String,
@@ -555,12 +555,11 @@ impl LocalRelay {
         home: &Path,
         bin: &Path,
         config: &Value,
-        legacy_home: Option<&Path>,
+        source: Option<&takeover::Source>,
     ) -> Result<()> {
         let mut inner = self.inner.lock().await;
         ensure!(!self.stopping.get(), "Host is stopping");
         ensure!(!inner.unresolved, "local Relay cleanup unconfirmed");
-        ensure!(!inner.guard_lost, "legacy Relay guard exited");
         let origin = local_origin(config)?;
         let address = origin.origin().ascii_serialization();
         if let Some(running) = &mut inner.running {
@@ -602,7 +601,7 @@ impl LocalRelay {
         inner.phase = "starting".into();
         inner.address = address.clone();
         self.publish(&inner);
-        let startup = start_runners(&mut inner, home, bin, config, legacy_home, &origin).await;
+        let startup = start_runners(&mut inner, home, bin, config, source, &origin).await;
         let result = match startup {
             Ok(version) => {
                 inner.phase = "running".into();
@@ -645,22 +644,12 @@ impl LocalRelay {
     pub(crate) async fn block_source(&self) {
         let mut inner = self.inner.lock().await;
         let _ = close(&mut inner).await;
-        inner.guard_lost = true;
         inner.phase = "failed".into();
         inner.diagnostic = "旧本机 Relay 来源隔离已失效；需核查原迁移记录".into();
         self.publish(&inner);
     }
     pub(crate) async fn poll(&self) -> Result<()> {
         let mut inner = self.inner.lock().await;
-        if let Some(guard) = inner.guard.as_mut()
-            && guard.try_wait()?.is_some()
-        {
-            inner.guard = None;
-            inner.guard_lost = true;
-            let _ = close(&mut inner).await;
-            inner.phase = "failed".into();
-            inner.diagnostic = "旧本机 Relay 独占保护已退出；已停止本机入口".into();
-        }
         if let Some(running) = inner.running.as_mut()
             && let Some(status) = running.child.try_wait()?
         {
@@ -679,7 +668,7 @@ async fn start_runners(
     home: &Path,
     bin: &Path,
     config: &Value,
-    legacy_home: Option<&Path>,
+    source: Option<&takeover::Source>,
     origin: &url::Url,
 ) -> Result<String> {
     let address = origin.origin().ascii_serialization();
@@ -688,56 +677,10 @@ async fn start_runners(
     }
     let bundle = inner.bundle.as_ref().unwrap().clone();
     let directory = home.join("host/local-relay");
-    storage::private_dir(&directory)?;
-    let data = legacy_home
-        .map(|home| home.join("relay-service/local"))
-        .unwrap_or_else(|| directory.join("data"));
-    storage::private_dir(&data)?;
-    let lease = storage::open_private(&directory.join("writer.lock"), true)?;
-    lease
-        .try_lock_exclusive()
-        .context("local Relay writer is still owned")?;
-    if let Some(legacy_home) = legacy_home {
-        let legacy_home = legacy_home.canonicalize()?;
-        let (reader, writer) = UnixStream::pair()?;
-        reader.set_nonblocking(true)?;
-        let mut command = TrustedCommand::supervised(&bundle.runtime, &[])?;
-        command
-            .arg(format!(
-                "--areal-relay-legacy-guard={}",
-                legacy_home.display()
-            ))
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home)
-            .env("TMPDIR", std::env::temp_dir())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(OwnedFd::from(writer)))
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true);
-        inner.guard = Some(command.spawn().await?);
-        let guard = inner.guard.as_mut().unwrap();
-        let ready = async {
-            let mut line = String::new();
-            BufReader::new(tokio::net::UnixStream::from_std(reader)?)
-                .take(4096)
-                .read_line(&mut line)
-                .await?;
-            ensure!(
-                serde_json::from_str::<Value>(&line)?
-                    == json!({"kind":"ready","coreHome":legacy_home,"pid":guard.id()}),
-                "legacy Relay guard readiness mismatch"
-            );
-            ensure!(
-                guard.try_wait()?.is_none(),
-                "legacy Relay guard exited before readiness"
-            );
-            Ok::<_, anyhow::Error>(())
-        };
-        tokio::time::timeout(Duration::from_secs(20), ready)
-            .await
-            .context("legacy Relay guard timed out")??;
-    }
+    let source = source.cloned();
+    let target = directory.clone();
+    let (lease, data) =
+        tokio::task::spawn_blocking(move || takeover::acquire(&target, source.as_ref())).await??;
     let (reader, writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     let mut command = TrustedCommand::supervised(&bundle.runtime, &[lease.as_raw_fd()])?;
@@ -832,12 +775,6 @@ async fn start_runners(
     tokio::time::timeout(Duration::from_secs(20), ready)
         .await
         .context("local Relay readiness timed out")??;
-    if let Some(guard) = inner.guard.as_mut() {
-        ensure!(
-            guard.try_wait()?.is_none(),
-            "legacy Relay guard exited during startup"
-        );
-    }
     Ok::<_, anyhow::Error>(bundle.version)
 }
 
@@ -849,14 +786,6 @@ async fn close(inner: &mut Inner) -> Result<()> {
             .context("local Relay cleanup timed out")??;
         inner.running = None;
         inner.unresolved = !status.success();
-    }
-    if let Some(guard) = inner.guard.as_mut() {
-        guard.stdin.take();
-        let status = tokio::time::timeout(Duration::from_secs(20), guard.wait())
-            .await
-            .context("legacy Relay guard cleanup timed out")??;
-        inner.guard = None;
-        inner.unresolved |= !status.success();
     }
     ensure!(!inner.unresolved, "local Relay cleanup unconfirmed");
     Ok(())
@@ -1014,50 +943,6 @@ mod tests {
         assert!(relay.stop().await.is_err());
         assert!(relay.stop().await.is_err());
         assert!(relay.inner.lock().await.unresolved);
-    }
-
-    #[tokio::test]
-    async fn legacy_guard_is_released_only_after_relay_cleanup() {
-        let (relay, directory) = running("while read line; do :; done; : > \"$MARKER\"").await;
-        let mut guard = TrustedCommand::supervised(Path::new("/bin/sh"), &[]).unwrap();
-        guard
-            .args(["-c", "while read line; do :; done; test -f \"$MARKER\""])
-            .env_clear()
-            .env("MARKER", directory.path().join("relay-closed"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        relay.inner.lock().await.guard = Some(guard.spawn().await.unwrap());
-        relay.stop().await.unwrap();
-        assert!(directory.path().join("relay-closed").is_file());
-        assert!(relay.inner.lock().await.guard.is_none());
-    }
-
-    #[tokio::test]
-    async fn lost_legacy_guard_stops_relay_and_blocks_automatic_reopen() {
-        let (relay, directory) = running("while read line; do :; done; : > \"$MARKER\"").await;
-        let mut guard = TrustedCommand::supervised(Path::new("/bin/sh"), &[]).unwrap();
-        guard
-            .args(["-c", "exit 0"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let mut guard = guard.spawn().await.unwrap();
-        guard.wait().await.unwrap();
-        relay.inner.lock().await.guard = Some(guard);
-        relay.poll().await.unwrap();
-        assert!(directory.path().join("relay-closed").is_file());
-        assert!(relay.inner.lock().await.running.is_none());
-        let error = relay
-            .start(
-                directory.path(),
-                Path::new("/not-a-runtime"),
-                &json!({}),
-                None,
-            )
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("legacy Relay guard exited"));
     }
 
     #[tokio::test]

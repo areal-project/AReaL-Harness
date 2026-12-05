@@ -242,7 +242,7 @@ test("corrupt service-control.json (including {}) blocks init, submitHostStop, a
     await fs.mkdir(userData, { recursive: true });
     await fs.mkdir(home, { recursive: true });
     const controlPath = path.join(userData, "service-control.json");
-    await fs.writeFile(controlPath, "{}");
+    await fs.writeFile(controlPath, "{}", { mode: 0o600 });
 
     const backend = new SharedCoreBackend({
       app: /** @type {any} */ ({ getPath: () => userData, getVersion: () => "0.1.20" }),
@@ -272,7 +272,12 @@ test("corrupt service-control.json (including {}) blocks init, submitHostStop, a
     assert.equal((await backend.readControl())?.corruptControl, true);
 
     // 合法的他目录记录必须被识别为 foreignControl，且带引用的 persistReferences 不得覆盖原文件。
-    const validForeign = JSON.stringify({ home: "/var/other-home", state: "stopped" });
+    const validForeign = JSON.stringify({
+      version: 4,
+      home: "/var/other-home",
+      stoppedByUser: true,
+      references: [],
+    });
     await fs.writeFile(controlPath, validForeign);
     assert.equal((await backend.readControl())?.foreignControl, true);
     backend.hostReferences.set("11111111-1111-4111-8111-111111111111", {

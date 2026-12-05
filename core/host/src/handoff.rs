@@ -328,11 +328,9 @@ fn original_disk(home: &Path, id: Uuid) -> Result<Option<Value>> {
         None => snapshot,
     })
 }
-fn offline_block(home: &Path, handoff: &Active, receipt: Option<&Value>) -> Result<Value> {
+fn offline_block(handoff: &Active, receipt: Option<&Value>) -> Result<Value> {
     let proof = handoff.proof().context("missing original stop")?;
-    // 旧桌面留下的孤立引用可由用户在离线双锁内解除。当前协议的未知准入只允许核对。
-    let old = storage::read::<Value>(&home.join("host/desktop-upgrade.json"))?["version"] == 1;
-    if (old && receipt.is_none()) || receipt.is_some_and(crate::server::settled_refusal) {
+    if receipt.is_some_and(crate::server::settled_refusal) {
         return Ok(offline_decision(&proof));
     }
     Ok(pending(
@@ -399,7 +397,7 @@ async fn reconcile_stop(
         if host_lock(home)?.is_none() {
             return Ok(Some(pending(phase, handoff.proof(), receipt.as_ref())));
         }
-        return offline_block(home, handoff, receipt.as_ref()).map(Some);
+        return offline_block(handoff, receipt.as_ref()).map(Some);
     };
     let observed = target(client.identity())?;
     if observed.host_id == handoff.original_host_id
@@ -794,7 +792,7 @@ fn offline(home: &Path, expected: Option<&Proof>) -> Result<Value> {
         ensure!(expected.is_none(), "DESKTOP_HANDOFF_CHANGED");
         return Ok(json!({"status":"none"}));
     }
-    let result = offline_block(home, handoff, receipt.as_ref())?;
+    let result = offline_block(handoff, receipt.as_ref())?;
     if let Some(expected) = expected {
         ensure!(
             *expected == proof && result["status"] == "decision",

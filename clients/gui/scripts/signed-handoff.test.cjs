@@ -223,7 +223,7 @@ test(
       },
       singletonHeld: true,
     });
-    await source.publish({ deferCredentials: true });
+    await source.publish();
     source.close();
     // 把竞态发送的项目放在第一个停止目标，覆盖尚未停止其他项目的安全拒绝分支。
     const first = await project("0000");

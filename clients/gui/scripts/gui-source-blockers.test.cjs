@@ -43,45 +43,6 @@ test("native source preparation sends only configured environment credentials wi
   );
 });
 
-test("source migration reports safe actionable blockers without exposing source data", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "areal-source-blockers-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const owner = new GuiSourceSession({
-    binary: "/unused",
-    home: join(root, "host"),
-    singletonHeld: true,
-    source: {
-      profile: join(root, "profile"),
-      coreHome: join(root, "core"),
-      legacyServiceHome: join(root, "legacy"),
-    },
-  });
-  owner.client.connectOrStart = async () => {};
-  owner.client.requireCapability = () => {};
-  owner.client.sourceState = async () => null;
-  const original = GuiSourceAdapter.prototype.import;
-  t.after(() => {
-    GuiSourceAdapter.prototype.import = original;
-  });
-  for (const [code, expected] of [
-    ["sourceGuardRequired", /原.*单实例/],
-    ["credentialsRequired", /凭据/],
-    ["legacyPending", /旧后台/],
-    ["unrecognized", /无法确认/],
-  ]) {
-    GuiSourceAdapter.prototype.import = async () => ({
-      kind: "blocked",
-      blockers: [{ code, message: "SECRET_FIXTURE" }],
-    });
-    await assert.rejects(owner.init(), (error) => {
-      assert.equal(error.code, "GUI_SOURCE_PENDING");
-      assert.match(error.message, expected);
-      assert.doesNotMatch(error.message, /SECRET_FIXTURE|unrecognized/);
-      return true;
-    });
-  }
-});
-
 test("published source startup does not wait for credential handoff and close leaves the original task alive", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "areal-source-deferred-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -103,10 +64,9 @@ test("published source startup does not wait for credential handoff and close le
     credentials: { references: [], migratedConfigPaths: [] },
     migration: { state: "pending", pendingProjects: [] },
   };
-  let published = false;
   owner.client.connectOrStart = async () => {};
   owner.client.requireCapability = () => {};
-  owner.client.sourceState = async () => (published ? state : null);
+  owner.client.sourceState = async () => state;
   owner.client.listProjects = async () => ({ projects: [] });
   owner.client.status = async () => ({ projects: [] });
   let closed = false;
@@ -121,10 +81,6 @@ test("published source startup does not wait for credential handoff and close le
   const retirements = [];
   t.mock.method(GuiSourceAdapter.prototype, "import", async (id, options) => {
     imports.push({ id, options });
-    if (options?.publishOnly) {
-      published = true;
-      return { kind: "blocked", sourcePublished: true };
-    }
     await barrier;
     assert.equal(closed, true);
     return { kind: "ready", migrationId };
@@ -134,8 +90,8 @@ test("published source startup does not wait for credential handoff and close le
   });
   try {
     await owner.init({ deferCredentials: true });
-    assert.equal(imports.length, 2);
-    assert.equal(imports[1].id, migrationId);
+    assert.equal(imports.length, 1);
+    assert.equal(imports[0].id, migrationId);
     assert.equal(retirements.length, 0);
     const running = owner.migrating;
     owner.close();

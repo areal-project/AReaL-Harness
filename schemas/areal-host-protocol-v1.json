@@ -2800,7 +2800,6 @@
       },
       "required": [
         "sourceId",
-        "migrationId",
         "source",
         "bindings",
         "credentials"
@@ -12570,6 +12569,9 @@
         },
         {
           "$ref": "#/$defs/LocalHostStopStateRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalGuiRegisterSourceRequest"
         }
       ]
     },
@@ -12712,6 +12714,9 @@
         },
         {
           "$ref": "#/$defs/LocalHostStopStateResult"
+        },
+        {
+          "$ref": "#/$defs/LocalGuiRegisterSourceResult"
         }
       ]
     },
@@ -44982,27 +44987,6 @@
             },
             "call": {
               "type": "string",
-              "const": "cloud.import"
-            },
-            "params": {
-              "$ref": "#/$defs/LocalDesktopCloudImportParams"
-            }
-          },
-          "required": [
-            "attachmentId",
-            "call",
-            "params"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "attachmentId": {
-              "type": "string"
-            },
-            "call": {
-              "type": "string",
               "const": "cloud.configured.attach"
             },
             "params": {
@@ -50438,26 +50422,6 @@
       ],
       "additionalProperties": false
     },
-    "LocalDesktopCloudImportParams": {
-      "type": "object",
-      "properties": {
-        "requestId": {
-          "type": "string"
-        },
-        "sourceDigest": {
-          "type": "string"
-        },
-        "token": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "requestId",
-        "sourceDigest",
-        "token"
-      ],
-      "additionalProperties": false
-    },
     "LocalDesktopCloudConfiguredAttachParams": {
       "type": "object",
       "properties": {
@@ -52093,6 +52057,87 @@
           }
         }
       ]
+    },
+    "LocalGuiRegisterSourceRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "gui.registerSource"
+        },
+        "params": {
+          "$ref": "#/$defs/LocalGuiRegisterSourceParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "example",
+          "method": "gui.registerSource",
+          "params": {
+            "requestId": "11111111-1111-4111-8111-111111111111",
+            "expectedGeneration": "example",
+            "source": {
+              "profile": "example",
+              "coreHome": "example",
+              "legacyServiceHome": "example"
+            }
+          }
+        }
+      ]
+    },
+    "LocalGuiRegisterSourceParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedGeneration": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedGeneration",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "LocalGuiRegisterSourceResult": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "sourceId": "example"
+        }
+      ]
     }
   },
   "x-current": {
@@ -52433,6 +52478,11 @@
           "request": "#/$defs/LocalHandoffWaitRequest",
           "result": "#/$defs/EmptyParams",
           "source": "core/host/src/server.rs"
+        },
+        "gui.registerSource": {
+          "request": "#/$defs/LocalGuiRegisterSourceRequest",
+          "result": "#/$defs/LocalGuiRegisterSourceResult",
+          "source": "core/host/src/migration.rs"
         }
       },
       "framing": {

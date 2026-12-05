@@ -1256,7 +1256,7 @@ async fn run_local_relay(host: Rc<Host>) {
                         match host
                             .local_relay_source(snapshot["sourceId"].as_str().unwrap_or_default())
                         {
-                            Ok(legacy_home) => {
+                            Ok(source_store) => {
                                 match host
                                     .gateway
                                     .local_relay
@@ -1264,7 +1264,7 @@ async fn run_local_relay(host: Rc<Host>) {
                                         &host.home,
                                         &host.bin,
                                         &snapshot["config"],
-                                        legacy_home.as_deref(),
+                                        source_store.as_ref(),
                                     )
                                     .await
                                 {
@@ -1302,7 +1302,10 @@ async fn run_local_relay(host: Rc<Host>) {
     }
 }
 impl Host {
-    fn local_relay_source(&self, source: &str) -> Result<Option<PathBuf>> {
+    fn local_relay_source(
+        &self,
+        source: &str,
+    ) -> Result<Option<crate::local_relay::takeover::Source>> {
         self.migration.local_relay_home(source)
     }
 }

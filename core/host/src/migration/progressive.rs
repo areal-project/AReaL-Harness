@@ -18,7 +18,7 @@ impl Migration {
     }
 
     pub(super) fn source_ready(&self, r: &Record) -> Result<bool> {
-        if self.committed(r)?.is_some() {
+        if r.phase == Phase::Registered || self.committed(r)?.is_some() {
             return Ok(true);
         }
         let publication: Option<Publication> =

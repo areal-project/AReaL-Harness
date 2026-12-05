@@ -3,8 +3,7 @@
 const { commandSemantics, desktopError } = require("@areal/workbench/desktop-contract");
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const { createHash, randomUUID } = require("node:crypto");
-const { mkdir, open, realpath } = require("node:fs/promises");
-const { constants: fsConstants } = require("node:fs");
+const { mkdir, realpath } = require("node:fs/promises");
 const { join } = require("node:path");
 const { HostClient, executeHost } = require("@areal/client/node");
 const { hostUpdateReceipt } = require("@areal/workbench/desktop-contract/desktop-control");
@@ -528,25 +527,11 @@ class SharedCoreBackend {
     return join(this.app.getPath("userData"), "service-control.json");
   }
   readControl() {
-    return (this.controlRead ??= this.readControlFile().finally(() => {
-      this.controlRead = undefined;
-    }));
-  }
-  /** @returns {Promise<Record<string,unknown>|null>} */
-  async readControlFile() {
-    let control;
-    try {
-      control = await lifecycleControl.readControlJson(this.controlPath);
-    } catch (error) {
-      return desktopError(error).code === "ENOENT" ? null : { corruptControl: true };
-    }
-    try {
-      if (!record(control)) return { corruptControl: true };
-      const home = await realpath(this.home).catch(() => this.home);
-      return await lifecycleControl.importControl(this, control, home);
-    } catch {
-      return { corruptControl: true };
-    }
+    return (this.controlRead ??= lifecycleControl
+      .readControlV4(this.controlPath, this.home)
+      .finally(() => {
+        this.controlRead = undefined;
+      }));
   }
   assertDesktopAvailable() {
     if (this.controlIssue) throw this.controlIssue;
@@ -859,10 +844,6 @@ class SharedCoreBackend {
       this.connectionState = { state: "ready" };
       this.clearReconnect();
       this.reconnectAttempts = 0;
-      if (!completeUpgrade.deferred) {
-        // Cloud 导入未完成由该设置页显示，不能阻塞无关历史与已确认项目。
-        await this.importNativeCloud(source.sourceId).catch(() => {});
-      }
       this.lifecycleError = null;
       this.offlineHandoff = null;
       this.stayStoppedTarget = null;
@@ -936,62 +917,6 @@ class SharedCoreBackend {
       kind: /** @type {const} */ ("unresolved"),
       reason: "原后台操作仍待核对。",
     });
-  }
-  /** @param {string} sourceId @param {{isEncryptionAvailable:()=>boolean,decryptString:(value:Buffer)=>string,getSelectedStorageBackend?:()=>string}} [encryption] */
-  // 过渡：到 0.2.0 删（Cloud 旧密文一次导入完成后移除）。
-  async importNativeCloud(sourceId, encryption = require("electron").safeStorage) {
-    const epoch = this.nativeBrowserEpoch;
-    const current = () =>
-      epoch &&
-      this.nativeBrowserEpoch === epoch &&
-      this.nativeBrowserSource === sourceId &&
-      !this.disposed;
-    if (!current()) throw new Error("Cloud import source changed");
-    let file;
-    try {
-      file = await open(
-        join(this.home, "cloud.json"),
-        fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
-      );
-    } catch (error) {
-      if (record(error) && error.code === "ENOENT") return;
-      throw error;
-    }
-    let raw;
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Invalid Cloud import source");
-      const bytes = Buffer.alloc(1024 * 1024 + 1);
-      const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-      if (bytesRead > 1024 * 1024) throw new Error("Cloud import source exceeds limit");
-      raw = bytes.subarray(0, bytesRead);
-    } finally {
-      await file.close();
-    }
-    const value = JSON.parse(raw.toString("utf8"));
-    if (!record(value) || typeof value.secret !== "string" || !value.secret) return;
-    try {
-      await this.nativeBrowserCall("cloud.settings", { operation: "status" });
-      return;
-    } catch (error) {
-      if (!record(error) || error.code !== "CLOUD_IMPORT_REQUIRED") throw error;
-    }
-    if (!current()) throw new Error("Cloud import source changed");
-    if (
-      !encryption?.isEncryptionAvailable() ||
-      encryption.getSelectedStorageBackend?.() === "basic_text"
-    )
-      throw new Error("Cloud credential import requires unlocked system storage");
-    const token = encryption.decryptString(Buffer.from(value.secret, "base64"));
-    const sourceDigest = createHash("sha256").update(raw).digest("hex");
-    const identity = createHash("sha256")
-      .update(sourceId)
-      .update("\0")
-      .update(sourceDigest)
-      .digest("hex");
-    const requestId = `${identity.slice(0, 8)}-${identity.slice(8, 12)}-4${identity.slice(13, 16)}-a${identity.slice(17, 20)}-${identity.slice(20, 32)}`;
-    if (!current()) throw new Error("Cloud import source changed");
-    await this.nativeBrowserCall("cloud.import", { requestId, sourceDigest, token });
   }
   /** @param {string} path @returns {Promise<unknown>} */
   async addProject(path) {

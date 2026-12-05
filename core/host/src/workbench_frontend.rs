@@ -674,10 +674,6 @@ impl Connections {
                 let _: areal_protocol::host::LocalDesktopCloudSettingsParams =
                     serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
             }
-            "cloud.import" => {
-                let _: areal_protocol::host::LocalDesktopCloudImportParams =
-                    serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
-            }
             "cloud.configured.attach" => exact(input, &["sourceId", "baseURL"])?,
             "cloud.attach" => exact(input, &["sourceId", "baseURL", "token"])?,
             "workbench.utility" => {
@@ -799,14 +795,6 @@ impl Connections {
                 .workbench
                 .cloud
                 .settings(host, &source, input)
-                .await;
-        }
-        if call == "cloud.import" {
-            return host
-                .gateway
-                .workbench
-                .cloud
-                .import(host, &source, input)
                 .await;
         }
         if call == "cloud.attach" || call == "cloud.configured.attach" {

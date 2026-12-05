@@ -31,6 +31,7 @@ pub(crate) struct Source {
 }
 impl Source {
     fn canonical(mut self) -> Result<Self> {
+        let mut homes = BTreeSet::new();
         for path in [
             &mut self.profile,
             &mut self.core_home,
@@ -40,6 +41,10 @@ impl Source {
                 return Err(error("invalidRequest", "source paths must be absolute"));
             }
             *path = storage::canonical_pending(path)?;
+            ensure!(
+                homes.insert(path.clone()),
+                "GUI source homes must be distinct"
+            );
         }
         if std::fs::symlink_metadata(self.core_home.join(".areal-test-copy.json")).is_ok() {
             return Err(error(
@@ -110,6 +115,7 @@ struct Secret {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Phase {
+    Registered,
     AwaitingSource,
     SecretsPending,
     LegacyPending,
@@ -138,6 +144,30 @@ struct Record {
     blockers: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     prior_boot_adoptions: Vec<prior_boot::Adoption>,
+}
+impl Record {
+    fn new(request_id: String, source: Source, phase: Phase) -> Self {
+        Self {
+            request_id,
+            request_aliases: Vec::new(),
+            source_id: uuid::Uuid::new_v4().to_string(),
+            source,
+            phase,
+            progressive: false,
+            manifest_digest: String::new(),
+            bindings: Vec::new(),
+            originals: Vec::new(),
+            secrets: Vec::new(),
+            vault_receipts: Vec::new(),
+            verified_remote_entry: None,
+            fences: Vec::new(),
+            blockers: Vec::new(),
+            prior_boot_adoptions: Vec::new(),
+        }
+    }
+    fn registration_receipt(&self, id: &str) -> Option<Value> {
+        (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -208,30 +238,7 @@ impl Migration {
             guards: RefCell::new(BTreeMap::new()),
             vault: vault::Vault::new(home),
         };
-        for record in migration.records()? {
-            if let Some(operation) = migration.retirement_operation(&record, id)? {
-                return Ok(Some(operation));
-            }
-            if record.request_id == id || record.request_aliases.iter().any(|alias| alias == id) {
-                return Ok(Some(json!({
-                    "requestId":id,
-                    "method":"gui.import",
-                    "state":if migration.committed(&record)?.is_some() {"completed"} else {"acceptedPending"},
-                    "result":migration.result(&record)?
-                })));
-            }
-            if let Some(receipt) = record
-                .vault_receipts
-                .iter()
-                .find(|receipt| receipt.request_id == id)
-            {
-                return Ok(Some(json!({
-                    "requestId":id,"method":"gui.importSecret",
-                    "state":receipt.state,"result":receipt
-                })));
-            }
-        }
-        Ok(None)
+        migration.operation(id)
     }
     pub fn new(home: &Path) -> Result<Self> {
         storage::private_dir(&home.join("host/imports"))?;
@@ -418,6 +425,52 @@ impl Migration {
         }
         selected.ok_or_else(|| error("sourceNotFound", "GUI profile has no committed source"))
     }
+    pub fn register_source(&self, input: Import) -> Result<Value> {
+        let source = input.source.canonical()?;
+        ensure!(
+            source.profile.is_dir() && source.core_home.is_dir(),
+            "missing GUI source directory"
+        );
+        for record in self.records()? {
+            if record.source == source
+                && record.phase == Phase::Registered
+                && record.request_id == input.request_id
+            {
+                return Ok(json!({"sourceId":record.source_id}));
+            }
+            ensure!(
+                record.request_id != input.request_id
+                    && record.source.profile != source.profile
+                    && record.source.core_home != source.core_home,
+                error(
+                    "sourceConflict",
+                    "source or request already registered; query the original source"
+                )
+            );
+        }
+        for (_, name) in self.names(&source, &[])? {
+            ensure!(
+                !source.core_home.join(name).try_exists()?,
+                error(
+                    "migrationPending",
+                    "existing GUI data requires source import"
+                )
+            );
+        }
+        ensure!(
+            !source.core_home.join("relay-service/local").try_exists()?,
+            error(
+                "migrationPending",
+                "existing Relay data requires source import"
+            )
+        );
+        let directory = self.directory(&input.request_id)?;
+        storage::private_dir(&directory)?;
+        File::open(directory.parent().context("missing imports directory")?)?.sync_all()?;
+        let record = Record::new(input.request_id, source, Phase::Registered);
+        self.save(&record)?;
+        Ok(json!({"sourceId":record.source_id}))
+    }
     pub fn source(&self, source: Source, current: &[ProjectRegistration]) -> Result<Value> {
         let source = source.canonical()?;
         let mut selected = None;
@@ -449,7 +502,7 @@ impl Migration {
                 Err(error) => Some(Err(error)),
             })
             .collect::<Result<Vec<_>>>()?;
-        let progress = json!({"state":if self.committed(&record)?.is_some(){"completed"}else{"pending"},"pendingProjects":pending_projects});
+        let progress = json!({"state":if record.phase == Phase::Registered || self.committed(&record)?.is_some(){"completed"}else{"pending"},"pendingProjects":pending_projects});
         let mut bindings = record.bindings;
         for binding in &mut bindings {
             if let Some(registration) = current.iter().find(|r| r.project_id == binding.project_id)
@@ -497,9 +550,11 @@ impl Migration {
                 registration: registration.clone(),
             });
         }
-        Ok(
-            json!({"sourceId":record.source_id,"migrationId":record.request_id,"source":source,"bindings":bindings,"credentials":credentials,"migration":progress}),
-        )
+        let mut result = json!({"sourceId":record.source_id,"source":source,"bindings":bindings,"credentials":credentials,"migration":progress});
+        if record.phase != Phase::Registered {
+            result["migrationId"] = json!(record.request_id);
+        }
+        Ok(result)
     }
     pub fn validate_registration(
         &self,
@@ -572,6 +627,9 @@ impl Migration {
     }
     pub fn operation(&self, id: &str) -> Result<Option<Value>> {
         for r in self.records()? {
+            if let Some(operation) = r.registration_receipt(id) {
+                return Ok(Some(operation));
+            }
             if let Some(operation) = self.retirement_operation(&r, id)? {
                 return Ok(Some(operation));
             }
@@ -658,6 +716,10 @@ impl Migration {
                     ));
                 }
                 if previous.source == source {
+                    ensure!(
+                        previous.phase != Phase::Registered,
+                        error("sourceConflict", "source already registered")
+                    );
                     if !previous.request_aliases.contains(&input.request_id) {
                         previous.request_aliases.push(input.request_id.clone());
                         self.save(&previous)?;
@@ -677,23 +739,7 @@ impl Migration {
             storage::private_dir(&directory.join("backups"))?;
             File::open(&directory)?.sync_all()?;
             File::open(directory.parent().context("missing imports directory")?)?.sync_all()?;
-            let record = Record {
-                request_id: input.request_id,
-                request_aliases: Vec::new(),
-                source_id: uuid::Uuid::new_v4().to_string(),
-                source,
-                phase: Phase::AwaitingSource,
-                progressive: false,
-                manifest_digest: String::new(),
-                bindings: Vec::new(),
-                originals: Vec::new(),
-                secrets: Vec::new(),
-                vault_receipts: Vec::new(),
-                verified_remote_entry: None,
-                fences: Vec::new(),
-                blockers: Vec::new(),
-                prior_boot_adoptions: Vec::new(),
-            };
+            let record = Record::new(input.request_id, source, Phase::AwaitingSource);
             self.save(&record)?;
             record
         };
@@ -1438,7 +1484,8 @@ impl Migration {
             )
         );
         ensure!(
-            self.retirement_status(migration_id)?["state"] == "completed",
+            record.phase == Phase::Registered
+                || self.retirement_status(migration_id)?["state"] == "completed",
             error("legacyPending", "legacy source retirement is incomplete")
         );
         Ok(())
@@ -1989,13 +2036,19 @@ impl Migration {
         }
         Ok(selected)
     }
-    pub(crate) fn local_relay_home(&self, source: &str) -> Result<Option<PathBuf>> {
+    pub(crate) fn local_relay_home(
+        &self,
+        source: &str,
+    ) -> Result<Option<crate::local_relay::takeover::Source>> {
+        if let Some(owner) = crate::local_relay::takeover::completed_source(&self.home, source)? {
+            return Ok(Some(owner));
+        }
         for record in self.records()? {
             if record.source_id != source || !self.source_ready(&record)? {
                 continue;
             }
             let store = record.source.core_home.join("relay-service/local");
-            if !store.exists() {
+            if !store.try_exists()? {
                 if let Some(receipt) = record
                     .vault_receipts
                     .iter()
@@ -2039,7 +2092,11 @@ impl Migration {
                     == Some(self.fence_bytes(&record, original)?.as_slice()),
                 "legacy Relay source fence changed"
             );
-            return Ok(Some(record.source.core_home));
+            return Ok(Some(crate::local_relay::takeover::Source {
+                fence_digest: storage::digest(&self.fence_bytes(&record, original)?),
+                core_home: record.source.core_home,
+                source_id: record.source_id,
+            }));
         }
         Ok(None)
     }
@@ -2682,7 +2739,10 @@ mod tests {
         f.attach();
         assert_eq!(f.import().unwrap()["kind"], "ready");
         assert_eq!(
-            f.migration.local_relay_home(&source).unwrap(),
+            f.migration
+                .local_relay_home(&source)
+                .unwrap()
+                .map(|s| s.core_home),
             Some(f.source.core_home.clone())
         );
         let fence = std::fs::read(f.source.core_home.join("provider-credentials.json")).unwrap();

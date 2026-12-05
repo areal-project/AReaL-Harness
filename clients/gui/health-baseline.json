@@ -13,7 +13,7 @@
   },
   "$revision": "0378a5253cc93b2915a7fa7f620ae836220d31e5",
   "productionCjsFiles": {
-    "value": 104,
+    "value": 103,
     "direction": "down",
     "owner": "app/src packages ../../schemas"
   },
@@ -183,7 +183,6 @@
     "app/src/core/preview/tool-contract.cjs": 0,
     "app/src/core/preview/urls.cjs": 23,
     "app/src/core/proxy-relay.cjs": 97,
-    "app/src/core/relay-legacy-guard.cjs": 28,
     "app/src/core/service-client.cjs": 1575,
     "app/src/core/service-command-compatibility.cjs": 47,
     "app/src/core/service-config.cjs": 85,
@@ -863,7 +862,7 @@
     "app/src/core/snapshots/SnapShotTransition.ts": "Native desktop screenshot, accessibility and hotkey implementation",
     "app/src/core/snapshots/host.cjs": "Native desktop screenshot, accessibility and hotkey implementation",
     "app/src/core/snapshots/snapShot.ts": "Native desktop screenshot, accessibility and hotkey implementation",
-    "app/src/main.cjs": "Electron executable entrypoint and legacy desktop guard dispatch; no business handlers",
+    "app/src/main.cjs": "Electron executable entrypoint",
     "app/src/themes/index.js": "Electron chrome theme presentation",
     "app/src/update/config.cjs": "Electron application update installation, Squirrel readiness and package occupancy",
     "app/src/update/controller.cjs": "Electron application update installation, Squirrel readiness and package occupancy",
