@@ -1,47 +1,89 @@
-// @ts-check
-"use strict";
-const { record } = require("./provider.cjs");
-/** @typedef {{operation:'status'|'retry'}|{operation:'setEnabled',enabled:boolean,expectedRevision:string}} TrajectoryRequest */
-/** @typedef {{id:string,status:'pending'|'uploading'|'failed'|'uploaded'|'evicted',created_at:number,uploaded_at:number|null,attempts:number,next_attempt_at:number|null,bytes:number,error:string|null,turn_id?:string|null,event_name?:string|null,model_name?:string|null,harness_version?:string|null,execution_duration_ms?:number|null,model_call_duration_ms?:number|null,occurred_at?:number|null}} TrajectoryRecord */
-/** @typedef {{scope:'recent_records',record_limit:100,records_considered:number,model_calls:number,total_duration_ms:number|null,mean_duration_ms:number|null,max_duration_ms:number|null}} TrajectoryModelCallSummary */
-/** @typedef {{enabled:boolean,config_revision?:string,capture_apply_pending?:boolean,capture_apply_error?:string|null,state:'disabled'|'ready'|'degraded'|'invalid',endpoint:string,configPath:string|null,spool_dir:string,worker_running:boolean,queue:{pending:number,uploading:number,failed:number,uploaded:number,evicted:number,bytes:number,max_bytes:number,dropped_memory:number,dropped_oversize:number},last_error:string|null,last_success_at:number|null,records:TrajectoryRecord[],model_call_summary?:TrajectoryModelCallSummary,limits:{max_retries:number,upload_interval_ms:number,max_memory_bytes:number}}} TrajectoryStatus */
-/** @returns {never} */
-function invalid() {
+import { record } from "@areal/workbench/desktop-contract/provider";
+export type TrajectoryRequest =
+  | { operation: "status" | "retry" }
+  | { operation: "setEnabled"; enabled: boolean; expectedRevision: string };
+export type TrajectoryRecord = {
+  id: string;
+  status: "pending" | "uploading" | "failed" | "uploaded" | "evicted";
+  created_at: number;
+  uploaded_at: number | null;
+  attempts: number;
+  next_attempt_at: number | null;
+  bytes: number;
+  error: string | null;
+  turn_id?: string | null;
+  event_name?: string | null;
+  model_name?: string | null;
+  harness_version?: string | null;
+  execution_duration_ms?: number | null;
+  model_call_duration_ms?: number | null;
+  occurred_at?: number | null;
+};
+export type TrajectoryModelCallSummary = {
+  scope: "recent_records";
+  record_limit: 100;
+  records_considered: number;
+  model_calls: number;
+  total_duration_ms: number | null;
+  mean_duration_ms: number | null;
+  max_duration_ms: number | null;
+};
+export type TrajectoryStatus = {
+  enabled: boolean;
+  config_revision?: string;
+  capture_apply_pending?: boolean;
+  capture_apply_error?: string | null;
+  state: "disabled" | "ready" | "degraded" | "invalid";
+  endpoint: string;
+  configPath: string | null;
+  spool_dir: string;
+  worker_running: boolean;
+  queue: {
+    pending: number;
+    uploading: number;
+    failed: number;
+    uploaded: number;
+    evicted: number;
+    bytes: number;
+    max_bytes: number;
+    dropped_memory: number;
+    dropped_oversize: number;
+  };
+  last_error: string | null;
+  last_success_at: number | null;
+  records: TrajectoryRecord[];
+  model_call_summary?: TrajectoryModelCallSummary;
+  limits: { max_retries: number; upload_interval_ms: number; max_memory_bytes: number };
+};
+function invalid(): never {
   throw new Error("Core 返回了无效的数据飞轮状态，请检查 Core 版本");
 }
-/** @param {unknown} value */
-function text(value) {
+function text(value: unknown) {
   if (typeof value !== "string") invalid();
   return value;
 }
-/** @param {unknown} value */
-function optionalText(value) {
+function optionalText(value: unknown) {
   return value == null ? null : text(value);
 }
-/** @param {unknown} value */
-function count(value) {
+function count(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) invalid();
   return value;
 }
-/** @param {unknown} value */
-function timestamp(value) {
+function timestamp(value: unknown) {
   return value == null ? null : count(value);
 }
-/** @param {unknown} value */
-function duration(value) {
+function duration(value: unknown) {
   if (value == null) return null;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) invalid();
   return value;
 }
-/** @param {Record<string,unknown>} record */
-function modelDuration(record) {
+function modelDuration(record: Record<string, unknown>) {
   if (!Object.hasOwn(record, "model_call_duration_ms")) return {};
   const value = duration(record.model_call_duration_ms);
   if (value != null && record.event_name !== "gen_ai.client.inference.operation.details") invalid();
   return { model_call_duration_ms: value };
 }
-/** @param {unknown} value @param {number} recordCount @returns {TrajectoryModelCallSummary} */
-function modelSummary(value, recordCount) {
+function modelSummary(value: unknown, recordCount: number): TrajectoryModelCallSummary {
   if (!record(value) || value.scope !== "recent_records" || value.record_limit !== 100) invalid();
   const considered = count(value.records_considered),
     calls = count(value.model_calls);
@@ -65,21 +107,18 @@ function modelSummary(value, recordCount) {
     max_duration_ms: maximum,
   };
 }
-/** @param {unknown} value */
-function boolean(value) {
+function boolean(value: unknown) {
   if (typeof value !== "boolean") invalid();
   return value;
 }
-/** @template {string} T @param {unknown} value @param {T[]} allowed @returns {T} */
-function choice(value, allowed) {
+function choice<T extends string>(value: unknown, allowed: T[]): T {
   const found = allowed.find((item) => item === value);
   if (found === undefined) invalid();
   return found;
 }
 
 // 只向界面投影已约定的状态字段，Core 新增字段不会自动穿过 IPC。
-/** @param {unknown} value @returns {TrajectoryStatus} */
-function publicStatus(value) {
+export function publicStatus(value: unknown): TrajectoryStatus {
   if (
     !record(value) ||
     !Array.isArray(value.records) ||
@@ -158,10 +197,13 @@ function publicStatus(value) {
   };
 }
 
-/** @template {string} N @typedef {N extends 'trajectory' ? TrajectoryRequest : never} Request */
-/** @template {string} N @template P @typedef {N extends 'trajectory' ? P extends {operation:'status'|'retry'|'setEnabled'} ? TrajectoryStatus : never : never} Response */
-/** @template {string} N @param {N} name @param {unknown} value @returns {value is Request<N>} */
-function isRequest(name, value) {
+export type Request<N extends string> = N extends "trajectory" ? TrajectoryRequest : never;
+export type Response<N extends string, P> = N extends "trajectory"
+  ? P extends { operation: "status" | "retry" | "setEnabled" }
+    ? TrajectoryStatus
+    : never
+  : never;
+export function isRequest<N extends string>(name: N, value: unknown): value is Request<N> {
   if (name !== "trajectory" || !record(value)) return false;
   if (
     Object.keys(value).some(
@@ -182,8 +224,11 @@ function isRequest(name, value) {
     /^[a-f0-9]{64}$/.test(value.expectedRevision)
   );
 }
-/** @template {string} N @template P @param {N} name @param {P} request @param {unknown} value @returns {value is Response<N,P>} */
-function isResponse(name, request, value) {
+export function isResponse<N extends string, P>(
+  name: N,
+  request: P,
+  value: unknown,
+): value is Response<N, P> {
   if (
     name !== "trajectory" ||
     !record(request) ||
@@ -214,4 +259,3 @@ function isResponse(name, request, value) {
     return false;
   }
 }
-module.exports = { publicStatus, isRequest, isResponse };

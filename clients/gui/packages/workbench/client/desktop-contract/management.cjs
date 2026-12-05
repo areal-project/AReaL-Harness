@@ -2,9 +2,9 @@
 "use strict";
 const { modelRecord } = require("../core-model-contract.js");
 const { protocolFor } = require("./generated/management-protocol.cjs");
-const pluginStore = require("./plugin-store.cjs");
+const pluginStore = require("@areal/workbench/desktop-contract/plugin-store");
 /** @typedef {'pluginArchiveImport'|'pluginConnection'|'pluginHooksConfigure'|'hookAcknowledge'|'pluginAuthConfigure'|'pluginComponentConfigure'|'pluginSetup'|'pluginUserConfigSave'|'pluginDevelopmentLink'|'pluginDevelopmentUnlink'} PluginMutation */
-/** @typedef {import('./plugin-store.cjs').PluginStoreOperation} PluginStoreOperation */
+/** @typedef {import('@areal/workbench/desktop-contract/plugin-store').PluginStoreOperation} PluginStoreOperation */
 /** @typedef {import('./generated/management-protocol.cjs').RequestMap} ProtocolRequestMap */
 /** @typedef {import('./generated/management-protocol.cjs').ResponseMap} ProtocolResponseMap */
 /** @typedef {{projectId:string,operation:'workgroupArtifactStatus'|'workgroupApplyArtifact',id:string,path:string,head:string}} ArtifactRequest */
@@ -38,8 +38,8 @@ const pluginStore = require("./plugin-store.cjs");
  * pluginStoreSnapshot:PluginStoreSnapshot,pluginStoreDoctor:PluginDoctorReport,
  * pluginArchivePick:{canceled:true}|{selectionToken:string,fileName:string}
  * }} LocalResponseMap */
-/** @typedef {Omit<ProtocolRequestMap,'pluginUserConfigSave'>&LocalRequestMap&import('./plugin-store.cjs').PluginStoreRequestMap&import('./management-tasks.cjs').LocalTaskRequestMap} ManagementRequestMap */
-/** @typedef {ProtocolResponseMap&LocalResponseMap&import('./plugin-store.cjs').PluginStoreResponseMap&import('./management-tasks.cjs').LocalTaskResponseMap} ManagementResponseMap */
+/** @typedef {Omit<ProtocolRequestMap,'pluginUserConfigSave'>&LocalRequestMap&import('@areal/workbench/desktop-contract/plugin-store').PluginStoreRequestMap&import('./management-tasks.cjs').LocalTaskRequestMap} ManagementRequestMap */
+/** @typedef {ProtocolResponseMap&LocalResponseMap&import('@areal/workbench/desktop-contract/plugin-store').PluginStoreResponseMap&import('./management-tasks.cjs').LocalTaskResponseMap} ManagementResponseMap */
 /** @typedef {ManagementRequestMap[keyof ManagementRequestMap]} ManagementRequest */
 /** @template {ManagementRequest} P @typedef {P extends {operation:'processStart',terminal:true} ? ProtocolResponseMap['processStart']&TerminalPresentation : P extends {operation:'pluginSubmission',mutation:infer M extends PluginMutation} ? SubmissionRead<ProtocolResponseMap[M]> : ManagementResponseMap[P['operation']]} ManagementResponse */
 /** @param {unknown} value @returns {value is string[]} */

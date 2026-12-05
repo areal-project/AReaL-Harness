@@ -1,15 +1,42 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("./shared.cjs");
-/** @typedef {{id:string,description:string,screenshots:string[],diagnosticsToken?:string}} Input */
-/** @typedef {{operation:'prepare'|'list'}|{operation:'read'|'delete'|'export',id:string}|({operation:'save'} & Input)} Request */
-/** @typedef {{id:string,createdAt:string,screenshotCount:number,hasDiagnostics:boolean}} Summary */
-/** @typedef {{schemaVersion:1,id:string,createdAt:string,state:'local-only',description:string,screenshots:string[],diagnostics:string|null}} Report */
-/** @typedef {{token?:string,diagnostics?:string,reports?:Summary[],report?:Report,id?:string,deleted?:boolean,canceled?:boolean,path?:string}} Response */
-const uuid = (/** @type {unknown} */ v) =>
+import { modelRecord } from "@areal/workbench/desktop-contract/shared";
+export type Input = {
+  id: string;
+  description: string;
+  screenshots: string[];
+  diagnosticsToken?: string;
+};
+export type Request =
+  | { operation: "prepare" | "list" }
+  | { operation: "read" | "delete" | "export"; id: string }
+  | ({ operation: "save" } & Input);
+export type Summary = {
+  id: string;
+  createdAt: string;
+  screenshotCount: number;
+  hasDiagnostics: boolean;
+};
+export type Report = {
+  schemaVersion: 1;
+  id: string;
+  createdAt: string;
+  state: "local-only";
+  description: string;
+  screenshots: string[];
+  diagnostics: string | null;
+};
+export type Response = {
+  token?: string;
+  diagnostics?: string;
+  reports?: Summary[];
+  report?: Report;
+  id?: string;
+  deleted?: boolean;
+  canceled?: boolean;
+  path?: string;
+};
+const uuid = (v: unknown) =>
   typeof v === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
-/** @param {unknown} v @returns {v is string[]} */
-function images(v) {
+function images(v: unknown): v is string[] {
   return (
     Array.isArray(v) &&
     v.length <= 5 &&
@@ -21,10 +48,9 @@ function images(v) {
     )
   );
 }
-/** @param {unknown} v @returns {v is Request} */
-function isRequest(v) {
+export function isRequest(v: unknown): v is Request {
   if (!modelRecord(v)) return false;
-  const only = (/** @type {string[]} */ keys) => Object.keys(v).every((key) => keys.includes(key));
+  const only = (keys: string[]) => Object.keys(v).every((key) => keys.includes(key));
   if (v.operation === "prepare" || v.operation === "list") return only(["operation"]);
   if (["read", "delete", "export"].includes(String(v.operation)))
     return uuid(v.id) && only(["operation", "id"]);
@@ -39,8 +65,7 @@ function isRequest(v) {
     only(["operation", "id", "description", "screenshots", "diagnosticsToken"])
   );
 }
-/** @param {unknown} v @returns {v is Report} */
-function report(v) {
+export function report(v: unknown): v is Report {
   return (
     modelRecord(v) &&
     v.schemaVersion === 1 &&
@@ -54,8 +79,7 @@ function report(v) {
       (typeof v.diagnostics === "string" && v.diagnostics.length <= 24 * 1024 * 1024))
   );
 }
-/** @param {Record<string,unknown>} request @param {unknown} v */
-function isResponse(request, v) {
+export function isResponse(request: Record<string, unknown>, v: unknown) {
   if (!modelRecord(v)) return false;
   switch (request.operation) {
     case "prepare":
@@ -84,4 +108,3 @@ function isResponse(request, v) {
       return false;
   }
 }
-module.exports = { isRequest, isResponse, report };

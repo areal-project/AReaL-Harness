@@ -559,7 +559,7 @@ Cloud 设置只接受 `status` 和 `save`，不提供会分配资源的 `check`�
 
 ## SnapShots 桌面能力
 
-SnapShots 是 Electron 本地能力，不新增 Core 或 Runtime RPC。主窗口 bridge 和可选 `PlatformServices.snapShots` 提供 `getSnapShotState`、`requestSnapShotPermissions`、`setupSnapShot`、`captureSnapShot`、`checkSnapShotShortcut`、`setSnapShotShortcutSuppressed`、`listPendingSnapShots`、`readSnapShot`、`setSnapShotAnimationDestination`、`dismissSnapShotAnimation`、`acknowledgeSnapShot` 和 `onSnapShotEvent`。权威类型与边界读取器位于 `clients/gui/packages/workbench/client/desktop-contract/snapshots.cjs`。特权请求只接受主窗口的可信 main frame。
+SnapShots 是 Electron 本地能力，不新增 Core 或 Runtime RPC。主窗口 bridge 和可选 `PlatformServices.snapShots` 提供 `getSnapShotState`、`requestSnapShotPermissions`、`setupSnapShot`、`captureSnapShot`、`checkSnapShotShortcut`、`setSnapShotShortcutSuppressed`、`listPendingSnapShots`、`readSnapShot`、`setSnapShotAnimationDestination`、`dismissSnapShotAnimation`、`acknowledgeSnapShot` 和 `onSnapShotEvent`。权威类型与边界读取器位于 `clients/gui/packages/workbench/client/desktop-contract/snapshots.ts`。特权请求只接受主窗口的可信 main frame。
 
 现有 Library 设置 `snapShot` 保存 `snapShotEnabled`、`snapShotIncludeAccessibility`、`snapShotShortcut`、`snapShotPlaySound`、`snapShotSound`、`snapShotFlash` 和 `snapShotAnimations`，默认值与 T3 Code 一致。快捷键支持左右 Shift、左右同类修饰键或带修饰键的普通组合。`soft-pop` 对应 Whoosh，`camera-shutter` 对应 Click。`setupStep` 用于恢复设置向导。
 
@@ -573,7 +573,7 @@ macOS 原生后端拥有捕获权限、系统全局快捷键、辅助进程和�
 
 ## Electron 本机问题反馈
 
-`bugReport` 是 GUI Main 所有的窄桌面命令，不是 Core WebSocket 方法，也不通过 Remote 暴露。契约所有者为 `clients/gui/packages/workbench/client/desktop-contract/bug-report.cjs`；沿用可信 renderer 的 sender 校验与请求/响应校验，拒绝未知字段、任意路径、超限描述/图片和服务端调用。
+`bugReport` 是 GUI Main 所有的窄桌面命令，不是 Core WebSocket 方法，也不通过 Remote 暴露。契约所有者为 `clients/gui/packages/workbench/client/desktop-contract/bug-report.ts`；沿用可信 renderer 的 sender 校验与请求/响应校验，拒绝未知字段、任意路径、超限描述/图片和服务端调用。
 
 - `prepare {}` 返回 `{token, diagnostics}`，冻结有界隐私投影，最多保留 8 份易失预览、有效期 30 分钟。
 - `save {id, description, screenshots, diagnosticsToken?}` 返回 `{id}`。`id` 为 UUID；截图为有界 PNG data URL，在 Main 再次解码/重编码。保存为 `schemaVersion: 1`、`state: local-only`，诊断正文由 Main 持有的预览取得，renderer 不能注入诊断正文。同一 ID 的相同输入恢复原记录，冲突输入拒绝覆盖。

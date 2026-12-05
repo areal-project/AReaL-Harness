@@ -1,39 +1,140 @@
-// @ts-check
-"use strict";
-/** @typedef {'shift'|'meta'|'control'|'alt'} SnapShotModifier */
-/** @typedef {{key:string,metaKey:boolean,ctrlKey:boolean,shiftKey:boolean,altKey:boolean,modKey:boolean}} SnapShotKeyChord */
-/** @typedef {{kind:'both-shift-keys'}|{kind:'modifier-pair',modifier:SnapShotModifier}|SnapShotKeyChord} SnapShotShortcut */
-/** @typedef {{snapShotEnabled:boolean,snapShotIncludeAccessibility:boolean,snapShotShortcut:SnapShotShortcut,snapShotPlaySound:boolean,snapShotSound:'soft-pop'|'camera-shutter',snapShotFlash:boolean,snapShotAnimations:boolean,setupStep?:'access'|'shortcut'|'complete'}} SnapShotSettings */
-/** @typedef {{x:number,y:number,width:number,height:number}} SnapShotBounds */
-/** @typedef {{active?:boolean,busy?:boolean,checked?:'on'|'off'|'mixed',editable?:boolean,enabled?:boolean,expanded?:boolean,focused?:boolean,selected?:boolean,visible?:boolean}} SnapShotAccessibilityState */
-/** @typedef {{role:string,name?:string,value?:string,description?:string,bounds:SnapShotBounds|null,state?:SnapShotAccessibilityState,actions?:string[],children:SnapShotAccessibilityNode[]}} SnapShotAccessibilityNode */
-/** @typedef {{format:'flat-text',text:string,truncated:boolean}|{format:'element-tree',coordinateSpace:'captured-image',imageSize:{width:number,height:number},truncated:boolean,root:SnapShotAccessibilityNode}} SnapShotAccessibility */
-/** @typedef {{kind:'snap-shot',capturedAt:string,appName:string,windowTitle:string,accessibleText?:string,accessibility?:SnapShotAccessibility,appIdentifier?:string,appIconDataUrl?:string}} SnapShotSource */
-/** @typedef {{id:string,name:string,mimeType:'image/png',sizeBytes:number,source:SnapShotSource}} DesktopPendingSnapShot */
-/** @typedef {DesktopPendingSnapShot & {dataUrl:string}} DesktopSnapShot */
-/** @typedef {{mode:'direct'|'unavailable',settings:SnapShotSettings,shortcut:SnapShotShortcut,shortcutRegistered:boolean,shortcutPending?:boolean,shortcutCanRetry?:boolean,shortcutLabel?:string,shortcutMessage:string|null,macPermissions?:{screenRecording:boolean,accessibility:boolean},shortcutVerified?:boolean,message:string|null}} DesktopSnapShotState */
-/** @typedef {{type:'requested'|'started'|'ready',id:string}|{type:'failed',id?:string,message?:string}|{type:'shortcut-changed'}} DesktopSnapShotEvent */
-/** @typedef {{id:string,viewportFrame:SnapShotBounds,backgroundColor:string,borderColor:string,borderWidth:number,cornerRadius:number,details?:Pick<SnapShotSource,'appName'|'windowTitle'|'appIconDataUrl'>}} DesktopSnapShotAnimationDestination */
-/** @typedef {'test-mac-capture'|'allow-screen-recording'|'allow-accessibility'|'retry-shortcut'} DesktopSnapShotSetupAction */
-/** @typedef {{available:boolean,message:string|null}} DesktopSnapShotShortcutAvailability */
-/** @typedef {{getSnapShotState:()=>Promise<DesktopSnapShotState>,requestSnapShotPermissions:(includeAccessibility:boolean)=>Promise<void>,setupSnapShot:(action:DesktopSnapShotSetupAction)=>Promise<void>,captureSnapShot:()=>Promise<void>,checkSnapShotShortcut:(shortcut:SnapShotShortcut)=>Promise<DesktopSnapShotShortcutAvailability>,setSnapShotShortcutSuppressed:(suppressed:boolean)=>Promise<void>,listPendingSnapShots:()=>Promise<readonly DesktopPendingSnapShot[]>,readSnapShot:(id:string)=>Promise<DesktopSnapShot>,setSnapShotAnimationDestination:(destination:DesktopSnapShotAnimationDestination)=>Promise<void>,dismissSnapShotAnimation:(id:string)=>Promise<void>,acknowledgeSnapShot:(id:string)=>Promise<void>,onSnapShotEvent:(listener:(event:DesktopSnapShotEvent)=>void)=>()=>void}} SnapShotServices */
-const SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS = 32000;
-const SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS = 32000;
-const SNAP_SHOT_ACCESSIBILITY_MAX_NODES = 10000;
-/** @type {SnapShotSettings} */
-const DEFAULT_SNAP_SHOT_SETTINGS = Object.freeze({
+export type SnapShotModifier = "shift" | "meta" | "control" | "alt";
+export type SnapShotKeyChord = {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  modKey: boolean;
+};
+export type SnapShotShortcut =
+  | { kind: "both-shift-keys" }
+  | { kind: "modifier-pair"; modifier: SnapShotModifier }
+  | SnapShotKeyChord;
+export type SnapShotSettings = {
+  snapShotEnabled: boolean;
+  snapShotIncludeAccessibility: boolean;
+  snapShotShortcut: SnapShotShortcut;
+  snapShotPlaySound: boolean;
+  snapShotSound: "soft-pop" | "camera-shutter";
+  snapShotFlash: boolean;
+  snapShotAnimations: boolean;
+  setupStep?: "access" | "shortcut" | "complete";
+};
+export type SnapShotBounds = { x: number; y: number; width: number; height: number };
+export type SnapShotAccessibilityState = {
+  active?: boolean;
+  busy?: boolean;
+  checked?: "on" | "off" | "mixed";
+  editable?: boolean;
+  enabled?: boolean;
+  expanded?: boolean;
+  focused?: boolean;
+  selected?: boolean;
+  visible?: boolean;
+};
+export type SnapShotAccessibilityNode = {
+  role: string;
+  name?: string;
+  value?: string;
+  description?: string;
+  bounds: SnapShotBounds | null;
+  state?: SnapShotAccessibilityState;
+  actions?: string[];
+  children: SnapShotAccessibilityNode[];
+};
+export type SnapShotAccessibility =
+  | { format: "flat-text"; text: string; truncated: boolean }
+  | {
+      format: "element-tree";
+      coordinateSpace: "captured-image";
+      imageSize: { width: number; height: number };
+      truncated: boolean;
+      root: SnapShotAccessibilityNode;
+    };
+export type SnapShotSource = {
+  kind: "snap-shot";
+  capturedAt: string;
+  appName: string;
+  windowTitle: string;
+  accessibleText?: string;
+  accessibility?: SnapShotAccessibility;
+  appIdentifier?: string;
+  appIconDataUrl?: string;
+};
+export type DesktopPendingSnapShot = {
+  id: string;
+  name: string;
+  mimeType: "image/png";
+  sizeBytes: number;
+  source: SnapShotSource;
+};
+export type DesktopSnapShot = DesktopPendingSnapShot & { dataUrl: string };
+export type DesktopSnapShotState = {
+  mode: "direct" | "unavailable";
+  settings: SnapShotSettings;
+  shortcut: SnapShotShortcut;
+  shortcutRegistered: boolean;
+  shortcutPending?: boolean;
+  shortcutCanRetry?: boolean;
+  shortcutLabel?: string;
+  shortcutMessage: string | null;
+  macPermissions?: { screenRecording: boolean; accessibility: boolean };
+  shortcutVerified?: boolean;
+  message: string | null;
+};
+export type DesktopSnapShotEvent =
+  | { type: "requested" | "started" | "ready"; id: string }
+  | { type: "failed"; id?: string; message?: string }
+  | { type: "shortcut-changed" };
+export type DesktopSnapShotAnimationDestination = {
+  id: string;
+  viewportFrame: SnapShotBounds;
+  backgroundColor: string;
+  borderColor: string;
+  borderWidth: number;
+  cornerRadius: number;
+  details?: Pick<SnapShotSource, "appName" | "windowTitle" | "appIconDataUrl">;
+};
+export type DesktopSnapShotSetupAction =
+  | "test-mac-capture"
+  | "allow-screen-recording"
+  | "allow-accessibility"
+  | "retry-shortcut";
+export type DesktopSnapShotShortcutAvailability = { available: boolean; message: string | null };
+export type SnapShotServices = {
+  getSnapShotState: () => Promise<DesktopSnapShotState>;
+  requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
+  setupSnapShot: (action: DesktopSnapShotSetupAction) => Promise<void>;
+  captureSnapShot: () => Promise<void>;
+  checkSnapShotShortcut: (
+    shortcut: SnapShotShortcut,
+  ) => Promise<DesktopSnapShotShortcutAvailability>;
+  setSnapShotShortcutSuppressed: (suppressed: boolean) => Promise<void>;
+  listPendingSnapShots: () => Promise<readonly DesktopPendingSnapShot[]>;
+  readSnapShot: (id: string) => Promise<DesktopSnapShot>;
+  setSnapShotAnimationDestination: (
+    destination: DesktopSnapShotAnimationDestination,
+  ) => Promise<void>;
+  dismissSnapShotAnimation: (id: string) => Promise<void>;
+  acknowledgeSnapShot: (id: string) => Promise<void>;
+  onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
+};
+export const SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS = 32000;
+export const SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS = 32000;
+export const SNAP_SHOT_ACCESSIBILITY_MAX_NODES = 10000;
+export const DEFAULT_SNAP_SHOT_SETTINGS: SnapShotSettings = Object.freeze({
   snapShotEnabled: false,
   snapShotIncludeAccessibility: true,
-  snapShotShortcut: /** @type {SnapShotShortcut} */ ({ kind: "both-shift-keys" }),
+  snapShotShortcut: { kind: "both-shift-keys" } as const,
   snapShotPlaySound: true,
   snapShotSound: "soft-pop",
   snapShotFlash: true,
   snapShotAnimations: true,
 });
-/** @param {unknown} value @returns {value is Record<string,unknown>} */
-const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-/** @param {unknown} value @returns {value is SnapShotShortcut} */
-function isSnapShotShortcut(value) {
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+export function isSnapShotShortcut(value: unknown): value is SnapShotShortcut {
   if (!record(value)) return false;
   if (value.kind === "both-shift-keys") return true;
   if (value.kind === "modifier-pair")
@@ -52,13 +153,11 @@ function isSnapShotShortcut(value) {
     ["metaKey", "ctrlKey", "shiftKey", "altKey", "modKey"].some((key) => value[key] === true)
   );
 }
-/** @param {unknown} value @returns {SnapShotShortcut} */
-function readSnapShotShortcut(value) {
+export function readSnapShotShortcut(value: unknown): SnapShotShortcut {
   if (!isSnapShotShortcut(value)) throw new Error("Invalid SnapShot shortcut");
   return value;
 }
-/** @param {unknown} value @returns {value is SnapShotSettings} */
-function isSnapShotSettings(value) {
+export function isSnapShotSettings(value: unknown): value is SnapShotSettings {
   return (
     record(value) &&
     [
@@ -74,22 +173,22 @@ function isSnapShotSettings(value) {
       ["access", "shortcut", "complete"].includes(String(value.setupStep)))
   );
 }
-/** @param {unknown} value @returns {SnapShotSettings} */
-function readSnapShotSettings(value) {
+export function readSnapShotSettings(value: unknown): SnapShotSettings {
   if (value === undefined || value === null) return { ...DEFAULT_SNAP_SHOT_SETTINGS };
   if (!isSnapShotSettings(value)) throw new Error("Invalid SnapShot settings");
   return value;
 }
-/** @param {SnapShotShortcut} shortcut @returns {shortcut is Extract<SnapShotShortcut,{kind:string}>} */
-function isModifierPairShortcut(shortcut) {
+export function isModifierPairShortcut(
+  shortcut: SnapShotShortcut,
+): shortcut is Extract<SnapShotShortcut, { kind: string }> {
   return "kind" in shortcut;
 }
-/** @param {Extract<SnapShotShortcut,{kind:string}>} shortcut @returns {SnapShotModifier} */
-function snapShotShortcutModifierPair(shortcut) {
+export function snapShotShortcutModifierPair(
+  shortcut: Extract<SnapShotShortcut, { kind: string }>,
+): SnapShotModifier {
   return shortcut.kind === "both-shift-keys" ? "shift" : shortcut.modifier;
 }
-/** @param {SnapShotModifier} modifier @param {boolean} apple */
-function snapShotModifierPairLabel(modifier, apple) {
+export function snapShotModifierPairLabel(modifier: SnapShotModifier, apple: boolean) {
   return (
     "Both " +
     {
@@ -101,14 +200,12 @@ function snapShotModifierPairLabel(modifier, apple) {
     " Keys"
   );
 }
-/** @param {unknown} value @returns {string} */
-function readSnapShotId(value) {
+export function readSnapShotId(value: unknown): string {
   if (typeof value !== "string" || !/^[a-f0-9-]{1,64}$/i.test(value))
     throw new Error("Invalid SnapShot id");
   return value;
 }
-/** @param {unknown} value @returns {value is SnapShotBounds} */
-function bounds(value) {
+function bounds(value: unknown): value is SnapShotBounds {
   return (
     record(value) &&
     ["x", "y", "width", "height"].every(
@@ -118,8 +215,7 @@ function bounds(value) {
     Number(value.height) > 0
   );
 }
-/** @param {unknown} value @returns {value is SnapShotAccessibility} */
-function accessibility(value) {
+function accessibility(value: unknown): value is SnapShotAccessibility {
   if (!record(value) || typeof value.truncated !== "boolean") return false;
   if (value.format === "flat-text")
     return typeof value.text === "string" && value.text.length <= 32000;
@@ -146,8 +242,7 @@ function accessibility(value) {
   }
   return JSON.stringify(value).length <= 32000;
 }
-/** @param {unknown} value @returns {value is SnapShotSource} */
-function isSnapShotSource(value) {
+export function isSnapShotSource(value: unknown): value is SnapShotSource {
   return (
     record(value) &&
     value.kind === "snap-shot" &&
@@ -169,8 +264,7 @@ function isSnapShotSource(value) {
         /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.appIconDataUrl)))
   );
 }
-/** @param {unknown} value @returns {DesktopPendingSnapShot} */
-function readPendingSnapShot(value) {
+export function readPendingSnapShot(value: unknown): DesktopPendingSnapShot {
   if (
     !record(value) ||
     typeof value.name !== "string" ||
@@ -182,10 +276,9 @@ function readPendingSnapShot(value) {
   )
     throw new Error("Invalid pending SnapShot");
   readSnapShotId(value.id);
-  return /** @type {DesktopPendingSnapShot} */ (value);
+  return value as DesktopPendingSnapShot;
 }
-/** @param {unknown} value @returns {DesktopSnapShot} */
-function readSnapShot(value) {
+export function readSnapShot(value: unknown): DesktopSnapShot {
   const pending = readPendingSnapShot(value);
   if (
     !record(value) ||
@@ -196,8 +289,7 @@ function readSnapShot(value) {
     throw new Error("Invalid SnapShot image");
   return { ...pending, dataUrl: value.dataUrl };
 }
-/** @param {unknown} value @returns {DesktopSnapShotState} */
-function readSnapShotState(value) {
+export function readSnapShotState(value: unknown): DesktopSnapShotState {
   if (
     !record(value) ||
     !["direct", "unavailable"].includes(String(value.mode)) ||
@@ -218,10 +310,9 @@ function readSnapShotState(value) {
   )
     throw new Error("Invalid SnapShot state");
   readSnapShotShortcut(value.shortcut);
-  return /** @type {DesktopSnapShotState} */ (value);
+  return value as DesktopSnapShotState;
 }
-/** @param {unknown} value @returns {DesktopSnapShotEvent} */
-function readSnapShotEvent(value) {
+export function readSnapShotEvent(value: unknown): DesktopSnapShotEvent {
   if (
     !record(value) ||
     !["requested", "started", "ready", "failed", "shortcut-changed"].includes(String(value.type)) ||
@@ -230,10 +321,11 @@ function readSnapShotEvent(value) {
     throw new Error("Invalid SnapShot event");
   if (value.type !== "shortcut-changed" && (value.type !== "failed" || value.id !== undefined))
     readSnapShotId(value.id);
-  return /** @type {DesktopSnapShotEvent} */ (value);
+  return value as DesktopSnapShotEvent;
 }
-/** @param {unknown} value @returns {DesktopSnapShotAnimationDestination} */
-function readSnapShotAnimationDestination(value) {
+export function readSnapShotAnimationDestination(
+  value: unknown,
+): DesktopSnapShotAnimationDestination {
   if (
     !record(value) ||
     !bounds(value.viewportFrame) ||
@@ -263,25 +355,5 @@ function readSnapShotAnimationDestination(value) {
           !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.details.appIconDataUrl))))
   )
     throw new Error("Invalid SnapShot details");
-  return /** @type {DesktopSnapShotAnimationDestination} */ (value);
+  return value as DesktopSnapShotAnimationDestination;
 }
-module.exports = {
-  DEFAULT_SNAP_SHOT_SETTINGS,
-  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
-  SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
-  SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
-  isSnapShotShortcut,
-  readSnapShotShortcut,
-  isSnapShotSettings,
-  readSnapShotSettings,
-  isModifierPairShortcut,
-  snapShotShortcutModifierPair,
-  snapShotModifierPairLabel,
-  readSnapShotId,
-  isSnapShotSource,
-  readPendingSnapShot,
-  readSnapShot,
-  readSnapShotState,
-  readSnapShotEvent,
-  readSnapShotAnimationDestination,
-};

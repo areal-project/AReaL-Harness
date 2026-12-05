@@ -11,9 +11,9 @@ function isMcpExtensionCallRequest(value) { return modelRecord(value) && Object.
 /** @param {unknown} value @returns {value is McpExtensionCallResponseMeta} */
 function isMcpExtensionCallResponseMeta(value) { return modelRecord(value); }
 
-/** @typedef {{"_meta"?:McpExtensionCallResponseMeta,"content":(import("../management-mcp.cjs").McpContentBlock)[],"isError"?:boolean,"resultType"?:"complete","structuredContent"?:unknown}} McpExtensionCallResponse */
+/** @typedef {{"_meta"?:McpExtensionCallResponseMeta,"content":(import("@areal/workbench/desktop-contract/management-mcp").McpContentBlock)[],"isError"?:boolean,"resultType"?:"complete","structuredContent"?:unknown}} McpExtensionCallResponse */
 /** @param {unknown} value @returns {value is McpExtensionCallResponse} */
-function isMcpExtensionCallResponse(value) { return modelRecord(value) && (value["_meta"] === undefined || (isMcpExtensionCallResponseMeta(value["_meta"]))) && (Array.isArray(value["content"]) && value["content"].every((/** @type {unknown} */ item) => require("../management-mcp.cjs").isMcpContentBlock(item))) && (value["isError"] === undefined || (typeof value["isError"] === "boolean")) && (value["resultType"] === undefined || (value["resultType"] === "complete")) && (value["structuredContent"] === undefined || (true)); }
+function isMcpExtensionCallResponse(value) { return modelRecord(value) && (value["_meta"] === undefined || (isMcpExtensionCallResponseMeta(value["_meta"]))) && (Array.isArray(value["content"]) && value["content"].every((/** @type {unknown} */ item) => require("@areal/workbench/desktop-contract/management-mcp").isMcpContentBlock(item))) && (value["isError"] === undefined || (typeof value["isError"] === "boolean")) && (value["resultType"] === undefined || (value["resultType"] === "complete")) && (value["structuredContent"] === undefined || (true)); }
 
 /** @typedef {{"mcpExtensionCall":McpExtensionCallRequest}} RequestMap */
 /** @typedef {{"mcpExtensionCall":McpExtensionCallResponse}} ResponseMap */

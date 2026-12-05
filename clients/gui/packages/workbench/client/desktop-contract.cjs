@@ -11,10 +11,10 @@ const validateDesktopControlResponse = desktopControl.validateResponse;
 const provider = require("./desktop-contract/provider.cjs");
 const resourceContract = require("./desktop-contract/resource.cjs");
 const catalog = require("./desktop-contract/catalog.cjs");
-const trajectory = require("./desktop-contract/trajectory.cjs");
-const feedback = require("./desktop-contract/feedback.cjs");
+const trajectory = require("@areal/workbench/desktop-contract/trajectory");
+const feedback = require("@areal/workbench/desktop-contract/feedback");
 const management = require("./desktop-contract/management.cjs");
-const cloud = require("./desktop-contract/cloud.cjs");
+const cloud = require("@areal/workbench/desktop-contract/cloud");
 const workspace = require("./desktop-contract/workspace.cjs");
 const libraryMedia = require("@areal/workbench/desktop-contract/library-media");
 const {
@@ -139,10 +139,10 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
 /** @typedef {import('./desktop-contract/conversation.cjs').Request<'continue'>} ContinueRequest */
 /** @typedef {import('./desktop-contract/conversation.cjs').ForkRequest} ForkRequest */
 /** @typedef {import('./desktop-contract/conversation.cjs').HistoryRequest} HistoryRequest */
-/** @typedef {import('./desktop-contract/trajectory.cjs').TrajectoryRequest} TrajectoryRequest */
-/** @typedef {import('./desktop-contract/trajectory.cjs').TrajectoryRecord} TrajectoryRecord */
-/** @typedef {import('./desktop-contract/trajectory.cjs').TrajectoryModelCallSummary} TrajectoryModelCallSummary */
-/** @typedef {import('./desktop-contract/trajectory.cjs').TrajectoryStatus} TrajectoryStatus */
+/** @typedef {import('@areal/workbench/desktop-contract/trajectory').TrajectoryRequest} TrajectoryRequest */
+/** @typedef {import('@areal/workbench/desktop-contract/trajectory').TrajectoryRecord} TrajectoryRecord */
+/** @typedef {import('@areal/workbench/desktop-contract/trajectory').TrajectoryModelCallSummary} TrajectoryModelCallSummary */
+/** @typedef {import('@areal/workbench/desktop-contract/trajectory').TrajectoryStatus} TrajectoryStatus */
 
 /** @typedef {import("./desktop-contract/transport.cjs").CommandEffect} CommandEffect */
 /** @typedef {keyof Requests} ActionName */
@@ -155,12 +155,12 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * analytics:import('./desktop-contract/catalog.cjs').Request<'analytics'>,
  * projectless:import('./desktop-contract/catalog.cjs').Request<'projectless'>,
  * tasks:import('./desktop-contract/catalog.cjs').Request<'tasks'>,
- * trajectory:TrajectoryRequest,feedback:import('./desktop-contract/feedback.cjs').Request<'feedback'>,
+ * trajectory:TrajectoryRequest,feedback:import('@areal/workbench/desktop-contract/feedback').Request<'feedback'>,
  * manage:import('./desktop-contract/management.cjs').ManagementRequest,
  * workspace:import('./desktop-contract/workspace.cjs').WorkspaceRequest,
  * library:import('@areal/workbench/desktop-contract/library-media').LibraryRequest,
- * cloud:import('./desktop-contract/cloud.cjs').SettingsRequest,
- * cloudSession:import('./desktop-contract/cloud.cjs').SessionRequest,
+ * cloud:import('@areal/workbench/desktop-contract/cloud').SettingsRequest,
+ * cloudSession:import('@areal/workbench/desktop-contract/cloud').SessionRequest,
  * media:import('@areal/workbench/desktop-contract/library-media').MediaRequest
  * }} Requests */
 /** @template {string} N @typedef {N extends keyof Requests ? Requests[N] : never} CommandParams */
@@ -187,13 +187,13 @@ function isCommandInvocation(invocation, options) {
  * : N extends 'recovery' ? P extends {operation:'importProvider'} ? import('../../remote-client/generated/host-protocol').RecoveryProviderImportResult : P extends {operation:'openWorkspace'} ? {projectId:string} : P extends {operation:'history'} ? import('../../remote-client/generated/host-protocol').RecoveryHistoryResult : import('../../remote-client/generated/host-protocol').RecoveryInspectResult
  * : N extends 'resources' ? import('./desktop-contract/resource.cjs').Response<N,P>
  * : N extends 'analytics'|'projectless'|'tasks' ? import('./desktop-contract/catalog.cjs').Response<N,P>
- * : N extends 'trajectory' ? import('./desktop-contract/trajectory.cjs').Response<N,P>
- * : N extends 'feedback' ? import('./desktop-contract/feedback.cjs').Response<N,P>
+ * : N extends 'trajectory' ? import('@areal/workbench/desktop-contract/trajectory').Response<N,P>
+ * : N extends 'feedback' ? import('@areal/workbench/desktop-contract/feedback').Response<N,P>
  * : N extends 'manage' ? import('./desktop-contract/management.cjs').ManagementResponse<Extract<P,Requests['manage']>>
  * : N extends 'workspace' ? import('./desktop-contract/workspace.cjs').WorkspaceResponse<Extract<P,Requests['workspace']>>
  * : N extends 'library' ? import('@areal/workbench/desktop-contract/library-media').LibraryState
- * : N extends 'cloud' ? import('./desktop-contract/cloud.cjs').SettingsResponse
- * : N extends 'cloudSession' ? import('./desktop-contract/cloud.cjs').SessionResponse<Extract<P,Requests['cloudSession']>>
+ * : N extends 'cloud' ? import('@areal/workbench/desktop-contract/cloud').SettingsResponse
+ * : N extends 'cloudSession' ? import('@areal/workbench/desktop-contract/cloud').SessionResponse<Extract<P,Requests['cloudSession']>>
  * : N extends 'media' ? import('@areal/workbench/desktop-contract/library-media').MediaResponse<Extract<P,Requests['media']>> : never} CommandResponse */
 /** @typedef {{mode:'auto'}|{mode:'device',width:number,height:number}} PreviewViewport */
 /** @typedef {'setViewport'|'show'|'navigate'|'back'|'forward'|'reload'|'stop'|'state'|'external'|'devtools'|'openLink'|'release'|'claim'|'takeover'|'captureRegion'|'captureElement'|'selectElement'|'cancelElementSelection'|'checkElement'|'endRegion'|'beginStyleTrial'|'applyStyleTrial'|'undoStyleTrial'|'redoStyleTrial'|'styleTrialState'|'captureStyleTrialAfter'|'clearStyleTrial'|'newPage'|'selectPage'|'subscribe'|'unsubscribe'|'allowNextDownload'|'cancelFileHandoff'|'cancelDownload'|'authorizeFrameOrigin'|'reloadFrameOrigin'|'revokeFrameOrigin'} OwnedPreviewOperation */

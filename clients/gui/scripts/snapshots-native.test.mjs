@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as contract from "@areal/workbench/desktop-contract/snapshots";
 import { isLibraryRequest } from "@areal/workbench/desktop-contract/library-media";
 import { createRequire } from "node:module";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
@@ -10,7 +11,6 @@ import { fileURLToPath } from "node:url";
 const gui = fileURLToPath(new URL("..", import.meta.url));
 const require = createRequire(new URL("../packages/browser-data/package.json", import.meta.url));
 const { build } = require("esbuild");
-const contract = require(join(gui, "packages/workbench/client/desktop-contract/snapshots.cjs"));
 const output = await build({
   entryPoints: [join(gui, "app/src/core/snapshots/DesktopSnapShots.ts")],
   bundle: true,

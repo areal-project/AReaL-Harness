@@ -1,14 +1,28 @@
-// @ts-check
-"use strict";
-const { turnAdmission } = require("./conversation.cjs");
-const { record, identifier, invalid } = require("./transport.cjs");
-/** @typedef {import('./conversation.cjs').Attachment} Attachment */
-/** @typedef {{operation:'status'}|{operation:'save',baseURL:string,token?:string}} SettingsRequest */
-/** @typedef {{baseURL:string,tokenConfigured:boolean}} SettingsResponse */
-/** @typedef {{projectId:string}&({operation:'create',requestId:string}|{operation:'open'|'reconnect',threadId:string}|{operation:'send',threadId:string,text:string,attachments?:Attachment[]}|{operation:'stop',threadId:string,turnId:string})} SessionRequest */
-/** @template {SessionRequest} P @typedef {P extends {operation:'create'} ? {threadId:string,sessionId:string} : P extends {operation:'open'|'reconnect'} ? {projects:unknown[]} : P extends {operation:'send'} ? import("./conversation.cjs").TurnAdmission : Record<string,unknown>} SessionResponse */
-/** @param {unknown} value */
-function attachment(value) {
+import {
+  turnAdmission,
+  type TurnAdmission,
+  type Attachment,
+} from "@areal/workbench/desktop-contract/conversation";
+import { record, identifier, invalid } from "@areal/workbench/desktop-contract/transport";
+export type { Attachment };
+export type SettingsRequest =
+  | { operation: "status" }
+  | { operation: "save"; baseURL: string; token?: string };
+export type SettingsResponse = { baseURL: string; tokenConfigured: boolean };
+export type SessionRequest = { projectId: string } & (
+  | { operation: "create"; requestId: string }
+  | { operation: "open" | "reconnect"; threadId: string }
+  | { operation: "send"; threadId: string; text: string; attachments?: Attachment[] }
+  | { operation: "stop"; threadId: string; turnId: string }
+);
+export type SessionResponse<P extends SessionRequest> = P extends { operation: "create" }
+  ? { threadId: string; sessionId: string }
+  : P extends { operation: "open" | "reconnect" }
+    ? { projects: unknown[] }
+    : P extends { operation: "send" }
+      ? TurnAdmission
+      : Record<string, unknown>;
+function attachment(value: unknown) {
   return (
     record(value) &&
     ["image", "audio", "file"].includes(String(value.type)) &&
@@ -19,8 +33,7 @@ function attachment(value) {
     Object.keys(value).every((key) => ["type", "url", "name", "mimeType"].includes(key))
   );
 }
-/** @param {'cloud'|'cloudSession'} name @param {unknown} params */
-function validateRequest(name, params) {
+export function validateRequest(name: "cloud" | "cloudSession", params: unknown) {
   if (!record(params)) return invalid();
   if (name === "cloud") {
     if (
@@ -61,8 +74,11 @@ function validateRequest(name, params) {
   )
     invalid();
 }
-/** @param {'cloud'|'cloudSession'} name @param {SettingsRequest|SessionRequest} params @param {unknown} value */
-function isResponse(name, params, value) {
+export function isResponse(
+  name: "cloud" | "cloudSession",
+  params: SettingsRequest | SessionRequest,
+  value: unknown,
+) {
   if (!record(value)) return false;
   if (name === "cloud")
     return typeof value.baseURL === "string" && typeof value.tokenConfigured === "boolean";
@@ -72,4 +88,3 @@ function isResponse(name, params, value) {
     return Array.isArray(value.projects);
   return params.operation === "send" ? turnAdmission(value) : true;
 }
-module.exports = { validateRequest, isResponse };

@@ -20,7 +20,7 @@ results.push(
     platform: "node",
     format: "cjs",
     target: "node22",
-    external: ["electron", "@crowecawcaw/xa11y"],
+    external: ["electron", "@crowecawcaw/xa11y", "@areal/workbench/desktop-contract/snapshots"],
   }),
 );
 results.push(

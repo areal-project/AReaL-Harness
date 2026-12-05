@@ -561,7 +561,7 @@ Cloud settings accept only `status` and `save`; resource-allocating `check` is r
 
 ## SnapShots desktop capability
 
-SnapShots is a local Electron capability. It adds no Core or Runtime RPC. The main-window bridge and optional `PlatformServices.snapShots` expose `getSnapShotState`, `requestSnapShotPermissions`, `setupSnapShot`, `captureSnapShot`, `checkSnapShotShortcut`, `setSnapShotShortcutSuppressed`, `listPendingSnapShots`, `readSnapShot`, `setSnapShotAnimationDestination`, `dismissSnapShotAnimation`, `acknowledgeSnapShot`, and `onSnapShotEvent`. The authoritative types and boundary readers are in `clients/gui/packages/workbench/client/desktop-contract/snapshots.cjs`. Privileged requests accept only the trusted main-window frame.
+SnapShots is a local Electron capability. It adds no Core or Runtime RPC. The main-window bridge and optional `PlatformServices.snapShots` expose `getSnapShotState`, `requestSnapShotPermissions`, `setupSnapShot`, `captureSnapShot`, `checkSnapShotShortcut`, `setSnapShotShortcutSuppressed`, `listPendingSnapShots`, `readSnapShot`, `setSnapShotAnimationDestination`, `dismissSnapShotAnimation`, `acknowledgeSnapShot`, and `onSnapShotEvent`. The authoritative types and boundary readers are in `clients/gui/packages/workbench/client/desktop-contract/snapshots.ts`. Privileged requests accept only the trusted main-window frame.
 
 The existing Library setting `snapShot` stores `snapShotEnabled`, `snapShotIncludeAccessibility`, `snapShotShortcut`, `snapShotPlaySound`, `snapShotSound`, `snapShotFlash`, and `snapShotAnimations`. Defaults match T3 Code. Shortcuts support both Shift keys, a left/right modifier pair, or a key chord with a modifier. `soft-pop` selects Whoosh and `camera-shutter` selects Click. `setupStep` tracks setup resumption.
 
@@ -575,7 +575,7 @@ Application icons remain in image attachment `_meta["areal.snapShot"]` display d
 
 ## Electron local bug reports
 
-`bugReport` is a narrow GUI Main command, not a Core WebSocket method or Remote capability. Its contract owner is `clients/gui/packages/workbench/client/desktop-contract/bug-report.cjs`. It uses the existing trusted-renderer sender and request/response validation, rejecting unknown fields, arbitrary paths, oversized descriptions/images, and service-side invocation.
+`bugReport` is a narrow GUI Main command, not a Core WebSocket method or Remote capability. Its contract owner is `clients/gui/packages/workbench/client/desktop-contract/bug-report.ts`. It uses the existing trusted-renderer sender and request/response validation, rejecting unknown fields, arbitrary paths, oversized descriptions/images, and service-side invocation.
 
 - `prepare {}` returns `{token, diagnostics}`, freezing a bounded privacy projection. At most eight volatile previews are retained, each valid for 30 minutes.
 - `save {id, description, screenshots, diagnosticsToken?}` returns `{id}`. The ID is a UUID; screenshots are bounded PNG data URLs decoded/re-encoded again in Main. Records use `schemaVersion: 1` and `state: local-only`. Diagnostics come from Main's preview, never a renderer-supplied diagnostic body. Repeating identical input for an ID recovers the original record; conflicting input cannot overwrite it.

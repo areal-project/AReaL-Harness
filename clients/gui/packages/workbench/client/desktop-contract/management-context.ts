@@ -1,18 +1,27 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("../core-model-contract.js");
-/** @typedef {import('../../../runtime-client/core.js').ContextUsage} ContextUsage */
-/** @typedef {import('../../../runtime-client/core.js').SessionUsage} SessionUsage */
-/** @typedef {import('../../../runtime-client/core.js').ContextBasis} ContextBasis */
-/** @typedef {import('../../../runtime-client/core.js').ContextBudget} ContextBudget */
-/** @typedef {import('../../../runtime-client/core.js').ContextPart} ContextPart */
-/** @typedef {import('../../../runtime-client/core.js').ModelUsage} ModelUsage */
-/** @typedef {import('../../../runtime-client/core.js').GenerationStats} GenerationStats */
+import { modelRecord } from "@areal/workbench/core-model-contract";
+import type {
+  ContextUsage,
+  SessionUsage,
+  ContextBasis,
+  ContextBudget,
+  ContextPart,
+  ModelUsage,
+  GenerationStats,
+  ContextUsageResponse,
+} from "../../../runtime-client/core.js";
+export type {
+  ContextUsage,
+  SessionUsage,
+  ContextBasis,
+  ContextBudget,
+  ContextPart,
+  ModelUsage,
+  GenerationStats,
+};
 
-/** @param {unknown} value @returns {value is number} */
-const count = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-/** @param {unknown} value @returns {value is ContextPart} */
-function part(value) {
+const count = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+function part(value: unknown): value is ContextPart {
   return (
     modelRecord(value) &&
     typeof value.name === "string" &&
@@ -32,8 +41,7 @@ function part(value) {
     (value.children === undefined || (Array.isArray(value.children) && value.children.every(part)))
   );
 }
-/** @param {unknown} value @returns {value is ContextBudget} */
-function budget(value) {
+function budget(value: unknown): value is ContextBudget {
   return (
     modelRecord(value) &&
     count(value.windowTokens) &&
@@ -50,8 +58,7 @@ function budget(value) {
     (value.userBudgetTokens === undefined || count(value.userBudgetTokens))
   );
 }
-/** @param {unknown} value @returns {value is ContextBasis} */
-function basis(value) {
+function basis(value: unknown): value is ContextBasis {
   return (
     modelRecord(value) &&
     typeof value.provider === "string" &&
@@ -61,8 +68,7 @@ function basis(value) {
     (value.turnId === null || typeof value.turnId === "string")
   );
 }
-/** @param {unknown} value @returns {value is ModelUsage} */
-function isModelUsage(value) {
+function isModelUsage(value: unknown): value is ModelUsage {
   return (
     modelRecord(value) &&
     count(value.inputTokens) &&
@@ -70,14 +76,12 @@ function isModelUsage(value) {
     count(value.cachedInputTokens)
   );
 }
-/** @param {unknown} value @returns {ModelUsage|null} */
-function modelUsage(value) {
+export function modelUsage(value: unknown): ModelUsage | null {
   if (value == null) return null;
   if (!isModelUsage(value)) throw new Error("上下文计量无效");
   return value;
 }
-/** @param {unknown} value @returns {value is GenerationStats} */
-function isGenerationStats(value) {
+function isGenerationStats(value: unknown): value is GenerationStats {
   return (
     modelRecord(value) &&
     [
@@ -90,14 +94,12 @@ function isGenerationStats(value) {
     ].every((key) => count(value[key]))
   );
 }
-/** @param {unknown} value @returns {GenerationStats|null} */
-function generationStats(value) {
+export function generationStats(value: unknown): GenerationStats | null {
   if (value == null) return null;
   if (!isGenerationStats(value)) throw new Error("上下文计量无效");
   return value;
 }
-/** @param {unknown} value @returns {value is ContextUsage} */
-function isContextUsage(value) {
+export function isContextUsage(value: unknown): value is ContextUsage {
   if (!modelRecord(value) || !basis(value.basis)) return false;
   if (value.kind === "unavailable")
     return (
@@ -122,8 +124,7 @@ function isContextUsage(value) {
       (value.scope.kind === "assembledRequest" && count(value.scope.sequence)))
   );
 }
-/** @param {unknown} value @returns {value is SessionUsage} */
-function isSessionUsage(value) {
+export function isSessionUsage(value: unknown): value is SessionUsage {
   return (
     modelRecord(value) &&
     value.scope === "ownTurns" &&
@@ -134,8 +135,7 @@ function isSessionUsage(value) {
     count(value.partialTurns)
   );
 }
-/** @param {unknown} value @returns {import('../../../runtime-client/core.js').ContextUsageResponse} */
-function readContextUsageResponse(value) {
+export function readContextUsageResponse(value: unknown): ContextUsageResponse {
   if (
     !modelRecord(value) ||
     typeof value.threadId !== "string" ||
@@ -149,10 +149,3 @@ function readContextUsageResponse(value) {
     sessionUsage: value.sessionUsage,
   };
 }
-module.exports = {
-  isContextUsage,
-  isSessionUsage,
-  readContextUsageResponse,
-  modelUsage,
-  generationStats,
-};

@@ -1,30 +1,92 @@
-// @ts-check
-"use strict";
-const { record, integer } = require("./provider.cjs");
-/** @typedef {{enabled:boolean,connected:boolean,installation:string|null,account:string|null,destination:string|null,opted_in:boolean}} FeedbackStatus */
-/** @typedef {Record<string,unknown>&{feedback_id:string,rating:'up'|'down'}} FeedbackReceipt */
-/** @typedef {{id:string,projectId:string,threadId:string,turnId:string,itemId:string,rating:'up'|'down',reason:string,analysis:string,context:Record<string,unknown>,contextSha256:string,expectedDestination:string|null,expectedOwner:string|null,expectedInstallation:string|null,state:'draft'|'submitted',createdAt:number,analysisItemId?:string,sideThreadId?:string,refineRequestId?:string,refineInput?:string,refinementUnknown?:boolean,closed?:boolean,submission?:Record<string,unknown>,receipt?:FeedbackReceipt}} FeedbackDraft */
-/** @typedef {Omit<FeedbackDraft,'context'|'expectedDestination'|'expectedOwner'|'expectedInstallation'|'submission'|'refineInput'> & {submissionUnknown:boolean}} PublicFeedback */
-/** @typedef {{rating?:'up'|'down',reason?:string,analysis?:string,analysisItemId?:string}} FeedbackEdits */
-/** @typedef {{operation:'status'}|{operation:'preference',enabled:boolean}|{operation:'prepare',projectId:string,threadId:string,turnId:string,itemId:string,rating:'up'|'down'}|({id:string,projectId:string,threadId:string} & ({operation:'read'|'close'}|({operation:'draft'|'submit'}&FeedbackEdits)|({operation:'refine',text?:string}&FeedbackEdits)))} FeedbackRequest */
-/** @template {string} N @typedef {N extends 'feedback' ? FeedbackRequest : never} Request */
-/** @template {string} N @template P @typedef {N extends 'feedback' ? P extends {operation:'status'|'preference'} ? FeedbackStatus : P extends {operation:'prepare'|'read'|'draft'|'refine'|'submit'|'close'} ? PublicFeedback : never : never} Response */
-/** @param {unknown} value @returns {value is string} */
-function text(value) {
+import { record, integer } from "@areal/workbench/desktop-contract/provider";
+export type FeedbackStatus = {
+  enabled: boolean;
+  connected: boolean;
+  installation: string | null;
+  account: string | null;
+  destination: string | null;
+  opted_in: boolean;
+};
+export type FeedbackReceipt = Record<string, unknown> & {
+  feedback_id: string;
+  rating: "up" | "down";
+};
+export type FeedbackDraft = {
+  id: string;
+  projectId: string;
+  threadId: string;
+  turnId: string;
+  itemId: string;
+  rating: "up" | "down";
+  reason: string;
+  analysis: string;
+  context: Record<string, unknown>;
+  contextSha256: string;
+  expectedDestination: string | null;
+  expectedOwner: string | null;
+  expectedInstallation: string | null;
+  state: "draft" | "submitted";
+  createdAt: number;
+  analysisItemId?: string;
+  sideThreadId?: string;
+  refineRequestId?: string;
+  refineInput?: string;
+  refinementUnknown?: boolean;
+  closed?: boolean;
+  submission?: Record<string, unknown>;
+  receipt?: FeedbackReceipt;
+};
+export type PublicFeedback = Omit<
+  FeedbackDraft,
+  | "context"
+  | "expectedDestination"
+  | "expectedOwner"
+  | "expectedInstallation"
+  | "submission"
+  | "refineInput"
+> & { submissionUnknown: boolean };
+export type FeedbackEdits = {
+  rating?: "up" | "down";
+  reason?: string;
+  analysis?: string;
+  analysisItemId?: string;
+};
+export type FeedbackRequest =
+  | { operation: "status" }
+  | { operation: "preference"; enabled: boolean }
+  | {
+      operation: "prepare";
+      projectId: string;
+      threadId: string;
+      turnId: string;
+      itemId: string;
+      rating: "up" | "down";
+    }
+  | ({ id: string; projectId: string; threadId: string } & (
+      | { operation: "read" | "close" }
+      | ({ operation: "draft" | "submit" } & FeedbackEdits)
+      | ({ operation: "refine"; text?: string } & FeedbackEdits)
+    ));
+export type Request<N extends string> = N extends "feedback" ? FeedbackRequest : never;
+export type Response<N extends string, P> = N extends "feedback"
+  ? P extends { operation: "status" | "preference" }
+    ? FeedbackStatus
+    : P extends { operation: "prepare" | "read" | "draft" | "refine" | "submit" | "close" }
+      ? PublicFeedback
+      : never
+  : never;
+function text(value: unknown): value is string {
   return typeof value === "string";
 }
-/** @param {unknown} value @returns {value is string} */
-function identifier(value) {
+function identifier(value: unknown): value is string {
   return text(value) && value.trim().length > 0 && value.length <= 256;
 }
-/** @param {unknown} value @returns {value is FeedbackReceipt} */
-function feedbackReceipt(value) {
+export function feedbackReceipt(value: unknown): value is FeedbackReceipt {
   return (
     record(value) && text(value.feedback_id) && (value.rating === "up" || value.rating === "down")
   );
 }
-/** @template {string} N @param {N} name @param {unknown} value @returns {value is Request<N>} */
-function isRequest(name, value) {
+export function isRequest<N extends string>(name: N, value: unknown): value is Request<N> {
   if (name !== "feedback" || !record(value)) return false;
   const operation = String(value.operation);
   const fields = [
@@ -75,8 +137,7 @@ function isRequest(name, value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is Omit<PublicFeedback,'submissionUnknown'>} */
-function publicFields(value) {
+function publicFields(value: unknown): value is Omit<PublicFeedback, "submissionUnknown"> {
   return (
     record(value) &&
     [
@@ -101,8 +162,7 @@ function publicFields(value) {
     (value.receipt === undefined || feedbackReceipt(value.receipt))
   );
 }
-/** @param {unknown} value @returns {value is FeedbackDraft} */
-function feedbackDraft(value) {
+export function feedbackDraft(value: unknown): value is FeedbackDraft {
   return (
     record(value) &&
     record(value.context) &&
@@ -114,8 +174,11 @@ function feedbackDraft(value) {
     publicFields(value)
   );
 }
-/** @template {string} N @template P @param {N} name @param {P} request @param {unknown} value @returns {value is Response<N,P>} */
-function isResponse(name, request, value) {
+export function isResponse<N extends string, P>(
+  name: N,
+  request: P,
+  value: unknown,
+): value is Response<N, P> {
   if (name !== "feedback" || !record(request) || !record(value)) return false;
   if (request.operation === "status" || request.operation === "preference")
     return (
@@ -133,4 +196,3 @@ function isResponse(name, request, value) {
     publicFields(value)
   );
 }
-module.exports = { isRequest, isResponse, feedbackDraft, feedbackReceipt };

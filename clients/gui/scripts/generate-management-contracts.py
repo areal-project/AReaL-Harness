@@ -187,11 +187,11 @@ class Module:
         if isinstance(schema, dict) and '$contextOwner' in schema:
             owner = schema['$contextOwner']
             if owner not in ('ContextUsage', 'SessionUsage'): raise ValueError('Unknown context owner')
-            return 'import("../management-context.cjs").' + owner, 'require("../management-context.cjs").is' + owner + '(VALUE)'
+            return 'import("@areal/workbench/desktop-contract/management-context").' + owner, 'require("@areal/workbench/desktop-contract/management-context").is' + owner + '(VALUE)'
         if isinstance(schema, dict) and '$mcpOwner' in schema:
             owner = schema['$mcpOwner']
             if owner not in ('McpToolMetadata', 'McpIcon', 'McpContentBlock'): raise ValueError('Unknown MCP owner')
-            return 'import("../management-mcp.cjs").' + owner, 'require("../management-mcp.cjs").is' + owner + '(VALUE)'
+            return 'import("@areal/workbench/desktop-contract/management-mcp").' + owner, 'require("@areal/workbench/desktop-contract/management-mcp").is' + owner + '(VALUE)'
         if schema is True or schema == {}:
             return 'unknown', 'true'
         if schema is False:
