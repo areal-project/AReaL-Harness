@@ -57,7 +57,7 @@ export function ProjectlessDraft({
       setPrepared(project);
       return project;
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       throw cause;
     } finally {
       setPreparing(false);
@@ -87,8 +87,9 @@ export function ProjectlessDraft({
         setOwnerId(result.projectId);
         const project = (await services.snapshot()).projects.find((p) => p.id === result.projectId);
         if (active && project?.state?.connected) setPrepared(project);
-      } catch {
-        // 首次冷启动失败保持静默，用户真正发送时由 prepare() 显式提示。
+      } catch (cause) {
+        // 自动准备本身被 Host 拒绝时必须进入 unavailable 并暴露重试入口；准备成功但尚未连接仍静默交由 connect effect 拉起。
+        if (active) setError(currentErrorText(cause));
       }
     })();
     return () => {
@@ -146,7 +147,7 @@ export function ProjectlessDraft({
       else if (deferred) setCatalog(await call(services, "projectless", { operation: "catalog" }));
       else await prepare();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     }
   };
   return (
