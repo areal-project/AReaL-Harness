@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { until } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -119,8 +120,7 @@ const launch = async () => {
   });
   await page.getByTestId("areal-workbench").waitFor({ timeout: 60000 });
   await until(
-    async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "GUI ready",
   );
   originalHost = await readFixtureHost(env);
@@ -156,10 +156,7 @@ try {
   await guard().waitFor({ state: "hidden" });
   assert.equal(app.process().exitCode, null);
   assert.equal(await name.inputValue(), "Fixture edited");
-  assert.equal(
-    (await page.evaluate(() => window.arealDesktop.snapshot())).connection.state,
-    "ready",
-  );
+  assert.equal((await readHostSnapshot(page)).connection.state, "ready");
   assert.equal(await readFile(config, "utf8"), initialConfig);
   await name.fill("Fixture saved after cancel");
   await idle();
@@ -176,10 +173,7 @@ try {
   );
   await guard().waitFor();
   await guard().getByRole("button", { name: "继续编辑", exact: true }).click();
-  assert.equal(
-    (await page.evaluate(() => window.arealDesktop.snapshot())).connection.state,
-    "ready",
-  );
+  assert.equal((await readHostSnapshot(page)).connection.state, "ready");
   const stopResult = await stopAndQuit;
   assert.equal(stopResult.ok, true);
   assert.equal(stopResult.value?.canceled, true);

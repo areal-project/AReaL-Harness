@@ -1,3 +1,5 @@
+import { desktopBridge } from "./support/desktop-fixture.mjs";
+import { readNativeState } from "./support/host-observation.mts";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync, spawn } from "node:child_process";
 import { applicationFixture } from "./application-fixture.mjs";
@@ -339,15 +341,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     }
     throw new Error(`Timeout: ${label}`);
   };
-  const state = () => page.evaluate(() => window.arealDesktop.snapshot());
-  const call = async (name, params = {}) => {
-    const result = await page.evaluate(
-      async ({ name, params }) => window.arealDesktop.command(name, params),
-      { name, params },
-    );
-    if (!result.ok) throw new Error(result.error.message);
-    return result.value;
-  };
+  const { state, call } = desktopBridge(() => page);
   const project = (snapshot) => snapshot.projects.find((value) => value.id === projectId);
   const thread = (snapshot) => project(snapshot)?.state?.threads[threadId];
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -1060,7 +1054,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     await quit();
     await launch(false);
     report.stoppedSnapshot = await until(async () => {
-      const snapshot = await state();
+      const snapshot = await readNativeState(page);
       return (
         snapshot.connection?.state === "unavailable" &&
         snapshot.connection.recovery === "reconnect" && {

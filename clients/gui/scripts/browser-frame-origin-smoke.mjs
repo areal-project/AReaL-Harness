@@ -1,4 +1,5 @@
-import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { callWorkbenchCommand, chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -158,20 +159,13 @@ async function until(predicate, label, timeout = 60000) {
   throw Error(`Timeout: ${label}`);
 }
 async function state() {
-  return page.evaluate(() => window.arealDesktop.snapshot());
+  return readHostSnapshot(page);
 }
-async function command(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
-}
+const command = (name, params) => callWorkbenchCommand(page, name, params);
 async function thread(id) {
-  return Object.values((await state()).projects[0]?.state?.threads ?? {}).find(
-    (item) => item.id === id,
-  );
+  return (await state()).projects.find((project) => project.root === workspace)?.state?.threads?.[
+    id
+  ];
 }
 async function nextTurn(id, previous = 0) {
   const turn = await until(async () => {

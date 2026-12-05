@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -149,8 +150,7 @@ const launch = async () => {
     .waitFor({ timeout: 120000 });
   await page.getByRole("button", { name: "设置", exact: true }).waitFor();
   await until(
-    async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "GUI ready",
   );
 };
@@ -228,14 +228,18 @@ try {
 } catch (error) {
   result.firstFailure = error.stack;
   if (page && !page.isClosed())
-    result.failureState = await page
-      .evaluate(() => ({
-        snapshot: window.arealDesktop?.snapshot(),
-        startupReady: document
-          .querySelector('[data-testid="areal-workbench"]')
-          ?.getAttribute("data-startup-ready"),
-      }))
-      .catch(() => null);
+    result.failureState = {
+      connection: await readHostSnapshot(page)
+        .then((snapshot) => snapshot.connection)
+        .catch((failure) => ({ error: failure.message })),
+      startupReady: await page
+        .evaluate(() =>
+          document
+            .querySelector('[data-testid="areal-workbench"]')
+            ?.getAttribute("data-startup-ready"),
+        )
+        .catch(() => null),
+    };
   await capture("failure");
 } finally {
   try {

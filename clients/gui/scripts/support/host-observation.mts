@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { DesktopBridge } from "@areal/workbench/desktop-contract";
 import type { PlatformServices } from "../../renderer/src/services.js";
 
 const execute = promisify(execFile);
@@ -12,6 +13,14 @@ export function readHostSnapshot(page: { evaluate<T>(read: () => Promise<T>): Pr
     )[Symbol.for("areal.host.read")];
     return observer.snapshot();
   });
+}
+
+export function readNativeState(page: { evaluate<T>(read: () => Promise<T>): Promise<T> }) {
+  return page.evaluate(() =>
+    (
+      window as Window & { arealDesktop: Pick<DesktopBridge, "nativeState"> }
+    ).arealDesktop.nativeState(),
+  );
 }
 
 // Host 投影的 instanceId 是代际；本机服务目录按 serviceId 命名。

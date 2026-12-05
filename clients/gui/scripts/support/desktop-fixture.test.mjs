@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { readNativeState } from "./host-observation.mts";
 import { desktopBridge, until } from "./desktop-fixture.mjs";
 
 test("until returns the first accepted observation and reports the last one on timeout", async () => {
@@ -70,17 +72,39 @@ test("until clears its deadline timer when an observation succeeds", async () =>
 });
 
 test("desktop bridge follows the current page and rejects failed commands", async () => {
-  const replies = { ok: { ok: true, value: 7 }, bad: { ok: false, error: { message: "no" } } };
-  let page = {
-    evaluate: async (_fn, args) => (args ? replies[args.name] : { connection: { state: "ready" } }),
-  };
+  function pageFor(observer, shell) {
+    return {
+      evaluate: async (fn, args) =>
+        runInNewContext(`(${fn})(args)`, {
+          [Symbol.for("areal.host.read")]: observer,
+          window: { arealDesktop: shell },
+          args,
+        }),
+    };
+  }
+  let page = pageFor({
+    snapshot: () => ({ connection: { state: "ready" } }),
+    call(name, params) {
+      if (name === "providers") return params.operation;
+      throw new Error("Host rejected the command");
+    },
+  });
   const bridge = desktopBridge(() => page);
-  assert.equal(await bridge.call("ok"), 7);
-  await assert.rejects(bridge.call("bad"), /"ok":false/);
-  page = { evaluate: async () => ({ connection: { state: "restarted" } }) };
+  assert.equal((await bridge.state()).connection.state, "ready");
+  assert.equal(await bridge.call("providers", { operation: "list" }), "list");
+  await assert.rejects(bridge.call("manage", {}), /Host rejected the command/);
+  page = pageFor({ snapshot: () => ({ connection: { state: "restarted" } }) });
   assert.deepEqual(await bridge.untilState((s) => s.connection.state === "restarted", "new page"), {
     connection: { state: "restarted" },
   });
+  page = pageFor(undefined, {
+    nativeState: () => ({ connection: { state: "unavailable" } }),
+    snapshot: () => ({ connection: { state: "ready" } }),
+    command: () => ({ ok: true, value: "unexpected fallback" }),
+  });
+  assert.equal((await readNativeState(page)).connection.state, "unavailable");
+  await assert.rejects(bridge.state(), /snapshot/);
+  await assert.rejects(bridge.call("providers", { operation: "list" }), /call/);
 });
 
 test("deadline bounds a stalled predicate with deterministic time", async (t) => {

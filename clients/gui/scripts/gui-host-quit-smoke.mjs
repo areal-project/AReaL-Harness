@@ -1,3 +1,5 @@
+import { callWorkbenchCommand } from "./support/desktop-fixture.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -126,7 +128,7 @@ const until = async (read, label, timeout = 60000) => {
 };
 const events = async () =>
   (await readFile(eventsPath, "utf8").catch(() => "")).split("\n").filter(Boolean).map(JSON.parse);
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 const project = (value) => value.projects.find((item) => item.root === workspace);
 const thread = (value) =>
   project(value)?.state?.threads[
@@ -169,14 +171,7 @@ const responses = (values) =>
     globalThis.responses = values;
   }, values);
 const activity = () => host.activity();
-const remoteControl = async (params) => {
-  const result = await page.evaluate(
-    (params) => window.arealDesktop.command("remoteControl", params),
-    params,
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
-};
+const remoteControl = (params) => callWorkbenchCommand(page, "remoteControl", params);
 const remoteConnect = async (origin, identity, hostId, inviteSecret) => {
   const { RemoteConnection } = await import("../packages/remote-client/src/index.mjs");
   const WebSocket = require("ws");
@@ -486,11 +481,7 @@ try {
     await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
   ).pid;
   hostPids.push(hostPid);
-  const opened = await page.evaluate(
-    ({ projectId, threadId }) => window.arealDesktop.command("open", { projectId, threadId }),
-    { projectId, threadId: first },
-  );
-  assert.equal(opened.ok, true, JSON.stringify(opened));
+  await callWorkbenchCommand(page, "open", { projectId, threadId: first });
   await until(
     async () => project(await snapshot())?.state?.connected,
     "explicit project open after reconnect",

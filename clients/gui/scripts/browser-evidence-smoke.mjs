@@ -1,4 +1,5 @@
-import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { callWorkbenchCommand, chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -191,20 +192,13 @@ async function until(predicate, label, timeout = 60000) {
   throw Error(`Timeout: ${label}`);
 }
 async function state() {
-  return page.evaluate(() => window.arealDesktop.snapshot());
+  return readHostSnapshot(page);
 }
-async function command(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
-}
+const command = (name, params) => callWorkbenchCommand(page, name, params);
 async function thread(id) {
-  return Object.values((await state()).projects[0]?.state?.threads ?? {}).find(
-    (item) => item.id === id,
-  );
+  return (await state()).projects.find((project) => project.root === workspace)?.state?.threads?.[
+    id
+  ];
 }
 async function nextTurn(id, previous = 0) {
   const turn = await until(async () => {
@@ -947,14 +941,13 @@ try {
   assert.equal(guiImage.sourceScheme, "blob:");
   const guiReadSHA256 = await page.evaluate(
     async ({ projectId, threadId, uri }) => {
-      const response = await window.arealDesktop.command("media", {
+      const { bytes } = await globalThis[Symbol.for("areal.host.read")].call("media", {
         projectId,
         threadId,
         operation: "read",
         uri,
       });
-      if (!response.ok) throw Error(JSON.stringify(response));
-      const hash = await crypto.subtle.digest("SHA-256", response.value.bytes);
+      const hash = await crypto.subtle.digest("SHA-256", bytes);
       return Array.from(new Uint8Array(hash))
         .map((byte) => byte.toString(16).padStart(2, "0"))
         .join("");
@@ -979,12 +972,22 @@ try {
     profile: { id: "fixture", revision: "v1" },
   });
   const denied = await page.evaluate(
-    ({ projectId, threadId, uri }) =>
-      window.arealDesktop.command("media", { projectId, threadId, operation: "read", uri }),
+    async ({ projectId, threadId, uri }) => {
+      try {
+        await globalThis[Symbol.for("areal.host.read")].call("media", {
+          projectId,
+          threadId,
+          operation: "read",
+          uri,
+        });
+        return null;
+      } catch (error) {
+        return error.code;
+      }
+    },
     { projectId: project.id, threadId: second.threadId, uri: image.media.uri },
   );
-  assert.equal(denied.ok, false, "different Thread must not read screenshot Blob");
-  assert.match(denied.error?.message ?? "", /404/);
+  assert.equal(denied, "RESOURCE_UNAVAILABLE", "different Thread must not read screenshot Blob");
   events.image = {
     threadId: first.threadId,
     callId: captured.callId,
@@ -993,7 +996,7 @@ try {
     guiImage,
     guiReadSHA256,
     modelImageSHA256: modelImage.imageSHA256,
-    crossThreadError: denied.error?.message,
+    crossThreadError: denied,
     siteFacts: structuredClone(siteFacts),
   };
   checks.push(

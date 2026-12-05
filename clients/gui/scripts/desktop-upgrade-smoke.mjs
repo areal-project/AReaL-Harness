@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
@@ -527,9 +528,8 @@ try {
         message: failure.message,
       };
     }
-    result.desktopConnection = await page
-      .evaluate(async () => {
-        const snapshot = await window.arealDesktop.snapshot();
+    result.desktopConnection = await readHostSnapshot(page)
+      .then((snapshot) => {
         return {
           connection: snapshot.connection,
           projects: (snapshot.projects ?? []).map((project) => ({

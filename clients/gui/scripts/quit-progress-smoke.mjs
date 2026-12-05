@@ -1,3 +1,4 @@
+import { readHostSnapshot, readNativeState } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -174,7 +175,7 @@ const events = async () =>
     .filter(Boolean)
     .map(JSON.parse);
 const count = async (event) => (await events()).filter((item) => item.event === event).length;
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 const project = (value) => value.projects.find((item) => item.root === workspace);
 const workbench = () => page.getByTestId("areal-workbench");
 const observeThread = (threadId) => readCoreThread({ binary, env, gui, workspace, threadId });
@@ -194,8 +195,7 @@ const assertNativeBackend = async () => {
   assert.equal(backend.owned, false);
   assert.equal(backend.service, null);
 };
-const mainReady = async () =>
-  (await page.evaluate(() => window.arealDesktop.nativeState())).connection?.state === "ready";
+const mainReady = async () => (await readNativeState(page)).connection?.state === "ready";
 const quit = () =>
   app.evaluate(({ Menu }) => {
     const item = Menu.getApplicationMenu().items[0].submenu.items.find(

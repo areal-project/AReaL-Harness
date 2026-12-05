@@ -3,6 +3,7 @@
 // → S4（流式任务运行中取消退出、确认停止并排空且无误报告警重叠）→ S5（慢启动提示与加载中直接退出）。
 // 全程使用临时目录与本地确定性 SSE 模型，绝不触碰真实安装目录。
 
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -266,8 +267,7 @@ async function runMainLifecycle() {
     const s1BeforeShot = await saveShot(page, "s1-01-first-paint");
     await page.getByTestId("areal-workbench").waitFor({ timeout: 60_000 });
     await until(
-      async () =>
-        (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+      async () => (await readHostSnapshot(page)).connection?.state === "ready",
       "GUI ready",
       60_000,
     );

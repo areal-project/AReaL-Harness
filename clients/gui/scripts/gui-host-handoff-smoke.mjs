@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -87,7 +88,7 @@ const until = async (fn, label, ms = 60000) => {
   }
   throw Error(`Timeout: ${label}`);
 };
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 const project = (s) => s.projects.find((p) => p.root === workspace);
 const capture = async (name) => {
   await page.screenshot({ path: join(evidence, `${name}.png`) });
