@@ -14,6 +14,8 @@ import {
   progressGroups,
   splitTurnTrailingNotices,
   activityRuns,
+  isTruncatedReasoningFragment,
+  normalizeCommandPreview,
   reasoningPreview,
   timelineItems,
   statusTarget,
@@ -979,5 +981,87 @@ describe("Timeline notice anchoring", () => {
       }),
     ).toBe(false);
     expect(t("chat.timeline.interruption.stop")).toBe("本轮已停止。");
+  });
+});
+
+describe("normalizeCommandPreview and reasoning fragment filtering", () => {
+  it("strips shell wrappers, workspace cd, env setup, and sleep prefixes while preserving core command", () => {
+    expect(
+      normalizeCommandPreview(
+        'cd /workspace/project/01 && source env.sh\nBK=$PWD/books/$B "$PY" -B bin/reader.py export',
+      ),
+    ).toBe('"$PY" -B bin/reader.py export');
+    expect(
+      normalizeCommandPreview(
+        'bash -c "cd /workspace/project/01 && export PICBOOK_SHELL=/usr/local/bin/picbook && python3.13 bin/reader.py dev"',
+      ),
+    ).toBe("python3.13 bin/reader.py dev");
+    expect(
+      normalizeCommandPreview(
+        "bash -c cd /workspace/project/01 && export PICBOOK_SHELL=/usr/local/bin/picbook && python3.13 bin/reader.py dev",
+      ),
+    ).toBe("python3.13 bin/reader.py dev");
+    expect(
+      normalizeCommandPreview(
+        `sleep 8; code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8891/framework/index.html"); echo "$code"`,
+      ),
+    ).toBe(`curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8891/framework/index.html"`);
+    expect(normalizeCommandPreview("python3 - <<'PY'\nimport os\nprint(1)\nPY")).toBe(
+      "python3 - <<'PY'",
+    );
+    expect(normalizeCommandPreview("cd /tmp")).toBe("cd /tmp");
+    expect(normalizeCommandPreview("git status --short")).toBe("git status --short");
+  });
+
+  it("exposes normalized displayDetail on command tools while retaining raw detail for hover hints", () => {
+    const raw =
+      'bash -c "cd /workspace/project && export MODE=dev && python3.13 bin/reader.py dev"';
+    const cmdView = toolPresentation({
+      id: "c1",
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: true,
+      arguments: { command: raw },
+      contentItems: [],
+    });
+    expect(cmdView.detail).toBe(raw);
+    expect(cmdView.displayDetail).toBe("python3.13 bin/reader.py dev");
+    expect(cmdView.commandTarget).toBe(true);
+
+    const svcView = toolPresentation({
+      id: "s1",
+      type: "dynamicToolCall",
+      tool: "development_service_start",
+      status: "completed",
+      success: false,
+      arguments: { command: raw },
+      contentItems: [],
+    });
+    expect(svcView.displayDetail).toBe("python3.13 bin/reader.py dev");
+    expect(svcView.detail).toBe(raw);
+  });
+
+  it("flags single-word interrupted fragments without hiding real reasoning or page gaps", () => {
+    expect(isTruncatedReasoningFragment([{ id: "r1", type: "reasoning", content: ["The"] }])).toBe(
+      true,
+    );
+    expect(isTruncatedReasoningFragment([{ id: "r2", type: "reasoning", content: ["  "] }])).toBe(
+      true,
+    );
+    expect(
+      isTruncatedReasoningFragment([
+        { id: "r3", type: "reasoning", content: ["Check the preview server logs next."] },
+      ]),
+    ).toBe(false);
+    expect(isTruncatedReasoningFragment([{ id: "r4", type: "reasoning", content: ["继续"] }])).toBe(
+      false,
+    );
+    expect(
+      isTruncatedReasoningFragment([
+        { id: "r5", type: "reasoning", content: ["The"] },
+        { id: "gap", type: "historyPageGap", topologyKnown: true },
+      ]),
+    ).toBe(false);
   });
 });

@@ -291,8 +291,8 @@ export const commonMessages = {
   "common.turn.failed": { "zh-CN": "回合失败", en: "Turn failed" },
   "common.turn.reasoning": { "zh-CN": "思考过程", en: "Reasoning" },
   "common.turn.reasoningCount": {
-    "zh-CN": "思考过程 · {count} 段",
-    en: "Reasoning · {count} {count, plural, one {part} other {parts}}",
+    "zh-CN": "{count, plural, =1 {思考过程} other {思考过程（# 步）}}",
+    en: "{count, plural, one {Reasoning} other {Reasoning (# steps)}}",
   },
   "common.turn.activity": { "zh-CN": "执行活动", en: "Execution activity" },
   "common.feedback.contextHelp": {

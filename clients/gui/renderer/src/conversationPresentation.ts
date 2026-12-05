@@ -389,6 +389,139 @@ export function reasoningPreview(items: Data[]): string | undefined {
   return undefined;
 }
 
+/** 回合中断/停止后尾部残留的极短思考残片（如单字 "The"）不应单独占一整行；分页占位永远保留。 */
+export function isTruncatedReasoningFragment(items: Data[]): boolean {
+  if (!items.length) return true;
+  if (items.some((item) => item.type === "historyPageGap" || item.historyOmitted)) return false;
+  const text = items
+    .filter((item) => item.type === "reasoning")
+    .flatMap((item) => [...stringItems(item.summary), ...stringItems(item.content)])
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return true;
+  if (/[\u3400-\u9fff]/.test(text) && text.length >= 2) return false;
+  return text.length <= 4 && !/\s/.test(text) && !/[.!?。！？：:]/.test(text);
+}
+
+function splitShellTopLevel(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quote: "'" | '"' | null = null;
+  let subshellDepth = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < line.length) {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "\\" && i + 1 < line.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "$" && line[i + 1] === "(") {
+      subshellDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")" && subshellDepth > 0) {
+      subshellDepth -= 1;
+      continue;
+    }
+    if (subshellDepth > 0) continue;
+    if (ch === ";") {
+      const seg = line.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 1;
+    } else if (ch === "&" && line[i + 1] === "&") {
+      const seg = line.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 2;
+      i += 1;
+    }
+  }
+  const tail = line.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+const isShellBoilerplate = (segment: string): boolean =>
+  /^cd(?:\s|$)/.test(segment) ||
+  /^(?:source|\.)\s+\S+$/.test(segment) ||
+  /^export\s+[A-Za-z_]\w*(?:=.*)?$/.test(segment) ||
+  /^set\s+-[a-zA-Z]+(?:\s+-o\s+\S+)*$/.test(segment) ||
+  /^umask\s+\S+$/.test(segment) ||
+  /^sleep\s+\d+(?:\.\d+)?$/.test(segment) ||
+  /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S+)$/.test(segment);
+
+function stripLeadingInlineEnv(segment: string): string {
+  let rest = segment.trim();
+  while (rest) {
+    // 跳过命令替换赋值（如 code=$(curl ...)），交由外层捕获解包处理，不能当作环境变量剥掉。
+    if (/^[A-Za-z_]\w*=\$\(/.test(rest)) break;
+    const match = /^[A-Za-z_]\w*=(?:"(?:\\.|[^"])*"|'[^']*'|\S+)\s+([\s\S]+)$/.exec(rest);
+    if (!match) break;
+    rest = match[1].trim();
+  }
+  return rest;
+}
+
+/**
+ * 规范化单行命令预览：剥离外层 bash -c、工作区 cd/source/export/sleep 样板与前导环境变量，
+ * 把真正可辨识的核心命令推到行首；完整原始命令始终保留在 detailHint 悬停与展开详情里。
+ */
+export function normalizeCommandPreview(raw: string): string {
+  let text = raw.trim();
+  if (!text) return "";
+  // 剥离外层 shell -c / -lc 包装（引号包裹或裸参数形式）。
+  for (let depth = 0; depth < 2; depth += 1) {
+    const wrapped = /^(?:\/usr\/bin\/env\s+)?(?:bash|zsh|sh)\s+-(?:l?c|c)\s+([\s\S]+)$/.exec(text);
+    if (!wrapped) break;
+    const inner = wrapped[1].trim();
+    if (
+      (inner.startsWith('"') && inner.endsWith('"') && inner.length > 1) ||
+      (inner.startsWith("'") && inner.endsWith("'") && inner.length > 1)
+    ) {
+      text = inner.slice(1, -1).trim();
+    } else {
+      text = inner;
+    }
+  }
+  const lines = text.split(/\r?\n/);
+  const segments: string[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const heredoc = /^(.*?<<-?\s*(['"]?)[A-Za-z_][\w-]*\2)/.exec(line);
+    if (heredoc) {
+      segments.push(...splitShellTopLevel(heredoc[1]));
+      break;
+    }
+    segments.push(...splitShellTopLevel(line));
+  }
+  while (segments.length > 1 && isShellBoilerplate(segments[0])) {
+    segments.shift();
+  }
+  let core = (segments[0] ?? text).trim();
+  const capture = /^[A-Za-z_]\w*=\$\(([\s\S]+)\)$/.exec(core);
+  if (capture && capture[1].trim()) {
+    core = capture[1].trim();
+  }
+  core = stripLeadingInlineEnv(core);
+  const normalized = core.replace(/\s+/g, " ").trim();
+  return normalized || statusTarget(raw) || raw.trim();
+}
+
 function toolError(item: Data): Data | undefined {
   const [part] = recordItems(item.contentItems);
   if ((part?.type !== "inputText" && part?.type !== "text") || typeof part.text !== "string")
@@ -524,6 +657,18 @@ export function toolPresentation(item: Data) {
         ? item.execution.exitCode
         : undefined;
   const failureKind = failed && exitCode == null ? preExecutionFailureKind(item) : undefined;
+  const rawDetail =
+    name === "browser_v1"
+      ? String(args.parameters?.url ?? args.operation ?? "")
+      : name.startsWith("agent_") && Object.hasOwn(specificActions, name)
+        ? ""
+        : String(target);
+  const isCommandTarget =
+    kind === "command" ||
+    name === "development_service_start" ||
+    (typeof args.command === "string" && rawDetail === args.command);
+  const displayDetail =
+    isCommandTarget && rawDetail ? normalizeCommandPreview(rawDetail) : undefined;
   return {
     kind,
     // 图标只辅助识别：浏览器与图片结果有专门图形，其余沿语义类别；未知工具使用通用工具图形，保持行首对齐。
@@ -546,12 +691,9 @@ export function toolPresentation(item: Data) {
               command: "运行",
               wait: "等待",
             }[kind]),
-    detail:
-      name === "browser_v1"
-        ? String(args.parameters?.url ?? args.operation ?? "")
-        : name.startsWith("agent_") && Object.hasOwn(specificActions, name)
-          ? ""
-          : String(target),
+    detail: rawDetail,
+    displayDetail,
+    commandTarget: isCommandTarget && !!rawDetail,
     // 状态的语义值；文字由 chat.activity.status 按界面语言给出。status 保留中文供既有数据属性使用。
     state: awaiting
       ? "awaiting"

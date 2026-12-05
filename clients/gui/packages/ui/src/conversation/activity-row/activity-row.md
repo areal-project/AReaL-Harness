@@ -35,7 +35,7 @@ exports: ["ActivityRow", "ActivityRowButton", "ActivityRowText", "ActivityRowSta
 
 `R-ACTIVITYROW-005` 读取和编辑行说明是哪个文件，打开文件、查看本次差异和查看原始记录是各自独立的按钮；文件当前内容与当时的读取回执来源不同，分开呈现。**为什么：**同一对象的不同动作合成一个按钮时，用户无法预期点击结果。**推广：**一行里出现第二个动作时改用 `ActivityRow`，每个动作一个按钮。**检查：**人工 review。
 
-`R-ACTIVITYROW-006` 文件和目录行只写末段名称，完整路径和完整命令放在 `detailHint` 悬停提示里；展开详情仍给出完整值。**为什么：**一列活动要能扫读，全路径挤占宽度；但用户需要随时确认动的是哪一个文件。**推广：**任何被缩短的对象都给出完整值提示。**检查：**`clients/gui/scripts/design-system-conversation-system.mjs`
+`R-ACTIVITYROW-006` 文件和目录行只写末段名称，命令行行内展示剥离样板前缀后的核心命令并用等宽字体；完整路径和完整命令放在 `detailHint` 悬停提示里，仅在悬停或键盘焦点时给出下划线反馈，展开详情仍给出完整值。**为什么：**一列活动要能扫读，全路径、样板 shell 包装与常驻下划线会挤占宽度并制造噪音；但用户仍需随时确认动了哪个文件或跑了什么完整命令。**推广：**任何被缩短的对象都给出完整值提示。**检查：**`clients/gui/scripts/design-system-conversation-system.mjs`
 
 ## 可访问性
 

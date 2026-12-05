@@ -10,6 +10,7 @@ type RowProps = {
 type RowButtonProps = {
   icon?: ReactNode;
   variant?: "default" | "reasoning";
+  tone?: "default" | "failed";
 } & ButtonHTMLAttributes<HTMLButtonElement>;
 
 /** One fact in the conversation timeline: icon, text, optional status and actions. */
@@ -40,6 +41,7 @@ export function ActivityRow({
 export function ActivityRowButton({
   icon,
   variant = "default",
+  tone,
   className,
   children,
   type = "button",
@@ -49,6 +51,7 @@ export function ActivityRowButton({
     <button
       {...props}
       type={type}
+      data-tone={tone && tone !== "default" ? tone : undefined}
       className={cn(
         "areal-activity-row tool-summary-row",
         variant === "reasoning" && "reasoning-summary",
@@ -69,28 +72,37 @@ export function ActivityRowText({
   action,
   detail,
   detailHint,
+  detailMono,
   running,
   className,
 }: {
-  action: ReactNode;
+  action?: ReactNode;
   detail?: ReactNode;
   detailHint?: string;
+  detailMono?: boolean;
   running?: boolean;
   className?: string;
 }) {
+  const hasAction = action != null && action !== "";
   const hasDetail = detail != null && detail !== "";
   return (
     <span className={cn("areal-activity-row-text", className)} data-running={running || undefined}>
-      <span className="areal-activity-row-action">{action}</span>
+      {hasAction && <span className="areal-activity-row-action">{action}</span>}
       {hasDetail &&
         (detailHint ? (
           <ActivityRowHint hint={detailHint}>
-            <span className="areal-activity-row-detail" data-hint="">
+            <span
+              className="areal-activity-row-detail"
+              data-hint=""
+              data-mono={detailMono || undefined}
+            >
               {detail}
             </span>
           </ActivityRowHint>
         ) : (
-          <span className="areal-activity-row-detail">{detail}</span>
+          <span className="areal-activity-row-detail" data-mono={detailMono || undefined}>
+            {detail}
+          </span>
         ))}
     </span>
   );

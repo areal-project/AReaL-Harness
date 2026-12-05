@@ -16,6 +16,7 @@ import {
   activityRuns,
   agentSettlements,
   executionOutcome,
+  isTruncatedReasoningFragment,
   processItems,
   reasoningPreview,
   statusTarget,
@@ -96,7 +97,10 @@ export function TurnActivity({
     animate &&
     !compacting &&
     items.findLast((item) => item.type === "dynamicToolCall" && toolPresentation(item).running);
-  const detail = currentTool ? statusTarget(toolPresentation(currentTool).detail) : undefined;
+  const currentToolView = currentTool ? toolPresentation(currentTool) : undefined;
+  const detail = currentToolView
+    ? statusTarget(currentToolView.displayDetail ?? currentToolView.detail)
+    : undefined;
   const unconfirmed = items.some(
     (item) => item.type === "dynamicToolCall" && toolPresentation(item).unsettled,
   );
@@ -181,7 +185,7 @@ export function TurnExecution({
     ) : turn.status === "failed" ? (
       <p role="status">{t("common.turn.failed")}</p>
     ) : null;
-  const runs = activityRuns(
+  const rawRuns = activityRuns(
     rows,
     (item) => !!spawnedAgent(item) || agentSettlements(item).length > 0,
   )
@@ -190,13 +194,40 @@ export function TurnExecution({
       items: run.items.flatMap((item) => {
         if (item.type === "reasoningGroup") {
           const resident = dataItems(item.items).filter((entry: Data) => !entry.historyOmitted);
-          return resident.length ? [{ ...item, items: resident }] : [];
+          if (!resident.length) return [];
+          // 已停止或失败回合末尾残留的极短思考碎片（如单个 "The"）不单独撑出一行。
+          if (turn.status !== "inProgress" && isTruncatedReasoningFragment(resident)) return [];
+          return [{ ...item, items: resident }];
         }
         return item.historyOmitted ? [] : [item];
       }),
     }))
     .filter((run) => run.items.length);
-  if (!runs.length) return null;
+  if (!rawRuns.length) return null;
+
+  const isGroupedToolRun = (run: { key: string | null; items: Data[] }) =>
+    run.key !== null && run.items.filter((item) => item.type === "dynamicToolCall").length > 1;
+  const isStandaloneAbsorbableReasoning = (run: { key: string | null; items: Data[] }) =>
+    run.key === null &&
+    run.items.length === 1 &&
+    run.items[0].type === "reasoningGroup" &&
+    !dataItems(run.items[0].items).some((entry: Data) => entry.type === "historyPageGap");
+
+  // 紧跟在分组工具前的单段前置思考并入该活动组底部的次级推理抽屉，避免工具段前反复刷出“思考过程”。
+  const runs: { id: string; key: string | null; items: Data[]; leadingReasoning: Data[] }[] = [];
+  for (let i = 0; i < rawRuns.length; i += 1) {
+    const current = rawRuns[i];
+    const next = rawRuns[i + 1];
+    if (next && isStandaloneAbsorbableReasoning(current) && isGroupedToolRun(next)) {
+      runs.push({
+        ...next,
+        leadingReasoning: dataItems(current.items[0].items),
+      });
+      i += 1;
+      continue;
+    }
+    runs.push({ ...current, leadingReasoning: [] });
+  }
   const row = (item: Data) => (
     <div key={item.id} className="execution-row">
       {item.type === "reasoningGroup" ? (
@@ -218,8 +249,7 @@ export function TurnExecution({
           ...run,
           items: run.items.filter((item) => item.type !== "historyPageGap"),
         };
-        const toolCount = activities.items.filter((item) => item.type === "dynamicToolCall").length;
-        const grouped = run.key !== null && toolCount > 1;
+        const grouped = isGroupedToolRun(run);
         const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
         const heading =
           run.key !== null
@@ -231,6 +261,33 @@ export function TurnExecution({
                     : t("common.turn.activity"),
               };
         const hasAttention = grouped && !!heading.failureSummary;
+        // 展开后的活动组只放同质工具行；组内与前置的思考合并为底部一个次级推理抽屉，保留全部原记录。
+        const visibleRows = grouped
+          ? run.items.filter((item) => item.type !== "reasoningGroup")
+          : run.items;
+        const consolidatedReasoning = grouped
+          ? [
+              ...run.leadingReasoning,
+              ...run.items.flatMap((item) =>
+                item.type === "reasoningGroup" ? dataItems(item.items) : [],
+              ),
+            ]
+          : [];
+        const children = [
+          ...visibleRows.map(row),
+          ...(consolidatedReasoning.length > 0
+            ? [
+                <div key={`${run.id}:reasoning`} className="execution-row">
+                  <ReasoningGroup
+                    items={consolidatedReasoning}
+                    secondary
+                    readingKey={readingKey && JSON.stringify([readingKey, run.id, "reasoning"])}
+                    renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
+                  />
+                </div>,
+              ]
+            : []),
+        ];
         return (
           <ReadingActivityGroup
             key={run.id}
@@ -242,7 +299,7 @@ export function TurnExecution({
             icon={grouped ? <ActivityIcon kind={icon} /> : undefined}
             status={last ? status : undefined}
           >
-            {run.items.map(row)}
+            {children}
           </ReadingActivityGroup>
         );
       })}

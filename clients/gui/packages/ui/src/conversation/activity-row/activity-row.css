@@ -17,6 +17,7 @@
   color: var(--activity-foreground, var(--color-activity-summary));
   transition: color var(--motion-fast) var(--ease-standard);
 }
+.areal-activity-row[data-tone="failed"],
 .areal-activity-row:is(:hover, :focus-within) {
   color: var(--color-foreground);
 }
@@ -41,6 +42,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: inherit;
+}
+.areal-activity-row-detail[data-mono] {
+  font-family: var(--font-mono);
 }
 .areal-activity-row-status {
   flex: none;
@@ -90,13 +94,10 @@
   flex: 1;
   min-width: 0;
 }
-/* 带完整值提示的对象像链接一样可辨认；提示里的路径或命令用等宽字体并允许断行。 */
-.areal-activity-row-detail[data-hint] {
+/* 带完整值提示的对象只在悬停或键盘焦点时给出下划线反馈，避免命令列表满屏常驻下划线噪音。 */
+.areal-activity-row:is(:hover, :focus-within) .areal-activity-row-detail[data-hint] {
   text-decoration-line: underline;
   text-decoration-color: var(--color-border);
-}
-.areal-activity-row:is(:hover, :focus-within) .areal-activity-row-detail[data-hint] {
-  text-decoration-color: currentColor;
 }
 .areal-activity-row-hint {
   font-family: var(--font-mono);
