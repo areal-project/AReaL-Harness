@@ -1,6 +1,5 @@
 // @ts-check
-"use strict";
-const definitions = require("./definitions.json");
+import definitions from "./definitions.json" with { type: "json" };
 /** @param {string} id */
 const definition = (id) => definitions.find((item) => item.id === id);
 // Core 保存的连接不增加私有 schema 字段；服务定义与连接元信息只作为客户端投影。
@@ -45,7 +44,7 @@ function resolvedModelCapabilities(provider, model) {
         : (declared?.reasoningEffortOptions?.filter((effort) => known.includes(effort)) ?? known),
   };
 }
-module.exports = {
+export {
   definitions,
   connectionMetadata,
   resolvedModelCapabilities,

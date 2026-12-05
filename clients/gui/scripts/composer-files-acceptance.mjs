@@ -1239,7 +1239,11 @@ export async function runComposerFilesAcceptance({
       (await readCoreThread(uploadThreadId, uploadWorkspace)).turns.at(-1)?.status,
       "completed",
     );
-    assert.equal(project(await state()).outcomes?.[heldSend.requestId], undefined);
+    const heldOutcome = project(await state()).outcomes?.[heldSend.requestId];
+    assert.ok(
+      heldOutcome === undefined || heldOutcome.admissionState === "notFound",
+      `held send must not be admitted before release: ${JSON.stringify(heldOutcome)}`,
+    );
     assert.equal(
       (await readCoreThread(uploadThreadId, uploadWorkspace)).turns.some((turn) =>
         turn.items.some(

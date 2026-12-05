@@ -14,8 +14,7 @@
       "default": "./src/host-tool.cjs"
     },
     "./host-tool-types": {
-      "types": "./src/host-tool-types.cjs",
-      "default": "./src/host-tool-types.cjs"
+      "types": "./src/host-tool-types.ts"
     },
     "./electron": {
       "types": "./src/electron.ts",

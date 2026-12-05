@@ -1145,7 +1145,12 @@ mod tests {
         // 用真实 launch::prepare 验证打包不会因异常技能静默回退到 history-only。
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        for name in ["areal", "areal-runtime", "areal-runtime-fs"] {
+        for name in [
+            "areal",
+            "areal-runtime",
+            "areal-runtime-fs",
+            "areal-runtime-reaper",
+        ] {
             fs::write(bin.join(name), "fixture").unwrap();
         }
         fixture.inputs.deployment_path = Some(prepared.deployment_path.clone());
@@ -1269,7 +1274,12 @@ mod tests {
 
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        for name in ["areal", "areal-runtime", "areal-runtime-fs"] {
+        for name in [
+            "areal",
+            "areal-runtime",
+            "areal-runtime-fs",
+            "areal-runtime-reaper",
+        ] {
             fs::write(bin.join(name), "fixture").unwrap();
         }
         fixture.inputs.deployment_path = Some(raced_path);

@@ -58,10 +58,12 @@ jobs:
       core_matrix: ${{ steps.scope.outputs.core_matrix }}
       smoke_parallel: ${{ steps.scheduling.outputs.parallel }}
       gui_health: ${{ steps.scope.outputs.gui_health }}
+      gui_portable_build: ${{ steps.scope.outputs.gui_portable_build }}
       gui_portable: ${{ steps.scope.outputs.gui_portable }}
       gui_browser: ${{ steps.scope.outputs.gui_browser }}
       gui_web_core_build: ${{ steps.scope.outputs.gui_web_core_build }}
       gui_web_core: ${{ steps.scope.outputs.gui_web_core }}
+      linux_core_contracts: ${{ steps.scope.outputs.linux_core_contracts }}
       relay: ${{ steps.scope.outputs.relay }}
       gui_build: ${{ steps.scope.outputs.gui_build }}
       baseline_matrix: ${{ steps.tests.outputs.baseline }}
@@ -171,12 +173,72 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  gui-portable:
-    name: Linux GUI portable contracts
+  gui-linux-build:
+    name: Linux GUI build
     needs: scope
-    if: needs.scope.outputs.gui_portable == 'true'
+    if: needs.scope.outputs.gui_portable_build == 'true'
     outputs:
       portable_ready: ${{ steps.browser-inputs.outputs.artifact-id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@11.7.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - name: Build shared Linux GUI bundles for downstream jobs
+        id: build
+        run: python3 scripts/ci-preflight.py --groups gui-portable-build --output target/ci/checks/gui-linux-build
+      - name: Archive Linux browser inputs from this exact build
+        if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' }}
+        run: |
+          mkdir -p target/ci/gui
+          git rev-parse HEAD > target/ci/gui/portable-source.sha
+          tar -czf target/ci/gui/gui-browser-inputs.tar.gz \
+            target/ci/gui/portable-source.sha \
+            clients/gui/renderer/dist \
+            clients/gui/dist/design-system \
+            clients/gui/packages/ui/dist \
+            clients/gui/packages/browser-automation/dist \
+            clients/gui/packages/browser-data/dist \
+            clients/gui/app/src/core/snapshots/build \
+            clients/gui/app/src/ipc/generated \
+            clients/gui/app/src/core/generated \
+            target/ci/checks/gui-linux-build/report.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: browser-inputs
+        if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' }}
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui/gui-browser-inputs.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-linux-build
+          path: target/ci/checks/gui-linux-build/
+          if-no-files-found: warn
+          retention-days: 7
+
+  gui-portable:
+    name: Linux GUI portable contracts
+    needs: [scope, gui-linux-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -196,9 +258,18 @@ jobs:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
-      - name: Install locked GUI dependencies
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Linux GUI build
         run: |
-          pnpm --dir clients/gui install --frozen-lockfile
+          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -f clients/gui/renderer/dist/index.html
+          test -f clients/gui/dist/design-system/design-system.html
       - name: Select design audit baseline
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -225,31 +296,7 @@ jobs:
           echo "AREAL_DESIGN_BASE=$design_base" >> "$GITHUB_ENV"
       - name: Execute the required portable plan and collect independent failures
         id: portable
-        run: python3 scripts/ci-preflight.py --groups gui-portable --output target/ci/checks/gui-portable
-      - name: Archive Linux browser inputs from this exact build
-        if: ${{ always() && !cancelled() && steps.portable.outputs.portable_ready == 'true' }}
-        run: |
-          mkdir -p target/ci/gui
-          git rev-parse HEAD > target/ci/gui/portable-source.sha
-          tar -czf target/ci/gui/gui-browser-inputs.tar.gz \
-            target/ci/gui/portable-source.sha \
-            clients/gui/renderer/dist \
-            clients/gui/dist/design-system \
-            clients/gui/packages/ui/dist \
-            clients/gui/packages/browser-automation/dist \
-            clients/gui/packages/browser-data/dist \
-            clients/gui/app/src/core/snapshots/build \
-            target/ci/checks/gui-portable/report.json
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        id: browser-inputs
-        if: ${{ always() && !cancelled() && steps.portable.outputs.portable_ready == 'true' }}
-        with:
-          name: linux-gui-browser-inputs-${{ github.run_id }}
-          path: target/ci/gui/gui-browser-inputs.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
+        run: python3 scripts/ci-preflight.py --groups gui-portable --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable
       - name: Record portable interval
         if: always()
         run: |
@@ -278,8 +325,8 @@ jobs:
 
   gui-browser:
     name: Linux GUI browser (${{ matrix.shard }})
-    needs: [scope, gui-portable]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_browser == 'true' && needs.gui-portable.outputs.portable_ready == 'true' }}
+    needs: [scope, gui-linux-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_browser == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -325,7 +372,7 @@ jobs:
       - name: Run ${{ matrix.shard }} browser checks
         env:
           BROWSER_ITEMS: ${{ matrix.items }}
-        run: python3 scripts/ci-preflight.py --groups gui-browser --item "$BROWSER_ITEMS" --dependencies target/ci/checks/gui-portable/report.json --output "target/ci/checks/gui-browser-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/browser.log
+        run: python3 scripts/ci-preflight.py --groups gui-browser --item "$BROWSER_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --output "target/ci/checks/gui-browser-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/browser.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -431,8 +478,8 @@ jobs:
   # 从 macOS smoke 分片迁入 Linux 必选门禁并行执行。
   gui-web-core:
     name: Linux Web+Core (${{ matrix.scenario }})
-    needs: [scope, gui-portable, gui-linux-core-build]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_web_core == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' }}
+    needs: [scope, gui-linux-build, gui-linux-core-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_web_core == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -510,7 +557,7 @@ jobs:
         env:
           WEB_CORE_ITEM: ${{ matrix.item }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --groups gui-web-core --item "$WEB_CORE_ITEM" --dependencies target/ci/checks/gui-portable/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.scenario }}" 2>&1 | tee target/ci/gui/web-core.log
+        run: python3 scripts/ci-preflight.py --groups gui-web-core --item "$WEB_CORE_ITEM" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.scenario }}" 2>&1 | tee target/ci/gui/web-core.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -534,8 +581,8 @@ jobs:
   # 达到 10/10 资格并经评审授权前，不替代 macOS smoke 必需门禁。
   gui-web-core-shadow:
     name: Linux Web+Core shadow (${{ matrix.scenario }})
-    needs: [scope, gui-portable, gui-linux-core-build]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-portable.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
+    needs: [scope, gui-linux-build, gui-linux-core-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -646,12 +693,109 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  linux-core-contracts:
+    name: Linux Core contracts
+    needs: [scope, gui-linux-build, gui-linux-core-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.linux_core_contracts == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Prepare isolated contract temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-linux-core-contracts"
+          echo "TMPDIR=$RUNNER_TEMP/gui-linux-core-contracts" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      # 协议一致性用例要启动真实中继，它有独立的依赖清单且只认 Node 24.2.0。
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.2.0'
+      - name: Retain Relay runtime and install its locked dependencies
+        run: |
+          echo "AREAL_RELAY_NODE=$(command -v node)" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --prefix services/remote-relay
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@11.7.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Prepare native Linux sandbox and headless GUI dependencies
+        run: |
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+          for attempt in 1 2 3; do
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          sudo apparmor_parser --replace <<'APPARMOR'
+          abi <abi/4.0>,
+          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          APPARMOR
+          mkdir -p "$TMPDIR"
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-core-build-${{ github.run_id }}
+          path: target/ci/gui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and GUI builds
+        run: |
+          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
+          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
+          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -x target/debug/areal
+          test -x target/debug/areal-runtime
+          test -x target/debug/areal-runtime-fs
+          test -x target/debug/areal-runtime-reaper
+          test -f clients/gui/renderer/dist/index.html
+      - name: Verify cross-platform Core-dependent contracts on Linux
+        env:
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: python3 scripts/ci-preflight.py --groups linux-core-contracts --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/linux-core-contracts 2>&1 | tee target/ci/gui/linux-core-contracts.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-core-contracts-evidence
+          path: |
+            target/ci/gui/linux-core-contracts.log
+            target/ci/gui/core-contracts/**/report.json
+            ${{ runner.temp }}/gui-linux-core-contracts/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-core-contracts
+          path: target/ci/checks/linux-core-contracts/
+          if-no-files-found: warn
+          retention-days: 7
+
   relay-contracts:
     name: Linux Relay transport contracts
-    needs: scope
-    if: needs.scope.outputs.relay == 'true'
+    needs: [scope, gui-linux-build, gui-linux-core-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.relay == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -667,20 +811,27 @@ jobs:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
-      # 中继传输用例经 Host 夹具启动真实 Core，要本次提交构建的二进制；与 Linux 主机检查共用构建缓存。
-      # 缓存恢复会重写 target/，所以排在写 target/ci 报告的步骤之前。
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
-      - name: Build the Core used by Host fixtures
+          name: linux-gui-core-build-${{ github.run_id }}
+          path: target/ci/gui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and GUI builds
         run: |
-          rustup show
-          make build
-      - name: Prepare locked GUI inputs with the supported build runtime
-        run: |
-          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-          python3 scripts/ci-preflight.py --groups relay-build --output target/ci/checks/relay-build
+          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
+          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
+          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -x target/debug/areal
+          test -x target/debug/areal-runtime
+          test -x target/debug/areal-runtime-fs
+          test -x target/debug/areal-runtime-reaper
+          test -f clients/gui/renderer/dist/index.html
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         if: ${{ !cancelled() }}
         with:
@@ -694,7 +845,7 @@ jobs:
         run: |
           mkdir -p target/ci/gui
           node --version > target/ci/gui/relay-node-version.txt
-          python3 scripts/ci-preflight.py --groups relay --dependencies target/ci/checks/relay-build/report.json --output target/ci/checks/relay 2>&1 | tee target/ci/gui/relay-contracts.log
+          python3 scripts/ci-preflight.py --groups relay --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/relay 2>&1 | tee target/ci/gui/relay-contracts.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -708,7 +859,7 @@ jobs:
         if: always()
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-relay
-          path: target/ci/checks/relay*/
+          path: target/ci/checks/relay/
           if-no-files-found: warn
           retention-days: 7
 
@@ -757,19 +908,16 @@ jobs:
           echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          path: |
-            ${{ steps.tools.outputs.store }}
-            ~/Library/Caches/electron
-            ~/Library/Caches/ms-playwright
-          key: gui-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+          path: ${{ steps.tools.outputs.store }}
+          key: gui-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Prepare locked GUI dependencies
         run: |
           mkdir -p target/ci/gui "$TMPDIR"
           rustup show
           if ! command -v cmake; then brew install cmake; fi
-          # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
+          # 构建任务不启动 Electron，跳过 Electron 二进制安装以缩短关键路径；smoke 分片各自从缓存还原 Electron。
           npm ci --ignore-scripts
-          make gui-install
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - name: Restore Vite+ task cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -832,8 +980,8 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      # 每条 lane 使用独立 runner 和临时目录。
-      max-parallel: 2
+      # 仅保留真正依赖 macOS 原生工具链的合同，单条 lane 释放 macOS 并发槽位。
+      max-parallel: 1
       matrix: ${{ fromJSON(needs.scope.outputs.core_matrix) }}
     steps:
       - name: Prepare isolated contract temporary root
@@ -847,14 +995,6 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      # 协议一致性用例要启动真实中继，它有独立的依赖清单且只认 Node 24.2.0。
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24.2.0'
-      - name: Retain Relay runtime and install its locked dependencies
-        run: |
-          echo "AREAL_RELAY_NODE=$(command -v node)" >> "$GITHUB_ENV"
-          npm ci --ignore-scripts --prefix services/remote-relay
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -865,17 +1005,13 @@ jobs:
           echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          path: |
-            ${{ steps.tools.outputs.store }}
-            ~/Library/Caches/electron
-            ~/Library/Caches/ms-playwright
-          key: gui-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
-      - name: Prepare locked GUI dependencies
+          path: ${{ steps.tools.outputs.store }}
+          key: gui-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Prepare locked GUI dependencies without Electron binary
         run: |
           mkdir -p "$TMPDIR"
-          # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
-          pnpm --dir clients/gui install --frozen-lockfile
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: macos-gui-smoke-inputs-${{ github.run_id }}
@@ -947,7 +1083,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # 3 个均衡分片与限流上限 1:1 对齐，仅覆盖原生 Electron 用例，减少 macOS runner 抢占与冷启动开销。
+      # 3 个均衡分片与 1 条原生合同 lane、1 条 ci.yml macOS job 正好贴合 GitHub 5 并发上限，压低关键路径耗时且不触发排队。
       max-parallel: ${{ fromJSON(needs.scope.outputs.smoke_parallel) }}
       matrix: ${{ fromJSON(needs.scope.outputs.smoke_shards) }}
     steps:
@@ -1145,7 +1281,7 @@ jobs:
 
   gate:
     name: GUI gate
-    needs: [scope, gui-health, gui-portable, gui-browser, gui-linux-core-build, gui-web-core, relay-contracts, gui, core-contracts, smoke]
+    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contracts, smoke]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

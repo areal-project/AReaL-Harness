@@ -798,6 +798,29 @@ async fn screenshot_request_survives_failed_summary_then_successful_archival_and
         before["turns"][last]["generation"]["unmeasuredRequests"].clone();
     after["turns"][last]["generation"]["missingUsageRequests"] =
         before["turns"][last]["generation"]["missingUsageRequests"].clone();
+    let before_activities = before["turns"][last]["trace"]["activities"]
+        .as_array()
+        .unwrap()
+        .len();
+    let failed_compaction = after["turns"][last]["trace"]["activities"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .expect("failed compaction records a trace activity");
+    assert_eq!(
+        after["turns"][last]["trace"]["activities"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_activities
+    );
+    assert_eq!(failed_compaction["kind"], "compaction");
+    assert_eq!(failed_compaction["status"], "failed");
+    assert!(
+        failed_compaction["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("context compaction failed"))
+    );
     assert_eq!(before, after);
     model
         .fail_summary
@@ -891,6 +914,29 @@ async fn screenshot_request_survives_failed_summary_then_successful_archival_and
         before_failure["turns"][last]["generation"]["unmeasuredRequests"].clone();
     after_failure["turns"][last]["generation"]["missingUsageRequests"] =
         before_failure["turns"][last]["generation"]["missingUsageRequests"].clone();
+    let before_failure_activities = before_failure["turns"][last]["trace"]["activities"]
+        .as_array()
+        .unwrap()
+        .len();
+    let failed_compaction = after_failure["turns"][last]["trace"]["activities"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .expect("second failed compaction records a trace activity");
+    assert_eq!(
+        after_failure["turns"][last]["trace"]["activities"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_failure_activities
+    );
+    assert_eq!(failed_compaction["kind"], "compaction");
+    assert_eq!(failed_compaction["status"], "failed");
+    assert!(
+        failed_compaction["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("context compaction failed"))
+    );
     assert_eq!(before_failure, after_failure);
     // 模型投影不改写权威原文及其附件。
     let full = engine.read(&thread.id, true).await.unwrap();

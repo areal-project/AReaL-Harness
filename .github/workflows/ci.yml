@@ -146,19 +146,23 @@ jobs:
       - name: Verify host behavior
         env:
           NO_PROXY: 127.0.0.1,localhost
-        run: python3 scripts/ci-preflight.py --groups "${{ matrix.target }}" --output "target/ci/checks/host-${{ runner.os }}" 2>&1 | tee "target/ci/${{ matrix.log }}.log"
+          HOST_ITEMS: ${{ matrix.items }}
+        run: |
+          args=()
+          if [ -n "$HOST_ITEMS" ]; then args+=(--item "$HOST_ITEMS"); fi
+          python3 scripts/ci-preflight.py --groups "${{ matrix.target }}" "${args[@]}" --output "target/ci/checks/host-${{ matrix.log }}" 2>&1 | tee "target/ci/${{ matrix.log }}.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
-          name: ${{ runner.os }}-host-logs
+          name: ${{ runner.os }}-host-${{ matrix.log }}-logs
           path: target/ci/
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-host-${{ runner.os }}
-          path: target/ci/checks/host-${{ runner.os }}/
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-host-${{ matrix.log }}
+          path: target/ci/checks/host-${{ matrix.log }}/
           if-no-files-found: warn
           retention-days: 7
 
@@ -330,11 +334,15 @@ jobs:
           test -x target/debug/areal-runtime
           test -x target/debug/areal-runtime-fs
           test -x target/debug/areal-runtime-reaper
+          # 集成测试（如 side_workspace_read）把 Runtime 嵌入 target/debug/deps 宿主，Linux reaper 必须位于宿主同目录。
+          mkdir -p target/debug/deps
+          install -m 755 target/debug/areal-runtime-reaper target/debug/deps/areal-runtime-reaper
       - name: Run Linux Harness integration shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost
           AREAL_PREBUILT_CORE: '1'
-        run: python3 scripts/ci-preflight.py --groups verify-integration --item "${{ matrix.item }}" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/linux-integration-${{ matrix.shard }}" 2>&1 | tee "target/ci/linux-integration-${{ matrix.shard }}.log"
+          INTEGRATION_ITEMS: ${{ matrix.items }}
+        run: python3 scripts/ci-preflight.py --groups verify-integration --item "$INTEGRATION_ITEMS" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/linux-integration-${{ matrix.shard }}" 2>&1 | tee "target/ci/linux-integration-${{ matrix.shard }}.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: failure()
         with:

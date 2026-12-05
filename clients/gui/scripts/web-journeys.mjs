@@ -488,6 +488,12 @@ try {
   stage = "modelSwitchNextTurn";
   await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture-alt", exact: true }).click();
+  // 等待模型配置写入结算后再按回车发送，避免 configuring 期间吞掉按键。
+  await page
+    .locator(
+      '[data-testid="composer-model-trigger"][aria-label="选择模型 · fixture-alt"]:not([aria-busy="true"])',
+    )
+    .waitFor({ timeout: 30_000 });
   await input.fill("切换模型后的引导消息");
   await sendReady(page);
   await input.press("Enter");
@@ -524,6 +530,11 @@ try {
   // 切回默认 fixture，保持后续 W2b/W3/W6 基线一致。
   await page.getByRole("button", { name: /^选择模型/ }).click();
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
+  await page
+    .locator(
+      '[data-testid="composer-model-trigger"][aria-label="选择模型 · fixture"]:not([aria-busy="true"])',
+    )
+    .waitFor({ timeout: 30_000 });
 
   // FM-CHAT-05：生成中触发停止/取消，核对权威中断态，并验证随后可继续发新消息完成。
   stage = "cancelAndContinue";

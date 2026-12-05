@@ -195,7 +195,10 @@ try {
     configPath,
     `schema_version = 1\n[model]\ncatalog_version = 1\nprovider = "default"\nname = "trajectory-first"\n[model.providers.default]\nendpoint = "http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels = [{ id = "trajectory-first" }, { id = "trajectory-second" }]\n[trajectory]\nenabled = true\nendpoint = "http://127.0.0.1:${collector.address().port}"\nspool_dir = ${JSON.stringify(spool)}\nupload_interval_ms = 100\n`,
   );
-  const first = await run("ROOT_TOOL read fixture and delegate child");
+  const first = await run("ROOT_TOOL read fixture and delegate child", [
+    "--model",
+    "trajectory-first",
+  ]);
   assert.equal(first.code, 0, first.stderr + first.stdout);
   assert(first.result.result.trim().endsWith("root done"));
   const second = await run("MODEL_SWITCH second turn", [
@@ -207,10 +210,10 @@ try {
   assert.equal(second.code, 0, second.stderr + second.stdout);
   assert.equal(second.result.session_id, first.result.session_id);
   assert.equal(second.result.result, "second done");
-  const failed = await run("FAIL_FIXTURE");
+  const failed = await run("FAIL_FIXTURE", ["--model", "trajectory-first"]);
   assert.notEqual(failed.code, 0);
   assert.equal(failed.result.is_error, true);
-  const cancel = launch("CANCEL_FIXTURE");
+  const cancel = launch("CANCEL_FIXTURE", ["--model", "trajectory-first"]);
   await until(() => cancellationStarted, "first cancellation token");
   await delay(200);
   cancel.child.kill("SIGINT");

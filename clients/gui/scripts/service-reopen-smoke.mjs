@@ -760,7 +760,9 @@ try {
           label,
         )
       : null;
+    let crashProductUrl = null;
     if (label === "renderer-crash-reload") {
+      crashProductUrl = page.url();
       await Promise.all([
         page.waitForEvent("crash"),
         app.evaluate(({ BrowserWindow }) =>
@@ -776,14 +778,24 @@ try {
       assert.equal(requests.length, 2);
     }
     if (label === "renderer-crash-reload") {
-      const documentUrl = await app.evaluate(async ({ BrowserWindow }) => {
+      // 主进程在 render-process-gone 后会自动发起带 safeMode=1 的安全重载；
+      // 先等待该自动重载落定再载回原工作台地址，避免并发 reload 中断自动恢复而落入 RENDERER_GONE_RELOAD_FAILED 离线页。
+      const documentUrl = await app.evaluate(async ({ BrowserWindow }, targetUrl) => {
         const contents = BrowserWindow.getAllWindows()[0].webContents;
-        await new Promise((resolve) => {
-          contents.once("did-finish-load", resolve);
-          contents.reload();
-        });
+        if (contents.isLoading() || !contents.getURL().includes("safeMode=1")) {
+          await new Promise((resolve) => {
+            const onSettled = () => {
+              contents.removeListener("did-finish-load", onSettled);
+              contents.removeListener("did-fail-load", onSettled);
+              resolve();
+            };
+            contents.on("did-finish-load", onSettled);
+            contents.on("did-fail-load", onSettled);
+          });
+        }
+        await contents.loadURL(targetUrl);
         return contents.getURL();
-      });
+      }, crashProductUrl);
       const [port] = (await readFile(join(scratch, "electron/DevToolsActivePort"), "utf8")).split(
         "\n",
       );

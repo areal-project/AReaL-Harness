@@ -30,6 +30,38 @@ export const desktopSettingsMessages = {
     en: "Enter a font name to override the system font, or leave blank for automatic. Applies to new terminals.",
   },
   "settings.desktop.network": { "zh-CN": "网络", en: "Network" },
+  "settings.desktop.networkBlockedLabel": {
+    "zh-CN": "外连已保护性拦截",
+    en: "Outbound connections blocked",
+  },
+  "settings.desktop.networkBlockedCaCertInvalid": {
+    "zh-CN": "CA 证书不可读或无效，已拦截外部连接；修复文件后点击重试。",
+    en: "CA certificate is unreadable or invalid; outbound connections are blocked. Fix the file and retry.",
+  },
+  "settings.desktop.networkBlockedConfigUnreadable": {
+    "zh-CN": "桌面配置文件损坏，已拦截外部连接；修复配置后点击重试。",
+    en: "Desktop configuration file is corrupted; outbound connections are blocked. Fix the config and retry.",
+  },
+  "settings.desktop.networkBlockedDefault": {
+    "zh-CN": "桌面网络策略未生效，已拦截外部连接；请检查代理或证书后重试。",
+    en: "Desktop network policy is inactive; outbound connections are blocked. Check proxy or certificate settings and retry.",
+  },
+  "settings.desktop.networkRetryAction": {
+    "zh-CN": "重新应用策略",
+    en: "Reapply policy",
+  },
+  "settings.desktop.networkRetrying": {
+    "zh-CN": "正在校验…",
+    en: "Checking…",
+  },
+  "settings.desktop.networkRetryStillBlocked": {
+    "zh-CN": "校验仍未通过，外连保持拦截。",
+    en: "Verification failed; outbound connections remain blocked.",
+  },
+  "settings.desktop.networkRetryFailed": {
+    "zh-CN": "重试网络策略失败，外连保持拦截。",
+    en: "Failed to retry network policy; outbound connections remain blocked.",
+  },
   "settings.desktop.proxy": { "zh-CN": "HTTP 代理", en: "HTTP proxy" },
   "settings.desktop.proxyMode.system": { "zh-CN": "系统代理", en: "System proxy" },
   "settings.desktop.proxyMode.direct": { "zh-CN": "无代理", en: "No proxy" },

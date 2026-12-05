@@ -343,7 +343,7 @@ impl Connections {
         let session = sessions.get(id).ok_or_else(unavailable)?;
         ensure!(session.shared_current(host), unavailable());
         session.catalog.request(session.model_revision.get());
-        Ok(session.catalog.snapshot(session.model_revision.get()))
+        Ok(session.catalog.snapshot())
     }
     pub(super) fn model_capabilities(&self, host: &Host, id: &str) -> Result<Option<Value>> {
         let sessions = self.sessions.borrow();

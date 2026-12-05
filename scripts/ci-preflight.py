@@ -129,9 +129,16 @@ def environment(item, root):
     env["AREAL_VERIFICATION_INPUT_HASH"] = item.get("inputHash", "")
     if item["group"] == "verify":
         env.setdefault("CARGO_TEST_ARGS", "--exclude areal-runtime-exec-native")
-    if item["group"] in ("core-contracts", "gui-native-checks", "smoke", "gui-web-core"):
+    if item["group"] in (
+        "core-contracts",
+        "linux-core-contracts",
+        "gui-native-checks",
+        "smoke",
+        "gui-web-core",
+        "relay",
+    ):
         env["AREAL_CORE_BIN"] = str(matching_core(root))
-    if item["id"] == "gui-portable" or item["group"] == "gui-browser":
+    if item["id"] == "gui-portable" or item["group"] in ("gui-portable-build", "gui-browser"):
         env.pop("AREAL_CORE_BIN", None)
     return env
 

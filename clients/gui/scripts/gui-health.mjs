@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { format } from "vite-plus/fmt";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
@@ -62,7 +63,33 @@ async function filesAt(root, dir) {
     .map((file) => `${dir}/${file}`);
 }
 
-export async function collectHealth({ root = gui, nativeSources } = {}) {
+// 基点从 Git 树取清单，工作区从索引取清单；归档中的临时目录没有 .git。
+function productionCjsCount(guiRoot, base) {
+  const cwd = resolve(guiRoot, "../..");
+  const args = base
+    ? ["ls-tree", "-r", "--name-only", base]
+    : ["ls-files", "--cached", "--deduplicate"];
+  const paths = execFileSync(
+    "git",
+    [...args, "-z", "--", "clients/gui/app/src", "clients/gui/packages", "schemas"],
+    { cwd, encoding: "utf8" },
+  );
+  return paths
+    .split("\0")
+    .filter(
+      (path) =>
+        path.endsWith(".cjs") &&
+        !/\.(?:test|spec)\.cjs$/.test(path) &&
+        !/(?:^|\/)(?:acceptance|generated|dist|vendor|node_modules|build)\//.test(path) &&
+        (base || existsSync(resolve(cwd, path))),
+    ).length;
+}
+
+export async function collectHealth({
+  root = gui,
+  nativeSources,
+  productionCjsFiles = productionCjsCount(root),
+} = {}) {
   const paths = (
     await Promise.all(["app/src", "renderer/src", "packages"].map((dir) => filesAt(root, dir)))
   ).flat();
@@ -146,6 +173,12 @@ export async function collectHealth({ root = gui, nativeSources } = {}) {
   ).length;
   const mainSourceLines = sum(main);
   const metrics = {
+    productionCjsFiles: row(
+      productionCjsFiles,
+      "down",
+      "app/src packages ../../schemas",
+      "Tracked handwritten production CommonJS files",
+    ),
     mainSourceLines: row(
       mainSourceLines,
       "down",
@@ -375,6 +408,7 @@ async function baseHealth(base, root, nativeSources) {
     execFileSync("tar", ["-x", "-C", directory], { input: archive });
     return await collectHealth({
       root: join(directory, gui),
+      productionCjsFiles: productionCjsCount(root, base),
       nativeSources,
     });
   } finally {
@@ -565,6 +599,14 @@ async function main() {
       root,
       before.$mainNativeSources ?? report.mainNativeSources,
     );
+    if (report.metrics.productionCjsFiles.value > measuredBase.metrics.productionCjsFiles.value)
+      failures.push({
+        metric: "productionCjsFiles",
+        current: report.metrics.productionCjsFiles.value,
+        baseline: measuredBase.metrics.productionCjsFiles.value,
+        direction: "down",
+        reason: "production CommonJS count grew against base",
+      });
     for (const name of ["mainSourceLines", "mainBusinessLines"]) {
       const measured = measuredBase.metrics[name].value;
       if (!before[name] && baseline[name]?.value !== report.metrics[name].value)
@@ -628,6 +670,14 @@ async function main() {
         before.$mainLineCounting !== mainLineCounting && mainSource(path)
           ? (measuredBase.sourceLines[path] ?? 0)
           : storedCap;
+      // 已退役且上限归零的路径可移出清单，恢复时仍受默认的 800 行上限约束。
+      if (
+        storedCap === 0 &&
+        !(path in measuredBase.sourceLines) &&
+        !(path in report.sourceLines) &&
+        !(path in baseline.$sourceCaps)
+      )
+        continue;
       if (
         !(path in baseline.$sourceCaps) ||
         Math.max(800, baseline.$sourceCaps[path]) > Math.max(800, cap)

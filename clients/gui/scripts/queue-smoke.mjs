@@ -638,18 +638,26 @@ try {
     "accepted update response loss is reconciled automatically; original draft is restored without resubmission",
   );
   // 原子转为引导：当前轮次出现一条消息，队列退出 pending，未知响应只查收据。
+  // 会话投影只保留活跃队列项（pending/running），因此终态 steered 通过权威 queue 读取核对。
   dropQueueReply("steer");
   await row("2 对账更新")
     .getByRole("button", { name: /立即发送/ })
     .click();
   await assertDropped("steer");
   await until(
-    (s) => !project(s).pending.length && queue(s).items.some((i) => i.status === "steered"),
+    (s) =>
+      project(s)?.state?.connected &&
+      !project(s).pending.length &&
+      !pending(s).some((i) => i.input[0].text === "2 对账更新") &&
+      project(s)
+        .state.threads[tid].turns.flatMap((t) => t.items)
+        .some((i) => i.type === "userMessage" && i.content.some((p) => p.text === "2 对账更新")),
     "steer receipt",
   );
   const after = await state();
-  const transferred = queue(after).items.find((i) => i.input[0].text === "2 对账更新");
-  assert.equal(transferred.status, "steered");
+  const fullQueue = await call("queue", { projectId: pid, threadId: tid });
+  const transferred = fullQueue.items.find((i) => i.input[0].text === "2 对账更新");
+  assert.equal(transferred?.status, "steered");
   const messages = project(after)
     .state.threads[tid].turns.flatMap((t) => t.items)
     .filter((i) => i.type === "userMessage" && i.content.some((p) => p.text === "2 对账更新"));

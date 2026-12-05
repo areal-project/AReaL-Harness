@@ -566,6 +566,82 @@ test("window-controller keeps startup fallback timer alive across initial truste
   assert.ok(loadedUrls.includes("areal-ui://app/?safeMode=1"));
 });
 
+test("window-controller preserves ready-to-show across renderer crash recovery so hide and reveal still show the window", async () => {
+  const { EventEmitter } = require("node:events");
+  let visible = false;
+  let shownCount = 0;
+
+  class RecoverableWindow extends EventEmitter {
+    constructor() {
+      super();
+      this._destroyed = false;
+      this._url = "";
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: { url: "" },
+        isDestroyed: () => this._destroyed,
+        getURL: () => this._url,
+        setWindowOpenHandler() {},
+      });
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isMinimized() {
+      return false;
+    }
+    isVisible() {
+      return visible;
+    }
+    show() {
+      visible = true;
+      shownCount++;
+      this.emit("show");
+    }
+    hide() {
+      visible = false;
+    }
+    focus() {}
+    /** @param {string} url */
+    async loadURL(url) {
+      this._url = url;
+      this.webContents.mainFrame = { url };
+      this.webContents.emit("did-navigate", {}, url);
+      this.webContents.emit("did-finish-load");
+    }
+  }
+  RecoverableWindow.getAllWindows = () => [];
+
+  const controller = createWindowController({
+    BrowserWindow: /** @type {any} */ (RecoverableWindow),
+    diagnostics: /** @type {any} */ ({ record() {} }),
+    sendDesktopEvent() {},
+    rendererUrl: "areal-ui://app/",
+    isQuitting: () => false,
+    isExitReady: () => false,
+    hasActiveQuitPhase: () => false,
+    shouldPreventUnload: () => false,
+  });
+
+  const win = await controller.createWindow();
+  win.emit("ready-to-show");
+  controller.markPresentReady();
+  assert.equal(visible, true);
+  assert.equal(shownCount, 1);
+
+  // 渲染进程崩溃后自动安全模式重载；ready-to-show 在窗口生命周期内不会第二次触发。
+  win.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.markPresentReady();
+  assert.equal(controller.isStartupPresented(), true);
+
+  // 崩溃恢复后隐藏再激活，窗口必须能够重新显示。
+  win.hide();
+  assert.equal(visible, false);
+  controller.revealWindow({ checkBundle: false });
+  assert.equal(visible, true);
+  assert.ok(shownCount >= 3);
+});
+
 test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle progress", async () => {
   const { EventEmitter } = require("node:events");
   /** @type {Array<{channel:string,payload:any}>} */

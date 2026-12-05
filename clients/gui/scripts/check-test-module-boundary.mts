@@ -13,29 +13,6 @@ const ts: typeof import("../renderer/node_modules/typescript/lib/typescript.js")
 const moduleSuffix = /\.[mc]js$/;
 const testSuffix = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const sourceSuffix = /\.[cm]?[jt]sx?$/;
-// 门禁引入前已进入分支、尚未进入上游的历史文件。
-const existingBranchModules = new Set([
-  "clients/gui/packages/browser-automation/src/host-tool-types.cjs",
-  "clients/gui/packages/browser-automation/src/host-tool.cjs",
-  "clients/gui/packages/client/node/desktop-upgrade.cjs",
-  "clients/gui/packages/client/node/gui-source.cjs",
-  "clients/gui/packages/workbench/node/application-owner.cjs",
-  "clients/gui/packages/workbench/node/bundle.cjs",
-  "clients/gui/packages/workbench/node/desktop-network.cjs",
-  "clients/gui/packages/workbench/node/diagnostics.cjs",
-  "clients/gui/packages/workbench/node/library-startup.cjs",
-  "clients/gui/packages/workbench/node/model-diagnostics.cjs",
-  "clients/gui/packages/workbench/node/monitoring-envelope.cjs",
-  "clients/gui/packages/workbench/node/native-i18n.cjs",
-  "clients/gui/packages/workbench/node/native-notifications.cjs",
-  "clients/gui/packages/workbench/node/startup-timing.cjs",
-  "clients/gui/packages/workbench/node/system-proxy.cjs",
-  "clients/gui/scripts/design-health-report.mjs",
-  "clients/gui/scripts/macos-icon.mjs",
-  "clients/gui/scripts/prepare-recording.mjs",
-  "clients/gui/scripts/relay-resources.cjs",
-  "clients/gui/scripts/ui-guardrails-lint.mjs",
-]);
 
 function gitPaths(...args: string[]) {
   return execFileSync("git", [...args, "--", gui], { cwd: root, encoding: "utf8" })
@@ -76,7 +53,6 @@ function check(base: string) {
   const isTest = (path: string) =>
     testPaths.has(path) || testSuffix.test(path) || /\/(?:test-fixtures|__tests__)\//.test(path);
   const baseFiles = new Set(gitPaths("ls-tree", "-r", "--name-only", "-z", base));
-  const hasGate = baseFiles.has(`${gui}/scripts/check-test-module-boundary.mts`);
   const files = new Set(
     gitPaths("ls-files", "--cached", "--others", "--exclude-standard", "-z").filter((path) =>
       existsSync(resolve(root, path)),
@@ -84,13 +60,7 @@ function check(base: string) {
   );
   const failures = [...files]
     .filter((path) => moduleSuffix.test(path))
-    .filter(
-      (path) =>
-        !baseFiles.has(path) &&
-        !testSuffix.test(path) &&
-        !testPaths.has(path) &&
-        (hasGate || !existingBranchModules.has(path)),
-    )
+    .filter((path) => !baseFiles.has(path) && !testSuffix.test(path) && !testPaths.has(path))
     .map(
       (path) => `${path}: 新增 .mjs/.cjs 仅限测试。请改用 TypeScript，或登记测试入口和辅助文件。`,
     );

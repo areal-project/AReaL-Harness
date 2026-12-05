@@ -8,7 +8,6 @@ import { ExecutionsPane } from "../ExecutionsPane.js";
 import { GitPane } from "../GitPane.js";
 import { GoalEditor } from "../Goal.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { ModelTrajectoryPane } from "../ModelTrajectoryPane.js";
 import { PlanPane } from "../PlanPane.js";
 import { Preview } from "../Preview.js";
 import { Button } from "../components/ui/button.js";
@@ -52,6 +51,10 @@ const panels = createCorePanels(React);
 const TerminalPane = React.lazy(async () => {
   const { TerminalPane } = await import("../terminal/TerminalPane.js");
   return { default: TerminalPane };
+});
+const ModelTrajectoryPane = React.lazy(async () => {
+  const { ModelTrajectoryPane } = await import("../ModelTrajectoryPane.js");
+  return { default: ModelTrajectoryPane };
 });
 export function WorkspacePanelContent({
   panel,
@@ -284,15 +287,23 @@ export function WorkspacePanelContent({
     );
   if (panel === "trajectory")
     return (
-      <ModelTrajectoryPane
-        key={`${project.id}:${threadId}`}
-        thread={thread}
-        title={currentTitle}
-        projectId={project.id}
-        action={resourceAction}
-        refresh={() => resourceAction("open", { projectId: project.id, threadId })}
-        onClose={() => workspacePanels.selectPanel("")}
-      />
+      <React.Suspense
+        fallback={
+          <p role="status" className="p-3 text-ui-base text-foreground-subtle">
+            {t("common.loading")}
+          </p>
+        }
+      >
+        <ModelTrajectoryPane
+          key={`${project.id}:${threadId}`}
+          thread={thread}
+          title={currentTitle}
+          projectId={project.id}
+          action={resourceAction}
+          refresh={() => resourceAction("open", { projectId: project.id, threadId })}
+          onClose={() => workspacePanels.selectPanel("")}
+        />
+      </React.Suspense>
     );
   if (panel === "subtasks")
     return (

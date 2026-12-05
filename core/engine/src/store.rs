@@ -132,6 +132,8 @@ pub struct Store {
         )>,
     >,
     blob_write: Arc<tokio::sync::Mutex<()>>,
+    // 按 thread_id 串行化落盘，防止外层取消丢弃正在 spawn_blocking 写盘的旧 Future 后覆盖更新的终态快照。
+    thread_writes: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     fork_reads: Arc<Semaphore>,
     own_history_entry: Arc<std::sync::Mutex<Option<Arc<CachedOwnHistoryEntry>>>>,
     baseline: Arc<baseline::BaselineStore>,
@@ -190,6 +192,7 @@ impl Store {
             #[cfg(test)]
             catalog_pause: Default::default(),
             blob_write: Arc::new(tokio::sync::Mutex::new(())),
+            thread_writes: Default::default(),
             // 最多同时解析两份 64 MiB 快照；页请求不占满通用 Store 写入容量。
             fork_reads: Arc::new(Semaphore::new(2)),
             own_history_entry: Arc::new(std::sync::Mutex::new(None)),
@@ -336,7 +339,7 @@ impl Store {
         let mut record: Record = match serde_json::from_slice(&bytes) {
             Ok(record) => record,
             Err(parse_err) => {
-                // 更高版本写入的会话即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
+                // 更高版本写入的会话或未知的受限会话角色即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
                 #[derive(Deserialize)]
                 struct VersionHeader {
                     version: u32,
@@ -346,6 +349,17 @@ impl Store {
                 {
                     return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
                         "unsupported or inconsistent session: {}",
+                        path.display()
+                    ))));
+                }
+                if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    && let Some(kind) = raw
+                        .pointer("/thread/conversation/kind")
+                        .and_then(serde_json::Value::as_str)
+                    && !matches!(kind, "fork" | "side")
+                {
+                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                        "unsupported conversation kind '{kind}': {}",
                         path.display()
                     ))));
                 }
@@ -398,10 +412,11 @@ impl Store {
             ..
         }) = &record.thread.conversation
         {
-            anyhow::ensure!(
-                *version == 1 && record.version >= 14,
-                "unsupported fork conversation version"
-            );
+            if !(*version == 1 && record.version >= 14) {
+                return Err(anyhow::Error::new(UnsupportedSessionVersion(
+                    "unsupported fork conversation version".into(),
+                )));
+            }
             anyhow::ensure!(
                 origin.snapshot_id == history_seed.snapshot_id,
                 "fork snapshot reference mismatch"
@@ -452,15 +467,17 @@ impl Store {
             ..
         }) = &record.thread.conversation
         {
-            anyhow::ensure!(
-                record.version >= 14
-                    && matches!(
-                        (version, policy),
-                        (1, areal_protocol::SidePolicy::ReadOnlyV1 { .. })
-                            | (2, areal_protocol::SidePolicy::ExecutableV2)
-                    ),
-                "unsupported Side policy"
-            );
+            if !(record.version >= 14
+                && matches!(
+                    (version, policy),
+                    (1, areal_protocol::SidePolicy::ReadOnlyV1 { .. })
+                        | (2, areal_protocol::SidePolicy::ExecutableV2)
+                ))
+            {
+                return Err(anyhow::Error::new(UnsupportedSessionVersion(
+                    "unsupported Side policy".into(),
+                )));
+            }
             anyhow::ensure!(
                 record.thread.parent_thread_id.is_none()
                     && record.thread.session_id == record.thread.id
@@ -889,6 +906,14 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         )
     }
 
+    fn thread_write_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.thread_writes.lock().unwrap();
+        locks
+            .entry(id.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
     pub(crate) async fn save_encoded(
         &self,
         id: &str,
@@ -902,6 +927,7 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
             !self.is_deferred(id),
             "unmaterialized history cannot be persisted"
         );
+        let serial = self.thread_write_lock(id).lock_owned().await;
         let queued = std::time::Instant::now();
         #[cfg(test)]
         if self.io.available_permits() == 0 {
@@ -912,6 +938,7 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         let id = id.to_owned();
         let file_stamp = tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _serial = serial;
             tracing::debug!(target: "areal::persistence", thread_id = %id,
                 queue_ms = queued.elapsed().as_secs_f64() * 1000.0, "thread write admitted");
             atomic_write_encoded(&root, &id, &bytes)
