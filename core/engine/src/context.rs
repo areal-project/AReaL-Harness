@@ -1638,6 +1638,7 @@ impl Engine {
             let mut network_retries: usize = 0;
             let mut truncation_retry = false;
             let summary_logical_id = id();
+            let mut retry_state = watchdog::RetryState::default();
             // 只有存储压力时使用已记录证据，不为不可回放的推理再次付费摘要。
             while attempt < 2 && !storage_only {
                 let mut summary = String::new();
@@ -1695,6 +1696,7 @@ impl Engine {
                 let mut summary_trace = self.trace_begin(cell, "model", model.name(), None, Some(&summary_logical_id)).await?;
                 let trace_context = crate::execution_trace::RequestTrace { engine: self.clone(), cell: cell.clone(), timer: summary_trace.clone(), logical_id: summary_logical_id.clone() };
                 let summary_cap = SUMMARY_LIMIT.min(summary_budget);
+                let mut progressed = false;
                 let response: anyhow::Result<()> = async {
                     // 摘要也使用同一容量；失败后先归还名额再退避。
                     let permit = self.trace_model_permit(cell, cancel).await?;
@@ -1771,6 +1773,7 @@ impl Engine {
                         let event = event?;
                         self.trace_content(cell, &mut summary_trace, &event).await?;
                         if event.is_substantive_progress() {
+                            progressed = true;
                             response_deadline.observe_event();
                         }
                         request.observe(&event);
@@ -1832,9 +1835,8 @@ impl Engine {
                     let diagnostic = format!("{blocker}: {error}");
                     return Err(error.context(diagnostic));
                 }
-                if let Some(delay) =
-                    watchdog::retry_delay(self.limits.watchdog_disable, self.limits.network_retry_mode, &error, network_retries)
-                {
+                let decision = retry_state.decide(self.limits.watchdog_disable, self.limits.network_retry_mode, &error, network_retries, progressed);
+                if let watchdog::RetryDecision::Backoff(delay) = decision {
                     network_retries = network_retries.saturating_add(1);
                     cell.emit("areal/model/watchdogRetry", json!({"threadId":snapshot.id,"turnId":snapshot.turns.last().map(|t| &t.id),"purpose":"summary","retry":network_retries,"delayMs":delay.as_millis() as u64}));
                     tracing::warn!(
@@ -1851,8 +1853,9 @@ impl Engine {
                     self.trace_finish(cell, &mut retry_trace, None).await?;
                     continue;
                 }
-                if watchdog::exhausted(self.limits.network_retry_mode, &error, network_retries) {
+                if matches!(decision, watchdog::RetryDecision::RepeatedEmptyStream | watchdog::RetryDecision::BoundedLimit) {
                     self.trace_retry(cell, &summary_logical_id, None, Some("exhausted")).await?;
+                    if matches!(decision, watchdog::RetryDecision::RepeatedEmptyStream) { return Err(error); }
                     return Err(error.context(CompactionFailure("bounded Core network recovery exhausted after 5 retries")));
                 }
                 let (output_truncated, empty_completion, input_overflow) =

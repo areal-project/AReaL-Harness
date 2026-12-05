@@ -888,6 +888,7 @@ impl Engine {
             )
             .await?;
             let mut network_retries: usize = 0;
+            let mut retry_state = watchdog::RetryState::default();
             let logical_request_id = id();
             'request: loop {
                 self.prediction_preemption.send_replace(());
@@ -1745,12 +1746,14 @@ impl Engine {
                                     true,
                                 )));
                             }
-                            if let Some(delay) = watchdog::retry_delay(
+                            let decision = retry_state.decide(
                                 self.limits.watchdog_disable,
                                 self.limits.network_retry_mode,
                                 &error,
                                 network_retries,
-                            ) {
+                                response_deadline.has_progress(),
+                            );
+                            if let watchdog::RetryDecision::Backoff(delay) = decision {
                                 if !self
                                     .discard_completion(
                                         cell,
@@ -1797,10 +1800,10 @@ impl Engine {
                                 self.trace_finish(cell, &mut retry_trace, None).await?;
                                 continue 'request;
                             }
-                            if watchdog::exhausted(
-                                self.limits.network_retry_mode,
-                                &error,
-                                network_retries,
+                            if matches!(
+                                decision,
+                                watchdog::RetryDecision::RepeatedEmptyStream
+                                    | watchdog::RetryDecision::BoundedLimit
                             ) {
                                 self.trace_retry(
                                     cell,
@@ -1809,6 +1812,10 @@ impl Engine {
                                     Some("exhausted"),
                                 )
                                 .await?;
+                                if matches!(decision, watchdog::RetryDecision::RepeatedEmptyStream)
+                                {
+                                    return Err(error);
+                                }
                                 return Err(error.context(
                                     "bounded Core network recovery exhausted after 5 retries",
                                 ));

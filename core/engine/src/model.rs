@@ -184,6 +184,10 @@ struct StreamError {
     #[serde(skip)]
     has_unrecognized: bool,
     #[serde(skip)]
+    body_sha256: Option<String>,
+    #[serde(skip)]
+    after_transport_retry: bool,
+    #[serde(skip)]
     private_detail: PrivateErrorDetail,
 }
 
@@ -373,6 +377,8 @@ impl StreamError {
             has_permanent,
             has_transient,
             has_unrecognized,
+            body_sha256: None,
+            after_transport_retry: false,
             private_detail: PrivateErrorDetail(private_detail),
         }
     }
@@ -585,6 +591,30 @@ pub(crate) fn terminal_outcome(error: &anyhow::Error) -> Option<areal_protocol::
         ModelFailure::Incomplete => ("LLM_RESPONSE_FAILED", "infrastructure", "incomplete_stream"),
     };
     Some(outcome(code, class, "core_model", json!({"reason":reason})))
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct StreamRetryKey {
+    body_sha256: String,
+    labels: [Option<String>; 3],
+}
+
+pub(crate) fn stream_retry_key(error: &anyhow::Error) -> Option<(StreamRetryKey, bool)> {
+    let detail = error.downcast_ref::<StreamError>()?;
+    if detail.blocks_network_retry() || !detail.has_transient {
+        return None;
+    }
+    Some((
+        StreamRetryKey {
+            body_sha256: detail.body_sha256.clone()?,
+            labels: [
+                detail.code.clone(),
+                detail.error_type.clone(),
+                detail.reason.clone(),
+            ],
+        },
+        detail.after_transport_retry,
+    ))
 }
 
 pub(crate) fn is_network_error(error: &anyhow::Error) -> bool {
@@ -2043,7 +2073,11 @@ impl Model for HttpModel {
                     };
                     match result {
                         Ok(parts) => queued.extend(parts),
-                        Err(error) => {
+                        Err(mut error) => {
+                            // 工具参数与错误可以共用一个 HTTP 分片，此时尚未交付的进展也须打断空流计数。
+                            if !queued.iter().any(ModelEvent::is_substantive_progress) {
+                                audit.bind_stream_error(&mut error);
+                            }
                             failed = true;
                             audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
                             audit.value["outcome"] = json!("failed");
@@ -2407,6 +2441,40 @@ mod outcome_tests {
         let outcome = terminal_outcome(&error).unwrap();
         assert_eq!(outcome.code, "LLM_RESPONSE_FAILED");
         assert_eq!(outcome.details.unwrap()["code"], "invalid_tool_call_index");
+    }
+
+    #[test]
+    fn empty_stream_streak_requires_the_same_dispatched_body_and_error_class() {
+        use crate::watchdog::{RetryDecision, RetryState};
+        use areal_config::NetworkRetryMode::Persistent;
+        let mut state = RetryState::default();
+        let mut decide = |body, code, attempts| {
+            let mut audit = audit::Audit::new(None, &json!({"input":body}), RequestPurpose::Solve);
+            audit.value["httpAttempts"] = json!(attempts);
+            let mut error =
+                anyhow::Error::new(StreamError::from_value(&json!({"code":code}), "error"));
+            audit.bind_stream_error(&mut error);
+            state.decide(false, Persistent, &error, 0, false)
+        };
+        for (body, code, attempts) in [
+            (1, "api_error", 1),
+            (1, "api_error", 1),
+            (2, "api_error", 1),
+            (2, "api_error", 1),
+            (2, "server_error", 1),
+            (2, "server_error", 1),
+            (2, "server_error", 2),
+            (2, "server_error", 1),
+        ] {
+            assert!(matches!(
+                decide(body, code, attempts),
+                RetryDecision::Backoff(_)
+            ));
+        }
+        assert_eq!(
+            decide(2, "server_error", 1),
+            RetryDecision::RepeatedEmptyStream
+        );
     }
 
     #[test]

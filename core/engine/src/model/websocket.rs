@@ -172,6 +172,8 @@ impl HttpModel {
         audit.value["networkRoute"] = json!("direct");
         audit.value["incremental"] = json!(wire.get("previous_response_id").is_some());
         audit.value["wireInputItems"] = json!(wire["input"].as_array().map_or(0, Vec::len));
+        use sha2::{Digest, Sha256};
+        audit.value["wireBodySha256"] = json!(format!("{:x}", Sha256::digest(&encoded)));
         audit.value["wireBodyBytes"] = json!(encoded.len());
         let socket = if let Some(socket) = cached_socket {
             socket
@@ -236,7 +238,8 @@ impl HttpModel {
                     if state.failed {
                         return None;
                     }
-                    if let Some(error) = state.decoder.take_pending_error() {
+                    if let Some(mut error) = state.decoder.take_pending_error() {
+                        state.audit.bind_stream_error(&mut error);
                         state.failed = true;
                         state.socket.take();
                         state.audit.value["outcome"] = json!("failed");
@@ -377,7 +380,8 @@ impl HttpModel {
                     .await;
                     match result {
                         Ok(events) => state.queue.extend(events),
-                        Err(error) => {
+                        Err(mut error) => {
+                            state.audit.bind_stream_error(&mut error);
                             state.failed = true;
                             state.socket.take();
                             state.audit.value["outcome"] = json!("failed");
