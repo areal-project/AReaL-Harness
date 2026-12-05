@@ -1035,6 +1035,19 @@ pub(crate) async fn collect_bundle_async(home: PathBuf, online: Option<(String, 
 
 /// 面向本机 `local && manage` 主体的健康摘要（供顶部一次性轻召回条消费；不读外部 CA 路径）。
 pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) -> Value {
+    let fault_quarantines = fault_events::snapshot()
+        .into_iter()
+        .filter(|e| e.quarantined)
+        .count()
+        .min(u32::MAX as usize) as u32;
+    health_summary_local_with_fault_quarantines(home, degraded_project_aliases, fault_quarantines)
+}
+
+fn health_summary_local_with_fault_quarantines(
+    home: &Path,
+    degraded_project_aliases: Vec<String>,
+    fault_quarantines: u32,
+) -> Value {
     let service_run = read_service_run_nonblocking(home);
     let panics = read_panic_summaries(home);
     let recent_panic_count = panics.len().min(u32::MAX as usize) as u32;
@@ -1051,11 +1064,6 @@ pub fn health_summary_local(home: &Path, degraded_project_aliases: Vec<String>) 
     let (bad_sub, _) = count_corrupt_json_records(&home.join("host/subscription-operations"));
     let (_, _, bad_lib) = check_library_and_network(home, false);
     let (_, bad_bots) = check_bots_config(home);
-    let fault_quarantines = fault_events::snapshot()
-        .into_iter()
-        .filter(|e| e.quarantined)
-        .count()
-        .min(u32::MAX as usize) as u32;
     let quarantined_count = bad_projects
         .saturating_add(bad_journals)
         .saturating_add(bad_ops)
@@ -1582,7 +1590,8 @@ mod tests {
                 .any(|c| c["id"] == "libraryConfig" && c["status"] == "ok")
         );
 
-        let health = health_summary_local(home, vec![]);
+        // 并行单测共享进程全局 fault_events 环，本用例聚焦当前 home 的磁盘 journal 与 library.json 判定。
+        let health = health_summary_local_with_fault_quarantines(home, vec![], 0);
         assert_eq!(health["degraded"], false);
         assert_eq!(health["shouldPromptRecall"], false);
         assert_eq!(health["quarantinedCount"], 0);
@@ -1593,7 +1602,7 @@ mod tests {
         std::fs::write(&corrupt, b"{truncated-journal").unwrap();
         std::fs::set_permissions(&corrupt, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-        let health_after = health_summary_local(home, vec![]);
+        let health_after = health_summary_local_with_fault_quarantines(home, vec![], 0);
         assert_eq!(health_after["degraded"], true);
         assert_eq!(health_after["shouldPromptRecall"], true);
         assert_eq!(health_after["quarantinedCount"], 1);

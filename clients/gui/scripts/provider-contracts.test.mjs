@@ -498,6 +498,7 @@ test("remembered model and effort survive checking or unavailable catalog entrie
     assert.equal(selected.notice, undefined);
   }
   assert.equal(resolveNewConversationModel([], last, true).candidate, undefined);
+  assert.equal(resolveNewConversationModel([], last, true).notice, undefined);
   assert.equal(resolveNewConversationModel([fallback], last, false).candidate.modelId, "chosen");
   const confirmed = resolveNewConversationModel([fallback], last);
   assert.equal(confirmed.candidate, undefined);

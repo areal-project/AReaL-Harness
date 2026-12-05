@@ -756,8 +756,9 @@ export function DraftComposer({
       else if (!goalMode && selection?.mode !== "worktree") api.current?.setText(value);
       const failure = e as RecoveryFailure;
       if (stoppedCreation.current.has(creationRequestId)) return;
-      if (!sendStarted || !failure.submissionUnknown) cancelTurnStart(turnStart);
-      if (!failure.submissionUnknown) {
+      const isUnknown = Boolean(failure.submissionUnknown);
+      if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
+      if (!isUnknown) {
         safeRemoveItem(`${key}:pending-create`);
         safeRemoveItem(`${key}:pending-create-request`);
         if (targetKey) {
@@ -766,8 +767,13 @@ export function DraftComposer({
         } else setDraftError(recoveryMessage(failure));
       }
       const requestId = failure.requestId ?? (!targetKey ? creationRequestId : undefined);
-      if (turnStart && sendStarted && failure.submissionUnknown) turnStart.requestId = requestId;
-      if (creationAttempted && failure.submissionUnknown && requestId) {
+      if (targetKey && isUnknown && !requestId && !sendStarted && !goalMode) {
+        // 首条消息附件上传未知失败时 send 尚未派发，清理预登记的 pending 身份以免锁死新会话输入框。
+        safeRemoveItem(`${targetKey}:pending`);
+        attachmentErrors.set(targetKey, currentErrorText(failure));
+      }
+      if (turnStart && sendStarted && isUnknown) turnStart.requestId = requestId;
+      if (creationAttempted && isUnknown && requestId) {
         if (targetKey) {
           writeSubmissionIdentity(`${targetKey}:pending`, requestId);
           if (failure.outcome && "operation" in failure.outcome)

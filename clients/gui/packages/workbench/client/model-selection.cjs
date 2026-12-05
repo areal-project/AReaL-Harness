@@ -31,11 +31,11 @@ function resolveNewConversationModel(models, lastAcceptedModel, catalogReady = m
   const pending = !catalogReady;
   if (lastAcceptedModel) {
     if (!remembered && !pending) {
-      // 上次使用的模型已不可用时，绝不静默切换为其他模型，交由用户确认或修复。
+      // 目录为空时已由空目录状态引导配置模型；仅在存在其他模型但上次模型不可用时提示确认或重选，绝不静默切换。
       return {
         candidate: undefined,
         rememberedEffort: undefined,
-        notice: "remembered-unavailable",
+        notice: models.length > 0 ? "remembered-unavailable" : undefined,
       };
     }
     const candidate = remembered ?? {

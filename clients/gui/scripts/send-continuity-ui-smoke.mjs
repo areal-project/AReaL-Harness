@@ -15,9 +15,13 @@ const vite = await createServer({
   configFile: fileURLToPath(new URL("../renderer/vite.config.ts", import.meta.url)),
   server: { host: "127.0.0.1", port: 0 },
   optimizeDeps: {
-    include: Object.keys(require("../packages/workbench/package.json").exports)
-      .filter((name) => name.startsWith("./desktop-contract/"))
-      .map((name) => `@areal/workbench/${name.slice(2)}`),
+    include: [
+      "@areal/workbench/history-projection",
+      "@areal/workbench/model-selection",
+      ...Object.keys(require("../packages/workbench/package.json").exports)
+        .filter((name) => name.startsWith("./desktop-contract/"))
+        .map((name) => `@areal/workbench/${name.slice(2)}`),
+    ],
   },
 });
 let browser;

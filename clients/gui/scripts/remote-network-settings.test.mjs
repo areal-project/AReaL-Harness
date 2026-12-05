@@ -312,7 +312,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
       window.relayFailureCode = "storageAuthorizationRequired";
     });
     await page.getByRole("button", { name: "开启内网连接", exact: true }).click();
-    const keychainError = page.getByRole("alert").filter({ hasText: "请在钥匙串访问中授权后重试" });
+    const keychainError = page.getByRole("alert").filter({ hasText: "请检查系统授权后重试" });
     await keychainError.waitFor();
     await page.evaluate(() => {
       window.failPhoneStatus = true;
@@ -321,7 +321,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
-    assert.match(await keychainError.textContent({ timeout: 1000 }), /macOS 钥匙串未授权/);
+    assert.match(await keychainError.textContent({ timeout: 1000 }), /凭据访问需要授权/);
     await page.evaluate(() => {
       window.failPhoneStatus = false;
       window.relayFailureCode = "remoteCredentialUnreadable";

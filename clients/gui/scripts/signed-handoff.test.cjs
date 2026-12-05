@@ -23,7 +23,7 @@ async function put(file, bytes) {
 }
 async function copy(src, dest) {
   await fs.mkdir(dirname(dest), { recursive: true });
-  await run("/bin/cp", ["-c", src, dest]);
+  await fs.copyFile(src, dest, fs.constants.COPYFILE_FICLONE);
 }
 function plist(id, exe, type) {
   return `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleExecutable</key><string>${exe}</string><key>CFBundlePackageType</key><string>${type}</string><key>CFBundleVersion</key><string>1</string></dict></plist>`;

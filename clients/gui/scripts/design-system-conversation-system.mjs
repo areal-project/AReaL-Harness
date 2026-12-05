@@ -104,6 +104,9 @@ export async function runConversationSystem(page, scratch, checks) {
   await row.evaluate((element) => element.blur());
   assert.equal(await chevron(), "0", "activity chevron stays hidden at rest");
   await row.focus();
+  const chevronHandle = await row.locator(".areal-activity-row-chevron").elementHandle();
+  assert.ok(chevronHandle, "activity chevron element exists");
+  await page.waitForFunction((element) => getComputedStyle(element).opacity === "1", chevronHandle);
   assert.equal(await chevron(), "1", "activity chevron appears on keyboard focus");
   assert.ok(["true", "false"].includes(await row.getAttribute("aria-expanded")));
   await row.evaluate((element) => element.blur());
