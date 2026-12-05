@@ -161,7 +161,8 @@ export function createWindowController(options: WindowControllerOptions) {
     invalidateNavigationGeneration();
     const generation = navigationGeneration;
     startupReady = false;
-    startupPainted = false;
+    // BrowserWindow 的 once("ready-to-show") 在窗口生命周期内仅触发一次；
+    // 已有窗口从恢复页重载不得重置 startupPainted，否则后续 markPresentReady 与 revealWindow 会被永久阻塞。
     startupPresentation = "requested";
     armStartupFallbackTimer(owner, generation);
     const destination = new URL(rendererUrl);
@@ -518,7 +519,7 @@ export function createWindowController(options: WindowControllerOptions) {
         // 30 秒内首次崩溃带安全模式标记自动重载；连续 >=2 次停止自动重载，落入离线恢复页避免闪烁循环。
         if (rendererCrashTimestamps.length === 1) {
           startupReady = false;
-          startupPainted = false;
+          // once("ready-to-show") 已触发的窗口不会再次派发该事件，崩溃重载保留 startupPainted 避免永久阻塞后续关窗重开。
           startupPresentation = "requested";
           armStartupFallbackTimer(createdWindow, crashGeneration);
           const safeUrl = new URL(rendererUrl);

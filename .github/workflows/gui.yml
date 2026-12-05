@@ -1083,7 +1083,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # 2 个均衡分片与 GitHub macOS 并发上限（5 槽位）协同，仅覆盖原生 Electron 用例，避免排队与冷启动开销。
+      # 3 个均衡分片与 1 条原生合同 lane、1 条 ci.yml macOS job 正好贴合 GitHub 5 并发上限，压低关键路径耗时且不触发排队。
       max-parallel: ${{ fromJSON(needs.scope.outputs.smoke_parallel) }}
       matrix: ${{ fromJSON(needs.scope.outputs.smoke_shards) }}
     steps:

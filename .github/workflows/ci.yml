@@ -334,6 +334,9 @@ jobs:
           test -x target/debug/areal-runtime
           test -x target/debug/areal-runtime-fs
           test -x target/debug/areal-runtime-reaper
+          # 集成测试（如 side_workspace_read）把 Runtime 嵌入 target/debug/deps 宿主，Linux reaper 必须位于宿主同目录。
+          mkdir -p target/debug/deps
+          install -m 755 target/debug/areal-runtime-reaper target/debug/deps/areal-runtime-reaper
       - name: Run Linux Harness integration shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost

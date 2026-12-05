@@ -208,21 +208,21 @@ BROWSER_SHARDS = [
 # 参考 PR #194 CI 实测（run 47509718070）用于 LPT 装桶，将剩余 6 项原生 macOS Electron smoke 装入 2 片均衡执行，
 # 消除 macOS 5 并发配额争用与冷启动浪费。
 SMOKE_DURATION_ESTIMATES_S = {
-    "smoke:test:model-selection-core": 144,
-    "smoke:test:model-selection-defaults": 102,
-    "smoke:test:composer-files": 145,
-    "smoke:test:side-chat-parity": 106,
-    "smoke:test:composer": 94,
-    "smoke:test:e2e": 108,
-    "smoke:test:web-journeys": 132,
-    "smoke:test:connection-recovery": 114,
-    "smoke:test:ux-journeys": 84,
-    "smoke:test:conversation-derivation": 84,
-    "smoke:test:service-reopen": 89,
+    "smoke:test:model-selection-core": 141,
+    "smoke:test:model-selection-defaults": 129,
+    "smoke:test:composer-files": 90,
+    "smoke:test:side-chat-parity": 129,
+    "smoke:test:composer": 95,
+    "smoke:test:e2e": 79,
+    "smoke:test:web-journeys": 89,
+    "smoke:test:connection-recovery": 93,
+    "smoke:test:ux-journeys": 78,
+    "smoke:test:conversation-derivation": 94,
+    "smoke:test:service-reopen": 62,
     "smoke:test:stop-reopen": 85,
-    "smoke:test:browser-navigation": 41,
+    "smoke:test:browser-navigation": 40,
     "smoke:test:queue": 102,
-    "smoke:test:history-compat": 29,
+    "smoke:test:history-compat": 40,
 }
 
 # 跨平台 Core 合同已迁入 Linux Core contracts；macOS 仅保留单条原生工具链合同 lane。
@@ -1055,7 +1055,7 @@ def smoke_matrix(plan, manifest):
     }
 
 
-def smoke_shards(plan, manifest, buckets=2):
+def smoke_shards(plan, manifest, buckets=3):
     """按实测时长 LPT 装桶，将剩余原生 macOS Electron smoke 合并成均衡 shard，消除冷启动与队列等待。"""
     entries = {entry["script"]: entry for entry in manifest}
     smoke_items = [item for item in plan["items"] if item["group"] == "smoke"]
