@@ -1,0 +1,25 @@
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_fb084ebaac76a2::t_791f57687c40c1 543-544,547-552,568-576
+clients/gui/app/src/core/window-controller.ts
+  s_fb084ebaac76a2::t_1727b72e6eafac 24,45,195-202,448
+clients/gui/renderer/src/BrowserHostAuthStatus.test.tsx
+  s_fb084ebaac76a2::t_1522a9bfebf6e8 80-118
+clients/gui/renderer/src/state/useStartupPresentation.ts
+  s_fb084ebaac76a2::t_a1239086833592 59-70,73,77-78,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2603affeaf1f69cfd6325384ffeecef85e01be7b",
+  "prompts": {},
+  "sessions": {
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
