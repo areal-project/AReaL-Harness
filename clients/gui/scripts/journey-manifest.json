@@ -135,6 +135,8 @@
         "overflowFree",
         "layoutStable",
         "reducedMotionRespected",
+        "ghostButtonsGrounded",
+        "promptOptionsUnbiased",
         "contactSheetCaptured"
       ],
       "checks": ["smoke:test:ui-audit"],

@@ -47,13 +47,27 @@ await writeFile(env.AREAL_CORE_CONFIG, "schema_version=1\n");
 const eventsPath = join(scratch, "events.jsonl");
 const stopId = randomUUID();
 const bootstrap = `
+const assert = require('node:assert/strict');
 const { appendFileSync } = require('node:fs');
+const { nativeText } = require(${JSON.stringify(require.resolve("@areal/workbench/node/native-i18n"))});
 const record = value => appendFileSync(${JSON.stringify(eventsPath)}, JSON.stringify(value) + '\\n');
 require('electron').dialog.showMessageBox = async (...args) => {
  const options = args.at(-1);
- const response = {'退出 AReaL Harness？': 0, '停止所有项目的后台任务？': 1}[options.message];
- if (response === undefined) throw new Error('Unexpected fixture dialog: ' + options.message);
- record({event:'dialog', options, response}); return {response};
+ const expected = [
+   {id:'host.stopQuestion', type:'warning', buttons:['host.keepRunningAndReturn','lifecycle.cancelAndStop'], cancel:0, response:1},
+   {id:'quit.question', type:'question', buttons:['host.keepAndQuit','host.stopAndQuit','quit.returnToApp'], cancel:2, response:0},
+ ].find(entry => options.message === nativeText(entry.id));
+ try {
+   assert.ok(expected, 'Unexpected fixture dialog: ' + options.message);
+   assert.equal(options.type, expected.type);
+   assert.equal(options.defaultId, 0);
+   assert.equal(options.cancelId, expected.cancel);
+   assert.deepEqual(options.buttons, expected.buttons.map(id => nativeText(id)));
+ } catch (error) {
+   record({event:'dialog-error', message:error.message}); throw error;
+ }
+ record({event:'dialog', dialogId:expected.id, options, response:expected.response});
+ return {response:expected.response};
 };
 const { SharedCoreBackend } = require(${JSON.stringify(join(gui, "app/src/core/service-client.cjs"))});
 const originalStop = SharedCoreBackend.prototype.requestHostStop;
@@ -178,6 +192,7 @@ try {
     generation: firstHost.generation,
     strategy: "cancel",
   };
+  result.originalStop = originalStop;
   result.reached.push("first GUI ready");
   await capture("before-stop");
   if (mode === "desktop") {
@@ -196,17 +211,25 @@ try {
       menu.items[i + 1].click();
     });
   }
-  const receipt = await until(
-    async () => (await events()).find((e) => e.event === "stop-receipt"),
-    "stop receipt",
-  );
+  const receipt = await until(async () => {
+    const recorded = await events();
+    const failure = recorded.find((e) => e.event === "dialog-error" || e.event === "stop-error");
+    if (failure) throw new Error(failure.message);
+    return recorded.find((e) => e.event === "stop-receipt");
+  }, "stop receipt");
   assert.equal(receipt.result?.operation?.phase, "completed");
   assert.equal(receipt.result.stopped, true);
-  const requests = (await events()).filter((event) => event.event === "stop-request");
+  const stopEvents = await events();
+  const confirmations = stopEvents.filter(
+    (event) => event.event === "dialog" && event.dialogId === "host.stopQuestion",
+  );
+  const requests = stopEvents.filter((event) => event.event === "stop-request");
+  assert.equal(confirmations.length, 1);
   assert.deepEqual(
     requests.map(({ request }) => request),
     [{ strategy: "cancel", requestId: stopId }],
   );
+  assert.ok(stopEvents.indexOf(confirmations[0]) < stopEvents.indexOf(requests[0]));
   result.receipt = receipt;
   result.reached.push("stop receipt completed");
   await capture("after-stop");
