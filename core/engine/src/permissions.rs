@@ -41,6 +41,21 @@ pub(crate) struct Permissions {
     pub corrupted: std::sync::OnceLock<String>,
 }
 
+fn explicit_tool_action(config: &PermissionConfig, tool: &str) -> Option<&'static str> {
+    [
+        (&config.deny, "deny"),
+        (&config.ask, "ask"),
+        (&config.allow, "allow"),
+    ]
+    .into_iter()
+    .find_map(|(rules, action)| {
+        rules
+            .iter()
+            .any(|pattern| matches_tool(pattern, tool))
+            .then_some(action)
+    })
+}
+
 impl Engine {
     async fn browser_restrictions(&self, cell: &Cell) -> String {
         let state = cell.state.lock().await;
@@ -263,6 +278,13 @@ impl Engine {
         }
     }
 
+    pub(crate) fn explicitly_denies_tool(&self, tool: &str) -> bool {
+        self.permissions
+            .config
+            .get()
+            .is_some_and(|(config, _)| explicit_tool_action(config, tool) == Some("deny"))
+    }
+
     pub(crate) async fn permission_action(
         &self,
         cell: &Cell,
@@ -270,14 +292,8 @@ impl Engine {
         args: &Value,
     ) -> &'static str {
         let config = self.permission_config();
-        for (rules, action) in [
-            (&config.deny, "deny"),
-            (&config.ask, "ask"),
-            (&config.allow, "allow"),
-        ] {
-            if rules.iter().any(|pattern| matches_tool(pattern, tool)) {
-                return action;
-            }
+        if let Some(action) = explicit_tool_action(&config, tool) {
+            return action;
         }
         let explicit_preset = cell
             .state

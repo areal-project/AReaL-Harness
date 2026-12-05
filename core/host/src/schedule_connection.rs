@@ -629,7 +629,7 @@ impl Connections {
     }
 }
 fn terminal_input_unconfirmed() -> anyhow::Error {
-    anyhow::anyhow!("SUBMISSION_UNKNOWN")
+    crate::wire::error("SUBMISSION_UNKNOWN", "原终端输入没有收到可核实的回执。")
 }
 
 fn unavailable() -> anyhow::Error {

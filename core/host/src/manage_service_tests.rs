@@ -137,6 +137,7 @@ fn fixture_server_status() -> Value {
         "compactions": [],
         "configuration": Value::Null,
         "draining": false,
+        "executionReady": true,
         "idleForMs": 0,
         "lifecycle": {
             "admission": "open",
@@ -148,6 +149,7 @@ fn fixture_server_status() -> Value {
         "pendingQueueItems": 0,
         "queues": [],
         "productVersion": "fixture",
+        "readReady": true,
         "resources": [],
         "restartSafe": true,
         "runtime": Value::Null,
@@ -155,6 +157,101 @@ fn fixture_server_status() -> Value {
         "unresolvedTools": [],
         "workgroups": []
     })
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn managed_server_results_bind_the_original_status_and_drain_operations() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let (host, source, alias, _) = test_host(&root.path().canonicalize().unwrap());
+        let next = Rc::new(std::cell::RefCell::new(fixture_server_status()));
+        let drain_calls = Rc::new(Cell::new(0));
+        let (server, close) = start_mock_core(&host, {
+            let next = next.clone();
+            let calls = drain_calls.clone();
+            move |method, params| match method {
+                "initialize" => json!({}),
+                "areal/server/status" => next.borrow().clone(),
+                "areal/server/drain" => {
+                    assert_eq!(params, &json!({"strategy":"ifIdle","timeoutMs":30000}));
+                    calls.set(calls.get() + 1);
+                    next.borrow().clone()
+                }
+                other => panic!("unexpected server RPC: {other}"),
+            }
+        }).await;
+        let status = json!({"method":"manage.read","params":{"sourceId":source,"projectId":alias,"operation":"server"}});
+        let drain = || json!({"method":"manage.command","commandId":uuid::Uuid::new_v4().to_string(),
+            "params":{"sourceId":source,"projectId":alias,"operation":"serverDrain"}});
+        let prep = uuid::Uuid::new_v4();
+        let mut busy = fixture_server_status();
+        busy["unresolvedTools"] = json!([{"kind":"hook","threadId":"thread","invocationId":"hook"}]);
+        busy["resources"] = json!([{"kind":"taskPreparation","state":"running","count":1,"preparationId":prep.to_string()},
+            {"kind":"workgroupPreparation","state":"preparing","count":2,"automatic":true}]);
+        busy["lifecycle"]["settled"] = json!({"allowed":false,"reasons":[{"code":"resource","count":2}]});
+        busy["lifecycle"]["ifIdle"] = busy["lifecycle"]["settled"].clone();
+        busy["lifecycle"]["executionOutcomes"]["uninspectedUnknown"] = json!(1);
+        busy["restartSafe"] = json!(false);
+        next.replace(busy.clone());
+        assert_eq!(backend_read(&host, "local", &status).await.unwrap(), busy);
+        assert_eq!(run_desktop_manage(&host, json!({"projectId":alias,"operation":"server"})).await.unwrap(), busy);
+        for (count, id) in [(0, json!(prep.to_string())), (2, json!(prep.to_string())), (1, json!(prep.simple().to_string())), (1, Value::Null)] {
+            let mut invalid = busy.clone();
+            invalid["resources"][0]["count"] = json!(count);
+            invalid["resources"][0]["preparationId"] = id;
+            next.replace(invalid);
+            assert!(backend_read(&host, "local", &status).await.is_err());
+        }
+        let mut stopped = fixture_server_status();
+        stopped["draining"] = json!(true);
+        stopped["acceptingWork"] = json!(false);
+        stopped["lifecycle"]["admission"] = json!("draining");
+        stopped["resources"] = json!([{"kind":"hookWorkspace","state":"cleanupUnknown","threadId":"thread","turnId":"turn"}]);
+        stopped["lifecycle"]["settled"] = json!({"allowed":false,"reasons":[{"code":"resource","count":1}]});
+        stopped["lifecycle"]["ifIdle"] = stopped["lifecycle"]["settled"].clone();
+        stopped["restartSafe"] = json!(false);
+        next.replace(stopped.clone());
+        let completed = backend_command(&host, "local", &drain()).await.unwrap();
+        assert_eq!(completed["submissionUnknown"], false);
+        assert_eq!(completed["receipt"], stopped);
+        next.replace(json!({"data":[],"nextCursor":null}));
+        assert!(backend_read(&host, "local", &status).await.is_err());
+        let mut missing_ready = fixture_server_status();
+        missing_ready.as_object_mut().unwrap().remove("readReady");
+        next.replace(missing_ready);
+        assert!(backend_read(&host, "local", &status).await.is_err());
+        assert!(run_desktop_manage(&host, json!({"projectId":alias,"operation":"server"})).await.is_err());
+        // 合法 Task 回执、完整的开放状态都不能冒充已经送出的 drain 成功。
+        let mut open = fixture_server_status();
+        open["acceptingWork"] = json!(true);
+        next.replace(open.clone());
+        // 桌面旧入口没有 commandId；给出原有不确定错误码，不产生可重放的伪身份。
+        let direct = run_desktop_manage(&host, json!({"projectId":alias,"operation":"serverDrain"})).await.unwrap_err();
+        let wire = crate::server::local_command_error(&direct);
+        assert_eq!(wire["code"], "SUBMISSION_UNKNOWN");
+        assert!(wire.get("commandId").is_none());
+        let mut contradictory = open.clone();
+        contradictory["draining"] = json!(true);
+        contradictory["acceptingWork"] = json!(false);
+        for unrelated in [json!({"accepted":true,"taskId":"other","runId":"other","revision":1}), open, contradictory] {
+            next.replace(unrelated);
+            let original = drain();
+            let unknown = backend_command(&host, "local", &original).await.unwrap();
+            assert_eq!(unknown["commandId"], original["commandId"]);
+            assert_eq!(unknown["admissionState"], "accepted");
+            assert_eq!(unknown["submissionUnknown"], true);
+            assert!(unknown.get("receipt").is_none());
+            let saved = crate::server::workbench_route::backend_receipt(&host, "local", original["commandId"].as_str().unwrap()).unwrap().unwrap();
+            assert_eq!(saved["submissionUnknown"], true);
+            assert_eq!(saved["commandId"], original["commandId"]);
+            assert!(saved.get("receipt").is_none());
+            let retry = backend_command(&host, "local", &original).await.unwrap();
+            assert_eq!(retry, unknown);
+        }
+        assert_eq!(drain_calls.get(), 5);
+        close();
+        server.await.unwrap();
+    }).await;
 }
 
 fn fixture_workgroup() -> Value {

@@ -133,6 +133,55 @@ pub(super) fn rejection(error: &anyhow::Error) -> Option<Value> {
     .then(|| json!({ "code": wire.code, "message": wire.message }))
 }
 
+fn validate_server_result(value: &Value, draining: bool) -> Result<()> {
+    // 管理结果是无标签联合。按原操作校验，不能拿另一操作的合法回执结算 drain。
+    let status: areal_protocol::host::WorkbenchManagedServerResult =
+        serde_json::from_value(value.clone())?;
+    ensure!(
+        status.lifecycle.version == 1,
+        "unexpected Core server lifecycle version"
+    );
+    if draining {
+        // Host 固定发出 ifIdle。成功至少关闭了新准入；收尾超时仍可携带未释放资源。
+        ensure!(
+            status.draining && !status.accepting_work && value["lifecycle"]["admission"] != "open",
+            "Core drain response does not confirm closed admission"
+        );
+    }
+    // 生成类型检查结构；计数下界与带身份的单项准备仍需按权威 Core 约束核验。
+    let resources = value["resources"]
+        .as_array()
+        .context("missing Core server resources")?;
+    for resource in resources {
+        let Some(
+            kind @ ("taskPreparation"
+            | "turnAdmission"
+            | "threadCreation"
+            | "pluginPreparation"
+            | "workgroupPreparation"),
+        ) = resource["kind"].as_str()
+        else {
+            continue;
+        };
+        let count = resource["count"]
+            .as_u64()
+            .filter(|count| *count > 0)
+            .context("invalid Core server preparation count")?;
+        if kind == "taskPreparation"
+            && let Some(id) = resource.get("preparationId")
+        {
+            ensure!(
+                count == 1
+                    && id
+                        .as_str()
+                        .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()),
+                "invalid named Core task preparation"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn non_empty_text<'a>(value: Option<&'a Value>, code: &'static str, msg: &str) -> Result<&'a str> {
     let text = value
         .and_then(Value::as_str)
@@ -2381,6 +2430,10 @@ impl ManageService {
             )
             .await?;
             return match operation {
+                "server" => {
+                    validate_server_result(&result, false)?;
+                    Ok(result)
+                }
                 "workgroup" | "workgroupWait" => format_workgroup_result(result, from_manage_rpc),
                 _ => Ok(result),
             };
@@ -2455,13 +2508,17 @@ impl ManageService {
                 .await
             }
             "serverDrain" => {
-                shared_rpc(
+                let result = shared_rpc(
                     host,
                     &scope.canonical_id,
                     "areal/server/drain",
                     json!({ "strategy": "ifIdle", "timeoutMs": 30_000 }),
                 )
-                .await
+                .await?;
+                validate_server_result(&result, true).map_err(|_| {
+                    crate::wire::error("SUBMISSION_UNKNOWN", "Core 返回的回执未能确认排空结果")
+                })?;
+                Ok(result)
             }
             "serverGc" => shared_rpc(host, &scope.canonical_id, "areal/server/gc", json!({})).await,
             "workgroupCancel" => {

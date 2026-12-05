@@ -3,7 +3,7 @@ import { snapShotCommandEntries } from "./snapshots/shortcut.js";
 import { useSnapShotCapture } from "./snapshots/captureContext.js";
 import { useSnapShotDraft } from "./snapshots/activeDraft.js";
 import { consumeSnapShotFiles } from "./snapshots/drafts.js";
-import { submitMessage } from "./ComposerSubmission.js";
+import { persistComposerSend, submitMessage } from "./ComposerSubmission.js";
 export { submitMessage } from "./ComposerSubmission.js";
 import {
   composerUploadOwner,
@@ -699,22 +699,14 @@ export function Composer({
         preDispatchPendingId = undefined;
         configurationRequestId = undefined;
       }
-      // 发送前先持久化权威 requestId；存储配额满或不可用时阻止派发，避免丢回包刷新后重发。
       const sendRequestId = crypto.randomUUID();
-      const persistedSend = writeSubmissionIdentity(`${key}:pending`, sendRequestId);
-      if (!persistedSend.ok) {
-        setPendingMessage(key);
-        cancelTurnStart(turnStart);
-        if (!enqueue && value) api.current?.setText(value);
-        setAdmissionError("本地存储已满或不可用，无法安全记录本次发送身份，已阻止发送。");
-        return;
-      }
-      preDispatchPendingId = sendRequestId;
-      preDispatchKeyKind = "send";
-      safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
       const sent = await submitMessage(action, project.id, thread.id, value, files, {
         requestId: sendRequestId,
         onSendStart: () => {
+          persistComposerSend(key, sendRequestId);
+          preDispatchPendingId = sendRequestId;
+          preDispatchKeyKind = "send";
+          safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
           sendStarted = true;
         },
         uploadOwner,
@@ -743,10 +735,10 @@ export function Composer({
         submissionUnknown?: boolean;
         requestId?: string;
       };
-      // 附件上传在真正派发 send 之前发生；此时 sendRequestId 尚未派发，不能当作 send 的未决身份锁定输入框。
-      const dispatchedPendingId =
-        preDispatchKeyKind === "send" && !sendStarted ? undefined : preDispatchPendingId;
-      const resolvedRequestId = error.requestId ?? dispatchedPendingId;
+      // 准备附件可能抛出它自己的 UNKNOWN；只有已派发的操作才有可核对的消息、配置或目标回执。
+      const resolvedRequestId = preDispatchPendingId
+        ? (error.requestId ?? preDispatchPendingId)
+        : undefined;
       if (!sendStarted || !error.submissionUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       if (creatingGoal) setGoalError(goalControlError(error));

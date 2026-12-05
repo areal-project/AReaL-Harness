@@ -32,7 +32,12 @@ class HostProtocolTypeScriptTests(unittest.TestCase):
             shutil.copyfile(ROOT / GEN.OUTPUTS[1], root / "host-protocol.d.ts")
             (
                 root / "consumer.ts"
-            ).write_text("""import type { LocalHelloParams, RemoteProjectListResult, RemoteSessionControlParams, RemoteSessionSendParams } from './host-protocol';
+            ).write_text("""import type { LocalHelloParams, RemoteProjectListResult, RemoteSessionControlParams, RemoteSessionSendParams, WorkbenchManagedServerResult } from './host-protocol';
+type ServerResource = WorkbenchManagedServerResult['resources'][number];
+const preparing: ServerResource = {kind:'taskPreparation',state:'running',count:2,futureExtension:true};
+const named: ServerResource = {kind:'taskPreparation',state:'running',preparationId:'00000000-0000-4000-a000-000000000000',count:1};
+// @ts-expect-error A named preparation identifies one persisted reservation.
+const mixed: ServerResource = {kind:'taskPreparation',state:'running',preparationId:'00000000-0000-4000-a000-000000000000',count:2};
 const hello: LocalHelloParams = {protocolVersions:[1], capabilities:[], authToken:'fixture'};
 // @ts-expect-error authToken is required.
 const missing: LocalHelloParams = {protocolVersions:[1], capabilities:[]};

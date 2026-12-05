@@ -1,6 +1,7 @@
 // 真实 Core/WS、持久重启和连接权限；Host 只返回配置，不实现调度。
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { validateCommandResponse } from "../../clients/gui/packages/workbench/client/desktop-contract.cjs";
 import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -77,6 +78,17 @@ async function host(params) {
     assert.equal(preparing[0].preparationId, params.preparationId);
     assert.equal(preparing[0].count, 1);
     assert.equal(status.lifecycle.ifIdle.allowed, false);
+    const request = { operation: "server", projectId: "schedule-contract" };
+    validateCommandResponse("manage", request, status);
+    // 聚合准备没有唯一归属，只有单项状态可以带原准备 ID。
+    const combined = { kind: "taskPreparation", state: "running", count: 2 };
+    validateCommandResponse("manage", request, { ...status, resources: [combined] });
+    assert.throws(() =>
+      validateCommandResponse("manage", request, {
+        ...status,
+        resources: [{ ...combined, preparationId: params.preparationId }],
+      }),
+    );
     createProbe.calls++;
     return {};
   }
@@ -427,8 +439,15 @@ try {
     "legacy continuation and busy skips",
   );
   assert.equal(continuing.runs.length, 1);
+  assert.equal(continuing.runs[0].id, admitted.runs[0].id);
   assert.equal(continuing.runs[0].threadId, admitted.runs[0].threadId);
-  assert.ok(continuing.nextRunAt > Math.floor(Date.now() / 1000));
+  // 读取回执时可能已跨过下一个周期；用同一次 Core 决定核对跳过的区间和下一次触发。
+  const decision = continuing.lastTriggerDecision;
+  assert.equal(decision.outcome.kind, "skippedOverlap");
+  assert.ok(decision.dueCount > 0 && decision.dueCount <= continuing.skippedRuns);
+  assert.ok(decision.dueThrough <= decision.decidedAt && decision.decidedAt < decision.nextRunAt);
+  assert.equal(decision.nextRunAt, decision.dueThrough + old.schedule.intervalSeconds);
+  assert.equal(continuing.nextRunAt, decision.nextRunAt);
   await control(legacy.id, "stopRun");
   const legacyStopped = await until(
     () => task(legacy.id),
@@ -455,7 +474,7 @@ try {
   assert.equal(createProbe.calls, 1);
   await control(prepared.id, "cancel");
   checks.push(
-    "strict client matches the sole Core preparation during create; replay reuses its receipt",
+    "Core and desktop contracts accept a sole preparation or anonymous aggregate, reject a combined ID, and replay the original create receipt",
   );
   assert.deepEqual(model.failures, []);
   console.log(JSON.stringify({ passed: true, root, checks }));
