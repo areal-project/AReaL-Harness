@@ -1,8 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
+import { QuitProgressProvider } from "../QuitProgressDialog.js";
 
-vi.mock("../i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
+vi.mock("../i18n/IntlProvider.js", () => ({
+  useI18n: () => ({ t: (id: string) => id }),
+  useZCodeIntl: () => ({ intl: { formatMessage: ({ id }: { id: string }) => id } }),
+}));
 vi.mock("./LazyWorkbenchSettings.js", () => ({ preloadWorkbenchSettings: () => {} }));
 
 import { StartupScreen } from "./StartupScreen.js";
@@ -18,38 +22,43 @@ function renderStartup(overrides?: {
   failed?: boolean;
   refreshing?: boolean;
   delayed?: boolean;
+  quitting?: boolean;
   settingsPage?: ReturnType<typeof createElement>;
 }) {
   return renderToStaticMarkup(
-    createElement(StartupScreen, {
-      services: { capabilities: { mutations: true, native: true, settings: [] } } as never,
-      state: {
-        connection: overrides?.connection ?? { state: "connecting", stage: "host" },
-        lifecycle: overrides?.lifecycle,
-        lifecycleBlocked: overrides?.lifecycleBlocked ?? false,
-        delayed: overrides?.delayed ?? false,
-        restoration: {
-          failed: overrides?.failed ?? false,
-          refreshing: overrides?.refreshing ?? false,
-          error: "",
-        },
-        backend: { pending: false, error: "" },
-      },
-      settingsPage: overrides?.settingsPage,
-      onCloseSettings: () => {},
-      onSettings: () => {},
-      onRetry: () => {},
-      onBackendAction: () => {},
-      onQuit: () => {},
-    }),
+    <QuitProgressProvider quitting={overrides?.quitting ?? false}>
+      <StartupScreen
+        services={{ capabilities: { mutations: true, native: true, settings: [] } } as never}
+        state={{
+          connection: overrides?.connection ?? { state: "connecting", stage: "host" },
+          lifecycle: overrides?.lifecycle,
+          lifecycleBlocked: overrides?.lifecycleBlocked ?? false,
+          delayed: overrides?.delayed ?? false,
+          restoration: {
+            failed: overrides?.failed ?? false,
+            refreshing: overrides?.refreshing ?? false,
+            error: "",
+          },
+          backend: { pending: false, error: "" },
+        }}
+        settingsPage={overrides?.settingsPage}
+        onCloseSettings={() => {}}
+        onSettings={() => {}}
+        onRetry={() => {}}
+        onBackendAction={() => {}}
+        onQuit={() => {}}
+      />
+    </QuitProgressProvider>,
   );
 }
 
 it("shows clean loading without exposing internal stages or premature actions", () => {
   const html = renderStartup({ connection: { state: "connecting", stage: "host" } });
   expect(html).toContain('data-testid="startup-loading"');
+  expect(html).toContain("AReaL Harness");
   expect(html).toContain("startup.loading");
   expect(html).toContain("startup-progress");
+  expect(html).not.toContain("startup.elapsedHint");
   expect(html).not.toContain("startup.stage.");
   expect(html).not.toContain("startup.step.");
   expect(html).not.toContain("startup.reconnect");
@@ -67,12 +76,23 @@ it("keeps project and conversation preparation as loading", () => {
   );
 });
 
-it("reveals fallback actions when startup is delayed", () => {
+it("reveals concise delayed actions and folded diagnostics without verbose slow hint", () => {
   const html = renderStartup({ delayed: true });
   expect(html).toContain("startup.delayed");
+  expect(html).not.toContain("startup.elapsedHint");
+  expect(html).toContain("startup.reconnect");
   expect(html).toContain("startup.openSettings");
   expect(html).toContain("startup.quit");
-  expect(html).not.toContain("startup.reconnect");
+  expect(html).toContain("startup.diagnostics");
+  expect(html).toContain("bugReport.copySummary");
+});
+
+it("shows minimal quitting feedback immediately when quitting mid-startup", () => {
+  const html = renderStartup({ delayed: true, quitting: true });
+  expect(html).toContain('data-state="quitting"');
+  expect(html).toContain("startup.quitting");
+  expect(html).not.toContain("startup-progress");
+  expect(html).not.toContain("startup.openSettings");
 });
 
 it("offers recovery only for a confirmed failure", () => {

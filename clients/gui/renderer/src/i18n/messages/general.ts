@@ -939,6 +939,10 @@ export const generalMessages = {
     "zh-CN": "模型 {value0} 更多操作",
     en: "More actions for model {value0}",
   },
+  "settings.modelSettings.moreProviderActions": {
+    "zh-CN": "供应商更多操作",
+    en: "More provider actions",
+  },
   "settings.modelSettings.setAsFallbackDefault": {
     "zh-CN": "设为备用默认",
     en: "Set as fallback default",

@@ -37,7 +37,7 @@ async function askHostStop(notify, options) {
     message: nativeText(isUpdate ? "host.switchQuestion" : "host.stopQuestion"),
     detail,
     buttons: [
-      nativeText(isUpdate ? "host.keepRunning" : "common.cancel"),
+      nativeText(isUpdate ? "host.keepRunning" : "host.keepRunningAndReturn"),
       nativeText(isUpdate ? "lifecycle.cancelAndUpdate" : "lifecycle.cancelAndStop"),
     ],
     defaultId: 0,
@@ -83,7 +83,7 @@ async function confirmHostQuit(backend, notify, onStopping = () => {}) {
     buttons: [
       nativeText("host.keepAndQuit"),
       nativeText("host.stopAndQuit"),
-      nativeText("common.cancel"),
+      nativeText("quit.returnToApp"),
     ],
     defaultId: 0,
     cancelId: 2,

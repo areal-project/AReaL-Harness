@@ -38,6 +38,7 @@ const nativeMessages = {
     en: "Interrupt current tasks and switch versions?",
   },
   "host.keepRunning": { "zh-CN": "继续运行", en: "Keep running" },
+  "host.keepRunningAndReturn": { "zh-CN": "暂不停止，返回应用", en: "Keep running" },
   "recovery.creationNotAdmitted": {
     "zh-CN": "Core 已确认原会话创建未受理，草稿已保留。",
     en: "Core confirmed that the original conversation creation was not admitted. Your draft is retained.",
@@ -46,6 +47,7 @@ const nativeMessages = {
   "common.back": { "zh-CN": "返回", en: "Back" },
   "common.quit": { "zh-CN": "退出", en: "Quit" },
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
+  "quit.returnToApp": { "zh-CN": "返回应用", en: "Return to app" },
   "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
   "host.keepAndQuit": { "zh-CN": "让任务继续运行并退出", en: "Keep tasks running and quit" },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },

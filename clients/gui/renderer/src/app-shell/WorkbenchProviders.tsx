@@ -79,7 +79,14 @@ export function AppProviders({
       <QuitProgressProvider quitting={quitProgress.state === "quitting"}>
         <UnsavedChangesProvider>
           <ProjectChooserProvider services={services}>{children}</ProjectChooserProvider>
-          <QuitProgressDialog progress={quitProgress} />
+          <QuitProgressDialog
+            progress={quitProgress}
+            onForceQuit={
+              services.capabilities?.native !== false
+                ? () => void services.command("serviceLifecycle", { operation: "forceQuit" })
+                : undefined
+            }
+          />
         </UnsavedChangesProvider>
       </QuitProgressProvider>
     </PlatformReadProvider>

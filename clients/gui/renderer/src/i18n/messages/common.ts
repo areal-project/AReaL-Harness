@@ -724,16 +724,18 @@ export const commonMessages = {
     en: "Task creation is unconfirmed.",
   },
   "recovery.checkOriginal": { "zh-CN": "检查操作状态", en: "Check request status" },
-  "startup.loading": { "zh-CN": "正在加载…", en: "Loading…" },
+  "startup.loading": { "zh-CN": "正在启动…", en: "Starting…" },
   "startup.openSettings": { "zh-CN": "打开设置", en: "Open settings" },
   "startup.elapsedHint": {
     "zh-CN": "启动时间比平时稍长，可打开设置查看状态。",
     en: "Starting slower than usual. Open settings if needed.",
   },
   "startup.delayed": {
-    "zh-CN": "加载时间较长，历史和草稿已保留。",
-    en: "Loading is taking longer. Your history and draft are saved.",
+    "zh-CN": "启动耗时较长",
+    en: "Taking longer to start",
   },
+  "startup.diagnostics": { "zh-CN": "诊断信息", en: "Diagnostics" },
+  "startup.quitting": { "zh-CN": "正在退出…", en: "Quitting…" },
   "startup.failed": {
     "zh-CN": "暂时无法完成加载，请重试或查看诊断信息。",
     en: "Couldn’t finish loading. Try again or open diagnostics.",

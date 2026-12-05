@@ -38,10 +38,11 @@ export function useStartupPresentation(
   useEffect(() => {
     setStartupDelayed(false);
     if (initialReleased || authBlocked) return;
+    // 收紧至 8s（守住 Nielsen 10s 注意力上限），超时后升级展示重试与折叠诊断。
     const timer = window.setTimeout(() => {
       markRendererStartup("startup_delayed");
       setStartupDelayed(true);
-    }, 15000);
+    }, 8000);
     return () => window.clearTimeout(timer);
   }, [
     initialReleased,

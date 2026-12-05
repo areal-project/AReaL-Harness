@@ -650,15 +650,45 @@ export function ModelSettings({
                 </p>
               </div>
               {current !== CHATGPT && provider && (
-                <label className="provider-enable-control">
-                  {t("settings.modelSettings.enable")}
-                  <Switch
-                    disabled={busy}
-                    aria-label={t("settings.modelSettings.enableProvider")}
-                    checked={provider.enabled}
-                    onCheckedChange={(enabled) => edit({ enabled })}
-                  />
-                </label>
+                <div className="provider-heading-actions">
+                  <label className="provider-enable-control">
+                    {t("settings.modelSettings.enable")}
+                    <Switch
+                      disabled={busy}
+                      aria-label={t("settings.modelSettings.enableProvider")}
+                      checked={provider.enabled}
+                      onCheckedChange={(enabled) => edit({ enabled })}
+                    />
+                  </label>
+                  {provider.id && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t("settings.modelSettings.moreProviderActions")}
+                            disabled={busy}
+                          />
+                        }
+                      >
+                        <MoreHorizontal size={16} />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          aria-label={t("settings.modelSettings.removeValue", {
+                            value0: provider.name,
+                          })}
+                          disabled={busy}
+                          onClick={() => navigate(() => setRemove(provider))}
+                        >
+                          <Trash2 size={14} />
+                          {t("settings.modelSettings.removeProvider")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
               )}
             </header>
             <div hidden={current !== CHATGPT} className="chatgpt-subscription-panel">
@@ -727,18 +757,6 @@ export function ModelSettings({
                       emphasis="strong"
                       className="flex-1"
                     />
-                    {provider.id && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t("settings.modelSettings.removeValue", {
-                          value0: provider.name,
-                        })}
-                        onClick={() => navigate(() => setRemove(provider))}
-                      >
-                        <Trash2 size={16} />
-                      </Button>
-                    )}
                   </div>
                 </div>
                 <ProviderBaseUrlSection
@@ -1183,12 +1201,19 @@ export function ModelSettings({
               </fieldset>
             ) : null}
             {current !== CHATGPT && provider && (
-              <div className="provider-save-actions">
-                <span role="status" className="settings-muted">
-                  {dirty ? t("settings.modelSettings.unsavedChanges") : ""}
+              <div className="provider-save-actions" data-dirty={dirty ? "true" : "false"}>
+                <span role="status" className="provider-save-status">
+                  {dirty ? (
+                    <>
+                      <span className="provider-dirty-dot" aria-hidden="true" />
+                      <span>{t("settings.modelSettings.unsavedChanges")}</span>
+                    </>
+                  ) : (
+                    ""
+                  )}
                 </span>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   disabled={busy || !dirty}
                   onClick={() =>
                     provider.id ? navigate(discard) : choose(items[0]?.id ?? CHATGPT)

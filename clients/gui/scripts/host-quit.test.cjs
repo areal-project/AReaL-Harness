@@ -937,3 +937,30 @@ test("handleBeforeQuit failure with unresponsive renderer shows quit.failed inst
   assert.equal(dialogs[0].message, "退出 AReaL Harness 时出错");
   assert.equal(dialogs[0].detail, "QUIT_BOOM");
 });
+
+test("confirmHostQuit and askHostStop use outcome-oriented return buttons without isolated Cancel", async () => {
+  setNativeLocale("zh-CN");
+  const f = fixture(active, [1, 0]);
+  const res = await confirmHostQuit(f.backend, f.notify);
+  assert.deepEqual(res, { canceled: true });
+  assert.equal(f.dialogs.length, 2);
+  assert.equal(f.dialogs[0].buttons[2], "返回应用");
+  assert.ok(!f.dialogs[0].buttons.includes("取消"));
+  assert.equal(f.dialogs[1].buttons[0], "暂不停止，返回应用");
+  assert.ok(!f.dialogs[1].buttons.includes("取消"));
+});
+
+test("forceQuit only exits during an active quit attempt and is rejected when idle", async () => {
+  const idleFix = quitFixture();
+  assert.deepEqual(idleFix.coordinator.forceQuit(), { canceled: true });
+  assert.deepEqual(idleFix.exited, []);
+
+  const activeFix = quitFixture();
+  void activeFix.context.requestQuit();
+  await new Promise(setImmediate);
+  assert.equal(activeFix.coordinator.hasActiveQuitPhase(), true);
+  const res = activeFix.coordinator.forceQuit();
+  assert.deepEqual(res, { stopped: false, quitting: true });
+  assert.deepEqual(activeFix.exited, [0]);
+  validateCommandResponse("serviceLifecycle", { operation: "forceQuit" }, res);
+});

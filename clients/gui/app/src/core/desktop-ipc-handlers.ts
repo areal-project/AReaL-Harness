@@ -410,6 +410,8 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
           return { ok: true, value: await quitCoordinator.requestQuit() };
         if (params.operation === "stopAndQuit")
           return { ok: true, value: await quitCoordinator.requestStopAndQuit() };
+        if (params.operation === "forceQuit")
+          return { ok: true, value: quitCoordinator.forceQuit() };
         const value =
           params.operation === "update"
             ? await serviceBackend.applyUpdate({

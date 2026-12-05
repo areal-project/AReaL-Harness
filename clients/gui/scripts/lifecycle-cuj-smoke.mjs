@@ -400,12 +400,25 @@ async function runMainLifecycle() {
     await nameInput.fill("Fixture 未保存草稿");
 
     const saveBtn = page.getByRole("button", { name: "保存", exact: true });
+    const saveBar = page.locator('.provider-save-actions[data-dirty="true"]');
+    await saveBar.waitFor({ timeout: 5_000 });
     const saveBox = await saveBtn.boundingBox();
     assert.ok(
       saveBox && saveBox.y >= 0 && saveBox.y + saveBox.height <= 800,
       `P1-3: 脏状态下“保存”按钮必须在 1280×800 视口内直接可见，实际位置: ${JSON.stringify(saveBox)}`,
     );
+    const moreBtn = page.getByRole("button", { name: "供应商更多操作", exact: true });
+    await moreBtn.waitFor({ timeout: 5_000 });
     const s3DirtyShot = await saveShot(page, "s3-01-dirty-provider-sticky-save");
+    // 同步核对 960px 窄窗下脏态浮条仍可见、无溢出
+    await page.setViewportSize({ width: 960, height: 760 });
+    const narrowSaveBox = await saveBtn.boundingBox();
+    assert.ok(
+      narrowSaveBox && narrowSaveBox.y >= 0 && narrowSaveBox.y + narrowSaveBox.height <= 760,
+      `960px 窄窗下脏态“保存”按钮仍必须可见，实际位置: ${JSON.stringify(narrowSaveBox)}`,
+    );
+    await saveShot(page, "s3-01b-dirty-provider-narrow-960");
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     const guardDialog = page.getByRole("dialog", { name: "供应商有未保存的修改", exact: true });
     const quitGuardStart = performance.now();
@@ -441,6 +454,26 @@ async function runMainLifecycle() {
 
     await saveBtn.click();
     await until(async () => await saveBtn.isDisabled(), "Provider save completed", 15_000);
+    // 走真实外观设置切至浅色主题，复核模型设置脏态浮条在浅色主题下的对比度与可读性
+    const appearanceNav = page.locator("nav").getByText("外观", { exact: true }).first();
+    if (await appearanceNav.isVisible().catch(() => false)) {
+      await appearanceNav.click();
+      const lightThemeBtn = page.locator(".appearance-mode-card").nth(1);
+      await lightThemeBtn.waitFor({ timeout: 5_000 });
+      await lightThemeBtn.click();
+      await page.waitForTimeout(250);
+      await page.locator("nav").getByText("模型设置", { exact: true }).first().click();
+      await page.locator(".provider-catalog button").filter({ hasText: "Fixture" }).click();
+      await nameInput.waitFor({ timeout: 10_000 });
+      await nameInput.fill("Fixture 浅色草稿");
+      await saveBar.waitFor({ timeout: 5_000 });
+      await saveShot(page, "s3-01c-dirty-provider-light");
+      await saveBtn.click();
+      await until(async () => await saveBtn.isDisabled(), "Light-theme save completed", 15_000);
+      await appearanceNav.click();
+      await page.locator(".appearance-mode-card").nth(2).click();
+      await page.waitForTimeout(200);
+    }
     const backBtn = page.locator('button[aria-label="返回应用"]').first();
     if (await backBtn.isVisible().catch(() => false)) {
       await backBtn.click();
@@ -525,6 +558,8 @@ async function runMainLifecycle() {
               unexpectedAlarmsDuringQuit.push(state);
             }
             if (!progressShot && (state.phase === "stopping" || state.phase === "finishing")) {
+              // 等待 Dialog 180ms 淡入过渡稳定后再拍，避免抓到半透明首帧
+              await new Promise((r) => setTimeout(r, 220));
               progressShot = await saveShot(page, `s4-03-quit-progress-${state.phase}`).catch(
                 () => null,
               );
@@ -660,6 +695,15 @@ async function runDelayedStartupAndMidBootQuit() {
 
     await page.getByTestId("startup-loading").waitFor({ timeout: 15_000 });
     await page.waitForTimeout(3300);
+    // 校验极简 3s 慢提示：展示品牌名 + 安静入口（打开设置 / 退出应用），无冗长提示与“复制最小摘要”
+    await page.getByText("AReaL Harness", { exact: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "打开设置", exact: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "退出应用", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(
+      await page.getByText("复制最小摘要").count(),
+      0,
+      "3s 慢启动页不得出现内部黑话“复制最小摘要”",
+    );
     const s5SlowShot = await saveShot(page, "s5-startup-slow-hint-3s");
 
     const midQuitStart = performance.now();

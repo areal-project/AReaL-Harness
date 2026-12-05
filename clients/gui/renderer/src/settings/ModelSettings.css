@@ -136,6 +136,12 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.model-settings .provider-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  flex-shrink: 0;
+}
 .model-settings .provider-enable-control {
   display: flex;
   align-items: center;
@@ -217,7 +223,7 @@
 }
 .model-settings .provider-save-actions {
   position: sticky;
-  bottom: 0;
+  bottom: var(--spacing-field);
   z-index: 2;
   background: var(--color-background);
   justify-content: flex-end;
@@ -226,8 +232,27 @@
   padding-block: var(--spacing-field);
   margin-top: var(--spacing-section);
 }
-.model-settings .provider-save-actions > span {
+.model-settings .provider-save-actions[data-dirty="true"] {
+  background: var(--color-card);
+  border: var(--border-width-default) solid var(--color-border-hover);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-result-raised);
+  padding: var(--spacing-inline) var(--spacing-field);
+}
+.model-settings .provider-save-status {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtle);
+}
+.model-settings .provider-dirty-dot {
+  width: var(--spacing-inline);
+  height: var(--spacing-inline);
+  border-radius: var(--radius-pill);
+  background: var(--color-settings-attention-indicator);
+  flex-shrink: 0;
 }
 
 .model-settings .subscription-settings {

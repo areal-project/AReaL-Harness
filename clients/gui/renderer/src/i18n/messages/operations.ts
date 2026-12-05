@@ -83,6 +83,14 @@ export const operationMessages = {
     "zh-CN": "正在完成退出…",
     en: "Finishing shutdown…",
   },
+  "operations.quit.takingLonger": {
+    "zh-CN": "退出耗时较长，可继续等待或直接退出。",
+    en: "Quitting is taking longer. Keep waiting or force quit.",
+  },
+  "operations.quit.forceQuit": {
+    "zh-CN": "强制退出",
+    en: "Force quit",
+  },
   "operations.componentIncompatible": {
     "zh-CN": "必需组件不兼容",
     en: "Required components are incompatible",

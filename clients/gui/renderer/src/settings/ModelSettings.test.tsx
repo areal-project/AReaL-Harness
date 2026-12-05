@@ -343,3 +343,14 @@ describe("provider discovery error presentation", () => {
     }
   });
 });
+
+describe("provider delete isolation", () => {
+  it("isolates provider deletion in header overflow menu instead of beside provider-name input", () => {
+    const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+    expect(markup).toContain("settings.modelSettings.moreProviderActions");
+    const nameIdx = markup.indexOf('id="provider-name"');
+    expect(nameIdx).toBeGreaterThan(-1);
+    const nameFieldSlice = markup.slice(nameIdx, nameIdx + 400);
+    expect(nameFieldSlice).not.toContain("settings.modelSettings.removeValue");
+  });
+});

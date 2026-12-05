@@ -129,12 +129,12 @@ export const bugReportMessages = {
     en: "Deletion removes the local record only. Delete any exported copies separately.",
   },
   "bugReport.copySummary": {
-    "zh-CN": "复制最小摘要",
-    en: "Copy minimal summary",
+    "zh-CN": "复制诊断信息",
+    en: "Copy diagnostic info",
   },
   "bugReport.copiedSummary": {
-    "zh-CN": "已复制最小脱敏摘要",
-    en: "Copied minimal redacted summary",
+    "zh-CN": "已复制诊断信息",
+    en: "Copied diagnostic info",
   },
   "bugReport.openGithubIssue": {
     "zh-CN": "前往 GitHub 反馈",

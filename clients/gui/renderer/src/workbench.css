@@ -72,6 +72,19 @@ pre {
   border-radius: var(--radius-panel);
   object-fit: contain;
 }
+.startup-brand {
+  margin: 0;
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-strong);
+  line-height: var(--line-height-ui);
+  color: var(--color-foreground);
+}
+.startup-quitting {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  margin-top: calc(var(--spacing-inline) / 2);
+}
 .startup-progress {
   position: relative;
   width: calc(var(--spacing-inline) * 14);
@@ -143,7 +156,28 @@ pre {
   gap: var(--spacing-inline);
   -webkit-app-region: no-drag;
 }
+.startup-quiet-links {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing-inline) / 2);
+  -webkit-app-region: no-drag;
+}
+.startup-quiet-sep {
+  color: var(--color-foreground-subtlest);
+  user-select: none;
+}
+.startup-diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  margin-bottom: var(--spacing-inline);
+  -webkit-app-region: no-drag;
+}
 .startup-actions button,
+.startup-quiet-links button,
+.startup-diag-actions button,
 .startup-settings button {
   -webkit-app-region: no-drag;
 }

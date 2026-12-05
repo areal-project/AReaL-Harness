@@ -516,6 +516,22 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     });
   }
 
+  // 仅在活跃退出排空卡顿时允许强退逃生口立即退出，防止空闲态误触发。
+  function forceQuit(): QuitResult {
+    if (!quitting && !hasActiveQuitPhase()) {
+      return { canceled: true };
+    }
+    options.diagnostics.record({
+      type: "quit-stage",
+      attempt: quitAttempt?.id ?? 0,
+      elapsedMs: quitAttempt ? Math.floor(performance.now() - quitAttempt.startedAt) : 0,
+      stage: "exit-ready",
+    });
+    exitReady = true;
+    options.app.exit(0);
+    return { stopped: false, quitting: true };
+  }
+
   return {
     isQuitting,
     isExitReady,
@@ -527,6 +543,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     requestQuit,
     requestStopAndQuit: () => requestQuit("stop"),
     requestRelaunchQuit: (execPath: string) => requestQuit("relaunch", execPath),
+    forceQuit,
     recoverFromInstallFailure,
     handleBeforeQuit,
   };
