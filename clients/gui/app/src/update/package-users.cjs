@@ -41,11 +41,11 @@ async function releaseHostForInstall(backend) {
       activity.totalActiveTasks !== 0 ||
       !activity.projects.every((project) => project.state === "observed" && project.idleAllowed)
     )
-      throw new Error("后台仍有活动工作或状态未知，请等待空闲，或从“停止后台”确认取消后重试安装。");
+      throw new Error("任务仍在运行或状态待确认。请核对任务状态后重试安装。");
     // Host 在受理时原子重查空闲；不能把观察之后新出现的工作静默取消。
     const result = await backend.requestHostStop({ strategy: "ifIdle" });
     if (!result.stopped || result.operation.phase !== "completed")
-      throw Object.assign(new Error("后台停止尚未完成，请检查后台资源后重试安装。"), {
+      throw Object.assign(new Error("停止操作尚未完成，请在高级诊断中核对原操作后重试安装。"), {
         code: "LIFECYCLE_INCOMPLETE",
         operation: result.operation,
       });
@@ -54,7 +54,7 @@ async function releaseHostForInstall(backend) {
   } catch (error) {
     const failure = desktopError(error);
     if (failure.submissionUnknown || failure.code === "LIFECYCLE_INCOMPLETE") throw error;
-    throw blocked("无法安全释放更新所需的后台：" + failure.message);
+    throw blocked("暂时无法安全安装更新：" + failure.message);
   } finally {
     client.close();
   }

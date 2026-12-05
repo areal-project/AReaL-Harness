@@ -101,7 +101,7 @@ class SharedCoreBackend {
     this.offlineHandoff = null;
     /** @type {string|null|undefined} */
     this.lifecycleError = undefined;
-    /** @type {{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,message?:string}|undefined} */
+    /** @type {{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,targetDigest?:string,message?:string}|undefined} */
     this.backendUpdate = undefined;
     /** @type {NodeJS.Timeout|undefined} */
     this.idleUpdateTimer = undefined;
@@ -871,6 +871,9 @@ class SharedCoreBackend {
             state: "pending",
             ...("hostManaged" in completeUpgrade && completeUpgrade.hostManaged
               ? { hostManaged: true }
+              : {}),
+            ...("targetDigest" in completeUpgrade
+              ? { targetDigest: completeUpgrade.targetDigest }
               : {}),
             kind: completeUpgrade.kind ?? "unresolved",
             message: completeUpgrade.reason || "已连接当前后台，新版后台可在空闲或手动更新时生效。",
@@ -1754,7 +1757,7 @@ class SharedCoreBackend {
                     allowDeferred: false,
                     confirmActiveTasks: async () => {
                       if (!notify)
-                        throw Object.assign(new Error("更新后台需要确认"), {
+                        throw Object.assign(new Error("切换版本需要确认"), {
                           code: "LIFECYCLE_CONFIRMATION_REQUIRED",
                         });
                       return require("./host-quit.cjs").askHostStop(notify, {

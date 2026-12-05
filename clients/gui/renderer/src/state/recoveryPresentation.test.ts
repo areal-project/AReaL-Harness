@@ -151,6 +151,15 @@ test("a Host stop blocking an explicit request explains what to wait for", () =>
   );
 });
 
+test("a pending activation with an outstanding receipt does not claim the message was never sent", () => {
+  expect(
+    recoveryMessage(
+      { code: "ACTIVATION_PENDING", message: "pending", recovery: { kind: "queryOriginal" } },
+      "operation",
+    ),
+  ).toBe(catalogs["zh-CN"]["recovery.operationUnconfirmed"]);
+});
+
 test.each([
   "credentialHostRestartRequired",
   "storageLocked",
@@ -174,4 +183,7 @@ test.each([
   }
 
   expect(recoveryMessage({ ...failure, submissionUnknown: true })).toBe("操作结果待确认。");
+  expect(
+    recoveryMessage({ ...failure, submissionUnknown: true }, "operation", (id) => catalogs.en[id]),
+  ).toBe(catalogs.en["recovery.operationUnconfirmed"]);
 });

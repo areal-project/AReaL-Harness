@@ -12,7 +12,13 @@ import { RefreshIcon } from "./interfaceIcons.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { PlatformServices, UpdateState } from "./services.js";
 
-export function UpdateIndicator({ services }: { services: PlatformServices }) {
+export function UpdateIndicator({
+  services,
+  settings = false,
+}: {
+  services: PlatformServices;
+  settings?: boolean;
+}) {
   const { t } = useI18n();
   const [update, setUpdate] = useState<UpdateState | null>(null);
   const updateRevision = useRef(0);
@@ -33,7 +39,11 @@ export function UpdateIndicator({ services }: { services: PlatformServices }) {
       .catch(() => {});
     return off;
   }, [services]);
-  if (!update?.enabled || update.status === "idle") return null;
+  const installed =
+    settings && update?.currentVersion ? (
+      <p>{t("common.update.installedVersion", { version: update.currentVersion })}</p>
+    ) : null;
+  if (!update?.enabled || update.status === "idle") return installed;
   const installationError =
     update.status === "error" && Boolean(update.downloaded || update.installing);
   const canDownload =
@@ -100,6 +110,7 @@ export function UpdateIndicator({ services }: { services: PlatformServices }) {
       data-testid="areal-update-status"
       data-state={update.status}
     >
+      {installed}
       <span className="sr-only" role="status" aria-live="polite">
         {title}
       </span>

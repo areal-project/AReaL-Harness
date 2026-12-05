@@ -14,7 +14,7 @@ Thread snapshots and Item notifications accept the optional `agentMessage.phase`
 
 The desktop backend supports `tasks.preview` and `tasks.observe` with `requestId` and `viewEpoch` when `service.commandContract` is `areal.desktop-commands.v3`. `preview` reads published snapshots only. `observe` reads live catalogs for connected owners and snapshots for cold owners without starting project Core services. An older backend may stay connected and continue existing work, but Main rejects these queries with `SERVICE_COMMAND_UNSUPPORTED` when the command contract is absent or different. It does not substitute `list`, which may start a project.
 
-When the command contract is incompatible, the task manager retains loaded tasks and directs users to safely update through Settings > Background service. It neither retries each project nor claims that no tasks exist. Updating remains explicit and uses the existing lifecycle resource inspection and settlement flow; running work is not stopped automatically. Deployment identity includes the `desktop-contract` entry and protocol file contents in its split directory, so split protocol changes also mark a retained backend for update.
+When the command contract is incompatible, the task manager retains loaded tasks and directs users to Settings > General > App updates. The optional boolean `backendUpdate.hostManaged` identifies a handoff owned by the Host. A busy pending switch stays in update details. Unresolved operations are checked in Advanced diagnostics. The deployment identity includes the desktop contract entry and its split protocol files.
 
 ## Desktop host worktree contract
 

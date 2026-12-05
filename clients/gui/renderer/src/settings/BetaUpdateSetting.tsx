@@ -1,17 +1,19 @@
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { Action } from "../services.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 
 // 只有带自动更新的桌面应用渲染；关闭后不降级，停在当前版本直到正式版追上。
 export function BetaUpdateSetting({
+  details,
   enabled,
   action,
   connected,
 }: {
+  details?: ReactNode;
   enabled: boolean;
   action?: Action;
   connected: boolean;
@@ -42,6 +44,7 @@ export function BetaUpdateSetting({
   };
   return (
     <SettingsSection title={t("settings.betaUpdates.section")}>
+      {details}
       <SettingsDisclosure title={t("settings.betaUpdates.advanced")}>
         <SettingsGroupCard>
           <SettingsRow

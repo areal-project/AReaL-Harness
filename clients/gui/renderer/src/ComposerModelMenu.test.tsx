@@ -263,7 +263,7 @@ describe("unavailable model guidance", () => {
         "缺少 API Key",
         "beta",
         "Provider B",
-        "钥匙串访问受限，请重新保存密钥",
+        "凭据暂时无法读取",
       ])
         expect(markup).toContain(text);
       expect(markup).toContain("alpha-2");

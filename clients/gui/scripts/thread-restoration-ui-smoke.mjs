@@ -463,7 +463,7 @@ try {
     };
   });
   await page.goto(origin);
-  const failure = page.getByText("暂时无法完成加载，请重试或检查后台。", { exact: true });
+  const failure = page.getByText("暂时无法完成加载，请重试或查看诊断信息。", { exact: true });
   const banner = page.locator('[data-testid="toast"][data-tone="error"]');
   await failure.waitFor();
   check(

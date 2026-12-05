@@ -272,7 +272,7 @@ try {
   assert.equal(requests.length, 1, "stop never sends queued input");
   checks.push("native menu cancellation and confirmed stop preserve queued input without replay");
 
-  const reconnect = page.getByRole("button", { name: "重新连接后台", exact: true }).first();
+  const reconnect = page.getByRole("button", { name: "重新连接", exact: true }).first();
   await reconnect.click();
   const successor = await until(async () => {
     const current = await readFixtureHost(env);

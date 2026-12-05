@@ -1,4 +1,10 @@
 export const commonMessages = {
+  "backend.updateAutomatic": {
+    "zh-CN": "新版本已安装，当前任务完成后会自动切换。",
+    en: "The new version is installed. The app will switch automatically when current work finishes.",
+  },
+  "settings.diagnostics.build": { "zh-CN": "目标构建摘要", en: "Target build digest" },
+  "settings.diagnostics.generation": { "zh-CN": "运行实例代际", en: "Instance generation" },
   "upgrade.title": { "zh-CN": "开始使用新版", en: "Start using the new version" },
   "upgrade.description": {
     "zh-CN": "新版使用独立空工作区。原项目、历史和任务仍保留在旧空间。",
@@ -158,6 +164,10 @@ export const commonMessages = {
   },
   "common.update.panel": { "zh-CN": "应用更新", en: "App update" },
   "common.update.open": { "zh-CN": "应用更新：{state}", en: "App update: {state}" },
+  "common.update.installedVersion": {
+    "zh-CN": "已安装版本 {version}",
+    en: "Installed version {version}",
+  },
   "common.update.version": { "zh-CN": "版本 {version}", en: "Version {version}" },
   "common.update.available": { "zh-CN": "有可用更新", en: "An update is available" },
   "common.update.downloading": { "zh-CN": "正在下载更新", en: "Downloading update" },
@@ -183,12 +193,12 @@ export const commonMessages = {
     en: "Restart the app to finish installing. Save your work first.",
   },
   "common.update.validatingHelp": {
-    "zh-CN": "后台已停止，正在校验更新并准备替换应用。",
-    en: "The backend has stopped. The update is being verified before the app is replaced.",
+    "zh-CN": "正在校验更新并准备安装。",
+    en: "Verifying the update and preparing to install it.",
   },
   "common.update.deferredHelp": {
-    "zh-CN": "后台还有工作。完成后点下方按钮继续安装。",
-    en: "The backend still has work. When it finishes, use the button below to continue.",
+    "zh-CN": "安装已暂缓。可等待当前操作完成，或查看安装选项。",
+    en: "Installation is on hold. Wait for current work to finish or review the installation options.",
   },
   "common.update.installingHelp": {
     "zh-CN": "应用即将重启，完成后可在“关于”中查看版本号。",
@@ -219,18 +229,18 @@ export const commonMessages = {
     "zh-CN": "重启并安装 {version}",
     en: "Restart and install {version}",
   },
-  "common.update.recover": { "zh-CN": "检查后台并安装", en: "Review backend and install" },
+  "common.update.recover": { "zh-CN": "查看安装选项", en: "Review install options" },
   "common.update.recoverLabel": {
-    "zh-CN": "检查后台资源并继续安装更新",
-    en: "Review backend resources and continue installation",
+    "zh-CN": "查看选项并继续安装更新",
+    en: "Review options to continue installing the update",
   },
   "common.update.downloadFailed": {
     "zh-CN": "无法启动更新，请重试。",
     en: "Could not start the update. Try again.",
   },
   "common.update.recoveryFailed": {
-    "zh-CN": "后台检查未完成，请重试。",
-    en: "Backend review did not finish. Try again.",
+    "zh-CN": "无法继续安装，请查看详情。",
+    en: "Couldn’t continue installation. Check the details.",
   },
   "common.update.retryCheck": { "zh-CN": "重新检查更新", en: "Check for updates again" },
   "common.update.networkChanged": {
@@ -647,10 +657,10 @@ export const commonMessages = {
     en: "The result is not confirmed yet. Check the original action's status.",
   },
   "backend.operationPending": {
-    "zh-CN": "正在确认后台操作的完成状态。",
-    en: "Checking whether the backend action has completed.",
+    "zh-CN": "正在确认原操作结果。",
+    en: "Checking the original action’s result.",
   },
-  "backend.updating": { "zh-CN": "正在更新后台…", en: "Updating backend…" },
+  "backend.updating": { "zh-CN": "正在切换版本…", en: "Switching versions…" },
   "backend.reconnecting": {
     "zh-CN": "正在恢复连接，历史和草稿已保留…",
     en: "Restoring the connection. Your history and draft are saved…",
@@ -660,28 +670,28 @@ export const commonMessages = {
     en: "Task status could not be restored. Your history and draft are saved. View the details.",
   },
   "backend.updateFailed": {
-    "zh-CN": "更新未完成，请查看具体原因。",
-    en: "The update did not complete. View the details for the cause.",
+    "zh-CN": "未能切换到新版本。请查看详情后重试。",
+    en: "Couldn’t switch to the new version. Check the details and try again.",
   },
   "backend.updateRequired": {
-    "zh-CN": "当前版本需要完成更新才能发送。请前往设置 → 常规 → 高级诊断，草稿已保留。",
-    en: "An update is required before sending. Open Settings > General > Advanced diagnostics. Your draft is saved.",
+    "zh-CN": "发送需要新版本。请前往设置 → 常规 → 应用更新，草稿已保留。",
+    en: "Sending requires the new version. Open Settings > General > App updates. Your draft is saved.",
   },
   "backend.updatePending": {
-    "zh-CN": "已连接后台，更新可稍后应用。现有任务继续运行。",
-    en: "Connected to the backend. The update can wait. Existing tasks continue running.",
+    "zh-CN": "新版本已安装。可在任务完成后选择“立即切换”。",
+    en: "The new version is installed. Choose Switch now when your work is finished.",
   },
   "backend.stopped": { "zh-CN": "后台已停止。", en: "The backend has stopped." },
   "backend.checkState": {
     "zh-CN": "后台连接与运行状态待检查。",
     en: "Check the backend connection and running state.",
   },
-  "backend.recover": { "zh-CN": "恢复后台…", en: "Recover backend…" },
-  "backend.update": { "zh-CN": "更新后台…", en: "Update backend…" },
-  "backend.details": { "zh-CN": "后台详情", en: "Backend details" },
-  "backend.updatingAction": { "zh-CN": "正在更新…", en: "Updating…" },
-  "backend.check": { "zh-CN": "检查后台", en: "Check backend" },
-  "backend.reconnect": { "zh-CN": "重新连接后台", en: "Reconnect backend" },
+  "backend.recover": { "zh-CN": "恢复连接…", en: "Restore connection…" },
+  "backend.update": { "zh-CN": "立即切换", en: "Switch now" },
+  "backend.details": { "zh-CN": "诊断信息", en: "Diagnostics" },
+  "backend.updatingAction": { "zh-CN": "正在切换…", en: "Switching…" },
+  "backend.check": { "zh-CN": "查看操作状态", en: "Check action status" },
+  "backend.reconnect": { "zh-CN": "重新连接", en: "Reconnect" },
 
   "recovery.details": { "zh-CN": "查看详情", en: "View details" },
   "recovery.requestId": { "zh-CN": "请求编号：{id}", en: "Request ID: {id}" },
@@ -713,40 +723,34 @@ export const commonMessages = {
     en: "Loading is taking longer. Your history and draft are saved.",
   },
   "startup.failed": {
-    "zh-CN": "暂时无法完成加载，请重试或检查后台。",
-    en: "Unable to finish loading. Retry or check the backend.",
+    "zh-CN": "暂时无法完成加载，请重试或查看诊断信息。",
+    en: "Couldn’t finish loading. Try again or open diagnostics.",
   },
-  "startup.check": { "zh-CN": "检查后台", en: "Check backend" },
-  "startup.reconnect": { "zh-CN": "重新连接后台", en: "Reconnect backend" },
-  "startup.recover": { "zh-CN": "恢复后台…", en: "Recover backend…" },
+  "startup.check": { "zh-CN": "查看操作状态", en: "Check action status" },
+  "startup.reconnect": { "zh-CN": "重新连接", en: "Reconnect" },
+  "startup.recover": { "zh-CN": "恢复连接…", en: "Restore connection…" },
   "startup.recoverHint": {
-    "zh-CN": "旧后台已停止，上次切换未完成。可重启后台继续，项目和历史不变。",
-    en: "The previous backend stopped before handoff finished. Restart it to continue; projects and history are safe.",
+    "zh-CN": "上次版本切换未完成，原连接已关闭。可恢复连接后查看任务。",
+    en: "The previous connection closed before the version switch finished. Restore the connection to check your tasks.",
   },
   "startup.recoverConfirmTitle": {
-    "zh-CN": "重启应用后台",
-    en: "Restart app backend",
+    "zh-CN": "恢复此次版本切换？",
+    en: "Recover this version switch?",
   },
   "startup.recoverConfirmDescription": {
-    "zh-CN": "旧后台已停止，但上次切换未留下完成记录。重启后台会清理该记录并启动新后台。",
-    en: "The previous backend is no longer running, but the last handoff did not finish. Restarting clears that record and starts a fresh backend.",
+    "zh-CN": "旧版本已停止。恢复会清除这次未完成的切换记录，并启动已安装的版本。",
+    en: "The previous version has stopped. Recovery clears this incomplete switch record and starts the installed version.",
   },
   "startup.recoverConfirmImpact": {
     "zh-CN": "项目、历史和设置都会保留。如果此前仍有运行中的任务，启动后请检查其结果。",
     en: "Your projects, history, and settings are preserved. If tasks were running before, check their results after startup.",
   },
-  "startup.recoverConfirmAction": {
-    "zh-CN": "重启后台",
-    en: "Restart backend",
-  },
+  "startup.recoverConfirmAction": { "zh-CN": "恢复连接", en: "Restore connection" },
   "startup.recoverConfirmCancel": {
     "zh-CN": "暂不处理",
     en: "Keep waiting",
   },
-  "startup.recoverConfirmPending": {
-    "zh-CN": "正在重启后台…",
-    en: "Restarting backend…",
-  },
+  "startup.recoverConfirmPending": { "zh-CN": "正在恢复连接…", en: "Restoring connection…" },
   "startup.quit": { "zh-CN": "退出应用", en: "Quit app" },
   "startup.back": { "zh-CN": "返回加载界面", en: "Back to loading" },
   "startup.projectStartFailed": {

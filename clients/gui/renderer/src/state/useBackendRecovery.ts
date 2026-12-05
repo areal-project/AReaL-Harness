@@ -22,6 +22,8 @@ export function useBackendRecovery(
     snapshot.connection?.recovery,
     snapshot.backendUpdate?.state,
     snapshot.backendUpdate?.kind,
+    snapshot.backendUpdate?.targetDigest,
+    snapshot.backendUpdate?.hostManaged,
     snapshot.backendUpdate?.message,
     snapshot.desktopCapabilities?.currentCommands,
     snapshot.lifecycle?.phase,

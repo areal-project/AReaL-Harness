@@ -19,6 +19,12 @@ On macOS the packaged desktop calls `areal host handoff publish-snapshot` to pub
 
 Hosts advertising `idleHandoffV1` accept `host.handoffWait` and persist the target and publication order in the `waitingForIdle` phase of `host/desktop-upgrade.json`. A later publication may supersede a waiting target. Dispatch freezes the target and a separate `stopRequestId`. Only a positively proven idle refusal re-arms the wait. Partial or unknown stops reconcile the original request. The Host executes its successor after recording the original clean exit. The successor settles after scheduling and enabled remote endpoints become ready. With an older Host the GUI checks activity every 30 seconds.
 
+## What users see during a version switch
+
+A busy, connected instance keeps running its tasks without a global notification. Settings > General > App updates offers **Switch now**. It promises automatic switching only when the desktop projection reports `pending`, `kind: busy`, and `hostManaged: true`, confirming that the Host owns the persisted handoff. Older instances offer a manual switch after work finishes. Switching immediately with active tasks requires native confirmation covering all projects on the original instance, including terminal work. Keep running is the default.
+
+Advanced diagnostics shows the Host generation, target build digest when available, and original request status. Persistent connection loss and failed switches offer recovery. An unresolved handoff directs the user to the original operation. Offline recovery confirms its `requestId` again if the record changes.
+
 ## Persisted state and invariants map
 
 Before editing `clients/gui/packages/client/node/desktop-upgrade.cjs`, `clients/gui/app/src/core/service-client.cjs`, `clients/gui/app/src/core/service-control.cjs`, or `core/host/src/service_run.rs`, check ownership, lock order, and cross-language anchors below:

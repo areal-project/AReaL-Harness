@@ -560,7 +560,7 @@ export const generalMessages = {
     "zh-CN": "读取中…",
     en: "Loading…",
   },
-  "settings.betaUpdates.section": { "zh-CN": "软件更新", en: "Software updates" },
+  "settings.betaUpdates.section": { "zh-CN": "应用更新", en: "App updates" },
   "settings.betaUpdates.advanced": { "zh-CN": "高级", en: "Advanced" },
   "settings.betaUpdates.label": { "zh-CN": "接收 Beta 版本", en: "Get beta versions" },
   "settings.betaUpdates.description": {
@@ -716,12 +716,12 @@ export const generalMessages = {
     en: "Disabled",
   },
   "settings.modelSettings.keychainLocked": {
-    "zh-CN": "系统凭据访问受限，可点击显示密钥按钮授权读取",
-    en: "System credential access is restricted. Use Show API key to authorize access.",
+    "zh-CN": "凭据暂时无法读取",
+    en: "Credential unavailable",
   },
   "settings.modelSettings.keychainAuthorizationRequired": {
-    "zh-CN": "旧密钥授权不适用于当前应用，请点击显示密钥授权，或重新输入保存。",
-    en: "The saved key is not authorized for this app identity. Use Show API key to authorize access, or re-enter and save it. The old entry is preserved.",
+    "zh-CN": "读取已保存的密钥需要授权。请选择“显示密钥”并按系统提示操作。",
+    en: "Access to the saved key needs authorization. Choose Show API key and follow the system prompt.",
   },
   "settings.modelSettings.credentialCheckUnavailable": {
     "zh-CN": "凭据检查暂时无法完成，配置已保留。请稍后重试。",

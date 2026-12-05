@@ -721,7 +721,7 @@ function startDesktop() {
                     },
                   },
                   {
-                    label: "检查后台资源…",
+                    label: nativeText("backend.checkStatus"),
                     click: () => {
                       void serviceBackend
                         .checkLifecycle()

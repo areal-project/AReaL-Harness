@@ -128,6 +128,7 @@ const cases = [
     },
     {
       projects: [],
+      backendUpdate: { state: "pending", kind: "busy", hostManaged: true, targetDigest: "build" },
       library: {
         projects: {},
         threads: {},
@@ -284,6 +285,20 @@ test("command response type examples agree with runtime rejection", () => {
   for (const [name, params, valid, invalid] of cases) {
     assert.equal(validateCommandResponse(name, params, valid), undefined, name);
     assert.throws(() => validateCommandResponse(name, params, invalid), undefined, name);
+  }
+});
+
+test("the desktop handoff ownership flag is optional and strictly boolean", () => {
+  const [, request, snapshot] = cases.find(([name]) => name === "configure");
+  for (const hostManaged of [undefined, false, true, "true", null]) {
+    const validate = () =>
+      validateCommandResponse("configure", request, {
+        ...snapshot,
+        backendUpdate: { state: "pending", kind: "busy", hostManaged },
+      });
+    if (hostManaged === undefined || typeof hostManaged === "boolean")
+      assert.doesNotThrow(validate);
+    else assert.throws(validate);
   }
 });
 

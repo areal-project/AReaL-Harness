@@ -7,7 +7,15 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import type { Action, CommandResponse } from "../services.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 
-export function HostServiceSettings({ action, connected }: { action: Action; connected: boolean }) {
+export function HostServiceSettings({
+  action,
+  connected,
+  login = false,
+}: {
+  action: Action;
+  connected: boolean;
+  login?: boolean;
+}) {
   const { t } = useI18n();
   const [installation, setInstallation] = useState<CommandResponse<"hostInstallation"> | null>(
     null,
@@ -24,16 +32,19 @@ export function HostServiceSettings({ action, connected }: { action: Action; con
     if (inflight.current) return inflight.current;
     const ticket = generation.current;
     const pending = (async () => {
-      const installation = await action("hostInstallation", { operation: "status" });
-      if (ticket === generation.current) setInstallation(installation);
-      const update = connected ? await action("hostUpdate", { operation: "status" }) : null;
-      if (ticket === generation.current) setUpdate(update);
+      if (login) {
+        const value = await action("hostInstallation", { operation: "status" });
+        if (ticket === generation.current) setInstallation(value);
+      } else if (connected) {
+        const value = await action("hostUpdate", { operation: "status" });
+        if (ticket === generation.current) setUpdate(value);
+      } else if (ticket === generation.current) setUpdate(null);
     })().finally(() => {
       inflight.current = null;
     });
     inflight.current = pending;
     return pending;
-  }, [action, connected]);
+  }, [action, connected, login]);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -85,18 +96,20 @@ export function HostServiceSettings({ action, connected }: { action: Action; con
     update?.operation && !["prepared", "completed", "blocked"].includes(update.operation.state);
   return (
     <SettingsGroupCard>
-      <SettingsRow
-        label={t("settings.host.login")}
-        description={t("settings.host.loginDescription")}
-        control={
-          <SettingsSwitch
-            aria-label={t("settings.host.login")}
-            checked={installation?.installed === true}
-            disabled={busy || !installation}
-            onCheckedChange={(enabled) => void run(enabled ? "install" : "uninstall")}
-          />
-        }
-      />
+      {login && (
+        <SettingsRow
+          label={t("settings.host.login")}
+          description={t("settings.host.loginDescription")}
+          control={
+            <SettingsSwitch
+              aria-label={t("settings.host.login")}
+              checked={installation?.installed === true}
+              disabled={busy || !installation}
+              onCheckedChange={(enabled) => void run(enabled ? "install" : "uninstall")}
+            />
+          }
+        />
+      )}
       {update?.supported && (
         <>
           <SettingsRow

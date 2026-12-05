@@ -426,7 +426,7 @@ function agentProfile(value) {
 /** @typedef {{binary:string,apiVersion:string|null,runtimeEpoch:string|null,runtimeAvailable:boolean|null,features:Record<string,boolean>|null,instanceId:string|null,serviceGeneration?:string|null,connectionGeneration:number}} ProjectCapabilities */
 /** @typedef {{state:'connecting'|'ready'|'unavailable',message?:string,recovery?:'check'|'reconnect',prerequisite?:{kind:'macos-command-line-tools',reason:'developer-tools-unavailable'|'python-unavailable',title:string,detail:string,installLabel:string,retryLabel:string,requestedMessage:string}}} DesktopConnection */
 /** @typedef {{id:string,root:string,state:null|{threads:Record<string,ServiceThread>,connected?:boolean,error?:string|null,queues?:Record<string,Queue>,interactions?:Record<string,import('../core-model-contract.js').CoreInteractions>,[key:string]:unknown},logicalProjectId?:string,worktreeRequestId?:string,worktreeResources?:string,projectless?:boolean,projectlessRequestId?:string,hasTaskHistory?:boolean,backend?:'areal',core?:ProjectCapabilities,pending?:Array<PendingSubmission & {awaitingResponse:boolean}>,outcomes?:Record<string,SubmissionOutcome>,models?:import('./provider.cjs').ModelCatalogEntry[],profiles?:AgentProfile[],lastAcceptedModel?:import('./provider.cjs').AcceptedModel|null,defaultProfile?:{id:string,revision:string}|null,configurations?:Record<string,Configuration|undefined>,summaries?:import('../core-model-contract.js').CoreThread[],summariesLoaded?:boolean,observationErrors?:Record<string,{message:string,retryable:boolean,code:unknown,threadId?:string,projectId?:string,connectionGeneration?:number,[key:string]:unknown}>,refreshErrors?:Record<string,{id:string,projectId:string,message:string,refreshPending:boolean,threadId?:string,[key:string]:unknown}>,error?:string|null,desktopCapabilities?:{currentCommands:boolean},[key:string]:unknown}} ServiceProject */
-/** @typedef {{projects:ServiceProject[],subscription?:import('./provider.cjs').ChatGPTStatus,library:import('./library-media.cjs').LibraryState,projectless?:{directory:string},power?:{enabled:boolean,active:boolean,error:string|null}|null,menuBar?:{supported:boolean,active:boolean,error:string|null}|null,revision?:number,desktopCapabilities?:{currentCommands:boolean},serviceSummary?:{state:'running'|'stopped'|'unknown',busy:boolean},connection?:DesktopConnection,backendUpdate?:{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',message?:string},lifecycle?:LifecycleProjection,[key:string]:unknown}} DesktopSnapshot */
+/** @typedef {{projects:ServiceProject[],subscription?:import('./provider.cjs').ChatGPTStatus,library:import('./library-media.cjs').LibraryState,projectless?:{directory:string},power?:{enabled:boolean,active:boolean,error:string|null}|null,menuBar?:{supported:boolean,active:boolean,error:string|null}|null,revision?:number,desktopCapabilities?:{currentCommands:boolean},verifiedDesktopHost?:{hostId:string,generation:string},serviceSummary?:{state:'running'|'stopped'|'unknown',busy:boolean},connection?:DesktopConnection,backendUpdate?:{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,targetDigest?:string,message?:string},lifecycle?:LifecycleProjection,[key:string]:unknown}} DesktopSnapshot */
 /** @param {unknown} value @returns {value is ServiceThread} */
 function serviceThread(value) {
   return (
@@ -589,6 +589,10 @@ function isDesktopSnapshot(value) {
     (value.desktopCapabilities === undefined ||
       (modelRecord(value.desktopCapabilities) &&
         typeof value.desktopCapabilities.currentCommands === "boolean")) &&
+    (value.verifiedDesktopHost === undefined ||
+      (modelRecord(value.verifiedDesktopHost) &&
+        typeof value.verifiedDesktopHost.hostId === "string" &&
+        typeof value.verifiedDesktopHost.generation === "string")) &&
     (value.serviceSummary === undefined ||
       (modelRecord(value.serviceSummary) &&
         typeof value.serviceSummary.busy === "boolean" &&
@@ -604,6 +608,10 @@ function isDesktopSnapshot(value) {
         (value.backendUpdate.kind === undefined ||
           value.backendUpdate.kind === "busy" ||
           value.backendUpdate.kind === "unresolved") &&
+        (value.backendUpdate.hostManaged === undefined ||
+          typeof value.backendUpdate.hostManaged === "boolean") &&
+        (value.backendUpdate.targetDigest === undefined ||
+          typeof value.backendUpdate.targetDigest === "string") &&
         (value.backendUpdate.message === undefined ||
           typeof value.backendUpdate.message === "string"))) &&
     (value.lifecycle === undefined || isLifecycleProjection(value.lifecycle))

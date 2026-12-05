@@ -223,6 +223,7 @@ export const SHELL_SNAPSHOT_KEYS = [
   "diagnosticsRecall",
   "serviceSummary",
   "backendUpdate",
+  "verifiedDesktopHost",
   "lifecycle",
   "subscription",
   "projectless",

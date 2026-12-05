@@ -19,7 +19,7 @@ import { Button } from "../components/ui/button.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { DesktopEnvironmentSettings } from "./DesktopEnvironmentSettings.js";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { Input } from "../components/ui/input.js";
 import { CODE_PREVIEW_THEME_OPTIONS } from "../lib/codePreviewPreferences.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
@@ -99,6 +99,8 @@ export function GeneralSettings({
   action,
   connected = false,
   updates = false,
+  updateDetails,
+  loginSetting,
   onDiagnostics,
 }: {
   settings?: Data;
@@ -112,6 +114,8 @@ export function GeneralSettings({
   action?: Action;
   connected?: boolean;
   updates?: boolean;
+  updateDetails?: ReactNode;
+  loginSetting?: ReactNode;
   onDiagnostics?: () => void;
 }) {
   const { t } = useI18n();
@@ -216,6 +220,7 @@ export function GeneralSettings({
           />
         </SettingsGroupCard>
       </SettingsSection>
+      {loginSetting}
       <DesktopEnvironmentSettings
         settings={settings}
         action={action}
@@ -343,6 +348,7 @@ export function GeneralSettings({
       <NotificationSettings settings={settings} action={action} connected={connected} />
       {updates && (
         <BetaUpdateSetting
+          details={updateDetails}
           enabled={settings.betaUpdates === true}
           action={action}
           connected={connected}

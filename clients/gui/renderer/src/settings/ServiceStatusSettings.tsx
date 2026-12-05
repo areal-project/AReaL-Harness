@@ -18,12 +18,14 @@ export function ServiceStatusSettings({
   runningState,
   recovery,
   backendStatus,
+  host,
   action,
   onConnect,
   onOpen,
   onTask,
 }: {
   backendStatus?: BackendStatusProps;
+  host?: Snapshot["verifiedDesktopHost"];
   connected: boolean;
   runningState?: "running" | "stopped" | "unknown";
   action: Action;
@@ -180,6 +182,27 @@ export function ServiceStatusSettings({
         {backendStatus && <BackendServiceStatus {...backendStatus} />}
         <HostServiceSettings action={action} connected={connected} />
         <SettingsGroupCard>
+          {host && (
+            <SettingsRow
+              label={t("settings.diagnostics.generation")}
+              description={host.generation}
+              control={null}
+            />
+          )}
+          {backendStatus?.update?.targetDigest && (
+            <SettingsRow
+              label={t("settings.diagnostics.build")}
+              description={backendStatus.update.targetDigest}
+              control={null}
+            />
+          )}
+          {backendStatus?.lifecycle?.requestId && (
+            <SettingsRow
+              label={t("recovery.requestId", { id: backendStatus.lifecycle.requestId })}
+              description={backendStatus.lifecycle.phase}
+              control={null}
+            />
+          )}
           <SettingsRow
             label={t("settings.serviceStatusSettings.backgroundService")}
             description={

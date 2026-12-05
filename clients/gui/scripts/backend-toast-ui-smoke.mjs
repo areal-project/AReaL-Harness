@@ -266,6 +266,7 @@ try {
   for (const patch of [
     { connection: { state: "connecting" } },
     { connection: { state: "ready" }, backendUpdate: { state: "applying" } },
+    { backendUpdate: { state: "pending", kind: "busy", hostManaged: true } },
     {
       backendUpdate: null,
       lifecycle: {
@@ -416,9 +417,8 @@ try {
   await page.evaluate(() =>
     window.setBackendState({ lifecycle: null, desktopCapabilities: { currentCommands: false } }),
   );
-  await toast.waitFor();
-  await page.clock.fastForward(5001);
-  await toast.waitFor({ state: "hidden" });
+  await page.clock.runFor(100);
+  check((await toast.count()) === 0, "A disabled command explains itself at the send button.");
   const send = page.getByTestId("chat-send-button");
   check(
     await send.isDisabled(),
@@ -448,7 +448,7 @@ try {
     lifecycle,
   );
   await toast.getByRole("button", { name: "查看详情", exact: true }).click();
-  const checkButton = page.getByRole("button", { name: "检查后台", exact: true });
+  const checkButton = page.getByRole("button", { name: "查看操作状态", exact: true });
   await checkButton.click();
   await page.waitForFunction(() =>
     window.calls.some(

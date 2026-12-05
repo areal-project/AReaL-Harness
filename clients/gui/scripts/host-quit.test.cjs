@@ -295,6 +295,24 @@ test("stop and quit requires a second confirmation before one durable stop", asy
   assert.equal(accept.dialogs[1].defaultId, 0);
   assert.deepEqual(accept.stops, [{ strategy: "cancel" }]);
 });
+test("switching versions defaults to keeping tasks running and confirms the original target", async () => {
+  const expectedTarget = { home: "/fixture", hostId: "original", generation: "one" };
+  const options = { mode: "update", activity: active, expectedTarget };
+  const keep = fixture(active, [0]);
+  assert.deepEqual(await confirmHostStop(keep.backend, keep.notify, undefined, options), {
+    canceled: true,
+  });
+  const [dialog] = keep.dialogs;
+  assert.equal(dialog.defaultId, 0);
+  assert.equal(dialog.cancelId, 0);
+  assert.deepEqual(dialog.buttons, ["继续运行", "中断任务并切换"]);
+  assert.match(dialog.detail, /1 个对话轮次/);
+  assert.match(dialog.detail, /所有项目.*终端/);
+  assert.deepEqual(keep.stops, []);
+  const interrupt = fixture(active, [1]);
+  await confirmHostStop(interrupt.backend, interrupt.notify, undefined, options);
+  assert.deepEqual(interrupt.stops, [{ strategy: "cancel", expectedTarget }]);
+});
 test("confirmed menu stop returns a validated public operation", async () => {
   const f = fixture(active, [1]);
   const result = await confirmHostStop(f.backend, f.notify);
@@ -314,16 +332,13 @@ test("menu stop uses the same confirmed operation and incomplete cleanup stays v
 test("menu counts tasks and Turns separately and labels partial observations", () => {
   setNativeLocale("en");
   try {
-    assert.equal(hostActivityLabel(active), "Background running, 1 conversation turn");
-    assert.equal(
-      hostActivityLabel({ ...active, totalActiveTasks: 2 }),
-      "Background running, 2 tasks",
-    );
+    assert.equal(hostActivityLabel(active), "1 conversation turn is running");
+    assert.equal(hostActivityLabel({ ...active, totalActiveTasks: 2 }), "2 tasks are running");
     assert.equal(
       hostActivityLabel({ ...active, complete: false, totalActiveTasks: 2 }),
-      "At least 2 background tasks, some status unknown",
+      "At least 2 running tasks, some status unknown",
     );
-    assert.equal(hostActivityLabel(idle), "Background idle");
+    assert.equal(hostActivityLabel(idle), "Currently idle");
   } finally {
     setNativeLocale("zh-CN");
   }

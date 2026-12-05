@@ -479,8 +479,8 @@ export const operationMessages = {
     en: "Let AReaL handle ongoing tasks on a schedule.",
   },
   "operations.schedules.backendUpdateRequired": {
-    "zh-CN": "当前版本无法读取任务目录。请在设置 → 常规 → 高级诊断中完成更新后重试。",
-    en: "This version cannot read the task catalog. Complete the update in Settings > General > Advanced diagnostics, then retry.",
+    "zh-CN": "当前版本无法读取任务目录。请前往设置 → 常规 → 应用更新，完成切换后重试。",
+    en: "This version can’t read the task catalog. Switch versions in Settings > General > App updates, then try again.",
   },
   "operations.schedules.partialLoad": {
     "zh-CN": "部分任务未能加载",

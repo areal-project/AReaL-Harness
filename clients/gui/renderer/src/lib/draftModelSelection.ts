@@ -1,3 +1,4 @@
+import { currentTranslate } from "../errors/currentErrorText.js";
 import type { ComposerModelOption } from "../ComposerModelMenu.js";
 import { resolveNewConversationModel, resolveModelEffort } from "@areal/workbench/model-selection";
 import type { Data } from "../services.js";
@@ -111,7 +112,7 @@ export function composerModelOption(model: {
       model.availability === "unavailable" ||
       (model.available === false && model.availability !== "checking")
         ? model.unavailableReason === "storageLocked"
-          ? "钥匙串访问受限，请重新保存密钥"
+          ? currentTranslate("settings.modelSettings.keychainLocked")
           : model.credentialState === "unavailable"
             ? "缺少 API Key"
             : model.unavailableReason || "模型不可用"

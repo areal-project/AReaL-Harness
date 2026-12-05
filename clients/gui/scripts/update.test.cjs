@@ -118,7 +118,14 @@ async function hostInstallFixture(t, activity) {
         calls.push(request);
         let result;
         if (request.method === "hello")
-          result = { version: 1, hostId, generation, capabilities: ["activity", "stopOperations"] };
+          result = {
+            version: 1,
+            hostId,
+            generation,
+            capabilities: ["activity", "stopOperations", "stopStateV1"],
+          };
+        else if (request.method === "host.stopState")
+          result = { hostId, generation, state: "attachable" };
         else if (request.method === "host.activity") {
           if (activity instanceof Error) {
             socket.write(
@@ -164,7 +171,15 @@ async function hostInstallFixture(t, activity) {
   await writeFile(authFile, JSON.stringify("fixture-token"), { mode: 0o600 });
   await writeFile(
     join(hostHome, "host/host.json"),
-    JSON.stringify({ version: 1, hostId, generation, pid, socketPath, authFile }),
+    JSON.stringify({
+      version: 1,
+      hostId,
+      generation,
+      pid,
+      socketPath,
+      authFile,
+      executableVersion: "0.1.0",
+    }),
     { mode: 0o600 },
   );
   server.listen(socketPath);
@@ -329,10 +344,10 @@ test("failed native staging after safe shutdown requires manual reconciliation",
   });
   await controller.check();
   assert.equal((await downloadAndRestart(controller)).status, "error");
-  assert.match(controller.state().detail, /后台已安全停止.*native signature rejected/);
+  assert.match(controller.state().detail, /已停止当前工作.*native signature rejected/);
   assert.equal(notices.length, 1);
   assert.equal(notices[0].message, "更新安装尚未完成");
-  assert.match(notices[0].detail, /后台已安全停止.*退出并重新打开/);
+  assert.match(notices[0].detail, /已停止当前工作.*退出并重新打开/);
   assert.deepEqual(calls.slice(1), ["download", "stop-core"]);
   await controller.install();
   await controller.download();

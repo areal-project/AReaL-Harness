@@ -6,6 +6,38 @@ let locale = "zh-CN";
 /** @typedef {{count?:unknown,value?:unknown,origin?:unknown}} NativeValues */
 /** @satisfies {Record<string,Record<'zh-CN'|'en',string|((values:NativeValues)=>string)>>} */
 const nativeMessages = {
+  "update.busy": {
+    "zh-CN": "还有任务或操作在进行，请在完成后重启安装。",
+    en: "Work is in progress. Restart to install once it finishes.",
+  },
+  "update.installFailed": {
+    "zh-CN": "安装出错，请核对应用版本。",
+    en: "Installation encountered an error. Check the app version.",
+  },
+  "update.blocked": {
+    "zh-CN": "请核对当前任务和安装状态，再重试安装。",
+    en: "Check your tasks and installation status before retrying.",
+  },
+  "update.stopUnknown": {
+    "zh-CN": "尚未确认工作是否停止。请在高级诊断中核对原操作，再重新打开应用。",
+    en: "It’s unclear whether work stopped. Check the original action in Advanced diagnostics before reopening the app.",
+  },
+  "update.stageFailed": {
+    "zh-CN": "已停止当前工作，安装结果待确认。请退出并重新打开应用，或恢复应用连接后检查版本。",
+    en: "Work has stopped. The installation result is unconfirmed. Reopen the app or restore its connection, then check the version.",
+  },
+  "update.incomplete": { "zh-CN": "更新安装尚未完成", en: "Update installation is incomplete" },
+  "update.later": { "zh-CN": "稍后", en: "Later" },
+  "update.reopenLater": { "zh-CN": "稍后重开", en: "Reopen later" },
+  "update.reconnect": { "zh-CN": "恢复应用连接", en: "Restore app connection" },
+  "update.blockedTitle": { "zh-CN": "暂时无法继续安装", en: "Installation is on hold" },
+  "update.reviewInstall": { "zh-CN": "查看安装选项", en: "Review install options" },
+  "backend.checkStatus": { "zh-CN": "核对操作状态…", en: "Check action status…" },
+  "host.switchQuestion": {
+    "zh-CN": "中断当前任务并切换到新版本？",
+    en: "Interrupt current tasks and switch versions?",
+  },
+  "host.keepRunning": { "zh-CN": "继续运行", en: "Keep running" },
   "recovery.creationNotAdmitted": {
     "zh-CN": "Core 已确认原会话创建未受理，草稿已保留。",
     en: "Core confirmed that the original conversation creation was not admitted. Your draft is retained.",
@@ -14,38 +46,33 @@ const nativeMessages = {
   "common.back": { "zh-CN": "返回", en: "Back" },
   "common.quit": { "zh-CN": "退出", en: "Quit" },
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
-  "host.keepAndQuit": { "zh-CN": "保持后台运行并退出", en: "Keep running and quit" },
+  "host.keepAndQuit": { "zh-CN": "让任务继续运行并退出", en: "Keep tasks running and quit" },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
-  "host.stopMenu": { "zh-CN": "停止后台…", en: "Stop background…" },
-  "host.stopQuestion": {
-    "zh-CN": "停止所有项目的后台任务？",
-    en: "Stop background tasks in all projects?",
-  },
+  "host.stopMenu": { "zh-CN": "停止所有项目的任务…", en: "Stop work in all projects…" },
+  "host.stopQuestion": { "zh-CN": "停止所有项目的任务？", en: "Stop work in all projects?" },
   "host.stopImpact": {
     "zh-CN":
-      "将取消此 Host 中所有项目的活动执行，包括从终端启动的任务，并停止共享 Core。历史与待发送输入保留。只有资源清理得到确认后才显示停止完成。",
-    en: "This cancels active work in every project managed by this Host, including tasks started from a terminal, and stops shared Core services. History and queued input are retained. Stopping completes only after resource cleanup is confirmed.",
+      "此实例中所有项目的运行任务和对话都将中断，包括从终端启动的工作。历史和待发送输入会保留。",
+    en: "Running tasks and conversations in all projects on this instance will be interrupted, including work started from a terminal. History and queued input are retained.",
   },
   "host.keepImpact": {
-    "zh-CN":
-      "保持后台运行会让 Core 继续执行已受理的任务。当前版本的手机连接、定时激活和订阅传输仍随应用关闭。",
-    en: "Keeping the backend running lets Core continue admitted tasks. Mobile connections, schedule activation, and subscription transport still close with the app in this version.",
+    "zh-CN": "退出界面后，已受理的任务可以继续运行。界面提供的工具连接将断开。",
+    en: "Tasks already accepted can continue after you quit. Tools provided by the app window will disconnect.",
   },
   "host.tasks": {
-    "zh-CN": ({ count }) => `后台运行中，${count} 个任务`,
-    en: ({ count }) => `Background running, ${count} ${count === 1 ? "task" : "tasks"}`,
+    "zh-CN": ({ count }) => `${count} 个任务正在运行`,
+    en: ({ count }) => `${count} ${count === 1 ? "task is" : "tasks are"} running`,
   },
   "host.turns": {
-    "zh-CN": ({ count }) => `后台运行中，${count} 个对话轮次`,
-    en: ({ count }) =>
-      `Background running, ${count} conversation ${count === 1 ? "turn" : "turns"}`,
+    "zh-CN": ({ count }) => `${count} 个对话轮次正在运行`,
+    en: ({ count }) => `${count} conversation ${count === 1 ? "turn is" : "turns are"} running`,
   },
-  "host.idle": { "zh-CN": "后台空闲", en: "Background idle" },
-  "host.active": { "zh-CN": "后台仍有活动资源", en: "Background resources active" },
-  "host.unknown": { "zh-CN": "后台状态暂时无法核查", en: "Background status unavailable" },
+  "host.idle": { "zh-CN": "当前空闲", en: "Currently idle" },
+  "host.active": { "zh-CN": "仍有工作在进行", en: "Work is in progress" },
+  "host.unknown": { "zh-CN": "暂时无法核查任务状态", en: "Task status unavailable" },
   "host.unknownWithTasks": {
-    "zh-CN": ({ count }) => `后台至少有 ${count} 个任务，部分状态未知`,
-    en: ({ count }) => `At least ${count} background tasks, some status unknown`,
+    "zh-CN": ({ count }) => `至少有 ${count} 个运行中的任务，部分状态未知`,
+    en: ({ count }) => `At least ${count} running tasks, some status unknown`,
   },
   "quit.interfaceDetail": {
     "zh-CN": "退出将关闭当前应用界面。历史与草稿保留。",
@@ -88,11 +115,11 @@ const nativeMessages = {
     "zh-CN": "退出应用会停止定时安排触发并断开手机连接。安排定义、待发送输入和历史保留。\n",
     en: "Quitting stops scheduled triggers and disconnects mobile connections. Schedule definitions, pending inputs and history are retained.\n",
   },
-  "lifecycle.cancelAndUpdate": { "zh-CN": "取消任务并更新", en: "Cancel tasks and update" },
+  "lifecycle.cancelAndUpdate": { "zh-CN": "中断任务并切换", en: "Interrupt tasks and switch" },
   "lifecycle.cancelAndStop": { "zh-CN": "取消任务并停止", en: "Cancel tasks and stop" },
   "lifecycle.activeWork": {
-    "zh-CN": "仍有活动任务或操作，请检查后台状态",
-    en: "Tasks or operations are still active. Check the backend status.",
+    "zh-CN": "仍有任务或操作在进行，请核对任务状态。",
+    en: "Work is still in progress. Check task status.",
   },
   "lifecycle.installCanceled": {
     "zh-CN": "应用退出已取消，更新尚未安装",

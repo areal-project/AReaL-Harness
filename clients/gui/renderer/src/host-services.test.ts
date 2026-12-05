@@ -812,8 +812,8 @@ describe("Host renderer read authority", () => {
             causeCode: backgroundRefresh === "blocked" ? "storageLocked" : undefined,
             message:
               backgroundRefresh === "blocked"
-                ? "本地凭据存储已锁定，请解锁钥匙串后重试。"
-                : "项目暂时无法启动，消息尚未提交，草稿已保留。",
+                ? "暂时无法读取本地凭据。请检查凭据存储是否可访问后重试。"
+                : "项目暂时无法启动，草稿已保留。",
           });
           expect(events).toEqual(["project.activate"]);
           return;
@@ -3249,7 +3249,7 @@ it.each([false, true])(
       await expect(call(services, "connect", connectRequest)).rejects.toMatchObject({
         code: "ACTIVATION_BLOCKED",
         causeCode: "storageLocked",
-        message: "本地凭据存储已锁定，请解锁钥匙串后重试。",
+        message: "暂时无法读取本地凭据。请检查凭据存储是否可访问后重试。",
       });
       await expect(call(services, "connect", connectRequest)).rejects.toMatchObject({
         code: "ACTIVATION_BLOCKED",

@@ -135,7 +135,9 @@ brew install --cask areal-project/tap/areal-harness
 brew install --cask areal-project/tap/areal-harness@beta
 ```
 
-GUI 自带同版本的后台程序并自行更新，`brew upgrade` 默认不覆盖它。默认只接收正式版；在 设置 → 通用 → 软件更新 → 高级 打开“接收 Beta 版本”后改为接收 Beta，后台也随之更新。关闭后不会降级，停在当前版本直到正式版追上。通过 `areal-harness@beta` 安装的也需打开这个开关才会继续收到 Beta。
+GUI 自带同版本的后台程序并自行更新，`brew upgrade` 默认不覆盖它。默认只接收正式版；在 设置 → 常规 → 应用更新 → 高级 打开“接收 Beta 版本”后改为接收 Beta，后台也随之更新。关闭后不会降级，停在当前版本直到正式版追上。通过 `areal-harness@beta` 安装的也需打开这个开关才会继续收到 Beta。
+
+安装后，“应用更新”会说明当前任务完成后能否自动切换，也可选择“立即切换”。如有活跃任务，确认框默认选择“继续运行”。上次切换结果待核对时，可打开高级诊断查看原操作。
 
 ## 源码安装
 

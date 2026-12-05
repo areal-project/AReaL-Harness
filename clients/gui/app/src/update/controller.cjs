@@ -1,10 +1,11 @@
 // @ts-check
 "use strict";
+const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在安全停止和占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
-/** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,version?:string,percent:number|null,detail:string}} UpdateState */
+/** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string}} UpdateState */
 /** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
@@ -56,6 +57,7 @@ function createUpdater({
     installing,
     downloaded: downloaded?.version,
     status,
+    currentVersion: version,
     version: downloaded?.version ?? available?.version,
     percent,
     detail,
@@ -79,7 +81,7 @@ function createUpdater({
       "question",
       `发现新版本 ${available.version}`,
       "是否下载更新？下载不会中断当前任务。",
-      ["稍后", "下载更新"],
+      [nativeText("update.later"), "下载更新"],
     );
     if (answer?.response === 1) await download();
     return state();
@@ -93,7 +95,7 @@ function createUpdater({
   });
   updater.on("error", (error) => {
     log.warn("[areal-update]", error.message);
-    if (installing) set("error", `更新安装出错，请核对后台状态和版本。${error.message}`);
+    if (installing) set("error", `${nativeText("update.installFailed")} ${error.message}`);
     else if (downloading) set("error", error.message);
   });
   async function install() {
@@ -103,7 +105,7 @@ function createUpdater({
     let prepared = false;
     try {
       if (await hasWork()) {
-        set("deferred", "还有活动任务、排队消息或操作，完成后再重启安装。");
+        set("deferred", nativeText("update.busy"));
         return state();
       }
       if (!onState) {
@@ -111,7 +113,7 @@ function createUpdater({
           "question",
           `版本 ${downloaded.version} 已下载`,
           "现在重启并安装更新？",
-          ["稍后", "重启安装"],
+          [nativeText("update.later"), "重启安装"],
         );
         if (answer?.response !== 1) {
           set("deferred", "更新已下载，可在“检查更新…”中重试安装。");
@@ -132,14 +134,11 @@ function createUpdater({
       if (prepared) {
         installing = false;
         installUnconfirmed = true;
-        set(
-          "error",
-          `后台已安全停止，安装准备结果待核对。请退出并重新打开应用，或点击“恢复后台连接”后检查版本。${error.message}`,
-        );
+        set("error", `${nativeText("update.stageFailed")} ${error.message}`);
         // 原生安装失败时给出可恢复选项，避免永久停留在已停服的退出覆盖页。
-        const recovery = await question("warning", "更新安装尚未完成", detail, [
-          "稍后重开",
-          "恢复后台连接",
+        const recovery = await question("warning", nativeText("update.incomplete"), detail, [
+          nativeText("update.reopenLater"),
+          nativeText("update.reconnect"),
         ]);
         if (recovery?.response === 1) {
           installUnconfirmed = false;
@@ -150,10 +149,7 @@ function createUpdater({
       installing = false;
       if ("submissionUnknown" in error && error.submissionUnknown) {
         installUnconfirmed = true;
-        set(
-          "error",
-          "后台停止结果待核对，不会重发安装。请检查后台资源后重新打开应用。" + error.message,
-        );
+        set("error", `${nativeText("update.stopUnknown")} ${error.message}`);
         return state();
       }
       if (
@@ -165,19 +161,21 @@ function createUpdater({
           "CONFIRMATION_STALE",
         ].includes("code" in error && typeof error.code === "string" ? error.code : "")
       ) {
-        set("deferred", `后台尚未就绪：${error.message}。检查后台后再重启安装。`);
+        set("deferred", `${nativeText("update.blocked")} ${error.message}`);
         if (!onState) {
-          const answer = await question("warning", "需要先处理后台状态", error.message, [
-            "稍后",
-            "检查后台资源",
-          ]);
+          const answer = await question(
+            "warning",
+            nativeText("update.blockedTitle"),
+            error.message,
+            [nativeText("update.later"), nativeText("update.reviewInstall")],
+          );
           if (answer?.response === 1) await recoverInstall?.();
         }
       } else if (/活动任务|其他操作|完成任务|仍有任务/.test(error.message)) {
-        set("deferred", `${error.message}。完成后再重启安装。`);
+        set("deferred", `${nativeText("update.busy")} ${error.message}`);
       } else {
         set("error", error.message);
-        if (!onState) await message("暂时无法安装更新", error.message);
+        if (!onState) await message(nativeText("update.blockedTitle"), error.message);
       }
     } finally {
       installAttempt = false;

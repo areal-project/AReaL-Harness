@@ -1,6 +1,8 @@
 import { useChooseProject } from "../ProjectPathDialog.js";
+import { HostServiceSettings } from "../settings/HostServiceSettings.js";
+import { UpdateIndicator } from "../UpdateIndicator.js";
 import { SnapShotSettings } from "../snapshots/SnapShotSettings.js";
-import { BackendServiceStatus } from "../BackendStatusNotice.js";
+import { BackendServiceStatus, type BackendStatusProps } from "../BackendStatusNotice.js";
 import { lazy, Suspense, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -84,6 +86,19 @@ export function WorkbenchSettings({
   const library = snapshot.library ?? {};
   const { theme, setTheme, uiFontSize, setUiFontSize } = appearance;
   const { backendActionPending, backendActionError, runBackendAction } = backend;
+  const backendStatus: BackendStatusProps = {
+    connection: snapshot.connection,
+    update: snapshot.backendUpdate,
+    lifecycle: snapshot.lifecycle,
+    summary: snapshot.serviceSummary,
+    currentCommands:
+      snapshot.desktopCapabilities?.currentCommands ??
+      project?.desktopCapabilities?.currentCommands,
+    pending: backendActionPending,
+    error: backendActionError,
+    detail: project?.error || project?.state?.error,
+    onAction: (kind, requestId) => void runBackendAction(kind, requestId),
+  };
   const pageClass = ["plugins", "Skills", "MCP"].includes(settingsTab)
     ? "plugins-settings-page"
     : settingsTab === "providers"
@@ -97,16 +112,8 @@ export function WorkbenchSettings({
       title={settingsLabel(settingsTab, t)}
       subtitle={settingsSubtitle(settingsTab, t)}
     >
-      {settingsTab !== "diagnostics" && snapshot.connection?.state === "unavailable" && (
-        <BackendServiceStatus
-          connection={snapshot.connection}
-          update={snapshot.backendUpdate}
-          lifecycle={snapshot.lifecycle}
-          pending={backendActionPending}
-          error={backendActionError}
-          onAction={(kind, requestId) => void runBackendAction(kind, requestId)}
-        />
-      )}
+      {!["diagnostics", "service"].includes(settingsTab) &&
+        snapshot.connection?.state === "unavailable" && <BackendServiceStatus {...backendStatus} />}
       {settingsTab === "appearance" ? (
         <AppearanceSettings
           theme={theme}
@@ -126,7 +133,22 @@ export function WorkbenchSettings({
           fileOpen={contextualFileOpen}
           action={resourceAction}
           connected={snapshot.connection?.state === "ready"}
+          loginSetting={
+            services.updateState && (
+              <HostServiceSettings
+                login
+                action={resourceAction}
+                connected={snapshot.connection?.state === "ready"}
+              />
+            )
+          }
           updates={Boolean(services.updateState)}
+          updateDetails={
+            <>
+              <UpdateIndicator services={services} settings />
+              <BackendServiceStatus {...backendStatus} updateSettings />
+            </>
+          }
           onDiagnostics={() => setSettingsTab("diagnostics")}
         />
       ) : settingsTab === "SnapShots" ? (
@@ -193,19 +215,8 @@ export function WorkbenchSettings({
           </Button>
           <p className="settings-section-desc">{t("settings.diagnostics.description")}</p>
           <ServiceStatusSettings
-            backendStatus={{
-              connection: snapshot.connection,
-              update: snapshot.backendUpdate,
-              lifecycle: snapshot.lifecycle,
-              summary: snapshot.serviceSummary,
-              currentCommands:
-                snapshot.desktopCapabilities?.currentCommands ??
-                project?.desktopCapabilities?.currentCommands,
-              pending: backendActionPending,
-              error: backendActionError,
-              detail: project?.error || project?.state?.error,
-              onAction: (kind, requestId) => void runBackendAction(kind, requestId),
-            }}
+            backendStatus={backendStatus}
+            host={snapshot.verifiedDesktopHost}
             recovery={snapshot.lifecycle?.recovery}
             runningState={snapshot.serviceSummary?.state}
             connected={snapshot.connection?.state === "ready"}

@@ -122,6 +122,8 @@ export interface Snapshot {
   backendUpdate?: {
     state: "applying" | "pending" | "failed";
     kind?: "busy" | "unresolved";
+    hostManaged?: boolean;
+    targetDigest?: string;
     message?: string;
   };
   lifecycle?: {
@@ -164,6 +166,7 @@ export interface UpdateState {
     | "deferred"
     | "installing"
     | "error";
+  currentVersion?: string;
   version?: string;
   downloaded?: string;
   installing?: boolean;

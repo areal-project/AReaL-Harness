@@ -282,7 +282,7 @@ async function launch({ reconnectStopped = false } = {}) {
       const connection = (await snapshot()).connection;
       return connection?.state === "unavailable" && connection.recovery === "reconnect";
     }, "completed Host stop offers explicit reconnect");
-    await page.getByRole("button", { name: "重新连接后台", exact: true }).click();
+    await page.getByRole("button", { name: "重新连接", exact: true }).click();
     cleanup.push({ kind: "explicit UI reconnect", at: Date.now(), pid: child.pid });
   }
   await until(async () => (await snapshot()).connection?.state === "ready", "Main/Host ready");

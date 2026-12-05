@@ -603,7 +603,7 @@ export function DraftComposer({
     try {
       const owner = prepareProject ? await prepareProject() : project;
       if (!readOnly && owner.desktopCapabilities?.currentCommands === false && !goalMode)
-        throw new Error("更新后台后可发送消息，草稿已保留。");
+        throw new Error(t("backend.updateRequired"));
       const profile = resolveDraftProfile(owner, profileSelection);
       await revalidateComposerPlugins(
         readAction,

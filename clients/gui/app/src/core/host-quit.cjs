@@ -34,10 +34,10 @@ async function askHostStop(notify, options) {
       : nativeText("host.stopImpact");
   const answer = await notify({
     type: "warning",
-    message: nativeText("host.stopQuestion"),
+    message: nativeText(isUpdate ? "host.switchQuestion" : "host.stopQuestion"),
     detail,
     buttons: [
-      nativeText("common.cancel"),
+      nativeText(isUpdate ? "host.keepRunning" : "common.cancel"),
       nativeText(isUpdate ? "lifecycle.cancelAndUpdate" : "lifecycle.cancelAndStop"),
     ],
     defaultId: 0,

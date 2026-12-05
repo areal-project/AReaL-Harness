@@ -59,6 +59,8 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
     .object({
       state: z.enum(["applying", "pending", "failed"]),
       kind: z.enum(["busy", "unresolved"]).optional(),
+      hostManaged: z.boolean().optional(),
+      targetDigest: z.string().optional(),
       message: z.string().optional(),
     })
     .optional(),
@@ -136,6 +138,7 @@ const updateSchema: z.ZodType<UpdateState> = z
     ]),
     version: z.string().optional(),
     downloaded: z.string().optional(),
+    currentVersion: z.string().optional(),
     installing: z.boolean().optional(),
     percent: z.number().nullable().optional(),
     detail: z.string().optional(),

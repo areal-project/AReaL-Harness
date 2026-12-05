@@ -1171,10 +1171,10 @@ export const remoteMessages = {
     "zh-CN": "后台服务管理",
     en: "Background service management",
   },
-  "settings.host.login": { "zh-CN": "登录后运行后台", en: "Run background service at login" },
+  "settings.host.login": { "zh-CN": "登录后可用", en: "Available at login" },
   "settings.host.loginDescription": {
-    "zh-CN": "从系统服务状态读取。开启前请先完成工作并明确停止当前后台。",
-    en: "Shows the system service state. Finish your work and explicitly stop the current service before enabling.",
+    "zh-CN": "开启前请先完成任务，并在高级诊断中停止当前服务。",
+    en: "Finish your tasks and stop the current service in Advanced diagnostics before enabling this option.",
   },
   "settings.host.update": { "zh-CN": "后台更新", en: "Background service update" },
   "settings.host.updateDescription": {

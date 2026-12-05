@@ -1187,7 +1187,7 @@ export function TaskCenter({
                 result.requestId !== identity.requestId ||
                 result.viewEpoch !== viewEpoch
               )
-                throw new Error("后台任务目录响应身份不匹配，请更新后台后重试。");
+                throw new Error(t("operations.schedules.backendUpdateRequired"));
               const observation = result.owners[0];
               if (result.errors.length || observation.status === "error") {
                 if (quiet) continue;

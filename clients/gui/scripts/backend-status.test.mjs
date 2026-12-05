@@ -82,6 +82,19 @@ test("backend service settings keep lifecycle details and controls outside chat"
         ["backend.check"],
         "原交接结果待确认",
       ],
+      [
+        { currentCommands: false, update: { state: "pending", kind: "busy", hostManaged: true } },
+        "backend.updateAutomatic",
+        ["backend.update"],
+      ],
+      [
+        {
+          currentCommands: false,
+          update: { state: "pending", kind: "unresolved", hostManaged: true },
+        },
+        "backend.operationUnconfirmed",
+        ["backend.check"],
+      ],
       [{ update: { state: "applying" } }, "backend.updating", ["backend.updatingAction"]],
       [{ update: { state: "failed" } }, "backend.updateFailed", ["backend.update"]],
       [{ currentCommands: false }, "backend.updateRequired", ["backend.update"]],

@@ -344,28 +344,28 @@ export const errorMessages = {
     en: "Couldn't find the task run this conversation belongs to.",
   },
   "errors.storageAuthorizationRequired": {
-    "zh-CN": "macOS 钥匙串未授权当前应用访问凭据，请在钥匙串访问中授权后重试。",
-    en: "macOS Keychain did not authorize this app to access credentials. Grant access in Keychain and try again.",
+    "zh-CN": "凭据访问需要授权。请检查系统授权后重试。",
+    en: "Credential access needs authorization. Check your system permissions and try again.",
   },
   "errors.storageMissing": {
     "zh-CN": "钥匙串缺少解密本地凭据的主密钥，请恢复凭据或重新配置手机连接。",
     en: "The Keychain master key for encrypted credentials is missing. Restore the original key or reconfigure mobile access.",
   },
   "errors.activationBlockedSubmit": {
-    "zh-CN": "项目暂时无法启动，消息尚未提交，草稿已保留。",
-    en: "The project couldn’t start. Your message hasn’t been submitted and your draft is saved.",
+    "zh-CN": "项目暂时无法启动，草稿已保留。",
+    en: "The project couldn’t start. Your draft is saved.",
   },
   "errors.activationBlockedConnect": {
     "zh-CN": "项目暂时无法启动，请重试或查看详情。",
     en: "The project couldn’t start. Try again or view the details.",
   },
   "errors.storageLocked": {
-    "zh-CN": "本地凭据存储已锁定，请解锁钥匙串后重试。",
-    en: "Credential storage is locked. Unlock your Keychain and try again.",
+    "zh-CN": "暂时无法读取本地凭据。请检查凭据存储是否可访问后重试。",
+    en: "Local credentials are unavailable. Check access to credential storage and try again.",
   },
   "errors.credentialHostRestartRequired": {
-    "zh-CN": "新版应用已安装，但旧后台仍在运行，请重启后台服务后重试。",
-    en: "A newer version is installed while the old background service is still running. Restart the background service and try again.",
+    "zh-CN": "正在运行的版本无法读取凭据。请完成版本切换后重试。",
+    en: "The running version can’t read credentials. Finish switching versions and try again.",
   },
   "errors.remoteCredentialUnreadable": {
     "zh-CN": "无法解密手机连接凭据，请从同份备份恢复钥匙串，或重新配置并配对。",

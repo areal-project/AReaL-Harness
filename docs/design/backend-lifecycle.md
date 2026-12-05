@@ -19,6 +19,12 @@ macOS 打包态由 Electron 调用 `areal host handoff publish-snapshot`，将�
 
 支持 `idleHandoffV1` 的 Host 接受 `host.handoffWait`，将目标和发布顺序写入 `host/desktop-upgrade.json` 的 `waitingForIdle` 阶段。派发前可登记较新的快照。派发时冻结目标和独立的 `stopRequestId`。只有带正证据的空闲拒绝才能再次等待，部分停止和未知准入只核对原请求。Host 自行在旧代退出证明落盘后执行目标，后继代在调度及已启用的远程入口就绪后结算。旧 Host 仍由 GUI 每 30 秒核查活动。
 
+## 版本切换的用户入口
+
+旧代可用且任务忙碌时，任务继续运行，工作台静默等待。设置 → 常规 → 应用更新提供“立即切换”。只有桌面投影为 `pending`、`kind: busy` 且 `hostManaged: true`，表明 Host 已持久接管交接，才提示任务完成后自动切换。旧代提供任务完成后手动切换的入口。主动切换遇到活跃任务时，原生确认列出原实例所有项目（含终端任务）的影响范围，默认“继续运行”。
+
+高级诊断展示 Host 代际、可用的目标构建摘要与原操作状态。持续断连和切换失败提供恢复入口，未决交接引导核对原操作。离线恢复绑定原 `requestId`，记录变化后需重新确认。
+
 ## 持久状态与不变量速查
 
 修改 `clients/gui/packages/client/node/desktop-upgrade.cjs`、`clients/gui/app/src/core/service-client.cjs`、`clients/gui/app/src/core/service-control.cjs` 或 `core/host/src/service_run.rs` 前，先核对下表所有权、锁顺序与跨语言锚点：

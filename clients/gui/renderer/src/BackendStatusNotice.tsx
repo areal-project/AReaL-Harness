@@ -13,7 +13,6 @@ export type BackendStatusProps = {
   update: Snapshot["backendUpdate"];
   lifecycle?: Snapshot["lifecycle"];
   summary?: Snapshot["serviceSummary"];
-  hostIdentity?: string;
   currentCommands?: boolean;
   pending: boolean;
   error: string;
@@ -122,10 +121,6 @@ function backendPresentation({
     diagnostic = error || update.message;
     tone = "error";
     action = "update";
-  } else if (connection?.state === "ready" && currentCommands === false) {
-    message = "backend.updateRequired";
-    diagnostic = error;
-    action = "update";
   } else if (connection?.state === "ready" && update?.state === "pending") {
     if (update.kind === "unresolved") {
       // 未决交接不能误导用户“任务继续运行”或直接盲目重发更新，必须先检查原状态。
@@ -134,11 +129,18 @@ function backendPresentation({
       tone = "warning";
       action = "check";
     } else {
-      message = "backend.updatePending";
+      message =
+        update.hostManaged === true && update.kind === "busy"
+          ? "backend.updateAutomatic"
+          : "backend.updatePending";
       diagnostic = error || update.message;
       tone = "info";
       action = "update";
     }
+  } else if (connection?.state === "ready" && currentCommands === false) {
+    message = "backend.updateRequired";
+    diagnostic = error;
+    action = "update";
   } else if (connection?.state === "ready") {
     return null;
   } else {
@@ -146,17 +148,12 @@ function backendPresentation({
     diagnostic = error || detail;
     action = "status";
   }
-  const notify =
-    !!action &&
-    ![
-      "backend.reconnecting",
-      "backend.checkState",
-      "backend.stopped",
-      "backend.updating",
-      "backend.operationPending",
-      // 发送按钮处已说明原因；用户去发送时才需要知道。
-      "backend.updateRequired",
-    ].includes(message);
+  const notify = [
+    "backend.operationFailed",
+    "backend.operationUnconfirmed",
+    "backend.unavailable",
+    "backend.updateFailed",
+  ].includes(message);
   return { message, diagnostic, tone, action, notify };
 }
 
@@ -165,25 +162,16 @@ export function BackendStatusNotice(props: BackendStatusProps) {
   const presentation = backendPresentation(props);
   const message = presentation?.message;
   const tone = presentation?.tone;
-  const dismissKey =
-    message === "backend.updatePending"
-      ? `updatePending:${props.hostIdentity ?? "current"}:${props.update?.kind ?? "busy"}`
-      : "";
   const key = presentation?.notify
-    ? message === "backend.updatePending"
-      ? dismissKey
-      : `${props.lifecycle?.requestId ?? ""}:${presentation.message}`
+    ? `${props.lifecycle?.recovery?.requestId ?? props.lifecycle?.requestId ?? ""}:${presentation.message}`
     : "";
-  const dismissedKeys = useRef<Set<string>>(new Set());
   const onAction = useRef(props.onAction);
   onAction.current = props.onAction;
   useEffect(() => {
     if (!key || !message || !tone) return;
-    if (dismissKey && dismissedKeys.current.has(dismissKey)) return;
     const announce = () => {
       toast(t(message), tone, {
         key: `backend:${key}`,
-        ...(dismissKey ? { onDismiss: () => dismissedKeys.current.add(dismissKey) } : {}),
         actions: (
           <>
             {presentation.action === "reconnect" && (
@@ -218,11 +206,11 @@ export function BackendStatusNotice(props: BackendStatusProps) {
     }
     announce();
     return () => dismissToast(`backend:${key}`);
-  }, [key, dismissKey, message, tone, presentation?.action, t]);
+  }, [key, message, tone, presentation?.action, t]);
   return null;
 }
 
-export function BackendServiceStatus(props: BackendStatusProps) {
+export function BackendServiceStatus(props: BackendStatusProps & { updateSettings?: boolean }) {
   const { t } = useI18n();
   const [recoverConfirmOpen, setRecoverConfirmOpen] = useState(false);
   const canRecoverOffline = props.lifecycle?.recovery?.canRecover === true;
@@ -230,7 +218,12 @@ export function BackendServiceStatus(props: BackendStatusProps) {
     if (!canRecoverOffline) setRecoverConfirmOpen(false);
   }, [canRecoverOffline]);
   const presentation = backendPresentation(props);
-  if (!presentation) return null;
+  if (
+    !presentation ||
+    (props.updateSettings &&
+      (props.connection?.state !== "ready" || (!props.update && presentation.action !== "update")))
+  )
+    return null;
   const { message, diagnostic, tone, action } = presentation;
   const { lifecycle, pending, update, onAction } = props;
   const applying = action === "update" && (pending || update?.state === "applying");
@@ -241,10 +234,10 @@ export function BackendServiceStatus(props: BackendStatusProps) {
         transient={false}
         tone={tone}
         message={t(applying ? "backend.updating" : message)}
-        detail={diagnostic}
+        detail={props.updateSettings ? props.error : diagnostic}
         actions={
           <>
-            {lifecycle?.recovery && (
+            {!props.updateSettings && lifecycle?.recovery && (
               <Button
                 type="button"
                 variant="outline"
@@ -257,29 +250,36 @@ export function BackendServiceStatus(props: BackendStatusProps) {
                 {t("backend.recover")}
               </Button>
             )}
-            {action && action !== "status" && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={pending || update?.state === "applying"}
-                onClick={() => onAction(action)}
-              >
-                {t(
-                  applying
-                    ? "backend.updatingAction"
-                    : action === "update"
-                      ? "backend.update"
-                      : action === "check"
-                        ? "backend.check"
-                        : "backend.reconnect",
-                )}
+            {props.updateSettings && action !== "update" ? (
+              <Button variant="outline" size="sm" onClick={() => onAction("status")}>
+                {t("recovery.details")}
               </Button>
+            ) : (
+              action &&
+              action !== "status" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending || update?.state === "applying"}
+                  onClick={() => onAction(action)}
+                >
+                  {t(
+                    applying
+                      ? "backend.updatingAction"
+                      : action === "update"
+                        ? "backend.update"
+                        : action === "check"
+                          ? "backend.check"
+                          : "backend.reconnect",
+                  )}
+                </Button>
+              )
             )}
           </>
         }
       />
-      {canRecoverOffline && (
+      {!props.updateSettings && canRecoverOffline && (
         <OfflineHandoffRecoverDialog
           open={recoverConfirmOpen}
           requestId={lifecycle?.recovery?.requestId}
