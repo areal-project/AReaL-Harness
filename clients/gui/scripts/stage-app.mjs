@@ -205,6 +205,10 @@ export async function verifyCoreApp(appRoot) {
 const stagedRequire = createRequire(process.argv[1]);
 stagedRequire("@areal/client/node");
 stagedRequire("@areal/client/desktop-upgrade");
+const assert = require("node:assert/strict");
+assert.equal(typeof stagedRequire("@areal/browser-automation/host-tool").validToolInput, "function");
+assert.equal(typeof stagedRequire("@areal/workbench/history-projection").mergeHistory, "function");
+assert.equal(typeof stagedRequire("@areal/workbench/model-selection").resolveModelEffort, "function");
 const native = stagedRequire("./src/core/generated/native-host-transport.cjs");
 if (typeof native.createNativeHostTransport !== "function") throw new Error("Native Host transport unavailable");`,
       join(appRoot, "package.json"),

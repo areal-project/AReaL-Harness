@@ -1,6 +1,19 @@
-"use strict";
+type CatalogModel = {
+  modelId: string;
+  providerId?: string | null;
+  availability?: string;
+  available?: boolean;
+  capabilities?: { reasoning?: boolean; reasoningEffortOptions?: readonly string[] };
+  reasoningEffortOptions?: readonly string[];
+  parameters?: { reasoningEffort?: string | null };
+};
+type AcceptedModel = {
+  modelId: string;
+  model?: { providerId?: string | null } | null;
+  reasoningEffort?: string | null;
+};
 
-function isSelectableModel(item) {
+function isSelectableModel(item: CatalogModel) {
   return (
     !!item &&
     item.availability !== "unavailable" &&
@@ -8,7 +21,7 @@ function isSelectableModel(item) {
   );
 }
 
-function firstAvailableModel(models) {
+function firstAvailableModel(models: readonly CatalogModel[]): CatalogModel | undefined {
   if (!Array.isArray(models) || !models.length) return undefined;
   return (
     models.find(
@@ -19,7 +32,11 @@ function firstAvailableModel(models) {
   );
 }
 
-function resolveNewConversationModel(models, lastAcceptedModel, catalogReady = models.length > 0) {
+export function resolveNewConversationModel(
+  models: readonly CatalogModel[],
+  lastAcceptedModel?: AcceptedModel | null,
+  catalogReady = models.length > 0,
+) {
   const remembered =
     lastAcceptedModel &&
     models.find(
@@ -38,7 +55,7 @@ function resolveNewConversationModel(models, lastAcceptedModel, catalogReady = m
         notice: "remembered-unavailable",
       };
     }
-    const candidate = remembered ?? {
+    const candidate: CatalogModel = remembered ?? {
       providerId: lastAcceptedModel.model?.providerId ?? null,
       modelId: lastAcceptedModel.modelId,
       availability: "checking",
@@ -70,7 +87,7 @@ function resolveNewConversationModel(models, lastAcceptedModel, catalogReady = m
   };
 }
 
-function resolveModelEffort(model, preferredEffort) {
+export function resolveModelEffort(model?: CatalogModel | null, preferredEffort?: string | null) {
   if (!model || model.capabilities?.reasoning === false) return undefined;
   const options =
     model.capabilities?.reasoningEffortOptions ??
@@ -86,5 +103,3 @@ function resolveModelEffort(model, preferredEffort) {
     return options.includes("medium") ? "medium" : options[0];
   return undefined;
 }
-
-module.exports = { resolveNewConversationModel, resolveModelEffort };

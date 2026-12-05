@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { CoreClient } from "../packages/runtime-client/core.js";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { validToolInput } = require("../packages/browser-automation/src/host-tool.cjs");
+const { validToolInput } = require("../packages/browser-automation/dist/host-tool.cjs");
 
 test("browser observation and capture accept only bounded declared parameters", () => {
   const pageId = "00000000-0000-4000-8000-000000000001";

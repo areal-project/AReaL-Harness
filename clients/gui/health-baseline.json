@@ -13,7 +13,7 @@
   },
   "$revision": "0378a5253cc93b2915a7fa7f620ae836220d31e5",
   "productionCjsFiles": {
-    "value": 103,
+    "value": 100,
     "direction": "down",
     "owner": "app/src packages ../../schemas"
   },
@@ -425,8 +425,7 @@
     "packages/workbench/client/desktop-contract/transport.cjs": 281,
     "packages/workbench/client/desktop-contract/workspace-worktrees.cjs": 280,
     "packages/workbench/client/desktop-contract/workspace.cjs": 402,
-    "packages/workbench/client/model-selection.cjs": 26,
-    "packages/workbench/client/model-selection.js": 2,
+    "packages/workbench/client/model-selection.js": 1,
     "packages/workbench/client/state-projection.cjs": 0,
     "packages/workbench/client/state-projection.js": 0,
     "packages/workspace-git/index.js": 828,

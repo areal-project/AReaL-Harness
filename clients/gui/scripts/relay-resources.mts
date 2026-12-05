@@ -1,25 +1,29 @@
-// @ts-check
-"use strict";
-const { readFile, realpath, readdir, mkdir, writeFile, rm, rename } = require("node:fs/promises");
-const { existsSync } = require("node:fs");
-const { join, dirname, resolve, sep } = require("node:path");
-const { createHash, randomUUID } = require("node:crypto");
-const { createRequire } = require("node:module");
+import { readFile, realpath, readdir, mkdir, writeFile, rm, rename } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join, dirname, resolve, sep } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 
-/** @param {import("node:crypto").BinaryLike} bytes */
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const digest = (bytes: import("node:crypto").BinaryLike) =>
+  createHash("sha256").update(bytes).digest("hex");
+
 function locations() {
-  const packaged = process.resourcesPath && join(process.resourcesPath, "areal-relay");
-  if (packaged && existsSync(join(packaged, "bundle.json")))
-    return { source: packaged, site: join(process.resourcesPath, "areal-gui") };
+  if (
+    "resourcesPath" in process &&
+    typeof process.resourcesPath === "string" &&
+    process.resourcesPath
+  ) {
+    const packaged = join(process.resourcesPath, "areal-relay");
+    if (existsSync(join(packaged, "bundle.json")))
+      return { source: packaged, site: join(process.resourcesPath, "areal-gui") };
+  }
   return {
-    source: resolve(__dirname, "../../../services/remote-relay"),
-    site: resolve(__dirname, "../renderer/dist"),
+    source: resolve(import.meta.dirname, "../../../services/remote-relay"),
+    site: resolve(import.meta.dirname, "../renderer/dist"),
   };
 }
 
-/** @param {string} source */
-async function remoteAssets(source) {
+async function remoteAssets(source: string) {
   const root = await realpath(source);
   const descriptorBytes = await readFile(join(root, "remote-assets.json"));
   const descriptor = JSON.parse(descriptorBytes.toString());
@@ -30,8 +34,7 @@ async function remoteAssets(source) {
     descriptor.worker?.path !== "remote-sw.js"
   )
     throw new Error("Remote 静态清单无效");
-  /** @type {Map<string,Buffer>} */
-  const files = new Map();
+  const files = new Map<string, Buffer>();
   for (const asset of [...descriptor.assets, descriptor.worker]) {
     if (
       !asset ||
@@ -56,8 +59,7 @@ async function remoteAssets(source) {
   return { files, version: descriptor.version };
 }
 
-/** @param {string} destination @param {Map<string,Buffer>} files */
-async function writeFiles(destination, files) {
+async function writeFiles(destination: string, files: Map<string, Buffer>) {
   await mkdir(destination, { mode: 0o700 });
   try {
     for (const [path, bytes] of files) {
@@ -71,19 +73,19 @@ async function writeFiles(destination, files) {
   }
 }
 
-/** @param {string} source @param {string} destination */
-async function exportRemoteAssets(source, destination) {
+async function exportRemoteAssets(source: string, destination: string) {
   const { files, version } = await remoteAssets(source);
   await writeFiles(destination, files);
   return { files: files.size, version };
 }
 
-/** @param {string} source @param {string|undefined} site */
-async function relayFiles(source, site) {
-  /** @type {Map<string,Buffer>} */
-  const files = new Map();
-  /** @param {string} root @param {string} prefix @param {(name:string)=>boolean} [filter] */
-  async function tree(root, prefix, filter = () => true) {
+async function relayFiles(source: string, site?: string) {
+  const files = new Map<string, Buffer>();
+  async function tree(
+    root: string,
+    prefix: string,
+    filter: (name: string) => boolean = () => true,
+  ) {
     for (const entry of (await readdir(root, { withFileTypes: true })).sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
@@ -125,15 +127,23 @@ async function relayFiles(source, site) {
   return { files, version };
 }
 
-/** @param {{source:string,site?:string,destination:string,includeAssets?:boolean}} options */
-async function buildRelayResources({ source, site, destination, includeAssets = true }) {
+async function buildRelayResources({
+  source,
+  site,
+  destination,
+  includeAssets = true,
+}: {
+  source: string;
+  site?: string;
+  destination: string;
+  includeAssets?: boolean;
+}) {
   const { files, version } = await relayFiles(source, includeAssets ? site : undefined);
   await writeFiles(destination, files);
   return { bundleDir: destination, version };
 }
 
-/** @param {{home:string}} options */
-async function prepareRelayResources({ home }) {
+async function prepareRelayResources({ home }: { home: string }) {
   const { source, site } = locations();
   const { files, version } = await relayFiles(source, site);
   const parent = join(home, "relay", "bundles");
@@ -166,8 +176,4 @@ async function prepareRelayResources({ home }) {
   return { bundleDir, version };
 }
 
-module.exports = {
-  buildRelayResources,
-  prepareRelayResources,
-  exportRemoteAssets,
-};
+export { buildRelayResources, prepareRelayResources, exportRemoteAssets };

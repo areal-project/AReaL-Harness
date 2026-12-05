@@ -1,21 +1,25 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("@areal/workbench/core-model-contract");
+import {
+  modelRecord,
+  type CoreItem,
+  type CoreThread,
+  type CoreTurn,
+} from "@areal/workbench/core-model-contract";
+import type { HistoryEntry, HistoryTurn } from "./desktop-contract/conversation-history.cjs";
+
 /**
  * 合并跨页加载的同轮 trace：保留当前实时状态与新增活动，
  * 同时采纳旧页回读时由 Core 把隐藏 ModelContext 锚点修正后的公开 afterItemId。
- * @param {import('@areal/workbench/core-model-contract').CoreTurn['trace']} olderTrace
- * @param {import('@areal/workbench/core-model-contract').CoreTurn['trace']} currentTrace
- * @param {import('@areal/workbench/core-model-contract').CoreItem[]} items
- * @returns {import('@areal/workbench/core-model-contract').CoreTurn['trace']}
  */
-function mergeTurnTrace(olderTrace, currentTrace, items) {
+function mergeTurnTrace(
+  olderTrace: CoreTurn["trace"],
+  currentTrace: CoreTurn["trace"],
+  items: CoreItem[],
+) {
   if (!modelRecord(currentTrace)) return olderTrace;
   if (!modelRecord(olderTrace) || !Array.isArray(olderTrace.activities)) return currentTrace;
   if (!Array.isArray(currentTrace.activities)) return currentTrace;
   const residentIds = new Set(items.map((item) => item.id));
-  /** @type {Map<string, Record<string, unknown>>} */
-  const olderById = new Map();
+  const olderById = new Map<string, Record<string, unknown>>();
   for (const entry of olderTrace.activities) {
     if (modelRecord(entry) && typeof entry.id === "string") olderById.set(entry.id, entry);
   }
@@ -38,13 +42,15 @@ function mergeTurnTrace(olderTrace, currentTrace, items) {
   });
   return changed ? { ...currentTrace, activities } : currentTrace;
 }
-
-/** @param {import('@areal/workbench/core-model-contract').CoreThread} thread @param {Array<Pick<import('./desktop-contract/conversation-history.cjs').HistoryEntry,'sourceTurnId'|'sourceItemId'|'turn'|'item'> & {sourceTurnStatus?:string}>} entries */
-function mergeHistory(thread, entries) {
-  /** @type {Map<string,import('./desktop-contract/conversation-history.cjs').HistoryTurn>} */
-  const turns = new Map();
+export function mergeHistory(
+  thread: CoreThread,
+  entries: (Pick<HistoryEntry, "sourceTurnId" | "sourceItemId" | "turn" | "item"> & {
+    sourceTurnStatus?: string;
+  })[],
+) {
+  const turns = new Map<string, HistoryTurn>();
   for (const entry of entries) {
-    const turn = turns.get(entry.sourceTurnId) ?? {
+    const turn: HistoryTurn = turns.get(entry.sourceTurnId) ?? {
       ...entry.turn,
       id: entry.sourceTurnId,
       status: entry.sourceTurnStatus,
@@ -61,8 +67,7 @@ function mergeHistory(thread, entries) {
     const currentItems = current.items ?? [];
     if (!older) return { ...current, items: currentItems };
     const currentPositions = new Map(currentItems.map((item, index) => [item.id, index]));
-    /** @type {import('@areal/workbench/core-model-contract').CoreItem[]} */
-    const items = [];
+    const items: CoreItem[] = [];
     let position = 0;
     // 重叠条目确定新历史的位置；条目正文及未进入快照的实时尾部沿用当前版本。
     for (const item of older.items) {
@@ -84,8 +89,11 @@ function mergeHistory(thread, entries) {
     turns: [...[...turns.values()].filter((turn) => !shown.has(turn.id)), ...merged],
   };
 }
-/** @param {{pages:Array<{pageId:string,data:import('./desktop-contract/conversation-history.cjs').HistoryEntry[]}>,pageRecords:Array<{id:string,items:Array<{turnId?:string}>}>,baselineFirstItemId?:string}} window */
-function historyGaps(window) {
+export function historyGaps(window: {
+  pages: { pageId: string; data: HistoryEntry[] }[];
+  pageRecords: { id: string; items: { turnId?: string }[] }[];
+  baselineFirstItemId?: string;
+}) {
   const cached = new Map(window.pages.map((page) => [page.pageId, page]));
   const gaps = [];
   let beforeItemId = window.baselineFirstItemId;
@@ -115,9 +123,7 @@ function historyGaps(window) {
   }
   return gaps;
 }
-
-/** @param {Record<string, unknown>} item */
-function parsedCommandResult(item) {
+function parsedCommandResult(item: Record<string, unknown>): Record<string, unknown> {
   if (
     !["run_command", "verify_command", "read_process", "terminate_process"].includes(
       String(item.tool ?? ""),
@@ -136,9 +142,7 @@ function parsedCommandResult(item) {
   }
   return {};
 }
-
-/** @param {Record<string, unknown>} item @param {string | undefined} turnStatus */
-function isOmittedFailedTool(item, turnStatus) {
+function isOmittedFailedTool(item: Record<string, unknown>, turnStatus: string | undefined) {
   if (item.type !== "dynamicToolCall") return false;
   const result = parsedCommandResult(item);
   // 含进程状态的 read_process 隶属对应的 run_command，避免与启动记录重复计失败。
@@ -192,9 +196,7 @@ function isOmittedFailedTool(item, turnStatus) {
   }
   return true;
 }
-
-/** @param {import('./desktop-contract/conversation-history.cjs').HistoryEntry[]} entries */
-function pageTopology(entries) {
+export function pageTopology(entries: HistoryEntry[]) {
   return entries.map(({ sourceTurnId: turnId, sourceItemId: itemId, sourceTurnStatus, item }) => {
     const deferredTool = item.type === "historyDeferred" && item.originalType === "dynamicToolCall";
     const effectiveType = deferredTool ? "dynamicToolCall" : item.type;
@@ -230,7 +232,7 @@ function pageTopology(entries) {
               );
             const reports = Array.isArray(value?.completed) ? value.completed : [value];
             return reports.some(
-              (/** @type {Record<string, unknown>|null} */ report) =>
+              (report: Record<string, unknown> | null) =>
                 typeof report?.threadId === "string" &&
                 !!report.threadId &&
                 report.settled === true &&
@@ -274,5 +276,3 @@ function pageTopology(entries) {
     };
   });
 }
-
-module.exports = { mergeHistory, historyGaps, pageTopology };

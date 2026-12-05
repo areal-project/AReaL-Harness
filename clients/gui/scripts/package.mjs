@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { stageCoreApp } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { parseArgs } from "node:util";
-import relayResources from "./relay-resources.cjs";
+import { buildRelayResources } from "./relay-resources.mts";
 import { signLocalMacOSApp } from "./macos-signing-paths.mjs";
 import { checkIcon } from "./macos-icon.mjs";
 const gui = fileURLToPath(new URL("..", import.meta.url));
@@ -171,6 +171,7 @@ try {
   const guiOutputs = [
     "renderer/dist",
     "packages/ui/dist",
+    "packages/workbench/dist",
     "packages/browser-automation/dist",
     "packages/browser-data/dist",
     "app/src/core/snapshots/build",
@@ -262,7 +263,7 @@ try {
         );
       const icon = await checkIcon();
       const { build, Platform, Arch } = require("electron-builder");
-      const relayBundle = await relayResources.buildRelayResources({
+      const relayBundle = await buildRelayResources({
         source: join(root, "services/remote-relay"),
         site: join(gui, "renderer/dist"),
         destination: join(output, "areal-relay"),

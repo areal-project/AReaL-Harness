@@ -19,13 +19,14 @@
       "default": "./client/desktop-contract/plugin-store.cjs"
     },
     "./model-selection": {
-      "import": "./client/model-selection.js",
-      "require": "./client/model-selection.cjs"
+      "types": "./client/model-selection.ts",
+      "browser": "./client/model-selection.ts",
+      "default": "./dist/model-selection.js"
     },
     "./history-projection": {
-      "types": "./client/history-projection.cjs",
-      "import": "./client/history-projection.js",
-      "require": "./client/history-projection.cjs"
+      "types": "./client/history-projection.ts",
+      "browser": "./client/history-projection.ts",
+      "default": "./dist/history-projection.js"
     },
     "./core-model": "./client/core-model.js",
     "./core-panels": "./client/core-panels.js",
@@ -120,5 +121,11 @@
   "dependencies": {
     "@modelcontextprotocol/core": "2.3.0",
     "pkijs": "3.4.1"
+  },
+  "scripts": {
+    "build": "esbuild client/history-projection.ts client/model-selection.ts --outdir=dist --format=esm --target=node22"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }

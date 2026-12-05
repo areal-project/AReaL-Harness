@@ -1,5 +1,8 @@
-// @ts-check
-"use strict";
+import type { BrowserToolInput, WaitParameters } from "./host-tool-types.js";
+
+function browserAutomation(): typeof import("@areal/browser-automation") {
+  return require("@areal/browser-automation");
+}
 
 const definition = Object.freeze({
   name: "browser_v1",
@@ -16,8 +19,7 @@ const definition = Object.freeze({
   },
 });
 
-/** @param {Record<string, unknown>} parameters */
-function validWait(parameters) {
+function validWait(parameters: Record<string, unknown>) {
   if (!integer(parameters.timeoutMs) || parameters.timeoutMs < 1 || parameters.timeoutMs > 30000)
     return false;
   const condition = parameters.condition;
@@ -45,18 +47,15 @@ function validWait(parameters) {
     condition.name.length <= 256
   );
 }
-/** @param {import('@areal/browser-automation/host-tool-types').WaitParameters} parameters
- * @returns {{kind:'wait',timeoutMs:number,condition?:import('@areal/browser-automation/host-tool-types').WaitCondition}} */
-function waitAction(parameters) {
+function waitAction(parameters: WaitParameters) {
   return {
-    kind: "wait",
+    kind: "wait" as const,
     timeoutMs: parameters.timeoutMs,
     ...(parameters.condition === undefined ? {} : { condition: parameters.condition }),
   };
 }
 
-/** @param {unknown} value @returns {value is import('@areal/browser-automation/host-tool-types').BrowserToolInput} */
-function validToolInput(value) {
+function validToolInput(value: unknown): value is BrowserToolInput {
   if (
     !record(value) ||
     Object.keys(value).some((key) => !["operation", "parameters"].includes(key)) ||
@@ -73,7 +72,7 @@ function validToolInput(value) {
     )
       return false;
     try {
-      require("@areal/browser-automation").validateBrowserCommand(value.parameters.command);
+      browserAutomation().validateBrowserCommand(value.parameters.command);
       return true;
     } catch {
       return false;
@@ -201,8 +200,8 @@ function validToolInput(value) {
       return false;
     const action = value.parameters.action;
     if (!record(action) || typeof action.kind !== "string") return false;
-    /** @param {string} key */
-    const coordinate = (key) => integer(action[key]) && action[key] >= 0 && action[key] <= 4096;
+    const coordinate = (key: string) =>
+      integer(action[key]) && action[key] >= 0 && action[key] <= 4096;
     const key = () =>
       typeof action.key === "string" &&
       /^(Enter|Tab|Escape|Backspace|Arrow(Up|Down|Left|Right))$/.test(action.key);
@@ -286,13 +285,10 @@ function validToolInput(value) {
   );
 }
 
-/** @param {string | undefined} topic */
-function describeCommands(topic) {
-  const { commandSchema, ...summary } =
-    require("@areal/browser-automation").describeBrowserCommands();
+function describeCommands(topic?: string) {
+  const { commandSchema, ...summary } = browserAutomation().describeBrowserCommands();
   const methods = commandSchema.oneOf ?? [];
-  /** @param {string} name */
-  const methodSchema = (name) =>
+  const methodSchema = (name: string) =>
     methods.find((schema) => {
       if (typeof schema !== "object") return false;
       const method = schema.properties?.method;
@@ -337,17 +333,14 @@ function describeCommands(topic) {
   };
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function record(value) {
+function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-/** @param {unknown} value @returns {value is number} */
-function integer(value) {
+function integer(value: unknown): value is number {
   return Number.isSafeInteger(value);
 }
 
-/** @param {string} code @param {string} message */
-function failure(code, message) {
+function failure(code: string, message: string) {
   return {
     success: false,
     contentItems: [{ type: "inputText", text: `${code}: ${message}` }],
@@ -355,8 +348,7 @@ function failure(code, message) {
   };
 }
 
-/** @param {unknown} value */
-function success(value) {
+function success(value: unknown) {
   return { success: true, contentItems: [{ type: "inputText", text: JSON.stringify(value) }] };
 }
 
@@ -457,7 +449,7 @@ const interactionGuidance = {
   },
 };
 
-module.exports = {
+export {
   interactionGuidance,
   discoveryGuidance,
   definition,
@@ -469,15 +461,12 @@ module.exports = {
   unconfirmed,
 };
 
-/** @param {string[]} choices @param {unknown} value @returns {value is string} */
-function oneOf(choices, value) {
+function oneOf(choices: string[], value: unknown): value is string {
   return typeof value === "string" && choices.includes(value);
 }
 
-/** 保留 UNKNOWN 和批量已确认前缀，让 Core 继续沿原人工核对屏障结算。
- * @param {string} operation @param {unknown} reason @param {Record<string,unknown>} [result]
- */
-function unconfirmed(operation, reason, result = {}) {
+// 保留 UNKNOWN 和批量已确认前缀，让 Core 继续沿原人工核对屏障结算。
+function unconfirmed(operation: string, reason: unknown, result: Record<string, unknown> = {}) {
   const batch = operation === "runBatch";
   return {
     success: false,

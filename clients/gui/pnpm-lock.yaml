@@ -299,6 +299,10 @@ importers:
       pkijs:
         specifier: 3.4.1
         version: 3.4.1
+    devDependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
 
   packages/workspace-git:
     dependencies:

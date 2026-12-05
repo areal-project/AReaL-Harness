@@ -169,9 +169,26 @@ export default defineConfig({
           output: [{ pattern: "packages/browser-data/dist/**", base: "workspace" }],
         },
       },
+      "workbench-build": {
+        command: "pnpm run build",
+        cwd: "packages/workbench",
+        cache: {
+          input: [
+            { pattern: "packages/workbench/client/*.ts", base: "workspace" },
+            { pattern: "packages/workbench/package.json", base: "workspace" },
+            { pattern: "pnpm-lock.yaml", base: "workspace" },
+          ],
+          output: [{ pattern: "packages/workbench/dist/**", base: "workspace" }],
+        },
+      },
       "desktop-build": {
         command: 'node -e ""',
-        dependsOn: ["browser-automation-build", "browser-data-build", "snapshots-build"],
+        dependsOn: [
+          "workbench-build",
+          "browser-automation-build",
+          "browser-data-build",
+          "snapshots-build",
+        ],
         cache: false,
       },
       "snapshots-build": {
