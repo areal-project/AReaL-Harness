@@ -1,5 +1,9 @@
 import { makeTempDir } from "./support/temp.mjs";
-import { fixtureWorkbench, until as waitFor } from "./support/desktop-fixture.mjs";
+import {
+  chooseFixtureProject,
+  fixtureWorkbench,
+  until as waitFor,
+} from "./support/desktop-fixture.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
 // 真实 Electron / Desktop adapter / Core；模型响应确定化，所有状态与权限来自生产路径。
 import assert from "node:assert/strict";
@@ -1073,7 +1077,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     BrowserWindow.getAllWindows()[0].setSize(1488, 1056);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   pid = (
     await until(
       async () => (await snapshot()).projects.find((p) => p.root === workspace),

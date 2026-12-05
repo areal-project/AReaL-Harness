@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -171,7 +172,7 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, workspace);
-  const projectId = await page.evaluate(() => window.arealDesktop.chooseProject());
+  const projectId = await chooseFixtureProject(page);
   const connection = await page.evaluate(
     (projectId) => window.arealDesktop.command("connect", { projectId }),
     projectId,
@@ -197,7 +198,7 @@ try {
     "Settings export uses real Electron IPC and excludes raw log and credential sentinels",
   );
   const invalid = await page.evaluate(() =>
-    window.arealDesktop.command("exportDiagnostics", { path: "/forbidden" }),
+    window.arealDesktop.exportDiagnostics({ path: "/forbidden" }),
   );
   assert.equal(invalid.ok, false);
   assert.equal(invalid.error.code, "INVALID_DESKTOP_REQUEST");

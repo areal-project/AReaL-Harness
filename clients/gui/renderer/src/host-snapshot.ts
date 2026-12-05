@@ -10,7 +10,7 @@ import type {
 } from "@areal/client";
 import { mergeHistory, historyGaps } from "@areal/workbench/history-projection";
 import type { ReadingAnchor } from "./readingViews.js";
-import type { PlatformServices, Snapshot } from "./services.js";
+import type { NativeServices, Snapshot } from "./services.js";
 import type { Observation, HistoryPage, HistoryEntry, PageRecord } from "./host-services.js";
 
 export function closedSidePublisher(
@@ -314,7 +314,7 @@ export function configurationIdentity(configuration: unknown) {
 
 export function createHostSnapshotProjector(
   client: HostClient,
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   options: HostClientOptions & { preferredSourceId?: string },
   ids: Map<string, string>,
   threadTargets: Map<string, string>,

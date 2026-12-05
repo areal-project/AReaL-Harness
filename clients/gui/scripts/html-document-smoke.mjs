@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -270,7 +271,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () => (await snapshot()).projects.find((p) => p.root === workspace),
     "project",

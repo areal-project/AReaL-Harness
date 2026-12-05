@@ -40,6 +40,7 @@ import {
 import { pageTopology } from "@areal/workbench/history-projection";
 import { hostCommandError, isFileOpenTargets } from "./desktop-response.js";
 import {
+  chooseHostProject,
   createWorkbenchRoutes,
   hostDesktopCommand,
   jsonObject,
@@ -52,7 +53,6 @@ import {
 import { createHostBots } from "./host-bots.js";
 import { createWatchedHistory } from "./host-watched-history.js";
 import {
-  chooseHostProject,
   readAttentionDetail,
   refreshInspections,
   reviewToken,
@@ -60,6 +60,7 @@ import {
 } from "./host-auxiliary-reads.js";
 import type {
   CommandParams,
+  NativeServices,
   PlatformServices,
   PlatformReadServices,
   Snapshot,
@@ -88,7 +89,7 @@ export function disposeHostReadServices(services: PlatformServices | undefined) 
 }
 
 export function createHostReadServices(
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   options: Omit<HostClientOptions, "writes"> & {
     preferredSourceId?: string;
   },
@@ -1396,7 +1397,6 @@ export function createHostReadServices(
   };
   const result: PlatformServices = {
     ...(desktop ?? {
-      chooseProject: (pick) => chooseHostProject(client, pick),
       theme: async (id) => {
         selectedThemeId = id || "system";
         return resolveBrowserTheme(selectedThemeId);
@@ -1411,6 +1411,8 @@ export function createHostReadServices(
       },
       preview: unavailable,
     }),
+    chooseProject: (pick) =>
+      chooseHostProject(client, desktop?.pickProjectDirectory ?? pick, librarySourceId),
     ...(nativeFileOpen && {
       async fileOpen(request) {
         if (request.operation !== "setDefault") return nativeFileOpen(request);

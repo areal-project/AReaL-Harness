@@ -13,7 +13,7 @@ test("command declarations distinguish mixed reads, subscriptions and recoverabl
     ["manage", "pluginSubmission", "read"],
     ["side", "context", "read"],
     ["resources", "skillRead", "read"],
-    ["providers", "revealKey", "read"],
+    ["manage", "pluginArchiveImport", "mutation"],
     ["library", "readThread", "mutation"],
   ])
     assert.equal(

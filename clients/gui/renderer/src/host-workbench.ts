@@ -1,5 +1,5 @@
 import type { HostClient, JsonObject } from "@areal/client";
-import type { PlatformServices } from "./services.js";
+import type { NativeServices, PickBrowserProject, PlatformServices } from "./services.js";
 import { hostPluginStoreParams, isLibraryState, pluginStoreOperation } from "./services.js";
 import { modelServiceObserved } from "./host-auxiliary-reads.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
@@ -159,7 +159,7 @@ type ClosedSide = { projectId: string; threadId: string; requestId: string };
 /** 窗口仅结算原 Host 连接创建的 Side，重连后不能以新连接冒充原 owner。 */
 export function windowSideOwnership(
   client: HostClient,
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   hostReady: () => boolean,
   run: Run,
   host: Run,
@@ -280,7 +280,7 @@ export function windowSideOwnership(
 
 export function desktopWindowCommand(
   client: HostClient,
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   hostCommand: PlatformServices["command"],
   sourceId: () => string | undefined,
   publishClosed: (closed: ClosedSide[]) => void,
@@ -326,19 +326,13 @@ export function openingAuthorization(run: Run, open: (url: string) => Promise<vo
   };
 }
 
-/**
- * 桌面窗口里这些后台操作仍走 Main：要系统文件框、系统权限或桌面持有的终端会话（desktopOperations），
- * 以及还由 Main 处理的过渡命令（mainCommands）。两份清单都在 shell-capabilities.cjs，由测试对齐。
- */
+/** 本机终端会话仍由桌面窗口持有。 */
 export function desktopKeepsCommand(name: string, params: Record<string, unknown>) {
-  const operation = String(params.operation ?? "");
-  if (name === "providers") return operation === "revealKey";
-  if (name === "manage")
-    return (
-      operation.startsWith("process") ||
-      ["pluginArchivePick", "pluginArchiveImport"].includes(operation)
-    );
-  return false;
+  return (
+    name === "manage" &&
+    typeof params.operation === "string" &&
+    params.operation.startsWith("process")
+  );
 }
 
 const ACTIVITY_MS = 5000;
@@ -366,6 +360,71 @@ export function outcomeUnknown(error: unknown) {
   const failure = error as { submissionUnknown?: unknown; code?: unknown };
   if (typeof failure.submissionUnknown === "boolean") return failure.submissionUnknown;
   return typeof failure.code !== "string" || failure.code === "SUBMISSION_UNKNOWN";
+}
+
+/** 系统选择框和网页路径输入共用同一 Host 登记及回执核对。 */
+export async function chooseHostProject(
+  client: HostClient,
+  pick: PickBrowserProject,
+  sourceId?: string,
+) {
+  const owner = client.snapshot();
+  if (owner.connection !== "ready" || !client.writable("worktree.project.add"))
+    throw new Error("当前连接无法登记项目");
+  const original = () => {
+    const current = client.snapshot();
+    if (
+      current.connection !== "ready" ||
+      current.identity.connectionId !== owner.identity.connectionId ||
+      current.identity.hostGeneration !== owner.identity.hostGeneration ||
+      current.identity.gatewayGeneration !== owner.identity.gatewayGeneration ||
+      current.identity.hostId !== owner.identity.hostId
+    )
+      throw Object.assign(new Error("原项目登记连接已变更"), { code: "RESYNC_REQUIRED" });
+  };
+  return pick(async (root) => {
+    original();
+    let reply: unknown;
+    try {
+      reply = await client.workbench("worktree.project.add", {
+        root,
+        ...(sourceId && { sourceId }),
+      });
+    } catch (error) {
+      original();
+      // 仅从原目录的新鲜登记确认丢失的回执；明确拒绝不以已有目录冒充成功。
+      if (!outcomeUnknown(error)) throw error;
+      await client.refreshShell();
+      original();
+      const shell = client.readsSnapshot().shell;
+      if (shell.state === "fresh" && sourceId) {
+        const { projects, navigation } = shell.value.snapshot;
+        const matches = projects.filter((row) => row.workspace === root);
+        const bindings = navigation?.find((row) => row.sourceId === sourceId)?.bindings ?? [];
+        const ids = new Set([
+          ...matches.flatMap((row) =>
+            row.alias?.sourceId === sourceId ? [row.alias.projectId] : [],
+          ),
+          ...bindings
+            .filter((binding) => matches.some((row) => row.projectId === binding.projectId))
+            .map((binding) => binding.alias),
+        ]);
+        const [id] = ids;
+        if (ids.size === 1 && /^[a-f0-9]{24}$/.test(id)) return id;
+      }
+      throw error;
+    }
+    original();
+    if (
+      !object(reply) ||
+      typeof reply.projectId !== "string" ||
+      !/^[a-f0-9]{24}$/.test(reply.projectId)
+    )
+      throw new Error("项目登记结果无效");
+    await client.refreshShell();
+    original();
+    return reply.projectId;
+  });
 }
 
 /** 插件库写入由 Host 直接完成；没有回执时界面重读登记核对，不重放。 */
@@ -407,7 +466,7 @@ async function acceptedCommand(client: HostClient, method: string, payload: unkn
  */
 export function createWorkbenchRoutes(
   client: HostClient,
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   events: Pick<Window, "addEventListener"> | undefined,
   document: Document | undefined,
   source: () => string | undefined,
@@ -556,7 +615,7 @@ export function createWorkbenchRoutes(
         }
       }
 
-      if (name === "library" && !desktopKeepsCommand(name, params)) {
+      if (name === "library") {
         if (!client.writable("library.command"))
           throw backendUnavailable("资料库服务尚未就绪，请稍后再试");
         backendReady();
@@ -602,7 +661,7 @@ export function createWorkbenchRoutes(
 
 export function hostPlatformCapabilities(
   client: HostClient,
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   librarySourceId: string | undefined,
 ): PlatformServices["capabilities"] {
   const available = (method: string) => !!librarySourceId && client.writable(method);

@@ -78,6 +78,9 @@ const fixture = Object.assign(window, {
 });
 localStorage.setItem("areal-gui:project", project.id);
 localStorage.removeItem("areal-gui:thread:" + project.id);
+const unexpectedShell = async () => {
+  throw new Error("Unexpected shell operation");
+};
 const bridge: DesktopBridge = {
   snapshot: async () => structuredClone(snapshot),
   nativeState: async () => structuredClone(snapshot),
@@ -98,7 +101,12 @@ const bridge: DesktopBridge = {
   updateState: async () => ({ state: "idle" }),
   downloadUpdate: async () => ({ state: "idle" }),
   recoverUpdateResources: async () => ({ state: "idle" }),
-  chooseProject: async () => null,
+  chooseProjectDirectory: async () => null,
+  bugReport: unexpectedShell,
+  browserData: unexpectedShell,
+  exportDiagnostics: unexpectedShell,
+  revealProviderKey: unexpectedShell,
+  pluginArchive: unexpectedShell,
   chooseProjectlessDirectory: async () => null,
   chooseTaskDirectory: async () => null,
   fileOpen: async () => null,

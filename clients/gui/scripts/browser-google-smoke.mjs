@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -375,7 +376,7 @@ try {
       args.at(-1)?.title === "允许本地开发站点" ? { response: 1 } : original(...args);
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () => (await state()).projects.find((p) => p.root === workspace),
     "project ready",

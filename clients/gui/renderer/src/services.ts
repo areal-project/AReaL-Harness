@@ -233,7 +233,11 @@ export type PickBrowserProject = (
   register: (root: string) => Promise<string>,
 ) => Promise<string | null>;
 
+export type NativeServices = Omit<PlatformServices, "chooseProject">;
+
 export interface PlatformServices {
+  pickProjectDirectory?: PickBrowserProject;
+  shell?: import("./desktop-services.js").ShellBridge;
   capabilities?: {
     mutations: boolean;
     conversationSubmit?: boolean;
@@ -380,6 +384,12 @@ async function executeCall<N extends CommandName, P extends CommandParams<N>>(
   params: P,
 ): Promise<CommandResponse<N, P>> {
   const contract: typeof import("./desktop-services.js") = await import("./desktop-services.js");
+  const shell = contract.shellOperation(name, params);
+  if (shell) {
+    if (!services.shell)
+      throw Object.assign(new Error("此功能需要桌面应用"), { code: "CAPABILITY_UNAVAILABLE" });
+    return (await contract.callShell(services.shell, shell, name, params)) as CommandResponse<N, P>;
+  }
   await contract.validateCommand(name, params);
   const routed = await services.workbench?.call(name, params as Record<string, unknown>);
   if (routed) {

@@ -16,7 +16,7 @@ const recoverable = Object.freeze({ effect: "mutation", requestId: "requestId" }
 /** @param {CommandEffect} semantics @param {string} names */
 const operations = (semantics, names) =>
   Object.fromEntries(names.split(" ").map((name) => [name, semantics]));
-/** @satisfies {Record<keyof Requests,readonly ['main'|'service','app'|'project'|'thread',CommandEffect|Record<string,CommandEffect>]>} */
+/** @satisfies {Record<Exclude<keyof Requests,"browserData"|"bugReport"|"exportDiagnostics">,readonly ['main'|'service','app'|'project'|'thread',CommandEffect|Record<string,CommandEffect>]>} */
 const commandDefinitions = Object.freeze({
   recovery: [
     "service",
@@ -81,11 +81,11 @@ const commandDefinitions = Object.freeze({
       ...operations(subscription, "taskWatch taskUnwatch"),
       ...operations(
         recoverable,
-        "pluginUserConfigSave pluginDevelopmentLink pluginDevelopmentUnlink pluginArchiveImport pluginHooksConfigure hookAcknowledge pluginAuthConfigure pluginConnection pluginComponentConfigure pluginSetup providerSave providerRemove archive unarchive processCloseStdin processStart processWrite processResize processTerminate goalCreate goalUpdate goalPause goalResume goalClear workgroupStart workflowStart workgroupRevise agentSpawn taskCreate taskUpdate taskRunNow taskPause taskResume taskStopRun taskResumeRun taskCancel taskDelete taskReply taskDraftSend",
+        "pluginUserConfigSave pluginDevelopmentLink pluginDevelopmentUnlink pluginHooksConfigure hookAcknowledge pluginAuthConfigure pluginConnection pluginComponentConfigure pluginSetup providerSave providerRemove archive unarchive processCloseStdin processStart processWrite processResize processTerminate goalCreate goalUpdate goalPause goalResume goalClear workgroupStart workflowStart workgroupRevise agentSpawn taskCreate taskUpdate taskRunNow taskPause taskResume taskStopRun taskResumeRun taskCancel taskDelete taskReply taskDraftSend",
       ),
       ...operations(
         mutation,
-        "pluginInstall pluginUninstall pluginResolve pluginConfigure marketplaceAdd marketplaceAddGit marketplaceRemove marketplaceUpdate mcpSave pluginArchivePick pluginAuth pluginAuthCredential mcpExtensionCall executionCancel executionApply serverDrain serverGc workgroupApplyArtifact workgroupCancel closeResources planUpdate toolAcknowledge contextCompact permissionsForget providerProbe taskDraftConfirm",
+        "pluginInstall pluginUninstall pluginResolve pluginConfigure marketplaceAdd marketplaceAddGit marketplaceRemove marketplaceUpdate mcpSave pluginAuth pluginAuthCredential mcpExtensionCall executionCancel executionApply serverDrain serverGc workgroupApplyArtifact workgroupCancel closeResources planUpdate toolAcknowledge contextCompact permissionsForget providerProbe taskDraftConfirm",
       ),
       taskDraftStart: { effect: "mutation", requestId: "draftId" },
     },
@@ -116,7 +116,7 @@ const commandDefinitions = Object.freeze({
     "service",
     "app",
     {
-      ...operations(read, "list revealKey discover"),
+      ...operations(read, "list discover"),
       ...operations(
         mutation,
         "probe apply save saveAndApply removeAndApply defaultAndApply remove default authorizeStorage resetStorage",
@@ -162,22 +162,13 @@ const commandDefinitions = Object.freeze({
   serviceStatus: ["main", "app", read],
   stopService: ["main", "app", mutation],
   recoverResources: ["main", "app", mutation],
-  browserData: [
-    "main",
-    "app",
-    { status: read, ...operations(mutation, "importChrome clearCache clearAll") },
-  ],
-  bugReport: [
-    "main",
-    "app",
-    { prepare: read, list: read, read, save: mutation, delete: mutation, export: read },
-  ],
-  exportDiagnostics: ["main", "app", read],
   connectService: ["main", "app", subscription],
   remoteControl: ["service", "app", mutation],
 });
 /** @param {string} name @param {Record<string,unknown>} request @returns {CommandEffect} */
 function commandSemantics(name, request) {
+  // Main 消费原生选择票据后仍借后台提交导入；界面不得通过通用 IPC 提交路径。
+  if (name === "manage" && request.operation === "pluginArchiveImport") return recoverable;
   const definition = commandDefinitions[/** @type {CommandName} */ (name)];
   if (!definition) invalid();
   const declared = /** @type {CommandEffect|Record<string,CommandEffect>} */ (definition[2]);
@@ -277,9 +268,8 @@ function desktopError(error) {
 }
 
 /** A malformed response does not establish whether a write was admitted. */
-/** @param {string} name @param {Record<string,unknown>} params @param {unknown} cause */
-function commandResponseError(name, params, cause) {
-  const semantics = commandSemantics(name, params);
+/** @param {string} name @param {Record<string,unknown>} params @param {unknown} cause @param {CommandEffect} [semantics] */
+function commandResponseError(name, params, cause, semantics = commandSemantics(name, params)) {
   const write = semantics.effect === "mutation";
   const requestId = semantics.requestId ? params[semantics.requestId] : undefined;
   return Object.assign(new Error("Invalid Desktop command response", { cause }), {

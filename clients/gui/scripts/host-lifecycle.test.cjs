@@ -2997,3 +2997,86 @@ test("Host-managed waiting leaves idle admission with the running generation", a
   backend.scheduleIdleUpdate();
   assert.equal(backend.idleUpdateTimer, undefined);
 });
+
+test("named shell handlers authorize the sender and import only the selected project archive once", async (t) => {
+  const {
+    registerDesktopIpcHandlers,
+  } = require("../app/src/core/generated/desktop-ipc-handlers.cjs");
+  const { symlink } = require("node:fs/promises");
+  const root = await trackedMkdtemp(join(require("node:os").tmpdir(), "areal-shell-ipc-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const link = join(root, "selected");
+  await symlink(root, link);
+  const handlers = new Map();
+  const owner = {};
+  let selected = link;
+  const writes = [];
+  registerDesktopIpcHandlers({
+    handleDesktopIpc: (channel, fn) => handlers.set(channel, fn),
+    onDesktopIpc() {},
+    nativeTheme: { on() {} },
+    diagnostics: { record() {} },
+    windowController: {
+      trusted(event) {
+        assert.equal(event, owner);
+      },
+    },
+    showOpenDialog: async () => ({ canceled: !selected, filePaths: selected ? [selected] : [] }),
+    serviceBackend: {
+      snapshot: () => ({ projects: [{ id: "original" }, { id: "other" }] }),
+      command: async (name, request) => {
+        writes.push({ name, request });
+        return { id: "imported" };
+      },
+    },
+  });
+  for (const channel of [
+    "choose-project-directory",
+    "bug-report",
+    "browser-data",
+    "export-diagnostics",
+    "reveal-provider-key",
+    "plugin-archive",
+  ]) {
+    await assert.rejects(handlers.get(`areal-core:${channel}`)({}, {}), assert.AssertionError);
+  }
+  const directory = handlers.get("areal-core:choose-project-directory");
+  assert.equal(await directory(owner), await realpath(root));
+  selected = null;
+  assert.equal(await directory(owner), null);
+  const archive = handlers.get("areal-core:plugin-archive");
+  const pick = { projectId: "original", operation: "pluginArchivePick" };
+  assert.deepEqual(await archive(owner, pick), { ok: true, value: { canceled: true } });
+  selected = join(root, "chosen.zip");
+  const selection = await archive(owner, pick);
+  const request = {
+    operation: "pluginArchiveImport",
+    projectId: "original",
+    selectionToken: selection.value.selectionToken,
+    expectedRevision: 7,
+    requestId: "original-request",
+  };
+  assert.equal((await archive(owner, { ...request, projectId: "other" })).ok, false);
+  assert.equal((await archive(owner, { ...request, path: "/injected" })).ok, false);
+  assert.equal((await archive(owner, request)).ok, true);
+  assert.equal((await archive(owner, request)).ok, false);
+  const expiring = await archive(owner, pick);
+  const expiredAt = Date.now() + 600001;
+  t.mock.method(Date, "now", () => expiredAt);
+  assert.equal(
+    (await archive(owner, { ...request, selectionToken: expiring.value.selectionToken })).ok,
+    false,
+  );
+  assert.deepEqual(writes, [
+    {
+      name: "manage",
+      request: {
+        operation: request.operation,
+        projectId: request.projectId,
+        expectedRevision: 7,
+        requestId: "original-request",
+        path: selected,
+      },
+    },
+  ]);
+});

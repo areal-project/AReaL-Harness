@@ -182,12 +182,14 @@ test("native TypeScript rejects wrong invoke arity and keeps raw replies unknown
     assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
     const rejected = compile(
       valid +
-        'await invoke("areal-core:command", "list");\n(await invoke("areal-core:snapshot")).projects;\n',
+        'await invoke("areal-core:command", "list");\n(await invoke("areal-core:snapshot")).projects;\nawait invoke("areal-core:bug-report");\nawait invoke("areal-core:choose-project");\n',
     );
     assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
     assert.match(rejected.stdout, /fixture\.mts\(5,7\): error TS2554/);
     assert.match(rejected.stdout, /fixture\.mts\(6,1\): error TS2571/);
-    assert.equal(rejected.stdout.trim().split("\n").length, 2, rejected.stdout);
+    assert.match(rejected.stdout, /fixture\.mts\(7,7\): error TS2554/);
+    assert.match(rejected.stdout, /fixture\.mts\(8,\d+\): error TS2345/);
+    assert.equal(rejected.stdout.trim().split("\n").length, 4, rejected.stdout);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

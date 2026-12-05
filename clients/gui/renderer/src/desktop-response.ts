@@ -152,7 +152,7 @@ export const readTheme = (value: unknown) =>
     .parse(value);
 export const readInstallation = (value: unknown) =>
   z.object({ started: z.boolean(), message: z.string().optional() }).parse(value);
-export const readProject = (value: unknown) => z.string().nullable().parse(value);
+export const readProjectDirectory = (value: unknown) => z.string().min(1).nullable().parse(value);
 export const readTaskDirectory = (value: unknown) =>
   z.object({ cwd: z.string() }).nullable().parse(value);
 export const readProjectlessDirectory = (value: unknown) =>

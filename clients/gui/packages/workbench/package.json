@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./shell-ipc": "./client/shell-ipc.ts",
     "./desktop-contract": {
       "import": "./client/desktop-contract.js",
       "require": "./client/desktop-contract.cjs"

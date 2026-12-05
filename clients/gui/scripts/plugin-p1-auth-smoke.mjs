@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 // Actual Electron/Main/Core API-key acceptance. Run serially against the built candidate.
 // Planned failures, recorded before fixture/driver implementation:
@@ -348,7 +349,7 @@ try {
     dialog.showMessageBox = async () => ({ response: 1 });
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   await createProjectConversation(page, "workspace");
   const ready = await poll(
     state,

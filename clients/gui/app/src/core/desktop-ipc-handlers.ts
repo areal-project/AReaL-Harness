@@ -1,3 +1,5 @@
+import { readShellRequest } from "../../../packages/workbench/client/shell-ipc.js";
+import type { ShellRequests } from "../../../packages/workbench/client/shell-ipc.js";
 import type {
   App,
   MessageBoxOptions,
@@ -263,7 +265,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       sendDesktopEvent(window.webContents, "areal-core:theme-changed", getTheme());
   });
 
-  handleDesktopIpc("areal-core:choose-project", async (event) => {
+  handleDesktopIpc("areal-core:choose-project-directory", async (event) => {
     trusted(event);
     const result = await showOpenDialog({
       title: nativeText("picker.project"),
@@ -271,8 +273,9 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     });
     if (result.canceled) return null;
     const path = await realpath(result.filePaths[0]);
+    if (!(await stat(path)).isDirectory()) throw new Error(nativeText("picker.existingDirectory"));
     trusted(event);
-    return serviceBackend.addProject(path);
+    return path;
   });
 
   handleDesktopIpc("areal-core:choose-task-directory", async (event) => {
@@ -336,6 +339,91 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     choose: (options) => showOpenDialog(options),
   });
 
+  function shellHandler<N extends keyof ShellRequests>(
+    name: N,
+    run: (params: ShellRequests[N], authorize: () => void) => Promise<unknown>,
+  ) {
+    return async (event: Electron.IpcMainInvokeEvent, raw: unknown) => {
+      const authorize = () => trusted(event);
+      authorize();
+      const started = performance.now();
+      let outcome: "ok" | "failed" = "failed";
+      try {
+        const value = await run(readShellRequest(name, raw), authorize);
+        authorize();
+        outcome = "ok";
+        return { ok: true, value };
+      } catch (error) {
+        return { ok: false, error: desktopError(error) };
+      } finally {
+        diagnostics.record({
+          type: "command-complete",
+          command: name,
+          outcome,
+          durationMs: Math.round(performance.now() - started),
+        });
+      }
+    };
+  }
+  handleDesktopIpc(
+    "areal-core:bug-report",
+    shellHandler("bugReport", async (params, authorize) => {
+      if (params.operation !== "export") return bugReports.command(params);
+      const report = await bugReports.read(params.id);
+      const result = await showSaveDialog({
+        defaultPath: `areal-bug-${report.id}.json`,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      authorize();
+      if (result.canceled || !result.filePath) return { canceled: true };
+      await (require("../bug-reports.cjs") as typeof import("./bug-reports.cjs")).exportReport(
+        result.filePath,
+        report,
+      );
+      return { path: result.filePath };
+    }),
+  );
+  handleDesktopIpc(
+    "areal-core:browser-data",
+    shellHandler("browserData", async (params) => {
+      const preview = getPreview();
+      if (!preview) throw new Error(nativeText("browser.previewUnavailable"));
+      return preview.browserData(params.operation, {
+        importChrome: (options) =>
+          (
+            require("@areal/browser-data") as typeof import("@areal/browser-data")
+          ).importChromeBrowserData({
+            ...options,
+            logger: console,
+          }),
+      });
+    }),
+  );
+  handleDesktopIpc(
+    "areal-core:export-diagnostics",
+    shellHandler("exportDiagnostics", exportDiagnostics),
+  );
+  handleDesktopIpc(
+    "areal-core:reveal-provider-key",
+    shellHandler("revealProviderKey", async (params, authorize) => {
+      return (
+        require("../../ipc/generated/provider-key.cjs") as typeof import("../ipc/provider-key.js")
+      ).revealProviderKey(
+        {
+          home: cfg.serviceOptions(app).hostHome,
+          binary: cfg.serviceOptions(app).binary,
+          profile: app.getPath("userData"),
+          trusted: authorize,
+        },
+        params,
+      );
+    }),
+  );
+  handleDesktopIpc(
+    "areal-core:plugin-archive",
+    shellHandler("pluginArchive", (params, authorize) => pluginArchives.command(params, authorize)),
+  );
+
   handleDesktopIpc("areal-core:command", async (event, rawName, rawParams) => {
     trusted(event);
     const started = performance.now();
@@ -345,66 +433,12 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       const { name, request: params } = readCommandInvocation(rawName, rawParams, {
         serviceOnly: false,
       });
-      if (name === "bugReport") {
-        if (params.operation !== "export")
-          return { ok: true, value: await bugReports.command(params) };
-        const report = await bugReports.read(params.id);
-        const result = await showSaveDialog({
-          defaultPath: `areal-bug-${report.id}.json`,
-          filters: [{ name: "JSON", extensions: ["json"] }],
-        });
-        trusted(event);
-        if (result.canceled || !result.filePath) return { ok: true, value: { canceled: true } };
-        await (require("../bug-reports.cjs") as typeof import("./bug-reports.cjs")).exportReport(
-          result.filePath,
-          report,
-        );
-        return { ok: true, value: { path: result.filePath } };
-      }
-      if (name === "browserData") {
-        const preview = getPreview();
-        if (!preview) throw new Error(nativeText("browser.previewUnavailable"));
-        const value = await preview.browserData(params.operation, {
-          importChrome: (options) =>
-            (
-              require("@areal/browser-data") as typeof import("@areal/browser-data")
-            ).importChromeBrowserData({
-              ...options,
-              logger: console,
-            }),
-        });
-        trusted(event);
-        return { ok: true, value };
-      }
-      if (name === "providers" && params.operation === "revealKey") {
-        const value = await (
-          require("../../ipc/generated/provider-key.cjs") as typeof import("../ipc/provider-key.js")
-        ).revealProviderKey(
-          {
-            home: cfg.serviceOptions(app).hostHome,
-            binary: cfg.serviceOptions(app).binary,
-            profile: app.getPath("userData"),
-            trusted: () => trusted(event),
-          },
-          params,
-        );
-        return { ok: true, value };
-      }
       // 非原生资料库写入只允许 Host 的带回执入口，不能从 IPC 绕过准入。
       if (name === "library")
         throw Object.assign(new Error("资料库操作请通过 Host 提交"), {
           code: "CAPABILITY_UNAVAILABLE",
           outcome: { kind: "noMutation" },
         });
-      if (name === "exportDiagnostics") return { ok: true, value: await exportDiagnostics() };
-      if (
-        name === "manage" &&
-        ["pluginArchivePick", "pluginArchiveImport"].includes(params.operation)
-      )
-        return {
-          ok: true,
-          value: await pluginArchives.command(params, () => trusted(event)),
-        };
       if (name === "serviceLifecycle") {
         if (params.operation === "quitInterface")
           return { ok: true, value: await quitCoordinator.requestQuit() };

@@ -1,4 +1,4 @@
-import { createFixtureThread } from "./support/desktop-fixture.mjs";
+import { chooseFixtureProject, createFixtureThread } from "./support/desktop-fixture.mjs";
 import { withCore } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -825,7 +825,7 @@ try {
   if (creatorOnly) {
     await launch();
     await selectNative(workspace);
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })
       .getByRole("button", { name: "首页", exact: true })
@@ -897,7 +897,7 @@ try {
     );
     await capture("00-projectless-plugins");
     await selectNative(workspace);
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })
       .getByRole("button", { name: "首页", exact: true })
@@ -1294,17 +1294,20 @@ try {
     for (const rejection of archiveRejections) {
       const before = await manage("plugins");
       await selectNative(join(scratch, `${rejection.name}.zip`));
-      const selection = await call("manage", { operation: "pluginArchivePick", projectId });
-      const result = await page.evaluate(
-        (params) => window.arealDesktop.command("manage", params),
-        {
-          operation: "pluginArchiveImport",
-          projectId,
-          selectionToken: selection.selectionToken,
-          expectedRevision: before.revision,
-          requestId: randomUUID(),
-        },
+      const picked = await page.evaluate(
+        (projectId) =>
+          window.arealDesktop.pluginArchive({ operation: "pluginArchivePick", projectId }),
+        projectId,
       );
+      assert.ok(picked.ok);
+      const selection = picked.value;
+      const result = await page.evaluate((params) => window.arealDesktop.pluginArchive(params), {
+        operation: "pluginArchiveImport",
+        projectId,
+        selectionToken: selection.selectionToken,
+        expectedRevision: before.revision,
+        requestId: randomUUID(),
+      });
       assert.equal(
         result.ok,
         false,
@@ -1618,7 +1621,7 @@ try {
     await mkdir(creatorWorkspace);
     execFileSync("git", ["init", "-b", "main"], { cwd: creatorWorkspace, stdio: "ignore" });
     await selectNative(creatorWorkspace);
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })
       .getByRole("button", { name: "首页", exact: true })

@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -245,7 +246,7 @@ try {
     },
     { workspace, parent: new URL(siteUrl).origin, child: new URL(childUrl).origin },
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () => (await state()).projects.find((p) => p.root === workspace),
     "project",

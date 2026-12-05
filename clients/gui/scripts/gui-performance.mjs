@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -310,7 +311,7 @@ async function run(variant, mode, round) {
       },
       { workspace, origin: new URL(servers.siteUrl).origin },
     );
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     const project = await until(
       async () =>
         (await page.evaluate(() => window.arealDesktop.snapshot())).projects.find(

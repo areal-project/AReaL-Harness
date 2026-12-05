@@ -304,7 +304,6 @@ it("writes the file-opening preference once through Host and returns the selecte
     {
       snapshot: async () => ({ projects: [] }),
       onState: () => () => {},
-      chooseProject: async () => null,
       command: async () => {
         throw new Error("Unexpected desktop mutation");
       },
@@ -402,7 +401,7 @@ it("reads queued attachment bytes from the original Host project in bounded chun
 
 it("registers a browser-selected project through Host and refreshes the Shell", async () => {
   const wire = transport();
-  const register = vi.fn().mockResolvedValue({ projectId: "browser-project" });
+  const register = vi.fn().mockResolvedValue({ projectId: "0123456789abcdef01234567" });
   const services = createHostReadServices(
     undefined,
     options(async (lifecycle) => {
@@ -420,11 +419,11 @@ it("registers a browser-selected project through Host and refreshes the Shell", 
     expect(await services.chooseProject(async () => null)).toBeNull();
     expect(register).not.toHaveBeenCalled();
     expect(await services.chooseProject((registerPath) => registerPath("/fixture/workspace"))).toBe(
-      "browser-project",
+      "0123456789abcdef01234567",
     );
     expect(register).toHaveBeenCalledWith(
       "worktree.project.add",
-      { root: "/fixture/workspace" },
+      { root: "/fixture/workspace", sourceId: "source" },
       null,
       undefined,
     );
@@ -1806,9 +1805,13 @@ describe("Host renderer read authority", () => {
       });
       await vi.waitFor(() => expect(changed).toEqual(["alias"]));
       expect(reads.filter((read) => read.method === "tasks.read")).toHaveLength(2);
-      // 只有登记为桌面专属的操作（系统文件框选插件包等）仍走桌面通道。
+      // 原生终端命令仍走桌面通道。
       await expect(
-        services.command("manage", { projectId: "alias", operation: "pluginArchivePick" } as never),
+        services.command("manage", {
+          projectId: "alias",
+          threadId: "thread",
+          operation: "processes",
+        }),
       ).rejects.toThrow("Native write invoked");
     } finally {
       page.dispatchEvent(new Event("pagehide"));

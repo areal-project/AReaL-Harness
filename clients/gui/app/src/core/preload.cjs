@@ -168,7 +168,12 @@ const desktopBridge = {
   /** @returns {Promise<unknown>} */
   snapshot: () => invokeDesktop("areal-core:snapshot"),
   /** @returns {Promise<unknown>} */
-  chooseProject: () => invokeDesktop("areal-core:choose-project"),
+  chooseProjectDirectory: () => invokeDesktop("areal-core:choose-project-directory"),
+  bugReport: (request) => invokeDesktop("areal-core:bug-report", request),
+  browserData: (request) => invokeDesktop("areal-core:browser-data", request),
+  exportDiagnostics: (request) => invokeDesktop("areal-core:export-diagnostics", request),
+  revealProviderKey: (request) => invokeDesktop("areal-core:reveal-provider-key", request),
+  pluginArchive: (request) => invokeDesktop("areal-core:plugin-archive", request),
   /** @returns {Promise<unknown>} */
   chooseTaskDirectory: () => invokeDesktop("areal-core:choose-task-directory"),
   /** @returns {Promise<unknown>} */

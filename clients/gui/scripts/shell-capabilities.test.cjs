@@ -58,9 +58,7 @@ test("只能在桌面窗口执行的后台操作与 desktopKeepsCommand 一致",
     [...body.matchAll(/"([A-Za-z]+)"/g)]
       .map((match) => match[1])
       .filter(
-        (name) =>
-          !["manage", "library", "settings", "providers"].includes(name) &&
-          !(name in capabilities.mainCommands),
+        (name) => !["manage", "string"].includes(name) && !(name in capabilities.mainCommands),
       ),
   );
   const registered = new Set(

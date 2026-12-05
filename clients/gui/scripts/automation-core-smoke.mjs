@@ -1,5 +1,9 @@
 import { prepareTaskBenchmark } from "./browser-task-benchmark-driver.mjs";
-import { desktopBridge, until as waitFor } from "./support/desktop-fixture.mjs";
+import {
+  chooseFixtureProject,
+  desktopBridge,
+  until as waitFor,
+} from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -1135,7 +1139,7 @@ async function launch() {
   assert.equal(events.runtime.sandbox, true);
   assert.equal(events.runtime.contextIsolation, true);
   assert.equal(events.runtime.nodeIntegration, false);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const owner = await until(
     async () =>
       (await state()).projects.find((item) => item.root === workspace && item.state?.connected),

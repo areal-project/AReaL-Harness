@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -308,7 +309,7 @@ try {
   checks.push(
     "projectless plugin page reads the actual Main/CLI user Store without creating a project Core",
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   await page
     .getByRole("navigation", { name: "应用导航", exact: true })
     .getByRole("button", { name: "首页", exact: true })

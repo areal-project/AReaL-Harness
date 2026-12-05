@@ -6,6 +6,7 @@ const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { BugReports, exportReport } = require("../app/src/core/bug-reports.cjs");
 const diagnostics = require("@areal/workbench/node/diagnostics");
+const { readShellRequest, validateShellResponse } = require("@areal/workbench/shell-ipc");
 const contract = require("../packages/workbench/client/desktop-contract.cjs");
 
 test("local reports freeze reviewed diagnostic context and exclude private automatic data", async () => {
@@ -205,9 +206,9 @@ test("feedback IPC validates bounded content and remains main-only", () => {
     { operation: "read", id: "../../secret" },
     { operation: "upload", id },
   ])
-    assert.throws(() => contract.validateCommand("bugReport", request));
+    assert.throws(() => readShellRequest("bugReport", request));
   assert.doesNotThrow(() =>
-    contract.validateCommand("bugReport", {
+    readShellRequest("bugReport", {
       operation: "save",
       id,
       description: "x",
@@ -215,10 +216,10 @@ test("feedback IPC validates bounded content and remains main-only", () => {
     }),
   );
   assert.throws(() =>
-    contract.readCommandInvocation("bugReport", { operation: "prepare" }, { serviceOnly: true }),
+    contract.readCommandInvocation("bugReport", { operation: "prepare" }, { serviceOnly: false }),
   );
   assert.throws(() =>
-    contract.validateCommandResponse("bugReport", { operation: "save", id }, { id: randomUUID() }),
+    validateShellResponse("bugReport", { operation: "save", id }, { id: randomUUID() }),
   );
 });
 
@@ -270,7 +271,7 @@ test("removed internal remote submit operation is rejected by contract and store
     description: "local record for github issues export",
     screenshots: [],
   });
-  assert.throws(() => contract.validateCommand("bugReport", { operation: "submit", id }));
+  assert.throws(() => readShellRequest("bugReport", { operation: "submit", id }));
   await assert.rejects(store.command({ operation: "submit", id }), /BUG_REPORT_INVALID/);
   assert.equal((await store.read(id)).state, "local-only");
 });

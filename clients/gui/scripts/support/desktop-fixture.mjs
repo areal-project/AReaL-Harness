@@ -87,7 +87,10 @@ async function fixtureHostRequest(page, request) {
           throw new Error(`Original thread creation ${commandId}: ${result.admissionState}`);
         return result;
       }
-      const payload = method === "library.command" && sourceId ? { sourceId, ...params } : params;
+      const payload =
+        (method === "library.command" || method === "worktree.project.add") && sourceId
+          ? { sourceId, ...params }
+          : params;
       if (!write) return await client.workbench(method, payload);
       const commandId = crypto.randomUUID();
       const reply = await client.workbench(method, payload, commandId);
@@ -105,6 +108,14 @@ async function fixtureHostRequest(page, request) {
       delete globalThis.SmokeHostClient;
     }
   }, request);
+}
+
+export async function chooseFixtureProject(page) {
+  const root = await page.evaluate(() => window.arealDesktop.chooseProjectDirectory());
+  assert.ok(root, "Expected a selected project directory");
+  const { projectId } = await fixtureWorkbench(page, "worktree.project.add", { root });
+  assert.match(projectId, /^[a-f0-9]{24}$/);
+  return projectId;
 }
 
 export function libraryCommand(page, params) {

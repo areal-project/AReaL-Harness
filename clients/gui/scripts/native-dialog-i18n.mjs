@@ -50,10 +50,11 @@ export function nativeDialogI18n(scratch) {
           (await call("manage", { projectId, threadId, operation: "archive" })).canceled,
           true,
         );
-        assert.equal((await call("exportDiagnostics", {})).canceled, true);
+        const exported = await page.evaluate(() => window.arealDesktop.exportDiagnostics({}));
+        assert.deepEqual(exported, { ok: true, value: { canceled: true } });
         assert.deepEqual(
           await page.evaluate(async () => [
-            await window.arealDesktop.chooseProject(),
+            await window.arealDesktop.chooseProjectDirectory(),
             await window.arealDesktop.chooseTaskDirectory(),
             await window.arealDesktop.chooseProjectlessDirectory(),
           ]),

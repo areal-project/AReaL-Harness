@@ -10,6 +10,45 @@ const {
   validateCommandResponse,
 } = require("../packages/workbench/client/desktop-contract.cjs");
 
+test("retired shell operations reject generic IPC and validate their named requests", () => {
+  const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { readShellRequest, validateShellResponse } = require("@areal/workbench/shell-ipc");
+  for (const [name, shell, request] of [
+    ["bugReport", "bugReport", { operation: "list" }],
+    ["browserData", "browserData", { operation: "status" }],
+    ["exportDiagnostics", "exportDiagnostics", {}],
+    ["manage", "pluginArchive", { operation: "pluginArchivePick", projectId: "project" }],
+    [
+      "manage",
+      "pluginArchive",
+      {
+        operation: "pluginArchiveImport",
+        projectId: "project",
+        selectionToken: "token",
+        expectedRevision: 1,
+        requestId: "original",
+      },
+    ],
+    [
+      "providers",
+      "revealProviderKey",
+      { operation: "revealKey", id: "provider", expectedRevision: "revision" },
+    ],
+  ]) {
+    assert.throws(() => readCommandInvocation(name, request, { serviceOnly: false }));
+    assert.deepEqual(readShellRequest(shell, request), request);
+    assert.throws(() => validateShellResponse(shell, request, {}));
+  }
+  assert.throws(() =>
+    readShellRequest("pluginArchive", {
+      operation: "pluginArchiveImport",
+      projectId: "project",
+      expectedRevision: 1,
+      path: "/unauthorized",
+    }),
+  );
+});
+
 const cases = [
   [
     "serviceStatus",
@@ -309,6 +348,7 @@ test("the contract accepts typed examples and rejects invalid requests and respo
     `const invalidResponse${index}: CommandResponse<'${name}', typeof request${index}> = ${JSON.stringify(invalid)};`,
   ]);
   const invalidRequests = [
+    `const namedShellOnly: CommandName = "bugReport";`,
     `const badCreator: CommandParams<'prepareCreator'> = {projectId:'p',profile:{id:'id',revision:1}};`,
     `const badContinue: CommandParams<'continue'> = {projectId:'p',threadId:'t'};`,
     `const badFork: CommandParams<'fork'> = {projectId:'p',sourceThreadId:'t',workspaceMode:'sharedCurrent',anchor:{turnId:'turn',boundary:'middle'}};`,
@@ -414,6 +454,9 @@ declare const bridge: DesktopBridge;
 const opaque: unknown = await bridge.command('send', {});
 const unsafe: string = await bridge.command('send', {});
 bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = value; });
+await bridge.bugReport({operation:"read"});
+await bridge.pluginArchive({operation:"pluginArchiveImport", projectId:"p", path:"raw",expectedRevision:1});
+await bridge.revealProviderKey({operation:"revealKey",id:"p",expectedRevision:"rev"});
 `,
     );
     writeFileSync(
@@ -442,7 +485,7 @@ bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = valu
         assert.ok(match, line);
         return Number(match[1]);
       });
-    assert.deepEqual(lines, [4, 5], result.stdout);
+    assert.deepEqual(lines, [4, 5, 6, 7], result.stdout);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

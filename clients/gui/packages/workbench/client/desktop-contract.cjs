@@ -30,7 +30,12 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
 
 /** Raw Electron payloads have no precision until the receiving owner validates them.
  * @typedef {{
- * "areal-core:choose-project":[],
+ * "areal-core:choose-project-directory":[],
+ * "areal-core:bug-report":[request:unknown],
+ * "areal-core:browser-data":[request:unknown],
+ * "areal-core:export-diagnostics":[request:unknown],
+ * "areal-core:reveal-provider-key":[request:unknown],
+ * "areal-core:plugin-archive":[request:unknown],
  * "areal-core:choose-projectless-directory":[],
  * "areal-core:choose-task-directory":[],
  * "areal-core:command":[name:unknown,params:unknown],
@@ -103,7 +108,7 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * command:BridgeInvoke<'areal-core:command'>,snapshot:BridgeInvoke<'areal-core:snapshot'>,
  * presentReady:BridgeInvoke<'areal-core:present-ready'>,installCommandLineTools:BridgeInvoke<'areal-core:install-command-line-tools'>,
  * getHostTicket?:()=>Promise<unknown>,
- * chooseProject:BridgeInvoke<'areal-core:choose-project'>,chooseTaskDirectory:BridgeInvoke<'areal-core:choose-task-directory'>,
+ * chooseProjectDirectory:BridgeInvoke<'areal-core:choose-project-directory'>,chooseTaskDirectory:BridgeInvoke<'areal-core:choose-task-directory'>,
  * chooseProjectlessDirectory:BridgeInvoke<'areal-core:choose-projectless-directory'>,fileOpen:BridgeInvoke<'areal-core:file-open'>,
  * openExternal?:BridgeInvoke<'areal-core:open-external'>,
  * theme:BridgeInvoke<'areal-core:theme'>,preview:BridgeInvoke<'areal-core:preview'>,
@@ -119,7 +124,7 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * onWindowClosing:(listener:()=>boolean|Promise<boolean>)=>()=>void,
  * onWindowOpened:(listener:()=>void)=>()=>void,
  * onNotificationOpen:(listener:(value:NotificationTarget)=>void)=>()=>void
- * }} DesktopBridge */
+ * } & import("./shell-ipc.js").ShellBridge} DesktopBridge */
 
 /** @typedef {{message:string, code?:string|number, reason?:string, submissionUnknown?:boolean, requestId?:string, delivery?:'resultUnavailable', outcome?:import('../../runtime-client/core.js').FailureOutcome, recovery?:import('../../runtime-client/core.js').Recovery}} DesktopError */
 /** @template T @typedef {{ok:true,value:T}|{ok:false,error:DesktopError}} DesktopResult */
@@ -137,6 +142,7 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
 /** @typedef {import('./desktop-contract/trajectory.cjs').TrajectoryStatus} TrajectoryStatus */
 
 /** @typedef {import("./desktop-contract/transport.cjs").CommandEffect} CommandEffect */
+/** @typedef {keyof Requests} ActionName */
 /** @typedef {keyof typeof commandDefinitions} CommandName */
 /** @typedef {import('./desktop-contract/conversation.cjs').Requests & import('./desktop-contract/desktop-control.cjs').Requests & {
  * recovery:({operation:"importProvider"}&import("../../remote-client/generated/host-protocol").RecoveryProviderImportParams)|{operation:"inspect",spaceId?:string}|{operation:"openWorkspace",spaceId?:string}|({operation:"history"}&import("../../remote-client/generated/host-protocol").RecoveryHistoryParams),
@@ -171,7 +177,7 @@ function isCommandInvocation(invocation, options) {
 /** @typedef {import('./desktop-contract/conversation.cjs').TurnAdmission} ContinueResponse */
 /** @typedef {import('./desktop-contract/conversation.cjs').Created} ForkResponse */
 /** @template {SideRequest} P @typedef {import('./desktop-contract/conversation.cjs').SideResponse<P>} SideResponse */
-/** @template {CommandName} N @template {CommandParams<N>} [P=CommandParams<N>]
+/** @template {ActionName} N @template {CommandParams<N>} [P=CommandParams<N>]
  * @typedef {N extends import('./desktop-contract/conversation.cjs').Name ? import('./desktop-contract/conversation.cjs').Response<N,P>
  * : N extends import('./desktop-contract/desktop-control.cjs').Name ? import('./desktop-contract/desktop-control.cjs').Response<N,P>
  * : N extends 'providers'|'chatgpt' ? import('./desktop-contract/provider.cjs').Response<N,P>
@@ -300,9 +306,6 @@ function validateCommand(name, params, { serviceOnly = false } = {}) {
     case "serviceStatus":
     case "stopService":
     case "recoverResources":
-    case "browserData":
-    case "bugReport":
-    case "exportDiagnostics":
     case "connectService":
     case "remoteControl":
       if (!desktopControl.isRequest(name, params)) invalid();
@@ -323,10 +326,15 @@ function validateCommand(name, params, { serviceOnly = false } = {}) {
       return;
     case "providers":
     case "chatgpt":
+      if (params.operation === "revealKey") invalid();
       provider.readRequest(name, params);
       return;
     case "manage":
-      if (!management.isManagementRequest(params)) invalid();
+      if (
+        ["pluginArchivePick", "pluginArchiveImport"].includes(String(params.operation)) ||
+        !management.isManagementRequest(params)
+      )
+        invalid();
       return;
     case "workspace":
       if (!workspace.isWorkspaceRequest(params)) invalid();
@@ -521,7 +529,7 @@ const validatePreview = (request) => {
     invalid();
 };
 
-/** @template {CommandName} N @template {CommandParams<N>} P @overload
+/** @template {ActionName} N @template {CommandParams<N>} P @overload
  * @param {N} name @param {P} params @param {unknown} value @returns {asserts value is CommandResponse<N,P>} */
 /** @param {string} name @param {unknown} params @param {unknown} value */
 function validateCommandResponse(name, params, value) {
@@ -642,9 +650,6 @@ function validateCommandResponse(name, params, value) {
     case "serviceStatus":
     case "stopService":
     case "recoverResources":
-    case "browserData":
-    case "bugReport":
-    case "exportDiagnostics":
     case "connectService":
     case "remoteControl":
       validateDesktopControlResponse(invocation.name, invocation.request, value);

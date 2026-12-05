@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { HostClient } from "@areal/client";
 import { call } from "./services.js";
 import {
+  chooseHostProject,
   createWorkbenchRoutes,
   hostDesktopCommand,
   hostPlatformCapabilities,
@@ -12,6 +13,68 @@ import {
 import { hostCommandError } from "./desktop-response.js";
 import type { PlatformServices } from "./services.js";
 import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
+
+describe("project registration ownership", () => {
+  const root = "/selected/workspace";
+  const projectId = "a".repeat(24);
+  it("finds a lost reply by directory and original source without repeating the write", async () => {
+    const lost = Object.assign(new Error("timeout"), { clientCode: "TIMEOUT" });
+    const workbench = vi.fn().mockRejectedValue(lost);
+    const refreshShell = vi.fn();
+    const projects = [
+      { workspace: root, alias: { sourceId: "other", projectId: "b".repeat(24) } },
+      { workspace: root, alias: { sourceId: "original", projectId } },
+    ];
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: { connectionId: "same" } }),
+      writable: () => true,
+      workbench,
+      refreshShell,
+      readsSnapshot: () => ({ shell: { state: "fresh", value: { snapshot: { projects } } } }),
+    } as unknown as HostClient;
+    expect(await chooseHostProject(client, (register) => register(root), "original")).toBe(
+      projectId,
+    );
+    expect(workbench).toHaveBeenCalledExactlyOnceWith("worktree.project.add", {
+      root,
+      sourceId: "original",
+    });
+    expect(refreshShell).toHaveBeenCalledOnce();
+    await expect(chooseHostProject(client, (register) => register(root), "missing")).rejects.toBe(
+      lost,
+    );
+    const denied = Object.assign(new Error("forbidden"), { code: "FORBIDDEN" });
+    workbench.mockRejectedValueOnce(denied);
+    await expect(chooseHostProject(client, (register) => register(root), "original")).rejects.toBe(
+      denied,
+    );
+    expect(refreshShell).toHaveBeenCalledTimes(2);
+  });
+  it("rejects a changed connection during the picker or after admission", async () => {
+    let connectionId = "first";
+    const workbench = vi.fn(async () => {
+      connectionId = "replacement";
+      return { projectId };
+    });
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: { connectionId } }),
+      writable: () => true,
+      workbench,
+      refreshShell: vi.fn(),
+    } as unknown as HostClient;
+    await expect(
+      chooseHostProject(client, (register) => {
+        connectionId = "second";
+        return register(root);
+      }),
+    ).rejects.toMatchObject({ code: "RESYNC_REQUIRED" });
+    expect(workbench).not.toHaveBeenCalled();
+    await expect(chooseHostProject(client, (register) => register(root))).rejects.toMatchObject({
+      code: "RESYNC_REQUIRED",
+    });
+    expect(workbench).toHaveBeenCalledOnce();
+  });
+});
 
 it("coalesces identical workspace and context reads while preserving distinct targets", async () => {
   let release!: () => void;
@@ -1020,7 +1083,7 @@ describe("library Host-only routing", () => {
     expect(native).not.toHaveBeenCalled();
   });
 
-  it.each(["processStart", "pluginArchivePick", "pluginArchiveImport"])(
+  it.each(["processStart", "processSubmission"])(
     "keeps desktop-only manage.%s on native Main",
     async (operation) => {
       const native = vi.fn(async () => ({ ok: true as const, value: null }));

@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -191,7 +192,7 @@ try {
     },
     { path: workspace, origin: new URL(url).origin },
   );
-  const projectId = await page.evaluate(() => window.arealDesktop.chooseProject());
+  const projectId = await chooseFixtureProject(page);
   const create = () => call("create", { projectId, profile: { id: "fixture", revision: "v1" } });
   const { threadId } = await create();
   for (const [name, params] of [

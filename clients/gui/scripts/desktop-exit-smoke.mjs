@@ -1,3 +1,4 @@
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -145,7 +146,7 @@ const choose = async (entry, workspace) => {
   await entry.app.evaluate(({ dialog }, workspace) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
   }, workspace);
-  await entry.page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(entry.page);
   const project = await until(
     async () =>
       (await entry.page.evaluate(() => window.arealDesktop.snapshot())).projects.find(

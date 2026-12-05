@@ -18,6 +18,7 @@ import {
   stopFixtureHost,
 } from "./application-cleanup.mjs";
 import {
+  chooseFixtureProject,
   approveFixtureInteraction,
   createFixtureThread,
   fixtureWorkbench,
@@ -437,7 +438,7 @@ async function addProject(directory) {
   await app.evaluate(({ dialog }, root) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] });
   }, directory);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   return until(
     async () => (await snapshot()).projects.find((entry) => entry.root === directory),
     "original native project alias",

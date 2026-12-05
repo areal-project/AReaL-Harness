@@ -1,5 +1,9 @@
 import { readTurnToolDetails } from "./support/tool-history.mjs";
-import { createFixtureThread, readDesktopSnapshot } from "./support/desktop-fixture.mjs";
+import {
+  chooseFixtureProject,
+  createFixtureThread,
+  readDesktopSnapshot,
+} from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -429,7 +433,7 @@ try {
     },
     { path: workspace, origin: new URL(siteUrl).origin },
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () =>
       (await snapshot()).projects.find((item) => item.root === workspace && item.state?.connected),
