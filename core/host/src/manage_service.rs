@@ -153,29 +153,30 @@ fn validate_server_result(value: &Value, draining: bool) -> Result<()> {
         .as_array()
         .context("missing Core server resources")?;
     for resource in resources {
-        match resource["kind"].as_str() {
-            Some(
-                "taskPreparation"
-                | "turnAdmission"
-                | "threadCreation"
-                | "pluginPreparation"
-                | "workgroupPreparation",
-            ) => {
-                let count = resource["count"].as_u64().filter(|count| *count > 0);
-                ensure!(count.is_some(), "invalid Core server preparation count");
-                if resource["kind"] == "taskPreparation"
-                    && let Some(id) = resource.get("preparationId")
-                {
-                    ensure!(
-                        count == Some(1)
-                            && id.as_str().is_some_and(
-                                |id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()
-                            ),
-                        "invalid named Core task preparation"
-                    );
-                }
-            }
-            _ => {}
+        let Some(
+            kind @ ("taskPreparation"
+            | "turnAdmission"
+            | "threadCreation"
+            | "pluginPreparation"
+            | "workgroupPreparation"),
+        ) = resource["kind"].as_str()
+        else {
+            continue;
+        };
+        let count = resource["count"]
+            .as_u64()
+            .filter(|count| *count > 0)
+            .context("invalid Core server preparation count")?;
+        if kind == "taskPreparation"
+            && let Some(id) = resource.get("preparationId")
+        {
+            ensure!(
+                count == 1
+                    && id
+                        .as_str()
+                        .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()),
+                "invalid named Core task preparation"
+            );
         }
     }
     Ok(())
