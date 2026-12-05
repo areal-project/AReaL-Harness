@@ -1,0 +1,60 @@
+clients/gui/packages/workbench/client/desktop-contract/library-media.ts
+  s_53855dfbc7037a::t_ebee51c16da008 1-4,6-8,10-12,21-22,35-36,43-44,53,55,73,79,87,91,96-222,249-251,257-298,305,311-389
+  s_53855dfbc7037a::t_92ddfadd2385a9 5,9,13-20,23-34,37-42,45-52,54,56-72,74-78,80-86,88-90,92-95,223-248,252-256,299-304,306-310
+clients/gui/packages/workbench/client/desktop-contract/workspace-worktrees.ts
+  s_53855dfbc7037a::t_ebee51c16da008 1-3,5-7,9-11,13,19-20,26-27,54-55,70,80,100-101,108-109,134-135,142-265,267-349,351-353,355-373
+  s_53855dfbc7037a::t_d4d72a7a1522e9 4,8,12,14-18,21-25,28-53,56-69,71-79,81-99,102-107,110-133,136-141,266,350,354
+clients/gui/vite.config.mts
+  s_53855dfbc7037a::t_ebee51c16da008 177
+clients/gui/scripts/snapshots-native.test.mjs
+  s_53855dfbc7037a::t_ebee51c16da008 317
+  s_53855dfbc7037a::t_56196911375289 3
+clients/gui/scripts/check-desktop-ipc-freeze.cjs
+  s_53855dfbc7037a::t_8ac8fee183b31c 10-11,14-26,52
+  s_53855dfbc7037a::t_11889ebd08bb0d 53-59
+clients/gui/packages/workbench/node/native-notifications.cjs
+  s_53855dfbc7037a::t_ebee51c16da008 74
+clients/gui/packages/workbench/client/desktop-contract/workspace.cjs
+  s_53855dfbc7037a::t_ebee51c16da008 10,12,19,23,33-35
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_53855dfbc7037a::t_8ac8fee183b31c 7-8
+  s_53855dfbc7037a::t_d981e2d61d07f2 10-16
+  s_53855dfbc7037a::t_908d564f511bfe 9
+clients/gui/renderer/vite.config.ts
+  s_53855dfbc7037a::t_ebee51c16da008 122
+core/host/src/worktree_catalog.rs
+  s_53855dfbc7037a::t_ebee51c16da008 2267-2275
+clients/gui/packages/workbench/client/desktop-contract/shared.cjs
+  s_53855dfbc7037a::t_ebee51c16da008 429,566
+clients/gui/packages/workbench/client/desktop-contract.cjs
+  s_53855dfbc7037a::t_ebee51c16da008 19,162,165,195,198
+clients/gui/health-baseline.json
+  s_53855dfbc7037a::t_ebee51c16da008 16
+clients/gui/packages/workbench/package.json
+  s_53855dfbc7037a::t_ebee51c16da008 82-84,87-89,128
+clients/gui/package.json
+  s_53855dfbc7037a::t_537cb180e555b8 25,144,187
+clients/gui/scripts/desktop-ipc-freeze.test.cjs
+  s_53855dfbc7037a::t_ba4958ec954a17 18-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "60bdd8476a7891fc89efff6c1a01f470d112126c",
+  "prompts": {},
+  "sessions": {
+    "s_53855dfbc7037a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2459c-1a08-7d62-8b56-96e996ec4d15",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8ac8fee183b31c": 1,
+    "t_d981e2d61d07f2": 1,
+    "t_ebee51c16da008": 1
+  }
+}

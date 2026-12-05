@@ -1,0 +1,88 @@
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 12,111,174,202-205,241-242
+core/protocol/generated/host_protocol.rs
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 2,35377,35428-35432
+  s_9b94bf61c3ae92::t_a40cc9686a4de4 35433-35434
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 2,804
+clients/gui/renderer/src/settings/common.tsx
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 44
+core/host/src/bots/tests.rs
+  s_9b94bf61c3ae92::t_b52f1fd00cfc1a 1264,1317,1353-1356
+  s_9b94bf61c3ae92::t_edca9e84ec5396 1340-1352,1357-1358
+  s_9b94bf61c3ae92::t_69f41950207ff3 1339
+clients/gui/packages/workbench/client/desktop-contract/provider.cjs
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 358,646-647
+schemas/areal-host-protocol-v1.json
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 26113-26125
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_9b94bf61c3ae92::t_4af6196c780c10 39,55,69,72,75-76,78
+core/host/src/schedule_connection.rs
+  s_9b94bf61c3ae92::t_5163fbe8fc1503 1173-1176,1192-1198,1200-1203
+  s_9b94bf61c3ae92::t_ce7bf736d36bdb 631-634,1199
+docs/api/host.en.md
+  s_9b94bf61c3ae92::t_6712b9f9cda049 60
+  s_9b94bf61c3ae92::t_f6e9adcab9bc22 61
+core/app-server/src/processes.rs
+  s_9b94bf61c3ae92::t_b22c65d69896f3 120-122
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 155-157
+core/host/src/manage_service.rs
+  s_9b94bf61c3ae92::t_5163fbe8fc1503 2731,3066
+  s_9b94bf61c3ae92::t_2f89d4965101fb 2727-2730,3062,3065
+core/host/src/workbench_route_tests.rs
+  s_9b94bf61c3ae92::t_edbba6e2a5a195 1749-1751
+  s_9b94bf61c3ae92::t_904a78b78f5394 1712-1725,1739-1743,1748,1752-1758,3044-3056,3074-3079
+core/host/src/workbench_core.rs
+  s_9b94bf61c3ae92::t_1000c7d5a4537c 449
+  s_9b94bf61c3ae92::t_95272f1c4824e3 477-484
+  s_9b94bf61c3ae92::t_b4c35ebc375ee0 450-476,485-515
+docs/api/host.md
+  s_9b94bf61c3ae92::t_6712b9f9cda049 60
+  s_9b94bf61c3ae92::t_12ad746ff0401b 61
+core/host/src/schedule_connection_tests.rs
+  s_9b94bf61c3ae92::t_95272f1c4824e3 964-990
+  s_9b94bf61c3ae92::t_05c33617b6e5e9 963
+core/host/src/bots.rs
+  s_9b94bf61c3ae92::t_b52f1fd00cfc1a 157-161,172,565,931-939
+core/engine/src/desktop/processes.rs
+  s_9b94bf61c3ae92::t_b22c65d69896f3 474,484
+  s_9b94bf61c3ae92::t_dfee9a79ab5e9f 439
+  s_9b94bf61c3ae92::t_1225035d8d561c 475-483
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_9b94bf61c3ae92::t_51e05d2e80e2fd 455-459
+core/host/src/provider_catalog.rs
+  s_9b94bf61c3ae92::t_08e718866e683c 397-400
+core/host/src/vault_reset.rs
+  s_9b94bf61c3ae92::t_4db5f00d2f17c6 363-365
+core/host/src/workbench_frontend.rs
+  s_9b94bf61c3ae92::t_6e1b486c3cb448 268-271
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f1132a505ec4e0075f8af66130e1630dbb5d3aac",
+  "prompts": {},
+  "sessions": {
+    "s_9b94bf61c3ae92": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24505-4e5b-7ce3-a68a-3f583240e95a",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1000c7d5a4537c": 8,
+    "t_4af6196c780c10": 8,
+    "t_5163fbe8fc1503": 8,
+    "t_6712b9f9cda049": 8,
+    "t_95272f1c4824e3": 8,
+    "t_b22c65d69896f3": 8,
+    "t_b52f1fd00cfc1a": 8,
+    "t_dfee9a79ab5e9f": 8,
+    "t_edbba6e2a5a195": 8,
+    "t_edca9e84ec5396": 8
+  }
+}

@@ -1,0 +1,49 @@
+clients/gui/packages/browser-automation/src/host-tool.cjs
+  s_3647d41b273e1d::t_65a5d468e38a83 48-49,58
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_3647d41b273e1d::t_5fd2d208f4e319 1-10,12-61
+  s_3647d41b273e1d::t_76ef3eab3000b7 72-92
+  s_3647d41b273e1d::t_9f8b0ed57ec2ad 11,62-71
+clients/gui/packages/browser-automation/package.json
+  s_3647d41b273e1d::t_65a5d468e38a83 17
+schemas/provider-config/connections.js
+  s_3647d41b273e1d::t_65a5d468e38a83 1-52
+schemas/provider-config/package.json
+  s_3647d41b273e1d::t_65a5d468e38a83 6,8
+clients/gui/scripts/check-test-module-boundary.test.mjs
+  s_3647d41b273e1d::t_65a5d468e38a83 62,64,68-69
+clients/gui/scripts/provider-contracts.test.mjs
+  s_3647d41b273e1d::t_65a5d468e38a83 4,510
+clients/gui/packages/browser-automation/src/host-tool-types.ts
+  s_3647d41b273e1d::t_65a5d468e38a83 10-11,15-16,22-24,28,30-31,34-35,37,39,43,46,49-50,52,58,62,65
+  s_3647d41b273e1d::t_dab6287fef491b 1-9,12-14,17-21,25-27,29,32-33,36,38,40-42,44-45,47-48,51,53-57,59-61,63-64
+clients/gui/health-baseline.json
+  s_3647d41b273e1d::t_cbc97caed402de 15-19
+clients/gui/scripts/check-test-module-boundary.mts
+  s_3647d41b273e1d::t_47bdc9bf80d94c 63
+clients/gui/scripts/gui-health.mjs
+  s_3647d41b273e1d::t_4d6c1d80069cba 4,66-92,176-181,411,602-609,673-680
+clients/gui/scripts/gui-health.test.mjs
+  s_3647d41b273e1d::t_5dd95d991af1b5 2,63-65,73,80-124,218,235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5e35de1d1dcf589e5e9b35407c8d3d2e22331541",
+  "prompts": {},
+  "sessions": {
+    "s_3647d41b273e1d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24552-6baa-7922-a784-1de1bcc748b1",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5fd2d208f4e319": 1,
+    "t_65a5d468e38a83": 1,
+    "t_76ef3eab3000b7": 1
+  }
+}

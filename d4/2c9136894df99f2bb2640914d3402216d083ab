@@ -1,0 +1,20 @@
+clients/gui/packages/ui/src/conversation/decision-card/decision-card.css
+  h_6273be3493c652 15,18,235-239,274-278
+clients/gui/renderer/src/ApprovalRequest.test.tsx
+  h_6273be3493c652 48-50,65-68
+clients/gui/renderer/src/ApprovalRequest.tsx
+  h_6273be3493c652 4,7,206-216,222-234,256-261,534
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 531-534,536-541,544-549
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d42c9136894df99f2bb2640914d3402216d083ab",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

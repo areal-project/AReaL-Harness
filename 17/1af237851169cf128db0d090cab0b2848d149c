@@ -1,0 +1,70 @@
+clients/gui/scripts/support/journey-fixture.mjs
+  s_83226d660ad137::t_673b31913a6e7d 294
+clients/gui/scripts/gui-crash-recovery-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1,241,252
+  s_83226d660ad137::t_0d99a713a25475 137,245-251
+  s_83226d660ad137::t_f66d56c8dd0036 242-244
+clients/gui/scripts/browser-evidence-smoke.mjs
+  s_83226d660ad137::t_0d99a713a25475 199-201,944,950,975-987,990,999
+  s_83226d660ad137::t_673b31913a6e7d 1-2,195,197
+clients/gui/scripts/support/desktop-fixture.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1,181-187,192
+  s_83226d660ad137::t_0d99a713a25475 193-196
+clients/gui/scripts/quit-draft-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1
+  s_83226d660ad137::t_0d99a713a25475 123,159,176
+clients/gui/scripts/browser-frame-origin-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1-2,162,164
+  s_83226d660ad137::t_0d99a713a25475 166-168
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_83226d660ad137::t_0d99a713a25475 198
+  s_83226d660ad137::t_673b31913a6e7d 1,178
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1-2,344,1057
+clients/gui/scripts/desktop-exit-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 172,523
+  s_83226d660ad137::t_0d99a713a25475 1-11,132,153-163,177,210,365-369,471,509-518,520,524,528,535-542
+  s_83226d660ad137::t_eb5671f270ab75 164
+clients/gui/scripts/browser-actions-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1-2,407,409
+clients/gui/scripts/support/desktop-fixture.test.mjs
+  s_83226d660ad137::t_0d99a713a25475 3,76-77,83-91,93-96
+  s_83226d660ad137::t_f66d56c8dd0036 4,75,78-82,100-107
+clients/gui/scripts/desktop-upgrade-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1,531-532
+clients/gui/scripts/support/host-observation.mts
+  s_83226d660ad137::t_0d99a713a25475 4,19-23
+  s_83226d660ad137::t_673b31913a6e7d 18,24-25
+clients/gui/scripts/gui-host-handoff-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1,91
+clients/gui/scripts/lifecycle-cuj-smoke.mjs
+  s_83226d660ad137::t_0d99a713a25475 270
+  s_83226d660ad137::t_673b31913a6e7d 6
+clients/gui/scripts/gui-host-quit-smoke.mjs
+  s_83226d660ad137::t_673b31913a6e7d 1-2,131,174,484
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_83226d660ad137::t_0d99a713a25475 153,235-241
+  s_83226d660ad137::t_673b31913a6e7d 1,231,242
+  s_83226d660ad137::t_f66d56c8dd0036 232-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "171af237851169cf128db0d090cab0b2848d149c",
+  "prompts": {},
+  "sessions": {
+    "s_83226d660ad137": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245a4-182a-7d63-a5f4-a095926618d3",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d99a713a25475": 1,
+    "t_673b31913a6e7d": 1,
+    "t_f66d56c8dd0036": 1
+  }
+}

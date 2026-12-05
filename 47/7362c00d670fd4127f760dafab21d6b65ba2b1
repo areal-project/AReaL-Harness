@@ -1,0 +1,428 @@
+core/engine/src/desktop/processes/tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 12,96,108,127-130,219-331
+  s_9b94bf61c3ae92::t_776c2c1055d29c 332-333
+docs/guides/tools.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 104,106,120
+runtime/fs-helper/tests/filesystem.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 76-91
+core/engine/src/tools/composition.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 4-11,14,19-23,41-47,56-107,113-116,118-170
+core/engine/src/plugin_hooks/runner.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 46-59,66
+core/engine/src/dormant.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 31,185
+core/host/src/workbench_route_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 2905-2916,2938-2943
+docs/guides/programmatic-tools.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 41-42,51-53,57,59
+core/engine/src/context/reference_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 33,57
+core/engine/src/observations.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 164-172,181-185,188,195,199-202,274,559-574
+  s_9b94bf61c3ae92::t_4aadcb7dd39e06 163
+core/engine/src/task_mode/workers.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 4-22,27,29,67-68,70-75,78-86,90-96,99-105,109-145,147-153,156-163,165,180-189,191-194,211-219,225-262,341-343,433,439-443
+core/engine/src/desktop/media.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 7-8,296-328,330-334,336-341
+core/engine/src/permissions.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 317,334-336,667-685
+clients/gui/scripts/host-client.test.mjs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 389-397,1062-1339,1386,1463
+core/engine/src/plugin_hooks/review_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 194-568
+clients/gui/pnpm-workspace.yaml
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 46,56
+core/engine/src/tools/edit_files.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 49-51,140-148,156,162-169
+  s_9b94bf61c3ae92::t_d33ce35c75d8d9 170-171
+core/engine/src/tools/extensions.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 20-22,56-59,137-155,157-166,177,186-193,195,198,200-202,233-236,300,365-372,374,376-381,388-393,430,432-436,446,458-462,466-467,480-488,491-504,510-513,559-560,565-566,574,597-605,617-620,632,637-640,806,823-827,872-877,899,948-950,956,1156-1181,1183-1200,1202,1204,1207-1210,1224,1307,1321,1327,1423-1536
+core/engine/tests/tool_scheduling.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 201-216,218,307-309,468-469,503-571,741,750,1423-2788
+runtime/sdk-typescript/src/types.ts
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 216-223,225
+core/engine/examples/schema/mod.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 72-79,81-87,94-99,115
+clients/gui/renderer/src/ComposerUploads.test.ts
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 2,13-104
+core/engine/src/tools/program/bootstrap.js
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 14-22,26,129-137
+core/server/src/lib.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 824-827,968-970,973-977
+core/engine/tests/tool_scheduling/command_scopes.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-278
+core/engine/src/model/decoder.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 4-11,16,22-26,34-41,43,45-48,52-56,75-113,115-127,163,187-192,197-198,208,218-222,244-256,279,281-289,302-307,309-311,315-320,322-324,326,332-334,353-362,367-382,384,394,431-433,487,491,518-524,527,533,540,544-566,568-578,613,624,651-663,670,672-679,690,695,703-704,706-707,709-712,718,720-724,730-734,740-749,784-789,793,797,806-854,866-879,903-985,991,994-1004,1013-1014,1029-1034,1036-1038,1045-1050,1052-1053,1057,1070-1127,1146-1152,1170,1174-1203,1206-1208,1231,1255-1264,1324-1325,1366,1791-1851,2135-2286,2752-2753,2755-2764,2815-2893
+core/engine/src/task_mode/ledger/binding_pins/tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-86
+core/engine/src/permissions/scopes.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 24-31,33-41,43-71,73-108,110-111,116-117,119,121,125-128,137-139,142,144-148,177-181,369,435-436,438,450-456,478,481,497,571-652,657,672,676,685-689,692-697,699-744,748-754
+  s_9b94bf61c3ae92::t_56db1e75434e48 32,42,72,109,112-115,118,120,122-124,129-136,140-141,143,429,440,446-449,473,698,745-747
+core/engine/tests/operation_composition.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 278-683
+core/engine/src/lib.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 261,266,268,308,315,337-340,383-390,410-411,421-425,433-434,436,833,861-862,864,983-984,987-992,1133-1135,1137-1138,1186,1206-1214
+core/engine/src/delegation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 293,498,583,599-603,606-608,610-612,614-643,666-668,711-713,723-726,735-745
+  s_9b94bf61c3ae92::t_fda32fb0cc92d4 746
+docs/api/local-service.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 167-169
+core/engine/src/summary-instructions.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 3
+core/engine/tests/lifecycle/idle_admission.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-259
+docs/api/runtime.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 94-95,110-114,128,183
+core/engine/tests/context_preflight.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 203-627,935-1627
+core/engine/src/context/calibration.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 48,50,62-67,73,75
+core/engine/src/task_mode/delegations.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 147-182
+scripts/verification.py
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 155,159,167-171
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 2-3,58,64,73
+core/engine/src/prompt_prediction.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 128,130,189
+core/host/src/workbench_core.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1040
+core/engine/src/desktop/retention.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 3-8,42-47,49,51-53,132-138,140-141
+core/engine/src/desktop/server.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 3-39,43-44,56-57,139-156,158-168,175,188-191,194-199,217,319-322,341-360,366,392,414-416,419-430,433-435,444-461,465-486,489-490,492-494,496,499-519,535-547,575-632
+core/engine/src/session_name.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 64-69,72,144,158-162,165,418-453
+  s_9b94bf61c3ae92::t_37896f611920a5 454-455
+core/engine/tests/model_timeouts.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 133-553
+docs/api/core.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 68-69,74,136,169,197,208,408-409,603,606-610
+docs/design/permissions.en.md
+  s_9b94bf61c3ae92::t_ead626769568e7 41
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 31,35-36,42-43
+core/engine/src/workspace/lease_recheck_test.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-463
+core/engine/src/task_mode/delegations_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 598-647
+core/host/src/conversation_media.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 328-329,336-350,355-356,358-363,369,789,920-952,973,977,989-999
+core/host/src/schedule_admission/tests/scratch.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 24-28,47-51,56,58-63,69-73,75
+docs/guides/configuration.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 202,231,233,237,257,422,454
+runtime/supervisor/src/filesystem.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 95-111,115-116,165-166,174
+core/engine/src/desktop/context.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 86,89-96
+docs/api/desktop.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 137-138
+core/app-server/src/rpc_isolation_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 8-9,17-20,26-91,141-144,178,195-198,269
+core/engine/src/task_mode/desktop_schedules_tests/resume_admission.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-267
+core/engine/src/model/websocket.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 5-6,8,111-123,146-156,179-183,205-206,302-313,324-329,353-362,370-372,439-445,491-539,895-985,1003-1012,1027-1028,1047-1151
+core/engine/tests/workgroup.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1735-1852,1884,1917-1919,1951-1958
+core/engine/src/task_mode/mod.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 4,61-62,92,116,847,928,930-931,935-936,943-945,963-964,974-1002,1045,1085-1086,1190,1310-1312,1480-1487
+clients/gui/packages/client/src/websocket.ts
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 143-151
+scripts/tests/test_verification.py
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 98-106
+core/host/src/gateway/interaction_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 10-12,2592,2594-2623
+runtime/supervisor/tests/lifecycle.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 750-752,1000-1042,1216-1303
+  s_9b94bf61c3ae92::t_e67755986acbbf 1304
+core/engine/src/plugin_hooks/execution.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 89,197-212,258-262,264
+docs/design/permissions.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 31,35-36,42-43
+  s_9b94bf61c3ae92::t_ead626769568e7 41
+core/engine/tests/delegation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 26,209-241,250-251,257,325-342,344-345,353-355,512-819,2277-2515
+core/engine/src/generation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 23,28,384,556,564-566,571,701,704-733,735,741-743,754-762,764-775,799-801,807-813,982,1252-1253,1271-1272,1294-1295,1322-1323,1332-1335,1647-1654,1656,1662,1676-1700,1702-1703,1705-1733,1827-1828,1851-1854,1857,1867-1875,1877-1880,1924-1937
+core/engine/src/agents.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 525-526,1770
+core/engine/src/desktop/catalog_request_audit_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 179-418
+core/engine/src/desktop/interactions.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 512-520
+core/engine/src/desktop/request_index.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-185
+core/engine/src/task_mode/create.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-77,79-374
+  s_9b94bf61c3ae92::t_112b4a14e31d63 78
+core/engine/src/tools/tests.rs
+  s_9b94bf61c3ae92::t_cb8abe90976894 985-987
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 402,409-417,423-456,467-514,577,587,601,711,925,942,1051,1110,1146,1356-1395,1562,1624,1639,2115,2139-2150,2157-2175,2553,2672,2708,2726,2754,2767,2778-2886
+  s_9b94bf61c3ae92::t_3e1736fbfd8bc5 2887
+core/engine/src/model.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 95-164,181-186,212-235,237-317,320-352,355-358,363,368,373-375,390-394,400,402-440,443-446,450-460,546-553,602-603,623-626,775-776,802-810,916-923,1367-1376,1533,1537-1545,1668-1673,1678-1679,1704-1706,1714,1735,1816-1828,1830-1834,1839-1840,1919-1923,1925-1936,1938,1964,1995-1998,2024-2026,2475-2486,2504
+core/engine/src/desktop/submissions/tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 4,41-93,122-169
+  s_9b94bf61c3ae92::t_f61c4fd8adeb7d 170
+core/engine/src/permissions/reviewer.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 211,214,252,254-268,270-275,278-283,286,291-293,302-329,479-487,489-504,509-715,722-865,871-993
+  s_9b94bf61c3ae92::t_3e1736fbfd8bc5 29-38,44-54,92-98,110,114-120,213,250,296,299,342,414,424,430,441,488,716-721,866
+  s_9b94bf61c3ae92::t_56db1e75434e48 55-73,432-437,505-508,867-870
+core/engine/src/task_mode/desktop_schedules_tests/toolset_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 32-43
+core/engine/src/task_mode/schedule.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 531-552,555-557
+core/engine/tests/tool_scheduling/admission.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-233
+core/engine/src/desktop/agents.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 326,390,402,420,469-470,472-497
+docs/api/core.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 73-74,79,141,174,202,213,413-414,594,597-601
+core/engine/examples/desktop-schema.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 553
+core/host/src/loopback_tests.rs
+  s_9b94bf61c3ae92::t_853b3535ba3648 1773
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1774-1840
+  s_9b94bf61c3ae92::t_6c372ab9f1d053 1841
+docs/api/local-service.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 167-169
+runtime/fs-helper/src/lib.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 126-129,138-149,301,337-340,392-438
+core/engine/src/desktop/tools.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 176
+core/engine/src/workgroup/service.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 342-484,500,503-504,578-580,596,599-600,701-762,764,766-782,792-801,803,808-809,816-817,824-834,839-848,851,892,894-900,918-927,1216-1239,1268,1270-1295
+core/engine/tests/responses_fidelity.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 2-3,111-926
+core/host/src/gateway/uploads.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 5-9,17-80,85-88,91-92,94-95,98-137,141-252,400,444-468,470-474,477,480-481,483-491,493-498,501,505-508,511,516,531-532,535-543,555,557-559,563-564,566-570,574,579-589,592-639
+core/engine/src/task_mode/desktop_schedules_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 176-188,1417-1419
+core/engine/src/task_mode/schedule_tools.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 152,176-199
+core/engine/src/tools/agents.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 111-112
+core/engine/src/tools.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 11-12,45-48,50,78,127-136,141-143,148-152,166-178,227-245,251,253-266,311-316,322-323,326-386,456-461,478,493,558,948-952,955,978-979,981-989,991,1018-1027,1029-1030,1032,1057-1058,1078,1086-1087,1140-1149,1163,1171-1172,1174-1177,1305-1310,1372-1382,1384-1386,1423-1424,1447-1449,1451,1453,1456,1572-1599,1601,1604-1605,1607,1680-1686,1694-1696,1716-1726,1804-1834,1889,1943,1963,2120-2135,2164-2165,2172-2177,2192,2208-2210,2226,2271-2272,2348,2353-2355
+  s_9b94bf61c3ae92::t_cb8abe90976894 2374
+core/engine/src/model/response_output.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 215-223
+core/engine/src/desktop/processes.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 81,203-205,222-224,238
+core/engine/tests/http_model.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1049-1050,1074-1115,1120-1240,2358-2885
+  s_9b94bf61c3ae92::t_98008016ea3513 2886
+docs/api/desktop.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 137-138
+docs/api/runtime.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 94-95,110-114,128,183
+clients/gui/scripts/composer-files-acceptance.mjs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1006-1011,1162-1165,1167-1168
+core/engine/src/task_mode/ledger/binding_pins.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-97
+core/engine/src/tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 2,1397-1405,1409-1430,1449-1538,1900-1922
+  s_9b94bf61c3ae92::t_47c1156db3b764 1923
+core/engine/src/model/websocket/handshake.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-238
+core/engine/src/tools/program.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 5,11,16-52,148,170-176,428-431,445-476,514-517,534,552,603-627,662,687
+core/engine/src/tools/verification.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 24,26
+core/engine/src/workgroup/tools.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 189-199,204-229,253-262,452-655
+core/engine/tests/task_modes.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1113-1114,1155-1179
+docs/design/context-management.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 55,61,63
+docs/guides/programmatic-tools.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 41-42,51-53,57,59
+core/engine/src/store/archive.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 523-524
+core/engine/src/desktop/mcp_interactions.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 426
+docs/benchmarks/reports/tool-concurrency-settlement.json
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-269
+core/host/src/schedule_admission.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 128-147,807,967-978,991-994,1021,1029-1030,1033,1035-1041,1107,1109,1111-1112,1119-1121,1144-1145,1242-1246,1248-1257,1761-1764,1819-1823,1832,1877-1881,1899-1914,1933,1937,1949-1953,1958-1968,2008,2013-2021,2029-2079,2092-2094,2100,2156,2190-2195,2197-2207
+clients/gui/scripts/model-fixture.mjs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 3-19,21-29,32-49
+core/engine/src/tools/program/description.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 24
+core/engine/src/desktop/queue.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 26-28,189-192,483
+docs/api/host.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 139-144
+core/engine/src/desktop/state.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 46-55,65-67,69-71,186,207-234,301-314,326-335,342,531-534,577,579-585,602-603,607-608,630-634,636-640,654,658,668,676,678,687,702,704,707,711,713,718-719,723-733,754,757-759,763,858-861,1443-1478,1480
+core/engine/tests/lifecycle.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1169-1171
+core/app-server/src/lib.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 47-52,59,84,277-281,283-289,292-299,305,311-313,324-326,329-332,415,419
+core/engine/src/desktop/catalog.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 63-64,67-71,121,543-550,552-558,566-572,586,639,653-660,669-679,718-842,987-1010
+core/engine/src/workgroup/mod.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 608-617
+core/engine/src/model/capacity.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 121-147
+docs/benchmarks/reports/tool-concurrency-settlement.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-37
+core/engine/src/trajectory.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 250-253,449
+runtime/supervisor/src/lib.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 22,82,90-93,103,118-119,189,307-308,556,604-606,609,611-613,615-616,618-620,622,626,628-635,637-658,660,663,665,667,669-680,684-757,759-760,762-767,770-771,774-825,827-905,908,910,913,915-978,1401-1411,1488-1514,1564-1570,1572-1574,1576
+  s_9b94bf61c3ae92::t_ead626769568e7 681-683
+core/engine/src/desktop/side.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 74-97,101-103,110,113-117,120,259-276,278-283,295-297,299,301,509-518,535-544,556,577-601,604-614,635,756-775,791,796-805,818,833,866
+core/engine/src/tests/upload_quota.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-138
+docs/design/context-management.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 59,61,63
+core/engine/tests/workgroup_service.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 239-330
+core/engine/src/tools/program/batch.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-72
+core/app-server/tests/side_history_recovery.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 221-244
+  s_9b94bf61c3ae92::t_954cb58c1b14c3 220
+core/engine/tests/admission_guards.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 190
+core/protocol/src/tasks.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 474
+runtime/supervisor/src/writes.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 7-8,10,24-30,34,41,44,46,55,65,67,80,83,94-120,129-132,135-138,140-143,145-203,205-209,211-219,221-228,231-237,246-262,265-289,292-325
+core/app-server/tests/fork.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 19-112,2391,2394,2437-2444,2452-2455,2483,2495
+  s_9b94bf61c3ae92::t_694f77a0130536 18
+core/engine/src/tools/results.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 19,93-110,124-193,197,207,209,213-215,217,229-253,255,276,329-331,392,394-418,423-436,439-484,499-500,504-506,524,529,533-534,536-546,550-553,569-576,579,667-835,842,845-940,942-948,950-1020,1022-1077,1080,1427,1435,1470-1666
+core/engine/src/tools/admission.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-174
+core/engine/src/task_mode/ledger.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 2-3,74,739-746,940-944,946-947,949-953,962,967,1233-1237
+core/engine/src/turns.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 5-19,21-38,69-71,271,355,360,362,957,960-969,971-984,992-1014,1190-1198,1332,1338-1344
+core/host/src/gateway/owner.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 16-18,61-62
+  s_9b94bf61c3ae92::t_28ff97e0886bca 63
+core/engine/src/goals/budget.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 424,469,493-497,585-590,635,670-728,848-850,957-959
+core/engine/src/plugin_hooks/mod.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 31-32,213,232,306-314,322-331,516-524
+docs/api/host.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 139-144
+runtime/fs-helper/src/search.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 117,166-176,186,191-192,195-198,200-224,228,231-234,283-418
+core/engine/src/tools/scheduling.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 5,12-50,88,90-162,164,166,168,170,172-185,188-195,199-203,209-229,232-234,240-241,246-247,249-272,275-280,284-285,293-304,307,309-312,314-357,361-368,370,373-383,386-397,401-452
+core/host/src/schedule_admission/tests/exclusive_creation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-154
+core/engine/tests/support/solve_only_http.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 19-21
+clients/gui/packages/client/src/index.ts
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 173-196,731-761,763,775,781-783,785-813,815-817,819,821,823,825-826,828,835
+examples/desktop-api/schedule-host.mjs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 11,27,72-82,162-175,179,184-187,368-371,377-380,382-383,404,414-416,443-458
+  s_9b94bf61c3ae92::t_c37d96b7501876 459
+core/engine/src/tools/output.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 54,63,122-156,165-168,170,172-176,178,182,190-191,194-199,317-406
+core/host/src/gateway/session.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 44,859-861,1082-1084,1793
+core/host/src/loopback.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 687-688,707,735,797-800,1158-1174,1212-1214
+core/engine/src/tools/program/js.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 98
+core/engine/src/context_usage.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 151
+core/engine/src/desktop/model_configuration.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 36-73,90-99,101-103,107-108,117,119-120
+docs/guides/configuration.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 202,231,233,237,257,420,454
+clients/gui/scripts/composer-smoke.mjs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 21,180
+core/engine/src/desktop/mod.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 16,56-57,61,83-84,87
+core/engine/src/context.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 41,94-134,144,325-340,451,453-521,524,526,529,537,775,1013,1084,1106-1129,1138,1143,1152-1176,1180-1181,1186,1194-1197,1199-1211,1218-1220,1222,1239,1246,1249-1250,1262,1293,1381-1391,1410,1412-1416,1421-1422,1469-1475,1477-1481,1483-1484,1486-1500,1521-1533,1551-1553,1556,1610-1614,1639,1697,1701-1709,1719,1736-1744,1773-1775,1780-1781,1794,1798-1802,1804,1819,1858-1862,1867-1891,1897-1913,1928-1931,1942-1946,1951-1958,1960-1963,1972-1976,2045
+core/engine/src/tools/navigation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 126,148-163,197-217
+core/app-server/src/connection_transport.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 88,90-93,96
+core/engine/src/workspace.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 6-109,270-325,371-381,407-425,428,434-436,439,452,458,551-667,669-671
+core/engine/src/goals/mod.rs
+  s_9b94bf61c3ae92::t_112b4a14e31d63 468
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 210-217,233,287,397,400-467,469-486
+core/engine/src/history.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 438-455,468,475-482,489,498,553,583,758-762,822,891-900,984-988
+  s_9b94bf61c3ae92::t_b24f4d2d5f8bda 989
+runtime/supervisor/src/policy.rs
+  s_9b94bf61c3ae92::t_ead626769568e7 98,100,102,104-105
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 96-97,106,181-191,197-198,316-370
+  s_9b94bf61c3ae92::t_5b80522f4063af 192-196
+  s_9b94bf61c3ae92::t_526bd35c3fba1b 371
+core/engine/src/workgroup/native.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 259-264,586-591,960
+core/engine/src/desktop/submissions.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 43,106,159
+core/engine/src/plugin_hooks/task_scope.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 121-127,143-144
+core/engine/src/task_mode/desktop_schedules.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 224,417-418
+core/engine/src/task_mode/scheduler.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 101-102,372-373
+core/engine/src/task_mode/desktop_schedules_tests/preparation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-212
+core/host/src/schedule_connection.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1328-1329,1334
+core/engine/src/model/decoder/reasoning.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-434
+core/engine/src/sessions.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 21-128,140,155,194-195,199-213,216-344,352-407,439,443,451,465,468-471,493,495,500-503,520-522,525,552-567,576-581,972,1035-1081,1084-1088
+  s_9b94bf61c3ae92::t_112b4a14e31d63 348-351
+core/engine/src/default_model.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 52-53,128-129
+docs/guides/tools.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 101,103,117
+core/engine/src/catalog.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 167,568,576-600,602-603,615-648,651,654-656,658-662,664-670,672-673,675
+docs/benchmarks/reports/tool-concurrency-settlement.en.md
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-37
+core/engine/src/desktop/submissions/tests/concurrent_creation.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-447
+core/host/src/gateway/upload_settlement_tests.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 1-509
+core/engine/src/store.rs
+  s_9b94bf61c3ae92::t_9612bfbf5592e4 695-698,1217-1225,1232,1467-1475,1509-1525
+clients/gui/pnpm-lock.yaml
+  s_9b94bf61c3ae92::t_f6bdaf075ce699 20,30,3460-3461,3712-3713,7165,7193,8764,8924,9190,10420
+schemas/areal-core-v1.json
+  s_9b94bf61c3ae92::t_c1dc97218810aa 79175-79352,79462-79477,79479-79535,79537,80226-80403,80513-80528,80530-80586,80588,159186-159189,159206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "477362c00d670fd4127f760dafab21d6b65ba2b1",
+  "prompts": {},
+  "sessions": {
+    "s_9b94bf61c3ae92": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24505-4e5b-7ce3-a68a-3f583240e95a",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_112b4a14e31d63": 3,
+    "t_3e1736fbfd8bc5": 3,
+    "t_56db1e75434e48": 3,
+    "t_5b80522f4063af": 3,
+    "t_853b3535ba3648": 3,
+    "t_9612bfbf5592e4": 3,
+    "t_cb8abe90976894": 3,
+    "t_ead626769568e7": 3
+  }
+}

@@ -1,0 +1,91 @@
+clients/gui/scripts/relay-resources.test.cjs
+  s_ed3bdca1d3bada::t_2210183ac628be 9
+clients/gui/scripts/browser-diagnostics-contract.test.cjs
+  s_ed3bdca1d3bada::t_2210183ac628be 4
+clients/gui/packages/workbench/client/model-selection.js
+  s_ed3bdca1d3bada::t_b1e1485fec80aa 1
+clients/gui/packages/workbench/client/model-selection.ts
+  s_ed3bdca1d3bada::t_2210183ac628be 1-101
+clients/gui/scripts/relay-package.test.cjs
+  s_ed3bdca1d3bada::t_2210183ac628be 12
+clients/gui/scripts/browser-task-paired.test.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 376,1070
+clients/gui/scripts/stage-app.mjs
+  s_ed3bdca1d3bada::t_4bdbc7aebe1db4 208-211
+clients/gui/packages/browser-automation/package.json
+  s_ed3bdca1d3bada::t_2210183ac628be 13-14
+clients/gui/scripts/model-selection-smoke.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 2931
+clients/gui/packages/browser-automation/scripts/build.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 4
+  s_ed3bdca1d3bada::t_b4ea479449b969 1-3,5-16,18-27,29-39
+clients/gui/scripts/browser-task-benchmark.test.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 381,609,845
+clients/gui/scripts/check-test-module-boundary.test.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 62,68
+clients/gui/scripts/export-remote-assets.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 3,5
+clients/gui/packages/browser-automation/src/host-tool.ts
+  s_ed3bdca1d3bada::t_2210183ac628be 1-467,469-494
+  s_ed3bdca1d3bada::t_4bdbc7aebe1db4 468
+clients/gui/packages/workbench/client/history-projection.ts
+  s_ed3bdca1d3bada::t_2210183ac628be 1-260
+clients/gui/scripts/package.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 19,266
+  s_ed3bdca1d3bada::t_4bdbc7aebe1db4 174
+clients/gui/scripts/relay-resources.mts
+  s_ed3bdca1d3bada::t_2210183ac628be 1-5,10,20-24,26-60,62-74,76-80,82-83,89-128,141-144,146-178
+  s_ed3bdca1d3bada::t_4bdbc7aebe1db4 6,9,25,61,75,81,129,145
+  s_ed3bdca1d3bada::t_bc65cb118965bf 7-8,16-19,84-88,130-140,179
+  s_ed3bdca1d3bada::t_0cd1b0d91c8f5d 11-15
+clients/gui/vite.config.mts
+  s_ed3bdca1d3bada::t_2210183ac628be 172-183,186,188
+  s_ed3bdca1d3bada::t_6d760c0a1ea578 187,189-191
+clients/gui/scripts/browser-read-contract.test.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 6
+clients/gui/scripts/browser-actions-smoke.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 1524
+clients/gui/package.json
+  s_ed3bdca1d3bada::t_bc65cb118965bf 22,162
+clients/gui/scripts/browser-task-external-sources.test.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 419
+clients/gui/scripts/browser-task-benchmark.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 244
+clients/gui/health-baseline.json
+  s_ed3bdca1d3bada::t_2210183ac628be 16
+  s_ed3bdca1d3bada::t_b1e1485fec80aa 428
+clients/gui/scripts/browser-frame-origin-smoke.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 822
+clients/gui/packages/workbench/package.json
+  s_ed3bdca1d3bada::t_2210183ac628be 22-24,27-29,124-129
+clients/gui/scripts/automation-core-smoke.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 430,1568
+clients/gui/scripts/browser-evidence-smoke.mjs
+  s_ed3bdca1d3bada::t_2210183ac628be 1075
+clients/gui/pnpm-lock.yaml
+  s_ed3bdca1d3bada::t_385a355c1f1b53 302-305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1296ae79590ada8ec0b605ef9e6088e7ee1291df",
+  "prompts": {},
+  "sessions": {
+    "s_ed3bdca1d3bada": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2458e-a02a-7471-9eda-7fed6923b014",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0cd1b0d91c8f5d": 1,
+    "t_2210183ac628be": 1,
+    "t_4bdbc7aebe1db4": 1,
+    "t_6ce6bd290ca255": 1,
+    "t_b1e1485fec80aa": 1,
+    "t_bc65cb118965bf": 1
+  }
+}

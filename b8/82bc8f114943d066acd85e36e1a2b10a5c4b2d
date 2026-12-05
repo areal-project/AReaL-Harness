@@ -1,0 +1,36 @@
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_fa56d907441977::t_9f46a542b6aba0 484-485,514-515
+clients/gui/scripts/shell-capabilities.test.cjs
+  s_fa56d907441977::t_e0a6da712698c5 38-40
+  s_fa56d907441977::t_9f46a542b6aba0 37,41-42
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_fa56d907441977::t_9f46a542b6aba0 166,185,192-193
+clients/gui/packages/workbench/client/desktop-contract.cjs
+  s_fa56d907441977::t_9f46a542b6aba0 111
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_fa56d907441977::t_9f46a542b6aba0 20,22,30
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.cjs
+  s_fa56d907441977::t_9f46a542b6aba0 62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b882bc8f114943d066acd85e36e1a2b10a5c4b2d",
+  "prompts": {},
+  "sessions": {
+    "s_fa56d907441977": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245af-240b-7ed3-97e3-a2f2b2312048",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9f46a542b6aba0": 1,
+    "t_b44b5be5fd2504": 1,
+    "t_cb2b2f9f84522b": 1,
+    "t_e0a6da712698c5": 1
+  }
+}

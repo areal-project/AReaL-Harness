@@ -1,0 +1,128 @@
+clients/gui/scripts/support/published-source.mjs
+  s_7a446042910880::t_7eb67e50b96825 11
+clients/gui/app/src/core/service-client.cjs
+  s_7a446042910880::t_3698cf1019386e 6
+  s_7a446042910880::t_67d02a215bc196 530-534
+docs/api/host.en.md
+  s_7a446042910880::t_3e4b2f29fa20f9 198
+  s_7a446042910880::t_d1a05879bde251 239-240,297,382
+core/protocol/generated/host_protocol.rs
+  s_7a446042910880::t_9417ddd4bbfb57 2,3440,3445,3457,3462,3474,3479,3491,3496,5223-5259,5390-5396,7040,7121
+core/host/src/migration.rs
+  s_7a446042910880::t_cec111554711d4 2043-2045
+  s_7a446042910880::t_9417ddd4bbfb57 44,47,118,148-171,241,428-429,434-473,505,553-557,630-632,719-722,742,1487-1488
+  s_7a446042910880::t_369eb9bf1ccd66 45-46
+  s_7a446042910880::t_a1e588ecc8dc6e 430-433
+  s_7a446042910880::t_30f301a18b2bfd 2040-2042
+core/host/src/local_relay/takeover.rs
+  s_7a446042910880::t_cec111554711d4 18,24,32,35,37-38,44-235,237,261,268,270,277,295,307,322,330-332
+  s_7a446042910880::t_4e3bd91d012132 15-17
+  s_7a446042910880::t_8eda62befed600 19-23
+  s_7a446042910880::t_12da6c474efdea 25-27,29-31
+  s_7a446042910880::t_fad7be2de11633 33-34
+  s_7a446042910880::t_c5d52e24761e6b 36
+  s_7a446042910880::t_821509dfa37b2f 39-43
+  s_7a446042910880::t_451289f7f7edad 236
+  s_7a446042910880::t_ad3b25a754a050 238-240,258-260
+  s_7a446042910880::t_d484595cb066a5 262-267
+  s_7a446042910880::t_029245c2abf4c2 269
+  s_7a446042910880::t_9cad00f4cd5fc8 271-276
+  s_7a446042910880::t_a2594ea6be9da4 278-280,292-294
+  s_7a446042910880::t_de72ac972c6055 296-298,304-306
+  s_7a446042910880::t_a1fc88bbfe8740 308-310,319-321
+  s_7a446042910880::t_929623dc30eb1f 323-325,327-329
+core/host/src/server.rs
+  s_7a446042910880::t_9417ddd4bbfb57 1459-1464
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_7a446042910880::t_3698cf1019386e 44,46
+  s_7a446042910880::t_f7a5fc0e3ed4be 45
+core/host/src/handoff.rs
+  s_7a446042910880::t_3698cf1019386e 331,333,400,795
+core/host/src/workbench_route_tests.rs
+  s_7a446042910880::t_3698cf1019386e 2312,2319-2322,2324
+clients/gui/scripts/signed-handoff.test.cjs
+  s_7a446042910880::t_7eb67e50b96825 226
+docs/design/backend-lifecycle.en.md
+  s_7a446042910880::t_7eb67e50b96825 38
+core/host/src/local_relay.rs
+  s_7a446042910880::t_cec111554711d4 680-683
+  s_7a446042910880::t_4ac0502db71b13 1,8,558,604,671
+clients/gui/packages/client/node/gui-source.cjs
+  s_7a446042910880::t_9417ddd4bbfb57 521,529,531-534,542,560,564-565
+docs/design/backend-lifecycle.md
+  s_7a446042910880::t_7eb67e50b96825 38
+core/host/src/cloud.rs
+  s_7a446042910880::t_3698cf1019386e 216,220
+  s_7a446042910880::t_7d5bb327c915a0 217-219
+scripts/check-transitional-baseline.json
+  s_7a446042910880::t_cec111554711d4 10,69
+clients/gui/scripts/support/journey-fixture.mjs
+  s_7a446042910880::t_7eb67e50b96825 159
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_7a446042910880::t_3698cf1019386e 286
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_7a446042910880::t_3e4b2f29fa20f9 14-17
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_7a446042910880::t_9417ddd4bbfb57 2,119,164-166,178,273,275,871
+clients/gui/app/src/core/service-control.cjs
+  s_7a446042910880::t_3698cf1019386e 54-55,73-77,236-238,252,269-270,273,332,334,336-338,340-344,346-347,644
+  s_7a446042910880::t_61c2f4a0f782e9 333,345,348-358
+core/host/src/migration/progressive.rs
+  s_7a446042910880::t_9417ddd4bbfb57 21
+clients/gui/scripts/gui-source-blockers.test.cjs
+  s_7a446042910880::t_3698cf1019386e 69,93-94
+clients/gui/scripts/desktop-upgrade.test.cjs
+  s_7a446042910880::t_3698cf1019386e 202-210,214-215,286,306,308-309,429
+  s_7a446042910880::t_c0165d2b301b0a 189,211-213,307,387-428,430-468
+schemas/areal-host-protocol-v1.json
+  s_7a446042910880::t_180d56bba99c41 12572-12574,12717-12719,52060-52140,52481-52485
+clients/gui/scripts/signed-package-handoff.mjs
+  s_7a446042910880::t_7eb67e50b96825 195
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_7a446042910880::t_3698cf1019386e 36
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_7a446042910880::t_3698cf1019386e 2925,2928-2929,2931-2932,2937,2939-2940,2956-2964,2968
+  s_7a446042910880::t_890408403abb0f 489-490,2504-2519,2541,2636,2679,2921,2926,2933,2965-2967,2977
+core/host/src/migration/retirement.rs
+  s_7a446042910880::t_9417ddd4bbfb57 250-252
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_7a446042910880::t_bc0f6da17649bf 245,275-280
+clients/gui/app/src/main.cjs
+  s_7a446042910880::t_72cb4c26c5d8ca 3
+clients/gui/health-baseline.json
+  s_7a446042910880::t_b10bce8e4165fc 16,865
+core/host/Cargo.toml
+  s_7a446042910880::t_48866277f0a0ec 10
+core/host/src/gateway/control.rs
+  s_7a446042910880::t_2186cb90efcea6 1099,1103
+core/host/src/gateway/owner.rs
+  s_7a446042910880::t_5de6b1ccd1c798 1259,1267,1305-1308
+docs/api/host.md
+  s_7a446042910880::t_d15600ff2eaa10 198,239-240,297,382
+services/remote-relay/test/local-host.test.mjs
+  s_7a446042910880::t_138268c2952255 42-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fa31a58f1e4e8d7b2625321cfbf5dd087c59783b",
+  "prompts": {},
+  "sessions": {
+    "s_7a446042910880": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24562-839c-7e03-b6e1-0f74839ed5e7",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_180d56bba99c41": 1,
+    "t_3698cf1019386e": 1,
+    "t_3e4b2f29fa20f9": 1,
+    "t_7eb67e50b96825": 1,
+    "t_9417ddd4bbfb57": 1,
+    "t_cec111554711d4": 1
+  }
+}

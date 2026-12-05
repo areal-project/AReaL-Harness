@@ -1,0 +1,52 @@
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  h_6273be3493c652 413-414
+clients/gui/app/src/core/host-quit.cjs
+  h_6273be3493c652 40,86
+clients/gui/app/src/core/quit-coordinator.ts
+  h_6273be3493c652 519-534,546
+clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs
+  h_6273be3493c652 18,24,35,83,534-538,542
+clients/gui/packages/workbench/node/native-i18n.cjs
+  h_6273be3493c652 41,50
+clients/gui/renderer/src/QuitProgressDialog.tsx
+  h_6273be3493c652 1-2,8-10,28-36,38-47,49,53,60-64,68-74
+clients/gui/renderer/src/app-shell/WorkbenchProviders.tsx
+  h_6273be3493c652 82-89
+clients/gui/renderer/src/i18n/messages/bugReport.ts
+  h_6273be3493c652 132-133,136-137
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 727,734-735,737-738
+clients/gui/renderer/src/i18n/messages/general.ts
+  h_6273be3493c652 942-945
+clients/gui/renderer/src/i18n/messages/operations.ts
+  h_6273be3493c652 86-93
+clients/gui/renderer/src/settings/ModelSettings.css
+  h_6273be3493c652 139-144,226,235-242,244-255
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  h_6273be3493c652 346-356
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  h_6273be3493c652 653-691,1204-1213,1216
+clients/gui/renderer/src/state/useStartupPresentation.ts
+  h_6273be3493c652 41,45
+clients/gui/renderer/src/views/StartupScreen.test.tsx
+  h_6273be3493c652 4,6-9,25,29-51,58,61,79,82-83,86-95
+clients/gui/renderer/src/views/StartupScreen.tsx
+  h_6273be3493c652 6,8,47,60-63,75-76,119-121,123-124,126-131,143-146,148-154,172,179-197,199-201,203-204,206,208-230,232,234-235,237,241-249,256
+clients/gui/renderer/src/workbench.css
+  h_6273be3493c652 75-87,159-177,179-180
+clients/gui/scripts/host-quit.test.cjs
+  h_6273be3493c652 940-966
+clients/gui/scripts/lifecycle-cuj-smoke.mjs
+  h_6273be3493c652 403-404,410-411,413-421,457-476,561-562,698-706
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "afde6c23d5e95c0cd342f5707f7865aa0f1ea995",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

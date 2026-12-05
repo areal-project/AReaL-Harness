@@ -1,0 +1,41 @@
+clients/gui/scripts/plugin-resource-smoke.mjs
+  s_03867f0fa5a808::t_6818f149c87d43 1,70-84,86-92,95-98,100-109,111-123,126-138,140-141,143-148,150-154,156,248-252,256-257,270,305,337-338,402,518-520,522,526
+  s_03867f0fa5a808::t_771ffaf4d95410 110
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_03867f0fa5a808::t_a6698086a5d1a3 18
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.cjs
+  s_03867f0fa5a808::t_447ed683995ace 61
+clients/gui/renderer/test-fixtures/history-navigation.ts
+  s_03867f0fa5a808::t_982b42b77e0339 66-67,118-126
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_03867f0fa5a808::t_46ae33763527ed 478-479,486,516-517
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_03867f0fa5a808::t_706f50362000c1 144,166,185,193-194
+clients/gui/scripts/history-navigation-ui-smoke.mjs
+  s_03867f0fa5a808::t_4c0ae2084bc010 97-215,233,248
+clients/gui/scripts/plugin-p0-smoke.mjs
+  s_03867f0fa5a808::t_b6ec0d84f1d579 479
+clients/gui/scripts/shell-capabilities.test.cjs
+  s_03867f0fa5a808::t_1e4c9d6a7dedcc 37
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_03867f0fa5a808::t_c86a10e68cc6e7 30-31,60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e05956c3548ae598bca56585e8a53be460b09da2",
+  "prompts": {},
+  "sessions": {
+    "s_03867f0fa5a808": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245cc-3cae-75d3-baeb-e4ebb678ed57",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6818f149c87d43": 1
+  }
+}

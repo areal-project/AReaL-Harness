@@ -1,0 +1,24 @@
+core/engine/tests/responses_fidelity.rs
+  s_9b94bf61c3ae92::t_bba6ecc84f7020 2
+clients/gui/renderer/src/resilience/ErrorBoundary.tsx
+  s_9b94bf61c3ae92::t_bba6ecc84f7020 27,33-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4a5d1096f8716afdaeed175cecb0f75af2a9ca49",
+  "prompts": {},
+  "sessions": {
+    "s_9b94bf61c3ae92": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24505-4e5b-7ce3-a68a-3f583240e95a",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bba6ecc84f7020": 7
+  }
+}
