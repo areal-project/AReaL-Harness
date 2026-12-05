@@ -28,7 +28,7 @@
 | 清单 / 操作 | R/M/T | 当前所有者 → 公开方法或缺口 | 解码与结算 |
 | --- | --- | --- | --- |
 | transitional bridge `snapshot` | 0/1/62 | Main `desktopSnapshot()`；生产 `desktop-services.ts::snapshot` 已改读 `nativeState`、订阅 `onNativeState`。测试的 `arealDesktop.snapshot()` 按所查字段迁到 Host `shell.subscribe`、`session.open/history` 或原生状态。 | `desktop-response.ts` 的 `readSnapshot` 和 Host 读模型；校验连接/快照代际。局部失败保留旧读视图。 |
-| transitional bridge `command` | 1/1/74 | `bridge.command` → preload `areal-core:command` → Main 或 serviceBackend；将旧 `arealDesktop.command()` 测试分别改走领域方法、真实 UI 动作或具名原生接口。 | `readCommandInvocation`、`readCommandResult`、`validateCommandResponse` 与下列领域 decoder。每个写操作切换时须验证同一权威回执。 |
+| transitional bridge `command` | 1/1/74 | Step 2C 后仅旧烟测经 preload `areal-core:command` → Main → serviceBackend；将旧 `arealDesktop.command()` 测试分别改走领域方法、真实 UI 动作或具名原生接口。 | `readCommandInvocation`、`readCommandResult`、`validateCommandResponse` 与下列领域 decoder。每个写操作切换时须验证同一权威回执。 |
 | transitional bridge `chooseProject` | 1/1/21 | Main 选目录、realpath、再验 trusted、`addProject` 调本机 `worktree.project.add` 子调用；网页 `chooseHostProject` 已走 remote `worktree.project.add`。仅保留原生选目录，登记交给同一 Host。 | `readProject`、projectId 与原 epoch 校验；取消返回 null。登记响应丢失时先查原目录对应的项目，再刷新 shell。 |
 | transitional Main `serviceStatus` | 1/1/9 | `serviceBackend.serviceStatus()` 走原生 resource 状态读取；local `backend.status`/`host.status` 提供相关读数。迁前对齐 canStop、starting、busy、providerUpdating 及项目范围。 | DC `serviceStatus`；只读，连接未就绪保留不可用状态。 |
 | transitional Main `recoverResources` | 2/0/0 | `recoverBackend({allowOfflineHandoffClear:false})`；local `lifecycle.read`、`host.operation` 提供原操作证据；尚缺一对一公开恢复命令。 | DC `recoveryResult`；按原引用核对，离线未决不能隐式清除。 |
@@ -48,16 +48,16 @@
 
 ### 工作台未就绪与明确拒绝
 
-`host-workbench.ts::routeDesktopCommand` 先处理桌面专属、显式领域方法和 Host-only 集合。两个集合 `DESKTOP_COMMANDS − HOST_ONLY_DESKTOP_COMMANDS` 在本基点恰余以下四项。Host 就绪条件为有 sourceId 且 `desktop.command` 可写。未就绪直接走 native；已经派发后，当前分支仅按 `CAPABILITY_UNAVAILABLE`、`methodNotFound`、`FORBIDDEN` 三个错误码退回 native。迁移验收应验证这些回复确属未受理，并验证断连、坏回执及未知结果不会再次执行写操作。Side 的 create/recover/close 另经 `windowSideOwnership` 核对原 connectionId 和关闭代际。
+**Step 2C-Fallbacks 已迁出**。生产 Renderer 的 `NativeServices` 已移除通用 `command`。桌面 `DESKTOP_COMMANDS` 全部走 Host，工作台来源或写能力未就绪时返回 `CAPABILITY_UNAVAILABLE`；Host 明确拒绝时原样传递。断连、坏回执和未知结果均不在 Main 重放。Side 继续按窗口的原连接结算。
 
-| 操作 | R/M/T | 当前路径与解码 | 移除回退前验证 |
-| --- | --- | --- | --- |
-| `connect` | 14/1/76 | 已识别项目由 `host-services.ts` 的 writes 路由走 `project.activate` 并刷新 shell；其余经 `desktop.command(connect)` → `session_commands::connect` 或 Main；`conversation.cjs`。 | 核对原 connectionId 与 serviceGeneration；显式恢复调度只能作用于原项目。 |
-| `resources` | 14/0/6 | Host `desktop.command(resources)` → resources.command；Main 用同名本机子调用；`resource.cjs`。 | hooks/builtinSkill/skills/skillRead 重读；hooksSave/skillToggle/skillSave 核对原状态与实际写入。 |
-| `projectless` | 8/1/16 | Host `desktop.command(projectless)` 或本机 `projectless.command`；`catalog.cjs`。 | catalog 只读，directory/prepare/scratch 各有副作用。prepare 保留 requestId；prepare/scratch 即使后续预热失败也保留原 projectId，不跨连接误激活。 |
-| `prepareCreator` | 1/0/1 | Host `desktop.command(prepareCreator)` → resources.prepare_creator；Main 用 `resources.prepareCreator` 子调用；`conversation.cjs`。 | 按原项目、准备请求和资源结果核对；坏响应或丢回复保持未知。 |
+| 操作 | 基点 R/M/T | Host 权威及结算 |
+| --- | --- | --- |
+| `connect` | 14/1/76 | 原项目通过 `project.activate` 激活；显式恢复调度通过该来源的 `desktop.command(connect)`，核对原项目、原 connectionId 及刷新后 shell 中的 serviceGeneration。 |
+| `resources` | 14/0/6 | Host `resources.command` 提供 hooks/builtinSkill/skills/skillRead 重读。hooksSave 按原 revision 写入，回执核对请求的 hooks；skillToggle/skillSave 按 expectedRevision 写入并核对下一 revision。丢回执可从同一作用域重读配置、启用状态或文件内容。hooks 的项目列表仅用于展示配置应用状态。 |
+| `projectless` | 8/1/16 | catalog 可重读；directory/prepare/scratch 各派发一次。prepare 保留原 requestId。校验 projectId/cwd 后才预热，预热失败仍返回原项目，连接变更时跳过激活。 |
+| `prepareCreator` | 1/0/1 | Host `resources.prepare_creator` 按原项目及请求配置检查官方技能的确切版本与执行身份。客户端核对项目、profile、技能及来源摘要，坏响应或丢回复保持 UNKNOWN。 |
 
-`library/trajectory/feedback/analytics/tasks/providers/open/list/history` 在上述兜底前直接报不可用；`providers.revealKey` 先命中原生例外。其余 Host-only 桌面命令在 Host 未就绪时报错或等待就绪；普通非桌面命令继续通过各自的 `PlatformServices` 路由。移除 IPC 测试探针时，`desktop-exit-smoke` 等原生旅程仍须验证窗口行为；用 Host 的 shell/历史读验证业务状态，用原生事件验证窗口状态，用 `command.read`、领域 submission 或 `host.operation` 验证原写入。
+`preload.command` 和 `areal-core:command` 仍供 `desktop-exit-smoke`、`resource-smoke` 等旧探针使用。`serviceBackend.command()` 也承接具名的目录选择和插件导入；projectless/resources/prepareCreator 复用现有 attachment 上的 Host 命令转发。启动参数 `AREAL_CORE_WORKSPACE` 仍由 Main 调用 `serviceBackend.addProject()`，原生目录选择后的交互式登记已走 `chooseHostProject`。`service-feedback-smoke` 的首次准备故障注入依赖已移除的 Main 路径，后续烟测迁移须在 Host 请求上注入。
 
 ## management 投影的逐域交接
 

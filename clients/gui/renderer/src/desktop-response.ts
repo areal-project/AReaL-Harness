@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { commandSemantics, desktopError } from "@areal/workbench/desktop-contract/transport";
+import {
+  commandSemantics,
+  desktopError,
+  outcomeUnknown,
+} from "@areal/workbench/desktop-contract/transport";
 import type { DesktopResult } from "@areal/workbench/desktop-contract";
 import type { FileOpenTargets, Snapshot, UpdateState, WorkspaceImage } from "./services.js";
 
@@ -191,7 +195,8 @@ export { isLibraryState } from "@areal/workbench/desktop-contract/library-media"
  */
 export function hostCommandError(name: string, params: Record<string, unknown>, error: unknown) {
   const shaped = desktopError(error);
-  if (shaped.code !== undefined) return shaped;
+  if (typeof shaped.code === "number" || (shaped.code !== undefined && !outcomeUnknown(error)))
+    return shaped;
   let write = true;
   let requestId: string | undefined;
   try {
@@ -205,8 +210,8 @@ export function hostCommandError(name: string, params: Record<string, unknown>, 
         ...shaped,
         submissionUnknown: true,
         ...(requestId === undefined ? {} : { requestId }),
-        outcome: { kind: "unconfirmed" },
-        recovery: { kind: "queryOriginal" },
+        outcome: shaped.outcome ?? { kind: "unconfirmed" },
+        recovery: shaped.recovery ?? { kind: "queryOriginal" },
       }
     : { ...shaped, code: "COMMAND_FAILED" };
 }

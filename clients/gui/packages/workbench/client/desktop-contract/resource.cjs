@@ -220,6 +220,7 @@ function isResponse(name, request, value) {
       text(value.revision) &&
       Array.isArray(value.hooks) &&
       value.hooks.every(hook) &&
+      (request.operation !== "hooksSave" || sameHooks(value.hooks, readHooks(request.hooks))) &&
       Array.isArray(value.projects) &&
       value.projects.every(
         (item) =>
@@ -251,7 +252,29 @@ function isResponse(name, request, value) {
     );
   if (request.operation === "skillRead")
     return text(value.content) && typeof value.truncated === "boolean";
-  return ["skillSave", "skillToggle"].some((entry) => entry === request.operation) && saved(value);
+  return (
+    ["skillSave", "skillToggle"].some((entry) => entry === request.operation) &&
+    saved(value) &&
+    integer(request.expectedRevision) &&
+    value.revision === request.expectedRevision + 1
+  );
+}
+/** @param {Hook[]} actual @param {Hook[]} expected */
+function sameHooks(actual, expected) {
+  return (
+    actual.length === expected.length &&
+    actual.every((entry, index) => {
+      const other = expected[index];
+      return (
+        entry.name === other.name &&
+        entry.event === other.event &&
+        entry.matcher === other.matcher &&
+        entry.timeoutMs === other.timeoutMs &&
+        entry.argv.length === other.argv.length &&
+        entry.argv.every((argument, position) => argument === other.argv[position])
+      );
+    })
+  );
 }
 /** @param {unknown} value @returns {Hook[]} */
 function readHooks(value) {

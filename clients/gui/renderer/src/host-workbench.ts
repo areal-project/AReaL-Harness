@@ -1,6 +1,14 @@
 import type { HostClient, JsonObject } from "@areal/client";
 import type { NativeServices, PickBrowserProject, PlatformServices } from "./services.js";
-import { hostPluginStoreParams, isLibraryState, pluginStoreOperation } from "./services.js";
+import {
+  commandResponseError,
+  hostPluginStoreParams,
+  isDesktopSnapshot,
+  isLibraryState,
+  outcomeUnknown,
+  pluginStoreOperation,
+} from "./services.js";
+export { outcomeUnknown };
 import { modelServiceObserved } from "./host-auxiliary-reads.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
 
@@ -106,20 +114,36 @@ export const DESKTOP_COMMANDS = new Set([
   "side",
   "workspace",
 ]);
-/** 本机网页的桌面命令通道；返回 undefined 表示该命令只能在桌面窗口里执行。 */
+/** 桌面与网页共用的 Host 工作台命令。 */
 export function hostDesktopCommand(
   client: HostClient,
   failure: (name: string, params: Record<string, unknown>, error: unknown) => unknown,
   onSnapshot?: (snapshot: Record<string, unknown>) => void,
+  source?: () => string | undefined,
 ): PlatformServices["command"] {
   return async (name, params) => {
     if (!DESKTOP_COMMANDS.has(name) || !client.writable("desktop.command"))
-      throw new Error("此功能需要桌面应用");
+      throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
+    const sourceId = source?.();
+    const owner = name === "resources" || name === "prepareCreator" ? client.snapshot() : undefined;
     try {
       let value = await client.workbench("desktop.command", {
+        ...(sourceId && { sourceId }),
         command: name,
         request: params as Parameters<HostClient["workbench"]>[1],
       });
+      if (owner?.connection === "ready") {
+        const current = client.snapshot();
+        if (
+          current.connection !== "ready" ||
+          current.identity.connectionId !== owner.identity.connectionId ||
+          source?.() !== sourceId
+        )
+          throw Object.assign(
+            commandResponseError(name, params, new Error("原资源连接已变更，请重新核对")),
+            { code: "RESYNC_REQUIRED" },
+          );
+      }
       if (
         name === "remoteControl" &&
         "operation" in params &&
@@ -130,14 +154,8 @@ export function hostDesktopCommand(
         const { toDataURL } = await import("qrcode");
         value = { ...value, qr: await toDataURL(value.payload) };
       }
-      if (
-        value &&
-        typeof value === "object" &&
-        "projects" in value &&
-        Array.isArray((value as { projects?: unknown }).projects)
-      ) {
-        onSnapshot?.(value as Record<string, unknown>);
-      }
+      if (["connect", "configure", "dismissRecovery"].includes(name) && isDesktopSnapshot(value))
+        onSnapshot?.(value);
       if (name === "cloudSession") await client.refreshShell();
       if (name === "providers") modelServiceObserved(client, value);
       return { ok: true, value };
@@ -286,7 +304,9 @@ export function desktopWindowCommand(
   publishClosed: (closed: ClosedSide[]) => void,
 ): Run {
   const hostReady = () => Boolean(sourceId() && client.writable("desktop.command"));
-  const routed = routeDesktopCommand(desktop, hostCommand, hostReady);
+  const routed = desktop
+    ? routeDesktopCommand(hostCommand as Run, hostReady)
+    : (hostCommand as Run);
   const open = desktop?.openExternal ?? openInBrowser;
   return windowSideOwnership(
     client,
@@ -328,29 +348,11 @@ export function openingAuthorization(run: Run, open: (url: string) => Promise<vo
 
 const ACTIVITY_MS = 5000;
 const IDLE_CAP_SECONDS = 24 * 60 * 60;
-/** 服务没起来或方法未开放时退回桌面原路径；其它错误照常报给界面。 */
-const FALLBACK = new Set(["CAPABILITY_UNAVAILABLE", "methodNotFound", "FORBIDDEN"]);
-/** Host 明确未受理（服务没起来、方法未开放、无权限），可以安全改走桌面原路径。 */
-export function declinedCode(code: unknown) {
-  return FALLBACK.has(String(code));
-}
-
-function backendUnavailable(message: string) {
+export function backendUnavailable(message: string) {
   return Object.assign(new Error(message), {
     code: "CAPABILITY_UNAVAILABLE",
     submissionUnknown: false,
   });
-}
-
-/**
- * 写操作失败后是否“不知道有没有执行”。Host 回了错误码就是明确的结论，按它给的标记算；
- * 只有回复没回来（断连、超时，没有错误码）才是未知。
- */
-export function outcomeUnknown(error: unknown) {
-  if (!error || typeof error !== "object") return true;
-  const failure = error as { submissionUnknown?: unknown; code?: unknown };
-  if (typeof failure.submissionUnknown === "boolean") return failure.submissionUnknown;
-  return typeof failure.code !== "string" || failure.code === "SUBMISSION_UNKNOWN";
 }
 
 /** 系统选择框和网页路径输入共用同一 Host 登记及回执核对。 */
@@ -753,68 +755,16 @@ export async function openInBrowser(url: string) {
   }
 }
 
-const HOST_ONLY_DESKTOP_COMMANDS = new Set([
-  "cloud",
-  "cloudSession",
-  "chatgpt",
-  "configure",
-  "continue",
-  "dismissRecovery",
-  "editMessage",
-  "fork",
-  "manage",
-  "media",
-  "prediction",
-  "queue",
-  "queueEdit",
-  "reconcile",
-  "recovery",
-  "remoteControl",
-  "side",
-  "stop",
-  "workspace",
-]);
-
-/**
- * 桌面与网页同走 Host 的后台命令；只有 Main 加了本机行为的、或资料库来源未就绪时仍走 Main。
- * 过渡：到 0.2.0 删（来源去掉、Main 附加行为迁走后整条走 Host）
- */
-export function routeDesktopCommand(
-  desktop: Pick<PlatformServices, "command"> | undefined,
-  hostCommand: unknown,
-  hostReady: () => boolean,
-): Run {
-  if (!desktop) return hostCommand as Run;
-  const native = desktop.command as Run;
+/** 原生操作由具名入口处理，未就绪的业务请求在派发前拒绝。 */
+function routeDesktopCommand(hostCommand: Run, hostReady: () => boolean): Run {
   return async (name, params) => {
-    // 这些域只接受各自的 Host 方法，桌面 IPC 不再承接旧别名。
-    if (
-      [
-        "library",
-        "trajectory",
-        "feedback",
-        "analytics",
-        "tasks",
-        "providers",
-        "open",
-        "list",
-        "history",
-      ].includes(name)
-    )
-      throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
-    if (!DESKTOP_COMMANDS.has(name)) return native(name, params);
-    if (HOST_ONLY_DESKTOP_COMMANDS.has(name)) {
-      if (!hostReady())
-        return {
-          ok: false,
-          error: { code: "CAPABILITY_UNAVAILABLE", message: "桌面后台尚未就绪，请稍后再试" },
-        } as Awaited<ReturnType<Run>>;
-      return (hostCommand as Run)(name, params);
-    }
-    if (!hostReady()) return native(name, params);
-    const result = await (hostCommand as Run)(name, params);
-    // 窗口刚打开时 Main 可能还没把后台交给 Host；Host 明确拒绝（未受理）时走 Main，Main 会等后台就绪。
-    return !result.ok && declinedCode(result.error.code) ? native(name, params) : result;
+    if (!DESKTOP_COMMANDS.has(name)) throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
+    if (!hostReady())
+      return {
+        ok: false,
+        error: backendUnavailable("桌面后台尚未就绪，请稍后再试"),
+      };
+    return hostCommand(name, params);
   };
 }
 

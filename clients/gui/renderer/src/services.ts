@@ -44,6 +44,9 @@ export type {
   WorktreeOptions,
 } from "./desktop-services.js";
 export {
+  commandResponseError,
+  isDesktopSnapshot,
+  outcomeUnknown,
   generationStats,
   hostPluginStoreParams,
   isModifierPairShortcut,
@@ -233,7 +236,7 @@ export type PickBrowserProject = (
   register: (root: string) => Promise<string>,
 ) => Promise<string | null>;
 
-export type NativeServices = Omit<PlatformServices, "chooseProject">;
+export type NativeServices = Omit<PlatformServices, "chooseProject" | "command">;
 
 export interface PlatformServices {
   pickProjectDirectory?: PickBrowserProject;

@@ -256,6 +256,14 @@ function desktopError(error) {
   };
 }
 
+/** 无明确拒绝或结算证据的断连、坏回执仍需核对原操作。
+ * @param {unknown} error */
+function outcomeUnknown(error) {
+  if (!record(error)) return true;
+  if (typeof error.submissionUnknown === "boolean") return error.submissionUnknown;
+  return typeof error.code !== "string" || error.code === "SUBMISSION_UNKNOWN";
+}
+
 /** A malformed response does not establish whether a write was admitted. */
 /** @param {string} name @param {Record<string,unknown>} params @param {unknown} cause @param {CommandEffect} [semantics] */
 function commandResponseError(name, params, cause, semantics = commandSemantics(name, params)) {
@@ -279,6 +287,7 @@ module.exports = {
   commandSemantics,
   desktopError,
   commandResponseError,
+  outcomeUnknown,
   record,
   identifier,
   invalid,

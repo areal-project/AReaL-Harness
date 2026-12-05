@@ -471,6 +471,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     }),
   );
 
+  // 旧烟测仍直接调用 preload.command；生产 Renderer 只使用 Host 和具名原生入口。
   handleDesktopIpc("areal-core:command", async (event, rawName, rawParams) => {
     trusted(event);
     const started = performance.now();

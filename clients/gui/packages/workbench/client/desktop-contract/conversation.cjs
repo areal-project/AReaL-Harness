@@ -660,6 +660,7 @@ function response(name, request, value) {
       resourceRef(value.profile) &&
       modelRecord(value.skill) &&
       resourceRef(value.skill) &&
+      value.skill.id === "openai-skill-creator" &&
       typeof value.skill.name === "string" &&
       !!value.skill.name.trim() &&
       value.skill.name.length <= 256 &&

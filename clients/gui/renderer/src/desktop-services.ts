@@ -103,7 +103,7 @@ export type {
   ModelParameters,
 } from "@areal/workbench/desktop-contract/provider";
 export type { Hook, ResourceRequest, Scope } from "@areal/workbench/desktop-contract/resource";
-export { modelRecord } from "@areal/workbench/desktop-contract/shared";
+export { modelRecord, isDesktopSnapshot } from "@areal/workbench/desktop-contract/shared";
 export type {
   DesktopSnapShot,
   DesktopSnapShotState,
@@ -119,7 +119,7 @@ export {
   readSnapShotSettings,
   snapShotShortcutModifierPair,
 } from "@areal/workbench/desktop-contract/snapshots";
-export { commandResponseError } from "@areal/workbench/desktop-contract/transport";
+export { commandResponseError, outcomeUnknown } from "@areal/workbench/desktop-contract/transport";
 export type { WorktreeOptions } from "@areal/workbench/desktop-contract/workspace";
 
 export function initializeDesktopServices(
@@ -333,14 +333,6 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
         await bridge.openExternal!(url);
       },
     }),
-    command: async (name, params) => {
-      const value = await bridge.command(name, params);
-      try {
-        return readCommandResult(value);
-      } catch (error) {
-        throw commandResponseError(name, params, error);
-      }
-    },
     theme: async (id) => readTheme(await bridge.theme(id)),
     onTheme: (listener) => bridge.onTheme((value) => listener(readTheme(value))),
     preview,

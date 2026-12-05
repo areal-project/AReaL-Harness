@@ -147,7 +147,7 @@ const cases = [
     {
       projectId: "project",
       profile: { id: "profile", revision: "1" },
-      skill: { id: "skill", revision: "1", name: "Creator", description: "" },
+      skill: { id: "openai-skill-creator", revision: "1", name: "Creator", description: "" },
       provenance: { upstream: "source", revision: "1", contentDigest: "a".repeat(64) },
     },
     { projectId: "project" },

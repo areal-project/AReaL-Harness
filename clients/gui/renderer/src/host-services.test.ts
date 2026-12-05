@@ -304,9 +304,6 @@ it("writes the file-opening preference once through Host and returns the selecte
     {
       snapshot: async () => ({ projects: [] }),
       onState: () => () => {},
-      command: async () => {
-        throw new Error("Unexpected desktop mutation");
-      },
       theme: async () => ({ dark: false, id: "light" }),
       onTheme: () => () => {},
       preview: async () => {
@@ -3194,9 +3191,85 @@ it("uses the native attachment identity and Host state as the execution authorit
     scheduling: { suppressed: false },
   });
 });
+it.each(["warmup failure", "changed connection", "invalid receipt"])(
+  "settles only the original projectless preparation on %s",
+  async (scenario) => {
+    const closed = { ...project, state: "stopped", serviceGeneration: undefined };
+    const wire = transport(observation, undefined, {
+      projects: [closed],
+      navigation: [navigation],
+    });
+    const request =
+      scenario === "warmup failure"
+        ? { operation: "scratch" as const }
+        : { operation: "prepare" as const, requestId: crypto.randomUUID() };
+    const receipt = { projectId: "alias", cwd: "/canonical" };
+    let connections = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const write = vi.fn(async (method, params) => {
+      if (method === "project.activate") throw new Error("prewarm failed");
+      expect(params).toEqual({ sourceId: "source", command: "projectless", request });
+      await gate;
+      return scenario === "invalid receipt" ? { projectId: "alias" } : receipt;
+    });
+    const services = createHostReadServices(
+      undefined,
+      options(async (lifecycle) => {
+        const base = await wire.factory(lifecycle);
+        const connectionId = connections++ === 0 ? connection.connectionId : "replacement";
+        return {
+          identity: {
+            ...base.identity,
+            connectionId,
+            writeMethods: ["desktop.command", "project.activate"],
+          },
+          transport: {
+            ...base.transport,
+            write,
+            async request(method, params, context) {
+              const value = await base.transport.request(method, params, context);
+              return method === "shell.subscribe" && value && typeof value === "object"
+                ? { ...value, connectionId }
+                : value;
+            },
+          },
+        };
+      }),
+    );
+    try {
+      await until(services);
+      const prepared = call(services, "projectless", request);
+      await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      if (scenario === "changed connection") await services.workbench!.call("connectService", {});
+      release();
+      if (scenario === "invalid receipt") {
+        await expect(prepared).rejects.toMatchObject({
+          code: "DESKTOP_RESPONSE_INVALID",
+          submissionUnknown: true,
+          requestId: request.requestId,
+        });
+      } else {
+        await expect(prepared).resolves.toEqual(receipt);
+      }
+      expect(write.mock.calls.map(([method]) => method)).toEqual(
+        scenario === "warmup failure"
+          ? ["desktop.command", "project.activate"]
+          : ["desktop.command"],
+      );
+    } finally {
+      release();
+      disposeHostReadServices(services);
+    }
+  },
+);
+
 it.each([false, true])(
   "connects a foreground project through native Host (resume=%s)",
   async (resumeScheduling) => {
+    let generation = "core-gen";
     let blockedAttempts = 2;
     const page = new EventTarget();
     vi.stubGlobal("window", page);
@@ -3221,7 +3294,7 @@ it.each([false, true])(
                     {
                       ...project,
                       state: phase,
-                      serviceGeneration: phase === "ready" ? "core-gen" : undefined,
+                      serviceGeneration: phase === "ready" ? generation : undefined,
                     },
                   ],
                   navigation: [navigation],
@@ -3282,6 +3355,14 @@ it.each([false, true])(
             ]
           : [{ params: {}, context: { projectId: "canonical" } }],
       );
+      generation = "replacement";
+      await expect(call(services, "connect", connectRequest)).rejects.toMatchObject({
+        code: "RESYNC_REQUIRED",
+      });
+      await expect(
+        call(services, "connect", { projectId: "another", resumeScheduling: true }),
+      ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", submissionUnknown: false });
+      expect(activated).toHaveLength(2);
     } finally {
       page.dispatchEvent(new Event("pagehide"));
       vi.unstubAllGlobals();

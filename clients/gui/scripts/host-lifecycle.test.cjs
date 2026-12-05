@@ -1195,7 +1195,7 @@ test("preview resolves the original native Thread scope before any browser callb
   assert.equal(f.backend.ownsThread("logical", "thread"), false);
 });
 
-test("project picker registers through the native Host without a Node projection", async (t) => {
+test("initial workspace registers through the native Host without a Node projection", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
     if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
@@ -1216,9 +1216,11 @@ test("projectless preparations use the native source without a Node connection",
   const request = { operation: "prepare", requestId: randomUUID() };
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.core.call");
-    assert.equal(frame.params.call, "projectless.command");
-    assert.deepEqual(frame.params.params, request);
+    assert.equal(frame.method, "desktop.command");
+    assert.deepEqual(frame.params, {
+      attachmentId: "attachment",
+      command: { command: "projectless", request },
+    });
     return { projectId: "a".repeat(24), cwd: f.root };
   });
   await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
@@ -1422,9 +1424,11 @@ test("resource settings use the native source without a Node connection", async 
   const response = { revision: 0, data: [], customDeployment: false };
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.core.call");
-    assert.equal(frame.params.call, "resources.command");
-    assert.deepEqual(frame.params.params, request);
+    assert.equal(frame.method, "desktop.command");
+    assert.deepEqual(frame.params, {
+      attachmentId: "attachment",
+      command: { command: "resources", request },
+    });
     return response;
   });
   await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
@@ -1529,9 +1533,11 @@ test("Skill Creator preparation uses native Host without a Node connection", asy
   };
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.core.call");
-    assert.equal(frame.params.call, "resources.prepareCreator");
-    assert.deepEqual(frame.params.params, request);
+    assert.equal(frame.method, "desktop.command");
+    assert.deepEqual(frame.params, {
+      attachmentId: "attachment",
+      command: { command: "prepareCreator", request },
+    });
     return response;
   });
   await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
