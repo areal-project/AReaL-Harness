@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -271,9 +272,7 @@ try {
   await page.getByRole("button", { name: "保存", exact: true }).click();
   const applied = await until(
     async () => {
-      const result = await page.evaluate(() =>
-        window.arealDesktop.command("providers", { operation: "list" }),
-      );
+      const result = await hostCommandResult(page, "providers", { operation: "list" });
       if (
         !result.ok ||
         result.value.pendingApply ||

@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { until } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -213,11 +214,7 @@ async function call(name, params) {
   }
   const result = await withSmokeDeadline(
     `history ${name}`,
-    () =>
-      page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), {
-        name,
-        params,
-      }),
+    () => hostCommandResult(page, name, params),
     120000,
   );
   assert.equal(result.ok, true, result.error?.message ?? JSON.stringify(result));

@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -56,12 +57,7 @@ export async function verifyResourceSlice({
   const readDetails = (turnId) =>
     readTurnToolDetails({
       command: async (name, params) => {
-        const result = await page.evaluate(
-          ({ name, params }) => window.arealDesktop.command(name, params),
-          { name, params },
-        );
-        assert.equal(result.ok, true, JSON.stringify(result));
-        return result.value;
+        return callHost(page, name, params);
       },
       readThread: async () => project(await state()).state.threads[thread.id],
       projectId: project(completed).id,
@@ -244,14 +240,7 @@ export async function verifyResourceSlice({
     "history",
     "result Diff uses historical turn comparison",
   );
-  const comparison = await page.evaluate(async (params) => {
-    const result = await window.arealDesktop.command("workspace", {
-      ...params,
-      operation: "turnReview",
-    });
-    if (!result.ok) throw Error(result.error.message);
-    return result.value;
-  }, owner);
+  const comparison = await callHost(page, "workspace", { ...owner, operation: "turnReview" });
   assert.equal(comparison.turnId, turn.id, "read-only Core comparison belongs to the result turn");
   assert.deepEqual(
     comparison.files.map((file) => file.path),

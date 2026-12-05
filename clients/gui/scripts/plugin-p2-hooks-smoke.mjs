@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
 // Actual Electron/Core hook definition review, no implicit execution and durable response-loss recovery.
 // Failure contract: installation runs commands; trust is granted without review; lost response replays;
@@ -198,10 +199,24 @@ function observePluginSocket(socket) {
 }
 async function recoverPlugin(operation, trigger) {
   loss = { operation };
+  const connection = () =>
+    page.evaluate(() => {
+      const status = globalThis[Symbol.for("areal.host.read")].reads.status();
+      return status.connection === "ready" ? status.identity : null;
+    });
+  const before = await connection();
+  assert.ok(before?.connectionId);
   const mark = writes.length;
   await button(trigger).click();
   await until(() => loss.dropped || loss.failed, `original ${operation} replied`);
   assert.equal(loss.dropped, true, String(loss.failed));
+  await until(async () => {
+    const current = await connection();
+    return (
+      current?.hostGeneration === before.hostGeneration &&
+      current.connectionId !== before.connectionId
+    );
+  }, "Reconnect to the same Host before querying the original receipt");
   await button("查看插件提交").click();
   const original = await until(
     () => loss.lookup?.confirmed && loss.lookup,
@@ -213,12 +228,7 @@ async function recoverPlugin(operation, trigger) {
   assert.deepEqual(writes.slice(mark), [{ operation, requestId: loss.requestId }]);
 }
 async function call(name, params) {
-  const r = await page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), {
-    name,
-    params,
-  });
-  assert(r.ok, JSON.stringify(r));
-  return r.value;
+  return callHost(page, name, params);
 }
 async function pluginState(predicate, label) {
   const end = Date.now() + 30_000;

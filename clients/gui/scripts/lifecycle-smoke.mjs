@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -86,13 +87,9 @@ async function until(read, label) {
 }
 const workbench = () => page.getByTestId("areal-workbench");
 const command = (name, params) =>
-  page.evaluate(
-    ({ name, params }) =>
-      name === "serviceLifecycle"
-        ? window.arealDesktop.hostLifecycle(params)
-        : window.arealDesktop.command(name, params),
-    { name, params },
-  );
+  name === "serviceLifecycle"
+    ? page.evaluate((request) => window.arealDesktop.hostLifecycle(request), params)
+    : hostCommandResult(page, name, params);
 async function coreState() {
   return withCore({ binary, env, gui, workspace, threadId }, async (client) => {
     const [{ thread }, queue] = await Promise.all([
@@ -372,6 +369,14 @@ try {
     assert.ok(Number.isSafeInteger(pid) && pid > 1);
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   }
+  await until(
+    () =>
+      page.evaluate((generation) => {
+        const status = globalThis[Symbol.for("areal.host.read")].reads.status();
+        return status.connection === "ready" && status.identity.hostGeneration === generation;
+      }, afterUpdate.generation),
+    "Renderer connected to the updated Host generation",
+  );
   const resumed = await command("connect", { projectId: alias, threadId, resumeScheduling: true });
   assert.equal(resumed.ok, true, JSON.stringify(resumed));
   await selectConversation(page, threadId);

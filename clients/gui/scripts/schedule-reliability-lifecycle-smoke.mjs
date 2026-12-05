@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
@@ -243,12 +244,7 @@ async function until(read, label, timeout = 60000) {
 }
 const snapshot = () => readHostSnapshot(page);
 async function call(name, request) {
-  const reply = await page.evaluate(
-    ({ name, request }) => window.arealDesktop.command(name, request),
-    { name, request },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callHost(page, name, request);
 }
 async function check(name, run) {
   try {

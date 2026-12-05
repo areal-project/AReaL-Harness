@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -815,31 +816,12 @@ export async function runComposerFilesAcceptance({
   assert(users(received.at(-1)).some((text) => text.includes(original)));
   const forkTurnsBeforeCrossThread = (await readCoreThread(fork.threadId)).turns.length;
   const receivedBeforeCrossThread = received.length;
-  const crossThread = await page.evaluate(
-    async (params) => {
-      const observer = globalThis[Symbol.for("areal.host.read")];
-      if (typeof observer?.call === "function") {
-        try {
-          return { ok: true, value: await observer.call("send", params) };
-        } catch (error) {
-          return {
-            ok: false,
-            error: {
-              code: error?.code ?? "internalError",
-              message: error?.message ?? String(error),
-            },
-          };
-        }
-      }
-      return window.arealDesktop.command("send", params);
-    },
-    {
-      projectId: pid,
-      threadId: fork.threadId,
-      text: "FILES_CROSS_THREAD",
-      attachments: [{ type: "file", url: file.url, name: file.name, mimeType: "text/plain" }],
-    },
-  );
+  const crossThread = await hostCommandResult(page, "send", {
+    projectId: pid,
+    threadId: fork.threadId,
+    text: "FILES_CROSS_THREAD",
+    attachments: [{ type: "file", url: file.url, name: file.name, mimeType: "text/plain" }],
+  });
   assert.equal(crossThread.ok, false);
   assert.equal(crossThread.error.code, "INVALID_PARAMS", JSON.stringify(crossThread.error));
   assert.equal(

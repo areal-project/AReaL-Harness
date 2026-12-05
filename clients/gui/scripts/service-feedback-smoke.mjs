@@ -1,10 +1,9 @@
 import { readHostSnapshot } from "./support/host-observation.mts";
-import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { until } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
@@ -45,34 +44,68 @@ await writeFile(
   join(scratch, "user/.areal/config.toml"),
   'schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:1/v1/chat/completions"\n',
 );
-const preparationGate = join(scratch, "hold-preparation");
-const preparationObservation = join(scratch, "preparation-attempts.json");
-await writeFile(preparationGate, "hold");
 const technicalError = "Injected Host workspace preparation rejection";
+const attempts = [];
+let rejectPreparation;
+function interceptPreparation(socket) {
+  const remote = socket.connectToServer();
+  const pending = new Map();
+  socket.onMessage((message) => {
+    const frame = JSON.parse(message.toString());
+    const { command, request } = frame.params ?? {};
+    if (
+      frame.method === "desktop.command" &&
+      command === "projectless" &&
+      request?.operation === "prepare"
+    ) {
+      const attempt = {
+        id: frame.id,
+        requestId: request.requestId,
+        forwarded: attempts.length > 0,
+      };
+      attempts.push(attempt);
+      if (!attempt.forwarded) {
+        rejectPreparation = () =>
+          socket.send(
+            JSON.stringify({
+              version: 1,
+              id: frame.id,
+              error: {
+                code: "COMMAND_FAILED",
+                message: technicalError,
+                outcome: { kind: "noMutation" },
+                submissionUnknown: false,
+              },
+            }),
+          );
+        return;
+      }
+      pending.set(frame.id, attempt);
+    }
+    remote.send(message);
+  });
+  remote.onMessage((message) => {
+    const frame = JSON.parse(message.toString());
+    const attempt = pending.get(frame.id);
+    if (attempt) {
+      pending.delete(frame.id);
+      attempt.replyId = frame.id;
+      attempt.projectId = frame.result?.projectId;
+    }
+    socket.send(message);
+  });
+}
+// 首次导航前装好 Host 路由，避免启动快的机器在 Playwright 接入前已准备好项目。
 const fixture = await applicationFixture(
   gui,
   join(scratch, "app"),
   `
-const fs = require('node:fs');
-const { SharedCoreBackend } = require(${JSON.stringify(join(gui, "app/src/core/service-client.cjs"))});
-const callHost = SharedCoreBackend.prototype.nativeBrowserCall;
-const attempts = [];
-SharedCoreBackend.prototype.nativeBrowserCall = async function (method, params) {
-  if (method !== 'projectless.command' || params.operation !== 'prepare')
-    return callHost.call(this, method, params);
-  const observation = ${JSON.stringify(preparationObservation)};
-  const gate = ${JSON.stringify(preparationGate)};
-  const first = attempts.length === 0;
-  attempts.push({ requestId: params.requestId, forwarded: !first });
-  fs.writeFileSync(observation, JSON.stringify(attempts));
-  if (!first) return callHost.call(this, method, params);
-  while (fs.existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 25));
-  throw Object.assign(new Error(${JSON.stringify(technicalError)}), {
-    code: 'COMMAND_FAILED',
-    outcome: { kind: 'noMutation' },
-    submissionUnknown: false,
-  });
-};
+const { app } = require('electron');
+const gate = new Promise(resolve => { globalThis.startFeedbackWindow = resolve; });
+app.once('browser-window-created', (_event, win) => {
+  const load = win.loadURL.bind(win);
+  win.loadURL = async (...args) => { await gate; return load(...args); };
+});
 `,
 );
 const env = { ...process.env };
@@ -91,13 +124,6 @@ Object.assign(env, {
 });
 const execute = promisify(execFile);
 const state = () => readHostSnapshot(page);
-const readAttempts = () =>
-  readFile(preparationObservation, "utf8")
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    });
 const readyCore = async (workspace) => {
   const { stdout } = await execute(binary, ["service", "list", "--json"], { env, timeout: 5000 });
   return JSON.parse(stdout).find(
@@ -117,15 +143,14 @@ try {
     env,
     timeout: 120000,
   });
+  await app.context().routeWebSocket(/\/host\/socket$/, interceptPreparation);
+  await app.evaluate(() => globalThis.startFeedbackWindow());
   page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
   const initialInput = page.getByTestId("chat-input");
   await initialInput.waitFor();
-  const [original] = await until(async () => {
-    const attempts = await readAttempts();
-    return attempts.length === 1 && attempts;
-  }, "Automatic preparation reached the native Host boundary");
+  const original = await until(() => attempts[0], "Automatic preparation reached the Host socket");
   assert.ok(original.requestId);
   assert.equal(original.forwarded, false);
   await initialInput.fill("Draft during workspace preparation");
@@ -134,7 +159,7 @@ try {
   const preparingText = await page.locator("body").innerText();
   assert.ok(!preparingText.includes("权限模式不受支持") && !preparingText.includes("暂无可用模型"));
   await page.screenshot({ path: join(scratch, "initial-preparation.png"), scale: "css" });
-  await unlink(preparationGate);
+  rejectPreparation();
   const status = page.getByTestId("workspace-preparation-status");
   const retry = status.getByRole("button", { name: "重试准备", exact: true });
   await retry.waitFor();
@@ -142,30 +167,8 @@ try {
   assert.equal(await page.getByTestId("chat-send-button").isDisabled(), true);
   await initialInput.press("Enter");
   assert.equal(await initialInput.textContent(), "Draft during workspace preparation");
-  assert.deepEqual(await readAttempts(), [original]);
+  assert.deepEqual(attempts, [original]);
   await page.screenshot({ path: join(scratch, "quiet-project-status.png"), scale: "css" });
-  await page.evaluate(installHostTransportBarrier);
-  await page.evaluate((requestId) => {
-    const attempts = [];
-    globalThis.preparationRetries = attempts;
-    globalThis.preparationRetryObserver = globalThis.createHostTransportBarrier((frame) => {
-      if (
-        frame.method !== "desktop.command" ||
-        frame.params?.command !== "projectless" ||
-        frame.params?.request?.operation !== "prepare" ||
-        frame.params.request.requestId !== requestId
-      )
-        return null;
-      const attempt = { id: frame.id };
-      attempts.push(attempt);
-      return {
-        onResponse(reply) {
-          attempt.replyId = reply.id;
-          attempt.ok = !reply.error;
-        },
-      };
-    });
-  }, original.requestId);
   await retry.click();
   const prepared = await until(async () => {
     const project = (await state()).projects.find((p) => p.projectless);
@@ -173,14 +176,14 @@ try {
   }, "Explicit retry prepares the original projectless workspace in Core");
   await status.waitFor({ state: "hidden" });
   assert.ok(prepared.generation);
-  assert.deepEqual(await readAttempts(), [original]);
-  const retries = await page.evaluate(() => {
-    globalThis.preparationRetryObserver.restore();
-    return globalThis.preparationRetries;
-  });
-  assert.equal(retries.length, 1);
-  assert.deepEqual(retries[0], { id: retries[0].id, replyId: retries[0].id, ok: true });
-  await writeFile(join(scratch, "preparation-retries.json"), JSON.stringify(retries));
+  const [first, retried] = attempts;
+  assert.equal(attempts.length, 2);
+  assert.equal(retried.forwarded, true);
+  assert.equal(retried.requestId, first.requestId);
+  assert.equal(retried.replyId, retried.id);
+  const owner = (await state()).projects.find((project) => project.id === retried.projectId);
+  assert.ok(owner?.projectless);
+  assert.equal(owner.root, prepared.workspace);
   assert.equal(await initialInput.textContent(), "Draft during workspace preparation");
   checks.push(
     "Automatic preparation and a confirmed before-dispatch failure keep an editable, unsent draft; explicit retry forwards the original request once and Core is ready",
@@ -286,9 +289,7 @@ try {
     await page.screenshot({ path: join(scratch, "failure.png"), scale: "css" }).catch(() => {});
   }
 } finally {
-  await unlink(preparationGate).catch((error) => {
-    if (error.code !== "ENOENT") throw error;
-  });
+  await writeFile(join(scratch, "preparation-attempts.json"), JSON.stringify(attempts));
   const guiPid = app?.process().pid;
   let originalHost;
   try {
@@ -336,7 +337,7 @@ try {
           .update(await readFile(import.meta.filename))
           .digest("hex"),
         boundary:
-          "Source Electron/Main/Core, injected native picker and controlled native Host before-dispatch rejection for UI failure case, isolated state, no provider request",
+          "Source Electron/Main/Core, injected native picker and controlled renderer-to-Host rejection before forwarding for UI failure case, isolated state, no provider request",
       },
       null,
       2,

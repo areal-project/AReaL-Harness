@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
@@ -235,12 +236,7 @@ async function run(variant, mode, round) {
   const consoleEvents = [];
   const mainLog = [];
   async function command(name, request) {
-    const response = await page.evaluate(
-      ({ name, request }) => window.arealDesktop.command(name, request),
-      { name, request },
-    );
-    assert.equal(response.ok, true, `${name}: ${JSON.stringify(response.error)}`);
-    return response.value;
+    return callHost(page, name, request);
   }
   async function firstUse(id, selector, action, ready) {
     await page.screenshot({ path: join(directory, `${id}-before.png`) });

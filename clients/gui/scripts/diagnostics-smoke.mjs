@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -173,10 +174,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, workspace);
   const projectId = await chooseFixtureProject(page);
-  const connection = await page.evaluate(
-    (projectId) => window.arealDesktop.command("connect", { projectId }),
-    projectId,
-  );
+  const connection = await hostCommandResult(page, "connect", { projectId });
   assert.equal(connection.ok, true);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "常规", exact: true }).click();

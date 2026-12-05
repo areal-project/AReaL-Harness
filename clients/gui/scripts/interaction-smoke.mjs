@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
@@ -359,12 +360,7 @@ let manualReady = false;
 const button = (name) => page.getByRole("button", { name, exact: true });
 const state = () => readHostSnapshot(page);
 async function call(name, params) {
-  const result = await page.evaluate(
-    async ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  if (!result.ok) throw Error(result.error.message);
-  return result.value;
+  return callHost(page, name, params);
 }
 async function until(predicate, label) {
   const end = Date.now() + 30000;

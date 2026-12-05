@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
@@ -218,12 +219,7 @@ async function until(fn, label, timeout = 60000) {
 }
 const snapshot = () => readHostSnapshot(page);
 async function call(name, params) {
-  const reply = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callHost(page, name, params);
 }
 const task = (id) => call("manage", { projectId: pid, operation: "task", taskId: id });
 const control = async (id, operation, runId) => {

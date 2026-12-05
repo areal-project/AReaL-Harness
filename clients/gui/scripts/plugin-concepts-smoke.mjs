@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject, createFixtureThread } from "./support/desktop-fixture.mjs";
 import { withCore } from "./support/core-observation.mjs";
@@ -463,12 +464,7 @@ async function until(read, label) {
   throw Error(`Timeout: ${label}`);
 }
 async function call(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callHost(page, name, params);
 }
 const resources = (operation) => call("resources", { operation, projectId, scope: "project" });
 const manage = (operation) => call("manage", { operation, projectId });

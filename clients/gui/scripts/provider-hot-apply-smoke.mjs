@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { fixtureWorkbench } from "./support/desktop-fixture.mjs";
@@ -178,12 +179,7 @@ async function until(read, label, timeout = 30000) {
   throw new Error(`Timeout: ${label}`);
 }
 async function command(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callHost(page, name, params);
 }
 const cli = (args) =>
   JSON.parse(execFileSync(binary, [...args, "--json"], { env, encoding: "utf8", timeout: 20000 }));

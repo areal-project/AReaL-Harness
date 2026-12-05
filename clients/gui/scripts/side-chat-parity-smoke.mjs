@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { until as observeUntil } from "./support/desktop-fixture.mjs";
 import { readCoreThread as observeCoreThread, listCoreSides } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -742,16 +743,12 @@ async function addReference(body, text, target = "main", keyboard = false) {
 }
 async function toolAndPermission() {
   const parent = await newParent("PARITY:P1_PARENT");
-  const configured = await page.evaluate(
-    ({ projectId, threadId }) =>
-      window.arealDesktop.command("configure", {
-        projectId,
-        threadId,
-        profile: { id: "standard", revision: "v1" },
-        options: { permissionPreset: "ask" },
-      }),
-    { projectId, threadId: parent },
-  );
+  const configured = await hostCommandResult(page, "configure", {
+    projectId,
+    threadId: parent,
+    profile: { id: "standard", revision: "v1" },
+    options: { permissionPreset: "ask" },
+  });
   assert.ok(
     configured && !configured.error,
     "real parent configuration enables the approvalTools fixture",

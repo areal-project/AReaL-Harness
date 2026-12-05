@@ -1506,12 +1506,7 @@ try {
     const uploadedContent = await page.evaluate(
       async (params) => {
         const observer = globalThis[Symbol.for("areal.host.read")];
-        const value = observer?.call
-          ? await observer.call("media", params)
-          : await window.arealDesktop.command("media", params).then((result) => {
-              if (!result.ok) throw Error(result.error.message);
-              return result.value;
-            });
+        const value = await observer.call("media", params);
         return new TextDecoder("utf-8", { fatal: true }).decode(value.bytes);
       },
       { projectId: pid, threadId: tid, operation: "read", uri: uploadedFile.uri },

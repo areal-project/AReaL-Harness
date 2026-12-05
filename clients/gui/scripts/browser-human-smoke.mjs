@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import {
   chooseFixtureProject,
@@ -281,32 +282,7 @@ async function command(name, params) {
     const { projectId, ...rest } = params;
     return createFixtureThread(page, projectId, rest);
   }
-  const result = await page.evaluate(
-    async ({ name, params }) => {
-      const observer = globalThis[Symbol.for("areal.host.read")];
-      if (typeof observer?.call === "function") {
-        try {
-          return { ok: true, value: await observer.call(name, params) };
-        } catch (error) {
-          return {
-            ok: false,
-            error: {
-              code: error?.code ?? "internalError",
-              message: error?.message ?? String(error),
-              ...(error?.submissionUnknown !== undefined
-                ? { submissionUnknown: error.submissionUnknown }
-                : {}),
-              ...(error?.requestId !== undefined ? { requestId: error.requestId } : {}),
-            },
-          };
-        }
-      }
-      return window.arealDesktop.command(name, params);
-    },
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callHost(page, name, params);
 }
 async function thread() {
   if (faultMode === "navigation") {

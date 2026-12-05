@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -835,11 +836,11 @@ try {
   await until(() => !worktrees().includes(cleanPath), "clean worktree removed");
   assert.equal(await textFile(join(cleanPath, "branch.txt")), null);
   await assert.rejects(lstat(cleanPath), { code: "ENOENT" });
-  const deletion = await page.evaluate(
-    ({ projectId, requestId }) =>
-      window.arealDesktop.command("workspace", { projectId, operation: "worktreeRead", requestId }),
-    { projectId: logicalProjectId, requestId: operation.requestId },
-  );
+  const deletion = await hostCommandResult(page, "workspace", {
+    projectId: logicalProjectId,
+    operation: "worktreeRead",
+    requestId: operation.requestId,
+  });
   assert.equal(deletion.ok, true, JSON.stringify(deletion));
   assert.equal(deletion.value.deleted, true);
   assert.equal(deletion.value.deletion.status, "succeeded");

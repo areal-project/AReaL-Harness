@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -374,12 +375,7 @@ async function call(name, request) {
     const { projectId, ...input } = request;
     return createFixtureThread(page, projectId, input);
   }
-  const reply = await page.evaluate(
-    ({ name, request }) => window.arealDesktop.command(name, request),
-    { name, request },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callHost(page, name, request);
 }
 async function launch() {
   app = await electron.launch({

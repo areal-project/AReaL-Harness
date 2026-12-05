@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
@@ -311,10 +312,7 @@ try {
   assert(Number.isSafeInteger(newMeta.pid) && newMeta.pid > 1, "new Desktop PID missing");
   evidence.pids.newDesktop = newMeta.pid;
   const start = performance.now();
-  const result = await page.evaluate(
-    async (id) => window.arealDesktop.command("connect", { projectId: id }),
-    projects[0].id,
-  );
+  const result = await hostCommandResult(page, "connect", { projectId: projects[0].id });
   assert.equal(result.ok, true, JSON.stringify(result.error));
   await until(
     async () =>
@@ -338,10 +336,10 @@ try {
   ).find((x) => !x.record.thread.parentThreadId)?.id;
   assert(rootThread);
   const displayStart = performance.now();
-  const opened = await page.evaluate(
-    async ({ id, threadId }) => window.arealDesktop.command("open", { projectId: id, threadId }),
-    { id: projects[0].id, threadId: rootThread },
-  );
+  const opened = await hostCommandResult(page, "open", {
+    projectId: projects[0].id,
+    threadId: rootThread,
+  });
   assert.equal(opened.ok, true, JSON.stringify(opened.error));
   await page.getByTestId(`task-item-${rootThread}`).click();
   await page.waitForFunction(

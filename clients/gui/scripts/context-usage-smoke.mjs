@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import {
   createFixtureThread,
   fixtureWorkbench,
@@ -313,12 +314,7 @@ const evidence = {
 };
 const thread = (threadId) => readCoreThread({ binary, env, gui, threadId, workspace });
 async function call(name, parameters = {}) {
-  const response = await page.evaluate(
-    ({ name, parameters }) => window.arealDesktop.command(name, parameters),
-    { name, parameters },
-  );
-  assert.equal(response.ok, true, JSON.stringify(response));
-  return response.value;
+  return callHost(page, name, parameters);
 }
 const currentId = () => page.getByTestId("areal-workbench").getAttribute("data-thread-id");
 const turnView = (turn) =>

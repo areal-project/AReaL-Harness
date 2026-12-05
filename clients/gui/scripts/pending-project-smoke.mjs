@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -193,13 +194,11 @@ async function verifyOriginals() {
 }
 
 async function manage(operation, params = {}) {
-  const reply = await page.evaluate((request) => window.arealDesktop.command("manage", request), {
+  return callHost(page, "manage", {
     operation,
     projectId,
     ...params,
   });
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
 }
 
 function observeRecovery(socket) {

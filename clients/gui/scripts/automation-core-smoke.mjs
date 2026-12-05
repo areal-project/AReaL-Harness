@@ -740,9 +740,8 @@ async function imageResult(item) {
   const bytes = Buffer.from(
     await page.evaluate(
       async (params) => {
-        const result = await window.arealDesktop.command("media", params);
-        if (!result.ok) throw Error(JSON.stringify(result));
-        return Array.from(new Uint8Array(result.value.bytes));
+        const media = await globalThis[Symbol.for("areal.host.read")].call("media", params);
+        return Array.from(new Uint8Array(media.bytes));
       },
       { projectId, threadId, operation: "read", uri: image.media.uri },
     ),

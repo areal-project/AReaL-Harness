@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -276,7 +277,7 @@ async function poll(read, predicate, label, timeout = 45_000) {
 const state = () => readHostSnapshot(page);
 const button = (name) => page.getByRole("button", { name, exact: true });
 async function raw(operation, extra = {}) {
-  const result = await page.evaluate((params) => window.arealDesktop.command("manage", params), {
+  const result = await hostCommandResult(page, "manage", {
     projectId,
     operation,
     ...extra,

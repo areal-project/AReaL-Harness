@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -126,8 +127,7 @@ async function until(predicate, label) {
   }
   throw new Error(`Timeout: ${label}`);
 }
-const raw = (name, params) =>
-  page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), { name, params });
+const raw = (name, params) => hostCommandResult(page, name, params);
 async function call(name, params) {
   const result = await raw(name, params);
   assert.equal(result.ok, true, JSON.stringify(result));
