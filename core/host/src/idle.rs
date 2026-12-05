@@ -371,15 +371,14 @@ mod tests {
                 if let Ok(client) = Client::connect_at(home.clone()).await {
                     break client;
                 }
-                assert!(
-                    child.try_wait().unwrap().is_none(),
-                    "test Host exited before discovery"
-                );
+                if let Some(status) = child.try_wait().unwrap() {
+                    panic!("test Host exited before discovery: {status}");
+                }
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .unwrap();
+        .expect("timed out after 15s connecting to test Host");
         let subscriber = client.subscribe().await.unwrap();
         let receipt = client
             .release_when_unused(&uuid::Uuid::new_v4().to_string())
