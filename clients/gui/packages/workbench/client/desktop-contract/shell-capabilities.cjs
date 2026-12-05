@@ -44,7 +44,6 @@ add("transitional", "业务命令；网页走 Host desktop.command 与 session.*
 add("shell", "读取和订阅窗口、菜单栏与资源恢复状态", "nativeState onNativeState");
 add("shell", "重试应用桌面代理与 CA 证书网络策略", "retryNetworkPolicy");
 add("shell", "将渲染进程结构化脱敏故障写入本机诊断环", "reportRendererDiagnostic");
-add("transitional", "旧版快照探针；业务从 Host 读模型获取", "snapshot");
 add("shell", "保存本机问题报告与截图", "bugReport");
 add("shell", "管理内嵌浏览器的本机数据", "browserData");
 add("shell", "系统保存诊断文件", "exportDiagnostics");
@@ -60,6 +59,6 @@ const mainCommands = {};
 const desktopOperations = {};
 
 /** 业务仍走 IPC 的上限：迁走一项就把对应数字减一，不允许加回去。 */
-const transitionalLimit = { bridge: 2, mainCommands: 0 };
+const transitionalLimit = { bridge: 1, mainCommands: 0 };
 
 module.exports = { bridge, mainCommands, desktopOperations, transitionalLimit };

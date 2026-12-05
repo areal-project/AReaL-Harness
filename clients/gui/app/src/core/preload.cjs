@@ -166,8 +166,6 @@ const desktopBridge = {
     return () => ipcRenderer.removeListener("areal-core:preview-event", handler);
   },
   /** @returns {Promise<unknown>} */
-  snapshot: () => invokeDesktop("areal-core:snapshot"),
-  /** @returns {Promise<unknown>} */
   chooseProjectDirectory: () => invokeDesktop("areal-core:choose-project-directory"),
   bugReport: (request) => invokeDesktop("areal-core:bug-report", request),
   browserData: (request) => invokeDesktop("areal-core:browser-data", request),

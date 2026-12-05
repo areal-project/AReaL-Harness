@@ -34,7 +34,12 @@ test("主进程自己处理的每条命令都已归类", () => {
 });
 
 test("业务走 IPC 的入口只减不增", () => {
-  assert.ok(count(capabilities.bridge) <= capabilities.transitionalLimit.bridge);
+  assert.deepEqual(
+    Object.keys(capabilities.bridge).filter(
+      (name) => capabilities.bridge[name].kind === "transitional",
+    ),
+    ["command"],
+  );
   assert.ok(count(capabilities.mainCommands) <= capabilities.transitionalLimit.mainCommands);
   assert.equal(
     count(capabilities.bridge),

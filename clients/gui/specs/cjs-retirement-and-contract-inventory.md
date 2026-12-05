@@ -17,9 +17,9 @@
 
 ## Step 2–3 的桌面入口
 
-**Step 2A 已迁出**。桌面 `chooseProjectDirectory` 返回系统选择的规范目录，桌面与网页共用 `chooseHostProject` 向 Host 登记。`bugReport`、`browserData`、`exportDiagnostics`、`revealProviderKey` 和 `pluginArchive` 已有具名 IPC，请求与回执由 `packages/workbench/client/shell-ipc.ts` 校验。过渡 bridge 余 `command`、`snapshot`。`pluginArchiveImport` 在 Main 消费选择票据后仍由后台提交原请求，保留按 `requestId` 核对的语义。
+**Step 2A 已迁出**。桌面 `chooseProjectDirectory` 返回系统选择的规范目录，桌面与网页共用 `chooseHostProject` 向 Host 登记。`bugReport`、`browserData`、`exportDiagnostics`、`revealProviderKey` 和 `pluginArchive` 已有具名 IPC，请求与回执由 `packages/workbench/client/shell-ipc.ts` 校验。该阶段过渡 bridge 余 `command`、`snapshot`。`pluginArchiveImport` 在 Main 消费选择票据后仍由后台提交原请求，保留按 `requestId` 核对的语义。
 
-**Step 2B 已迁出**。通用命令表的 `mainCommands` 与 `desktopOperations` 已清空。`hostLifecycle` 负责本机显式启动、核对与确认恢复、停止和退出，安装与升级分别走 `hostInstallation`、`hostUpdate`。设置页经公开 `desktop.command(resources, status)` 读取当前来源的资源投影，离线从本机状态判断是否已停止。普通进程走 `manage.read/command`，原请求回执走 `desktop.command(manage, processSubmission)`。`terminalProcess` 持有原窗口终端操作，按 ID 操作时核对原 attachment。过渡 bridge 仍为 `command`、`snapshot`。
+**Step 2B 已迁出**。通用命令表的 `mainCommands` 与 `desktopOperations` 已清空。`hostLifecycle` 负责本机显式启动、核对与确认恢复、停止和退出，安装与升级分别走 `hostInstallation`、`hostUpdate`。设置页经公开 `desktop.command(resources, status)` 读取当前来源的资源投影，离线从本机状态判断是否已停止。普通进程走 `manage.read/command`，原请求回执走 `desktop.command(manage, processSubmission)`。`terminalProcess` 持有原窗口终端操作，按 ID 操作时核对原 attachment。该阶段过渡 bridge 仍为 `command`、`snapshot`。
 
 下表 R/M/T 为迁移基点的静态调用表达式数。取 Git 跟踪的 GUI JS/TS，排除 `generated/`、`vendor/`、`build/`、`dist/`；R 为 `renderer/src`，M 为 `app/src`，T 为 GUI 内 `.test`/`.spec` 及 `scripts/` 的测试与工具。按 TypeScript AST 计数：一次调用前两个实参中出现同名字符串或对象的字面量 `operation` 即计一次，含校验和测试调用。动态参数、分支比较和变量别名需沿表中分派点追踪，0 表示此口径未命中。bridge 三行另按实际 `.command()` 等成员调用计数，M 单列对应 `handleDesktopIpc` 注册。数字用于定位源码，不能推算运行频率。
 
@@ -27,7 +27,7 @@
 
 | 清单 / 操作 | R/M/T | 当前所有者 → 公开方法或缺口 | 解码与结算 |
 | --- | --- | --- | --- |
-| transitional bridge `snapshot` | 0/1/62 | Main `desktopSnapshot()`；生产 `desktop-services.ts::snapshot` 已改读 `nativeState`、订阅 `onNativeState`。测试的 `arealDesktop.snapshot()` 按所查字段迁到 Host `shell.subscribe`、`session.open/history` 或原生状态。 | `desktop-response.ts` 的 `readSnapshot` 和 Host 读模型；校验连接/快照代际。局部失败保留旧读视图。 |
+| 已退役 bridge `snapshot`（Step 2E） | 0/1/62 | `areal-core:snapshot` 已移除，过渡 bridge 仅余 `command`。`desktop-services.ts::snapshot` 读取 `nativeState`、订阅 `onNativeState`，Main 仍在 `nativeState()` 内读取 `desktopSnapshot()`。原测试按所查字段迁到 Host `shell.subscribe`、`session.open/history` 或原生状态。 | `desktop-response.ts` 的 `readSnapshot` 和 Host 读模型；校验连接/快照代际。局部失败保留旧读视图。 |
 | transitional bridge `command` | 1/1/74 | Step 2C 后仅旧烟测经 preload `areal-core:command` → Main → serviceBackend；将旧 `arealDesktop.command()` 测试分别改走领域方法、真实 UI 动作或具名原生接口。 | `readCommandInvocation`、`readCommandResult`、`validateCommandResponse` 与下列领域 decoder。每个写操作切换时须验证同一权威回执。 |
 | transitional bridge `chooseProject` | 1/1/21 | Main 选目录、realpath、再验 trusted、`addProject` 调本机 `worktree.project.add` 子调用；网页 `chooseHostProject` 已走 remote `worktree.project.add`。仅保留原生选目录，登记交给同一 Host。 | `readProject`、projectId 与原 epoch 校验；取消返回 null。登记响应丢失时先查原目录对应的项目，再刷新 shell。 |
 | transitional Main `serviceStatus` | 1/1/9 | `serviceBackend.serviceStatus()` 走原生 resource 状态读取；local `backend.status`/`host.status` 提供相关读数。迁前对齐 canStop、starting、busy、providerUpdating 及项目范围。 | DC `serviceStatus`；只读，连接未就绪保留不可用状态。 |

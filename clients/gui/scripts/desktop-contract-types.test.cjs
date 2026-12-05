@@ -481,6 +481,8 @@ bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = valu
 await bridge.bugReport({operation:"read"});
 await bridge.pluginArchive({operation:"pluginArchiveImport", projectId:"p", path:"raw",expectedRevision:1});
 await bridge.revealProviderKey({operation:"revealKey",id:"p",expectedRevision:"rev"});
+await bridge.nativeState();
+await bridge.snapshot();
 `,
     );
     writeFileSync(
@@ -509,7 +511,8 @@ await bridge.revealProviderKey({operation:"revealKey",id:"p",expectedRevision:"r
         assert.ok(match, line);
         return Number(match[1]);
       });
-    assert.deepEqual(lines, [4, 5, 6, 7], result.stdout);
+    assert.match(result.stdout, /fixture\.mts\(10,\d+\): error TS2339/);
+    assert.deepEqual(lines, [4, 5, 6, 7, 10], result.stdout);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

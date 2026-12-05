@@ -163,7 +163,7 @@ test("native TypeScript rejects wrong invoke arity and keeps raw replies unknown
     const fixture = join(root, "fixture.mts");
     const imports = `import type { DesktopInvoke } from ${JSON.stringify(contractPath)};\ndeclare const invoke: DesktopInvoke;\n`;
     const valid =
-      'await invoke("areal-core:command", "list", {});\nawait invoke("areal-core:snapshot");\n';
+      'await invoke("areal-core:command", "list", {});\nawait invoke("areal-core:native-state");\n';
     const config = join(root, "tsconfig.json");
     writeFileSync(
       config,
@@ -182,14 +182,15 @@ test("native TypeScript rejects wrong invoke arity and keeps raw replies unknown
     assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
     const rejected = compile(
       valid +
-        'await invoke("areal-core:command", "list");\n(await invoke("areal-core:snapshot")).projects;\nawait invoke("areal-core:bug-report");\nawait invoke("areal-core:choose-project");\n',
+        'await invoke("areal-core:command", "list");\n(await invoke("areal-core:native-state")).projects;\nawait invoke("areal-core:bug-report");\nawait invoke("areal-core:choose-project");\nawait invoke("areal-core:snapshot");\n',
     );
     assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
     assert.match(rejected.stdout, /fixture\.mts\(5,7\): error TS2554/);
     assert.match(rejected.stdout, /fixture\.mts\(6,1\): error TS2571/);
     assert.match(rejected.stdout, /fixture\.mts\(7,7\): error TS2554/);
     assert.match(rejected.stdout, /fixture\.mts\(8,\d+\): error TS2345/);
-    assert.equal(rejected.stdout.trim().split("\n").length, 4, rejected.stdout);
+    assert.match(rejected.stdout, /fixture\.mts\(9,\d+\): error TS2345/);
+    assert.equal(rejected.stdout.trim().split("\n").length, 5, rejected.stdout);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -82,7 +82,6 @@ const unexpectedShell = async () => {
   throw new Error("Unexpected shell operation");
 };
 const bridge: DesktopBridge = {
-  snapshot: async () => structuredClone(snapshot),
   nativeState: async () => structuredClone(snapshot),
   onNativeState: (callback) => {
     nativeStateListener = callback;

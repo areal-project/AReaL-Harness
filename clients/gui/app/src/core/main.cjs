@@ -680,7 +680,6 @@ function startDesktop() {
             showMessageBox,
             showOpenDialog,
             showSaveDialog,
-            desktopSnapshot,
             nativeState,
             getNotificationTarget: () => notificationTarget,
             consumeNotificationTarget: (id) => {

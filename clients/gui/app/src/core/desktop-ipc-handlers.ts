@@ -51,9 +51,6 @@ export interface DesktopIpcHandlerDeps {
   showMessageBox: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>;
   showOpenDialog: (options: OpenDialogOptions) => Promise<OpenDialogReturnValue>;
   showSaveDialog: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>;
-  desktopSnapshot: () => ReturnType<
-    InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>["snapshot"]
-  > & { menuBar: unknown };
   nativeState: () => unknown;
   getNotificationTarget: () =>
     | (import("@areal/workbench/desktop-contract").NotificationTarget & { id: number })
@@ -91,7 +88,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     showMessageBox,
     showOpenDialog,
     showSaveDialog,
-    desktopSnapshot,
     nativeState,
     getNotificationTarget,
     consumeNotificationTarget,
@@ -216,11 +212,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
   handleDesktopIpc("areal-core:notification-consumed", (event, id) => {
     trusted(event);
     consumeNotificationTarget(id);
-  });
-
-  handleDesktopIpc("areal-core:snapshot", (event) => {
-    trusted(event);
-    return desktopSnapshot();
   });
 
   handleDesktopIpc("areal-core:install-command-line-tools", async (event) => {

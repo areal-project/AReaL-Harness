@@ -882,7 +882,6 @@ test("late preview subscribe from old frame cannot revoke new frame subscription
     showMessageBox: async () => ({ response: 0 }),
     showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
     showSaveDialog: async () => ({ canceled: true }),
-    desktopSnapshot: () => ({}),
     nativeState: () => ({}),
     getNotificationTarget: () => null,
     consumeNotificationTarget: () => {},
