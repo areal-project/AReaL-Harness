@@ -943,11 +943,11 @@ impl Invocation<'_> {
                         .await;
                     }
                 }
-                if !success && self.call.name == "run_command" {
+                if !success && matches!(self.call.name.as_str(), "run_command" | "verify_command") {
                     add_command_sandbox_guidance(
                         &mut result,
                         restricted_command_scope,
-                        can_request,
+                        can_request && self.call.name == "run_command",
                     );
                 }
                 return Ok((success, result));
@@ -1445,6 +1445,13 @@ fn creation_conflict_hint(
     None
 }
 
+pub(super) const DEVELOPER_SHIM_GUIDANCE: &str = "If a macOS developer shim reported this error, use the Runtime PATH to select python3, git, or cc. The diagnostic alone does not establish why the tool failed.";
+
+pub(super) fn developer_shim_error(stdout: &str, stderr: &str) -> bool {
+    let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
+    has("xcode-select: error:") || has("xcrun: error:") || has(": error: developer directory ")
+}
+
 // 保留 Runtime 的 sandboxDenied 退出事实不变；仅在受限作用域出现典型沙箱报错时补充排障指引。
 fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool, can_request: bool) {
     if !restricted_scope {
@@ -1453,10 +1460,8 @@ fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool, can_
     let stdout = result["stdout"].as_str().unwrap_or("");
     let stderr = result["stderr"].as_str().unwrap_or("");
     let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
-    if has("xcode-select: error:") || has("xcrun: error:") {
-        result["guidance"] = json!(
-            "If a macOS developer shim reported this error, use the Runtime PATH to select python3, git, or cc. The diagnostic alone does not establish why the tool failed."
-        );
+    if developer_shim_error(stdout, stderr) {
+        result["guidance"] = json!(DEVELOPER_SHIM_GUIDANCE);
     } else if can_request && (has("Operation not permitted") || has("Permission denied")) {
         result["guidance"] = json!(
             "This diagnostic alone does not identify the cause. Use $TMPDIR for temporary files needed by later calls; /tmp may be private to one command or unwritable. If the task needs access outside this call's scope and additional access is allowed, use permissionRequest for the specific existing directory. Inspect any partial effects before deciding on another call."
@@ -1506,6 +1511,15 @@ mod guidance_tests {
         add_command_sandbox_guidance(&mut xcrun, true, false);
         assert_eq!(xcrun["sandboxDenied"], false);
         assert!(xcrun["guidance"].as_str().unwrap().contains("PATH"));
+
+        for can_request in [false, true] {
+            let mut clt_shim = json!({"sandboxDenied":false,"stdout":"","stderr":"python3: error: developer directory '/Library/Developer/CommandLineTools' isn't accessible (errno=Operation not permitted)\n"});
+            add_command_sandbox_guidance(&mut clt_shim, true, can_request);
+            assert_eq!(clt_shim["sandboxDenied"], false);
+            let guidance = clt_shim["guidance"].as_str().unwrap();
+            assert!(guidance.contains("Runtime PATH"), "{guidance}");
+            assert!(!guidance.contains("permissionRequest"), "{guidance}");
+        }
 
         let mut eperm = json!({"sandboxDenied":false,"stdout":"","stderr":"PermissionError: [Errno 1] Operation not permitted: '/tmp/pkgset.json'"});
         add_command_sandbox_guidance(&mut eperm, true, true);
