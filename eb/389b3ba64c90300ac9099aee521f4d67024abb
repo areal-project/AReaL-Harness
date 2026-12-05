@@ -1,0 +1,22 @@
+core/engine/tests/context.rs
+  s_02c697e04dca04::t_73fd180677b482 733-759,804-805,873-874
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "eb389b3ba64c90300ac9099aee521f4d67024abb",
+  "prompts": {},
+  "sessions": {
+    "s_02c697e04dca04": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245a6-8e2a-78e3-a3ad-13c4917f789f",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_73fd180677b482": 1
+  }
+}
