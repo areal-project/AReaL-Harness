@@ -161,6 +161,16 @@ pub(super) fn project(
     limits: &Limits,
     model: &dyn model::Model,
 ) -> anyhow::Result<(Vec<Message>, Option<Value>)> {
+    project_watching(thread, store, limits, model, None)
+}
+
+pub(super) fn project_watching(
+    thread: &Thread,
+    store: &store::Store,
+    limits: &Limits,
+    model: &dyn model::Model,
+    mut watch: Option<&mut crate::history::ReceiptWatch<'_>>,
+) -> anyhow::Result<(Vec<Message>, Option<Value>)> {
     let allowed = thread
         .turns
         .last()
@@ -168,29 +178,28 @@ pub(super) fn project(
         .and_then(|c| c.tool_allowlist.as_ref())
         .is_none_or(|names| names.iter().any(|n| n == "read_tool_result"));
     // opaque reasoning 可能绑定此前的原始输入；只能走完整上下文 checkpoint。
-    if !limits.context_compaction_enabled
-        || !limits.context_auto_compaction
-        || limits.context_observation_tokens == 0
-        || !allowed
-        || thread.conversation.is_some()
-    {
-        return Ok((crate::history::history_for(thread, store, model)?, None));
-    }
+    let can_fold = limits.context_compaction_enabled
+        && limits.context_auto_compaction
+        && limits.context_observation_tokens > 0
+        && allowed
+        && thread.conversation.is_none();
     let model_view = store.model_thread(thread, model.history_thinking())?;
     let thread = model_view.as_ref();
-    let want_ids = limits.context_reference_tokens > 0 && history_readable(thread);
+    let want_ids = can_fold && limits.context_reference_tokens > 0 && history_readable(thread);
     let mut tool_sources = Vec::new();
     let mut messages = model::project_history(
         crate::history::history_with_tool_sources(
             thread,
             store,
             want_ids.then_some(&mut tool_sources),
+            watch.as_deref_mut(),
         )?,
         model.history_thinking(),
     );
-    if messages
-        .iter()
-        .any(|m| m.provider_context.as_ref().is_some_and(opaque_context))
+    if !can_fold
+        || messages
+            .iter()
+            .any(|m| m.provider_context.as_ref().is_some_and(opaque_context))
     {
         return Ok((messages, None));
     }
@@ -262,7 +271,7 @@ pub(super) fn project(
         else {
             continue;
         };
-        if protected.contains(id) {
+        if protected.contains(id) || watch.as_ref().is_some_and(|w| w.item_id == *id) {
             continue;
         }
         if message
@@ -547,6 +556,22 @@ mod tests {
                     .iter()
                     .any(|m| m.role == "user" && m.text_content().contains("PENDING"))
             );
+            if !enabled {
+                // 同一预算会折叠普通历史读；正在等待模型确认的这份回执必须保留正文中段。
+                let mut watch = history::ReceiptWatch::new("i0");
+                let (messages, _) = project_watching(
+                    &thread,
+                    &engine.store,
+                    &limits,
+                    &PendingModel,
+                    Some(&mut watch),
+                )
+                .unwrap();
+                assert_eq!(watch.observed().as_deref(), Some("i0"));
+                assert!(messages.iter().any(|m| m.role == "tool"
+                    && m.tool_call_id.as_deref() == Some("c0")
+                    && m.text_content().contains("MIDDLE_PROTOCOL_RULE")));
+            }
             assert_eq!(serde_json::to_value(&thread).unwrap(), original);
             let mut compacted = thread.clone();
             compacted.context_checkpoint=Some(serde_json::from_value(json!({"throughItemId":"i2","summary":"fallible checkpoint omitted the protocol","usage":{"inputTokens":0,"outputTokens":0,"cachedInputTokens":0},"totalDurationMs":0,"compactions":1,"evidence":[]})).unwrap());

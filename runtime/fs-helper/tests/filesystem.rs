@@ -73,11 +73,22 @@ fn conditional_binary_create_replace_and_unique_patch_preserve_mode() {
             .unwrap(),
         b"a\0\xff"
     );
-    assert_eq!(
-        f.write("code", b"bad", ExpectedFile::Absent)
-            .unwrap_err()
-            .code,
-        ErrorCode::Conflict
+    let existing_err = f.write("code", b"bad", ExpectedFile::Absent).unwrap_err();
+    assert_eq!(existing_err.code, ErrorCode::Conflict);
+    assert!(
+        existing_err.message.contains("already exists"),
+        "unexpected conflict message: {}",
+        existing_err.message
+    );
+    let missing_parent_err = f
+        .write("missing_dir/nested/code.py", b"x", ExpectedFile::Absent)
+        .unwrap_err();
+    assert_eq!(missing_parent_err.code, ErrorCode::NotFound);
+    assert!(
+        missing_parent_err.message.contains("parent directory")
+            && missing_parent_err.message.contains("missing_dir"),
+        "unexpected missing-parent message: {}",
+        missing_parent_err.message
     );
     fs::set_permissions(f.0.path().join("code"), fs::Permissions::from_mode(0o751)).unwrap();
     let second = f

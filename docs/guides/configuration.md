@@ -199,7 +199,7 @@ AReaL 训练使用配套 OpenAI proxy 实现，并透传 `x-areal-history-thinki
 
 可选 `model.reasoning_summary = "auto"`（也可为 `concise` / `detailed`）仅适用于 `responses`，映射到请求的 `reasoning.summary`；环境变量为 `AREAL_HARNESS_REASONING_SUMMARY`。默认省略，不向 Chat Completions 或未选择此功能的模型附加摘要参数。端点/模型必须支持所选摘要模式；是否返回摘要取决于供应商，不保证始终有思考文本。
 
-可选采样参数不配置时省略，显式 0 保留。`temperature` 为有限数 [0,2]，`top_p` / `min_p` 为 [0,1]，`top_k` 为正整数或 -1，`presence_penalty` 为 [-2,2]，`repetition_penalty` 大于 0。Chat 与 Responses 均接受 temperature/top_p；其余四项只支持 Chat，Responses 配置时拒绝。参数发送不证明供应商实际采纳。摘要默认继承求解采样/推理配置并禁用工具。可单独设置 `model.summary_reasoning_effort` 和 `model.summary_max_output_tokens`（环境变量 `AREAL_HARNESS_SUMMARY_REASONING_EFFORT` / `AREAL_HARNESS_SUMMARY_MAX_OUTPUT_TOKENS`），不会修改后续求解参数。摘要输出上限为全局输出上限、摘要专用上限、Goal 剩余额度与 16384 中的最小值；专用上限需大于零。未配置时兼容原行为；例如可在求解 high 时显式选择摘要 low/4096，需验证供应商支持和任务保留效果。
+可选采样参数不配置时省略，显式 0 保留。`temperature` 为有限数 [0,2]，`top_p` / `min_p` 为 [0,1]，`top_k` 为正整数或 -1，`presence_penalty` 为 [-2,2]，`repetition_penalty` 大于 0。Chat 与 Responses 均接受 temperature/top_p；其余四项只支持 Chat，Responses 配置时拒绝。参数发送不证明供应商实际采纳。摘要默认继承求解采样/推理配置并禁用工具。摘要、权限审查和提示预测都使用 `model.summary_reasoning_effort`（`AREAL_HARNESS_SUMMARY_REASONING_EFFORT`）；未配置时沿用求解推理强度。`model.summary_max_output_tokens`（`AREAL_HARNESS_SUMMARY_MAX_OUTPUT_TOKENS`）控制摘要输出，也可进一步限制提示预测。权限审查另有上限：最多 2048 个输出 token，可见正文最多 4096 字节。这两项设置都不会修改后续求解参数。显式设置 `summary_max_output_tokens` 时采用该专用上限（可高于 16384）；未设置时首次摘要取 `model.max_output_tokens` 与 16384 的较小值保护输入空间，若首次摘要因输出截断进入第二次重试，则自动放开至模型配置的 `max_output_tokens`（如桌面端或配置设为 32768）。Core 对每次尝试单独计算固定输入，重试时还计入纠错指令。若已知窗口扣除该次输出上限后，连固定摘要指令和摘录提示之外的证据都放不下，Core 会在预检和实际请求中同时降低输出上限，最多使用半窗并给证据留出空间。Goal 剩余额度更小时采用更小值。专用上限需大于零。未配置时兼容原行为；例如可在求解 high 时显式选择摘要 low/4096，也可为长思维链推理模型调大 `max_output_tokens` 或 `summary_max_output_tokens` 至 32768。
 
 `model.summary_preserve_prefix` 是可选的摘要输入策略（环境变量 `AREAL_HARNESS_SUMMARY_PRESERVE_PREFIX`）。省略时保持原行为：Responses 尝试复用求解前缀与工具定义，Chat 使用引用式历史。显式 `false` 让 Responses 从首次摘要就使用引用式历史，省去已知不保真网关上的前缀尝试；普通求解的工具、缓存和预算不变。`true` 不会为 Chat 开启前缀复用。应按端点实际是否保留 system / developer 顺序、工具 schema 与缓存身份配置，不按模型名称猜测；关闭可能损失真实可复用的缓存。引用式摘要仍须通过原检查点提交校验，较少请求不能单独证明任务效果提升。旧配置继续兼容；旧版本不识别新增字段。
 
@@ -228,13 +228,13 @@ AReaL 训练使用配套 OpenAI proxy 实现，并透传 `x-areal-history-thinki
 
 求解先构造实际动态提示，再用共享计量入口计算固定指令、完整历史、工具 schema 和协议余量；压缩候选与最终请求使用同一预算。候选须净缩减、满足完整输入硬上限、保持前缀身份及工具配对，才原子提交。摘要等待期间的新 steer 被纳入重新规划，求解重建实际请求后再次预检。目标不能达到但硬上限可满足时，事件中 `targetMet=false`，不为软目标无限压缩。
 
-摘要请求独立预检并有 16 KiB 文本资源保护。HTTP 400 等永久请求错误不作为摘要验证错误重试；已收到但空、过长或包含工具调用的摘要最多验证重试一次。请求失败、验证耗尽或无法净缩减时保留原 checkpoint 与历史，不提交降级摘要；已观察用量仍持久保存。原完整请求仍能容纳时继续，否则返回 `LLM_CONTEXT_WINDOW_EXCEEDED` 并保留摘要失败原因。仅存储滚动可直接归档不可回放的推理并保留历史摘录，不用它替代失败的模型摘要。取消与 Goal 未知消费不允许继续。具体分配与迁移规则见[上下文管理](../design/context-management.md)。
+摘要请求独立预检并有 16 KiB（同时受候选净节省预算约束）文本资源保护。通用 HTTP 400、鉴权失败或硬配额不足等永久请求错误不作为摘要验证错误重试；空回复、超出净节省预算、包含工具调用、触及输出 token/字节上限截断，或摘要输入自身触发窗口/请求体超限时，最多执行一次精简或缩减重试（总尝试不超过两次）。请求失败、验证耗尽或无法净缩减时保留原 checkpoint 与历史，不提交降级摘要；已观察用量仍持久保存。若扣除 10% 主动触发余量后的已结算前缀加新增保守估算仍能装入窗口则继续求解，否则返回 `LLM_CONTEXT_WINDOW_EXCEEDED` 并保留摘要失败原因。仅存储滚动可直接归档不可回放的推理并保留历史摘录，不用它替代失败的模型摘要。取消与 Goal 未知消费不允许继续。具体分配与迁移规则见[上下文管理](../design/context-management.md)。
 
-`areal/context/read` 的 `budget` 提供窗口、输出预留/上限、历史估算、含已记录指令与当前工具的输入估算、窗口来源及保留策略；它是下一次请求的历史投影诊断，不包含尚未构造的动态控制。`areal/context/compactionFailed` 提供失败分类与 `checkpointPreserved=true`，不表示整个 Turn 必然失败。自动模式下，提供方在任何输出/工具调用之前返回明确的上下文溢出错误时，最多压缩恢复一次，仍受 Goal 计量约束，不重放工具副作用。
+`areal/context/read` 的 `budget` 提供窗口、输出预留/上限、历史估算、含已记录指令与当前工具的输入估算、窗口来源及保留策略；它是下一次请求的历史投影诊断，不包含尚未构造的动态控制。`areal/context/compactionFailed` 提供失败分类与 `checkpointPreserved=true`，不表示整个 Turn 必然失败。自动模式下，内联媒体计入序列化请求字节预算以提前归档历史大图；当提供方或本地请求预算在任何输出/工具调用之前返回明确的上下文溢出（`LLM_CONTEXT_WINDOW_EXCEEDED`）或请求体过大（`MODEL_REQUEST_TOO_LARGE`）错误时，按实测溢出规模自适应收紧本轮有效上限并最多压缩恢复一次，仍受 Goal 计量约束，不重放工具副作用。请求体过大时，只有本轮还允许再次求解、且已提交覆盖更多历史的检查点才重新发送；否则返回原始字节超限错误。
 
 `context.mode` 可为 `auto`（默认）、`manual`（仅显式压缩）或 `disabled`（自动/手动均关闭）。后两者在请求超限时停止。Schema 1 与旧 `[limits]` 显式值仍可使用：`context_compaction_enabled=false` 对应 disabled；`context_window_bytes` 与 `context_recent_bytes` 作为旧字节保护选项保留，默认均为 0。旧 `context_window_tokens=0` 只关闭全局 token 兜底，模型窗口优先。不要同时配置新旧别名，或同时配置旧压缩开关与 `context.mode`，冲突会拒绝。关闭委派可设置资源中的子任务数/深度为 0；显式开启研究扩展时需要非零子任务限额。
 
-网络 watchdog 默认启用，网络错误没有重试次数上限。设置 `AREAL_HARNESS_WATCHDOG_DISABLE=1` 关闭，删除该变量或设为 `0` 恢复默认；也接受 `true`/`false`，对应 TOML `limits.watchdog_disable`。环境变量覆盖 TOML。watchdog 覆盖连接/传输失败、请求与流空闲超时、提前断流、HTTP 408/429/5xx，以及 SSE 明确报告的限流/服务不可用。求解、子 Agent 与上下文摘要采用同一策略，250 ms 指数退避、最长 30 秒；取消、显式 Goal/研究 worker 时间预算及显式 Workgroup 实际请求预算仍有效。401/403、无效请求、额度不足、长度上限和空回复不进入无限重试。
+网络 watchdog 默认启用，网络错误没有重试次数上限。设置 `AREAL_HARNESS_WATCHDOG_DISABLE=1` 关闭，删除该变量或设为 `0` 恢复默认；也接受 `true`/`false`，对应 TOML `limits.watchdog_disable`。环境变量覆盖 TOML。watchdog 覆盖连接/传输失败、请求与流空闲超时、提前断流、没有永久或未知错误码的 HTTP 408/429/5xx，以及 SSE 明确报告的限流/服务不可用。求解、子 Agent 与上下文摘要采用同一策略，250 ms 指数退避、最长 30 秒；取消、显式 Goal/研究 worker 时间预算及显式 Workgroup 实际请求预算仍有效。401/403、无效请求、额度不足、长度上限和空回复不进入无限重试。
 
 求解和摘要的 HTTP 请求共用 Engine 与共享模型池容量；外层恢复和 HTTP 内部重试均先释放失败请求的全部许可，再退避、排队并重新计入请求额度。退避不计入模型池活动占用，活跃流仍持有许可。已准入但在取消时未观察到最终用量的尝试保持 UNKNOWN，不假设为零。`network.retry_mode="bounded"` 对每个当前求解或摘要请求最多执行五次 Core 网络恢复，再报告失败；`persistent` 仍保留持续恢复。五次额度耗尽后不借 `max_completion_retries` 继续网络重放；接受完整响应后新的逻辑请求重新计数。HTTP `model.max_retries` 仍独立存在，所有实际准入都参与原请求/任务预算。未知用量和已执行工具不因恢复而清零或重放。本地部署可以显式选择 bounded；这不宣称其在所有可用性条件下优于 persistent。
 
@@ -254,7 +254,7 @@ Goal 的共享预算与未知用量约束优先于重试配置。Goal 请求禁�
 
 `[budget]` 中 `max_tool_calls`、`max_output_bytes`、`max_history_bytes` 默认 0（无限）；正数分别显式限制每 Turn 调用数/累计输出和每 Thread 存储历史，压缩不会重置这些预算。历史计入热快照和引用的冷分段。旧配置中的显式有限值保持原意，两个 schema 版本中省略字段均采用新的无限默认。资源容量仍需正数，子任务数/深度可为 0。`max_threads=20000` 是部署会话容量，不是单会话长度预算。空闲超时用于检测停滞请求，不是整个任务的运行时长。`[network] retry_mode` 默认 persistent，也可为 bounded（当前请求最多五次 Core 网络恢复）。`config show` 展示新分组并保留旧 `limits` 诊断对象；旧别名来源键继续归一化，`network.retry_mode` 保留独立来源。
 
-`network.model_request_timeout_seconds` 默认 300，限制每次模型请求到首个成功事件的总等待时间，包括共享模型许可等待、请求准备与 HTTP 重试。收到响应头不会重置该期限。首个事件之后，`network.stream_idle_timeout_seconds` 默认 30，限制相邻事件间的空闲时间。Activity 和用量事件即使没有可见文本也会刷新空闲期限。两项配置均接受 1–86400 秒，对求解与压缩摘要请求生效，也可使用 `[limits]` 下的同名字段。超时保留 `LLM_RESPONSE_TIMEOUT` 分类及现有 watchdog 恢复策略。这些限制不约束整个 Turn 的运行时长。
+`network.model_request_timeout_seconds` 默认 300，限制每次模型请求到首个实质生成进展的总等待时间，包括共享模型许可等待、请求准备、HTTP 重试及首个输出前的静默推理。收到响应头、空角色帧、没有推理内容的 reasoning 完成帧或输出 token 为 0 的初始用量快照不会结束该阶段；首个非空文本/推理增量、工具参数分片、媒体或正数输出用量到达后，`network.stream_idle_timeout_seconds`（默认 30）限制相邻流事件间的空闲时间，此时 Activity 和用量事件即使没有可见文本也会刷新空闲期限。两项配置均接受 1–86400 秒，对求解与压缩摘要请求生效，也可使用 `[limits]` 下的同名字段。超时保留 `LLM_RESPONSE_TIMEOUT` 分类及现有 watchdog 恢复策略。这些限制不约束整个 Turn 的运行时长。
 
 | 环境变量（前缀 `AREAL_HARNESS_`） | 对应配置 |
 |---|---|
@@ -419,7 +419,7 @@ GUI 设置页分别显示 Core 已保存的启用状态、凭据来源与就绪�
 
 共享 TUI/Web 服务每秒读取选定 TOML，连续两次读到同一有效配置后应用。默认模型、端点、协议、凭据引用和采样/推理参数变更用于后续新提交；显式 CLI/环境覆盖仍有更高优先级。非法编辑保留旧配置，TUI/Web 显示错误。独占 launcher 和独立 Core 仍只读取启动配置。
 
-活动 Turn、其子任务、摘要和已入队请求保持原模型版本；会话显式选择的模型保持不变。Goal 自动续轮在下次提交边界使用当时的默认值。默认模型版本保存在私有 `dataDir/desktop/default-models.json` 中，供队列跨重启恢复，最多 128 个版本、1 MiB；不保存环境凭据值。退役凭据缺失时拒绝对应队列项执行，不替换成其他模型。迁移历史时需同时保留此文件。
+热更新在准入门外查询 Runtime 和会话；若其间有新工作获准，则保留旧配置，下次再检查。活动 Turn、其子任务、摘要和已入队请求保持原模型版本；会话显式选择的模型保持不变。Goal 自动续轮在下次提交边界使用当时的默认值。默认模型版本保存在私有 `dataDir/desktop/default-models.json` 中，供队列跨重启恢复，最多 128 个版本、1 MiB；不保存环境凭据值。退役凭据缺失时拒绝对应队列项执行，不替换成其他模型。迁移历史时需同时保留此文件。
 
 其他配置需要重启。TUI 等待 Turn、Goal、队列和资源结算后重启；`areal service ensure` 也会为空闲服务应用 TOML 或二进制更新。权限/部署变化和模型 CLI/环境覆盖变化需带目标参数执行 `areal service restart`。模型文件变更在 3 秒内未完成热更新时，共享入口会尝试空闲安全重启；解析、归档或持久化错误保留旧服务并报告具体原因。若新凭据引用不在旧服务环境中，服务同时报告错误和 `restartRequired=true`；在持有新凭据的终端重新打开 TUI/Web 或执行 `areal service ensure`，客户端先校验配置和凭据，再自动安全重启。忙碌时拒绝本次应用，工作结算后重试。新终端环境变量不能直接更新现有进程；仅修改同名凭据的值或代理环境、不改变模型配置时仍需显式重启。默认重启拒绝忙碌服务；`--cancel` 才显式取消并结算工作。
 
@@ -451,7 +451,7 @@ turn_model_rounds = 0
 
 活动时间包括根 Turn 的模型排队、执行、工具、交互等待和清理，子任务时间不叠加，轮次间容量等待、暂停和离线时间不计入。显式研究 worker 预算和 Runtime 硬限额继续生效；普通 Turn 没有总时限。Goal 请求禁用 HTTP 层隐式重试，以保留逐次消费的归因；未知消费会停止自动推进。使用与恢复见 [Goal 模式](clients.md#goals)。
 
-连续内置只读工具的并发候选也使用该 JSON：`{"policy":{"parallelReadCalls":4}}`。范围为 1–4，默认 1；显式选择 4 允许有界并发，不扩大模型、工具或输出总预算。未知后端和有状态工具保留屏障，匹配的 hooks 与有限输出等条件下保持串行，见[Core 契约](../api/core.md#工具并发与执行进度)。未经来源隔离确认，不作为全局性能默认值推广。
+连续内置只读工具的并发候选也使用该 JSON：`{"policy":{"parallelReadCalls":4}}`。范围为 1–4，默认 1；显式选择 4 允许有界并发，不扩大模型、工具或输出总预算。未知后端和有状态工具保留屏障；匹配的 hooks、同参失败门禁或仅够一份回执的剩余额度会限制相应读取的并发，见[Core 契约](../api/core.md#工具并发与执行进度)。未经来源隔离确认，不作为全局性能默认值推广。
 
 `ToolPolicy.completionFocus`（JSON `completionFocus`）是默认 false 的显式行为实验。启用后提示 Agent 先完成用户要求的交付与必要验证，仅为具体未解问题增加复查，子任务按自身边界及时交接，空闲时使用较长等待与回执游标。计划应提前明确有限验收证据，让文档、检查准备与实现并行；后期集成验证须观察已应用输入，不能把隔离快照中准备的脚本当成最终验收。必需交付、相关验收及资源结算完成后及时答复，不把可选截图、额外检查或反复更新计划追加为收尾条件。它不强制 final、不免除验收、不扩大预算，也不推断题目要求。示例：`{"policy":{"parallelReadCalls":4,"completionFocus":true}}`。隔离 worker 继承纯工具策略；缺少未见来源证据时不推广为全局默认。
 

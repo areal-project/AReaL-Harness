@@ -1037,7 +1037,7 @@ impl Connections {
                     super::super::conversation_media::blob_owner(params)?,
                 )
                 .await?;
-                ensure!(session.shared_current(host), unavailable());
+                ensure!(session.shared_current(host), "SUBMISSION_UNKNOWN");
                 Ok(result)
             }
             _ => anyhow::bail!("INVALID_PARAMS"),

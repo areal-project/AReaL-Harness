@@ -8,6 +8,8 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 pub(crate) const MAX_RESULT: usize = 16 * 1024;
+// 原始进程页、二进制表示和原生验证回执各自有界；额外按最终 JSON 长度限制程序机器结果。
+const MAX_PROGRAM_PROCESS_PAGE: usize = rt::MAX_FILE_CHUNK + 2 * MAX_RESULT;
 pub(super) const MIN_TOOL_OUTPUT_BUDGET: usize = MAX_RESULT * 2 + 4096;
 pub(super) const HANDOFF_OUTPUT_RESERVE: usize = 8 * 1024;
 // Leave room for process metadata and JSON framing after stdout/stderr are
@@ -40,9 +42,12 @@ fn unexecuted_workspace_conflict(item: &Item) -> bool {
         })
 }
 
+fn repeat_arguments(call: &ToolCall) -> Value {
+    serde_json::from_str(&call.arguments).unwrap_or_else(|_| Value::String(call.arguments.clone()))
+}
+
 fn previous_matching_failures(items: &[Item], call: &ToolCall, current_id: &str) -> usize {
-    let arguments = serde_json::from_str(&call.arguments)
-        .unwrap_or_else(|_| Value::String(call.arguments.clone()));
+    let arguments = repeat_arguments(call);
     // 只比较本 Turn 的原始调用；观察其他状态不会证明原调用已经恢复。
     // 同一调用的成功、未知或未完成结果都中断计数，不能推测它们没有副作用。
     items
@@ -70,8 +75,7 @@ fn previous_matching_failures(items: &[Item], call: &ToolCall, current_id: &str)
 }
 
 fn consecutive_matching_failures(items: &[Item], call: &ToolCall) -> usize {
-    let arguments = serde_json::from_str::<Value>(&call.arguments)
-        .unwrap_or_else(|_| Value::String(call.arguments.clone()));
+    let arguments = repeat_arguments(call);
     let mut count = 0;
     for item in items.iter().rev() {
         if unexecuted_workspace_conflict(item) {
@@ -120,14 +124,32 @@ pub(crate) fn side_file_tool(name: &str, backend: &registry::Backend) -> bool {
     matches!(name, "fs_read" | "fs_list" | "fs_stat" | "search_files")
         && matches!(backend, registry::Backend::Builtin)
 }
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct CausalVersionConflict(pub String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AutoFileVersion {
+    Valid { hash: String, settled_seq: u64 },
+    Conflicted { settled_seq: u64 },
+}
+
 #[derive(Default)]
 pub(crate) struct Handles {
     processes: BTreeMap<String, String>,
     process_scopes: BTreeMap<String, String>,
+    // 仅复用同一 Turn、同一权限父域下、已证明进程清理完毕的专用命令域。
+    pub(crate) idle_command_scopes: BTreeMap<String, Vec<String>>,
+    pub(crate) running_command_scopes: BTreeMap<String, (String, String)>,
     process_commands: BTreeMap<String, Vec<String>>,
     cursors: BTreeMap<String, (String, String)>,
     versions: BTreeMap<String, (String, String)>,
     version_order: std::collections::VecDeque<String>,
+    // 记录按因果序而非完成序演进的自动版本，与显式别名 FIFO 独立；淘汰旧路径时推进水位线阻止旧在途读重建自动版本。
+    auto_versions: BTreeMap<String, AutoFileVersion>,
+    version_seq: u64,
+    cleared_version_seq: u64,
+    evicted_version_seq: u64,
     process_snapshots: BTreeMap<String, Value>,
     verification: BTreeMap<String, String>,
     pub(crate) pending_verifications: HashSet<String>,
@@ -141,6 +163,19 @@ fn short_handle(kind: char) -> String {
 }
 
 impl Handles {
+    pub(crate) fn snapshot_version_seq(&self) -> u64 {
+        self.version_seq
+    }
+
+    pub(crate) fn clear_file_versions(&mut self) {
+        self.versions.clear();
+        self.version_order.clear();
+        self.auto_versions.clear();
+        self.version_seq = self.version_seq.saturating_add(1);
+        self.cleared_version_seq = self.version_seq;
+        self.evicted_version_seq = self.version_seq;
+    }
+
     fn resolve(&self, name: &str, args: &mut Value, runtime: &RuntimeConfig) -> anyhow::Result<()> {
         if matches!(name, "fs_list" | "search_files") && args.get("path").is_none() {
             args["path"] = json!(".");
@@ -189,28 +224,46 @@ impl Handles {
             && args.get("expectedSha256").is_none()
         {
             let path = args["path"].as_str().context("path required")?;
-            let observed = self
-                .version_order
-                .iter()
-                .rev()
-                .filter_map(|id| self.versions.get(id))
-                .find(|(known_path, _)| known_path == path);
-            if let Some((_, hash)) = observed {
-                args["expectedSha256"] = json!(hash);
-            } else if name == "fs_write" {
-                // No known version only authorizes creation, never overwrite.
-                args["expectedSha256"] = Value::Null;
-            } else {
-                anyhow::bail!(
-                    "read_file this path before editing; its observed version is managed automatically. After a conflict, read again. Example: read_file({{\"path\":\"src/code.py\"}}), then fs_apply_patches({{\"path\":\"src/code.py\",\"patches\":[{{\"oldText\":\"old\",\"newText\":\"new\"}}]}})"
-                );
+            match self.auto_versions.get(path) {
+                Some(AutoFileVersion::Valid { hash, .. }) => {
+                    args["expectedSha256"] = json!(hash);
+                }
+                Some(AutoFileVersion::Conflicted { .. }) => {
+                    return Err(CausalVersionConflict(format!(
+                        "concurrent reads observed conflicting versions of {path}; read_file it again or supply an explicit fileVersion before editing"
+                    ))
+                    .into());
+                }
+                None if name == "fs_write" => {
+                    // No known version only authorizes creation, never overwrite.
+                    args["expectedSha256"] = Value::Null;
+                }
+                None => {
+                    anyhow::bail!(
+                        "read_file this path before editing; its observed version is managed automatically. After a conflict, read again. Example: read_file({{\"path\":\"src/code.py\"}}), then fs_apply_patches({{\"path\":\"src/code.py\",\"patches\":[{{\"oldText\":\"old\",\"newText\":\"new\"}}]}})"
+                    );
+                }
             }
         }
         Ok(())
     }
 
+    #[cfg(test)]
     fn expose(&mut self, name: &str, args: &Value, value: &mut Value, runtime: &RuntimeConfig) {
-        if name == "environment_info" && value["fingerprint"].is_string() {
+        let started_after = self.version_seq;
+        self.expose_causal(name, args, value, runtime, started_after, true);
+    }
+
+    fn expose_causal(
+        &mut self,
+        name: &str,
+        args: &Value,
+        value: &mut Value,
+        runtime: &RuntimeConfig,
+        started_after: u64,
+        success: bool,
+    ) {
+        if success && name == "environment_info" && value["fingerprint"].is_string() {
             if self.environment_facts.len() >= 4 {
                 self.environment_facts.clear();
             }
@@ -255,20 +308,82 @@ impl Handles {
             self.process_snapshots
                 .insert(alias, Value::Object(snapshot));
         }
-        if matches!(
-            name,
-            "fs_read" | "read_file" | "fs_write" | "fs_create" | "fs_apply_patches"
-        ) && let Some(hash) = value["sha256"].as_str().map(str::to_owned)
+        if success
+            && matches!(
+                name,
+                "fs_read" | "read_file" | "fs_write" | "fs_create" | "fs_apply_patches"
+            )
+            && let Some(hash) = value["sha256"].as_str().map(str::to_owned)
             && let Some(path) = args["path"]
                 .as_str()
                 .and_then(|s| resource_uri(s, runtime).ok())
         {
             let alias = short_handle('v');
-            self.versions.insert(alias.clone(), (path.clone(), hash));
+            self.versions
+                .insert(alias.clone(), (path.clone(), hash.clone()));
             self.version_order.push_back(alias.clone());
             while self.version_order.len() > 128 {
-                self.versions
-                    .remove(&self.version_order.pop_front().unwrap());
+                let evicted = self.version_order.pop_front().unwrap();
+                self.versions.remove(&evicted);
+            }
+            self.version_seq = self.version_seq.saturating_add(1);
+            let settled_seq = self.version_seq;
+            if started_after >= self.cleared_version_seq {
+                let next = match self.auto_versions.get(&path) {
+                    None if started_after < self.evicted_version_seq => {
+                        AutoFileVersion::Conflicted { settled_seq }
+                    }
+                    None => AutoFileVersion::Valid { hash, settled_seq },
+                    Some(AutoFileVersion::Valid {
+                        hash: prev_hash,
+                        settled_seq: prev_seq,
+                    }) => {
+                        if started_after >= *prev_seq || prev_hash == &hash {
+                            AutoFileVersion::Valid {
+                                hash,
+                                settled_seq: (*prev_seq).max(settled_seq),
+                            }
+                        } else {
+                            AutoFileVersion::Conflicted {
+                                settled_seq: (*prev_seq).max(settled_seq),
+                            }
+                        }
+                    }
+                    Some(AutoFileVersion::Conflicted {
+                        settled_seq: prev_seq,
+                    }) => {
+                        if started_after >= *prev_seq {
+                            AutoFileVersion::Valid { hash, settled_seq }
+                        } else {
+                            AutoFileVersion::Conflicted {
+                                settled_seq: (*prev_seq).max(settled_seq),
+                            }
+                        }
+                    }
+                };
+                self.auto_versions.insert(path.clone(), next);
+                while self.auto_versions.len() > 256 {
+                    let Some((oldest, oldest_seq)) = self
+                        .auto_versions
+                        .iter()
+                        .filter(|(k, _)| *k != &path)
+                        .min_by_key(|(_, entry)| match entry {
+                            AutoFileVersion::Valid { settled_seq, .. } => (0u8, *settled_seq),
+                            AutoFileVersion::Conflicted { settled_seq } => (1u8, *settled_seq),
+                        })
+                        .map(|(k, entry)| {
+                            let seq = match entry {
+                                AutoFileVersion::Valid { settled_seq, .. }
+                                | AutoFileVersion::Conflicted { settled_seq } => *settled_seq,
+                            };
+                            (k.clone(), seq)
+                        })
+                    else {
+                        break;
+                    };
+                    self.evicted_version_seq = self.evicted_version_seq.max(oldest_seq);
+                    self.auto_versions.remove(&oldest);
+                }
             }
             value["path"] = json!(path);
             value["fileVersion"] = json!(alias);
@@ -338,6 +453,12 @@ impl Handles {
         let mut paths = HashSet::new();
         let files = self.version_order.iter().rev().filter_map(|id| {
             let (path, _) = self.versions.get(id)?;
+            if matches!(
+                self.auto_versions.get(path),
+                Some(AutoFileVersion::Conflicted { .. })
+            ) {
+                return None;
+            }
             paths
                 .insert(path)
                 .then(|| json!({"path":path,"fileVersion":id}))
@@ -354,6 +475,7 @@ impl Handles {
             "guidance":"Only this Turn's observed handles are valid. Process state is the last observation: read_process refreshes it. File versions may be stale after shell/external edits: Runtime CAS still checks. Lists are byte bounded; re-read omitted files. Handles expire at Turn completion/restart. An omitted after resumes the current process cursor."})
     }
 }
+mod admission;
 mod agents;
 mod composition;
 mod conversation_context;
@@ -368,6 +490,7 @@ pub mod plugins;
 pub(crate) mod registry;
 mod results;
 pub(crate) use registry::Backend;
+pub(crate) use results::{journal_program_preview, recovered_program_projection};
 mod presentation;
 mod program;
 pub use presentation::DisabledProgrammaticPresentation;
@@ -432,7 +555,7 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         ),
         tool(
             "search_files",
-            "Search a workspace path using ripgrep regex; returns file names, line numbers and nearby lines. Respects gitignore; no symlink following. Correct invalid regex before repeating this read. Narrow path/pattern when limited; no matches is conclusive only when limited=false.",
+            "Search a workspace path using ripgrep regex; returns file names, line numbers and nearby lines. Respects gitignore; no symlink following. Correct invalid regex before repeating this read. limited=true means the scope scan stopped early; narrow path/pattern when limited, and treat empty matches as conclusive only when limited=false. Long lines omit inline text (text=null, lineBytes, textOmitted=true) while preserving coordinates and continuing the scan; inspect those lines with read_file.",
             json!({"path":path,"pattern":{"type":"string","description":"Ripgrep regex. In tool_program pass it through input to avoid a second string-escaping layer; see its regex example."},"glob":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"limit":{"type":"integer","minimum":1,"maximum":100}}),
             &["pattern"],
         ),
@@ -822,9 +945,14 @@ fn creates_child_execution(name: &str, backend: &Backend) -> bool {
     }
 }
 
+pub(super) struct NestedCall {
+    parent_call_id: String,
+    program_budget: Option<program::CallBudget>,
+}
+
 pub(super) enum ToolOrigin<'a> {
     Direct,
-    Nested(String),
+    Nested(NestedCall),
     Model {
         steer: &'a mpsc::Receiver<bool>,
         limit: usize,
@@ -847,10 +975,20 @@ impl Engine {
         call: ToolCall,
         remaining: usize,
     ) -> anyhow::Result<usize> {
-        self.start_tool(cell, cancel, call, remaining, None, ToolOrigin::Direct)
+        let settled = self
+            .start_tool(cell, cancel, call, remaining, None, ToolOrigin::Direct)
             .await?
-            .await?
+            .await;
+        match settled {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(error)) => match error.downcast::<composition::SettledStop>() {
+                Ok(stop) => Err(stop.error.into()),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error.into()),
+        }
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn start_tool(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -877,14 +1015,21 @@ impl Engine {
             let mut state = cell.state.lock().await;
             let active = state.active.as_mut().unwrap();
             if active.sealed || cancel.is_cancelled() {
-                if let ToolOrigin::Model { response, .. } = origin {
-                    response.settle(Some("cancelled"));
-                }
-                anyhow::bail!(crate::outcome::TurnCancelled);
+                return match origin {
+                    ToolOrigin::Model { response, .. } => {
+                        response.settle(Some("cancelled"));
+                        Err(crate::outcome::TurnCancelled.into())
+                    }
+                    ToolOrigin::Nested(_) => {
+                        Err(admission::not_sent("cancelled before tool task admission").into())
+                    }
+                    ToolOrigin::Direct => Err(crate::outcome::TurnCancelled.into()),
+                };
             }
-            let (parent_call_id, model_response) = match origin {
+            let version_baseline = active.handles.snapshot_version_seq();
+            let (nested, model_response) = match origin {
                 ToolOrigin::Direct => (None, None),
-                ToolOrigin::Nested(id) => (Some(id), None),
+                ToolOrigin::Nested(nested) => (Some(nested), None),
                 ToolOrigin::Model {
                     steer,
                     limit,
@@ -909,7 +1054,8 @@ impl Engine {
                         call,
                         started,
                         remaining,
-                        parent_call_id,
+                        nested,
+                        version_baseline,
                     ))
                     .catch_unwind()
                     .await
@@ -929,6 +1075,7 @@ impl Engine {
         }
         Ok(received)
     }
+    #[allow(clippy::too_many_arguments)]
     async fn tool_owned(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -936,7 +1083,8 @@ impl Engine {
         call: ToolCall,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
-        parent_call_id: Option<String>,
+        nested: Option<NestedCall>,
+        version_baseline: u64,
     ) -> anyhow::Result<usize> {
         let (session_id, turn_id, turn_number) = {
             let state = cell.state.lock().await;
@@ -989,8 +1137,16 @@ impl Engine {
         let result = async {
             tracing::event!(target: trajectory::TARGET, tracing::Level::INFO, { "event.name" = "areal.tool.call" });
             // 将大型工具分发状态机移至堆上，避免与上层 generate 叠加耗尽 debug 栈。
-            Box::pin(self.tool_inner(cell, cancel, call, ready, remaining_output, parent_call_id))
-                .await
+            Box::pin(self.tool_inner(
+                cell,
+                cancel,
+                call,
+                ready,
+                remaining_output,
+                nested,
+                version_baseline,
+            ))
+            .await
         }
         .instrument(span)
         .await;
@@ -1004,6 +1160,7 @@ impl Engine {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn tool_inner(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -1011,8 +1168,13 @@ impl Engine {
         call: ToolCall,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
-        parent_call_id: Option<String>,
+        nested: Option<NestedCall>,
+        version_baseline: u64,
     ) -> anyhow::Result<usize> {
+        let (parent_call_id, program_budget) = match nested {
+            Some(n) => (Some(n.parent_call_id), n.program_budget),
+            None => (None, None),
+        };
         let blocked_by_workspace_conflict = cell
             .state
             .lock()
@@ -1075,9 +1237,6 @@ impl Engine {
         let coordination = entry
             .as_ref()
             .is_ok_and(|e| matches!(e.backend, Backend::Coordination | Backend::Core));
-        let agent_control = entry
-            .as_ref()
-            .is_ok_and(|e| matches!(e.backend, Backend::Agent));
         // 协调/等待不持工作区锁；独占子作者的工具复用整个Turn的写租约。
         let exclusive = cell
             .state
@@ -1132,117 +1291,6 @@ impl Engine {
                 "inspection workers cannot start Thread-lifetime services; ask the parent to own the service",
             ));
         }
-        let pure_read = self.extensions.hooks.is_empty()
-            && entry.as_ref().is_ok_and(|tool| {
-                // 包括使用固定 Python 助手的行读取；不能因实现为命令就误占整轮写租约。
-                matches!(tool.backend, Backend::Builtin)
-                    && matches!(
-                        call.name.as_str(),
-                        "read_file"
-                            | "image_read"
-                            | "fs_read"
-                            | "fs_list"
-                            | "fs_stat"
-                            | "search_files"
-                    )
-            });
-        if deferred && !coordination && rejection.is_none() {
-            // 受管命令由 Runtime 证明结算；外部宿主与 hooks 的延迟副作用不可猜测。
-            let pin = !self.extensions.hooks.is_empty()
-                || cell
-                    .state
-                    .lock()
-                    .await
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| !active.hooks.is_empty())
-                || entry.as_ref().is_ok_and(|tool| {
-                    !matches!(
-                        tool.backend,
-                        Backend::Builtin | Backend::Coordination | Backend::Agent
-                    ) && !matches!(
-                        call.name.as_str(),
-                        "plan_read"
-                            | "plan_update"
-                            | "task_state"
-                            | "read_history"
-                            | "read_conversation_context"
-                            | "read_tool_result"
-                    )
-                });
-            if pin {
-                cell.state
-                    .lock()
-                    .await
-                    .active
-                    .as_mut()
-                    .unwrap()
-                    .workspace_lease_pinned = true;
-            }
-        }
-        if deferred && !exclusive && !coordination && rejection.is_none() && !pure_read {
-            // 租约由 Turn 持有，覆盖 yield 后仍运行的进程及清理；不能凭 inspect 标签判断无副作用。
-            let _resources = tokio::select! {biased;
-                _=cancel.cancelled()=>anyhow::bail!("cancelled before inherited writer admission"),
-                guard=cell.resource_gate.lock()=>guard,
-            };
-            if !cell
-                .state
-                .lock()
-                .await
-                .active
-                .as_ref()
-                .unwrap()
-                .workspace_exclusive
-            {
-                let guard = tokio::select! {biased;
-                    _=cancel.cancelled()=>anyhow::bail!("cancelled before inherited writer admission"),
-                    guard=self.workspace_gate.clone().write_owned()=>guard,
-                };
-                self.ensure_workspace_processes_settled().await?;
-                anyhow::ensure!(
-                    !cancel.is_cancelled(),
-                    "cancelled before inherited writer execution"
-                );
-                let mut state = cell.state.lock().await;
-                let active = state.active.as_mut().unwrap();
-                active.workspace_exclusive = true;
-                active.deferred_workspace_guard = Some(guard);
-                drop(state);
-                if let Some(conflict) = self.check_workspace_version(cell, &call.id).await {
-                    rejection = Some(conflict);
-                }
-            }
-        }
-        let exclusive = exclusive
-            || cell
-                .state
-                .lock()
-                .await
-                .active
-                .as_ref()
-                .unwrap()
-                .workspace_exclusive;
-        // 旧研究 Agent 的等待也不能持读租约，否则排队作者会阻止其子任务继续读取。
-        // 它仍保留原 Runtime scope 与 hooks；每个 hook 单独取得执行租约。
-        let _workspace_guard = if coordination || agent_control || exclusive || rejection.is_some()
-        {
-            None
-        } else {
-            Some(tokio::select! {biased;
-                _=cancel.cancelled()=>anyhow::bail!("cancelled before workspace admission"),
-                guard=self.workspace_gate.clone().read_owned()=>guard,
-            })
-        };
-        let _permit = if coordination || agent_control || rejection.is_some() {
-            None
-        } else {
-            Some(tokio::select! {
-                biased;
-                _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
-                permit = self.tool_permits.acquire() => permit?,
-            })
-        };
         let mut runtime = if coordination || rejection.is_some() {
             None
         } else {
@@ -1251,16 +1299,15 @@ impl Engine {
         let (thread_id, turn_id) = {
             let state = cell.state.lock().await;
             let active = state.active.as_ref().unwrap();
-            anyhow::ensure!(
-                !state.thread.turns.last().unwrap().items.iter().any(
-                    |item| matches!(item, Item::DynamicToolCall {call_id,..} if call_id==&call.id)
-                ),
-                "duplicate tool call ID; refusing replay"
-            );
             (state.thread.id.clone(), active.id.clone())
         };
         let mut scope = String::new();
-        anyhow::ensure!(!cancel.is_cancelled(), crate::outcome::TurnCancelled);
+        if cancel.is_cancelled() {
+            if parent_call_id.is_some() {
+                anyhow::bail!(admission::not_sent("cancelled before tool intent"));
+            }
+            anyhow::bail!(crate::outcome::TurnCancelled);
+        }
         let started = std::time::Instant::now();
         let item_id = id();
         let operation_id = runtime.map_or_else(id, |r| r.client.operation_id());
@@ -1322,8 +1369,21 @@ impl Engine {
         };
         {
             let mut state = cell.state.lock().await;
+            if !state
+                .active
+                .as_ref()
+                .is_some_and(|a| a.id == turn_id && !a.sealed)
+                || cancel.is_cancelled()
+            {
+                if parent_call_id.is_some() {
+                    anyhow::bail!(admission::not_sent("cancelled before tool intent"));
+                }
+                anyhow::bail!(crate::outcome::TurnCancelled);
+            }
             let mut candidate = state.thread.clone();
-            candidate.turns.last_mut().unwrap().items.push(item.clone());
+            let turn = candidate.turns.last_mut().unwrap();
+            anyhow::ensure!(!turn.items.iter().any(|item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == &call.id)), "duplicate tool call ID; refusing replay");
+            turn.items.push(item.clone());
             self.persist(&candidate).await?; // The journal must reach durable storage BEFORE submission.
             state.thread = candidate;
             state
@@ -1360,7 +1420,8 @@ impl Engine {
         let invocation_started = std::time::Instant::now();
         let submitted = !cancel.is_cancelled() && rejection.is_none();
         let nested_output_bytes = std::sync::atomic::AtomicUsize::new(0);
-        let mut post_hook_failed = false;
+        let nested_halt = std::sync::atomic::AtomicBool::new(false);
+        let mut post_hook_failure = None;
         let result = if let Some(error) = rejection {
             Err(error)
         } else if let Err(error) = entry {
@@ -1383,15 +1444,16 @@ impl Engine {
                 host: bindings.host,
                 entry: entry.unwrap(),
                 remaining_output,
+                nested: parent_call_id.is_some(),
+                program_budget: program_budget
+                    .or_else(|| (call.name == "tool_program").then(program::CallBudget::default)),
                 nested_output_bytes: &nested_output_bytes,
+                nested_halt: &nested_halt,
             })
-            .run(&mut post_hook_failed)
+            .run(&mut post_hook_failure)
             .await
         } else {
-            Err(rt::Error::new(
-                rt::ErrorCode::ScopeClosed,
-                "cancelled before submission",
-            ))
+            Err(admission::not_sent("cancelled before submission"))
         };
         let invocation_ms = invocation_started.elapsed().as_secs_f64() * 1000.0;
         let projection_started = std::time::Instant::now();
@@ -1507,19 +1569,42 @@ impl Engine {
             if call.name == "environment_info" && success {
                 result["sourceItemId"] = json!(item_id);
             }
-            cell.state
-                .lock()
-                .await
-                .active
-                .as_mut()
-                .unwrap()
-                .handles
-                .expose(
+            {
+                let mut state = cell.state.lock().await;
+                let fallback_args;
+                let effective_args = state
+                    .thread
+                    .turns
+                    .last()
+                    .and_then(|turn| {
+                        turn.items.iter().find_map(|item| match item {
+                            Item::DynamicToolCall { id, execution, .. } if id == &item_id => {
+                                execution
+                                    .effective_arguments
+                                    .as_ref()
+                                    .or(execution.model_arguments.as_ref())
+                            }
+                            _ => None,
+                        })
+                    })
+                    .cloned();
+                let effective_args = match &effective_args {
+                    Some(args) => args,
+                    None => {
+                        fallback_args =
+                            serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+                        &fallback_args
+                    }
+                };
+                state.active.as_mut().unwrap().handles.expose_causal(
                     &call.name,
-                    &serde_json::from_str(&call.arguments).unwrap_or(Value::Null),
+                    effective_args,
                     &mut result,
                     runtime,
+                    version_baseline,
+                    success,
                 );
+            }
         }
         // 原生结果附带本轮真实已用时间；不插入额外用户消息或改变回执版本。
         // 协调回执不装饰该字段，避免把动态计时误判为新的交接结论。
@@ -1592,6 +1677,13 @@ impl Engine {
             content.push(json!({"type":"inputText","text":format!("previousMatchingFailures={}: {note}", result["previousMatchingFailures"])}));
         }
         let complete_skill = skill::is_complete_result(skill_load, success, &result);
+        let program_process = native_metadata
+            && parent_call_id.is_some()
+            && matches!(
+                call.name.as_str(),
+                "run_command" | "verify_command" | "read_process"
+            )
+            && result["processId"].is_string();
         let prepared = if complete_skill {
             skill::prepare_complete_skill_result(&result)?
         } else if coordination && call.name == "agent_wait_any" {
@@ -1599,6 +1691,9 @@ impl Engine {
                 .await?
         } else if call.name == "tool_program" {
             self.prepare_program_result(cell, &item_id, &result).await?
+        } else if program_process {
+            self.prepare_program_process_page(cell, &item_id, &call.name, &result)
+                .await?
         } else {
             self.prepare_tool_result(cell, &item_id, &call.name, &result, output_argv.as_deref())
                 .await?
@@ -1618,7 +1713,17 @@ impl Engine {
         {
             custom_content = None;
         }
-        let result = skill::serialize_result(complete_skill, &prepared.value)?;
+        // 机器进程页已按原始字节及转义长度限制；验证回执可能更长，不可再用展示头尾替换原结构。
+        let result = if program_process {
+            let encoded = serde_json::to_string(&prepared.value)?;
+            if encoded.len() <= MAX_PROGRAM_PROCESS_PAGE {
+                encoded
+            } else {
+                bounded_result(encoded)
+            }
+        } else {
+            skill::serialize_result(complete_skill, &prepared.value)?
+        };
         let pending_skill = skill::pend(complete_skill, parent_call_id.is_none(), &call, &result);
         let projection_ms = projection_started.elapsed().as_secs_f64() * 1000.0;
         let commit_started = std::time::Instant::now();
@@ -1696,19 +1801,37 @@ impl Engine {
         if let Some(result) = mcp_event {
             cell.emit("areal/mcp/tool/result", result);
         }
-        anyhow::ensure!(
-            !repeat_blocked || repeats == repeat_limit,
-            "repeated tool failure recovery exhausted; rejected calls were not executed"
-        );
-        anyhow::ensure!(
-            !unknown,
-            "tool outcome is UNKNOWN; inspect the workspace before continuing; automatic replay is disabled"
-        );
-        anyhow::ensure!(
-            !post_hook_failed,
-            "post-tool hook failed; tool result is retained; automatic replay is disabled"
-        );
-        Ok(bytes.saturating_add(nested_output_bytes.load(Ordering::Relaxed)))
+        let bytes = bytes.saturating_add(nested_output_bytes.load(Ordering::Relaxed));
+        // 原操作已经结算。是否停止本轮派发与副作用是否未知是两件事。
+        let stop = if unknown {
+            Some(rt::Error::new(
+                rt::ErrorCode::Unavailable,
+                "tool outcome is UNKNOWN; inspect the workspace before continuing; automatic replay is disabled",
+            ))
+        } else if repeat_blocked && repeats > repeat_limit {
+            Some(rt::Error::new(
+                rt::ErrorCode::InvalidArgument,
+                "repeated tool failure recovery exhausted; rejected calls were not executed",
+            ))
+        } else if let Some(failure) = post_hook_failure {
+            Some(rt::Error::new(
+                failure.code,
+                format!(
+                    "post-tool hook failed; tool result is retained; automatic replay is disabled: {failure}"
+                ),
+            ))
+        } else if nested_halt.load(Ordering::Relaxed) {
+            Some(rt::Error::new(
+                rt::ErrorCode::InvalidArgument,
+                "composition stopped after a settled child; inspect its original receipt",
+            ))
+        } else {
+            None
+        };
+        match stop {
+            Some(error) => Err(composition::SettledStop { bytes, error }.into()),
+            None => Ok(bytes),
+        }
     }
 }
 
@@ -1763,7 +1886,7 @@ async fn execute(
     scope: &str,
     operation: &str,
     policy: &ToolPolicy,
-    command_argv: Option<&[String]>,
+    program_child: bool,
 ) -> rt::Result<(bool, Value)> {
     match request {
         Request::File(command) => {
@@ -1786,7 +1909,6 @@ async fn execute(
         }
         Request::Command(command) => {
             let effective_timeout_ms = command.timeout_ms;
-            let command_argv = command.argv.clone();
             let started = client
                 .start(rt::StartProcess {
                     required_read_path: None,
@@ -1818,7 +1940,7 @@ async fn execute(
                     }),
                 },
                 policy.output_quiet_ms,
-                Some(&command_argv),
+                program_child,
                 policy.output_page_bytes,
             )
             .await?;
@@ -1838,7 +1960,7 @@ async fn execute(
                 scope,
                 read,
                 policy.output_quiet_ms,
-                command_argv,
+                program_child,
                 policy.output_page_bytes,
             )
             .await
@@ -1995,6 +2117,22 @@ pub(crate) fn workspace_uri(path: &str, workspace: &std::path::Path) -> anyhow::
 }
 
 pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Result<String> {
+    // 模型偶发将工作区或私有 scratch 绝对路径拼上 workspace://host 前缀；先校验语法再还原到权威命名空间。
+    if path == "workspace://host" || path.starts_with("workspace://host/") {
+        let normalized = workspace_uri(path, &runtime.workspace)?;
+        let suffix = normalized
+            .strip_prefix("workspace://host")
+            .context("invalid host URI")?;
+        let abs = if suffix.is_empty() { "/" } else { suffix };
+        if Path::new(abs).starts_with(&runtime.workspace)
+            || runtime.command_scratch.as_ref().is_some_and(|root| {
+                !root.starts_with(&runtime.workspace) && Path::new(abs).starts_with(root)
+            })
+        {
+            return resource_uri(abs, runtime);
+        }
+        return Ok(normalized);
+    }
     if let Some(root) = &runtime.command_scratch
         && !root.starts_with(&runtime.workspace)
         && Path::new(path).is_absolute()
@@ -2023,16 +2161,20 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
             .into_iter()
             .rev()
             .fold(root, |root, part| root.join(part));
-        return workspace_uri(
-            &format!("workspace://host{}", canonical.display()),
-            &runtime.workspace,
-        );
+        // 原生别名也可能指回工作区或 scratch；读回执和后续编辑必须在第一次解析时就得到同一个键。
+        return resource_uri(&format!("workspace://host{}", canonical.display()), runtime);
     }
     workspace_uri(path, &runtime.workspace)
 }
 
 async fn owned_process(client: &Client, scope: &str, process: &str) -> rt::Result<rt::ProcessInfo> {
     let info = client.process(process).await?;
+    if info.process_id != process {
+        return Err(rt::Error::new(
+            rt::ErrorCode::Unavailable,
+            "Runtime returned a different process identity; original outcome is UNKNOWN",
+        ));
+    }
     if info.scope_id != scope {
         return Err(rt::Error::new(
             rt::ErrorCode::PermissionDenied,
@@ -2047,7 +2189,7 @@ async fn process_output(
     scope: &str,
     read: ReadProcess,
     output_quiet_ms: u64,
-    _command_argv: Option<&[String]>,
+    program_child: bool,
     output_page_bytes: usize,
 ) -> rt::Result<(bool, Value)> {
     owned_process(client, scope, &read.process_id).await?;
@@ -2063,7 +2205,9 @@ async fn process_output(
     // Bound raw bytes and the escaped model payload independently. The latter
     // keeps binary/control-heavy output from falling into the journal fallback.
     // 收集预算与模型展示预算分离；原文交给既有结果快照保存后再投影。
-    let collection_limit = if read.view == OutputView::Auto {
+    // 程序按原始页计算并沿游标继续；只有直接模型视图才预收集额外输出供展示和回取。
+    let collect_for_display = read.view == OutputView::Auto && !program_child;
+    let collection_limit = if collect_for_display {
         1024 * 1024
     } else {
         output_page_bytes
@@ -2079,7 +2223,7 @@ async fn process_output(
     let from_cursor = after.clone();
     let return_reason = loop {
         if remaining == 0 || pages >= 512 {
-            break if read.view == OutputView::Auto {
+            break if collect_for_display {
                 "collectionLimit"
             } else {
                 "outputLimit"
@@ -2124,8 +2268,8 @@ async fn process_output(
                 "Runtime returned more output than requested",
             ));
         }
-        let fits = read.view == OutputView::Auto
-            || model_output_fits(&stdout, &stderr, &page_stdout, &page_stderr);
+        let fits =
+            collect_for_display || model_output_fits(&stdout, &stderr, &page_stdout, &page_stderr);
         if !fits && (!page_stdout.is_empty() || !page_stderr.is_empty()) {
             // Retry from the same cursor with a smaller request. Runtime output
             // is retained, so no bytes are lost while finding a JSON-safe page.
@@ -2201,11 +2345,14 @@ async fn process_output(
     let stderr_text = String::from_utf8_lossy(&stderr).into_owned();
     // 保留 Runtime 的退出事实；137 也可能是程序自行返回，不能据此猜测信号或终止来源。
     let mut result = json!({"processId":read.process_id, "state":info.state, "returnReason":return_reason, "exitCode":info.exit_code, "signal":info.signal, "sandboxDenied":info.sandbox_denied, "stopReason":info.stop_reason, "stdout":stdout_text, "stderr":stderr_text, "stdoutBytes":stdout.len(), "stderrBytes":stderr.len(), "outputPageBytes":output_page_bytes, "nextCursor":after, "outputClosed":closed, "gap":gap, "truncated":truncated,
-        "commandStatus":command_status,"processComplete":info.state == rt::ProcessState::Exited,"outputReadComplete":closed,
+        "commandStatus":command_status,"cleanupConfirmed":info.cleanup_confirmed,"processComplete":info.state == rt::ProcessState::Exited,"outputReadComplete":closed,
         "collectedFromCursor":from_cursor,"collectionLimitBytes":collection_limit,"collectionPages":pages,
         "evidenceStatus":if gap || truncated { "incomplete" } else if closed { "collected" } else { "partial" },
         "outputIntegrity":if gap || truncated { "incomplete" } else { "retained" },
         "nextAction":if !closed { "Process or collection remains unfinished. Continue the same process within the remaining budget when necessary; omit after to resume." } else { "Retained output has been read to its end. Evaluate the actual checks; exit zero alone does not prove correctness." }});
+    if let Some(error) = info.cleanup_error {
+        result["cleanupError"] = json!(error);
+    }
     if read.view == OutputView::Auto
         && std::str::from_utf8(&stdout).is_ok()
         && std::str::from_utf8(&stderr).is_ok()
@@ -2224,7 +2371,7 @@ async fn process_output(
 }
 
 fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
-    if !can_request {
+    if !can_request || value.get("guidance").is_some() {
         return;
     }
     if crate::permissions::read_permission_tool(name)

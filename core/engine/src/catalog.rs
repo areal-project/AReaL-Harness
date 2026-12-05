@@ -164,6 +164,7 @@ impl ThreadCatalog {
         previous
     }
 
+    #[cfg(test)]
     pub(crate) fn remove(&mut self, id: &str) -> Option<Arc<Cell>> {
         let cell = self.by_id.remove(id)?;
         self.by_created.remove(&(cell.created_at, id.to_owned()));
@@ -564,7 +565,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_creation_removes_both_catalog_indexes_without_replaying_the_write() {
+    async fn both_catalog_indexes_follow_first_snapshot_without_replaying_a_failed_create() {
         for backend in [SessionCatalog::Memory, SessionCatalog::Sqlite] {
             failed_creation_case(backend).await;
         }
@@ -572,25 +573,34 @@ mod tests {
 
     async fn failed_creation_case(backend: SessionCatalog) {
         let root = tempfile::tempdir().unwrap();
-        let model =
-            model::ChatModel::new("http://127.0.0.1:9".into(), "fixture".into(), None).unwrap();
-        let engine = Engine::open(
-            root.path(),
-            Arc::new(model),
-            Limits {
-                session_catalog: backend,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        engine
-            .store
-            .set_fork_fault(store::ForkFault::AfterPersistError);
+        let model = Arc::new(
+            model::ChatModel::new("http://127.0.0.1:9".into(), "fixture".into(), None).unwrap(),
+        );
+        let limits = Limits {
+            session_catalog: backend,
+            max_history_bytes: 64 * 1024,
+            max_threads: 2,
+            ..Default::default()
+        };
+        let open = || Engine::open(root.path(), model.clone(), limits.clone()).unwrap();
+        let engine = open();
+        let disk_ids = || -> BTreeSet<String> {
+            std::fs::read_dir(root.path())
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let id = path.file_stem()?.to_str()?;
+                    (path.extension()? == "json" && uuid::Uuid::parse_str(id).is_ok())
+                        .then(|| id.to_owned())
+                })
+                .collect()
+        };
+        // 首次编码超限发生在 rename 前；任何目录视图都不能把临时名额作为事实。
+        let oversized = format!("/{}", "x".repeat(limits.max_history_bytes));
         assert!(
-            engine
-                .create(root.path().to_string_lossy().into_owned())
-                .await
-                .is_err()
+            matches!(engine.create(oversized).await, Err(Error::Exhausted(reason))
+            if reason.contains("session history limit"))
         );
         engine.flush_catalog().await;
         assert!(engine.list(None, 100, None).await.unwrap().0.is_empty());
@@ -602,36 +612,66 @@ mod tests {
                 .0
                 .is_empty()
         );
-        let next = engine
-            .create(root.path().to_string_lossy().into_owned())
-            .await
-            .unwrap();
+        assert!(disk_ids().is_empty());
+
+        engine
+            .store
+            .set_fork_fault(store::ForkFault::AfterPersistError);
+        assert!(matches!(
+            engine.create("/uncertain".into()).await,
+            Err(Error::Storage(_))
+        ));
+        let original = disk_ids();
+        assert_eq!(original.len(), 1);
+        let id = original.first().unwrap();
+        assert_eq!(
+            engine.store.read_thread(id).await.unwrap().cwd,
+            "/uncertain"
+        );
+        assert!(
+            matches!(engine.start(id, vec![Input::text("do not replay")]).await,
+            Err(Error::Storage(reason)) if reason.contains("requires restart"))
+        );
+        engine.flush_catalog().await;
+        let ids = |rows: Vec<Thread>| -> BTreeSet<String> {
+            rows.into_iter().map(|row| row.id).collect()
+        };
+        assert_eq!(ids(engine.list(None, 100, None).await.unwrap().0), original);
+        assert_eq!(
+            ids(engine.list_by_created(None, 100, |_| true).await.unwrap().0),
+            original
+        );
+
+        // 这是独立创建，不是重试。读回/列举本身不能生成第二个目标，也不能恢复被封存的执行。
+        let next = engine.create("/independent".into()).await.unwrap();
+        let expected = BTreeSet::from([id.clone(), next.id]);
+        assert_eq!(disk_ids(), expected);
         engine.flush_catalog().await;
         let (rows, cursor) = engine.list_by_created(None, 100, |_| true).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, next.id);
+        assert_eq!(ids(rows), expected);
         assert!(cursor.is_none());
         if backend == SessionCatalog::Sqlite {
-            assert_eq!(engine.catalog_metrics().await["active"], "sqlite");
-            assert!(
-                engine.catalog_metrics().await["sqlite"]["readHits"]
-                    .as_u64()
-                    .unwrap()
-                    > 0
-            );
+            let metrics = engine.catalog_metrics().await;
+            assert_eq!(metrics["active"], "sqlite");
+            assert!(metrics["sqlite"]["readHits"].as_u64().unwrap() > 0);
         }
-        // 注入点发生在实际提交之后；查询回滚不删除这份结果未知的持久事实。
-        assert_eq!(
-            std::fs::read_dir(root.path())
-                .unwrap()
-                .flatten()
-                .filter(|entry| entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "json"))
-                .count(),
-            2
-        );
         engine.shutdown().await;
+        drop(engine);
+
+        let restored = open();
+        assert!(restored.read(id, true).await.unwrap().turns.is_empty());
+        assert_eq!(
+            ids(restored.list(None, 100, None).await.unwrap().0),
+            expected
+        );
+        assert_eq!(
+            ids(restored
+                .list_by_created(None, 100, |_| true)
+                .await
+                .unwrap()
+                .0),
+            expected
+        );
+        restored.shutdown().await;
     }
 }

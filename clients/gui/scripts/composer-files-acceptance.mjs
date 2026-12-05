@@ -1003,7 +1003,12 @@ export async function runComposerFilesAcceptance({
         };
         if (fixture.rejectSecond && fixture.uploads.length === 2) {
           fixture.rejectSecond = false;
-          entry.reject = { code: "FIXTURE_REJECTED", message: "fixture second upload denied" };
+          // 此分支在 WebSocket.send 前拒绝；与下方实际已提交、回包丢失的分支分开。
+          entry.reject = {
+            code: "ATTACHMENT_UNSUPPORTED",
+            message: "fixture second upload denied",
+            submissionUnknown: false,
+          };
           fixture.rejected = entry;
         } else if (fixture.dropUpload) {
           fixture.dropUpload = false;
@@ -1154,12 +1159,13 @@ export async function runComposerFilesAcceptance({
       (await current()).worktree?.directory,
       "first send created an actual execution worktree",
     );
+    const partial = (await readCoreThread(uploadThreadId, uploadWorkspace)).desktop;
+    assert.deepEqual(partial.configuration.model, { providerId: "fixture", modelId: "fixture" });
+    const firstUri = await page.evaluate(() => globalThis.composerUploadFixture.uploads[0].uri);
+    assert.ok(firstUri, "the first upload has its original Core receipt");
     assert.deepEqual(
-      (await readCoreThread(uploadThreadId, uploadWorkspace)).desktop.configuration.model,
-      {
-        providerId: "fixture",
-        modelId: "fixture",
-      },
+      partial.uploads.map((item) => item.uri),
+      [firstUri],
     );
     assert.equal((await page.evaluate(() => globalThis.composerUploadFixture.sends)).length, 0);
     await shot("files-upload-partial-failure-worktree");

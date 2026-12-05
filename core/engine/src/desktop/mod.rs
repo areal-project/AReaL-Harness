@@ -13,6 +13,7 @@ mod plugin_mcp;
 mod plugins;
 mod processes;
 mod queue;
+mod request_index;
 mod retention;
 mod server;
 mod side;
@@ -52,10 +53,12 @@ pub(crate) struct Desktop {
     catalog_write: Mutex<()>,
     model_events: broadcast::Sender<Value>,
     model_revision: std::sync::atomic::AtomicU64,
-    creation: Mutex<()>,
+    creation: request_index::RequestLocks,
+    pub(crate) request_index: request_index::RequestIndex,
     credentials: std::sync::RwLock<BTreeMap<String, String>>,
     /// 仅记录当前 Runtime epoch 内以 `tty: true` 启动的交互式进程，不落盘不改 Core Store 格式。
     tty_processes: std::sync::RwLock<std::collections::HashSet<String>>,
+    provider_models: std::sync::Mutex<BTreeMap<String, Arc<model::HttpModel>>>,
 }
 impl Desktop {
     pub fn open(root: &Path) -> anyhow::Result<Self> {
@@ -77,9 +80,11 @@ impl Desktop {
             catalog_write: Mutex::new(()),
             model_events: broadcast::channel(128).0,
             model_revision: std::sync::atomic::AtomicU64::new(0),
-            creation: Mutex::new(()),
+            creation: Default::default(),
+            request_index: Default::default(),
             credentials: std::sync::RwLock::new(BTreeMap::new()),
             tty_processes: std::sync::RwLock::new(std::collections::HashSet::new()),
+            provider_models: Default::default(),
         })
     }
     pub(crate) fn mark_tty_process(&self, id: &str) {

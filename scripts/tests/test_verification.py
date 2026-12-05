@@ -95,6 +95,15 @@ class VerificationTests(unittest.TestCase):
             },
         )
 
+    def test_record_rejects_nonexecutable_artifact_and_preserves_previous_receipt(self):
+        previous = (self.source / verification.RECEIPT).read_bytes()
+        binary = self.source / "areal"
+        binary.write_bytes(b"partial linker output")
+        binary.chmod(0o644)
+        failure = self.cli("record-core", "--profile", "debug", passed=False)
+        self.assertIn("missing real artifact", failure["error"])
+        self.assertEqual((self.source / verification.RECEIPT).read_bytes(), previous)
+
     def cli(self, *arguments, passed=True):
         result = subprocess.run(
             [

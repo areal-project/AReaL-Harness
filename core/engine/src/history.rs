@@ -435,6 +435,24 @@ pub(crate) fn summary_message(checkpoint: &areal_protocol::ContextCheckpoint) ->
     )
 }
 
+/// 请求投影时仅跟踪本轮需要确认的回执；身份留在 Core 内，不进入供应商消息。
+pub(super) struct ReceiptWatch<'a> {
+    pub item_id: &'a str,
+    projected: bool,
+}
+
+impl<'a> ReceiptWatch<'a> {
+    pub fn new(item_id: &'a str) -> Self {
+        Self {
+            item_id,
+            projected: false,
+        }
+    }
+    pub fn observed(self) -> Option<String> {
+        self.projected.then(|| self.item_id.to_owned())
+    }
+}
+
 pub(super) fn history_for(
     thread: &Thread,
     store: &store::Store,
@@ -447,18 +465,28 @@ pub(super) fn history_for(
                 .as_ref(),
             store,
             None,
+            None,
         )?,
         model.history_thinking(),
     ))
 }
 
 pub(super) fn history(thread: &Thread, store: &store::Store) -> anyhow::Result<Vec<Message>> {
+    history_watching(thread, store, None)
+}
+
+fn history_watching(
+    thread: &Thread,
+    store: &store::Store,
+    watch: Option<&mut ReceiptWatch<'_>>,
+) -> anyhow::Result<Vec<Message>> {
     history_with_tool_sources(
         store
             .model_thread(thread, model::HistoryThinking::Preserve)?
             .as_ref(),
         store,
         None,
+        watch,
     )
 }
 
@@ -467,6 +495,7 @@ pub(super) fn history_with_tool_sources<'a>(
     thread: &'a Thread,
     store: &store::Store,
     mut tool_sources: Option<&mut Vec<&'a Item>>,
+    mut watch: Option<&mut ReceiptWatch<'_>>,
 ) -> anyhow::Result<Vec<Message>> {
     if let Some(areal_protocol::Conversation::Side {
         reference_snapshot,
@@ -521,7 +550,7 @@ pub(super) fn history_with_tool_sources<'a>(
         recent.reverse();
         let mut local = thread.clone();
         local.conversation = None;
-        let mut messages = history(&local, store)?;
+        let mut messages = history_watching(&local, store, watch)?;
         let context = side_context_text(
             &reference_snapshot.snapshot_id,
             total,
@@ -551,7 +580,7 @@ pub(super) fn history_with_tool_sources<'a>(
             let count = history_seed.turn_count.min(logical.turns.len());
             logical.turns.drain(..count);
         }
-        let mut messages = history(&logical, store)?;
+        let mut messages = history_watching(&logical, store, watch)?;
         if thread.is_executable_side() {
             let inherited = store.read_fork_snapshot(&history_seed.snapshot_id)?;
             let boundary_in_seed = thread.context_checkpoint.as_ref().is_none_or(|checkpoint| {
@@ -723,10 +752,14 @@ pub(super) fn history_with_tool_sources<'a>(
             }
             Item::ModelContext { value, .. } => {
                 if value["type"] == "areal_response_output" {
-                    messages.append(&mut visuals);
                     let output = value["items"]
                         .as_array()
                         .context("invalid Responses output context")?;
+                    if output.is_empty() {
+                        // 空来源标记仅约束展示思考的回放，不产生模型消息。
+                        continue;
+                    }
+                    messages.append(&mut visuals);
                     for call in output.iter().filter(|item| item["type"] == "function_call") {
                         let call_id = call["call_id"]
                             .as_str()
@@ -786,6 +819,7 @@ pub(super) fn history_with_tool_sources<'a>(
                 Message::text("assistant", text.clone())
             }
             Item::DynamicToolCall {
+                status,
                 tool,
                 arguments,
                 call_id,
@@ -854,6 +888,16 @@ pub(super) fn history_with_tool_sources<'a>(
                 let mut content = Vec::new();
                 let mut images = Vec::new();
                 if let Some(items) = content_items {
+                    // 无快照的程序原文只保存在日志；实时请求与后续回放使用首次结算时固定的展示版本。
+                    let preview = (tool == "tool_program")
+                        .then(|| {
+                            crate::tools::journal_program_preview(
+                                items,
+                                execution.output_projection.as_ref(),
+                            )
+                        })
+                        .flatten();
+                    let items = preview.as_deref().unwrap_or(items);
                     for item in items {
                         let part: areal_protocol::ToolContent =
                             serde_json::from_value(item.clone())?;
@@ -936,6 +980,12 @@ pub(super) fn history_with_tool_sources<'a>(
                 }
                 if let Some(sources) = tool_sources.as_mut() {
                     sources.push(item);
+                }
+                if let Some(watch) = watch.as_deref_mut()
+                    && watch.item_id == item.id()
+                    && *status != areal_protocol::ToolStatus::InProgress
+                {
+                    watch.projected = true;
                 }
                 let mut result = Message::text("tool", "");
                 result.content = content;

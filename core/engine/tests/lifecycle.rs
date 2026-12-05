@@ -1166,3 +1166,6 @@ async fn idle_drain_does_not_close_admission_before_timeout_or_while_busy() {
     assert_eq!(status["acceptingWork"], false);
     assert_eq!(status["restartSafe"], true);
 }
+
+#[path = "lifecycle/idle_admission.rs"]
+mod idle_admission;

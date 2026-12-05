@@ -11,14 +11,19 @@
   const originalViews = new WeakMap();
   const emittedViews = new WeakMap();
   const tools = Object.create(null);
+  function nativeResult(result) {
+    nativeResults.add(result);
+    nativeIds.set(result, result.itemId);
+    originalViews.set(result, stringify({ itemId: result.itemId, data: result.data }));
+    return result;
+  }
+  function readBatch(calls) {
+    return parse(hostCall("\u0000readBatch", stringify(calls))).map(nativeResult);
+  }
   for (const name of parse(namesJson)) {
     tools[name] = function (args) {
       // 省略参数等同空对象，仍由原生 schema 校验必填字段；显式 null 不改写。
-      const result = parse(hostCall(name, stringify(args === undefined ? {} : args)));
-      nativeResults.add(result);
-      nativeIds.set(result, result.itemId);
-      originalViews.set(result, stringify({ itemId: result.itemId, data: result.data }));
-      return result;
+      return nativeResult(parse(hostCall(name, stringify(args === undefined ? {} : args))));
     };
   }
   Object.freeze(tools);
@@ -121,13 +126,15 @@
   }
   return {
     execute: (code, inputJson) =>
-      new AsyncFunction("tools", "text", "image", "collect", "input", '"use strict";\n' + code)(
-        tools,
-        text,
-        image,
-        collect,
-        parse(inputJson),
-      ),
+      new AsyncFunction(
+        "tools",
+        "text",
+        "image",
+        "collect",
+        "input",
+        "readBatch",
+        '"use strict";\n' + code,
+      )(tools, text, image, collect, parse(inputJson), readBatch),
     output: () => stringify(parts),
   };
 });

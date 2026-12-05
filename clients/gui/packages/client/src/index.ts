@@ -170,6 +170,30 @@ function isAuthoritativeSessionUnavailable(code?: string): boolean {
   );
 }
 
+const UPLOAD_REJECTIONS = new Set([
+  "LOCAL_NOT_SENT",
+  "INVALID_PARAMS",
+  "ATTACHMENT_UNSUPPORTED",
+  "LIMIT_EXCEEDED",
+  "CAPACITY_EXCEEDED",
+  "COMMAND_CONFLICT",
+  "TARGET_CHANGED",
+  "RESOURCE_UNAVAILABLE",
+]);
+function uploadFailure(cause: unknown, submissionUnknown: boolean) {
+  if (submissionUnknown)
+    return Object.assign(new Error("SUBMISSION_UNKNOWN", { cause }), {
+      code: "SUBMISSION_UNKNOWN",
+      submissionUnknown: true,
+    });
+  // 配对传输可能把仅有前缀的断线也标记为未知，但尚未派发末块就没有附件提交。
+  if (record(cause) && cause.submissionUnknown === true)
+    return Object.assign(new Error("Attachment upload interrupted before completion", { cause }), {
+      submissionUnknown: false,
+    });
+  return cause;
+}
+
 export class HostClient {
   #state: HostReadState = { connection: "offline", freshness: "unavailable" };
   #reads: ReadSnapshot = { shell: { state: "loading" }, session: { state: "unavailable" } };
@@ -704,9 +728,39 @@ export class HostClient {
     mimeType: string,
     uploadId: string = crypto.randomUUID(),
   ): Promise<{ uri: string; mimeType: string; sizeBytes: number }> {
-    const limits =
-      this.#state.connection === "ready" ? this.#state.identity.writeLimits : undefined;
+    const state = this.#state;
+    const transport = this.#transport;
+    if (state.connection !== "ready" || !transport?.write || !this.writable("attachment.upload"))
+      throw new Error("Host writes unavailable");
+    const epoch = this.#epoch;
+    const {
+      hostId,
+      hostGeneration,
+      connectionId,
+      gatewayGeneration,
+      writeLimits: limits,
+    } = state.identity;
+    const context = this.#commandContext(projectId);
+    const current = () => {
+      const connection = this.#state;
+      const project = previous(this.#reads.shell)?.snapshot.projects.find(
+        (p) => p.projectId === projectId,
+      );
+      return (
+        epoch === this.#epoch &&
+        transport === this.#transport &&
+        connection.connection === "ready" &&
+        connection.identity.hostId === hostId &&
+        connection.identity.hostGeneration === hostGeneration &&
+        connection.identity.connectionId === connectionId &&
+        connection.identity.gatewayGeneration === gatewayGeneration &&
+        project?.state === "ready" &&
+        project.serviceGeneration === context.serviceGeneration
+      );
+    };
+    const originalUploadId = uploadId.toLowerCase();
     const chunk = limits?.uploadChunkBytes ?? 256 * 1024;
+    if (!Number.isSafeInteger(chunk) || chunk <= 0) throw new Error("Invalid Host upload limit");
     if (bytes.length === 0)
       throw Object.assign(new Error("Empty attachment"), { code: "ATTACHMENT_UNSUPPORTED" });
     if (bytes.length > (limits?.uploadBytes ?? 16 * 1024 * 1024))
@@ -718,36 +772,67 @@ export class HostClient {
         binary += String.fromCharCode(...part.subarray(at, at + 0x8000));
       const params = {
         threadId,
-        uploadId,
+        uploadId: originalUploadId,
         mimeType,
         sizeBytes: bytes.length,
         offset,
         base64: btoa(binary),
       };
+      const end = offset + part.length;
+      const final = end === bytes.length;
+      let pendingFinal = false;
       let value: unknown;
-      try {
-        value = await this.query("attachment.upload", projectId, params);
-      } catch (error) {
-        if (record(error) && typeof error.code === "string") throw error;
-        value = await this.query("attachment.upload", projectId, params);
+      for (let attempt = 0; ; attempt++) {
+        if (!current())
+          throw uploadFailure(new Error("Attachment upload identity changed"), pendingFinal);
+        try {
+          value = await transport.write("attachment.upload", params, context);
+          break;
+        } catch (error) {
+          const code = record(error) && typeof error.code === "string" ? error.code : undefined;
+          // Host 的未决标记属于原上传；传输超时只涉及当前块，不能把未发末块的前缀当成已提交。
+          const chunkTransportError =
+            !code || code === "REQUEST_TIMEOUT" || code === "CONNECTION_CLOSED";
+          const recoverOriginalReceipt = final && code === "CORE_UNAVAILABLE";
+          if (
+            code === "SUBMISSION_UNKNOWN" ||
+            (!chunkTransportError &&
+              !recoverOriginalReceipt &&
+              record(error) &&
+              error.submissionUnknown === true)
+          )
+            throw uploadFailure(error, true);
+          if (record(error) && error.submissionUnknown === false)
+            throw uploadFailure(error, pendingFinal);
+          if (code && UPLOAD_REJECTIONS.has(code)) throw uploadFailure(error, pendingFinal);
+          // 代际或授权可能在 Core 落盘后才失效；不可把交付失败当作拒绝，也不向新授权重发。
+          if (!chunkTransportError && !recoverOriginalReceipt) throw uploadFailure(error, final);
+          // 已派发的末块只能靠原连接的成功回执结算，重试本身的拒绝不能推翻第一次提交。
+          pendingFinal = final;
+          if (attempt === 1) throw uploadFailure(error, pendingFinal);
+        }
       }
-      if (!record(value) || typeof value.receivedBytes !== "number")
-        throw new Error("Invalid Host upload result");
+      if (!current()) throw uploadFailure(new Error("Attachment upload identity changed"), final);
+      if (!record(value) || value.uploadId !== originalUploadId || value.receivedBytes !== end)
+        throw uploadFailure(new Error("Invalid Host upload result"), final);
       const attachment = value.attachment;
-      if (record(attachment)) {
+      if (final) {
         if (
+          !record(attachment) ||
           typeof attachment.uri !== "string" ||
+          !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(attachment.uri) ||
           typeof attachment.mimeType !== "string" ||
-          typeof attachment.sizeBytes !== "number"
+          !attachment.mimeType ||
+          attachment.sizeBytes !== bytes.length
         )
-          throw new Error("Invalid Host upload result");
+          throw uploadFailure(new Error("Invalid Host upload result"), true);
         return {
           uri: attachment.uri,
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
         };
       }
-      if (offset + part.length >= bytes.length) throw new Error("Invalid Host upload result");
+      if (attachment !== undefined) throw new Error("Invalid Host upload result");
     }
   }
   /** 跨项目的工作台方法（由 Host 转给工作台服务），不带项目上下文；写方法使用原 commandId 查询回执。 */

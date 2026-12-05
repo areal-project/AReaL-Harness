@@ -173,7 +173,7 @@ impl Engine {
                 .await
             }
 
-            "task_spawn" => self.spawn_task_worker(cell, args).await,
+            "task_spawn" => self.spawn_task_worker(cell, turn_id, args, None).await,
             "task_channel_read" | "task_wait" => self.task_channel_tool(cell, tool, args).await,
             "ask_user_question" => {
                 let mode = self.interaction_mode(cell).await;

@@ -30,7 +30,7 @@ async fn checkpoint_reference_opt_in_respects_shared_allocation() {
     };
     for reference_tokens in [0, 4096] {
         let planner = ContextPlan {
-            budget: &budget,
+            budget,
             overhead_tokens: 128,
             byte_target: None,
             store: &engine.store,
@@ -54,7 +54,7 @@ async fn checkpoint_reference_opt_in_respects_shared_allocation() {
             ..budget
         };
         let planner = ContextPlan {
-            budget: &tiny,
+            budget: tiny,
             ..planner
         };
         let (checkpoint, _, _) = planner

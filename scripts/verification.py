@@ -152,11 +152,11 @@ def build_receipt(root, directory):
             ["git", "rev-parse", "HEAD"], cwd=root, text=True
         ).strip(),
         "inputHash": source_input_hash(root),
-        "files": {name: digest(directory / name) for name in artifact_files()},
+        "files": {name: digest(path) for name, path in real_artifacts(directory)},
     }
 
 
-def check_files(directory, receipt):
+def real_artifacts(directory):
     if platform.system() == "Darwin" and (directory / "shells").is_symlink():
         raise ValueError("Runtime shells must be a real bundle directory")
     for name in artifact_files():
@@ -164,6 +164,11 @@ def check_files(directory, receipt):
         executable = name in components() or name in {"shells/bash", "shells/sh"}
         if path.is_symlink() or not path.is_file() or (executable and not os.access(path, os.X_OK)):
             raise ValueError(f"missing real artifact: {path}")
+        yield name, path
+
+
+def check_files(directory, receipt):
+    for name, path in real_artifacts(directory):
         if digest(path) != receipt["files"].get(name):
             raise ValueError(f"artifact changed since build/deployment: {path}")
 

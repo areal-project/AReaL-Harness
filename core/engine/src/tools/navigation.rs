@@ -123,6 +123,7 @@ pub(super) async fn invoke(
     let mut value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| rt::Error::new(rt::ErrorCode::InvalidArgument, "invalid navigation result"))?;
     add_search_guidance(name, &mut value);
+    add_navigation_guidance(name, args, &mut value);
     Ok(if value.get("error").is_some() {
         (false, value)
     } else {
@@ -140,6 +141,22 @@ pub(super) fn add_search_guidance(name: &str, value: &mut Value) {
         // 仅补充已知正则语法错误的用法提示；不改错误、不重试，也不掩盖权限或 IO 失败。
         value["guidance"] = json!(
             "pattern is a ripgrep regex. Correct its syntax; when using tool_program, put it in input rather than a JavaScript string. JSON example for a literal parenthesis: {\"pattern\":\"def fit\\\\(\"}. Resubmit only the corrected read, not earlier program edits."
+        );
+    }
+}
+
+fn add_navigation_guidance(name: &str, args: &Value, value: &mut Value) {
+    if matches!(name, "read_file" | "search_files")
+        && args["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("workspace://host"))
+        && value["error"].as_str().is_some_and(|err| {
+            err.contains("Operation not permitted") || err.contains("Permission denied")
+        })
+    {
+        // 原错误保持不变；补充外部宿主路径需要逐次携带 permissionRequest 的边界说明。
+        value["guidance"] = json!(
+            "Check the path and its OS permissions. If it is outside this call's read scope and additional access is allowed, pass permissionRequest with the required existing directory in readRoots and a concrete justification. The grant applies only to this call and cannot override OS permissions."
         );
     }
 }
@@ -176,5 +193,26 @@ mod tests {
         let before = success.clone();
         add_search_guidance("search_files", &mut success);
         assert_eq!(success, before);
+    }
+
+    #[test]
+    fn external_permission_errors_receive_scope_guidance_without_masking_error() {
+        let mut denied =
+            json!({"error":"[Errno 1] Operation not permitted: '/Users/example/Downloads'"});
+        add_navigation_guidance(
+            "read_file",
+            &json!({"path":"workspace://host/Users/example/Downloads/SKILL.md"}),
+            &mut denied,
+        );
+        assert_eq!(
+            denied["error"],
+            "[Errno 1] Operation not permitted: '/Users/example/Downloads'"
+        );
+        assert!(
+            denied["guidance"]
+                .as_str()
+                .is_some_and(|g| g.contains("permissionRequest") && g.contains("readRoots")),
+            "{denied:?}"
+        );
     }
 }

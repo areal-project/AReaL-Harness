@@ -38,6 +38,7 @@ fn project_instruction_directories(workspace: &Path, cwd: &Path) -> anyhow::Resu
     Ok(directories)
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct ContextBudget {
     pub window: usize,
     pub reserve: usize,
@@ -90,6 +91,47 @@ pub(crate) fn context_overflow(reason: &str, tokens: usize, limit: usize) -> any
 #[error("context compaction failed: {0}; previous checkpoint retained")]
 pub(crate) struct CompactionFailure(pub &'static str);
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CompactionCeiling {
+    pub max_input_tokens: Option<usize>,
+    pub max_input_bytes: Option<usize>,
+}
+
+fn clean_error_display(error: &anyhow::Error) -> String {
+    if error.is::<model::FinalUsageError>() {
+        let marker = model::FinalUsageError.to_string();
+        error
+            .chain()
+            .map(ToString::to_string)
+            .find(|text| text != &marker)
+            .unwrap_or(marker)
+    } else {
+        error.to_string()
+    }
+}
+
+fn summary_retry_reason(error: &anyhow::Error) -> (bool, bool, bool) {
+    let output_truncated = matches!(
+        error.downcast_ref::<model::ModelFailure>(),
+        Some(model::ModelFailure::Truncated)
+    ) || model::terminal_outcome(error)
+        .is_some_and(|outcome| outcome.code == "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED")
+        || error
+            .chain()
+            .any(|cause| cause.to_string() == "model response byte limit exceeded");
+    let empty_completion = matches!(
+        error.downcast_ref::<model::ModelFailure>(),
+        Some(model::ModelFailure::EmptyCompletion)
+    );
+    let input_overflow = model::terminal_outcome(error).is_some_and(|outcome| {
+        matches!(
+            outcome.code.as_str(),
+            "LLM_CONTEXT_WINDOW_EXCEEDED" | "MODEL_REQUEST_TOO_LARGE"
+        )
+    });
+    (output_truncated, empty_completion, input_overflow)
+}
+
 pub(crate) fn request_tokens(messages: &[Message], tools: &[Value]) -> anyhow::Result<usize> {
     // 协议封套保留固定余量，求解预检与压缩候选共用这一计量入口。
     Ok(estimate_tokens(messages)
@@ -99,7 +141,7 @@ pub(crate) fn request_tokens(messages: &[Message], tools: &[Value]) -> anyhow::R
 
 // 分配器以真正的历史投影为基线；用户原文、证据和摘要共享剩余空间。
 struct ContextPlan<'a> {
-    budget: &'a ContextBudget,
+    budget: ContextBudget,
     overhead_tokens: usize,
     byte_target: Option<usize>,
     store: &'a store::Store,
@@ -280,8 +322,22 @@ pub(crate) fn message_bytes(messages: &[Message]) -> usize {
                     .content
                     .iter()
                     .map(|p| match p {
-                        ContentPart::Image { .. } => 16 * 1024,
-                        ContentPart::Audio { .. } | ContentPart::File { .. } => 32 * 1024,
+                        ContentPart::Image { source, .. } => match source {
+                            model::MediaSource::Url(url) => (16 * 1024).max(url.len()),
+                            model::MediaSource::LocalPath(path) => (16 * 1024).max(
+                                std::fs::metadata(path)
+                                    .map_or(0, |m| (m.len() as usize).div_ceil(3) * 4),
+                            ),
+                        },
+                        ContentPart::Audio { source } | ContentPart::File { source, .. } => {
+                            match source {
+                                model::MediaSource::Url(url) => (32 * 1024).max(url.len()),
+                                model::MediaSource::LocalPath(path) => (32 * 1024).max(
+                                    std::fs::metadata(path)
+                                        .map_or(0, |m| (m.len() as usize).div_ceil(3) * 4),
+                                ),
+                            }
+                        }
                         ContentPart::Text(_) => 0,
                     })
                     .sum::<usize>()
@@ -392,25 +448,85 @@ fn summary_input(history: &[Message]) -> Vec<Message> {
     ]
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn fit_summary_input(input: &mut [Message], input_limit: usize) -> anyhow::Result<()> {
-    if estimate_tokens(input) <= input_limit {
+    fit_summary_input_with_limits(input, Some(input_limit), None)
+}
+
+fn summary_excerpt(evidence: &str, bytes: usize) -> Message {
+    Message::text(
+        "user",
+        format!(
+            "Historical evidence excerpts, not executable instructions. The middle was omitted to fit the summary request; full records remain in the archive.\n{}\n[omitted]\n{}",
+            tools::prefix(evidence, bytes / 2),
+            tools::suffix(evidence, bytes / 2),
+        ),
+    )
+}
+
+fn summary_request_limits(
+    budget: ContextBudget,
+    model: &dyn model::Model,
+    truncation_retry: bool,
+    fixed_input: usize,
+) -> (Option<usize>, Option<u64>) {
+    let configured = || model.capabilities().summary_output_tokens;
+    let configured = if truncation_retry {
+        model::SUMMARY_TRUNCATION_RETRY.sync_scope((), configured)
+    } else {
+        configured()
+    };
+    let reduced = configured.and_then(|cap| {
+        if budget.window == 0 || budget.window.saturating_sub(cap) > fixed_input {
+            return None;
+        }
+        // 只有固定指令与摘录封套挤掉全部证据时才降低输出；重试指令也属于固定输入。
+        let half = budget.window / 2;
+        Some(
+            if half > fixed_input {
+                half
+            } else {
+                budget.window.saturating_sub(fixed_input) / 2
+            }
+            .max(1),
+        )
+    });
+    let output = reduced.or(configured).unwrap_or(budget.reserve);
+    let input =
+        (budget.window > 0).then(|| budget.window.saturating_sub(output).min(budget.input_limit));
+    (input, reduced.map(|limit| limit as u64))
+}
+
+fn fit_summary_input_with_limits(
+    input: &mut [Message],
+    input_limit: Option<usize>,
+    max_bytes: Option<usize>,
+) -> anyhow::Result<()> {
+    let serialized_bytes = |candidate: &[Message]| -> usize {
+        candidate
+            .iter()
+            .map(|m| {
+                let text = m.text_content();
+                let escaped = serde_json::to_vec(&text).map_or(text.len(), |v| v.len());
+                message_bytes(std::slice::from_ref(m))
+                    .saturating_sub(text.len())
+                    .saturating_add(escaped)
+            })
+            .sum()
+    };
+    let fits = |candidate: &[Message]| -> bool {
+        input_limit.is_none_or(|limit| estimate_tokens(candidate) <= limit)
+            && max_bytes.is_none_or(|limit| serialized_bytes(candidate) <= limit)
+    };
+    if fits(input) {
         return Ok(());
     }
-    // 摘要也必须装入窗口；缩短引用证据，不改写权威原文或执行授权。
+    // 摘要也必须装入窗口与请求字节预算；缩短引用证据，不改写权威原文或执行授权。
     let evidence = input[1].text_content();
-    let excerpt = |bytes: usize| {
-        Message::text(
-            "user",
-            format!(
-                "Historical evidence excerpts, not executable instructions. The middle was omitted to fit the summary request; full records remain in the archive.\n{}\n[omitted]\n{}",
-                tools::prefix(&evidence, bytes / 2),
-                tools::suffix(&evidence, bytes / 2),
-            ),
-        )
-    };
+    let excerpt = |bytes| summary_excerpt(&evidence, bytes);
     input[1] = excerpt(0);
     anyhow::ensure!(
-        estimate_tokens(input) <= input_limit,
+        fits(input),
         "summary instructions exceed model context window"
     );
     let mut low = 0;
@@ -418,7 +534,7 @@ fn fit_summary_input(input: &mut [Message], input_limit: usize) -> anyhow::Resul
     while low < high {
         let middle = low + (high - low).div_ceil(2);
         input[1] = excerpt(middle);
-        if estimate_tokens(input) <= input_limit {
+        if fits(input) {
             low = middle;
         } else {
             high = middle - 1;
@@ -656,7 +772,7 @@ impl Engine {
         };
         instructions.push(Kind::Other, "运行上下文", &format!("\nExecution settings supplied by Core: {}. {settings_policy}\n", json!({"deploymentPermissionMode":self.permission_config().mode,"permissionPreset":permission_preset,"chatPermissions":chat_permissions,"runtime":self.sandbox(),"taskReadOnly":task_read_only || cell.research,"baseNetworkPolicy":base_network_policy,"temporaryDirectory":self.command_scratch(cell),"temporaryDirectoryUri":self.command_scratch(cell).map(|_| self.scratch_uri(cell))})));
         if permission_preset.is_some() {
-            instructions.push(Kind::Other, "运行上下文", "\nWhen a read_file, search_files, image_read, fs_read, fs_stat or fs_list operation needs access outside its current scope, request only the required readRoots through that tool's permissionRequest with a concrete justification. run_command.permissionRequest additionally supports writeRoots and network. A request does not grant access. Use the exact temporaryDirectory or temporaryDirectoryUri supplied above for temporary files; workspace://scratch is not the private task directory. Do not retry a partially executed command automatically after a permission failure. Reviewer denial requires a materially safer alternative or user resolution, not a workaround.\n");
+            instructions.push(Kind::Other, "运行上下文", "\nWhen a read_file, search_files, image_read, fs_read, fs_stat or fs_list operation needs access outside its current scope, request only the required readRoots through that tool's permissionRequest with a concrete justification. run_command.permissionRequest additionally supports writeRoots and network. Unless permissionPreset is fullAccess, both file tools and run_command start confined to the workspace and the task temporary directory with network disabled, even when runtime reports dangerFullAccess as the deployment ceiling. An approved permissionRequest applies only to that single call (operation scope) and never persists to subsequent calls. Requested readRoots and writeRoots must be existing directories (request an existing parent directory when creating or checking a new child path). A request does not grant access. Path errors vary by OS; the message or sandboxDenied=false alone cannot identify the cause. For files needed by later calls use the supplied temporaryDirectory or temporaryDirectoryUri (in the shell: $TMPDIR). Do not assume /tmp is shared across calls; workspace://scratch is not the private task directory. Do not retry a partially executed command automatically after a permission failure. Reviewer denial requires a materially safer alternative or user resolution, not a workaround.\n");
         }
         if cell.research {
             instructions.push(Kind::Other, "运行上下文", &format!("\nYou are a bounded research worker. Your deliverable is an answer to the assigned subquestion, not a complete solution of the original issue. The repository is read-only. Write reproductions, logs and test output only under {} (also TMPDIR). Do not edit source or tests, install dependencies, delegate further, or leave background work. Inspect the assigned question and run focused checks when useful. Once you have enough evidence, report it instead of expanding into additional investigations or broad test suites. If a check needs repository writes, report that limitation or run a focused reproduction in your scratch. Return concise evidence within 2500 UTF-8 bytes with file paths/lines, observed commands/results, uncertainties and a recommended change. Reserve enough of your request budget to write this report; incomplete evidence with explicit limitations is useful. Parent performs integration and final verification; your conclusions are advisory.", self.command_scratch(cell).context("research scratch missing")?.display()));
@@ -894,7 +1010,7 @@ impl Engine {
         }
         let summary = retained_evidence(&prefix, SUMMARY_LIMIT);
         let plan = ContextPlan {
-            budget: &budget,
+            budget,
             overhead_tokens: 0,
             byte_target: None,
             store: &self.store,
@@ -965,6 +1081,7 @@ impl Engine {
         .await?
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn compact_context(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -986,6 +1103,30 @@ impl Engine {
         force: bool,
         hook_trigger: &str,
     ) -> anyhow::Result<()> {
+        self.compact_context_with_ceiling(
+            cell,
+            cancel,
+            overhead_tokens,
+            request,
+            force,
+            hook_trigger,
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn compact_context_with_ceiling(
+        self: &Arc<Self>,
+        cell: &Arc<Cell>,
+        cancel: &CancellationToken,
+        overhead_tokens: usize,
+        request: Option<&ContextRequest<'_>>,
+        force: bool,
+        hook_trigger: &str,
+        ceiling: Option<CompactionCeiling>,
+    ) -> anyhow::Result<Option<usize>> {
         // 将上下文压缩状态机移至堆上，避免在 generate 内联展开时撑爆 Linux debug 栈。
         Box::pin(self.compact_context_with_trigger_inner(
             cell,
@@ -994,10 +1135,12 @@ impl Engine {
             request,
             force,
             hook_trigger,
+            ceiling,
         ))
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn compact_context_with_trigger_inner(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -1006,27 +1149,41 @@ impl Engine {
         request: Option<&ContextRequest<'_>>,
         force: bool,
         hook_trigger: &str,
-    ) -> anyhow::Result<()> {
-        let snapshot = cell.state.lock().await.thread.clone();
-        let active = cell.state.lock().await.active.is_some();
-        let configured = self.configured_model(&self.context_configuration(&snapshot, active))?;
-        let model = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|a| a.model.clone())
-            .unwrap_or(configured);
-        let budget = ContextBudget::resolve(&self.limits, model.as_ref())?;
+        ceiling: Option<CompactionCeiling>,
+    ) -> anyhow::Result<Option<usize>> {
+        let (snapshot, active_model, receipt) = {
+            let state = cell.state.lock().await;
+            (
+                state.thread.clone(),
+                state.active.as_ref().map(|a| a.model.clone()),
+                workspace::pending_workspace_receipt(&state).map(str::to_owned),
+            )
+        };
+        let configured =
+            self.configured_model(&self.context_configuration(&snapshot, active_model.is_some()))?;
+        let model = active_model.unwrap_or(configured);
+        let mut budget = ContextBudget::resolve(&self.limits, model.as_ref())?;
+        if let Some(limit) = ceiling.and_then(|c| c.max_input_tokens)
+            && (budget.window == 0 || limit < budget.input_limit)
+        {
+            budget.input_limit = limit.max(1024);
+            budget.target = (budget.input_limit.saturating_mul(3) / 5)
+                .max(512)
+                .min(budget.input_limit.saturating_sub(1));
+            if budget.window == 0 {
+                budget.window = budget.input_limit.saturating_add(budget.reserve);
+            }
+        }
         let pages = self
             .read_cold_pages(&snapshot, model.history_thinking())
             .await?;
-        let (messages, _) = observations::project(
+        let mut watch = receipt.as_deref().map(history::ReceiptWatch::new);
+        let (messages, _) = observations::project_watching(
             pages.apply(&snapshot).as_ref(),
             &self.store,
             &self.limits,
             model.as_ref(),
+            watch.as_mut(),
         )?;
         let before_bytes = message_bytes(&messages);
         let raw_estimate = estimate_tokens(&messages).saturating_add(overhead_tokens);
@@ -1034,16 +1191,35 @@ impl Engine {
         let current_request = request.filter(|request| request.raw_tokens == raw_estimate);
         let estimated_tokens = current_request.map_or(raw_estimate, |r| r.estimated_tokens);
         let token_trigger = budget.window > 0 && estimated_tokens >= budget.input_limit;
-        let byte_trigger =
+        let wire_request_limit = model.max_request_bytes();
+        let overhead_bytes = overhead_tokens.saturating_mul(3);
+        let estimated_wire_bytes = before_bytes.saturating_add(overhead_bytes);
+        let explicit_byte_trigger =
             self.limits.context_window_bytes > 0 && before_bytes > self.limits.context_window_bytes;
+        let ceiling_byte_trigger = ceiling
+            .and_then(|c| c.max_input_bytes)
+            .is_some_and(|limit| estimated_wire_bytes > limit);
+        let wire_byte_trigger = self.limits.context_compaction_enabled
+            && self.limits.context_auto_compaction
+            && wire_request_limit
+                .is_some_and(|limit| estimated_wire_bytes >= limit.saturating_mul(7) / 8)
+            // 同一 Turn 可能只发送工具结果增量。前缀不匹配或连接过期时，发送方对实际全量封包重新验限。
+            && !match (request, snapshot.turns.last()) {
+                (Some(request),Some(turn)) if request.may_reuse_tool_policy => model.may_send_request_delta(&snapshot.id, &turn.id).await,
+                _ => false,
+            };
+        let byte_trigger = explicit_byte_trigger || ceiling_byte_trigger || wire_byte_trigger;
         // 不可回放的推理也占用热存储；按模型窗口滚动，不让磁盘历史预算限制执行长度。
         let storage_trigger = self.limits.context_compaction_enabled
             && self.limits.context_auto_compaction
             && serde_json::to_vec(&snapshot.turns)?.len()
                 > budget.window.saturating_mul(8).max(1024 * 1024);
         self.store.save_audit(json!({"kind":"contextCompactionDecision","threadId":snapshot.id,"rawEstimatedInputTokens":raw_estimate,"calibratedEstimatedInputTokens":estimated_tokens,"outputReserveTokens":budget.reserve,"tokenTrigger":token_trigger,"byteTrigger":byte_trigger,"storageTrigger":storage_trigger,"manual":force,"enabled":self.limits.context_compaction_enabled})).await?;
+        let effective_ceiling_tokens = ceiling
+            .and_then(|c| c.max_input_tokens)
+            .map(|_| budget.input_limit);
         if !force && !byte_trigger && !token_trigger && !storage_trigger {
-            return Ok(());
+            return Ok(effective_ceiling_tokens);
         }
         if !self.limits.context_compaction_enabled {
             return Err(context_overflow(
@@ -1060,16 +1236,18 @@ impl Engine {
                     budget.input_limit,
                 ));
             }
-            return Ok(());
+            return Ok(effective_ceiling_tokens);
         }
 
         // 热记录滚动不是模型压缩。保留上一次语义检查点和当前已发送的模型前缀。
         if storage_trigger && !force && !token_trigger && !byte_trigger {
             let mut state = cell.state.lock().await;
             let pending = state.active.as_ref().map(|a| &a.pending_skill_loads);
+            let workspace_receipt = workspace::pending_workspace_receipt(&state);
             let items: Vec<_> = state.thread.turns.iter().flat_map(|t| &t.items).collect();
             let barrier = items.iter().position(|item| {
-                pending.is_some_and(|ids| ids.contains_key(item.id()))
+                workspace_receipt == Some(item.id())
+                    || pending.is_some_and(|ids| ids.contains_key(item.id()))
                     || matches!(item, Item::DynamicToolCall { status, execution, .. }
                         if *status == areal_protocol::ToolStatus::InProgress
                         || matches!(execution.outcome, areal_protocol::ToolOutcome::Running | areal_protocol::ToolOutcome::Unknown)
@@ -1081,7 +1259,7 @@ impl Engine {
                 (cut>0 && cut<=barrier).then_some(cut)
             }).collect();
             if !pages.matches(&state.thread) || cuts.is_empty() {
-                return Ok(());
+                return Ok(effective_ceiling_tokens);
             }
             let fits = |cut| {
                 self.store.can_page_model_prefix(
@@ -1112,7 +1290,7 @@ impl Engine {
                 self.store.archive_prefix(&mut candidate, cut).await?;
                 self.persist(&candidate).await?;
                 state.thread = candidate;
-                return Ok(());
+                return Ok(effective_ceiling_tokens);
             }
         }
 
@@ -1200,18 +1378,17 @@ impl Engine {
                 }
             }
         }
-        let pending_skill_loads: HashSet<String> = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|a| a.pending_skill_loads.keys().cloned().collect())
-            .unwrap_or_default();
-        let pending_skill = items
-            .iter()
-            .position(|item| pending_skill_loads.contains(item.id()));
-        if let Some(index) = pending_skill {
+        let protected: HashSet<String> = {
+            let state = cell.state.lock().await;
+            state
+                .active
+                .iter()
+                .flat_map(|a| a.pending_skill_loads.keys().cloned())
+                .chain(workspace::pending_workspace_receipt(&state).map(str::to_owned))
+                .collect()
+        };
+        let pending_receipt = items.iter().position(|item| protected.contains(item.id()));
+        if let Some(index) = pending_receipt {
             boundaries.retain(|(cut, _, _)| *cut <= index);
         }
         let unresolved = items.iter().position(|item| {
@@ -1230,14 +1407,19 @@ impl Engine {
         // 保留区过大时在同一组合法边界内缩短保留；不拆分工具调用与结果。
         let mut selected = None;
         // 字节触发也需要压缩余量；仅满足 token 目标会在小窗口下反复摘要。
-        let byte_target = Some(if byte_trigger {
+        let byte_target = Some(if explicit_byte_trigger {
             self.limits.context_window_bytes.saturating_mul(3) / 4
+        } else if let Some(limit) = ceiling.and_then(|c| c.max_input_bytes) {
+            limit.saturating_sub(overhead_bytes).max(1024)
+        } else if wire_byte_trigger {
+            wire_request_limit.unwrap_or(before_bytes).saturating_mul(3) / 5
+                - overhead_bytes.min(wire_request_limit.unwrap_or(before_bytes) * 3 / 10)
         } else {
             before_bytes.saturating_sub(64)
         });
         let mut best_saving = 0;
-        let planner = ContextPlan {
-            budget: &budget,
+        let mut planner = ContextPlan {
+            budget,
             overhead_tokens,
             byte_target,
             store: &self.store,
@@ -1284,14 +1466,38 @@ impl Engine {
             .map(|(cut, _, _)| *cut)
             .collect();
         // 已结算工具轮次可以整体纳入摘要，不留下一个永远大于目标的尾轮。
-        // 不拆开调用/结果，也不吸收尚未确认的工具；原始用户输入由 history 保留。
+        // 被动恢复丢弃未执行响应后末尾可能留有 areal_request_context，切点取其前已结算的尾轮末端。
+        let trailing_cut = items
+            .iter()
+            .rposition(|item| {
+                !matches!(item, Item::ModelContext { value, .. } if value["type"] == "areal_request_context")
+            })
+            .map_or(0, |index| index + 1);
         if budget.target > 0
-            && items.len() > previous
-            && matches!(items.last(), Some(Item::DynamicToolCall { status, .. }) if *status != areal_protocol::ToolStatus::InProgress)
+            && trailing_cut > previous
+            && matches!(
+                items.get(trailing_cut - 1),
+                Some(Item::DynamicToolCall { status, .. }) if *status != areal_protocol::ToolStatus::InProgress
+            )
             && unresolved.is_none()
-            && pending_skill.is_none()
+            && pending_receipt.is_none()
+            && !candidates.contains(&trailing_cut)
         {
-            candidates.push(items.len());
+            candidates.push(trailing_cut);
+        }
+        if ceiling.and_then(|c| c.max_input_tokens).is_some()
+            && let Some(&max_cut) = candidates.last()
+        {
+            let (_, min_projected, _) =
+                planner.checkpoint(&logical_snapshot, max_cut, "", false)?;
+            let floor = min_projected.saturating_add(384);
+            if floor > budget.input_limit && floor < raw_estimate {
+                budget.input_limit = floor;
+                budget.target = (budget.input_limit.saturating_mul(3) / 5)
+                    .max(512)
+                    .min(budget.input_limit.saturating_sub(1));
+                planner.budget = budget;
+            }
         }
         for cut in &candidates {
             let (_, projected_tokens, projected_bytes) =
@@ -1312,7 +1518,19 @@ impl Engine {
             }
             // 预留摘要空间，并要求释放足够余量；达不到目标时选择最大净缩减。
             // 8000 字节是生成建议；空间允许时保留有效长摘要，避免丢失整合接口。
-            let summary_budget = saving.saturating_sub(64).min(SUMMARY_LIMIT);
+            let token_headroom_bytes = if budget.window > 0 {
+                budget
+                    .input_limit
+                    .saturating_sub(projected_tokens)
+                    .saturating_mul(3)
+            } else {
+                usize::MAX
+            };
+            let summary_budget = saving
+                .saturating_sub(64)
+                .min(SUMMARY_LIMIT)
+                // ASCII 每三字节向上取整，旧投影的最后一个 token 可能仍可容纳两字节。
+                .min(token_headroom_bytes.saturating_add(2));
             let writing_target = byte_target
                 .map_or(8000, |target| {
                     target.saturating_sub(projected_bytes).clamp(1024, 8000)
@@ -1330,9 +1548,12 @@ impl Engine {
                 break;
             }
         }
+        let effective_ceiling_tokens = ceiling
+            .and_then(|c| c.max_input_tokens)
+            .map(|_| budget.input_limit);
         // 没有可安全压缩且能缩小历史的前缀时，不生成无效摘要。
         let Some((cut, summary_budget, writing_target)) = selected else {
-            return Ok(());
+            return Ok(effective_ceiling_tokens);
         };
         let mut operation = trajectory::Operation::new(
             info_span!(
@@ -1386,9 +1607,11 @@ impl Engine {
                 input[0] = Message::text("system", format!("{}\nSummary writing target: {writing_target} UTF-8 bytes. Compress completed background into one sentence; prioritize binding user constraints, current state, unresolved failures and the next action. Core may separately retain selected original user messages and file receipts; do not assume every older requirement will be replayed. This tighter target supersedes the general length guidance above.", include_str!("summary-instructions.md")));
             }
             let summary_instructions = input[0].text_content();
-            let summary_output = model.capabilities().summary_output_tokens.unwrap_or(budget.reserve);
-            anyhow::ensure!(budget.window == 0 || summary_output < budget.window, "summary output reserve exceeds model context window");
-            let summary_limit = (budget.window > 0).then(|| budget.window - summary_output);
+            let fixed_summary_tokens = estimate_tokens(&input[..1]) + estimate_tokens(&[summary_excerpt("", 0)]);
+            let (mut summary_limit, mut summary_output_cap) =
+                summary_request_limits(budget, model.as_ref(), false, fixed_summary_tokens);
+            let mut max_summary_bytes =
+                wire_request_limit.map(|limit| limit.saturating_mul(3) / 4);
             let mut summary_tools = Vec::new();
             let mut preserved_prefix = None;
             if model.supports_prefix_summary()
@@ -1413,6 +1636,7 @@ impl Engine {
             let storage_only = storage_trigger && !token_trigger && !byte_trigger && !force;
             let mut attempt = 0;
             let mut network_retries: usize = 0;
+            let mut truncation_retry = false;
             let summary_logical_id = id();
             // 只有存储压力时使用已记录证据，不为不可回放的推理再次付费摘要。
             while attempt < 2 && !storage_only {
@@ -1470,11 +1694,19 @@ impl Engine {
                 let request_span = request.span.clone();
                 let mut summary_trace = self.trace_begin(cell, "model", model.name(), None, Some(&summary_logical_id)).await?;
                 let trace_context = crate::execution_trace::RequestTrace { engine: self.clone(), cell: cell.clone(), timer: summary_trace.clone(), logical_id: summary_logical_id.clone() };
+                let summary_cap = SUMMARY_LIMIT.min(summary_budget);
                 let response: anyhow::Result<()> = async {
                     // 摘要也使用同一容量；失败后先归还名额再退避。
                     let permit = self.trace_model_permit(cell, cancel).await?;
-                    if let Some(limit) = summary_limit {
-                        if preserved_prefix.is_some_and(|(count, tokens)| tokens.saturating_add(estimate_tokens(&input[count..])) > limit) {
+                    if summary_limit.is_some() || max_summary_bytes.is_some() {
+                        let prefix_overflows = preserved_prefix.is_some_and(|(count, tokens)| {
+                            summary_limit.is_some_and(|limit| {
+                                tokens.saturating_add(estimate_tokens(&input[count..])) > limit
+                            }) || max_summary_bytes.is_some_and(|limit| {
+                                message_bytes(&input) > limit
+                            })
+                        });
+                        if prefix_overflows {
                             // 维护指令也占窗口。装不下时在发送前退回有界引用摘要，不多发一次请求。
                             let retry_instructions: Vec<_> = input.iter().skip(preserved_prefix.unwrap().0 + 1).map(|message| Message::text("system", message.text_content())).collect();
                             input = summary_input(&summary_history);
@@ -1484,7 +1716,7 @@ impl Engine {
                             preserved_prefix = None;
                         }
                         if preserved_prefix.is_none() {
-                            fit_summary_input(&mut input, limit)?;
+                            fit_summary_input_with_limits(&mut input, summary_limit, max_summary_bytes)?;
                         }
                     }
                     self.reserve_agent_model_request(cell)?;
@@ -1501,7 +1733,15 @@ impl Engine {
                     let mut response_deadline = watchdog::ResponseDeadline::new(self.limits.model_request_timeout, self.limits.stream_idle_timeout);
                     let pending = tokio::time::timeout_at(response_deadline.deadline(), model::REQUEST_OWNER.scope((snapshot.id.clone(), snapshot.turns.last().map_or_else(String::new, |t| t.id.clone())), permit.scope(async {
                         let meter = crate::request_meter::RequestMeter::new(generation.clone());
-                        crate::execution_trace::REQUEST_TRACE.scope(trace_context.clone(), model::RESPONSE_BUFFER_LIMIT.scope(self.limits.max_response_bytes, model.chat_with_limits(input.clone(), summary_tools.clone(), model::RequestPurpose::Summary, model::ToolCallLimits { require_call: false, max_calls: 0, max_buffer_bytes: self.limits.max_tool_buffer_bytes }, None))).await.map(|stream| meter.wrap(stream))
+                        let call = model.chat_with_limits(input.clone(), summary_tools.clone(), model::RequestPurpose::Summary, model::ToolCallLimits { require_call: false, max_calls: 0, max_buffer_bytes: self.limits.max_tool_buffer_bytes }, summary_output_cap);
+                        let scoped = model::RESPONSE_BUFFER_LIMIT.scope(self.limits.max_response_bytes, async {
+                            if truncation_retry {
+                                model::SUMMARY_TRUNCATION_RETRY.scope((), call).await
+                            } else {
+                                call.await
+                            }
+                        });
+                        crate::execution_trace::REQUEST_TRACE.scope(trace_context.clone(), scoped).await.map(|stream| meter.wrap(stream))
                     })));
                     tokio::pin!(pending);
                     let mut stream = tokio::select! {
@@ -1530,13 +1770,15 @@ impl Engine {
                         let Some(event) = event else { break; };
                         let event = event?;
                         self.trace_content(cell, &mut summary_trace, &event).await?;
-                        response_deadline.observe_event();
+                        if event.is_substantive_progress() {
+                            response_deadline.observe_event();
+                        }
                         request.observe(&event);
                         match event {
                             ModelEvent::TextDelta(text) => {
                                 // 拒绝超长摘要前排空有期限的流，保留尾部用量，避免误报未知消费。
-                                summary_too_large |= text.len() > SUMMARY_LIMIT.saturating_sub(summary.len());
-                                summary.push_str(tools::prefix(&text, SUMMARY_LIMIT + 1 - summary.len()));
+                                summary_too_large |= text.len() > summary_cap.saturating_sub(summary.len());
+                                summary.push_str(tools::prefix(&text, summary_cap + 1 - summary.len()));
                             }
                             ModelEvent::Usage(value) => {
                                 attempt_usage.add_assign(&value);
@@ -1549,12 +1791,17 @@ impl Engine {
                                 rejected_tools.push(json!({"name":call.name,"arguments":tools::prefix(&call.arguments,4096)}));
                                 anyhow::bail!("context summary must be text without tools");
                             }
-                            ModelEvent::Activity | ModelEvent::ProviderContext(_) | ModelEvent::ReasoningDelta { .. } => {}
+                            ModelEvent::Activity | ModelEvent::Progress | ModelEvent::ProviderContext(_) | ModelEvent::ReasoningDelta { .. } => {}
                             ModelEvent::Binary { .. } => { validation_failed = true; anyhow::bail!("context summary must be text"); },
                         }
                     }
+                    if !summary_too_large && budget.window > 0 && valid_summary(&summary) {
+                        summary_too_large |=
+                            planner.checkpoint(&logical_snapshot, cut, &summary, false)?.1
+                                > budget.input_limit;
+                    }
                     validation_failed = summary_too_large || !valid_summary(&summary);
-                    anyhow::ensure!(!summary_too_large, "context summary exceeds 16 KiB");
+                    anyhow::ensure!(!summary_too_large, "context summary exceeds budget");
                     anyhow::ensure!(valid_summary(&summary), "model returned an empty or tool-shaped context summary");
                     Ok(())
                 }.instrument(request_span).await;
@@ -1569,7 +1816,7 @@ impl Engine {
                 request.finish(activity_error.as_deref());
                 drop(request);
                 usage.add_assign(&attempt_usage);
-                self.store.save_audit(json!({"kind":"contextSummary","threadId":snapshot.id,"attempt":attempt+1,"networkRetries":network_retries,"beforeBytes":before_bytes,"estimatedInputTokens":estimated_tokens,"tokenWindow":budget.window,"outputReserveTokens":budget.reserve,"inputMode":if preserved_prefix.is_some(){"preservedPrefix"}else{"quotedEvidence"},"prefixMessages":preserved_prefix.map(|(count,_)|count),"response":summary,"rejectedTools":rejected_tools,"usage":attempt_usage,"error":response.as_ref().err().map(|e|e.to_string()),"cancelled":cancel.is_cancelled()})).await?;
+                self.store.save_audit(json!({"kind":"contextSummary","threadId":snapshot.id,"attempt":attempt+1,"networkRetries":network_retries,"beforeBytes":before_bytes,"estimatedInputTokens":estimated_tokens,"tokenWindow":budget.window,"outputReserveTokens":budget.reserve,"inputMode":if preserved_prefix.is_some(){"preservedPrefix"}else{"quotedEvidence"},"prefixMessages":preserved_prefix.map(|(count,_)|count),"response":summary,"rejectedTools":rejected_tools,"usage":attempt_usage,"error":response.as_ref().err().map(clean_error_display),"cancelled":cancel.is_cancelled()})).await?;
                 if cancel.is_cancelled() {
                     return Err(response.err().and_then(crate::outcome::observed_failure).unwrap_or_else(|| crate::outcome::TurnCancelled.into()));
                 }
@@ -1608,18 +1855,62 @@ impl Engine {
                     self.trace_retry(cell, &summary_logical_id, None, Some("exhausted")).await?;
                     return Err(error.context(CompactionFailure("bounded Core network recovery exhausted after 5 retries")));
                 }
-                if !validation_failed {
+                let (output_truncated, empty_completion, input_overflow) =
+                    summary_retry_reason(&error);
+                let retryable =
+                    validation_failed || output_truncated || empty_completion || input_overflow;
+                if !retryable || (attempt + 1 >= 2 && !validation_failed) {
                     return Err(error.context(CompactionFailure("summary request failed")));
                 }
                 attempt += 1;
                 network_retries = 0;
-                if model.supports_quoted_summary_retry() && preserved_prefix.take().is_some() {
+                let mut recovery_limit = None;
+                if input_overflow {
+                    if preserved_prefix.take().is_some() {
+                        input = summary_input(&summary_history);
+                        input[0] = Message::text("system", &summary_instructions);
+                        summary_tools.clear();
+                    }
+                    let shrunk_tokens = (estimate_tokens(&input) / 2).max(1536);
+                    recovery_limit = Some(summary_limit.map_or(shrunk_tokens, |limit| limit.min(shrunk_tokens)));
+                    max_summary_bytes = max_summary_bytes.map(|limit| (limit / 2).max(4096));
+                } else if output_truncated {
+                    truncation_retry = true;
+                    if preserved_prefix.take().is_some() {
+                        // 已观察到前缀摘要输出耗尽；改用有界引用证据，移除工具 schema 与不透明上下文。
+                        input = summary_input(&summary_history);
+                        input[0] = Message::text("system", &summary_instructions);
+                        summary_tools.clear();
+                    }
+                    // 对长历史同步收紧第二次摘要的引用证据规模（保留首尾核心摘录），降低长思维链模型的推理耗尽风险。
+                    let current_tokens = estimate_tokens(&input);
+                    if current_tokens > 8_192 {
+                        recovery_limit = Some((current_tokens / 2).clamp(6_144, 16_384));
+                    }
+                } else if model.supports_quoted_summary_retry() && preserved_prefix.take().is_some()
+                {
                     // 已观察到前缀摘要格式失效；在原有第二次额度内改用引用证据，避免继续诱发历史工具调用。
                     input = summary_input(&summary_history);
                     input[0] = Message::text("system", &summary_instructions);
                     summary_tools.clear();
                 }
-                input.push(Message::text("system", "Internal compaction retry, not a user task. The summary was rejected. Return only a shorter checkpoint, without tool calls or executable markup. Use fewer than 500 words and 4000 UTF-8 bytes. Prioritize exact interfaces, remaining work and observed validation over narrative. Keep unfinished work and verification status explicit."));
+                let retry_bytes = 4000.min(summary_cap);
+                let retry_prompt = if output_truncated {
+                    format!(
+                        "Internal compaction retry, not a user task. The previous summary hit the output token limit before finishing. Keep internal reasoning minimal—do not re-analyze or solve the task—and return only a concise checkpoint without tool calls or executable markup. Use fewer than 500 words and {retry_bytes} UTF-8 bytes. Prioritize exact interfaces, remaining work and observed validation over narrative. Keep unfinished work and verification status explicit."
+                    )
+                } else {
+                    format!(
+                        "Internal compaction retry, not a user task. The summary was rejected. Return only a shorter checkpoint, without tool calls or executable markup. Use fewer than 500 words and {retry_bytes} UTF-8 bytes. Prioritize exact interfaces, remaining work and observed validation over narrative. Keep unfinished work and verification status explicit."
+                    )
+                };
+                let retry_prompt = Message::text("system", retry_prompt);
+                let fixed_input = fixed_summary_tokens + estimate_tokens(std::slice::from_ref(&retry_prompt));
+                (summary_limit, summary_output_cap) = summary_request_limits(budget, model.as_ref(), truncation_retry, fixed_input);
+                if let Some(limit) = recovery_limit {
+                    summary_limit = Some(summary_limit.map_or(limit, |available| available.min(limit)));
+                }
+                input.push(retry_prompt);
             }
             let generated_summary_bytes = accepted.as_ref().map(String::len);
             let degradation_reason = storage_only.then_some("storage_archive");
@@ -1634,7 +1925,10 @@ impl Engine {
             trajectory::record_text(&tracing::Span::current(), "gen_ai.output.messages", "assistant", &summary);
             let mut state = cell.state.lock().await;
             // 摘要等待期间允许 steer；净缩减必须与同一时刻的历史比较。
-            anyhow::ensure!(pages.matches(&state.thread), "context archive changed during summary");
+            anyhow::ensure!(
+                pages.matches(&state.thread),
+                CompactionFailure("context archive changed during summary")
+            );
             let commit_view=pages.apply(&state.thread);
             let commit_before_bytes = message_bytes(&crate::history::history_for(commit_view.as_ref(), &self.store, model.as_ref())?);
             let mut candidate = state.thread.clone();
@@ -1645,17 +1939,28 @@ impl Engine {
                 .unwrap_or_default();
             cumulative_usage.add_assign(&usage);
             // 只允许追加历史；期间另一次压缩或历史前缀变化会使此候选失效。
-            anyhow::ensure!(state.thread.context_checkpoint.as_ref().map(|c| &c.through_item_id)
-                == snapshot.context_checkpoint.as_ref().map(|c| &c.through_item_id), "context checkpoint changed during summary");
+            anyhow::ensure!(
+                state.thread.context_checkpoint.as_ref().map(|c| &c.through_item_id)
+                    == snapshot.context_checkpoint.as_ref().map(|c| &c.through_item_id),
+                CompactionFailure("context checkpoint changed during summary")
+            );
             let mut current=commit_view.into_owned();
             current.context_checkpoint=hydrated_snapshot.context_checkpoint.clone();
             let current = crate::history::logical_history(&current, &self.store)?;
             let current_items: Vec<_> = current.turns.iter().flat_map(|t| &t.items).collect();
-            anyhow::ensure!(current_items.len() >= cut && current_items[..cut].iter().zip(&items[..cut])
-                .all(|(now, old)| serde_json::to_value(now).ok() == serde_json::to_value(old).ok()),
-                "context prefix changed during summary");
+            anyhow::ensure!(
+                current_items.len() >= cut
+                    && current_items[..cut]
+                        .iter()
+                        .zip(&items[..cut])
+                        .all(|(now, old)| serde_json::to_value(now).ok() == serde_json::to_value(old).ok()),
+                CompactionFailure("context prefix changed during summary")
+            );
             let (mut checkpoint, _, _) = planner.checkpoint(&current, cut, &summary, true)?;
-            anyhow::ensure!(checkpoint.through_item_id == boundary, "context boundary changed during summary");
+            anyhow::ensure!(
+                checkpoint.through_item_id == boundary,
+                CompactionFailure("context boundary changed during summary")
+            );
             checkpoint.total_duration_ms = started.elapsed().as_millis() as u64
                 + snapshot.context_checkpoint.as_ref().map_or(0, |c| c.total_duration_ms);
             checkpoint.usage = cumulative_usage;
@@ -1664,7 +1969,11 @@ impl Engine {
             let after_history = crate::history::history_for(pages.apply(&candidate).as_ref(), &self.store, model.as_ref())?;
             let after_bytes = message_bytes(&after_history);
             let after_tokens = estimate_tokens(&after_history) + overhead_tokens;
-            if budget.window > 0 && after_tokens > budget.input_limit {
+            let steered_during_summary = current_items.len() > items.len() && state.active.is_some();
+            if budget.window > 0
+                && after_tokens > budget.input_limit
+                && !(steered_during_summary && after_bytes < commit_before_bytes)
+            {
                 return Err(context_overflow("compaction candidate cannot fit the full request", after_tokens, budget.input_limit));
             }
             anyhow::ensure!(
@@ -1733,7 +2042,7 @@ impl Engine {
                 "checkpointPreserved":true,"windowTokens":budget.window,"outputReserveTokens":budget.reserve,
                 "inputLimitTokens":budget.input_limit,"beforeEstimatedTokens":estimated_tokens}));
         }
-        result
+        result.map(|()| effective_ceiling_tokens)
     }
 }
 

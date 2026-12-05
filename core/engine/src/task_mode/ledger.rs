@@ -1,4 +1,6 @@
 use super::*;
+mod binding_pins;
+pub(super) use binding_pins::PinnedBinding;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -69,7 +71,7 @@ pub(super) struct History {
     messages: Vec<ChannelMessage>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IndexRef {
     digest: String,
@@ -734,7 +736,14 @@ impl Snapshot {
         heads: &BTreeMap<u8, IndexRef>,
         key: &str,
     ) -> Result<Option<T>> {
-        let Some(mut cursor) = heads.get(&bucket(key)).cloned() else {
+        self.index_get_at(heads.get(&bucket(key)), key)
+    }
+    fn index_get_at<T: serde::de::DeserializeOwned + Serialize>(
+        &self,
+        head: Option<&IndexRef>,
+        key: &str,
+    ) -> Result<Option<T>> {
+        let Some(mut cursor) = head.cloned() else {
             return Ok(None);
         };
         let mut parent: Option<(String, u8)> = None;
@@ -928,10 +937,20 @@ impl Snapshot {
             let Some(id) = id else {
                 continue;
             };
-            if let Some(binding) =
-                self.index_get::<Binding>(&self.catalog.bindings, &binding_key(kind, id))?
+            let key = binding_key(kind, id);
+            let row = if let Some(pin) = self
+                .pinned_bindings
+                .get(&key)
+                .filter(|pin| pin.owner.strong_count() != 0)
             {
+                pin.archived.as_deref().cloned()
+            } else if let Some(binding) = self.index_get::<Binding>(&self.catalog.bindings, &key)? {
                 let run = self.binding_run(&binding)?;
+                Some((binding.task_id, run))
+            } else {
+                None
+            };
+            if let Some((task_id, run)) = row {
                 if kind == "goal" && run.goal_id.as_deref() != Some(id)
                     || kind == "run" && run.id != id
                 {
@@ -940,12 +959,12 @@ impl Snapshot {
                 if found
                     .as_ref()
                     .is_some_and(|(task, prior): &(String, TaskRun)| {
-                        *task != binding.task_id || prior.id != run.id
+                        *task != task_id || prior.id != run.id
                     })
                 {
                     return Err(storage("ambiguous Task binding"));
                 }
-                found = Some((binding.task_id, run));
+                found = Some((task_id, run));
             }
         }
         Ok(found)
@@ -1211,6 +1230,11 @@ impl Snapshot {
                     ] {
                         if let Some(id) = id {
                             let key = binding_key(kind, id);
+                            if let Some(pin) = self.pinned_bindings.get_mut(&key)
+                                && pin.owner.strong_count() != 0
+                            {
+                                pin.archived = Some(Arc::new((task_id.clone(), run.clone())));
+                            }
                             let bucket = bucket(&key);
                             bindings
                                 .entry(bucket)

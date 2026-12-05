@@ -258,11 +258,14 @@ struct Active {
     waiting_for_model_capacity: bool,
     started: std::time::Instant,
     isolated_children: usize,
+    preparing_children: Option<Arc<AtomicUsize>>,
     workspace_exclusive: bool,
     deferred_workspace_guard: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
     workspace_lease_pinned: bool,
     workspace_version: Option<workspace::Version>,
+    workspace_recheck: Option<workspace::WorkspaceRecheck>,
     workspace_conflict_call: Option<String>,
+    workspace_conflict_root_id: Option<String>,
     // Includes queued model work, tool waits and cleanup. Never wait for this
     // permit during admission: waiting parents must not deadlock their children.
     _admission: OwnedSemaphorePermit,
@@ -302,12 +305,14 @@ struct State {
     // Failed cleanup or final persistence is not evidence that capacity is
     // reusable. Keep the reservation until this Engine is dropped/recovered.
     quarantined_admission: Option<OwnedSemaphorePermit>,
+    quarantined_hook_workspace: Option<(String, tokio::sync::OwnedRwLockWriteGuard<()>)>,
 }
 struct Cell {
     browser_permits: Mutex<HashSet<String>>,
     hooks: plugin_hooks::Session,
     inherited_registry: Option<tools::Registry>,
     exclusive_writer: bool,
+    read_only_side_source: Option<String>,
     // 工具投影可能已持有会话锁，原子角色避免为读取 Goal 可见性再次加锁。
     goal_role: AtomicUsize,
     // 工具投影可能持有会话锁；隔离 worker 的交接角色与递归委派额度分开。
@@ -329,6 +334,10 @@ struct Cell {
     settled: watch::Sender<bool>,
     interaction_changed: watch::Sender<u64>,
     resource_gate: Mutex<()>,
+    // 只有升级和让出本 Turn 写租约的路径持有；普通进程和只读工具不依赖它。
+    workspace_transition: Mutex<()>,
+    // 原 Thread 在锁外执行 SessionEnd 时仍不接纳新工作。
+    archiving: AtomicBool,
     delegation_creation: Mutex<()>,
 }
 impl Cell {
@@ -371,6 +380,14 @@ impl Cell {
                 .parent_thread_id
                 .as_ref()
                 .map(|_| bindings.registry.clone()),
+            read_only_side_source: match &thread.conversation {
+                Some(areal_protocol::Conversation::Side { origin, .. })
+                    if thread.is_read_only_side() =>
+                {
+                    Some(origin.source_thread_id.clone())
+                }
+                _ => None,
+            },
             exclusive_writer: thread.desktop.as_ref().is_some_and(|d| {
                 d.execution_policy.exclusive_write || d.execution_policy.deferred_write
             }),
@@ -390,6 +407,8 @@ impl Cell {
             settled: watch::channel(true).0,
             interaction_changed: watch::channel(0).0,
             resource_gate: Mutex::new(()),
+            workspace_transition: Mutex::new(()),
+            archiving: AtomicBool::new(false),
             delegation_creation: Mutex::new(()),
         })
     }
@@ -399,7 +418,11 @@ impl Cell {
 }
 
 #[cfg(feature = "test-support")]
-type ForkCommitBarrier = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+type DerivationBarrier = (
+    &'static str,
+    Arc<tokio::sync::Notify>,
+    Arc<tokio::sync::Notify>,
+);
 pub struct Engine {
     permissions: permissions::Permissions,
     default_models: std::sync::RwLock<default_model::DefaultModels>,
@@ -407,9 +430,10 @@ pub struct Engine {
     goals: goals::Goals,
     task_modes: task_mode::Tasks,
     threads: RwLock<catalog::ThreadCatalog>,
-    thread_creation: Mutex<()>,
+    pending_thread_creations: AtomicUsize,
+    thread_creations_settled: tokio::sync::Notify,
     #[cfg(feature = "test-support")]
-    fork_commit_barrier: std::sync::Mutex<Option<ForkCommitBarrier>>,
+    derivation_commit_barrier: std::sync::Mutex<Option<DerivationBarrier>>,
     store: store::Store,
     model: Arc<dyn Model>,
     limits: Limits,
@@ -806,6 +830,7 @@ impl Engine {
         let task_modes = task_mode::Tasks::open(root, &store)?;
         for cell in threads.values() {
             let state = cell.state.try_lock().expect("unpublished Thread state");
+            desktop.request_index.publish(&state.thread);
             task_modes.directory.publish_thread(
                 &state.thread.id,
                 task_mode::directory::thread_attention(&state.thread)?,
@@ -833,9 +858,10 @@ impl Engine {
                 threads,
                 limits.session_catalog,
             )),
-            thread_creation: Mutex::new(()),
+            pending_thread_creations: AtomicUsize::new(0),
+            thread_creations_settled: Default::default(),
             #[cfg(feature = "test-support")]
-            fork_commit_barrier: Default::default(),
+            derivation_commit_barrier: Default::default(),
             store,
             model,
             prediction_preemption: watch::channel(()).0,
@@ -954,12 +980,16 @@ impl Engine {
         entered: Arc<tokio::sync::Notify>,
         release: Arc<tokio::sync::Notify>,
     ) {
-        *self.fork_commit_barrier.lock().unwrap() = Some((entered, release));
+        *self.derivation_commit_barrier.lock().unwrap() =
+            Some(("areal/thread/fork", entered, release));
     }
     #[cfg(feature = "test-support")]
-    async fn test_fork_commit_barrier(&self) {
-        let barrier = self.fork_commit_barrier.lock().unwrap().take();
-        if let Some((entered, release)) = barrier {
+    async fn test_derivation_barrier(&self, method: &str) {
+        let barrier = {
+            let mut pending = self.derivation_commit_barrier.lock().unwrap();
+            pending.take_if(|(target, _, _)| *target == method)
+        };
+        if let Some((_, entered, release)) = barrier {
             entered.notify_one();
             release.notified().await;
         }
@@ -1100,19 +1130,12 @@ impl Engine {
     }
     async fn cell(&self, thread_id: &str) -> Result<Arc<Cell>> {
         let cell = self.raw_cell(thread_id).await?;
-        if cell
-            .state
-            .lock()
-            .await
-            .thread
-            .desktop
-            .as_ref()
-            .is_some_and(|d| d.archived)
+        if cell.archiving.load(Ordering::Acquire) {
+            return Err(Error::Conflict);
+        }
         {
-            return Err(Error::Invalid(
-                "THREAD_ARCHIVED: history is readable; archived sessions cannot accept mutations"
-                    .into(),
-            ));
+            let state = cell.state.lock().await;
+            cell.ensure_unarchived(&state)?;
         }
         Ok(cell)
     }
@@ -1160,6 +1183,7 @@ impl Engine {
                 // 跳过中间持久化可避免长工具轮次反复克隆大回合与同步写 SQLite；轮次终态落盘时立即发布最新基线。
                 self.store.publish_baseline(thread, file_stamp).await;
             }
+            self.desktop.request_index.publish(thread);
             self.task_modes
                 .directory
                 .publish_thread(&thread.id, attention, true);
@@ -1179,6 +1203,15 @@ impl Engine {
         if self.is_closed() {
             return Err(Error::Closed);
         }
+        self.track_mutation(run).await
+    }
+
+    async fn track_mutation<T, F, Fut>(self: &Arc<Self>, run: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<Self>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
         let engine = self.clone();
         self.tasks
             .spawn(async move { run(engine).await })

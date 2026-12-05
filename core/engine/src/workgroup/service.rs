@@ -339,6 +339,149 @@ struct Entry {
     delivery_cancel: CancellationToken,
 }
 
+impl Entry {
+    fn restore(path: &Path) -> Result<Option<Self>> {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) => ensure!(metadata.is_dir(), "invalid workgroup store entry"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+        let bytes = match std::fs::read(path.join("request.json")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let intent: Intent = serde_json::from_slice(&bytes)?;
+        ensure!(
+            path.file_name().and_then(|name| name.to_str())
+                == Some(Service::request_id(&intent.owner, &intent.request.request_id)?.as_str()),
+            "workgroup intent belongs to another directory"
+        );
+        let (control, _) = Control::new(&Workgroup::inspect(path)?);
+        Ok(Some(Self {
+            trace_started: None,
+            intent,
+            control,
+            cancel: CancellationToken::new(),
+            delivery_cancel: CancellationToken::new(),
+        }))
+    }
+}
+
+struct PendingDirectory {
+    path: PathBuf,
+    cleanup: bool,
+}
+
+impl PendingDirectory {
+    fn claim(path: PathBuf) -> Result<Self> {
+        std::fs::create_dir(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow::anyhow!("workgroup directory exists; inspect it, never replay implicitly")
+            } else {
+                WorkgroupNotStarted(error.into()).into()
+            }
+        })?;
+        Ok(Self {
+            path,
+            cleanup: true,
+        })
+    }
+
+    fn persist_intent(mut self, intent: &Intent) -> Result<()> {
+        let prepare = || -> Result<_> {
+            let mut file = tempfile::NamedTempFile::new_in(&self.path)?;
+            serde_json::to_writer(&mut file, intent)?;
+            file.as_file().sync_all()?;
+            // request.json 所在目录也是新建的；先确保持有它的父目录已持久化这个名字。
+            std::fs::File::open(self.path.parent().context("missing workgroup store root")?)?
+                .sync_all()?;
+            Ok(file)
+        };
+        let file = prepare().map_err(WorkgroupNotStarted)?;
+        // rename 一旦启动就可能已经提交；目录同步或随后登记失败时必须保留原证据。
+        self.cleanup = false;
+        file.persist(self.path.join("request.json"))?;
+        std::fs::File::open(&self.path)?.sync_all()?;
+        Ok(())
+    }
+}
+
+impl Drop for PendingDirectory {
+    fn drop(&mut self) {
+        // 只回收本次独占创建且尚未尝试提交 intent 的目录。
+        if self.cleanup {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn prepare_group(
+    root: &Path,
+    source: &Path,
+    plan: Plan,
+    authority: Policy,
+    strict: bool,
+) -> Result<(Workgroup, Tree)> {
+    let required = plan
+        .tasks
+        .iter()
+        .flat_map(|task| &task.writes)
+        .map(|path| {
+            (
+                path.clone(),
+                tree::File {
+                    bytes: Vec::new(),
+                    executable: false,
+                },
+            )
+        })
+        .collect();
+    let base = tree::snapshot_source(source, &required)?;
+    let mut group = Workgroup::initialize(root, plan, &base, Strategy::Contract)?;
+    group.record.trusted_checks = strict;
+    group.record.authorized_directories = authority.allowed_directories;
+    group.record.authorized_writes = authority.allowed_writes;
+    group.save()?;
+    std::fs::write(
+        root.join("source-projection.json"),
+        serde_json::to_vec_pretty(&json!({
+            "version":1,"policy":"tracked, unignored and explicitly declared writable inputs; ignored products are not implicit execution dependencies",
+            "files":base.len(),"bytes":base.values().map(|file|file.bytes.len()).sum::<usize>(),
+            "tree":tree::digest(&base),"dirtyWorkspacePreserved":true
+        }))?,
+    )?;
+    Ok((group, base))
+}
+
+type StartOwners = BTreeMap<String, Vec<Arc<CancellationToken>>>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct WorkgroupNotStarted(pub anyhow::Error);
+#[cfg(test)]
+type SnapshotBarrier = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+struct StartingOwner {
+    id: String,
+    cancel: Arc<CancellationToken>,
+    owners: watch::Sender<StartOwners>,
+}
+impl Drop for StartingOwner {
+    fn drop(&mut self) {
+        self.owners.send_modify(|owners| {
+            let starts = owners.get_mut(&self.id).unwrap();
+            starts.retain(|t| !Arc::ptr_eq(t, &self.cancel));
+            if starts.is_empty() {
+                owners.remove(&self.id);
+            }
+        });
+    }
+}
+
 pub struct Service {
     _lock: std::fs::File,
     root: PathBuf,
@@ -354,8 +497,11 @@ pub struct Service {
     workers: Arc<Semaphore>,
     verifiers: Arc<Semaphore>,
     active: Arc<Semaphore>,
+    starting: watch::Sender<StartOwners>,
     tasks: TaskTracker,
     stop: CancellationToken,
+    #[cfg(test)]
+    snapshot_barrier: std::sync::Mutex<Option<SnapshotBarrier>>,
 }
 
 impl Service {
@@ -429,24 +575,9 @@ impl Service {
                 .to_owned();
             // An interrupted creation with no intent could never launch workers.
             // Check this first: the crash may precede even owner.lock/run.json.
-            let bytes = match std::fs::read(path.join("request.json")) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error.into()),
-            };
-            let intent: Intent = serde_json::from_slice(&bytes)?;
-            let record = Workgroup::inspect(&path)?;
-            let (control, _) = Control::new(&record);
-            entries.insert(
-                id,
-                Entry {
-                    trace_started: None,
-                    intent,
-                    control,
-                    cancel: CancellationToken::new(),
-                    delivery_cancel: CancellationToken::new(),
-                },
-            );
+            if let Some(entry) = Entry::restore(&path)? {
+                entries.insert(id, entry);
+            }
             ensure!(entries.len() <= 1024, "workgroup history capacity exceeded");
         }
         Ok(Arc::new(Self {
@@ -462,8 +593,11 @@ impl Service {
             availability: std::sync::OnceLock::new(),
             entries: Mutex::new(entries),
             admission: Mutex::new(()),
+            starting: watch::channel(BTreeMap::new()).0,
             tasks: TaskTracker::new(),
             stop: CancellationToken::new(),
+            #[cfg(test)]
+            snapshot_barrier: Default::default(),
         }))
     }
 
@@ -564,29 +698,88 @@ impl Service {
         parent: CancellationToken,
         budget: Option<Arc<crate::goals::Budget>>,
     ) -> Result<Value> {
-        ensure!(
-            !owner.is_empty()
-                && owner.len() <= 256
-                && !request.request_id.is_empty()
-                && request.request_id.len() <= 128,
-            "invalid owner/request ID"
-        );
-        self.validate_start(&request)?;
-        let workers = request.workers.unwrap_or(2.min(self.policy.workers));
-        let bytes = serde_json::to_vec(&request)?;
-        let hash = format!("{:x}", Sha256::digest(&bytes));
-        let id = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&owner, &request.request_id))?)
-        );
+        self.begin_start(owner, request, parent, budget, None).await
+    }
+
+    pub(crate) fn pending_starts(&self) -> usize {
+        self.starting.borrow().values().map(Vec::len).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn pause_next_snapshot(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (entered, hit) = tokio::sync::oneshot::channel();
+        let (release, resumed) = tokio::sync::oneshot::channel();
+        *self.snapshot_barrier.lock().unwrap() = Some((entered, resumed));
+        (hit, release)
+    }
+
+    /// 登记和把租约交给 Service 同步完成；等待方只拥有回执，丢失它不应解锁源工作区。
+    pub(crate) fn begin_start(
+        self: &Arc<Self>,
+        owner: String,
+        request: Start,
+        parent: CancellationToken,
+        budget: Option<Arc<crate::goals::Budget>>,
+        workspace: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
+    ) -> impl std::future::Future<Output = Result<Value>> + use<> {
         let service = self.clone();
-        // Persisted intent/owner lives past a dropped RPC/tool response.
-        tokio::spawn(async move {
-            let _admission = service.admission.lock().await;
-            ensure!(
-                !service.stop.is_cancelled() && !parent.is_cancelled(),
-                "workgroup service is stopping"
-            );
+        let cancel = parent.child_token();
+        let token = Arc::new(cancel.clone());
+        self.starting
+            .send_modify(|owners| owners.entry(owner.clone()).or_default().push(token.clone()));
+        let owner_record = StartingOwner {
+            id: owner.clone(),
+            cancel: token,
+            owners: self.starting.clone(),
+        };
+        let task = self.tasks.spawn(async move {
+            let _owner_record = owner_record;
+            let _workspace = workspace;
+            service.start_inner(owner, request, cancel, budget).await
+        });
+        async move { task.await? }
+    }
+
+    async fn start_inner(
+        self: &Arc<Self>,
+        owner: String,
+        request: Start,
+        parent: CancellationToken,
+        budget: Option<Arc<crate::goals::Budget>>,
+    ) -> Result<Value> {
+        let not_started = |e: anyhow::Error| -> anyhow::Error { WorkgroupNotStarted(e).into() };
+        if owner.is_empty()
+            || owner.len() > 256
+            || request.request_id.is_empty()
+            || request.request_id.len() > 128
+        {
+            return Err(not_started(anyhow::anyhow!("invalid owner/request ID")));
+        }
+        let workers = request.workers.unwrap_or(2.min(self.policy.workers));
+        let bytes = serde_json::to_vec(&request).map_err(|e| not_started(e.into()))?;
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let id = Self::request_id(&owner, &request.request_id).map_err(not_started)?;
+        let service = self;
+        let _admission = service.admission.lock().await;
+        let path = service.root.join(&id);
+        let restore = || async {
+            if !service.entries.lock().await.contains_key(&id) {
+                let root = path.clone();
+                if let Some(entry) =
+                    tokio::task::spawn_blocking(move || Entry::restore(&root)).await??
+                {
+                    service.entries.lock().await.insert(id.clone(), entry);
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+        restore().await?;
+        let start = async {
             {
                 let entries = service.entries.lock().await;
                 if let Some(entry) = entries.get(&id) {
@@ -596,62 +789,66 @@ impl Service {
                     );
                     return Ok(service.view(&id, &entry.control.read()));
                 }
-                ensure!(entries.len() < 1024, "workgroup history capacity exceeded");
+                if service.stop.is_cancelled() || parent.is_cancelled() {
+                    return Err(not_started(anyhow::anyhow!(
+                        "workgroup service is stopping"
+                    )));
+                }
+                if entries.len() >= 1024 {
+                    return Err(not_started(anyhow::anyhow!(
+                        "workgroup history capacity exceeded"
+                    )));
+                }
             }
+            self.validate_start(&request).map_err(not_started)?;
             let active = service
                 .active
                 .clone()
                 .try_acquire_owned()
-                .context("active workgroup limit reached")?;
-            let path = service.root.join(&id);
+                .context("active workgroup limit reached")
+                .map_err(not_started)?;
             let base_root = service.workspace.clone();
             let planned = request.plan.clone();
             let root = path.clone();
             let checks = service.policy.checks.clone();
             let authority = service.policy.clone();
             let strict = service.strict;
-            let (mut group, base) = tokio::task::spawn_blocking(move || -> Result<_> {
-                let required = planned.tasks.iter().flat_map(|task| &task.writes).map(|path| (path.clone(), tree::File { bytes: Vec::new(), executable: false })).collect();
-                let base = tree::snapshot_source(&base_root, &required)?;
-                // Keep explicit client task IDs for live revision and observation.
-                let mut group = Workgroup::create(&root, planned, &base, Strategy::Contract)?;
-                group.record.trusted_checks = strict;
-                group.record.authorized_directories = authority.allowed_directories;
-                group.record.authorized_writes = authority.allowed_writes;
-                group.save()?;
-                std::fs::write(root.join("source-projection.json"), serde_json::to_vec_pretty(&json!({
-                    "version":1,"policy":"tracked, unignored and explicitly declared writable inputs; ignored products are not implicit execution dependencies",
-                    "files":base.len(),"bytes":base.values().map(|file|file.bytes.len()).sum::<usize>(),
-                    "tree":tree::digest(&base),"dirtyWorkspacePreserved":true
-                }))?)?;
-                Ok((group, base))
-            })
-            .await??;
+            #[cfg(test)]
+            let barrier = service.snapshot_barrier.lock().unwrap().take();
             let intent = Intent {
                 owner,
                 hash,
                 request: request.clone(),
             };
             let save_intent = intent.clone();
-            let save_path = path.clone();
-            tokio::task::spawn_blocking(move || -> Result<()> {
-                let mut file = tempfile::NamedTempFile::new_in(&save_path)?;
-                serde_json::to_writer(&mut file, &save_intent)?;
-                file.as_file().sync_all()?;
-                file.persist(save_path.join("request.json"))?;
-                std::fs::File::open(save_path)?.sync_all()?;
-                Ok(())
+            let (mut group, base) = tokio::task::spawn_blocking(move || -> Result<_> {
+                #[cfg(test)]
+                if let Some((entered, resumed)) = barrier {
+                    let _ = entered.send(());
+                    let _ = resumed.blocking_recv();
+                }
+                let pending = PendingDirectory::claim(root)?;
+                let prepared = prepare_group(&pending.path, &base_root, planned, authority, strict)
+                    .map_err(WorkgroupNotStarted)?;
+                pending.persist_intent(&save_intent)?;
+                Ok(prepared)
             })
             .await??;
             let control = group.control();
             let cancel = parent.child_token();
-            let inner = match service
-                .factory
-                .executor_for_goal(&path, &service.policy, budget)
-            {
+            // 入账后取消只结算原 ID。零个执行器被启动时不伪造运行中的工作或 UNKNOWN。
+            let stopped = service.stop.is_cancelled() || cancel.is_cancelled();
+            let executor = if stopped {
+                Err(anyhow::anyhow!("workgroup stopped before worker dispatch"))
+            } else {
+                service
+                    .factory
+                    .executor_for_goal(&path, &service.policy, budget)
+            };
+            let inner = match executor {
                 Ok(inner) => inner,
                 Err(error) => {
-                    group.record.status = "failed".into();
+                    group.record.status = if stopped { "cancelled" } else { "failed" }.into();
                     group.record.error = Some(bounded(&error.to_string()));
                     group.record.cleanup_confirmed = Some(true);
                     group.save_async().await?;
@@ -692,8 +889,15 @@ impl Service {
                 },
             );
             let response = service.view(&id, &control.read());
+            let service_stop = service.stop.clone();
             service.tasks.spawn(async move {
-                let result = group.run(base, executor, checks, options, cancel).await;
+                // 若在工厂返回与首次调度之间关停，先取消原组再轮询执行。
+                let run = group.run(base, executor, checks, options, cancel.clone());
+                tokio::pin!(run);
+                let result = tokio::select! { biased;
+                    _ = service_stop.cancelled() => { cancel.cancel(); run.await }
+                    result = &mut run => result,
+                };
                 let confirmed = result
                     .as_ref()
                     .is_ok_and(|r| r.cleanup_confirmed == Some(true));
@@ -711,8 +915,16 @@ impl Service {
                 }
             });
             Ok(response)
-        })
-        .await?
+        };
+        let result = std::panic::AssertUnwindSafe(start).catch_unwind().await;
+        // 原请求可能已提交；在退出准入门之前发布只读恢复记录，等待方中断也不影响查询。
+        if (result.is_err()
+            || matches!(&result, Ok(Err(error)) if !error.is::<WorkgroupNotStarted>()))
+            && let Err(error) = restore().await
+        {
+            tracing::warn!(%error, workgroup = %id, "workgroup receipt recovery remains unconfirmed");
+        }
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 
     fn view(&self, id: &str, record: &Record) -> Value {
@@ -1001,6 +1213,30 @@ impl Service {
         self.read(id, owner).await
     }
     pub async fn settle_owner(&self, owner: &str, cancel: bool) -> Result<Vec<Value>> {
+        if cancel {
+            // 慢准备不得延迟其它已启动兄弟的取消，也不能误伤父 Turn 的 token。
+            if let Some(starts) = self.starting.borrow().get(owner) {
+                for token in starts {
+                    token.cancel();
+                }
+            }
+            for entry in self
+                .entries
+                .lock()
+                .await
+                .values()
+                .filter(|entry| entry.intent.owner == owner)
+            {
+                entry.cancel.cancel();
+            }
+        }
+        // 先等原 owner 的准备换成已发布条目或确定失败；不能漏等，也不等其它 Turn 的快照。
+        drop(
+            self.starting
+                .subscribe()
+                .wait_for(|counts| !counts.contains_key(owner))
+                .await?,
+        );
         let targets: Vec<_> = self
             .entries
             .lock()
@@ -1029,8 +1265,34 @@ impl Service {
         }
         Ok(result)
     }
-    pub async fn shutdown(&self) {
+    pub(crate) fn request_stop(&self) {
         self.stop.cancel();
+    }
+    pub(crate) async fn wait_settled(&self) {
+        let _ = self
+            .starting
+            .subscribe()
+            .wait_for(|counts| counts.is_empty())
+            .await;
+        let controls: Vec<_> = self
+            .entries
+            .lock()
+            .await
+            .values()
+            .map(|e| e.control.clone())
+            .collect();
+        for control in controls {
+            loop {
+                let record = control.read();
+                if record.status != "running" {
+                    break;
+                }
+                control.wait(record.revision, Duration::from_secs(60)).await;
+            }
+        }
+    }
+    pub async fn shutdown(&self) {
+        self.request_stop();
         let _admission = self.admission.lock().await;
         for entry in self.entries.lock().await.values() {
             entry.cancel.cancel();

@@ -256,6 +256,12 @@ impl Model for SharedModel {
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
     }
+    fn max_request_bytes(&self) -> Option<usize> {
+        self.inner.max_request_bytes()
+    }
+    async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.inner.may_send_request_delta(thread_id, turn_id).await
+    }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream> {
         self.chat(messages, vec![]).await
     }
@@ -576,6 +582,12 @@ impl Model for ProgressModel {
     }
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
+    }
+    fn max_request_bytes(&self) -> Option<usize> {
+        self.inner.max_request_bytes()
+    }
+    async fn may_send_request_delta(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.inner.may_send_request_delta(thread_id, turn_id).await
     }
     fn load(&self) -> Option<ModelLoad> {
         self.inner.load()
@@ -945,7 +957,7 @@ impl Executor for NativeExecutor {
                     let mut configuration = areal_protocol::desktop::EffectiveConfig::default();
                     configuration.options.interaction_mode = areal_protocol::tasks::InteractionMode::Headless;
                     engine.create_inner(workspace.to_string_lossy().into_owned(), None, None, vec![], None,
-                        Some(areal_protocol::desktop::DesktopState { configuration, ..Default::default() }), false).await?.0
+                        Some(areal_protocol::desktop::DesktopState { configuration, ..Default::default() })).await?.0
                 };
                 // 隔离 worker 不是用户会话，不能为自动命名发出额外请求，
                 // 否则会意外消耗父 Goal 的模型预算。

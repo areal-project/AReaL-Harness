@@ -198,22 +198,24 @@ async fn runtime(data: &Path) -> Runtime {
             let method = request["method"].as_str().unwrap();
             if method == "fs.execute" {
                 // 每个并发请求都必须已经有独立的持久化意图，不能只核对最后一项。
-                let journaled = std::fs::read_dir(&data).unwrap().any(|entry| {
-                    let path = entry.unwrap().path();
-                    if path.extension().is_none_or(|extension| extension != "json") {
-                        return false;
-                    }
-                    let record: Value =
-                        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-                    record["thread"]["turns"][0]["items"]
-                        .as_array()
-                        .is_some_and(|items| {
-                            items.iter().any(|item| {
-                                item["execution"]["operationId"] == request["params"]["operationId"]
-                                    && item["execution"]["outcome"] == "running"
+                let journaled = request["params"]["command"]["kind"] == "readForHistory"
+                    || std::fs::read_dir(&data).unwrap().any(|entry| {
+                        let path = entry.unwrap().path();
+                        if path.extension().is_none_or(|extension| extension != "json") {
+                            return false;
+                        }
+                        let record: Value =
+                            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                        record["thread"]["turns"][0]["items"]
+                            .as_array()
+                            .is_some_and(|items| {
+                                items.iter().any(|item| {
+                                    item["execution"]["operationId"]
+                                        == request["params"]["operationId"]
+                                        && item["execution"]["outcome"] == "running"
+                                })
                             })
-                        })
-                });
+                    });
                 assert!(journaled, "Runtime submission preceded its durable intent");
                 let (release, ready) = oneshot::channel();
                 pending.fetch_add(1, Ordering::SeqCst);
@@ -301,6 +303,9 @@ fn call(name: &str, path: &str) -> ToolCall {
         arguments: arguments.to_string(),
     }
 }
+
+#[path = "tool_scheduling/admission.rs"]
+mod admission;
 
 async fn open(
     dir: &Path,
@@ -460,15 +465,14 @@ async fn safe_reads_refill_a_free_slot_before_the_slowest_read_finishes() {
 }
 
 #[tokio::test]
-async fn defaults_finite_output_repeated_failure_limits_and_hooks_keep_serial_execution() {
-    for case in 0..4 {
+async fn default_width_narrow_output_and_matching_hooks_keep_serial_execution() {
+    for case in 0..3 {
         let dir = tempfile::tempdir().unwrap();
         let mut extensions = parallel();
         let mut limits = Limits::default();
         match case {
             0 => extensions = ToolExtensions::default(),
             1 => limits.max_output_bytes = 1_000_000,
-            2 => limits.max_repeated_tool_failures = 2,
             _ => extensions.hooks.push(HookDefinition {
                 name: "matching".into(),
                 event: HookEvent::PostToolUseFailure,
@@ -492,6 +496,75 @@ async fn defaults_finite_output_repeated_failure_limits_and_hooks_keep_serial_ex
             bounded(engine.wait(&thread)).await.unwrap().turns[0].status,
             TurnStatus::Completed
         );
+        close(engine, runtime).await;
+    }
+}
+
+#[tokio::test]
+async fn repeat_gate_overlaps_distinct_reads_but_settles_duplicates_before_dispatching_the_tail() {
+    for nested in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = if nested { program_policy() } else { parallel() };
+        policy.policy.parallel_read_calls = 4;
+        let calls = if nested {
+            vec![program(
+                r#"readBatch(["a","b","a","a","tail"].map(p => ({tool:"fs_stat",args:{path:"workspace://repo/"+p}})))"#,
+            )]
+        } else {
+            ["a", "b", "a", "a", "tail"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, path)| {
+                    let mut c = call("fs_stat", path);
+                    c.id = format!("read-{i}");
+                    if i == 2 {
+                        c.arguments = format!("  {}  ", c.arguments);
+                    }
+                    c
+                })
+                .collect()
+        };
+        let (engine, _, mut runtime, thread, _) = open(
+            dir.path(),
+            calls,
+            Limits {
+                max_repeated_tool_failures: 1,
+                ..Limits::default()
+            },
+            policy,
+        )
+        .await;
+        let (a, b) = runtime.pair("/a", "/b").await;
+        b.succeed();
+        runtime.assert_no_dispatch().await;
+        a.release
+            .send(json!({"error":{"code":"NOT_FOUND","message":"fixture absent"}}))
+            .unwrap();
+        let done = bounded(engine.wait(&thread)).await.unwrap();
+        assert_eq!(done.turns[0].status, TurnStatus::Failed);
+        let leaves: Vec<_> = done.turns[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::DynamicToolCall {
+                    tool, execution, ..
+                } if tool == "fs_stat" => Some((
+                    execution.outcome.clone(),
+                    execution.backend.as_deref().unwrap(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            leaves,
+            [
+                (ToolOutcome::Failed, "runtime"),
+                (ToolOutcome::Succeeded, "runtime"),
+                (ToolOutcome::Failed, "core"),
+                (ToolOutcome::Failed, "core")
+            ]
+        );
+        assert!(runtime.seen.try_recv().is_err());
         close(engine, runtime).await;
     }
 }
@@ -665,7 +738,7 @@ async fn cancellation_settles_all_parallel_reads_before_scope_cleanup_without_re
         let _second = runtime.next().await;
         engine.interrupt(&thread, &turn).await.unwrap();
         let done = bounded(engine.wait(&thread)).await.unwrap();
-        assert_eq!(done.turns[0].status, TurnStatus::Failed);
+        assert_eq!(done.turns[0].status, TurnStatus::Interrupted);
         let outcomes: Vec<_> = done.turns[0]
             .items
             .iter()
@@ -674,7 +747,7 @@ async fn cancellation_settles_all_parallel_reads_before_scope_cleanup_without_re
                 _ => None,
             })
             .collect();
-        assert_eq!(outcomes, [ToolOutcome::Unknown, ToolOutcome::Unknown]);
+        assert_eq!(outcomes, [ToolOutcome::Cancelled, ToolOutcome::Cancelled]);
         assert_eq!(runtime.closed.load(Ordering::SeqCst), 1);
         assert_eq!(model.requests.load(Ordering::SeqCst), 1);
         assert!(runtime.seen.try_recv().is_err());
@@ -1346,4 +1419,1370 @@ async fn program_parent_preserves_earlier_failure_after_later_success() {
     assert_eq!(receipt["children"][1]["success"], true);
     assert!(runtime.seen.try_recv().is_err());
     close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_read_batch_refills_in_script_order_and_drains_before_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = program_policy();
+    policy.policy.parallel_read_calls = 4;
+    let code = r#"const names = ["a","b","c","d","e"];
+const results = readBatch(names.map(n=>({tool:"fs_stat",args:{path:"workspace://repo/"+n}})));
+if (results.some((r,i)=>r.data.path !== "workspace://repo/"+names[i])) throw Error("result order");
+tools.fs_create({path:"workspace://repo/w",text:"x"});
+tools.fs_stat({path:"workspace://repo/last"});"#;
+    let (engine, _, mut runtime, thread, _) =
+        open(dir.path(), vec![program(code)], Limits::default(), policy).await;
+    let mut first = Vec::new();
+    for _ in 0..4 {
+        first.push(runtime.next().await);
+    }
+    first.sort_by_key(|p| p.path().to_owned());
+    assert_eq!(
+        first
+            .iter()
+            .map(|p| p.path().rsplit('/').next().unwrap())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c", "d"]
+    );
+    first.pop().unwrap().succeed();
+    let refill = runtime.next().await;
+    assert!(refill.path().ends_with("/e"));
+    refill.succeed();
+    first.pop().unwrap().succeed();
+    first.pop().unwrap().succeed();
+    runtime.assert_no_dispatch().await;
+    first.pop().unwrap().succeed();
+    let write = runtime.next().await;
+    assert!(write.path().ends_with("/w"));
+    runtime.assert_no_dispatch().await;
+    write.succeed();
+    runtime.next().await.succeed();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    let paths: Vec<_> = done.turns[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::DynamicToolCall {
+                arguments,
+                execution,
+                ..
+            } if execution.parent_call_id.as_deref() == Some("program-parent") => {
+                assert_eq!(execution.outcome, ToolOutcome::Succeeded);
+                arguments["path"].as_str().unwrap().rsplit('/').next()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths, ["a", "b", "c", "d", "e", "w", "last"]);
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_read_batch_validates_all_members_before_any_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = r#"try { readBatch([{tool:"fs_stat",args:{path:"ok"}},{tool:"fs_create",args:{path:"bad",text:"x"}}]); } catch(e) {} tools.fs_create({path:"tail",text:"x"})"#;
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![program(code)],
+        Limits::default(),
+        program_policy(),
+    )
+    .await;
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert!(runtime.seen.try_recv().is_err());
+    assert_eq!(done.turns[0].items.iter().filter(|item| matches!(item,Item::DynamicToolCall {execution,..} if execution.parent_call_id.is_some())).count(),0);
+    assert!(done.turns[0].items.iter().any(|item| matches!(item,Item::DynamicToolCall{tool,execution,..} if tool=="tool_program" && execution.outcome==ToolOutcome::Failed)));
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_read_batch_keeps_unknown_and_never_starts_detached_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = program_policy();
+    policy.policy.parallel_read_calls = 2;
+    let code = r#"readBatch(["a","b","c"].map(path=>({tool:"fs_stat",args:{path}}))); tools.fs_create({path:"tail",text:"x"})"#;
+    let (engine, _, mut runtime, thread, _) =
+        open(dir.path(), vec![program(code)], Limits::default(), policy).await;
+    let (a, b) = runtime.pair("/a", "/b").await;
+    b.unknown();
+    runtime.assert_no_dispatch().await;
+    a.succeed();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    let receipts: Vec<_> = done.turns[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::DynamicToolCall { execution, .. } => Some(execution.outcome.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        receipts,
+        [
+            ToolOutcome::Unknown,
+            ToolOutcome::Succeeded,
+            ToolOutcome::Unknown
+        ]
+    );
+    assert!(runtime.seen.try_recv().is_err());
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn program_batch_serializes_when_only_one_output_reservation_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = program_policy();
+    policy.policy.parallel_read_calls = 4;
+    // 足够执行两份小读取，但不足以并发承诺两个最坏情形的回执。
+    let limits = Limits {
+        max_output_bytes: 1024 * 1024,
+        ..Limits::default()
+    };
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![program(
+            "readBatch(['a','b'].map(path=>({tool:'fs_stat',args:{path}})));",
+        )],
+        limits,
+        policy,
+    )
+    .await;
+    let first = runtime.next().await;
+    assert!(first.path().ends_with("/a"));
+    runtime.assert_no_dispatch().await;
+    first.succeed();
+    let second = runtime.next().await;
+    assert!(second.path().ends_with("/b"));
+    second.succeed();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert!(done.turns[0].items.iter().any(|item|matches!(item,Item::DynamicToolCall{tool,success:Some(true),..} if tool=="tool_program")));
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn concurrent_same_file_reads_with_conflicting_hashes_reject_implicit_edit_until_reread() {
+    use sha2::{Digest, Sha256};
+    let hash_v1 = format!("{:x}", Sha256::digest(b"old_v1\n"));
+    let hash_v2 = format!("{:x}", Sha256::digest(b"old_v2\n"));
+    let hash_v3 = format!("{:x}", Sha256::digest(b"new_v2\n"));
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = program_policy();
+    policy.policy.parallel_read_calls = 4;
+    let script = r#"
+        const batch = readBatch([
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 16 } },
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 32 } },
+        ]);
+        const blocked = await tools.fs_apply_patches({
+            path: "shared.py",
+            patches: [{ oldText: "old_v2", newText: "new_v2" }],
+        });
+        const refreshed = await tools.fs_read({ path: "shared.py", maxBytes: 32 });
+        const applied = await tools.fs_apply_patches({
+            path: "shared.py",
+            patches: [{ oldText: "old_v2", newText: "new_v2" }],
+        });
+        text({ batchHashes: batch.map(r => r.data.sha256), blocked, refreshed: refreshed.data.sha256, applied: applied.success });
+    "#;
+    let (engine, _, mut runtime, thread, _) =
+        open(dir.path(), vec![program(script)], Limits::default(), policy).await;
+    let first = runtime.next().await;
+    let second = runtime.next().await;
+    assert_eq!(first.request["params"]["command"]["maxBytes"], 16);
+    assert_eq!(second.request["params"]["command"]["maxBytes"], 32);
+    // 第二次读取先带着外部新版本结算，第一次读取后带着旧版本乱序结算。
+    second
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    first
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v1,"size":7,"dataBase64":STANDARD.encode("old_v1\n")}}))
+        .unwrap();
+    // 歧义未消除前，隐式编辑必须在 Core 侧直接拦截，不得把旧哈希或混合观察发往 Runtime。
+    let refreshed = runtime.next().await;
+    assert_eq!(
+        refreshed.request["params"]["command"]["kind"], "read",
+        "ambiguous implicit fs_apply_patches must not reach Runtime before a fresh read"
+    );
+    refreshed
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let capture = runtime.next().await;
+    assert_eq!(
+        capture.request["params"]["command"]["kind"],
+        "readForHistory"
+    );
+    capture
+        .release
+        .send(json!({"result":{"sha256":hash_v2,"size":7,"offset":0,"nextOffset":7,"eof":true,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let patch = runtime.next().await;
+    assert_eq!(patch.request["params"]["command"]["kind"], "applyPatches");
+    assert_eq!(
+        patch.request["params"]["command"]["expectedSha256"],
+        hash_v2
+    );
+    patch
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v3,"size":7}}))
+        .unwrap();
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    let blocked_child = done.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                tool,
+                success: Some(false),
+                content_items: Some(content),
+                ..
+            } if tool == "fs_apply_patches" => content[0]["text"].as_str(),
+            _ => None,
+        })
+        .expect("expected rejected implicit fs_apply_patches child");
+    assert!(
+        blocked_child.contains("concurrent reads observed conflicting versions"),
+        "{blocked_child}"
+    );
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
+async fn serial_and_evicted_same_file_reads_distinguish_causal_progression_from_overlap_ambiguity()
+{
+    use sha2::{Digest, Sha256};
+    let hash_v1 = format!("{:x}", Sha256::digest(b"old_v1\n"));
+    let hash_v2 = format!("{:x}", Sha256::digest(b"old_v2\n"));
+    let hash_v3 = format!("{:x}", Sha256::digest(b"new_v2\n"));
+
+    // 方向 1：parallel_read_calls=1 下 readBatch 两次读取完全串行不重叠，中间外部更新为 H2，后续隐式补丁应以 expectedSha256=H2 成功执行 1 次写 RPC。
+    let dir_serial = tempfile::tempdir().unwrap();
+    let mut serial_policy = program_policy();
+    serial_policy.policy.parallel_read_calls = 1;
+    let serial_script = r#"
+        const batch = readBatch([
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 16 } },
+            { tool: "fs_read", args: { path: "shared.py", maxBytes: 32 } },
+        ]);
+        const applied = await tools.fs_apply_patches({
+            path: "shared.py",
+            patches: [{ oldText: "old_v2", newText: "new_v2" }],
+        });
+        text({ hashes: batch.map(r => r.data.sha256), applied });
+    "#;
+    let (engine_s, _, mut runtime_s, thread_s, _) = open(
+        dir_serial.path(),
+        vec![program(serial_script)],
+        Limits::default(),
+        serial_policy,
+    )
+    .await;
+    let r1 = runtime_s.next().await;
+    assert_eq!(r1.request["params"]["command"]["kind"], "read");
+    runtime_s.assert_no_dispatch().await;
+    r1.release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v1,"size":7,"dataBase64":STANDARD.encode("old_v1\n")}}))
+        .unwrap();
+    let r2 = runtime_s.next().await;
+    assert_eq!(r2.request["params"]["command"]["kind"], "read");
+    r2.release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let preimage = runtime_s.next().await;
+    assert_eq!(
+        preimage.request["params"]["command"]["kind"], "readForHistory",
+        "serial non-overlapping reads must allow implicit fs_apply_patches instead of falsely rejecting in Core"
+    );
+    preimage
+        .release
+        .send(json!({"result":{"sha256":hash_v2,"size":7,"offset":0,"nextOffset":7,"eof":true,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    let patch_rpc = runtime_s.next().await;
+    assert_eq!(
+        patch_rpc.request["params"]["command"]["kind"],
+        "applyPatches"
+    );
+    assert_eq!(
+        patch_rpc.request["params"]["command"]["expectedSha256"],
+        hash_v2
+    );
+    patch_rpc
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v3,"size":7}}))
+        .unwrap();
+    let done_s = bounded(engine_s.wait(&thread_s)).await.unwrap();
+    assert_eq!(done_s.turns[0].status, TurnStatus::Completed);
+    let patch_items: Vec<_> = done_s.turns[0]
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::DynamicToolCall { tool, success: Some(true), .. } if tool == "fs_apply_patches"))
+        .collect();
+    assert_eq!(patch_items.len(), 1);
+    close(engine_s, runtime_s).await;
+
+    // 方向 2：parallel_read_calls=2 下慢读 H1 与快读 H2 真正重叠，期间 128 个其它文件读取淘空显式别名窗口；迟到的 H1 仍不得成为隐式写依据，写 RPC 次数必须为 0，错误为结构化 CONFLICT。
+    let dir_evict = tempfile::tempdir().unwrap();
+    let mut evict_policy = ToolExtensions::default();
+    evict_policy.policy.parallel_read_calls = 2;
+    let mut batch_calls = vec![
+        ToolCall {
+            id: "slow-h1".into(),
+            name: "fs_read".into(),
+            arguments: json!({"path":"shared.py","maxBytes":16}).to_string(),
+        },
+        ToolCall {
+            id: "fast-h2".into(),
+            name: "fs_read".into(),
+            arguments: json!({"path":"shared.py","maxBytes":32}).to_string(),
+        },
+    ];
+    for idx in 0..128 {
+        batch_calls.push(ToolCall {
+            id: format!("other-{idx}"),
+            name: "fs_read".into(),
+            arguments: json!({"path":format!("other-{idx}.py"),"maxBytes":16}).to_string(),
+        });
+    }
+    batch_calls.push(ToolCall {
+        id: "implicit-patch".into(),
+        name: "fs_apply_patches".into(),
+        arguments: json!({
+            "path": "shared.py",
+            "patches": [{"oldText": "old_v1", "newText": "new_v1"}]
+        })
+        .to_string(),
+    });
+    let limits = Limits {
+        max_response_tool_calls: 135,
+        ..Limits::default()
+    };
+    let (engine_e, _, mut runtime_e, thread_e, _) =
+        open(dir_evict.path(), batch_calls, limits, evict_policy).await;
+    let first_e = runtime_e.next().await;
+    let second_e = runtime_e.next().await;
+    let (slow_h1, fast_h2) = if first_e.request["params"]["command"]["maxBytes"] == 16 {
+        (first_e, second_e)
+    } else {
+        (second_e, first_e)
+    };
+    fast_h2
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v2,"size":7,"dataBase64":STANDARD.encode("old_v2\n")}}))
+        .unwrap();
+    for idx in 0..128 {
+        let other = runtime_e.next().await;
+        let other_hash = format!("{:064x}", idx + 10);
+        other
+            .release
+            .send(json!({"result":{"path":format!("workspace://repo/other-{idx}.py"),"sha256":other_hash,"size":1,"dataBase64":STANDARD.encode("x")}}))
+            .unwrap();
+    }
+    slow_h1
+        .release
+        .send(json!({"result":{"path":"workspace://repo/shared.py","sha256":hash_v1,"size":7,"dataBase64":STANDARD.encode("old_v1\n")}}))
+        .unwrap();
+    // 隐式补丁必须在 Core 被 CONFLICT 拦截，Runtime 不得收到任何 readForHistory 或 applyPatches。
+    runtime_e.assert_no_dispatch().await;
+    let done_e = bounded(engine_e.wait(&thread_e)).await.unwrap();
+    let rejected = done_e.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                call_id,
+                success: Some(false),
+                content_items: Some(content),
+                execution,
+                ..
+            } if call_id == "implicit-patch" => Some((
+                content[0]["text"].as_str().unwrap().to_owned(),
+                execution.outcome.clone(),
+            )),
+            _ => None,
+        })
+        .expect("implicit-patch must fail in Core");
+    assert_eq!(rejected.1, ToolOutcome::Failed);
+    assert!(
+        rejected.0.contains("CONFLICT")
+            && rejected
+                .0
+                .contains("concurrent reads observed conflicting versions"),
+        "expected structured CONFLICT, got: {}",
+        rejected.0
+    );
+    close(engine_e, runtime_e).await;
+}
+
+#[tokio::test]
+async fn finite_parallel_read_fallback_retains_escaped_receipt_and_hands_off_like_serial() {
+    struct HandoffModel {
+        requests: AtomicUsize,
+        handoff_observed: std::sync::atomic::AtomicBool,
+    }
+    #[async_trait]
+    impl Model for HandoffModel {
+        fn name(&self) -> &str {
+            "finite-read-handoff-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(
+            &self,
+            messages: Vec<Message>,
+            definitions: Vec<Value>,
+        ) -> anyhow::Result<ModelStream> {
+            let round = self.requests.fetch_add(1, Ordering::SeqCst);
+            if round == 0 {
+                let mut first = call("fs_read", "escaped.json");
+                first.id = "r".repeat(16 * 1024);
+                return Ok(Box::pin(futures_util::stream::iter([
+                    Ok(ModelEvent::ToolCall(first)),
+                    Ok(ModelEvent::ToolCall(call("fs_stat", "second.txt"))),
+                ])));
+            }
+            assert!(
+                definitions.is_empty(),
+                "handoff round must disable further tools"
+            );
+            assert!(
+                messages.iter().any(|m| m.role == "tool"
+                    && m.tool_call_id
+                        .as_deref()
+                        .is_some_and(|id| id.len() == 16 * 1024)),
+                "first settled read receipt must be preserved for handoff"
+            );
+            self.handoff_observed.store(true, Ordering::SeqCst);
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("partial handoff delivered"),
+            )])))
+        }
+    }
+
+    for width in [1usize, 4usize] {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("repo");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut rt = runtime(dir.path()).await;
+        let model = Arc::new(HandoffModel {
+            requests: AtomicUsize::new(0),
+            handoff_observed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let engine = Engine::open_with_extensions(
+            dir.path(),
+            model.clone(),
+            Limits {
+                max_output_bytes: 46 * 1024,
+                ..Limits::default()
+            },
+            Some(RuntimeConfig {
+                client: rt.client.clone(),
+                workspace,
+                writable: true,
+                command_scope: None,
+                command_scratch: None,
+            }),
+            ToolExtensions {
+                policy: ToolPolicy {
+                    parallel_read_calls: width,
+                    ..ToolPolicy::default()
+                },
+                ..ToolExtensions::default()
+            },
+        )
+        .unwrap();
+        let thread = engine
+            .create(dir.path().join("repo").display().to_string())
+            .await
+            .unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("read two files")])
+            .await
+            .unwrap();
+
+        let first = rt.next().await;
+        let first_path = first.path().to_owned();
+        assert!(first_path.ends_with("/escaped.json"));
+        // 非重复转义文本不可被 ResultView 折叠，单次结果合法 <= 16 KiB，但写入 Item JSON（含快照与双重转义）后 > available（~38 KiB）且 <= bound。
+        let payload: String = (0..1850).map(|i| format!("\"{i:04x}\"")).collect();
+        first
+            .release
+            .send(json!({"result":{"path":first_path,"sha256":"b".repeat(64),"size":payload.len(),"dataBase64":STANDARD.encode(&payload)}}))
+            .unwrap();
+        rt.assert_no_dispatch().await;
+
+        let done = bounded(engine.wait(&thread.id)).await.unwrap();
+        assert_eq!(
+            done.turns[0].status,
+            TurnStatus::Completed,
+            "width={width} crashed Turn instead of handing off: {:?}",
+            done.turns[0].error
+        );
+        assert!(model.handoff_observed.load(Ordering::SeqCst));
+        let settled_calls: Vec<_> = done.turns[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::DynamicToolCall {
+                    call_id, execution, ..
+                } => Some((call_id.len(), execution.outcome.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            settled_calls,
+            vec![(16 * 1024, ToolOutcome::Succeeded)],
+            "width={width}"
+        );
+        close(engine, rt).await;
+    }
+}
+
+#[tokio::test]
+async fn program_machine_results_remain_identical_across_result_view_modes_while_model_preview_projects()
+ {
+    use areal_engine::tools::ResultViewMode;
+    use areal_runtime_protocol::FileCommand;
+
+    struct ProgramAndReadbackModel {
+        code: String,
+        rounds: AtomicUsize,
+        program_projection: Mutex<Option<Value>>,
+        recovered_snapshot: Mutex<String>,
+    }
+
+    #[async_trait]
+    impl Model for ProgramAndReadbackModel {
+        fn name(&self) -> &str {
+            "program-result-views-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+            let round = self.rounds.fetch_add(1, Ordering::SeqCst);
+            if round == 0 {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: "prog-call".into(),
+                        name: "tool_program".into(),
+                        arguments: json!({"code": self.code}).to_string(),
+                    }),
+                )])));
+            }
+            let tool_msg = messages.iter().rfind(|m| m.role == "tool").unwrap();
+            if round == 1 {
+                let projected_text = tool_msg.text_content();
+                *self.program_projection.lock().await = Some(json!(projected_text));
+                // 当选定转发给模型的搜索结果含 rawResult.resultId 时，分页回读完整原始快照验证可恢复性。
+                for line in projected_text.lines() {
+                    if let Ok(val) = serde_json::from_str::<Value>(line)
+                        && let Some(result_id) = val["data"]["rawResult"]["resultId"].as_str()
+                    {
+                        return Ok(Box::pin(futures_util::stream::iter([Ok(
+                            ModelEvent::ToolCall(ToolCall {
+                                id: "readback-0".into(),
+                                name: "read_tool_result".into(),
+                                arguments: json!({"resultId": result_id, "maxBytes": 8192})
+                                    .to_string(),
+                            }),
+                        )])));
+                    }
+                }
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::text("done"),
+                )])));
+            }
+            let page: Value = serde_json::from_str(&tool_msg.text_content())?;
+            self.recovered_snapshot
+                .lock()
+                .await
+                .push_str(page["text"].as_str().unwrap());
+            if page["eof"] != true {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: format!("readback-{round}"),
+                        name: "read_tool_result".into(),
+                        arguments: json!({
+                            "resultId": page["nextCursor"].as_str().unwrap().split(':').next().unwrap(),
+                            "after": page["nextCursor"],
+                            "maxBytes": 8192
+                        })
+                        .to_string(),
+                    }),
+                )])));
+            }
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+
+    let script = r#"
+        const s = await tools.search_files({ path: "src/components", pattern: "target_item_", context: 0 });
+        const batch = readBatch([
+            { tool: "search_files", args: { path: "src/components", pattern: "target_item_", context: 0 } },
+            { tool: "read_file", args: { path: "src/sample.ts", offset: 1, limit: 50 } },
+        ]);
+        const cmd = await tools.run_command({ argv: ["pytest", "-q"] });
+        const pass = tools.run_command({argv:["pytest","passing"]});
+        let page = tools.run_command({argv:["pytest","large"]});
+        let output = page.data.stdout, pages = 1;
+        while (!page.data.outputReadComplete && pages < 10) {
+            page = tools.read_process({processId:page.data.processId, waitMs:0});
+            output += page.data.stdout;
+            pages++;
+        }
+        const matches = s.data.matches ?? [];
+        const batchMatches = batch[0].data.matches ?? [];
+        const fileLines = batch[1].data.lines ?? [];
+        const summary = {
+            matchCount: matches.length,
+            batchMatchCount: batchMatches.length,
+            lineNumbers: matches.map(m => m.line),
+            firstMatchText: matches[0]?.text ?? null,
+            lastMatchText: matches.at(-1)?.text ?? null,
+            fileLineCount: fileLines.length,
+            firstFileLine: fileLines[0]?.text ?? null,
+            lastFileLine: fileLines.at(-1)?.text ?? null,
+            stdoutType: typeof cmd.data.stdout,
+            stdoutLineCount: typeof cmd.data.stdout === "string" ? cmd.data.stdout.trim().split("\n").length : 0,
+            passingLines: pass.data.stdout.split(" PASSED ").length - 1,
+            pages, completeLargeOutput:output === "page evidence\n".repeat(1500),
+        };
+        text({ computed: summary });
+        text(s);
+        text(cmd);
+        text(pass);
+    "#;
+
+    let mut summaries = Vec::new();
+    for mode in [ResultViewMode::Observe, ResultViewMode::On] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let scratch = dir.path().join("scratch");
+        std::fs::create_dir_all(repo.join("src/components/deep/nested/module")).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let file_body: String = (1..=40)
+            .map(|line| format!("export const target_item_{line:02} = 'value_{line:02}';\n"))
+            .collect();
+        std::fs::write(
+            repo.join("src/components/deep/nested/module/targets.ts"),
+            &file_body,
+        )
+        .unwrap();
+        std::fs::write(repo.join("src/sample.ts"), &file_body).unwrap();
+
+        let (pipe, peer) = tokio::io::duplex(512 * 1024);
+        let (read, write) = tokio::io::split(pipe);
+        let (peer_read, mut peer_write) = tokio::io::split(peer);
+        let repo_root = repo.clone();
+        let rt_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(peer_read).lines();
+            let epoch = uuid::Uuid::new_v4().to_string();
+            let root_scope = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
+            let mut outputs = std::collections::HashMap::<String, Vec<u8>>::new();
+            while let Some(line) = lines.next_line().await.unwrap() {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let method = req["method"].as_str().unwrap();
+                let result = match method {
+                    "connection.open" => json!({
+                        "protocolVersion": "areal.runtime.v0",
+                        "runtimeEpoch": epoch,
+                        "connectionId": "fixture",
+                        "rootScopeId": root_scope,
+                        "capabilities": {
+                            "methods": ["scope.check", "fs.execute", "process.start", "output.read"],
+                            "builtinTools": {
+                                "searchFiles": {"path": "/virtual/areal-runtime-fs", "version": 1}
+                            }
+                        }
+                    }),
+                    "scope.check" => json!({"available": true}),
+                    "scope.create" | "scope.get" | "scope.revoke" | "scope.waitClosed" => json!({
+                        "scopeId": req["params"]["scopeId"].as_str().unwrap_or(&root_scope),
+                        "parentScopeId": null,
+                        "state": if method == "scope.waitClosed" { "closed" } else { "active" },
+                        "owner": {"taskId": "fixture"},
+                        "readRoots": ["workspace://repo"],
+                        "writeRoots": ["workspace://repo"],
+                        "network": "deny",
+                        "limits": {"wallTimeMs": 30000, "outputBytes": 8388608, "maxProcesses": 8},
+                        "activeProcesses": 0,
+                        "outputBytes": 0,
+                        "cleanupError": null
+                    }),
+                    "fs.execute" => {
+                        let mut cmd: FileCommand =
+                            serde_json::from_value(req["params"]["command"].clone()).unwrap();
+                        let rel = cmd
+                            .path()
+                            .strip_prefix("workspace://repo/")
+                            .unwrap_or("")
+                            .to_owned();
+                        *cmd.path_mut() = rel;
+                        areal_runtime_fs::execute(areal_runtime_protocol::FileHelperRequest {
+                            root: repo_root.to_string_lossy().into_owned(),
+                            command: cmd,
+                        })
+                        .unwrap()
+                    }
+                    "process.start" => {
+                        let pid = format!("{epoch}:process:{}", uuid::Uuid::new_v4());
+                        let argv: Vec<String> =
+                            serde_json::from_value(req["params"]["argv"].clone()).unwrap();
+                        let stdout_bytes = if argv.get(1).map(String::as_str) == Some("--search") {
+                            let val = areal_runtime_fs::search::execute(
+                                serde_json::from_str(&argv[2]).unwrap(),
+                            )
+                            .unwrap();
+                            serde_json::to_vec(&json!({"result": val})).unwrap()
+                        } else if argv.get(1).is_some_and(|a| a == "passing") {
+                            "tests/test_alpha.py::test_case PASSED [100%]\n"
+                                .repeat(40)
+                                .into_bytes()
+                        } else if argv.get(1).is_some_and(|a| a == "large") {
+                            "page evidence\n".repeat(1500).into_bytes()
+                        } else if argv.first().map(String::as_str) == Some("pytest") {
+                            "FAILED tests/test_alpha.py::test_case - AssertionError\n"
+                                .repeat(40)
+                                .into_bytes()
+                        } else {
+                            tokio::process::Command::new(&argv[0])
+                                .args(&argv[1..])
+                                .current_dir(&repo_root)
+                                .output()
+                                .await
+                                .unwrap()
+                                .stdout
+                        };
+                        outputs.insert(pid.clone(), stdout_bytes);
+                        json!({"processId": pid, "scopeId": root_scope})
+                    }
+                    "output.read" => {
+                        let pid = req["params"]["processId"].as_str().unwrap();
+                        let data = outputs.get(pid).cloned().unwrap_or_default();
+                        let start = req["params"]["after"]
+                            .as_str()
+                            .and_then(|c| c.rsplit_once('/'))
+                            .map_or(0, |(_, pos)| pos.parse::<usize>().unwrap());
+                        let end = data
+                            .len()
+                            .min(start + req["params"]["maxBytes"].as_u64().unwrap() as usize);
+                        let chunks = if start == end {
+                            vec![]
+                        } else {
+                            vec![json!({
+                                "stream": "stdout",
+                                "cursor": format!("{pid}/{end}"),
+                                "dataBase64": STANDARD.encode(&data[start..end])
+                            })]
+                        };
+                        json!({
+                            "processId": pid,
+                            "chunks": chunks,
+                            "nextCursor": format!("{pid}/{end}"),
+                            "gap": false,
+                            "truncated": false,
+                            "closed": end == data.len()
+                        })
+                    }
+                    "process.get" | "process.wait" => {
+                        let pid = req["params"]["processId"].as_str().unwrap();
+                        json!({
+                            "processId": pid,
+                            "scopeId": root_scope,
+                            "state": "exited",
+                            "exitCode": 0,
+                            "signal": null,
+                            "sandboxDenied": false,
+                            "stopReason": null,
+                            "cleanupError": null,
+                            "cleanupConfirmed": true
+                        })
+                    }
+                    "connection.close" => json!({"closed": true}),
+                    other => panic!("unexpected runtime method {other}"),
+                };
+                let resp = json!({"id": req["id"], "result": result});
+                peer_write
+                    .write_all(format!("{resp}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = Client::connect(read, write).await.unwrap();
+        let model = Arc::new(ProgramAndReadbackModel {
+            code: script.into(),
+            rounds: AtomicUsize::new(0),
+            program_projection: Mutex::new(None),
+            recovered_snapshot: Mutex::new(String::new()),
+        });
+        let mut ext = program_policy();
+        ext.policy.parallel_read_calls = 4;
+        ext.policy.result_views.mode = mode;
+        let engine = Engine::open_with_extensions(
+            &dir.path().join("core"),
+            model.clone(),
+            Limits::default(),
+            Some(RuntimeConfig {
+                client: client.clone(),
+                workspace: repo.clone(),
+                writable: true,
+                command_scope: None,
+                command_scratch: Some(scratch),
+            }),
+            ext,
+        )
+        .unwrap();
+        let thread = engine.create(repo.display().to_string()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("compute search and lines")])
+            .await
+            .unwrap();
+        let done = bounded(engine.wait(&thread.id)).await.unwrap();
+        assert_eq!(done.turns[0].status, TurnStatus::Completed);
+
+        let prog_item = done.turns[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::DynamicToolCall {
+                    tool,
+                    success: Some(true),
+                    content_items: Some(parts),
+                    ..
+                } if tool == "tool_program" => Some(parts.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                let receipt = done.turns[0].items.iter().find_map(|i| match i {
+                    Item::DynamicToolCall {
+                        tool,
+                        content_items: Some(p),
+                        ..
+                    } if tool == "tool_program" => p[0]["text"].as_str(),
+                    _ => None,
+                });
+                panic!("expected succeeded tool_program: {receipt:?}");
+            });
+        let computed_part: Value =
+            serde_json::from_str(prog_item[1]["text"].as_str().unwrap()).unwrap();
+        let computed = computed_part["computed"].clone();
+        assert_eq!(
+            computed["matchCount"], 40,
+            "mode={mode:?}: script observed matchCount={} instead of 40",
+            computed["matchCount"]
+        );
+        assert_eq!(computed["batchMatchCount"], 40, "mode={mode:?}");
+        assert_eq!(
+            computed["lineNumbers"],
+            json!((1..=40).collect::<Vec<i32>>()),
+            "mode={mode:?}"
+        );
+        assert_eq!(
+            computed["firstMatchText"],
+            "export const target_item_01 = 'value_01';\n"
+        );
+        assert_eq!(
+            computed["lastMatchText"],
+            "export const target_item_40 = 'value_40';\n"
+        );
+        assert_eq!(
+            computed["fileLineCount"], 40,
+            "mode={mode:?}: read_file inside program lost machine lines array"
+        );
+        assert_eq!(
+            computed["stdoutType"], "string",
+            "mode={mode:?}: run_command inside program lost stdout string"
+        );
+        assert_eq!(computed["stdoutLineCount"], 40, "mode={mode:?}");
+        assert_eq!(computed["passingLines"], 40, "mode={mode:?}");
+        assert!(computed["pages"].as_u64().unwrap() > 1 && computed["completeLargeOutput"] == true);
+        let command: Value = serde_json::from_str(prog_item[3]["text"].as_str().unwrap()).unwrap();
+        let passing: Value = serde_json::from_str(prog_item[4]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(passing["data"]["outputView"]["omittedLines"], 40);
+        assert!(passing["data"]["rawResult"]["resultId"].is_string());
+        if mode == ResultViewMode::On {
+            assert_eq!(command["data"]["stdoutRuns"][0][0], 40);
+        } else {
+            assert_eq!(
+                command["data"]["stdout"].as_str().unwrap().lines().count(),
+                40
+            );
+        }
+
+        let forwarded: Value =
+            serde_json::from_str(prog_item[2]["text"].as_str().unwrap()).unwrap();
+        if mode == ResultViewMode::On {
+            assert!(
+                forwarded["data"]["matchGroups"].is_array(),
+                "model-facing text(nativeResult) should project matchGroups under On mode: {forwarded}"
+            );
+            let snapshot_str = model.recovered_snapshot.lock().await.clone();
+            let snapshot_val: Value = serde_json::from_str(&snapshot_str).unwrap();
+            let raw_forwarded: Value =
+                serde_json::from_str(snapshot_val["contentItems"][2]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(
+                raw_forwarded["data"]["matches"].as_array().unwrap().len(),
+                40
+            );
+        } else {
+            assert_eq!(forwarded["data"]["matches"].as_array().unwrap().len(), 40);
+        }
+        summaries.push(computed);
+        engine.shutdown().await;
+        drop(client);
+        rt_task.abort();
+    }
+    assert_eq!(
+        summaries[0], summaries[1],
+        "script computation diverged between Observe and On modes"
+    );
+}
+
+#[tokio::test]
+async fn six_hundred_short_program_text_segments_keep_intact_head_tail_markers_and_no_snapshot_never_drops_body()
+ {
+    use areal_engine::tools::DynamicToolHost;
+    use areal_protocol::{
+        DynamicToolResponse,
+        desktop::{ClientOptions, ThreadStart},
+    };
+
+    struct NoDynamicTools;
+    #[async_trait]
+    impl DynamicToolHost for NoDynamicTools {
+        fn id(&self) -> &str {
+            "no-dynamic-tools"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<DynamicToolResponse> {
+            unreachable!()
+        }
+    }
+
+    let script = r#"
+        for (let i = 0; i < 600; i++) {
+            const tag = String(i).padStart(4, "0");
+            text(`marker-${tag}:verified-payload-${tag}`);
+        }
+    "#;
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, model, rt, thread_id, _) = open(
+        dir.path(),
+        vec![program(script)],
+        Limits::default(),
+        program_policy(),
+    )
+    .await;
+    let done = bounded(engine.wait(&thread_id)).await.unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Completed);
+
+    let (prog_item_id, prog_parts, prog_snapshot) = done.turns[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::DynamicToolCall {
+                id,
+                tool,
+                content_items: Some(parts),
+                execution,
+                ..
+            } if tool == "tool_program" => {
+                Some((id.clone(), parts.clone(), execution.result_snapshot.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let encoded_bytes = serde_json::to_vec(&json!({"contentItems": prog_parts}))
+        .unwrap()
+        .len();
+    assert!(
+        encoded_bytes <= 19_500,
+        "projected tool_program content exceeded target budget: {encoded_bytes}"
+    );
+    let received = model.received.lock().await.clone();
+    let tool_msg = received.iter().rfind(|m| m.role == "tool").unwrap();
+    let combined = tool_msg.text_content();
+    let shortened_shells = combined.matches("[preview shortened]").count();
+    assert_eq!(
+        shortened_shells, 0,
+        "600 short text() segments produced {shortened_shells} [preview shortened] placeholders instead of intact head/tail segments"
+    );
+    assert!(
+        combined.contains("marker-0000:verified-payload-0000")
+            && combined.contains("marker-0001:verified-payload-0001"),
+        "head markers missing from model preview: {combined}"
+    );
+    assert!(
+        combined.contains("marker-0598:verified-payload-0598")
+            && combined.contains("marker-0599:verified-payload-0599"),
+        "tail markers missing from model preview: {combined}"
+    );
+    let footer_text = prog_parts.last().unwrap()["text"].as_str().unwrap();
+    let footer: Value = serde_json::from_str(footer_text).unwrap();
+    assert_eq!(footer["selectedOutputTruncated"], true);
+    let omitted = footer["omittedItems"].as_u64().unwrap() as usize;
+    assert!(
+        omitted > 0 && omitted < 600,
+        "unexpected omittedItems={omitted}"
+    );
+    let result_id = footer["rawResult"]["resultId"].as_str().unwrap().to_owned();
+    assert!(prog_snapshot.is_some());
+    assert_eq!(prog_item_id, result_id);
+
+    // 禁用回取时，与首轮相同的有界预览可在后续回放；唯一完整正文仍在持久回执内。
+    let dir_no_snap = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir_no_snap.path().join("repo")).unwrap();
+    struct AllowlistProgramModel(String, AtomicUsize, Mutex<String>);
+    #[async_trait]
+    impl Model for AllowlistProgramModel {
+        fn name(&self) -> &str {
+            "allowlist-program-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+            if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: "no-snap-prog".into(),
+                        name: "tool_program".into(),
+                        arguments: json!({"code": self.0}).to_string(),
+                    }),
+                )])));
+            }
+            *self.2.lock().await = messages
+                .iter()
+                .rfind(|m| m.role == "tool")
+                .unwrap()
+                .text_content();
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+    let rt2 = runtime(dir_no_snap.path()).await;
+    let m2 = Arc::new(AllowlistProgramModel(
+        script.into(),
+        AtomicUsize::new(0),
+        Mutex::new(String::new()),
+    ));
+    let engine2 = Engine::open_with_extensions(
+        dir_no_snap.path(),
+        m2.clone(),
+        Limits::default(),
+        Some(RuntimeConfig {
+            client: rt2.client.clone(),
+            workspace: dir_no_snap.path().join("repo"),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        }),
+        program_policy(),
+    )
+    .unwrap();
+    let t2 = engine2
+        .create_configured(
+            "owner".into(),
+            ThreadStart {
+                first_input: None,
+                prepare_task_directory: None,
+                creation_admission: None,
+                request_id: "allowlist-no-snap".into(),
+                cwd: Some(dir_no_snap.path().join("repo").display().to_string()),
+                options: Some(ClientOptions {
+                    tool_allowlist: Some(vec!["tool_program".into(), "fs_stat".into()]),
+                    ..ClientOptions::default()
+                }),
+                admission_guard: None,
+                agent_profile: None,
+                model: None,
+                parameters: Default::default(),
+                dynamic_tools: vec![],
+            },
+            Arc::new(NoDynamicTools),
+        )
+        .await
+        .unwrap();
+    engine2
+        .start(&t2.id, vec![Input::text("no snapshot run")])
+        .await
+        .unwrap();
+    let done2 = bounded(engine2.wait(&t2.id)).await.unwrap();
+    assert_eq!(done2.turns[0].status, TurnStatus::Completed);
+    let body2 = m2.2.lock().await.clone();
+    let (parts, execution) = done2.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                tool,
+                content_items: Some(parts),
+                execution,
+                ..
+            } if tool == "tool_program" => Some((parts, execution)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(execution.result_snapshot.is_none());
+    assert_eq!(parts.len(), 601);
+    for probe in 0..600 {
+        let expected = format!("marker-{probe:04}:verified-payload-{probe:04}");
+        assert_eq!(parts[probe + 1]["text"], expected);
+    }
+    let display: Vec<_> = body2
+        .lines()
+        .map(|s| json!({"type":"inputText","text":s}))
+        .collect();
+    let display_len = json!({"contentItems":display}).to_string().len();
+    assert!(display_len <= 19_500);
+    assert_eq!(
+        execution.output_projection.as_ref().unwrap()["displayedBytes"],
+        display_len
+    );
+    assert!(body2.contains("marker-0000") && body2.contains("marker-0599"));
+    let footer: Value = serde_json::from_str(body2.lines().last().unwrap()).unwrap();
+    assert_eq!(footer["selectedOutputTruncated"], true);
+    assert!(footer["omittedItems"].as_u64().unwrap() > 0 && footer.get("rawResult").is_none());
+    assert!(!body2.contains("read_tool_result"));
+    engine2
+        .start(&t2.id, vec![Input::text("use the previous evidence")])
+        .await
+        .unwrap();
+    let replay = bounded(engine2.wait(&t2.id)).await.unwrap();
+    assert_eq!(replay.turns.len(), 2);
+    assert_eq!(*m2.2.lock().await, body2);
+    close(engine, rt).await;
+    close(engine2, rt2).await;
+}
+
+#[tokio::test]
+async fn five_subtasks_parallel_reads_settle_all_children_and_verify_twenty_runtime_reads() {
+    struct FiveChildrenModel {
+        fail_before_reads: bool,
+    }
+    #[async_trait]
+    impl Model for FiveChildrenModel {
+        fn name(&self) -> &str {
+            "five-children-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(
+            &self,
+            messages: Vec<Message>,
+            definitions: Vec<Value>,
+        ) -> anyhow::Result<ModelStream> {
+            let can_spawn = definitions
+                .iter()
+                .any(|d| d["function"]["name"] == "agent_spawn");
+            let tool_msgs: Vec<_> = messages.iter().filter(|m| m.role == "tool").collect();
+            if can_spawn {
+                if tool_msgs.is_empty() {
+                    let spawns = (0..5).map(|i| {
+                        Ok(ModelEvent::ToolCall(ToolCall {
+                            id: format!("spawn-{i}"),
+                            name: "agent_spawn".into(),
+                            arguments: json!({
+                                "prompt": format!("subtask-{i}"),
+                                "intent": "inspect",
+                                "delivery": "report"
+                            })
+                            .to_string(),
+                        }))
+                    });
+                    return Ok(Box::pin(futures_util::stream::iter(spawns)));
+                }
+                let last: Value = serde_json::from_str(&tool_msgs.last().unwrap().text_content())?;
+                if last.get("allSettled") != Some(&json!(true)) {
+                    let ids: Vec<String> = messages
+                        .iter()
+                        .filter(|m| m.role == "tool")
+                        .filter_map(|m| serde_json::from_str::<Value>(&m.text_content()).ok())
+                        .filter_map(|v| v["executionId"].as_str().map(str::to_owned))
+                        .collect();
+                    return Ok(Box::pin(futures_util::stream::iter([Ok(
+                        ModelEvent::ToolCall(ToolCall {
+                            id: format!("wait-{}", tool_msgs.len()),
+                            name: "agent_wait_any".into(),
+                            arguments: json!({"executionIds": ids, "timeoutMs": 5000}).to_string(),
+                        }),
+                    )])));
+                }
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::text("all five children verified"),
+                )])));
+            }
+            if tool_msgs.is_empty() {
+                let code = if self.fail_before_reads {
+                    "throw new Error('aborted before reads');"
+                } else {
+                    r#"
+                        const rows = readBatch([
+                            { tool: "fs_list", args: { path: "d0" } },
+                            { tool: "fs_list", args: { path: "d1" } },
+                            { tool: "fs_list", args: { path: "d2" } },
+                            { tool: "fs_list", args: { path: "d3" } },
+                        ]);
+                        text({ count: rows.length });
+                    "#
+                };
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::ToolCall(ToolCall {
+                        id: "child-prog".into(),
+                        name: "tool_program".into(),
+                        arguments: json!({"code": code}).to_string(),
+                    }),
+                )])));
+            }
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("child report complete"),
+            )])))
+        }
+    }
+
+    for fail_before_reads in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let scratch = dir.path().join("scratch");
+        for i in 0..4 {
+            std::fs::create_dir_all(repo.join(format!("d{i}"))).unwrap();
+        }
+        std::fs::create_dir_all(&scratch).unwrap();
+        let fs_reads = Arc::new(AtomicUsize::new(0));
+        let fs_reads_seen = fs_reads.clone();
+        let (pipe, peer) = tokio::io::duplex(512 * 1024);
+        let (read, write) = tokio::io::split(pipe);
+        let (peer_read, mut peer_write) = tokio::io::split(peer);
+        let rt_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(peer_read).lines();
+            let epoch = uuid::Uuid::new_v4().to_string();
+            let root_scope = format!("{epoch}:scope:{}", uuid::Uuid::new_v4());
+            while let Some(line) = lines.next_line().await.unwrap() {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let method = req["method"].as_str().unwrap();
+                let result = match method {
+                    "connection.open" => json!({
+                        "protocolVersion": "areal.runtime.v0",
+                        "runtimeEpoch": epoch,
+                        "connectionId": "fixture",
+                        "rootScopeId": root_scope,
+                        "capabilities": {"methods": ["scope.check", "fs.execute"]}
+                    }),
+                    "scope.check" => json!({"available": true}),
+                    "scope.create" | "scope.get" | "scope.revoke" | "scope.waitClosed" => {
+                        let sid = req["params"]["scopeId"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("{epoch}:scope:{}", uuid::Uuid::new_v4()));
+                        json!({
+                            "scopeId": sid,
+                            "parentScopeId": req["params"]["parentScopeId"],
+                            "state": if method == "scope.waitClosed" { "closed" } else { "active" },
+                            "owner": {"taskId": "fixture"},
+                            "readRoots": ["workspace://repo"],
+                            "writeRoots": ["workspace://repo"],
+                            "network": "deny",
+                            "limits": {"wallTimeMs": 30000, "outputBytes": 8388608, "maxProcesses": 8},
+                            "activeProcesses": 0,
+                            "outputBytes": 0,
+                            "cleanupError": null
+                        })
+                    }
+                    "fs.execute" => {
+                        fs_reads_seen.fetch_add(1, Ordering::SeqCst);
+                        json!({"entries": [], "truncated": false})
+                    }
+                    other => panic!("unexpected runtime method {other}"),
+                };
+                let resp = json!({"id": req["id"], "result": result});
+                peer_write
+                    .write_all(format!("{resp}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = Client::connect(read, write).await.unwrap();
+        let mut ext = program_policy();
+        ext.policy.parallel_read_calls = 4;
+        let engine = Engine::open_with_extensions(
+            &dir.path().join("core"),
+            Arc::new(FiveChildrenModel { fail_before_reads }),
+            Limits {
+                max_children_per_turn: 5,
+                max_active_turns: 8,
+                model_concurrency: 8,
+                ..Limits::default()
+            },
+            Some(RuntimeConfig {
+                client: client.clone(),
+                workspace: repo.clone(),
+                writable: true,
+                command_scope: None,
+                command_scratch: Some(scratch),
+            }),
+            ext,
+        )
+        .unwrap();
+        let parent = engine.create(repo.display().to_string()).await.unwrap();
+        engine
+            .start(&parent.id, vec![Input::text("fan out five readers")])
+            .await
+            .unwrap();
+        let done = bounded(engine.wait(&parent.id)).await.unwrap();
+        assert_eq!(done.turns[0].status, TurnStatus::Completed);
+
+        let (all_threads, _) = engine.list(None, 20, None).await.unwrap();
+        let children: Vec<_> = all_threads
+            .into_iter()
+            .filter(|t| t.parent_thread_id.as_deref() == Some(&parent.id))
+            .collect();
+        assert_eq!(children.len(), 5);
+        let mut succeeded_leaf_reads = 0usize;
+        for summary in &children {
+            let child = bounded(engine.wait(&summary.id)).await.unwrap();
+            assert_eq!(child.turns[0].status, TurnStatus::Completed);
+            succeeded_leaf_reads += child.turns[0]
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item,
+                        Item::DynamicToolCall {
+                            tool,
+                            success: Some(true),
+                            execution,
+                            ..
+                        } if tool == "fs_list" && execution.outcome == ToolOutcome::Succeeded
+                    )
+                })
+                .count();
+        }
+        if fail_before_reads {
+            assert_eq!(fs_reads.load(Ordering::SeqCst), 0);
+            assert_eq!(succeeded_leaf_reads, 0);
+        } else {
+            assert_eq!(fs_reads.load(Ordering::SeqCst), 20);
+            assert_eq!(succeeded_leaf_reads, 20);
+        }
+        engine.shutdown().await;
+        drop(client);
+        rt_task.abort();
+    }
 }

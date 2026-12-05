@@ -1110,7 +1110,8 @@ async fn budget_limited_scheduled_run_rejects_resume_and_allows_next_trigger() {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64,
-        interval_seconds: Some(2),
+        // 下一次触发由下方在检查回执后安排，慢机器不能先行替换待验证的 Run。
+        interval_seconds: Some(86_400),
     });
     let accepted = e.task_create("owner".into(), request).await.unwrap();
     let id = accepted["id"].as_str().unwrap();
@@ -1151,6 +1152,31 @@ async fn budget_limited_scheduled_run_rejects_resume_and_allows_next_trigger() {
     );
 
     // 确认下一次计划触发不会被阻塞跳过，能够正常受理第二轮运行。
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 2;
+    e.task_update(
+        "owner".into(),
+        TaskUpdate {
+            request_id: "next-budget-probe".into(),
+            task_id: id.into(),
+            expected_revision: after_reject.revision,
+            schedule: Some(Schedule {
+                timezone: None,
+                at,
+                interval_seconds: Some(86_400),
+            }),
+            schedule_v2: None,
+            objective: None,
+            delivery: None,
+            model: None,
+            parameters: None,
+        },
+    )
+    .await
+    .unwrap();
     let next = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let task = e.task_read(id).await.unwrap();

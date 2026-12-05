@@ -1325,12 +1325,13 @@ async fn connect_authorized(
         }
         let attempt = tokio::time::timeout(
             remaining,
-            tokio_tungstenite::connect_async_tls_with_config(
+            // 握手状态不能嵌入每层打开会话的 future；本机 Host 也在小栈上运行。
+            Box::pin(tokio_tungstenite::connect_async_tls_with_config(
                 request,
                 None,
                 false,
                 connector.clone(),
-            ),
+            )),
         )
         .await
         .map_err(|_| {

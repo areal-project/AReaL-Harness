@@ -237,6 +237,98 @@ async fn restart_ignores_incomplete_creation_without_an_intent_but_rejects_corru
 }
 
 #[tokio::test]
+async fn retry_after_durable_intent_recovers_original_without_redispatch() {
+    struct FactoryFault(AtomicUsize, Arc<Fixture>);
+    impl Factory for FactoryFault {
+        fn executor(&self, root: &Path, _: &Policy) -> Result<Arc<dyn Executor>> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                assert!(root.join("request.json").is_file());
+                panic!("injected failure after durable intent");
+            }
+            Ok(self.1.clone())
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("groups");
+    let source = temp.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let factory = Arc::new(FactoryFault(AtomicUsize::new(0), Fixture::new()));
+    let open = || Service::open(&root, &source, policy(), factory.clone()).unwrap();
+    let service = open();
+    let request = request("same", vec![task("a", &[])]);
+    let id = Service::request_id("owner", "same").unwrap();
+    let path = root.join(&id).join("request.json");
+    let first = service
+        .start("owner".into(), request.clone(), CancellationToken::new())
+        .await;
+    assert!(first.unwrap_err().to_string().contains("injected failure"));
+    let intent = std::fs::read(&path).unwrap();
+    let original = service.read(&id, Some("owner")).await.unwrap();
+    assert_eq!(original["record"]["status"], "unknown");
+    assert_eq!(service.list().await.as_array().unwrap().len(), 1);
+    for _ in 0..2 {
+        let result = service
+            .start("owner".into(), request.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(result["id"], id);
+        assert_eq!(result["record"]["status"], "unknown");
+        assert_eq!(std::fs::read(&path).unwrap(), intent);
+    }
+    service.shutdown().await;
+    drop(service);
+    let reopened = open();
+    let original = reopened.read(&id, Some("owner")).await.unwrap();
+    assert_eq!(original["record"]["status"], "unknown");
+    assert!(reopened.read(&id, Some("other")).await.is_err());
+    assert_eq!(factory.0.load(Ordering::SeqCst), 1);
+    assert!(factory.1.events.lock().unwrap().is_empty());
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_snapshot_releases_only_the_directory_claimed_by_this_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("groups");
+    let source = temp.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let fixture = Fixture::new();
+    let service = Service::open(
+        &root,
+        &source,
+        policy(),
+        Arc::new(FactoryImpl(fixture.clone())),
+    )
+    .unwrap();
+    let foreign = root.join(Service::request_id("owner", "preexisting").unwrap());
+    std::fs::create_dir(&foreign).unwrap();
+    std::fs::write(foreign.join("marker"), "existing").unwrap();
+    let start = |key| {
+        service.start(
+            "owner".into(),
+            request(key, vec![task("a", &[])]),
+            CancellationToken::new(),
+        )
+    };
+    assert!(start("preexisting").await.is_err());
+    assert_eq!(std::fs::read(foreign.join("marker")).unwrap(), b"existing");
+    let own = root.join(Service::request_id("owner", "retry").unwrap());
+    std::fs::remove_dir(&source).unwrap();
+    assert!(start("retry").await.is_err());
+    assert!(!own.exists());
+    assert!(fixture.events.lock().unwrap().is_empty());
+    std::fs::create_dir(&source).unwrap();
+    fixture.release.add_permits(1);
+    let accepted = start("retry").await.unwrap();
+    assert_eq!(
+        settled(&service, accepted["id"].as_str().unwrap()).await["record"]["status"],
+        "completed"
+    );
+    assert_eq!(fixture.events.lock().unwrap().len(), 1);
+    service.shutdown().await;
+}
+
+#[tokio::test]
 async fn omitted_worker_count_respects_a_serial_deployment() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");

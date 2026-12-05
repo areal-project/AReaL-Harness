@@ -1,6 +1,7 @@
 //! 任务身份与通信独立持久化；执行继续复用 Goal、Thread 和 Runtime 的准入边界。
 mod catalog;
 mod channel;
+mod create;
 mod draft;
 pub use catalog::{
     PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
@@ -57,6 +58,8 @@ struct Snapshot {
     #[serde(skip)]
     catalog: ledger::Catalog,
     #[serde(skip)]
+    pinned_bindings: BTreeMap<String, ledger::PinnedBinding>,
+    #[serde(skip)]
     schedule_rows: BTreeMap<String, Arc<TaskDirectoryRow>>,
     #[serde(skip)]
     corrupted_tasks: BTreeMap<String, CorruptedTask>,
@@ -86,6 +89,7 @@ struct ScheduleHost {
 
 pub(crate) struct Tasks {
     state: Mutex<Snapshot>,
+    creation: create::TaskCreation,
     pub(crate) directory: directory::OwnerDirectory,
     events: broadcast::Sender<Value>,
     changed: Arc<tokio::sync::Notify>,
@@ -109,6 +113,7 @@ impl Tasks {
         let directory = directory::OwnerDirectory::new(&state)?;
         Ok(Self {
             directory,
+            creation: Default::default(),
             hosts: Mutex::new(BTreeMap::new()),
             desktop_tools: Mutex::new(BTreeMap::new()),
             dispatching: Arc::new(std::sync::Mutex::new(HashSet::new())),
@@ -626,104 +631,6 @@ impl Engine {
         Ok((summary(task), events))
     }
 
-    pub async fn task_create(
-        self: &Arc<Self>,
-        owner: String,
-        request: TaskCreate,
-    ) -> Result<Value> {
-        self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
-            let hash = desktop::digest(&request)?;
-            {
-                let state = engine.task_modes.state.lock().await;
-                if let Some(result) = receipt(&state, &owner, "create", &request.request_id, &hash)? { return Ok(result); }
-            }
-            if !engine.accepting_work() { return Err(Error::Closed); }
-            if request.objective.trim().is_empty() || request.objective.chars().count() > 4000 {
-                return Err(invalid("objective must contain 1..4000 characters"));
-            }
-            if request.token_budget == Some(0)
-                || request.max_turns.is_some_and(|n| n == 0 || (engine.limits.goals.max_turns > 0 && n > engine.limits.goals.max_turns))
-                || request.max_active_seconds.is_some_and(|n| n == 0 || tokio::time::Instant::now().checked_add(Duration::from_secs(n)).is_none() || (engine.limits.goals.max_active_seconds > 0 && n > engine.limits.goals.max_active_seconds)) {
-                return Err(invalid("task budgets exceed deployment limits"));
-            }
-            if request.mode != TaskMode::Background && request.thread_id.is_none() {
-                return Err(invalid("foreground and scheduled tasks require threadId"));
-            }
-            if (request.mode == TaskMode::Scheduled) != (request.schedule.is_some() || request.schedule_v2.is_some())
-                || (request.schedule.is_some() && request.schedule_v2.is_some())
-                || request.schedule.as_ref().is_some_and(|s| s.at < 0 || s.interval_seconds.is_some_and(|n| !(1..=31_536_000).contains(&n))) {
-                return Err(invalid("scheduled tasks require a UTC timestamp and optional intervalSeconds in 1..31536000"));
-            }
-            let target = match &request.thread_id {
-                Some(id) => Some(engine.cell(id).await?),
-                None => None,
-            };
-            // 后台 Run 不依赖在线客户端。与换表同序持有 Thread → Tasks，直到 Run 已持久预留该 Thread。
-            let _background = if let Some(cell) = &target {
-                let state = cell.state.lock().await;
-                if state.thread.parent_thread_id.is_some() || state.thread.goal_owner.is_some() { return Err(invalid("task binding requires a root Thread")); }
-                if request.mode == TaskMode::Background {
-                    require_server_owned_tools(&state.thread)?;
-                    Some(state)
-                } else { None }
-            } else { None };
-            if request.mode == TaskMode::Background && request.interaction_mode == Some(InteractionMode::Interactive) { return Err(invalid("detached tasks require asynchronous or headless interactions")); }
-            if request.mode != TaskMode::Scheduled && (request.delivery.is_some() || request.model.is_some() || request.parameters.is_some()) {
-                return Err(invalid("delivery and model apply only to scheduled tasks"));
-            }
-            if request.parameters.is_some() && request.model.is_none() { return Err(invalid("parameters require a model")); }
-            if let Some(model) = &request.model {
-                engine.resolve_config(None, Some(model.clone()), request.parameters.clone().unwrap_or_default(), 1)?;
-            }
-            engine.validate_schedule_source(&owner, &request).await?;
-            let captured_now = engine.schedule_now();
-            let schedule_v2 = request.schedule_v2.clone().map(|input| schedule::resolve(input, captured_now)).transpose()?;
-            let next_run_at = if let Some(value) = &schedule_v2 { Some(schedule::Plan::versioned(value)?.first(captured_now, false)?) } else { request.schedule.as_ref().map(|s|s.at) };
-            {
-                let state = engine.task_modes.state.lock().await;
-                if let Some(result) = receipt(&state, &owner, "create", &request.request_id, &hash)? { return Ok(result); }
-                if state.total_task_count() >= MAX_TASKS { return Err(Error::Exhausted("task capacity reached".into())); }
-            }
-            if request.mode == TaskMode::Scheduled
-                && let Some(host) = engine.schedule_create_host(&owner).await {
-                    let mut prepare = json!({"intent":"create", "requestId":request.request_id, "requestDigest":hash, "threadId":request.thread_id});
-                    if let Some(source) = &request.source_thread_id { prepare["sourceThreadId"] = json!(source); }
-                    host.prepare_schedule(prepare, engine.shutdown.child_token()).await.map_err(invalid)?;
-                    if !engine.host_current(&host).await { return Err(Error::Closed); }
-                }
-            let mut state = engine.task_modes.state.lock().await;
-            if let Some(result) = receipt(&state, &owner, "create", &request.request_id, &hash)? { return Ok(result); }
-            let mut candidate = state.clone();
-            let task = Task {
-                source_thread_id: request.source_thread_id, deleted_at: None,
-                delivery: request.delivery.unwrap_or_default(), model: request.model, parameters: request.parameters,
-                run_count: 0, archived_run_count: 0, runs_complete: true,
-                skipped_runs: 0, last_skipped_at: None,
-                id: id(), revision: 1, channel_sequence: 0, owner: owner.clone(), mode: request.mode,
-                interaction_mode: if request.mode == TaskMode::Scheduled { InteractionMode::Interactive } else { request.interaction_mode.unwrap_or(match request.mode {
-                    TaskMode::Foreground => InteractionMode::Interactive,
-                    TaskMode::Background => InteractionMode::Asynchronous,
-                    TaskMode::Scheduled => InteractionMode::Interactive,
-                }) }, objective: request.objective, thread_id: request.thread_id.clone(),
-                next_run_at, schedule: request.schedule, schedule_v2, last_trigger_decision: None,
-                paused: false, cancelled: false, token_budget: request.token_budget,
-                max_turns: request.max_turns, max_active_seconds: request.max_active_seconds,
-                runs: if request.mode == TaskMode::Scheduled { vec![] } else { vec![new_run(request.thread_id, now())] },
-                messages: vec![],
-            };
-            let result = summary(&task);
-            let task_id = task.id.clone();
-            candidate.tasks.insert(task_id.clone(), task);
-            remember(&mut candidate, owner, "create", request.request_id, hash, result.clone());
-            engine.save_tasks(&mut state, candidate, &task_id,true).await?;
-            drop(state);
-            engine.start_task_scheduler();
-            engine.wake_tasks();
-            Ok(result)
-        }).await
-    }
-
     pub async fn task_update(
         self: &Arc<Self>,
         owner: String,
@@ -937,7 +844,7 @@ impl Engine {
             None
         };
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
+            let mut admission = engine.desktop.lifecycle.gate.lock().await;
             let hash = desktop::digest(&request)?;
             let mut state = engine.task_modes.state.lock().await;
             if let Some(value) = receipt(&state, &owner, &action, &request.request_id, &hash)? {
@@ -1018,53 +925,23 @@ impl Engine {
                         && let (Some(thread_id), Some(goal_id)) =
                             (run.thread_id.clone(), run.goal_id.clone())
                     {
-                        // 遵守全局锁顺序（cell.state 先于 task_modes.state），释放 task 锁后再读 Goal 与预算。
+                        // 慢会话或冷加载不能独占全局门。恢复只能提交给原 Run、Thread 和 Goal。
                         drop(state);
-                        let cell = engine.cell(&thread_id).await.map_err(|e| match e {
+                        drop(admission);
+                        let cell = engine.raw_cell(&thread_id).await.map_err(|e| match e {
                             Error::NotFound => Error::Conflict,
                             other => other,
                         })?;
-                        let goal = {
-                            let guard = cell.state.lock().await;
-                            let mut thread = guard.thread.clone();
-                            engine.refresh_goal_usage(&mut thread);
-                            let Some(goal) = thread.goals.goal.filter(|g| g.id == goal_id) else {
-                                return Err(Error::Conflict);
-                            };
-                            if goal.status == GoalStatus::Completed
-                                || guard.active.is_some()
-                                || guard.compacting
-                                || goal.status == GoalStatus::Active
-                            {
-                                return Err(Error::Conflict);
-                            }
-                            if goal
-                                .max_turns
-                                .is_some_and(|limit| goal.usage.turns_started >= limit)
-                                || goal.max_active_seconds.is_some_and(|limit| {
-                                    goal.usage.time_used_seconds >= limit as f64
-                                })
-                                || goal.token_budget.is_some_and(|n| {
-                                    goal.usage
-                                        .tokens_used
-                                        .saturating_add(goal.usage.reserved_tokens)
-                                        >= n
-                                })
-                            {
-                                return Err(invalid(
-                                    "increase exhausted goal budget before resuming",
-                                ));
-                            }
-                            goal
-                        };
-                        engine
-                            .validate_task_goal_budget(&goal.id, goal.token_budget)
-                            .await?;
+                        let (next_admission, guard) = engine.turn_admission(&cell).await;
+                        admission = next_admission;
                         state = engine.task_modes.state.lock().await;
                         if let Some(value) =
                             receipt(&state, &owner, &action, &request.request_id, &hash)?
                         {
                             return Ok(value);
+                        }
+                        if !engine.accepting_work() {
+                            return Err(Error::Closed);
                         }
                         candidate = state.clone();
                         let task = candidate
@@ -1083,6 +960,8 @@ impl Engine {
                         }
                         let run = task.runs.last_mut().ok_or(Error::Conflict)?;
                         if task.mode != TaskMode::Scheduled
+                            || run.thread_id.as_deref() != Some(thread_id.as_str())
+                            || run.goal_id.as_deref() != Some(goal_id.as_str())
                             || run.status.terminal()
                             || matches!(
                                 run.reason.as_deref(),
@@ -1092,6 +971,35 @@ impl Engine {
                         {
                             return Err(Error::Conflict);
                         }
+                        cell.ensure_unarchived(&guard)?;
+                        let mut thread = guard.thread.clone();
+                        engine.refresh_goal_usage(&mut thread);
+                        let Some(goal) = thread.goals.goal.filter(|g| g.id == goal_id) else {
+                            return Err(Error::Conflict);
+                        };
+                        if goal.status == GoalStatus::Completed
+                            || guard.active.is_some()
+                            || guard.compacting
+                            || goal.status == GoalStatus::Active
+                        {
+                            return Err(Error::Conflict);
+                        }
+                        if goal
+                            .max_turns
+                            .is_some_and(|limit| goal.usage.turns_started >= limit)
+                            || goal
+                                .max_active_seconds
+                                .is_some_and(|limit| goal.usage.time_used_seconds >= limit as f64)
+                            || goal.token_budget.is_some_and(|n| {
+                                goal.usage
+                                    .tokens_used
+                                    .saturating_add(goal.usage.reserved_tokens)
+                                    >= n
+                            })
+                        {
+                            return Err(invalid("increase exhausted goal budget before resuming"));
+                        }
+                        Self::validate_task_goal_budget_in(&state, &goal.id, goal.token_budget)?;
                         run.reason = Some("resumeRequested".into());
                     } else if action == "resumeRun" && run.goal_id.is_none() {
                         run.status = RunStatus::Queued;
@@ -1134,6 +1042,7 @@ impl Engine {
                 .save_tasks(&mut state, candidate, &request.task_id, false)
                 .await?;
             drop(state);
+            drop(admission);
             engine.start_task_scheduler();
             engine.wake_tasks();
             Ok(result)
@@ -1173,8 +1082,8 @@ impl Engine {
                 format!("task-run-{}", r.id) == request_id || r.goal_id.as_deref() == Some(&goal.id)
             })
         });
-        if !matched && state.total_task_count() >= MAX_TASKS {
-            return Err(Error::Exhausted("task capacity reached".into()));
+        if !matched {
+            self.check_task_capacity(&state, false)?;
         }
         drop(state);
         if scheduled_run {
@@ -1278,9 +1187,7 @@ impl Engine {
             run.started_at.get_or_insert(now());
             (task_id, run.id.clone())
         } else {
-            if candidate.total_task_count() >= MAX_TASKS {
-                return Err(Error::Exhausted("task capacity reached".into()));
-            }
+            self.check_task_capacity(&candidate, false)?;
             let task_id = goal.id.clone();
             let run_id = id();
             let mut run = new_run(Some(goal.thread_id.clone()), now());
@@ -1400,7 +1307,9 @@ impl Engine {
                             | RunStatus::Running
                             | RunStatus::WaitingForInput
                             | RunStatus::WaitingForAgents
-                    )
+                    ) || (!t.cancelled
+                        && !r.status.terminal()
+                        && r.reason.as_deref() == Some("resumeRequested"))
                 });
                 match t.mode {
                     // Future triggers are durable configuration. Drain closes
@@ -1568,6 +1477,14 @@ impl Engine {
         requested: Option<u64>,
     ) -> Result<()> {
         let state = self.task_modes.state.lock().await;
+        Self::validate_task_goal_budget_in(&state, goal_id, requested)
+    }
+
+    fn validate_task_goal_budget_in(
+        state: &Snapshot,
+        goal_id: &str,
+        requested: Option<u64>,
+    ) -> Result<()> {
         let hot = state.tasks.values().find_map(|t| {
             t.runs
                 .iter()

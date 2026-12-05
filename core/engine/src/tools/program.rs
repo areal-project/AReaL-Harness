@@ -2,14 +2,53 @@
 use super::registry::RegisteredTool;
 use super::*;
 use std::time::Instant;
+mod batch;
 mod js;
 
 const PROGRAM_DESCRIPTION: &str = include_str!("program/description.md");
 
 const MAX_CALLS: usize = 64;
+const JS_READ_BATCH: &str = "\0readBatch";
 const MAX_CODE: usize = 64 * 1024;
 const MAX_TEXT: usize = 1024 * 1024;
 const RECEIPT_RESERVE: usize = 96 * 1024;
+
+#[derive(Clone, Default)]
+pub(super) struct CallBudget(Arc<std::sync::atomic::AtomicUsize>);
+
+impl CallBudget {
+    fn limit_error() -> rt::Error {
+        error(
+            rt::ErrorCode::ResourceExhausted,
+            "program native call limit exhausted",
+        )
+    }
+    pub(super) fn reserve(&self, count: usize) -> rt::Result<()> {
+        self.reserve_with_room(count, count)
+    }
+    fn reserve_with_room(&self, charge: usize, needed: usize) -> rt::Result<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        debug_assert!(charge <= needed);
+        // 整批只有一个准入点；首次超限后不再受理同一程序的后续请求。
+        let previous = self.0.fetch_update(Relaxed, Relaxed, |used| {
+            (used <= MAX_CALLS).then(|| {
+                if needed <= MAX_CALLS - used {
+                    used + charge
+                } else {
+                    MAX_CALLS + 1
+                }
+            })
+        });
+        if previous.is_ok_and(|used| needed <= MAX_CALLS - used) {
+            Ok(())
+        } else {
+            Err(Self::limit_error())
+        }
+    }
+    fn exceeded(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) > MAX_CALLS
+    }
+}
 
 pub(super) fn definition() -> areal_protocol::ToolDefinition {
     areal_protocol::ToolDefinition {
@@ -106,7 +145,7 @@ fn child_receipts(items: &[Item], parent: &str) -> Vec<Value> {
         .filter_map(receipt).collect()
 }
 
-fn selected_observation(part: &mut Value, items: &[Item], parent: &str) {
+fn selected_observation(part: &mut Value, items: &[Item], parent: &str, handles: Option<&Handles>) {
     // WeakMap 来源还需对照权威子调用；被程序修改或自行拼接的对象不是原始观察。
     let native_id = part.as_object_mut().and_then(|p| p.remove("nativeItemId"));
     let Some(native_id) = native_id.and_then(|v| v.as_str().map(str::to_owned)) else {
@@ -127,6 +166,13 @@ fn selected_observation(part: &mut Value, items: &[Item], parent: &str) {
         js_observation_equal(selected, &json!({"itemId":native_id,"data":child["data"]}))
     }) {
         return;
+    }
+    part["nativeTool"] = json!(tool);
+    if child["data"]["requestedOutputView"] == "auto"
+        && let Some(pid) = child["data"]["processId"].as_str()
+        && let Some(argv) = handles.and_then(|h| h.process_commands.get(h.processes.get(pid)?))
+    {
+        part["nativeArgv"] = json!(argv);
     }
     if let Some(key) = results::observation_key(tool, &child["data"]) {
         part["nativeObservationKey"] = json!(key);
@@ -379,7 +425,10 @@ impl Engine {
             });
             let mut fatal = None;
             let mut executed = 0;
-            let mut reserved_calls = 0usize;
+            let budget = invocation
+                .program_budget
+                .as_ref()
+                .expect("program owns its call budget");
             let mut output = js::Output::default();
             loop {
                 let request = tokio::select! {
@@ -393,13 +442,38 @@ impl Engine {
                     arguments,
                     reply,
                 } = request;
-                // 批量入口的叶子也计入程序上限，不能通过容器扩大执行预算。
-                let work = 1 + if name == "edit_files" {
-                    arguments["files"].as_array().map_or(0, Vec::len)
-                } else {
-                    0
-                };
-                if !allowed.contains(&name) || reserved_calls.saturating_add(work) > MAX_CALLS {
+                if name == JS_READ_BATCH {
+                    let value = self
+                        .run_program_reads(
+                            invocation,
+                            &allowed,
+                            arguments,
+                            &cancel,
+                            deadline,
+                            (&mut remaining, budget),
+                        )
+                        .await;
+                    match value {
+                        Ok(results) => {
+                            executed += results.len();
+                            if reply.send(Ok(Value::Array(results))).is_err() {
+                                fatal = Some(error(
+                                    rt::ErrorCode::InvalidArgument,
+                                    "program stopped before observing batch results; effects retained",
+                                ));
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            fatal = Some(e);
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                // 文件批次至少含一项；连一项都放不下时不启动父 hook。实际叶子数在改写、校验后预留。
+                let minimum = if name == "edit_files" { 2 } else { 1 };
+                if !allowed.contains(&name) || budget.reserve_with_room(1, minimum).is_err() {
                     fatal = Some(error(
                         rt::ErrorCode::ResourceExhausted,
                         "program tool is unavailable or call limit exhausted",
@@ -407,7 +481,6 @@ impl Engine {
                     let _ = reply.send(Err("program dispatch stopped".into()));
                     break;
                 }
-                reserved_calls += work;
                 let call = ToolCall {
                     id: id(),
                     name,
@@ -438,6 +511,10 @@ impl Engine {
                     ));
                     break;
                 }
+                if budget.exceeded() {
+                    fatal = Some(CallBudget::limit_error());
+                    break;
+                }
                 if reply.send(Ok(value)).is_err() {
                     fatal = Some(error(
                         rt::ErrorCode::InvalidArgument,
@@ -454,6 +531,7 @@ impl Engine {
             }
             let state = invocation.cell.state.lock().await;
             let items = &state.thread.turns.last().unwrap().items;
+            let handles = state.active.as_ref().map(|a| &a.handles);
             let receipts = child_receipts(items, &invocation.call.id);
             let mut content = vec![program_receipt(
                 executed,
@@ -471,7 +549,7 @@ impl Engine {
                             "program selected output exceeds limit",
                         ));
                     }
-                    selected_observation(&mut part, items, &invocation.call.id);
+                    selected_observation(&mut part, items, &invocation.call.id, handles);
                     content.push(part);
                 } else if part["type"] == "programImage" {
                     let original = items
@@ -523,6 +601,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_batches_cannot_split_the_last_program_reservation() {
+        let budget = CallBudget::default();
+        budget.reserve(MAX_CALLS - 3).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let result = std::thread::scope(|threads| {
+            let acquire = || {
+                start.wait();
+                budget.reserve(2).is_ok()
+            };
+            let a = threads.spawn(acquire);
+            let b = threads.spawn(acquire);
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(result.into_iter().filter(|ok| *ok).count(), 1);
+        assert!(budget.reserve(1).is_err());
+        let no_room_for_edit = CallBudget::default();
+        no_room_for_edit.reserve(MAX_CALLS - 1).unwrap();
+        assert!(no_room_for_edit.reserve_with_room(1, 2).is_err());
+        let independent = CallBudget::default();
+        independent.reserve(MAX_CALLS).unwrap();
+        assert!(!independent.exceeded());
+        assert!(independent.reserve(1).is_err());
+    }
+
+    #[test]
     fn empty_arguments_do_not_relax_native_schema_requirements() {
         let registry = registry::Registry::new(true, &ToolExtensions::default()).unwrap();
         assert!(
@@ -556,7 +659,7 @@ mod tests {
         displayed["mtimeNs"] = json!(1789799245140574000_i64);
         let original = json!({"type":"inputText","nativeItemId":"child","text":json!({"itemId":"child","data":displayed}).to_string()});
         let mut part = original.clone();
-        selected_observation(&mut part, std::slice::from_ref(&item), "parent");
+        selected_observation(&mut part, std::slice::from_ref(&item), "parent", None);
         assert!(part["nativeObservationKey"].is_string());
         assert!(part.get("nativeItemId").is_none());
         for mode in [
@@ -581,7 +684,7 @@ mod tests {
                 "failed" => { if let Item::DynamicToolCall { success, .. } = &mut child { *success = Some(false); } },
                 _ => unreachable!(),
             }
-            selected_observation(&mut part, &[child], parent);
+            selected_observation(&mut part, &[child], parent, None);
             assert!(part.get("nativeObservationKey").is_none(), "{mode}");
             assert!(part.get("nativeItemId").is_none());
         }

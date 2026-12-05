@@ -78,7 +78,7 @@ fn validate_process_admission(
         && state
             .active
             .as_ref()
-            .is_none_or(|active| active.cancel.is_cancelled())
+            .is_none_or(|active| active.sealed || active.cancel.is_cancelled())
     {
         return Err(Error::Conflict);
     }
@@ -195,12 +195,14 @@ impl Engine {
                 _=engine.shutdown.cancelled()=>return Err(Error::Closed),
                 guard=engine.workspace_gate.clone().read_owned()=>guard,
             };
-            let admission = engine.desktop.lifecycle.gate.lock().await;
             if !engine.accepting_work(){return Err(Error::Closed);}
             let runtime=engine.runtime.as_ref().ok_or_else(||invalid("Runtime is not configured"))?;
             let cell=engine.cell(&request.thread_id).await?;
             if cell.state.lock().await.thread.is_read_only_side() { return Err(invalid("SIDE_POLICY_VIOLATION")); }
             let _resources=cell.resource_gate.lock().await;
+            if cell.archiving.load(Ordering::Acquire) || cell.state.lock().await.thread.desktop.as_ref().is_some_and(|d|d.archived) {
+                return Err(Error::Conflict);
+            }
             if request.lifetime=="connection" && connection.as_ref().is_some_and(|lease|lease.closed.is_cancelled()) { return Err(Error::Closed); }
             let hash=digest(&request)?;
             let cwd=crate::tools::workspace_uri(&request.cwd,&runtime.workspace).map_err(invalid)?;
@@ -217,8 +219,10 @@ impl Engine {
             if request.timeout_ms.is_some_and(|timeout|timeout>parent.limits.wall_time_ms){
                 return Err(invalid(format!("timeoutMs exceeds {} process parent wallTimeMs ({})",request.lifetime,parent.limits.wall_time_ms)));
             }
+            // 查询 Runtime 时不持全局门。归档先取得同一资源门；排空则在此最终准入点重验。
+            let (admission, mut state) = engine.turn_admission(&cell).await;
+            if !engine.accepting_work(){return Err(Error::Closed);}
             let record={
-                let mut state=cell.state.lock().await;
                 // Scope 查询期间 Turn 可以取消或更换；以当前状态重新检查准入，不回写旧快照。
                 if let Some(result)=validate_process_admission(&state,&identity,&request,&hash,concurrent_writes)?{return Ok(result);}
                 if process_admission_version(&state)!=version{return Err(Error::Conflict);}
@@ -231,6 +235,7 @@ impl Engine {
                 engine.persist(&candidate).await?;state.thread=candidate;
                 record
             };
+            drop(state);
             drop(admission);
             let result=async{
                 let scope=runtime.client.create_scope(rt::CreateScope{operation_id:record.scope_operation_id.clone(),parent_scope_id:parent.scope_id,owner:rt::Owner{task_id:request.thread_id.clone(),plugin_instance_id:None},permissions,limits:rt::LimitRequest::default()}).await;

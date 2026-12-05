@@ -93,16 +93,17 @@ impl Workspace {
     }
     pub fn resolve(&self, uri: &str) -> Result<PathBuf> {
         let (root, relative) = self.relative(uri)?;
-        let path = root
-            .join(relative)
-            .canonicalize()
-            .map_err(|error| match error.kind() {
+        let path = root.join(relative).canonicalize().map_err(|error| {
+            // URI 可能是 Core 从用户的目录别名解析出的宿主路径；审批前的回执不能回显它。
+            match error.kind() {
                 std::io::ErrorKind::NotFound => {
-                    Error::new(ErrorCode::NotFound, "workspace path does not exist")
+                    Error::new(ErrorCode::NotFound, "workspace directory not found; use an existing parent directory when creating or checking a child path")
                 }
+                std::io::ErrorKind::NotADirectory => Error::new(ErrorCode::NotFound, "a parent component is not a directory"),
                 std::io::ErrorKind::PermissionDenied => denied("workspace path access denied"),
-                _ => invalid("cannot resolve workspace path"),
-            })?;
+                _ => invalid("cannot resolve workspace directory; check that the path is accessible"),
+            }
+        })?;
         if !path.starts_with(root) {
             return Err(denied("resolved path escapes the configured workspace"));
         }
@@ -177,18 +178,24 @@ impl Workspace {
         }
         let mut roots = Vec::new();
         for (index, uri) in requested.iter().enumerate() {
-            let locate = |mut error: Error| {
-                error.details = Some(
-                    serde_json::json!({"reason":"PERMISSION_ROOT", "rootField":field, "rootIndex":index}),
-                );
-                error
-            };
-            let path = self.resolve(uri).map_err(locate)?;
-            if !within(&path, parent) {
-                return Err(locate(denied(
-                    "child permissions exceed parent permissions",
-                )));
-            }
+            let path = self
+                .resolve(uri)
+                .and_then(|path| {
+                    if within(&path, parent) {
+                        Ok(path)
+                    } else {
+                        Err(denied("child permissions exceed parent permissions"))
+                    }
+                })
+                .map_err(|mut error| {
+                    // 索引只对应当前 Runtime 请求；调用方可定位自己的输入，而不必接收解析后的宿主路径。
+                    let details = error.details.get_or_insert_with(|| serde_json::json!({}));
+                    details["reason"] = serde_json::json!("PERMISSION_ROOT");
+                    details["rootField"] = serde_json::json!(field);
+                    details["rootIndex"] = serde_json::json!(index);
+                    details["permissionRoot"] = serde_json::json!({"field":field,"index":index});
+                    error
+                })?;
             if !roots.contains(&path) {
                 roots.push(path);
             }
@@ -305,5 +312,61 @@ mod scratch_tests {
         std::fs::rename(&scratch, &old).unwrap();
         std::fs::create_dir(&scratch).unwrap();
         assert!(w.validate().is_err());
+    }
+
+    #[test]
+    fn invalid_permission_roots_report_position_without_exposing_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("private-repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("private-file.txt"), "fixture").unwrap();
+        let mut w = Workspace::new(&repo).unwrap();
+        w.full_access = true;
+
+        let root_uri = if cfg!(unix) {
+            format!("workspace://host{}", w.root.display())
+        } else {
+            "workspace://repo".to_owned()
+        };
+        let parent_hint = "existing parent directory";
+        for (field, uri, code, hint) in [
+            (
+                "readRoots",
+                format!("{root_uri}/private-missing"),
+                ErrorCode::NotFound,
+                parent_hint,
+            ),
+            (
+                "writeRoots",
+                "workspace://repo/private-file.txt".to_owned(),
+                ErrorCode::InvalidArgument,
+                "must be directories",
+            ),
+            #[cfg(unix)]
+            (
+                "readRoots",
+                format!("{root_uri}/private-file.txt/child"),
+                ErrorCode::NotFound,
+                "a parent component is not a directory",
+            ),
+        ] {
+            let error = w
+                .roots(
+                    field,
+                    &Some(vec!["workspace://repo".into(), uri]),
+                    std::slice::from_ref(&w.root),
+                )
+                .unwrap_err();
+            assert_eq!(error.code, code);
+            assert_eq!(
+                error.details.as_ref().unwrap()["permissionRoot"],
+                serde_json::json!({"field":field,"index":1})
+            );
+            assert!(error.message.contains(hint), "{error}");
+            assert_eq!(error.message.contains(parent_hint), hint == parent_hint);
+            let public_error = serde_json::to_string(&error).unwrap();
+            assert!(!public_error.contains("workspace://"), "{error}");
+            assert!(!public_error.contains("private-"), "{error}");
+        }
     }
 }

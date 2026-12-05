@@ -471,7 +471,7 @@ pub struct TaskRun {
     pub wait_requested: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskWorker {
     #[serde(default, skip_serializing_if = "String::is_empty")]

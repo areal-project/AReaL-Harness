@@ -323,7 +323,7 @@ impl Engine {
             ..Default::default()
         };
         worker
-            .create_inner(cwd, None, None, vec![], None, Some(data), false)
+            .create_inner(cwd, None, None, vec![], None, Some(data))
             .await
             .map(|(t, _)| t)
     }
@@ -387,7 +387,7 @@ impl Engine {
                 json!({"thread":thread,"turn":turn,"threadId":thread.id,"turnId":turn.id,"configuration":turn.configuration.as_ref().map(|c|json!({"revision":c.revision,"profile":c.profile.as_ref().map(|p|json!({"id":p.id,"revision":p.revision})),"model":c.model,"readOnly":c.read_only}))}),
             );
         }
-        let mut state = cell.state.lock().await;
+        let state = cell.state.lock().await;
         let active = state
             .active
             .as_ref()
@@ -399,7 +399,7 @@ impl Engine {
             })
             .ok_or(Error::Conflict)?;
         if cell.depth >= self.limits.max_agent_depth
-            || active.children.len() + active.isolated_children >= self.limits.max_children_per_turn
+            || active.child_count() >= self.limits.max_children_per_turn
         {
             return Err(Error::Exhausted(
                 "agent depth or parent Turn child limit reached".into(),
@@ -417,6 +417,7 @@ impl Engine {
             ));
         }
         let owner = format!("{}/{}", state.thread.id, active.id);
+        let turn_id = active.id.clone();
         let cancel = active.cancel.clone();
         let writes = request.writes.clone().ok_or_else(|| {
             invalid("isolatedWrite requires exact writes within Workgroup policy")
@@ -455,7 +456,6 @@ impl Engine {
                 append_instructions: configuration.options.append_instructions,
             }),
         };
-        state.active.as_mut().unwrap().isolated_children += 1;
         drop(state);
         let request = crate::workgroup::service::Start {
             request_id: id(),
@@ -466,18 +466,35 @@ impl Engine {
             workers: Some(1),
             admission: crate::workgroup::Admission::Fixed,
         };
-        let _workspace = self.workspace_snapshot_guard(&cancel).await?;
+        let service = self.workgroups().map_err(invalid)?.clone();
+        service.validate_start(&request).map_err(invalid)?;
         let result = self
-            .workgroups()
-            .map_err(invalid)?
-            .start_with_goal(
-                owner.clone(),
-                request,
-                cancel,
-                self.goal_for_owner(&owner).await,
-            )
-            .await
-            .map_err(invalid)?;
+            .mutate(move |engine| async move {
+                let budget = engine.goal_for_owner(&owner).await;
+                let workspace = engine.workspace_snapshot_guard(&cancel).await?;
+                {
+                    let mut state = cell.state.lock().await;
+                    let active = state
+                        .active
+                        .as_mut()
+                        .filter(|a| a.id == turn_id && !a.sealed && !a.cancel.is_cancelled())
+                        .ok_or(Error::Conflict)?;
+                    if active.child_count() >= engine.limits.max_children_per_turn {
+                        return Err(Error::Exhausted("parent Turn child limit reached".into()));
+                    }
+                    active.isolated_children += 1;
+                }
+                let result = engine
+                    .admit_workgroup(&service, owner, request, cancel, budget, workspace)
+                    .await;
+                if result.as_ref().is_err_and(|error| {
+                    error.is::<crate::workgroup::service::WorkgroupNotStarted>()
+                }) {
+                    cell.release_unstarted_isolated_child(&turn_id).await;
+                }
+                result.map_err(invalid)
+            })
+            .await?;
         Ok(
             json!({"agentId":format!("workgroup:{}",result["id"].as_str().unwrap()),"workspaceMode":"isolatedWrite","workgroup":crate::workgroup::tools::summary(&result)}),
         )

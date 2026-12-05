@@ -1046,6 +1046,8 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
             (RequestPurpose::Summary, None, "low", 4096),
             (RequestPurpose::Summary, Some(512), "low", 512),
             (RequestPurpose::PermissionReview, Some(2048), "low", 2048),
+            (RequestPurpose::PermissionReview, Some(97), "low", 97),
+            (RequestPurpose::PromptPrediction, Some(63), "low", 63),
             (RequestPurpose::Solve, None, "high", 32000),
         ] {
             let events = model
@@ -1069,8 +1071,171 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
             assert_eq!(actual_effort, effort);
             assert_eq!(actual_output, output);
         }
+        // 未显式配置摘要上限时首次沿用 min(max_output_tokens, 16384) 保护摘要输入空间；显式配置 >16k 时直接突破 16384，且始终受 Goal cap 约束。
+        for (max_out, summary_out, expected_cap, expected_wire, goal_cap) in [
+            (Some(32768), None, 16384, 16384, None),
+            (Some(16384), Some(32768), 32768, 32768, None),
+            (Some(32768), Some(49152), 49152, 1024, Some(1024)),
+        ] {
+            let large_summary = HttpModel::with_protocol(
+                format!("http://{address}/"),
+                "fixture".into(),
+                None,
+                protocol,
+            )
+            .unwrap()
+            .with_options(ModelOptions {
+                max_output_tokens: max_out,
+                summary_max_output_tokens: summary_out,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(
+                large_summary.capabilities().summary_output_tokens,
+                Some(expected_cap)
+            );
+            let events = large_summary
+                .chat_limited(
+                    vec![Message::text("user", "work")],
+                    vec![],
+                    RequestPurpose::Summary,
+                    goal_cap,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            assert!(events.iter().all(Result::is_ok));
+            let request = rx.recv().await.unwrap();
+            let actual_output = match protocol {
+                ModelProtocol::ChatCompletions => &request["max_completion_tokens"],
+                ModelProtocol::Responses => &request["max_output_tokens"],
+            };
+            assert_eq!(actual_output, expected_wire);
+        }
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn rejected_review_tools_never_dispatch_and_only_terminal_usage_settles() {
+    use areal_engine::model::{Message, Model, ModelEvent, RequestPurpose};
+    use futures_util::StreamExt;
+    for (protocol, variant) in [
+        (ModelProtocol::ChatCompletions, "tool_calls"),
+        (ModelProtocol::ChatCompletions, "function_call"),
+        (ModelProtocol::ChatCompletions, "content_filter"),
+        (ModelProtocol::ChatCompletions, "intermediate_usage"),
+        (ModelProtocol::Responses, "item"),
+        (ModelProtocol::Responses, "partial_image"),
+    ] {
+        for complete in [true, false] {
+            let call = json!({"type":"function_call","id":"item","call_id":"unused","name":"unused","arguments":"{}"});
+            let (first, terminal) = match protocol {
+                ModelProtocol::ChatCompletions if variant == "intermediate_usage" => (
+                    json!({"choices":[{"index":0,"delta":{"content":"x".repeat(4097)}}],
+                        "usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    vec![json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})],
+                ),
+                ModelProtocol::ChatCompletions if variant == "content_filter" => (
+                    json!({"choices":[{"index":0,"delta":{"content":"review text"}}]}),
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}),
+                        json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    ],
+                ),
+                ModelProtocol::ChatCompletions if variant == "function_call" => (
+                    json!({"choices":[{"index":0,"delta":{"function_call":{"name":"unused","arguments":"{}"}}}]}),
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"function_call"}],
+                        "usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    ],
+                ),
+                ModelProtocol::ChatCompletions => (
+                    json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"unused","type":"function","function":{"name":"unused","arguments":"{}"}}]}}]}),
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+                        json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    ],
+                ),
+                ModelProtocol::Responses if variant == "partial_image" => (
+                    json!({"type":"response.image_generation_call.partial_image","partial_image_b64":"AA=="}),
+                    vec![
+                        json!({"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":7,"output_tokens":3}}}),
+                    ],
+                ),
+                ModelProtocol::Responses => (
+                    json!({"type":"response.output_item.done","output_index":0,"item":call}),
+                    vec![
+                        json!({"type":"response.completed","response":{"status":"completed","output":[call],"usage":{"input_tokens":7,"output_tokens":3}}}),
+                    ],
+                ),
+            };
+            let mut wire = format!("data: {first}\n\n");
+            if complete {
+                for event in terminal {
+                    wire.push_str(&format!("data: {event}\n\n"));
+                }
+                wire.push_str("data: [DONE]\n\n");
+            }
+            let app = Router::new().route(
+                "/",
+                post(move |Json(request): Json<Value>| {
+                    let wire = wire.clone();
+                    async move {
+                        assert!(request.get("tools").is_none());
+                        ([("content-type", "text/event-stream")], wire)
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let dir = tempfile::tempdir().unwrap();
+            let model = HttpModel::with_protocol(
+                format!("http://{address}/"),
+                "fixture".into(),
+                None,
+                protocol,
+            )
+            .unwrap()
+            .with_audit_directory(dir.path().into());
+            let events = model
+                .chat_for(
+                    vec![Message::text("user", "review")],
+                    vec![],
+                    RequestPurpose::PermissionReview,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            let complete_text = variant == "intermediate_usage" && complete;
+            assert_eq!(events.iter().all(Result::is_ok), complete_text);
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e, Ok(ModelEvent::ToolCall(_))))
+            );
+            assert_eq!(events.iter().filter(|e| matches!(e, Ok(ModelEvent::Usage(u)) if (u.input_tokens,u.output_tokens)==(7,3))).count(), usize::from(complete || variant == "intermediate_usage"), "{protocol:?}, {variant}, complete={complete}");
+            let audit: Value = serde_json::from_str(
+                std::fs::read_to_string(dir.path().join("requests.jsonl"))
+                    .unwrap()
+                    .trim(),
+            )
+            .unwrap();
+            assert_eq!(
+                audit["outcome"],
+                if complete_text { "completed" } else { "failed" }
+            );
+            assert_eq!(
+                audit["finalUsageConfirmed"],
+                complete && variant != "intermediate_usage"
+            );
+            server.abort();
+            let _ = server.await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -2189,4 +2354,533 @@ async fn partial_responses_tool_recovery_keeps_usage_and_never_executes_partial_
     engine.shutdown().await;
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn unified_error_taxonomy_prioritizes_permanent_codes_recovers_bad_gateway_and_classifies_bad_sse_json()
+ {
+    use areal_config::NetworkRetryMode;
+    use areal_engine::model::ModelOptions;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    async fn run_http_solve(
+        retry_mode: NetworkRetryMode,
+        handler: impl Fn(usize) -> (u16, &'static str, String) + Send + Sync + 'static,
+    ) -> (usize, areal_protocol::Turn) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen = seen.clone();
+                let mut io = BufReader::new(socket);
+                let mut len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    let n = io.read_line(&mut line).await.unwrap();
+                    if n == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.eq_ignore_ascii_case("content-length")
+                    {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+                let mut req_body = vec![0u8; len];
+                io.read_exact(&mut req_body).await.unwrap();
+                let attempt = seen.fetch_add(1, Ordering::SeqCst);
+                let (status, content_type, body) = handler(attempt);
+                let wire = format!(
+                    "HTTP/1.1 {status} FIXTURE\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = io.get_mut().write_all(wire.as_bytes()).await;
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let model = HttpModel::with_protocol(
+            endpoint,
+            "fixture".into(),
+            None,
+            ModelProtocol::ChatCompletions,
+        )
+        .unwrap();
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(SolveOnlyHttpModel(model)),
+            Limits {
+                network_retry_mode: retry_mode,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = engine
+            .create(dir.path().to_string_lossy().into())
+            .await
+            .unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("probe")])
+            .await
+            .unwrap();
+        let done = tokio::time::timeout(Duration::from_secs(12), engine.wait(&thread.id))
+            .await
+            .expect("solve probe timed out")
+            .unwrap();
+        let turn = done.turns.last().unwrap().clone();
+        engine.shutdown().await;
+        server.abort();
+        (count.load(Ordering::SeqCst), turn)
+    }
+
+    let ok_sse = || {
+        "data: {\"id\":\"ok\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":6,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n".to_owned()
+    };
+
+    // 工具候选直到整次推理成功结束才可派发；网关拒绝和用量可落在同一事件。
+    for envelope in [
+        json!({"type":"error","code":"invalid_api_key"}),
+        json!({"error":{"code":"invalid_api_key"}}),
+    ] {
+        let (requests, turn) = run_http_solve(NetworkRetryMode::Persistent, move |attempt| {
+            if attempt != 0 {
+                return (200, "text/event-stream", ok_sse());
+            }
+            let mut error = envelope.clone();
+            error["usage"] = json!({"prompt_tokens":8,"completion_tokens":3});
+            let tool = json!({"choices":[{"index":0,"finish_reason":"tool_calls","delta":{
+                "tool_calls":[{"index":0,"id":"fc1","type":"function","function":{"name":"fs_stat","arguments":"{}"}}]}}]});
+            (200, "text/event-stream", format!("data: {tool}\n\nevent: error\ndata: {error}\n\ndata: [DONE]\n\n"))
+        }).await;
+        assert_eq!(requests, 1);
+        assert_eq!(turn.status, TurnStatus::Failed);
+        let usage = turn.usage.as_ref().unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (8, 3));
+        assert!(
+            !turn
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::DynamicToolCall { .. }))
+        );
+        assert_eq!(
+            turn.error.unwrap().outcome.unwrap().source,
+            "provider_stream"
+        );
+    }
+
+    let (requests, turn) = run_http_solve(NetworkRetryMode::Bounded, move |n| {
+        if n == 0 {
+            (
+                503,
+                "application/json",
+                json!({"error":{"code":"provider_new_rejection","type":"server_error"}})
+                    .to_string(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(requests, 1);
+    assert_eq!(turn.status, TurnStatus::Failed);
+
+    // 1. 正对照：HTTP 429 + insufficient_quota 保持 1 次即停。
+    let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
+        if attempt < 2 {
+            (
+                429,
+                "application/json",
+                json!({"error":{"code":"insufficient_quota","type":"insufficient_quota","message":"quota exhausted"}}).to_string(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 1,
+        "HTTP 429 + insufficient_quota must stop at 1 request"
+    );
+    assert_eq!(turn.status, TurnStatus::Failed);
+
+    // 2. 反例修复：HTTP 503 + insufficient_quota 永久错误优先于 503 状态，必须 1 次即停。
+    let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
+        if attempt < 2 {
+            (
+                503,
+                "application/json",
+                json!({"error":{"code":"insufficient_quota","type":"server_error","message":"hard quota exhausted behind 503"}}).to_string(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 1,
+        "HTTP 503 + insufficient_quota retried ({reqs} requests) instead of stopping immediately"
+    );
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(
+        turn.error
+            .as_ref()
+            .unwrap()
+            .outcome
+            .as_ref()
+            .unwrap()
+            .source,
+        "provider_http"
+    );
+
+    // 3. 反例修复：HTTP 429 + invalid_api_key 必须 1 次即停。
+    let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
+        if attempt < 2 {
+            (
+                429,
+                "application/json",
+                json!({"error":{"code":"invalid_api_key","type":"invalid_request_error","message":"bad key"}}).to_string(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 1,
+        "HTTP 429 + invalid_api_key retried ({reqs} requests) instead of stopping immediately"
+    );
+    assert_eq!(turn.status, TurnStatus::Failed);
+
+    // 4. 正对照：普通 HTTP 503 仍保持暂态重试恢复。
+    let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
+        if attempt == 0 {
+            (
+                503,
+                "application/json",
+                json!({"error":{"type":"server_error","message":"upstream overloaded"}})
+                    .to_string(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(reqs, 2, "ordinary 503 must recover on second request");
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert_eq!(turn.usage.as_ref().unwrap().input_tokens, 6);
+    assert_eq!(turn.usage.as_ref().unwrap().output_tokens, 3);
+
+    // 5. 反例修复：WebSocket 握手拒绝 503 + invalid_api_key（分两次写出响应头和响应体）必须 1 次即停。
+    let ws_reqs = Arc::new(AtomicUsize::new(0));
+    let ws_seen = ws_reqs.clone();
+    let ws_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_endpoint = format!("http://{}/", ws_listener.local_addr().unwrap());
+    let ws_server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = ws_listener.accept().await else {
+                break;
+            };
+            let mut reader = BufReader::new(&mut socket);
+            loop {
+                let mut line = String::new();
+                let n = reader.read_line(&mut line).await.unwrap();
+                if n == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            ws_seen.fetch_add(1, Ordering::SeqCst);
+            let body =
+                json!({"error":{"code":"invalid_api_key","type":"server_error"}}).to_string();
+            let head = format!(
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            socket.write_all(body.as_bytes()).await.unwrap();
+        }
+    });
+    let ws_dir = tempfile::tempdir().unwrap();
+    let ws_model = HttpModel::with_protocol(
+        ws_endpoint,
+        "fixture".into(),
+        None,
+        ModelProtocol::Responses,
+    )
+    .unwrap()
+    .with_options(ModelOptions {
+        responses_websocket: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let ws_engine = Engine::open(
+        ws_dir.path(),
+        Arc::new(SolveOnlyHttpModel(ws_model)),
+        Limits {
+            network_retry_mode: NetworkRetryMode::Bounded,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let ws_thread = ws_engine
+        .create(ws_dir.path().to_string_lossy().into())
+        .await
+        .unwrap();
+    ws_engine
+        .start(&ws_thread.id, vec![Input::text("ws-probe")])
+        .await
+        .unwrap();
+    let ws_done = tokio::time::timeout(Duration::from_secs(10), ws_engine.wait(&ws_thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ws_done.turns.last().unwrap().status, TurnStatus::Failed);
+    assert_eq!(
+        ws_reqs.load(Ordering::SeqCst),
+        1,
+        "WebSocket 503 + invalid_api_key retried instead of stopping immediately"
+    );
+    ws_engine.shutdown().await;
+    ws_server.abort();
+
+    // 6. 反例修复：SSE 同时含 server_error 与 unauthorized（嵌套对象、顶层/event 头，或携带 choices:[] / usage:null 的统一块格式）均必须 1 次即停。
+    for mixed_sse in [
+        "data: {\"error\":{\"type\":\"server_error\",\"code\":\"unauthorized\",\"message\":\"token rejected\"}}\n\n".to_owned(),
+        "event: server_error\ndata: {\"code\":\"unauthorized\",\"message\":\"token rejected\"}\n\n".to_owned(),
+        "data: {\"type\":\"server_error\",\"code\":\"unauthorized\",\"message\":\"token rejected\"}\n\n".to_owned(),
+        "event: error\ndata: {\"type\":\"invalid_request_error\",\"code\":\"invalid_api_key\",\"choices\":[],\"usage\":null}\n\n".to_owned(),
+    ] {
+        let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
+            if attempt < 2 {
+                (200, "text/event-stream", mixed_sse.clone())
+            } else {
+                (200, "text/event-stream", ok_sse())
+            }
+        })
+        .await;
+        assert_eq!(
+            reqs, 1,
+            "mixed server_error + unauthorized SSE retried ({reqs} requests)"
+        );
+        assert_eq!(turn.status, TurnStatus::Failed);
+        assert_eq!(
+            turn.error.as_ref().unwrap().outcome.as_ref().unwrap().source,
+            "provider_stream"
+        );
+    }
+
+    // 7. 反例修复：结构化暂态码 bad_gateway（含标准 W3C `event: message` 帧头）应重试并在第 2 次恢复，且累计保留已观测用量。
+    let (reqs, turn) = run_http_solve(NetworkRetryMode::Bounded, move |attempt| {
+        if attempt == 0 {
+            (
+                200,
+                "text/event-stream",
+                "data: {\"id\":\"u1\",\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1}}\n\nevent: message\ndata: {\"error\":{\"code\":\"bad_gateway\",\"message\":\"upstream gateway reset\"}}\n\n".into(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 2,
+        "structured transient bad_gateway stopped at {reqs} request instead of recovering"
+    );
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert_eq!(turn.usage.as_ref().unwrap().input_tokens, 10);
+    assert_eq!(turn.usage.as_ref().unwrap().output_tokens, 4);
+
+    // 8. 区分完整 SSE 帧中的非法 JSON、含误导短语的自由文本错误与真正的半截断流。
+    let (reqs, bad_json_turn) = run_http_solve(NetworkRetryMode::Persistent, move |attempt| {
+        if attempt < 4 {
+            (
+                200,
+                "text/event-stream",
+                "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\ndata: {malformed_json\n\n".into(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 1,
+        "complete SSE frame with invalid JSON must not loop under Persistent retry"
+    );
+    assert_eq!(bad_json_turn.status, TurnStatus::Failed);
+    assert_eq!(bad_json_turn.usage.as_ref().unwrap().input_tokens, 5);
+    assert_eq!(bad_json_turn.usage.as_ref().unwrap().output_tokens, 2);
+    let bad_json_outcome = bad_json_turn
+        .error
+        .as_ref()
+        .unwrap()
+        .outcome
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        bad_json_outcome.code, "LLM_RESPONSE_FAILED",
+        "invalid SSE JSON misattributed as Core internal error: {bad_json_outcome:?}"
+    );
+    assert_eq!(bad_json_outcome.source, "provider_stream");
+
+    let (reqs, phrase_turn) = run_http_solve(NetworkRetryMode::Persistent, move |attempt| {
+        if attempt < 4 {
+            (
+                200,
+                "text/event-stream",
+                "data: {\"error\":{\"code\":\"permission_error\",\"message\":\"upstream stream request failed: account disabled permanently\"}}\n\n".into(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 1,
+        "free-text phrase must never trigger persistent retry"
+    );
+    assert_eq!(phrase_turn.status, TurnStatus::Failed);
+
+    let (reqs, cut_turn) = run_http_solve(NetworkRetryMode::Persistent, move |attempt| {
+        if attempt == 0 {
+            // 真正的半截断流：没有帧尾 \n\n，连接提前关闭。
+            (
+                200,
+                "text/event-stream",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"par".into(),
+            )
+        } else {
+            (200, "text/event-stream", ok_sse())
+        }
+    })
+    .await;
+    assert_eq!(
+        reqs, 2,
+        "genuine mid-frame stream cut must recover on retry"
+    );
+    assert_eq!(cut_turn.status, TurnStatus::Completed);
+
+    // 9. 摘要入口（context_compact）同样验证：bad_gateway 暂态可恢复并累计用量，503 + invalid_api_key 立即停止。
+    for permanent in [false, true] {
+        let summary_reqs = Arc::new(AtomicUsize::new(0));
+        let seen_summary = summary_reqs.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(body): Json<Value>| {
+                let seen_summary = seen_summary.clone();
+                async move {
+                    let is_compaction_summary = body["messages"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|m| {
+                            m["role"] == "system"
+                                && m["content"]
+                                    .to_string()
+                                    .contains("dedicated checkpoint writer")
+                        });
+                    if !is_compaction_summary {
+                        let pad = "observed result ".repeat(200);
+                        let wire = format!(
+                            "data: {{\"id\":\"s\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{:?}}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":10,\"completion_tokens\":20}}}}\n\ndata: [DONE]\n\n",
+                            pad
+                        );
+                        return (
+                            axum::http::StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            wire,
+                        );
+                    }
+                    let attempt = seen_summary.fetch_add(1, Ordering::SeqCst);
+                    if permanent {
+                        return (
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            [("content-type", "application/json")],
+                            json!({"error":{"code":"invalid_api_key","type":"server_error"}}).to_string(),
+                        );
+                    }
+                    if attempt == 0 {
+                        return (
+                            axum::http::StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            "data: {\"id\":\"c0\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2}}\n\ndata: {\"error\":{\"code\":\"bad_gateway\"}}\n\n".into(),
+                        );
+                    }
+                    let summary_text = "Checkpoint: preserved verified state and remaining checks.";
+                    let body = format!(
+                        "data: {{\"id\":\"c1\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{:?}}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":9,\"completion_tokens\":5}}}}\n\ndata: [DONE]\n\n",
+                        summary_text
+                    );
+                    (axum::http::StatusCode::OK, [("content-type", "text/event-stream")], body)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(
+            HttpModel::with_protocol(
+                endpoint,
+                "fixture".into(),
+                None,
+                ModelProtocol::ChatCompletions,
+            )
+            .unwrap(),
+        );
+        let engine = Engine::open(
+            dir.path(),
+            model,
+            Limits {
+                context_compaction_enabled: true,
+                context_auto_compaction: false,
+                context_recent_bytes: 256,
+                network_retry_mode: NetworkRetryMode::Bounded,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = engine
+            .create(dir.path().to_string_lossy().into())
+            .await
+            .unwrap();
+        for r in 0..2 {
+            engine
+                .start(
+                    &thread.id,
+                    vec![Input::text(format!(
+                        "round-{r} {}",
+                        "user context payload ".repeat(30)
+                    ))],
+                )
+                .await
+                .unwrap();
+            let settled = engine.wait(&thread.id).await.unwrap();
+            assert_eq!(settled.turns.last().unwrap().status, TurnStatus::Completed);
+        }
+        let compact_res = engine.context_compact(thread.id.clone()).await;
+        if permanent {
+            assert!(compact_res.is_err());
+            assert_eq!(
+                summary_reqs.load(Ordering::SeqCst),
+                1,
+                "summary 503 + invalid_api_key must stop after 1 request"
+            );
+        } else {
+            compact_res.expect("summary bad_gateway should recover on second request");
+            assert_eq!(summary_reqs.load(Ordering::SeqCst), 2);
+            let after = engine.read(&thread.id, true).await.unwrap();
+            let cp = after.context_checkpoint.expect("checkpoint committed");
+            assert_eq!(cp.usage.input_tokens, 16);
+            assert_eq!(cp.usage.output_tokens, 7);
+        }
+        engine.shutdown().await;
+        server.abort();
+    }
 }

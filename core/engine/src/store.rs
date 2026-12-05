@@ -692,7 +692,10 @@ impl Store {
             }
             for parent in interrupted_programs {
                 if let Some(content) = crate::tools::recovered_program_content(&turn.items, &parent)
-                    && let Some(Item::DynamicToolCall {content_items,..}) = turn.items.iter_mut().find(|item| matches!(item,Item::DynamicToolCall{call_id,..} if call_id == &parent)) {
+                    && let Some(Item::DynamicToolCall {tool,content_items,execution,..}) = turn.items.iter_mut().find(|item| matches!(item,Item::DynamicToolCall{call_id,..} if call_id == &parent)) {
+                    if tool == "tool_program" {
+                        execution.output_projection = crate::tools::recovered_program_projection(&content);
+                    }
                     *content_items = Some(content);
                     repaired = true;
                 }
@@ -1211,18 +1214,22 @@ pub(crate) fn write_metadata(root: &Path, name: &str, bytes: &[u8]) -> Result<()
     write_metadata_after_replace(root, name, bytes, || Ok(()))
 }
 
+pub(crate) fn stage_metadata(root: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+    std::fs::create_dir_all(root)?;
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    Ok(file)
+}
+
 pub(crate) fn write_metadata_after_replace(
     root: &Path,
     name: &str,
     bytes: &[u8],
     after_replace: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    use std::io::Write;
-    std::fs::create_dir_all(root)?;
-    let mut file = tempfile::NamedTempFile::new_in(root)?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(root.join(format!("{name}.json")))?;
+    stage_metadata(root, bytes)?.persist(root.join(format!("{name}.json")))?;
     after_replace()?;
     #[cfg(unix)]
     File::open(root)?.sync_all()?;
@@ -1457,7 +1464,15 @@ mod tests {
                 "execution":execution("child-op",outcome,Some("parent-call"))
             })
         };
-        let turn = serde_json::json!({"id":"turn","status":"inProgress","items":[parent,child(0,"succeeded"),child(1,"running")]});
+        let mut items = vec![parent, child(0, "succeeded"), child(1, "running")];
+        for n in 2..42 {
+            let mut failed = child(n, "failed");
+            failed["status"] = serde_json::json!("failed");
+            failed["success"] = serde_json::json!(false);
+            failed["contentItems"][0]["text"] = serde_json::json!(serde_json::json!({"error":{"code":"FAILED","message":"original diagnostic ".repeat(60)}}).to_string());
+            items.push(failed);
+        }
+        let turn = serde_json::json!({"id":"turn","status":"inProgress","items":items});
         let thread = serde_json::json!({"id":id,"sessionId":id,"parentThreadId":null,"preview":"program",
             "modelProvider":"test","createdAt":0,"updatedAt":0,"status":{"type":"idle"},"cwd":"/tmp",
             "cliVersion":"test","source":"appServer","ephemeral":false,"turns":[turn]});
@@ -1491,6 +1506,23 @@ mod tests {
         assert!(text.contains("child-call-1") && text.contains("UNKNOWN"));
         assert!(!text.contains("confirmed-effect-1"));
         assert!(!text.contains("never-started"));
+        assert!(text.contains("child-item-41") && text.contains("receiptTruncated"));
+        let Item::DynamicToolCall {
+            content_items: Some(parts),
+            execution,
+            ..
+        } = &threads[0].turns[0].items[0]
+        else {
+            panic!("missing recovered parent")
+        };
+        assert!(serde_json::to_vec(parts).unwrap().len() > 19_500);
+        assert!(execution.result_snapshot.is_none());
+        assert!(
+            execution.output_projection.as_ref().unwrap()["displayedBytes"]
+                .as_u64()
+                .unwrap()
+                <= 19_500
+        );
         let again = store.load(10, 1024 * 1024).unwrap();
         let again = crate::history::history(&again[0], &store).unwrap();
         assert_eq!(

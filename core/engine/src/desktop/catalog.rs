@@ -60,8 +60,15 @@ fn key(id: &str, revision: &str) -> String {
 /// 可信启动配置的执行投影；文件路径、解析和写入不进入 Engine。
 #[derive(Clone, Default)]
 pub struct ConfiguredModels {
+    pub responses_websocket: bool,
+    pub websocket_provider: Option<(String, String)>,
     pub responses_prompt_cache: bool,
     pub history_thinking: model::HistoryThinking,
+    pub summary_reasoning_effort: Option<String>,
+    pub summary_max_output_tokens: Option<u64>,
+    pub summary_preserve_prefix: Option<bool>,
+    pub summary_quoted_retry: Option<bool>,
+    pub max_request_bytes: Option<usize>,
     pub providers: Vec<Provider>,
     pub provider_ids: BTreeSet<String>,
     pub provider_names: BTreeMap<String, String>,
@@ -111,6 +118,7 @@ impl Engine {
         self.store.save_metadata_sync("catalog", &candidate)?;
         *catalog = candidate;
         *self.desktop.configured_models.write().unwrap() = configured;
+        self.desktop.provider_models.lock().unwrap().clear();
         Ok(())
     }
 
@@ -532,9 +540,22 @@ impl Engine {
             }
             let mut unselected = provider.clone();
             unselected.model_capabilities.clear();
-            engine.provider_model(&unselected, &provider.models[0], &provider.parameters, None)?;
+            let mut factory = model::HttpModelFactory::default();
+            engine.provider_model_with_factory(
+                &unselected,
+                &provider.models[0],
+                &provider.parameters,
+                None,
+                &mut factory,
+            )?;
             for (name, parameters) in &provider.model_parameters {
-                engine.provider_model(&unselected, name, parameters, None)?;
+                engine.provider_model_with_factory(
+                    &unselected,
+                    name,
+                    parameters,
+                    None,
+                    &mut factory,
+                )?;
             }
             for name in &provider.models {
                 let reference = ModelRef {
@@ -542,7 +563,13 @@ impl Engine {
                     model_id: name.clone(),
                 };
                 let parameters = engine.model_parameters(&reference, &provider);
-                engine.provider_model(&provider, name, &parameters, None)?;
+                engine.provider_model_with_factory(
+                    &provider,
+                    name,
+                    &parameters,
+                    None,
+                    &mut factory,
+                )?;
             }
             candidate
                 .providers
@@ -556,6 +583,7 @@ impl Engine {
                 .await
                 .map_err(invalid)?;
             *engine.desktop.catalog.write().unwrap() = candidate;
+            engine.desktop.provider_models.lock().unwrap().clear();
             engine.emit_model_catalog_changed();
             Ok(provider)
         })
@@ -608,6 +636,7 @@ impl Engine {
                 .await
                 .map_err(invalid)?;
             *engine.desktop.catalog.write().unwrap() = candidate;
+            engine.desktop.provider_models.lock().unwrap().clear();
             engine.emit_model_catalog_changed();
             Ok(())
         })
@@ -621,7 +650,14 @@ impl Engine {
         context_window: Option<&areal_protocol::context::ContextWindow>,
     ) -> Result<Arc<dyn Model>> {
         let mut factory = model::HttpModelFactory::default();
-        self.provider_model_with_factory(provider, name, parameters, context_window, &mut factory)
+        self.provider_model_inner(
+            provider,
+            name,
+            parameters,
+            context_window,
+            &mut factory,
+            true,
+        )
     }
     pub(super) fn provider_model_with_factory(
         &self,
@@ -630,6 +666,17 @@ impl Engine {
         parameters: &ModelParameters,
         context_window: Option<&areal_protocol::context::ContextWindow>,
         factory: &mut model::HttpModelFactory,
+    ) -> Result<Arc<dyn Model>> {
+        self.provider_model_inner(provider, name, parameters, context_window, factory, false)
+    }
+    fn provider_model_inner(
+        &self,
+        provider: &Provider,
+        name: &str,
+        parameters: &ModelParameters,
+        context_window: Option<&areal_protocol::context::ContextWindow>,
+        factory: &mut model::HttpModelFactory,
+        cache: bool,
     ) -> Result<Arc<dyn Model>> {
         let protocol = match provider.protocol.as_str() {
             "chatCompletions" => model::ModelProtocol::ChatCompletions,
@@ -668,41 +715,131 @@ impl Engine {
                 })
             })
             .transpose()?;
-        let model = factory
-            .build(provider.endpoint.clone(), name.into(), credential, protocol)
-            .map_err(invalid)?
-            .with_presentation_provider(provider.id.clone())
-            .with_audit_directory(self.store.root().join("model-requests"))
-            .with_options(model::ModelOptions {
-                responses_prompt_cache: protocol == model::ModelProtocol::Responses
-                    && self
-                        .desktop
-                        .configured_models
-                        .read()
-                        .unwrap()
-                        .responses_prompt_cache,
-                history_thinking: self
-                    .desktop
-                    .configured_models
-                    .read()
-                    .unwrap()
-                    .history_thinking,
-                capabilities: provider.model_capabilities.get(name).cloned(),
-                context_window: Some(context_window.cloned().unwrap_or_else(|| {
-                    self.provider_context_window(provider, name, parameters.context_window_tokens)
-                })),
-                context_window_tokens: parameters.context_window_tokens,
-                reasoning_effort: parameters.reasoning_effort.clone(),
-                service_tier: parameters.service_tier.clone(),
-                reasoning_summary: parameters.reasoning_summary.clone(),
-                max_output_tokens: parameters.max_output_tokens,
-                max_retries: 0,
-                ..Default::default()
-            })
-            .map_err(invalid)?
-            .with_temperature(parameters.temperature)
-            .map_err(invalid)?;
-        Ok(self.model.share_capacity(Arc::new(model)))
+        let capabilities = provider.model_capabilities.get(name).cloned();
+        let effective_capabilities =
+            model::resolved_capabilities(&provider.endpoint, name, capabilities.as_ref());
+        let (
+            responses_websocket,
+            responses_prompt_cache,
+            history_thinking,
+            summary_reasoning_effort,
+            summary_max_output_tokens,
+            summary_preserve_prefix,
+            summary_quoted_retry,
+            max_request_bytes,
+        ) = {
+            let configured = self.desktop.configured_models.read().unwrap();
+            let summary_effort = configured
+                .summary_reasoning_effort
+                .clone()
+                .filter(|effort| {
+                    effective_capabilities.as_ref().is_none_or(|caps| {
+                        caps.reasoning
+                            && caps
+                                .reasoning_effort_options
+                                .as_ref()
+                                .is_none_or(|opts| effort == "default" || opts.contains(effort))
+                    })
+                });
+            let ws_enabled = protocol == model::ModelProtocol::Responses
+                && configured.responses_websocket
+                && match &configured.websocket_provider {
+                    Some((id, endpoint)) => provider.id == *id && provider.endpoint == *endpoint,
+                    None => configured
+                        .default_model
+                        .as_ref()
+                        .is_some_and(|default| default.provider_id == provider.id),
+                };
+            (
+                ws_enabled,
+                protocol == model::ModelProtocol::Responses && configured.responses_prompt_cache,
+                configured.history_thinking,
+                summary_effort,
+                configured.summary_max_output_tokens,
+                configured.summary_preserve_prefix,
+                configured.summary_quoted_retry,
+                configured
+                    .max_request_bytes
+                    .unwrap_or_else(|| model::ModelOptions::default().max_request_bytes),
+            )
+        };
+        let resolved_window = context_window.cloned().unwrap_or_else(|| {
+            self.provider_context_window(provider, name, parameters.context_window_tokens)
+        });
+        let audit_directory = self.store.root().join("model-requests");
+        let cache_key = if cache {
+            // 按生效配置和凭据摘要复用 HttpModel，保持连接池、HTTP 亲和路由与 WebSocket 池不断开。
+            Some(crate::desktop::digest(&(
+                (&provider.id, &provider.endpoint, &provider.protocol, name),
+                &credential,
+                (
+                    responses_websocket,
+                    responses_prompt_cache,
+                    history_thinking,
+                    &summary_reasoning_effort,
+                    summary_max_output_tokens,
+                    summary_preserve_prefix,
+                    summary_quoted_retry,
+                    max_request_bytes,
+                ),
+                (
+                    &capabilities,
+                    &resolved_window,
+                    parameters,
+                    &audit_directory,
+                ),
+            ))?)
+        } else {
+            None
+        };
+        if let Some(key) = &cache_key
+            && let Some(cached) = self
+                .desktop
+                .provider_models
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+        {
+            return Ok(self.model.share_capacity(cached));
+        }
+        let model = Arc::new(
+            factory
+                .build(provider.endpoint.clone(), name.into(), credential, protocol)
+                .map_err(invalid)?
+                .with_presentation_provider(provider.id.clone())
+                .with_audit_directory(audit_directory)
+                .with_options(model::ModelOptions {
+                    responses_websocket,
+                    responses_prompt_cache,
+                    history_thinking,
+                    summary_reasoning_effort,
+                    summary_max_output_tokens,
+                    summary_preserve_prefix,
+                    summary_quoted_retry,
+                    max_request_bytes,
+                    capabilities,
+                    context_window: Some(resolved_window),
+                    context_window_tokens: parameters.context_window_tokens,
+                    reasoning_effort: parameters.reasoning_effort.clone(),
+                    service_tier: parameters.service_tier.clone(),
+                    reasoning_summary: parameters.reasoning_summary.clone(),
+                    max_output_tokens: parameters.max_output_tokens,
+                    max_retries: 0,
+                    ..Default::default()
+                })
+                .map_err(invalid)?
+                .with_temperature(parameters.temperature)
+                .map_err(invalid)?,
+        );
+        if let Some(key) = cache_key {
+            let mut entries = self.desktop.provider_models.lock().unwrap();
+            if entries.len() >= 32 {
+                entries.clear();
+            }
+            entries.insert(key, model.clone());
+        }
+        Ok(self.model.share_capacity(model))
     }
     pub(crate) fn configured_model(
         &self,
@@ -846,6 +983,30 @@ impl Engine {
             }
         }
         Ok(())
+    }
+    pub(crate) fn refresh_live_config_under_gate(
+        &self,
+        configuration: &mut EffectiveConfig,
+    ) -> Result<()> {
+        // 持生命周期门从当前目录重取活跃 provider 并复检模型与凭据，防止预解析的旧克隆越过配置热切换。
+        let _configuration = self.desktop.model_configuration.read().unwrap();
+        if let Some(model) = &configuration.model {
+            let provider = self.provider(&model.provider_id).map_err(|error| match error {
+                Error::NotFound => invalid(format!(
+                    "MODEL_NOT_CONFIGURED: provider '{}' is unavailable in this Core; select a configured API model or connect to a Core with this provider available",
+                    model.provider_id
+                )),
+                error => error,
+            })?;
+            configuration.context_window = Some(self.provider_context_window(
+                &provider,
+                &model.model_id,
+                configuration.parameters.context_window_tokens,
+            ));
+            configuration.provider = Some(provider);
+        }
+        self.pin_desktop_default(configuration);
+        self.validate_config_model(configuration)
     }
     pub(crate) fn model_parameters(
         &self,

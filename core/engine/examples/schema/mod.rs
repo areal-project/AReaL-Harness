@@ -69,12 +69,33 @@ pub fn projections() -> (Value, Value) {
         json!({"id":string,"record":record,"historyCount":number,"verificationCount":number,"recordPath":string,"candidatePath":string}),
     );
     group["properties"]["elapsedMs"] = nullable(number.clone());
+    let count = json!({"type":"integer","minimum":1});
+    let mut task_preparation = object(
+        json!({"kind":{"const":"taskPreparation"},"state":{"const":"running"},"count":count}),
+    );
+    // 只有稳定且唯一的准备才发布代际；聚合记录仍表示忙碌。
+    task_preparation["properties"]["preparationId"] = json!({"type":"string","format":"uuid"});
+    task_preparation["if"] = json!({"required":["preparationId"]});
+    task_preparation["then"] = json!({"properties":{"count":{"const":1}}});
     let resource = json!({"anyOf":[
+        task_preparation,
+        object(json!({"kind":{"enum":["turnAdmission","threadCreation"]},"state":{"const":"preparing"},"count":count})),
+        object(json!({"kind":{"const":"pluginPreparation"},"state":{"const":"running"},"count":count})),
+        object(json!({"kind":{"const":"workgroupPreparation"},"state":{"const":"preparing"},"count":count,"automatic":boolean})),
+        object(json!({"threadId":string,"kind":{"enum":["archive","hookSession"]},"state":{"const":"closing"}})),
+        object(json!({"threadId":string,"turnId":string,"kind":{"const":"hookWorkspace"},"state":{"const":"cleanupUnknown"}})),
+        object(json!({"threadId":string,"id":string,"kind":{"const":"hook"},"state":{"const":"running"}})),
         object(json!({"threadId":string,"id":string,"state":string,"epoch":string})),
         object(json!({"kind":{"const":"runtime"},"state":string,"epoch":string})),
         object(json!({"kind":{"const":"hookTaskScope"},"threadId":string,
             "state":{"const":"cleanupUnknown"},"operationId":nullable(string.clone()),
             "scopeId":nullable(string.clone())}))
+    ]});
+    let unresolved_tool = json!({"anyOf":[
+        object(json!({"threadId":string,"itemId":string})),
+        object(json!({"threadId":string,"kind":{"const":"hook"},"invocationId":string})),
+        object(json!({"threadId":string,"kind":{"const":"hookTaskScope"},
+            "operationId":nullable(string.clone()),"scopeId":nullable(string.clone())}))
     ]});
     let lifecycle_assessment = object(json!({
         "allowed":boolean,
@@ -91,7 +112,7 @@ pub fn projections() -> (Value, Value) {
         "executionOutcomes":object(json!({"uninspectedUnknown":number}))
     }));
     let status = object(
-        json!({"readReady":boolean,"executionReady":boolean,"configuration":nullable(object(json!({"modelRevision":string,"restartRequired":boolean,"error":nullable(string.clone())}))),"apiVersion":{"const":API_VERSION},"stateVersion":number,"productVersion":string,"draining":boolean,"closed":boolean,"acceptingWork":boolean,"activeTasks":number,"activeGoals":array(string.clone()),"pendingQueueItems":number,"queues":array(object(json!({"threadId":string,"paused":boolean,"pending":number,"running":number}))),"activeTurns":array(object(json!({"threadId":string,"turnId":string}))),"resources":array(resource),"unresolvedTools":array(object(json!({"threadId":string,"itemId":string}))),"compactions":array(string.clone()),"workgroups":array(group_entry.clone()),"runtime":nullable(any_object.clone()),"capacity":object(json!({"threads":number,"maxThreads":number,"activeTurns":number,"maxActiveTurns":number,"historyBytesPerThread":number,"blobBytes":number})),"restartSafe":boolean,"lifecycle":lifecycle,"idleForMs":number}),
+        json!({"readReady":boolean,"executionReady":boolean,"configuration":nullable(object(json!({"modelRevision":string,"restartRequired":boolean,"error":nullable(string.clone())}))),"apiVersion":{"const":API_VERSION},"stateVersion":number,"productVersion":string,"draining":boolean,"closed":boolean,"acceptingWork":boolean,"activeTasks":number,"activeGoals":array(string.clone()),"pendingQueueItems":number,"queues":array(object(json!({"threadId":string,"paused":boolean,"pending":number,"running":number}))),"activeTurns":array(object(json!({"threadId":string,"turnId":string}))),"resources":array(resource),"unresolvedTools":array(unresolved_tool),"compactions":array(string.clone()),"workgroups":array(group_entry.clone()),"runtime":nullable(any_object.clone()),"capacity":object(json!({"threads":number,"maxThreads":number,"activeTurns":number,"maxActiveTurns":number,"historyBytesPerThread":number,"blobBytes":number})),"restartSafe":boolean,"lifecycle":lifecycle,"idleForMs":number}),
     );
     let mut context_budget = object(
         json!({"windowTokens":number,"outputReserveTokens":number,"inputLimitTokens":number,"targetTokens":number,"windowSource":{"enum":["model","fallback"]},"outputLimitTokens":nullable(number.clone()),"historyEstimatedTokens":number,"estimatedInputTokens":number,"estimateScope":{"const":"historyWithRecordedInstructionsAndCurrentTools"},"retentionStrategy":{"enum":["automatic","legacyRecentBoundary"]}}),

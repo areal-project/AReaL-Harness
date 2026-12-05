@@ -16,6 +16,101 @@ use tokio_util::sync::CancellationToken;
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 #[tokio::test]
+async fn thread_creation_reserves_thread_and_first_turn_before_wire_admission() {
+    for max_threads in [1, 2] {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            temp.path(),
+            Arc::new(SlowModel(Default::default())),
+            Limits {
+                max_threads,
+                max_active_turns: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = CancellationToken::new();
+        let server = tokio::spawn(areal_app_server::serve(
+            listener,
+            engine.clone(),
+            stop.clone(),
+        ));
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
+        call(
+            &mut socket,
+            1,
+            "initialize",
+            json!({"clientInfo":{"name":"capacity-test","version":"1"}}),
+        )
+        .await;
+        socket
+            .send(Wire::Text(
+                json!({"method":"initialized"}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let caps = call(&mut socket, 2, "areal/capabilities", json!({})).await;
+        let binding = &caps["result"]["features"]["threadCreationJournal"]["binding"];
+        assert!(!binding.is_null(), "{caps}");
+        let first = json!({"requestId":"busy","creationAdmission":binding,"firstInput":[{"type":"text","text":"hold"}]});
+        let new = json!({"requestId":"next","creationAdmission":binding,"firstInput":[{"type":"text","text":"another"}]});
+        let busy = call(&mut socket, 3, "areal/thread/start", first.clone()).await;
+        let busy_id = busy["result"]["thread"]["id"].as_str().unwrap();
+        let old = call(&mut socket, 4, "areal/thread/start", first).await;
+        assert_eq!(old["result"]["thread"]["id"], busy_id);
+        let rejected = call(&mut socket, 5, "areal/thread/start", new.clone()).await;
+        assert_eq!(
+            rejected["error"]["data"]["outcome"]["kind"], "rejected",
+            "{rejected}"
+        );
+        assert_eq!(rejected["error"]["data"]["recovery"]["kind"], "none");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(if max_threads == 1 {
+                    "thread capacity"
+                } else {
+                    "active Turn capacity"
+                })
+        );
+        let original = call(
+            &mut socket,
+            6,
+            "areal/request/read",
+            json!({"requestId":"next","creationAdmission":binding}),
+        )
+        .await;
+        assert_eq!(original["result"]["data"], json!([]), "{original}");
+        assert_eq!(engine.list(None, 8, None).await.unwrap().0.len(), 1);
+        engine
+            .interrupt(busy_id, busy["result"]["turn"]["id"].as_str().unwrap())
+            .await
+            .unwrap();
+        engine.wait(busy_id).await.unwrap();
+        if max_threads == 2 {
+            let accepted = call(&mut socket, 7, "areal/thread/start", new.clone()).await;
+            let next_id = accepted["result"]["thread"]["id"].as_str().unwrap();
+            assert_ne!(next_id, busy_id);
+            let replay = call(&mut socket, 8, "areal/thread/start", new).await;
+            assert_eq!(replay["result"]["thread"]["id"], next_id);
+            assert_eq!(
+                replay["result"]["turn"]["id"],
+                accepted["result"]["turn"]["id"]
+            );
+        }
+        drop(socket);
+        stop.cancel();
+        server.await.unwrap().unwrap();
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn idle_drain_duration_is_enforced_over_native_websocket() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(
@@ -2293,10 +2388,10 @@ async fn conversation_derivation_capacity_benchmark() {
         server.await.unwrap().unwrap();
         engine.shutdown().await;
     }
-    rejected_fork_snapshot_is_reclaimed().await;
+    full_capacity_rejects_fork_before_snapshot().await;
 }
 
-async fn rejected_fork_snapshot_is_reclaimed() {
+async fn full_capacity_rejects_fork_before_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(
         dir.path(),
@@ -2339,9 +2434,14 @@ async fn rejected_fork_snapshot_is_reclaimed() {
     )
     .await;
     completed(&mut socket, source_id).await;
-    let before = std::fs::read_dir(dir.path().join("history"))
-        .map(|v| v.count())
-        .unwrap_or(0);
+    let snapshot_files = || match std::fs::read_dir(dir.path().join("history")) {
+        Ok(entries) => entries
+            .map(|entry| entry.expect("read history entry").file_name())
+            .collect::<std::collections::BTreeSet<_>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => panic!("read history directory: {e}"),
+    };
+    let before = snapshot_files();
     let rejected = call(&mut socket, 4, "areal/thread/fork", json!({"requestId":"ac77-rejected-target","sourceThreadId":source_id,"anchor":{"turnId":anchor["result"]["turn"]["id"],"boundary":"after"},"workspaceMode":"sharedCurrent"})).await;
     assert!(
         rejected["error"]
@@ -2349,12 +2449,10 @@ async fn rejected_fork_snapshot_is_reclaimed() {
             .contains("thread capacity reached"),
         "{rejected}"
     );
-    let staged = std::fs::read_dir(dir.path().join("history"))
-        .unwrap()
-        .count();
-    assert!(
-        staged > before,
-        "capacity rejection did not exercise an unreferenced snapshot"
+    let after_rejection = snapshot_files();
+    assert_eq!(
+        after_rejection, before,
+        "a request rejected at admission must not stage a history snapshot"
     );
     let list = call(
         &mut socket,
@@ -2382,9 +2480,7 @@ async fn rejected_fork_snapshot_is_reclaimed() {
     assert_eq!(drained["result"]["restartSafe"], true, "{drained}");
     let gc = call(&mut socket, 8, "areal/server/gc", json!({})).await;
     assert!(gc.get("result").is_some(), "{gc}");
-    let remaining = std::fs::read_dir(dir.path().join("history"))
-        .unwrap()
-        .count();
+    let remaining = snapshot_files();
     assert_eq!(remaining, before);
     let retained = call(
         &mut socket,
@@ -2396,7 +2492,7 @@ async fn rejected_fork_snapshot_is_reclaimed() {
     assert!(retained.to_string().contains("retained source"));
     println!(
         "AC77_RECLAIM {}",
-        json!({"rejection":"thread capacity reached","threadLimit":1,"targetsAfterRejection":0,"receiptsAfterRejection":0,"snapshotFilesBefore":before,"snapshotFilesAfterRejection":staged,"snapshotFilesAfterGc":remaining,"sourceRetained":true})
+        json!({"rejection":"thread capacity reached","threadLimit":1,"targetsAfterRejection":0,"receiptsAfterRejection":0,"snapshotFilesBefore":before.len(),"snapshotFilesAfterRejection":after_rejection.len(),"snapshotFilesAfterGc":remaining.len(),"sourceRetained":true})
     );
     drop(socket);
     stop.cancel();

@@ -29,10 +29,18 @@ async fn background_creation_and_toolset_replacement_cannot_both_commit() {
         let engine = engine.clone();
         async move { engine.task_create("owner".into(), request).await }
     });
-    // 当前线程执行器在后台创建真正进入准入、等待指定 Thread 时交回控制。
-    while engine.desktop.lifecycle.gate.try_lock().is_ok() {
-        tokio::task::yield_now().await;
-    }
+    // 让创建请求真正排到 Cell；此时无关 Thread 仍可受理。
+    tokio::task::yield_now().await;
+    let unrelated = engine.create("/workspace".into()).await.unwrap();
+    let turn = tokio::time::timeout(
+        Duration::from_secs(2),
+        engine.start(&unrelated.id, vec![Input::text("independent")]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    engine.interrupt(&unrelated.id, &turn.id).await.unwrap();
+    engine.wait(&unrelated.id).await.unwrap();
     let tasks = engine.task_modes.state.lock().await;
     drop(held);
     tokio::task::yield_now().await;

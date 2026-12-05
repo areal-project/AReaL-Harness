@@ -148,7 +148,7 @@ impl Engine {
             let _permit = permit;
             let view = engine.store.model_thread(&thread, policy)?;
             let messages = model::project_history(
-                crate::history::history_with_tool_sources(&view, &engine.store, None)?,
+                crate::history::history_with_tool_sources(&view, &engine.store, None, None)?,
                 policy,
             );
             let logical = if view.model_history_seed().is_some() {

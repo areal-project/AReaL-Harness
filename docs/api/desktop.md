@@ -134,6 +134,8 @@ Core 声明 `features.threadStartFirstInput` 时，普通会话的 `areal/thread
 
 `features.threadCreationJournal = {version:1,binding:{identity,journalEpoch,coreInstanceId}}` 只覆盖 `areal/thread/start`。`identity` 绑定认证 principal；`journalEpoch` 标识同一 Store 连续保留的受理日志，`coreInstanceId` 标识这次 Engine 启动；它们不能由 Runtime epoch、服务 ID、进程号或时间推导。客户端在发送前将 `creationAdmission:binding`、原 requestId 和创建时间保存到 pending，并原样发送。Core 在创建入口校验绑定；原代际退出后，带旧绑定的迟到请求明确拒绝；客户端不得改绑或自动重发。
 
+同一请求优先返回原回执。对新请求，Core 在写受理日志前预留 Thread 名额；若携带 `firstInput`，同时预留活动 Turn 名额。任何一项满额时，响应为 `outcome.kind=rejected`、`recovery.kind=none`，不创建 Thread 或受理记录。
+
 Core 复用 `desktop/submissions.json`：在创建会话、运行 SessionStart 或启动 Profile Workflow 前，先原子替换受理日志并同步文件与目录，随后才进入副作用。Thread 与创建回执沿原路径同快照提交；结算日志只保存原 Thread ID，不复制完整历史。读取优先采用同请求的 Thread 创建回执，核对本身不补跑 Workflow、Hook 或创建。受理后的错误和中断保留为已受理但完成未知。
 
 `areal/request/read` 可额外携带原 `creationAdmission`，不能同时携带 threadId 或 taskId。在原身份下返回原 `data`，并增加 `creationAdmission:{method:"areal/thread/start",requestId,identity,journalEpoch,coreInstanceId,status}`；Thread 范围受限的 principal 不取得项目级证明。该方法保持只读，判定如下：

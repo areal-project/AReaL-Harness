@@ -522,7 +522,8 @@ pub(crate) fn snapshot_turn(
     let next = offset + page.len();
     let mut value = json!({"threadId":state.thread.id,"turnId":turn.id,"status":turn.status,
         "settled":active.is_none(),"threadStatus":if latest {state.thread.status.clone()} else {ThreadStatus::Idle},
-        "resourcesReleased":active.is_none() && (!latest || state.quarantined_admission.is_none()),
+        "resourcesReleased":active.is_none() && (!latest || state.quarantined_admission.is_none())
+            && !crate::plugin_hooks::unresolved_turn_hook(&state.thread, turn_id),
         "capabilities":{"sendInput":active.is_some_and(|a| !a.sealed && !a.cancel.is_cancelled())},
         "activity":{"recordedItems":turn.items.len(),"toolCalls":turn.items.iter().filter(|i|matches!(i,Item::DynamicToolCall{..})).count(),"lastTool":turn.items.iter().rev().find_map(|i|if let Item::DynamicToolCall{id,tool,status,..}=i{Some(json!({"id":id,"tool":tool,"status":status}))}else{None})},
         "error":turn.error.as_ref().map(|e|prefix(&e.message,256)),
@@ -1766,6 +1767,7 @@ mod tests {
             compacting: false,
             compaction_owner: None,
             quarantined_admission: None,
+            quarantined_hook_workspace: None,
         };
         state.thread.turns[0]
             .items

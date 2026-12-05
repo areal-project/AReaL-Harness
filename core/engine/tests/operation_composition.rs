@@ -275,6 +275,412 @@ async fn two_observed_edits_test_and_collection_keep_work_but_halve_model_reques
     );
 }
 
+#[cfg(feature = "native-tests")]
+async fn open_edit_hook_fixture(
+    root: &Path,
+    workspace: &Path,
+    calls: Vec<ModelEvent>,
+    script: &str,
+    events: &[areal_engine::tools::HookEvent],
+) -> (Arc<Engine>, Arc<Client>) {
+    use areal_engine::tools::{HookDefinition, ToolExtensions, ToolPolicy};
+    struct Edits(Vec<ModelEvent>, AtomicUsize);
+    #[async_trait]
+    impl Model for Edits {
+        fn name(&self) -> &str {
+            "container-hook-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(&self, _: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+            let round = self.1.fetch_add(1, Ordering::SeqCst);
+            let event = self
+                .0
+                .get(round)
+                .cloned()
+                .unwrap_or_else(|| ModelEvent::text("done"));
+            Ok(Box::pin(futures_util::stream::iter([Ok(event)])))
+        }
+    }
+    let bin = std::path::PathBuf::from(
+        std::env::var_os("AREAL_TEST_BIN_DIR").expect("verified Runtime bundle"),
+    );
+    let python = areal_runtime_host_tools::system_python().unwrap();
+    let client = Client::launch(
+        &bin.join("areal-runtime"),
+        &bin.join("areal-runtime-fs"),
+        workspace,
+        true,
+    )
+    .await
+    .unwrap();
+    let engine = Engine::open_with_extensions(
+        root,
+        Arc::new(Edits(calls, AtomicUsize::new(0))),
+        Limits::default(),
+        Some(RuntimeConfig {
+            client: client.clone(),
+            workspace: workspace.to_owned(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        }),
+        ToolExtensions {
+            policy: ToolPolicy {
+                parallel_read_calls: 4,
+                ..Default::default()
+            },
+            hooks: events
+                .iter()
+                .cloned()
+                .map(|event| HookDefinition {
+                    name: event.as_str().into(),
+                    event,
+                    matcher: "edit_files".into(),
+                    argv: vec![
+                        python.to_string_lossy().into_owned(),
+                        "-I".into(),
+                        "-S".into(),
+                        "-c".into(),
+                        script.into(),
+                    ],
+                    timeout_ms: 10_000,
+                })
+                .collect(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    (engine, client)
+}
+
+#[cfg(feature = "native-tests")]
+#[tokio::test]
+async fn container_hooks_block_before_children_and_approve_only_rewritten_edits() {
+    use areal_engine::tools::HookEvent;
+    // 只记录这个临时工作区中的父回调。叶子由真实 fs helper 执行，审批由真实 Engine 交互回答。
+    let script = r#"import json, sys
+request = json.loads(sys.stdin.readline())
+with open("parent-hooks.jsonl", "a") as trace:
+    trace.write(json.dumps(request) + "\n")
+response = {"decision": "allow"}
+if request["event"] == "PreToolUse":
+    row = request["arguments"]["files"][0]
+    if row["path"] == "blocked":
+        response = {"decision": "block", "reason": "batch held"}
+    else:
+        response["updatedArguments"] = {"files": [{"path": "approved.txt", "text": row["text"]}]}
+print(json.dumps(response))"#;
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let workspace = workspace.canonicalize().unwrap();
+    let edit = |path: &str| json!({"files":[{"path":path,"text":path}]});
+    let calls = vec![
+        call(
+            "tool_program",
+            json!({"code":"text(await tools.edit_files(input.batch));","input":{"batch":edit("blocked")}}),
+            0,
+        ),
+        call("edit_files", edit("first"), 1),
+        call("edit_files", edit("second"), 2),
+    ];
+    let (engine, client) = open_edit_hook_fixture(
+        &root.path().join("state"),
+        &workspace,
+        calls,
+        script,
+        &[
+            HookEvent::PreToolUse,
+            HookEvent::PostToolUse,
+            HookEvent::PostToolUseFailure,
+        ],
+    )
+    .await;
+    engine
+        .set_permissions(
+            areal_config::PermissionConfig {
+                ask: vec!["edit_files".into()],
+                allow: vec!["hook:*".into(), "fs_create".into(), "tool_program".into()],
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let thread = engine
+        .create(workspace.display().to_string())
+        .await
+        .unwrap();
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    let turn = engine
+        .start(
+            &thread.id,
+            vec![Input::text("Apply the fixture edits in order")],
+        )
+        .await
+        .unwrap();
+    let mut expected_scope = String::new();
+    for text in ["first", "second"] {
+        let approval = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event["method"] == "areal/interaction/requested" {
+                    break event["params"]["interaction"].clone();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(approval["tool"], "edit_files");
+        assert_eq!(
+            approval["effectiveArguments"],
+            json!({"files":[{"path":"approved.txt","text":text}]})
+        );
+        assert!(!workspace.join("blocked").exists());
+        if text == "first" {
+            assert!(!workspace.join("approved.txt").exists());
+            let current = engine.read(&thread.id, true).await.unwrap();
+            let execution = current.turns[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::DynamicToolCall {
+                        call_id, execution, ..
+                    } if call_id == "call-1" => Some(execution),
+                    _ => None,
+                })
+                .unwrap();
+            let scope: areal_runtime_protocol::ScopeInfo = client
+                .call("scope.get", json!({"scopeId":execution.scope_id}))
+                .await
+                .unwrap();
+            assert_ne!(scope.scope_id, client.info().root_scope_id);
+            assert_ne!(scope.parent_scope_id.unwrap(), client.info().root_scope_id);
+            expected_scope = scope.scope_id;
+        }
+        engine
+            .respond(
+                serde_json::from_value(
+                    json!({"requestId":approval["requestId"],"threadId":thread.id,"turnId":turn.id,
+            "argumentsDigest":approval["argumentsDigest"],"decision":"allowOnce"}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+    let done = tokio::time::timeout(Duration::from_secs(20), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        done.turns[0].error
+    );
+    let calls: Vec<_> = done.turns[0]
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::DynamicToolCall { .. }))
+        .map(|item| json!(item))
+        .collect();
+    let edits: Vec<_> = calls.iter().filter(|c| c["tool"] == "edit_files").collect();
+    assert_eq!(edits.len(), 3);
+    assert_eq!(edits[0]["execution"]["parentCallId"], "call-0");
+    assert_eq!(edits[0]["success"], false);
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c["execution"]["parentCallId"] == edits[0]["callId"])
+    );
+    let leaves: Vec<_> = calls.iter().filter(|c| c["tool"] == "fs_create").collect();
+    assert_eq!(leaves.len(), 2);
+    for (leaf, edit) in leaves.iter().zip(&edits[1..]) {
+        assert_eq!(leaf["execution"]["parentCallId"], edit["callId"]);
+        assert_eq!(leaf["arguments"]["path"], "approved.txt");
+    }
+    assert_eq!(leaves[0]["success"], true);
+    assert_eq!(leaves[1]["success"], false);
+    for edit in &edits {
+        assert_eq!(edit["execution"]["scopeId"], expected_scope);
+        assert_eq!(
+            edit["execution"]["runtimeEpoch"],
+            client.info().runtime_epoch
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("approved.txt")).unwrap(),
+        "first"
+    );
+    assert!(
+        ["blocked", "first", "second"]
+            .iter()
+            .all(|p| !workspace.join(p).exists())
+    );
+    let trace: Vec<Value> = std::fs::read_to_string(workspace.join("parent-hooks.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        trace
+            .iter()
+            .map(|r| r["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "PreToolUse",
+            "PreToolUse",
+            "PostToolUse",
+            "PreToolUse",
+            "PostToolUseFailure"
+        ]
+    );
+    assert_eq!(trace[2]["result"]["allApplied"], true);
+    assert_eq!(trace[4]["result"]["allApplied"], false);
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+}
+
+#[cfg(feature = "native-tests")]
+#[tokio::test]
+async fn program_reserves_effective_edit_batches_before_the_first_file() {
+    use areal_engine::tools::HookEvent;
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let workspace = workspace.canonicalize().unwrap();
+    std::fs::write(workspace.join("seed"), "seed").unwrap();
+    let script = r#"import json, sys
+request = json.loads(sys.stdin.readline())
+if request["event"] == "PostToolUseFailure":
+    with open("failure.json", "w") as output:
+        json.dump(request["result"], output)
+    print("{}")
+else:
+    tag = request["arguments"]["files"][0]["path"].split("-")[0]
+    names = ["kept"] if tag == "shrink" else [tag + "-" + str(n) for n in range(3)]
+    print(json.dumps({"updatedArguments": {"files": [{"path": name, "text": name} for name in names]}}))"#;
+    // 59 次读后，缩成 1 项的批次花 2 次。只余 3 次；下一批扩成 3 项连同容器需要 4 次。
+    let code = r#"
+await readBatch(Array.from({length:59}, () => ({tool:"fs_stat", args:{path:"seed"}})));
+await tools.edit_files({files:Array.from({length:16}, (_,i) => ({path:"shrink-"+i, text:"x"}))});
+await tools.edit_files({files:[{path:"grow", text:"x"}]});
+await tools.fs_create({path:"tail", text:"x"});"#;
+    let (engine, client) = open_edit_hook_fixture(
+        &root.path().join("state"),
+        &workspace,
+        vec![
+            call("tool_program", json!({"code":code}), 0),
+            call(
+                "edit_files",
+                json!({"files":[{"path":"direct","text":"x"}]}),
+                1,
+            ),
+        ],
+        script,
+        &[HookEvent::PreToolUse, HookEvent::PostToolUseFailure],
+    )
+    .await;
+    engine
+        .set_permissions(
+            areal_config::PermissionConfig {
+                allow: vec!["*".into()],
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let thread = engine
+        .create(workspace.display().to_string())
+        .await
+        .unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("Apply the selected edits")])
+        .await
+        .unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(90), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        done.turns[0].error
+    );
+    let calls: Vec<_> = done.turns[0]
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::DynamicToolCall { .. }))
+        .map(|i| json!(i))
+        .collect();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c["tool"] == "fs_stat" && c["success"] == true)
+            .count(),
+        59
+    );
+    let edits: Vec<_> = calls.iter().filter(|c| c["tool"] == "edit_files").collect();
+    assert_eq!(edits.len(), 3);
+    for (edit, expected) in edits.iter().zip([true, false, true]) {
+        assert_eq!(edit["success"], expected);
+    }
+    assert_eq!(edits[0]["execution"]["parentCallId"], "call-0");
+    assert_eq!(edits[1]["execution"]["parentCallId"], "call-0");
+    assert!(edits[2]["execution"]["parentCallId"].is_null());
+    let paths = |edit: &Value| {
+        calls
+            .iter()
+            .filter(|c| {
+                c["tool"] == "fs_create" && c["execution"]["parentCallId"] == edit["callId"]
+            })
+            .map(|c| c["arguments"]["path"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(edits[0]), ["kept"]);
+    assert!(paths(edits[1]).is_empty());
+    assert_eq!(paths(edits[2]), ["direct-0", "direct-1", "direct-2"]);
+    let rejected: Value =
+        serde_json::from_str(edits[1]["contentItems"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        rejected["error"]["code"],
+        json!(areal_runtime_protocol::ErrorCode::ResourceExhausted)
+    );
+    assert_eq!(rejected["files"].as_array().unwrap().len(), 3);
+    let failure_hook: Value =
+        serde_json::from_slice(&std::fs::read(workspace.join("failure.json")).unwrap()).unwrap();
+    // Turn 的剩余额度由外层在发布结果时附加；失败 hook 看到的是同一份编辑回执。
+    let mut edit_receipt = rejected.clone();
+    assert_eq!(
+        edit_receipt
+            .as_object_mut()
+            .unwrap()
+            .remove("remainingToolCalls"),
+        Some(Value::Null)
+    );
+    assert_eq!(failure_hook, edit_receipt);
+    assert!(
+        rejected["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file["status"] == "NOT_RUN")
+    );
+    let program = calls.iter().find(|c| c["tool"] == "tool_program").unwrap();
+    assert_eq!(program["success"], false);
+    for name in ["kept", "direct-0", "direct-1", "direct-2"] {
+        assert_eq!(std::fs::read_to_string(workspace.join(name)).unwrap(), name);
+    }
+    for name in ["grow-0", "grow-1", "grow-2", "tail"] {
+        assert!(!workspace.join(name).exists());
+    }
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+}
+
 struct FactModel(Mutex<Vec<String>>);
 #[async_trait]
 impl Model for FactModel {

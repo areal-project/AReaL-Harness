@@ -83,17 +83,17 @@ impl Engine {
             if !engine.accepting_work() {
                 return Err(Error::Closed);
             }
-            let admission = engine.desktop.lifecycle.gate.lock().await;
-            if !engine.accepting_work() {
-                return Err(Error::Closed);
-            }
-            let cell = engine.cell(&thread_id).await?;
+            let cell = engine.raw_cell(&thread_id).await?;
             let cancel = engine.shutdown.child_token();
-            if cell.state.lock().await.thread.is_read_only_side() {
-                return Err(invalid("SIDE_POLICY_VIOLATION"));
-            }
             {
-                let mut state = cell.state.lock().await;
+                let (_admission, mut state) = engine.turn_admission(&cell).await;
+                if !engine.accepting_work() {
+                    return Err(Error::Closed);
+                }
+                cell.ensure_unarchived(&state)?;
+                if state.thread.is_read_only_side() {
+                    return Err(invalid("SIDE_POLICY_VIOLATION"));
+                }
                 engine.ensure_hook_session_open(&cell, &state.thread)?;
                 if state.active.is_some()
                     || state.compacting
@@ -131,7 +131,6 @@ impl Engine {
                     call: String::new(),
                 });
             }
-            drop(admission);
             let result = async {
                 // 模型容量在实际摘要请求内统一取得；入口再次取同一许可会在容量为 1 时自锁。
                 let thread = cell.state.lock().await.thread.clone();

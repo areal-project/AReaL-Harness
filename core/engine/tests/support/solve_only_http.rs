@@ -16,6 +16,9 @@ impl Model for SolveOnlyHttpModel {
     fn capabilities(&self) -> ModelCapabilities {
         self.0.capabilities()
     }
+    fn max_request_bytes(&self) -> Option<usize> {
+        self.0.max_request_bytes()
+    }
     fn replay_protocol(&self) -> Option<ModelProtocol> {
         self.0.replay_protocol()
     }

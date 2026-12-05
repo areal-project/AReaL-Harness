@@ -43,22 +43,27 @@ pub(super) async fn run(
     cancel: &CancellationToken,
 ) -> Result<RawOutput> {
     ensure!(!cancel.is_cancelled(), "hook cancelled before admission");
-    // Tokio's writer preference makes even nested read admission unsafe. Synchronous
-    // tool events inherit the caller's admission; async events always own their lease.
-    let active_exclusive = cell
-        .state
-        .lock()
-        .await
-        .active
-        .as_ref()
-        .is_some_and(|a| a.workspace_exclusive);
-    let caller_admitted = !hook.definition.r#async && (active_exclusive || hook.caller_admitted);
+    // 被原子登记到子 Turn 收尾的后台 hook 才能借用该 Turn 不可让出的写租约。
+    // 根会话后台 hook 可能跨 Turn，必须自行取得租约，不能凭当前活动作者越过准入。
+    let caller_admitted = {
+        let state = cell.state.lock().await;
+        if hook.definition.r#async {
+            state.active.as_ref().is_some_and(|a| {
+                hook.turn_owner.as_deref() == Some(&a.id)
+                    && a.workspace_exclusive
+                    && a.workspace_lease_pinned
+            })
+        } else {
+            hook.caller_admitted || state.active.as_ref().is_some_and(|a| a.workspace_exclusive)
+        }
+    };
     let _workspace = if caller_admitted {
         None
     } else {
         Some(tokio::select! { biased;
             _ = cancel.cancelled() => anyhow::bail!("hook cancelled before workspace admission"),
             guard = engine.workspace_gate.clone().read_owned() => guard,
+            _ = engine.shutdown.cancelled() => anyhow::bail!("busy workspace during Core shutdown"),
         })
     };
     super::ensure_current(engine, cell, hook).await?;

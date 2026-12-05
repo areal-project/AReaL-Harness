@@ -2902,6 +2902,18 @@ async fn cold_persisted_cloud_session_opens_atomically_and_classifies_remote_htt
             assert_eq!(scope_obs.lease, scope_a.lease);
             assert_eq!(attach_count.get(), 1);
 
+            let partial = |id: &str, generation: &str, offset: usize| json!({
+                "id":"lease-upload","method":"attachment.upload",
+                "context":{"projectId":lease_virtual,"gatewayGeneration":host.identity.generation,"grantRevision":0,"serviceGeneration":generation},
+                "params":{"threadId":"lease-thread","uploadId":id,"mimeType":"text/plain","sizeBytes":4,"offset":offset,"base64":"eA=="}
+            });
+            let old_ids: Vec<_> = (0..4).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+            for id in &old_ids {
+                assert_eq!(gateway.request(&partial(id, &scope_a.identity.1, 0)).await.unwrap()["receivedBytes"], 1);
+            }
+            let new_id = uuid::Uuid::new_v4().to_string();
+            assert_eq!(gateway.request(&partial(&new_id, &scope_a.identity.1, 0)).await.unwrap_err().to_string(), "CAPACITY_EXCEEDED");
+
             // 模拟两个客户端同时因租约 A 失效触发 IfLease(scope_a.lease) 恢复：
             // 第一个安装继任租约 B，第二个在门锁内发现当前已是 B，直接复用 B，绝不拆毁 B 重建第三次！
             let (res_1, res_2) = tokio::join!(
@@ -2923,6 +2935,12 @@ async fn cold_persisted_cloud_session_opens_atomically_and_classifies_remote_htt
             assert_ne!(scope_b1.lease, scope_a.lease);
             assert_eq!(scope_b1.lease, scope_b2.lease);
             assert_eq!(attach_count.get(), 2);
+            assert_eq!(gateway.request(&partial(&new_id, &scope_b1.identity.1, 0)).await.unwrap()["receivedBytes"], 1);
+            for id in &old_ids {
+                for offset in [0, 1] {
+                    assert_eq!(gateway.request(&partial(id, &scope_b1.identity.1, offset)).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
+                }
+            }
 
             // 旧租约 A 的迟到失败不得覆盖继任租约 B 的健康诊断状态。
             host.gateway.workbench.cloud.sessions.record_failure_for(

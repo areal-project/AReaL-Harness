@@ -149,6 +149,7 @@ impl Engine {
             .ok_or_else(|| invalid("TASK_PERMISSION_DENIED"))
     }
 
+    #[cfg(test)]
     pub(super) async fn validate_schedule_source(
         &self,
         owner: &str,
@@ -164,11 +165,6 @@ impl Engine {
         }
         let source = self.cell(source_id).await?;
         let source_thread = source.state.lock().await.thread.clone();
-        let host = self.schedule_source_host(&source, &source_thread).await?;
-        if host.identity() != owner {
-            return Err(invalid("TASK_PERMISSION_DENIED"));
-        }
-        let source_cwd = source.state.lock().await.thread.cwd.clone();
         let anchor = self
             .cell(
                 request
@@ -177,7 +173,30 @@ impl Engine {
                     .ok_or_else(|| invalid("threadId required"))?,
             )
             .await?;
-        if anchor.state.lock().await.thread.cwd != source_cwd {
+        let anchor_thread = anchor.state.lock().await.thread.clone();
+        self.validate_locked_schedule_source(
+            owner,
+            &source,
+            &source_thread,
+            &anchor,
+            &anchor_thread,
+        )
+        .await
+    }
+
+    pub(super) async fn validate_locked_schedule_source(
+        &self,
+        owner: &str,
+        source: &Cell,
+        source_thread: &Thread,
+        anchor: &Cell,
+        anchor_thread: &Thread,
+    ) -> Result<()> {
+        let host = self.schedule_source_host(source, source_thread).await?;
+        if host.identity() != owner {
+            return Err(invalid("TASK_PERMISSION_DENIED"));
+        }
+        if anchor_thread.cwd != source_thread.cwd {
             return Err(invalid(
                 "source and execution anchor must share a workspace",
             ));

@@ -1,5 +1,11 @@
 //! 显式归档只释放驻留历史；去重收据、Blob 引用和磁盘快照仍然保留。
 use super::*;
+struct Closing<'a>(&'a AtomicBool);
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 impl Engine {
     pub async fn unarchive_conversation(self: &Arc<Self>, thread_id: String) -> Result<Value> {
         self.mutate(move |engine| async move {
@@ -33,16 +39,18 @@ impl Engine {
 
     async fn archive_thread_inner(self: &Arc<Self>, thread_id: String) -> Result<Value> {
         self.mutate(move |engine| async move {
-            // Turn admission and session close share one linearization gate. Do not
-            // hold the thread lock across accepted hook cleanup/SessionEnd.
-            let _admission = engine.desktop.lifecycle.gate.lock().await;
-            let cell = engine.cell(&thread_id).await?;
-            let _resources = cell.resource_gate.lock().await;
-            {
-                let state = cell.state.lock().await;
+            let cell = engine.raw_cell(&thread_id).await?;
+            // 和原 Thread 的 Turn/进程准入同步，只冻结这个 Cell。另一个快照可持工作区
+            // 写锁等待生命周期门；SessionEnd 可能需要工作区读锁，必须在这两把门之外执行。
+            let _closing = {
+                let _resources = cell.resource_gate.lock().await;
+                let (_admission, state) = engine.turn_admission(&cell).await;
                 if state.thread.is_executable_side() { return Err(invalid("use areal/side/close for executable Side conversations")); }
+                if state.thread.desktop.as_ref().is_some_and(|d| d.archived) { return Err(invalid("THREAD_ARCHIVED")); }
                 validate_archive(&state)?;
-            }
+                if cell.archiving.swap(true, Ordering::AcqRel) { return Err(Error::Conflict); }
+                Closing(&cell.archiving)
+            };
             engine.plugin_hooks_end(&cell).await.map_err(invalid)?;
             let mut state = cell.state.lock().await;
             validate_archive(&state)?;
@@ -121,9 +129,16 @@ impl Engine {
     }
     pub async fn garbage_collect(self: &Arc<Self>) -> Result<Value> {
         self.mutate(move |engine| async move {
-            let _gate = engine.desktop.lifecycle.gate.lock().await;
+            // 服务仍开放时一定不允许 GC，不必为一次必拒的请求在全局门内查询 Runtime。
+            if !engine.desktop.lifecycle.draining.load(Ordering::Acquire) {
+                return Err(invalid(
+                    "GC requires completed drain with no unresolved resources",
+                ));
+            }
+            let sampled = engine.desktop.lifecycle.gate.sample().await;
             let status = engine.server_status().await;
-            if status["draining"] != true || status["restartSafe"] != true {
+            let _gate = engine.validate_idle_admission(sampled, &status);
+            if _gate.is_none() || status["draining"] != true || status["restartSafe"] != true {
                 return Err(invalid(
                     "GC requires completed drain with no unresolved resources",
                 ));

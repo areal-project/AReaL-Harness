@@ -3,6 +3,110 @@
 use crate::*;
 use sha2::{Digest, Sha256};
 
+// 缺少完整版本时，首次写只建立稳定的观察窗口；直到模型收到锁内的新读证据才能改动。
+// 按全会话单调条目序号锚定冲突边界，已确认送达的冲突被上下文压缩归档后，新读证据仍能解除门禁。
+pub(crate) enum WorkspaceRecheck {
+    OnFirstWrite,
+    ReadAfter { conflict_ordinal: u64 },
+}
+
+fn last_turn_base_ordinal(thread: &Thread) -> u64 {
+    let archived = thread.history_archive.as_ref().map_or(0, |a| a.items);
+    let earlier_hot: u64 = thread
+        .turns
+        .iter()
+        .rev()
+        .skip(1)
+        .map(|t| t.items.len() as u64)
+        .sum();
+    archived + earlier_hot
+}
+
+/// 嵌套叶子不会作为模型的独立 tool 响应回放。从最近一次冲突调用起向前回溯同一 Turn 父链，返回冲突项下标与顶层回执项 ID。
+fn model_receipt_item<'a>(items: &'a [Item], target: &str) -> Option<(usize, &'a str)> {
+    let start = items.iter().rposition(
+        |item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == target),
+    )?;
+    let mut current = target;
+    for item in items[..=start].iter().rev() {
+        if let Item::DynamicToolCall {
+            id,
+            call_id,
+            execution,
+            ..
+        } = item
+            && call_id == current
+        {
+            match &execution.parent_call_id {
+                Some(parent) => current = parent,
+                None => return Some((start, id.as_str())),
+            }
+        }
+    }
+    None
+}
+
+fn record_conflict_anchor(thread: &Thread, call_id: &str) -> (u64, Option<String>) {
+    let base = last_turn_base_ordinal(thread);
+    let items = &thread.turns.last().unwrap().items;
+    match model_receipt_item(items, call_id) {
+        Some((idx, root_id)) => (base + idx as u64, Some(root_id.to_owned())),
+        None => (base + items.len().saturating_sub(1) as u64, None),
+    }
+}
+
+// 等待冲突时保留面向模型的顶层回执；冲突确认后，只需保留其后最近的一次可信原生读。
+// 使用 Core item ID，不能由跨轮复用的供应商 call_id 或摘要中的文本代替。
+pub(super) fn pending_workspace_receipt(state: &State) -> Option<&str> {
+    let active = state.active.as_ref()?;
+    if active.workspace_conflict_call.is_some() {
+        return active.workspace_conflict_root_id.as_deref();
+    }
+    let WorkspaceRecheck::ReadAfter { conflict_ordinal } = active.workspace_recheck.as_ref()?
+    else {
+        return None;
+    };
+    let items = &state.thread.turns.last()?.items;
+    let base = last_turn_base_ordinal(&state.thread);
+    items
+        .iter()
+        .enumerate()
+        .rev()
+        .take_while(|(idx, _)| base + *idx as u64 > *conflict_ordinal)
+        .find_map(|(_, item)| match item {
+            Item::DynamicToolCall {
+                id,
+                tool,
+                success: Some(true),
+                execution,
+                ..
+            } if execution.parent_call_id.is_none()
+                && execution.outcome == areal_protocol::ToolOutcome::Succeeded
+                && execution.backend.as_deref() == Some("runtime")
+                && execution.hooks.is_empty()
+                && matches!(
+                    tool.as_str(),
+                    "fs_read" | "read_file" | "fs_list" | "fs_stat" | "search_files"
+                ) =>
+            {
+                Some(id.as_str())
+            }
+            _ => None,
+        })
+}
+
+pub(super) fn accept_workspace_observation(state: &mut State, observed: Option<&str>) {
+    if observed.is_none() || pending_workspace_receipt(state) != observed {
+        return;
+    }
+    let active = state.active.as_mut().unwrap();
+    if active.workspace_conflict_call.take().is_some() {
+        active.workspace_conflict_root_id = None;
+    } else {
+        active.workspace_recheck = None;
+    }
+}
+
 pub(crate) struct Version {
     files: BTreeMap<String, (String, u32)>,
 }
@@ -163,6 +267,62 @@ impl Engine {
         received.await??
     }
 
+    pub(crate) async fn workspace_refresh_guard(
+        &self,
+        cell: &Cell,
+    ) -> areal_runtime_protocol::Result<()> {
+        if cell.state.lock().await.active.as_ref().is_some_and(|a| {
+            matches!(
+                a.workspace_recheck,
+                Some(WorkspaceRecheck::ReadAfter { .. })
+            )
+        }) {
+            return Err(areal_runtime_protocol::Error::new(
+                areal_runtime_protocol::ErrorCode::Conflict,
+                "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. First inspect current inputs with a directly exposed native file read in a separate model round under the retained lease.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn can_reinspect_workspace(&self, cell: &Arc<Cell>) -> bool {
+        let (thread, config, menu) = {
+            let state = cell.state.lock().await;
+            let active = state.active.as_ref().unwrap();
+            (
+                state.thread.clone(),
+                state
+                    .thread
+                    .turns
+                    .last()
+                    .and_then(|t| t.configuration.clone())
+                    .unwrap_or_default(),
+                self.extensions.tool_menu(Some(active.model.as_ref())),
+            )
+        };
+        let visible = self
+            .visible_tools_for_menu(
+                cell,
+                &config,
+                thread.desktop.is_some(),
+                &thread,
+                menu.compact,
+            )
+            .await;
+        let visible = self.project_native_tools(cell, visible, &menu).await;
+        let bindings = cell.bindings.read().await;
+        visible
+            .iter()
+            .filter_map(|d| d["function"]["name"].as_str())
+            .any(|n| {
+                (!menu.program_only || menu.direct.iter().any(|d| d == n))
+                    && bindings
+                        .registry
+                        .get(n)
+                        .is_ok_and(|entry| self.supports_parallel_read_call(&entry))
+            })
+    }
+
     pub(crate) async fn initialize_workspace_view(
         &self,
         cell: &Arc<Cell>,
@@ -208,6 +368,17 @@ impl Engine {
                     .workspace_version = Some(version)
             }
             Err(error) => {
+                if self.can_reinspect_workspace(cell).await {
+                    cell.state
+                        .lock()
+                        .await
+                        .active
+                        .as_mut()
+                        .unwrap()
+                        .workspace_recheck = Some(WorkspaceRecheck::OnFirstWrite);
+                    cell.emit("areal/workspace/lease", json!({"status":"deferred","reason":tools::prefix(&error.to_string(),1024)}));
+                    return Ok(());
+                }
                 cell.emit(
                     "areal/workspace/lease",
                     json!({"status":"pinned","reason":tools::prefix(&error.to_string(),1024)}),
@@ -233,16 +404,39 @@ impl Engine {
         cell: &Arc<Cell>,
         call_id: &str,
     ) -> Option<areal_runtime_protocol::Error> {
+        {
+            let mut state = cell.state.lock().await;
+            let (conflict_ordinal, root_id) = record_conflict_anchor(&state.thread, call_id);
+            let active = state.active.as_mut().unwrap();
+            if matches!(
+                active.workspace_recheck,
+                Some(WorkspaceRecheck::OnFirstWrite)
+            ) {
+                active.workspace_lease_pinned = true;
+                active.workspace_conflict_call = Some(call_id.to_owned());
+                active.workspace_conflict_root_id = root_id;
+                active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter { conflict_ordinal });
+                active.handles.clear_file_versions();
+                return Some(areal_runtime_protocol::Error::new(
+                    areal_runtime_protocol::ErrorCode::Conflict,
+                    "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. A stable writer lease was acquired for an unversionable workspace. Inspect current inputs with a directly exposed native file read before deciding on another write; the lease remains pinned.",
+                ));
+            }
+        }
         let current = self.current_workspace_version(cell).await;
         let mut state = cell.state.lock().await;
+        let (conflict_ordinal, root_id) = record_conflict_anchor(&state.thread, call_id);
         let active = state.active.as_mut().unwrap();
         let Ok(current) = current else {
             active.workspace_lease_pinned = true;
             active.workspace_version.as_ref()?;
             active.workspace_conflict_call = Some(call_id.to_owned());
+            active.workspace_conflict_root_id = root_id;
+            active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter { conflict_ordinal });
+            active.handles.clear_file_versions();
             return Some(areal_runtime_protocol::Error::new(
                 areal_runtime_protocol::ErrorCode::Conflict,
-                "WORKSPACE_CHANGED_BEFORE_EXECUTION: this call was NOT executed because the shared workspace version is no longer verifiable. Inspect current inputs before a new decision; the lease remains pinned.",
+                "WORKSPACE_CHANGED_BEFORE_EXECUTION: NOT executed. The workspace can no longer be versioned. Inspect current inputs with a directly exposed native read before a new write decision, or return a handoff if no direct read is available. The lease remains pinned.",
             ));
         };
         let changes = active
@@ -255,11 +449,13 @@ impl Engine {
             return None;
         }
         active.workspace_conflict_call = Some(call_id.to_owned());
+        active.workspace_conflict_root_id = root_id;
         Some(areal_runtime_protocol::Error::new(areal_runtime_protocol::ErrorCode::Conflict,
             tools::prefix(&format!("WORKSPACE_CHANGED_BEFORE_EXECUTION: this call was NOT executed. Read current evidence and reconsider; no mutation was replayed. Changed source path examples while this writer yielded: {changes:?}"), 4096).to_owned()))
     }
 
     pub(crate) async fn yield_settled_workspace_lease(&self, cell: &Arc<Cell>) {
+        let _transition = cell.workspace_transition.lock().await;
         let _resources = cell.resource_gate.lock().await;
         let (scope, thread_id, turn_id) = {
             let state = cell.state.lock().await;
@@ -352,4 +548,124 @@ mod tests {
         std::fs::write(temp.path().join(".git"), "gitdir: /outside/worktree").unwrap();
         assert!(Version::read(temp.path()).is_err());
     }
+
+    #[tokio::test]
+    async fn reused_call_ids_from_earlier_rounds_cannot_bypass_workspace_recheck() {
+        use super::*;
+        struct NoModel;
+        #[async_trait::async_trait]
+        impl model::Model for NoModel {
+            fn name(&self) -> &str {
+                "fixture"
+            }
+            async fn stream(&self, _: Vec<model::Message>) -> anyhow::Result<model::ModelStream> {
+                Ok(Box::pin(futures_util::stream::pending()))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(NoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.raw_cell(&thread.id).await.unwrap();
+        let (_permit, admission) = {
+            let sem = Arc::new(tokio::sync::Semaphore::new(1));
+            let permit = sem.clone().acquire_owned().await.unwrap();
+            (sem, permit)
+        };
+        let mut state = cell.state.lock().await;
+        let previous = serde_json::from_value(json!({
+            "id": "earlier-turn", "status": "completed", "error": null, "usage": null,
+            "items": [
+                {"type":"agentMessage","id":"earlier-assistant","text":""},
+                {"type":"dynamicToolCall","id":"pre-0","callId":"call_0","tool":"read_file","arguments":{"path":"a.txt"},"status":"completed","success":true,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op0","outcome":"succeeded","backend":"runtime"},"contentItems":[{"type":"inputText","text":"{}"}]},
+                {"type":"dynamicToolCall","id":"pre-1","callId":"call_1","tool":"read_file","arguments":{"path":"a.txt"},"status":"completed","success":true,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op1","outcome":"succeeded","backend":"runtime"},"contentItems":[{"type":"inputText","text":"{}"}]}
+            ]
+        })).unwrap();
+        let turn: Turn = serde_json::from_value(json!({
+            "id": "current-turn", "status": "inProgress", "error": null, "usage": null,
+            "items": [
+                {"type":"agentMessage","id":"conflict-assistant","text":""},
+                {"type":"dynamicToolCall","id":"conflict-write","callId":"call_0","tool":"fs_write","arguments":{"path":"a.txt","text":"x"},"status":"failed","success":false,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op2","outcome":"failed","backend":"core"},"contentItems":[{"type":"inputText","text":"conflict"}]}
+            ]
+        })).unwrap();
+        state.thread.turns.extend([previous, turn.clone()]);
+        engine.activate(
+            &cell,
+            &mut state,
+            &turn,
+            engine.shutdown.child_token(),
+            admission,
+        );
+        let (conflict_ordinal, root_id) = record_conflict_anchor(&state.thread, "call_0");
+        let active = state.active.as_mut().unwrap();
+        active.workspace_conflict_call = Some("call_0".into());
+        active.workspace_conflict_root_id = root_id;
+        active.workspace_recheck = Some(WorkspaceRecheck::ReadAfter { conflict_ordinal });
+
+        let acknowledge = |state: &mut State, thread: &Thread, expected_call: &str| {
+            let mut watch = pending_workspace_receipt(state).map(history::ReceiptWatch::new);
+            let (messages, _) = observations::project_watching(
+                thread,
+                &engine.store,
+                &engine.limits,
+                &NoModel,
+                watch.as_mut(),
+            )
+            .unwrap();
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(expected_call))
+            );
+            let observed = watch.and_then(history::ReceiptWatch::observed);
+            accept_workspace_observation(state, observed.as_deref());
+        };
+
+        // 旧轮只投影一个同名 call_0，不能把它算成本轮冲突回执。
+        let mut stale = state.thread.clone();
+        stale.turns.pop();
+        stale.turns.last_mut().unwrap().items.truncate(2);
+        acknowledge(&mut state, &stale, "call_0");
+        assert!(
+            state
+                .active
+                .as_ref()
+                .unwrap()
+                .workspace_conflict_call
+                .is_some()
+        );
+        let with_conflict = state.thread.clone();
+        acknowledge(&mut state, &with_conflict, "call_0");
+        assert!(
+            state
+                .active
+                .as_ref()
+                .unwrap()
+                .workspace_conflict_call
+                .is_none()
+        );
+        assert!(state.active.as_ref().unwrap().workspace_recheck.is_some());
+
+        let items = &mut state.thread.turns.last_mut().unwrap().items;
+        items.push(
+            serde_json::from_value(json!({"type":"agentMessage","id":"read-assistant","text":""}))
+                .unwrap(),
+        );
+        items.push(
+            serde_json::from_value(json!({
+                "type":"dynamicToolCall","id":"post-read","callId":"call_1","tool":"read_file","arguments":{"path":"a.txt"},"status":"completed","success":true,"execution":{"runtimeEpoch":"e","scopeId":"s","operationId":"op3","outcome":"succeeded","backend":"runtime"},"contentItems":[{"type":"inputText","text":"{}"}]
+            }))
+            .unwrap(),
+        );
+        // 旧 call_1 与新读有相同的工具名、参数、provider ID 和返回值；只认可真正进入本次请求的新 item。
+        acknowledge(&mut state, &with_conflict, "call_1");
+        assert!(state.active.as_ref().unwrap().workspace_recheck.is_some());
+        let with_read = state.thread.clone();
+        acknowledge(&mut state, &with_read, "call_1");
+        assert!(state.active.as_ref().unwrap().workspace_recheck.is_none());
+        drop(state);
+        engine.shutdown().await;
+    }
 }
+
+#[cfg(all(test, feature = "native-tests"))]
+mod lease_recheck_test;

@@ -684,6 +684,8 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let writable = writer.is_some();
+    let upload_admissions = writer.as_ref().map(|local| local.upload_admissions());
+    let mut inflight_upload = None;
     let mut bot_events = host.bots.subscribe_events();
     let mut commands = VecDeque::new();
     let mut queries = JoinSet::new();
@@ -702,6 +704,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         if command.is_none()
             && let Some(raw) = commands.pop_front()
         {
+            inflight_upload = super::gateway_owner::UploadAdmissions::request_id(&raw);
             let mut local = writer.take().unwrap();
             let host = host.clone();
             let device = device_id.clone();
@@ -729,6 +732,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             completed = async { command.as_mut().unwrap().await }, if command.is_some() => {
                 let (local, response) = completed.context("Host command task failed")?;
                 command = None;
+                inflight_upload = None;
                 writer = Some(local);
                 ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
                 send(&mut socket, &response).await?;
@@ -790,7 +794,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 // 同一 code 可能来自命令、查询或核对队列，写明哪一队满了才能在详情里定位。
                                 error["reason"] = json!(reason);
                                 error["method"] = json!(raw["method"]);
-                                error["submissionUnknown"] = json!(false);
+                                error["submissionUnknown"] = json!(queued_upload_outcome_unknown(
+                                    &raw, inflight_upload.as_deref(), &commands,
+                                    |id| upload_admissions.as_ref().is_some_and(|ledger| ledger.never_dispatched(id)),
+                                ));
                                 eprintln!("Host request not admitted: method={} reason={reason}", raw["method"].as_str().unwrap_or_default());
                                 send(&mut socket, &json!({"version":VERSION,"id":id,
                                     "error":error
@@ -1148,6 +1155,23 @@ fn request_lane(method: &str, params: &Value) -> Option<RemoteMethodLane> {
     protocol::remote_method_lane(method)
 }
 
+fn queued_upload_outcome_unknown(
+    request: &Value,
+    inflight: Option<&str>,
+    queued: &VecDeque<Value>,
+    never_dispatched: impl FnOnce(&str) -> bool,
+) -> bool {
+    let Some(id) = super::gateway_owner::UploadAdmissions::request_id(request) else {
+        return false;
+    };
+    // 拒绝的是本帧；同一上传的其它帧可能已交给 Core，或将在写队列中继续执行。
+    !never_dispatched(&id)
+        || inflight == Some(id.as_str())
+        || queued.iter().any(|raw| {
+            super::gateway_owner::UploadAdmissions::request_id(raw).as_deref() == Some(id.as_str())
+        })
+}
+
 async fn local_request(
     host: &Host,
     local: &mut super::gateway_owner::LocalSession,
@@ -1185,7 +1209,9 @@ async fn local_request(
     match result {
         Ok(value) => json!({"version":VERSION,"id":raw["id"],"result":value}),
         Err(error) => {
-            json!({"version":VERSION,"id":raw["id"],"error":loopback_error_with_host(Some(host), &raw, &error)})
+            let mut error = loopback_error_with_host(Some(host), &raw, &error);
+            local.upload_admissions().annotate_error(&raw, &mut error);
+            json!({"version":VERSION,"id":raw["id"],"error":error})
         }
     }
 }

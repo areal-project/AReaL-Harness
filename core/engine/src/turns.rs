@@ -2,7 +2,40 @@
 
 use super::*;
 
+impl Cell {
+    pub(super) fn ensure_unarchived(&self, state: &State) -> Result<()> {
+        if self.archiving.load(Ordering::Acquire) {
+            return Err(Error::Conflict);
+        }
+        if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
+            return Err(Error::Invalid(
+                "THREAD_ARCHIVED: history is readable; archived sessions cannot accept mutations"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Engine {
+    /// 保持生命周期门 → 会话的提交锁序，但绝不占着全局门排队等单个会话。
+    pub(super) async fn turn_admission<'a, 'b>(
+        &'a self,
+        cell: &'b Cell,
+    ) -> (tokio::sync::MutexGuard<'a, ()>, dormant::Guard<'b>) {
+        loop {
+            let state = cell.state.lock().await;
+            if let Ok(gate) = self.desktop.lifecycle.gate.try_lock() {
+                return (gate, state);
+            }
+            drop(state);
+            let gate = self.desktop.lifecycle.gate.lock().await;
+            if let Ok(state) = cell.state.try_lock() {
+                return (gate, state);
+            }
+        }
+    }
+
     pub async fn start(self: &Arc<Self>, thread_id: &str, input: Vec<Input>) -> Result<Turn> {
         let thread_id = thread_id.to_owned();
         self.mutate(move |engine| async move {
@@ -33,9 +66,9 @@ impl Engine {
         self.require_execution_configuration()?;
         self.refresh_plugins().await?;
         let _admission = self.tasks.token();
-        let _gate = self.desktop.lifecycle.gate.lock().await;
-        let cell = self.cell(thread_id).await?;
-        let mut state = cell.state.lock().await;
+        let cell = self.raw_cell(thread_id).await?;
+        let (_gate, mut state) = self.turn_admission(&cell).await;
+        cell.ensure_unarchived(&state)?;
         self.ensure_hook_session_open(&cell, &state.thread)?;
         if !self.accepting_work() || cancel.is_cancelled() {
             return Err(Error::Closed);
@@ -235,7 +268,7 @@ impl Engine {
         })
     }
 
-    pub(super) fn activate(
+    pub(crate) fn activate(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
         state: &mut State,
@@ -319,11 +352,14 @@ impl Engine {
             waiting_for_model_capacity: false,
             started: execution_started,
             isolated_children: 0,
+            preparing_children: None,
             workspace_exclusive: false,
             deferred_workspace_guard: None,
             workspace_lease_pinned: false,
             workspace_version: None,
+            workspace_recheck: None,
             workspace_conflict_call: None,
+            workspace_conflict_root_id: None,
             _admission: admission,
             id: turn.id.clone(),
             cancel: cancel.clone(),
@@ -907,20 +943,6 @@ impl Engine {
             // 在清理及账本刷新之前释放生成 future，包括内部计量 guard。
             result
         };
-        // 过期的生成 future 可能正在持会话锁；释放它后再核对已接纳的最终回答。
-        if result
-            .as_ref()
-            .is_err_and(|e| e.is::<outcome::TurnCancelled>())
-            && cell
-                .state
-                .lock()
-                .await
-                .active
-                .as_ref()
-                .is_some_and(|a| a.final_answer_accepted)
-        {
-            result = Ok(());
-        }
         if cancel.is_cancelled() && cell.state.lock().await.thread.parent_thread_id.is_none() {
             let _ = self
                 .plugin_hook_event(
@@ -932,32 +954,64 @@ impl Engine {
                 .await;
         }
         // 关闭子任务准入并传播取消，再等待子树；整个过程不持有父会话锁。
-        let (children, tools) = {
+        let (children, tools, hook_tasks, finish_hooks) = {
             let mut state = cell.state.lock().await;
             // 本处取消 token 是为了收回子任务，不能据此覆盖已经观察到的生成结果。
-            let children = state.active.as_ref().unwrap().children.clone();
-            state.active.as_mut().unwrap().sealed = true;
-            cancel.cancel();
-            (children, state.active.as_ref().unwrap().tools.clone())
+            let child = state.thread.parent_thread_id.is_some();
+            let active = state.active.as_mut().unwrap();
+            active.sealed = true;
+            let finish_hooks = child && result.is_ok() && !active.hook_tasks.is_empty();
+            (
+                active.children.clone(),
+                active.tools.clone(),
+                active.hook_tasks.clone(),
+                finish_hooks,
+            )
         };
+        // 正常交付让原作者已接纳的 hook 自然收尾；外部中断仍通过原 Turn token 生效。
+        // 准入已在同一状态锁内封闭，没有后续 hook 能插入 tracker。
+        hook_tasks.close();
+        if finish_hooks {
+            hook_tasks.wait().await;
+            if cancel.is_cancelled() {
+                core_shutdown_observed = self.shutdown.is_cancelled();
+                parent_cancelled = parent_cancel
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled);
+                result = Err(outcome::TurnCancelled.into());
+            }
+        }
+        cancel.cancel();
         tools.close();
         tools.wait().await;
-        let hook_tasks = cell
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .unwrap()
-            .hook_tasks
-            .clone();
-        hook_tasks.close();
         hook_tasks.wait().await;
         let mut cleanup_failed = false;
         use outcome::SettlementIssue;
         let mut settlement_issues = outcome::SettlementIssues::default();
         let mut dependency_failed = false;
-        let active_id = cell.state.lock().await.active.as_ref().unwrap().id.clone();
+        let (active_id, unsettled_hooks) = {
+            let mut state = cell.state.lock().await;
+            let active_id = state.active.as_ref().unwrap().id.clone();
+            if state.thread.parent_thread_id.is_some()
+                && let Some(data) = &mut state.thread.desktop
+            {
+                for run in &mut data.hook_runs {
+                    if run.turn_id.as_ref() == Some(&active_id) && run.outcome == "running" {
+                        // 该 Turn 的 tracker 已排空，未写下终态的任务不能再按在途或成功处理。
+                        run.outcome = "unknown".into();
+                    }
+                }
+            }
+            let unsettled = plugin_hooks::unresolved_turn_hook(&state.thread, &active_id);
+            (active_id, unsettled)
+        };
+        if unsettled_hooks {
+            settlement_issues.observe(SettlementIssue::HookUnknown);
+            // 未决启动仍可能到达 Runtime；先撤销原作者的权威作用域，迟到请求不能换代执行。
+            if self.retire_hook_task_scope(&cell, false).await.is_err() {
+                cleanup_failed = true;
+            }
+        }
         if self.close_managed(&cell, Some(&active_id)).await.is_err() {
             cleanup_failed = true;
             settlement_issues.observe(SettlementIssue::ManagedProcess);
@@ -1133,6 +1187,15 @@ impl Engine {
             .unwrap()
             .clone();
         let active = state.active.as_ref().unwrap();
+        // 生成和子 Hook 收尾都可能观察到停止；两者都不能撤销已接受的回答。
+        // 未知工具、Hook 或清理失败仍由下面的结算检查裁定。
+        if active.final_answer_accepted
+            && result
+                .as_ref()
+                .is_err_and(|e| e.is::<outcome::TurnCancelled>())
+        {
+            result = Ok(());
+        }
         let stop_request = active.stop_request;
         let admitted_stop =
             (active.admitted_stop || stop_request.is_some()).then_some(active.admitted_stop);
@@ -1266,15 +1329,19 @@ impl Engine {
             }
         }
         // 副作用与清理均已结束；必须先释放写租约，再发布资源已结算的观察结果。
-        drop(workspace_guard);
-        drop(
+        let lease = workspace_guard.or_else(|| {
             state
                 .active
                 .as_mut()
                 .unwrap()
                 .deferred_workspace_guard
-                .take(),
-        );
+                .take()
+        });
+        if unsettled_hooks {
+            state.quarantined_hook_workspace = lease.map(|guard| (active_id.clone(), guard));
+        } else {
+            drop(lease);
+        }
         // 轨迹发送仅观察最终结算，不参与请求成败；时间来自执行记录而非上传时钟。
         if let Some(turn) = state.thread.turns.last() {
             let status = match turn.status {

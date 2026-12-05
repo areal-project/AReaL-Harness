@@ -101,9 +101,9 @@ read_process 省略 after 接续本 Turn 最近返回的游标，显式 null 从
 {"policy":{"resultViews":{"mode":"on","searchGroups":true,"repeatLines":true}}}
 ```
 
-搜索视图 `search-groups-v1` 返回连续的 matchGroups，每组共享 path，rows 按 `[line,kind,text]` 保留全部已返回行和顺序；limited 仍要求缩小搜索。`repeat-lines-v1` 只处理已识别命令的完整输出，stdoutRuns/stderrRuns 的每项为 `[repeat,text]`，按顺序重复拼接即可还原；没有改写的流保留原字段。两者都做还原校验，候选的完整表示（含回取元数据）相对实际发送的基线至少减少 15% 且 256 字节、估算 token 不增加才启用；不能先扩大基线再计算节省。未知格式和无收益结果透传；不做抽样、源码删减或跨任务记忆学习。
+搜索视图 `search-groups-v1` 返回连续的 matchGroups，每组共享 path，rows 按 `[line,kind,text]` 保留全部已返回行和顺序；`limited` 仍表示范围扫描提前停止需缩小搜索，含 `textOmitted=true` 的长行定位项原样透传不进分组。`repeat-lines-v1` 只处理已识别命令的完整输出，stdoutRuns/stderrRuns 的每项为 `[repeat,text]`，按顺序重复拼接即可还原；没有改写的流保留原字段。`tool_program` 子调用在脚本内始终返回机器可读原结构（`matches`、`lines`、`stdout`/`stderr`），仅在顶层调用或 `text(nativeResult)` 原样转发给模型且具备可回取父快照时才应用上述模型展示视图。两者都做还原校验，候选的完整表示（含回取元数据）相对实际发送的基线至少减少 15% 且 256 字节、估算 token 不增加才启用；不能先扩大基线再计算节省。未知格式和无收益结果透传；不做抽样、源码删减或跨任务记忆学习。
 
-已发送的视图随历史固定，配置变化不追溯重写。`execution.outputProjection` 记录字节、token 估算、转换原因及预处理耗时；`execution.resultSnapshot` 保存 Blob 引用。observe 指标不是实际 token 节省。compaction 保留原引用，并附最近 16 个快照的回取索引；更早引用仍可读取，但不保证摘要包含它们。
+已发送的视图随历史固定，配置变化不追溯重写。程序脚本读取未折叠的原始进程页；对原样转发给模型的结果，Core 根据可信进程句柄应用展示规则。没有回取权限的超长程序回执将完整内容保留在线程记录，模型回放固定的有界视图。详见[程序化工具调用](programmatic-tools.md)。`execution.outputProjection` 记录字节、token 估算、转换原因及预处理耗时；`execution.resultSnapshot` 保存 Blob 引用。observe 指标不是实际 token 节省。compaction 保留原引用，并附最近 16 个快照的回取索引；更早引用仍可读取，但不保证摘要包含它们。
 
 ## 扩展配置
 
@@ -117,7 +117,7 @@ read_process 省略 after 接续本 Turn 最近返回的游标，显式 null 从
 
 ## Hooks
 
-最多 64 个唯一名称，配置 `{name,event,matcher,argv,timeoutMs}`；matcher 为精确工具名或 `*`。按顺序运行，不递归。
+最多 64 个唯一名称，配置 `{name,event,matcher,argv,timeoutMs}`；matcher 为精确工具名或 `*`。按顺序运行，不递归。`tool_search`、`edit_files`、`tool_program` 可按容器名称匹配。前置 hook 阻止容器时不会派发子调用；改写的参数须重新验证并按最终内容审批。每个实际子调用仍经过自己的门禁。`tool_program` 对改写后的整批文件预留剩余额度；放不下时，该批不会写入任何文件。
 
 | 事件 | 响应 |
 |---|---|

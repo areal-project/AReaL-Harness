@@ -108,7 +108,8 @@ pub(super) fn invoke<'a>(
             let state = cell.state.lock().await;
             let active = state.active.as_ref().context("parent inactive")?;
             anyhow::ensure!(
-                active.children.len() + tasks.len() <= engine.limits.max_children_per_turn,
+                active.child_count().saturating_add(tasks.len())
+                    <= engine.limits.max_children_per_turn,
                 "batch exceeds remaining child budget; inspect existing agents with task_state"
             );
         }

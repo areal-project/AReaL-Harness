@@ -399,20 +399,60 @@ async fn resource_paths_preserve_literal_native_filenames() {
             name.to_owned(),
             format!("/app/{name}"),
             format!("workspace://repo/{name}"),
+            format!("workspace://host/app/{name}"),
         ] {
             assert_eq!(
                 resource_uri(&path, &runtime).unwrap(),
                 format!("workspace://repo/{name}")
             );
         }
-        assert_eq!(
-            resource_uri(&format!("/task-scratch/{name}"), &runtime).unwrap(),
-            format!("workspace://scratch/{name}")
-        );
+        for scratch_path in [
+            format!("/task-scratch/{name}"),
+            format!("workspace://host/task-scratch/{name}"),
+        ] {
+            assert_eq!(
+                resource_uri(&scratch_path, &runtime).unwrap(),
+                format!("workspace://scratch/{name}")
+            );
+        }
         assert_eq!(
             resource_uri(&format!("workspace://host/tmp/{name}"), &runtime).unwrap(),
             format!("workspace://host/tmp/{name}")
         );
+    }
+    assert_eq!(
+        resource_uri("workspace://host/app", &runtime).unwrap(),
+        "workspace://repo"
+    );
+    assert_eq!(
+        resource_uri("workspace://host/task-scratch", &runtime).unwrap(),
+        "workspace://scratch"
+    );
+    #[cfg(unix)]
+    {
+        let fs_root = RuntimeConfig {
+            client: client.clone(),
+            workspace: PathBuf::from("/"),
+            writable: false,
+            command_scope: None,
+            command_scratch: None,
+        };
+        for path in [
+            "workspace://host",
+            "workspace://host/",
+            "workspace://host/.",
+        ] {
+            assert_eq!(resource_uri(path, &fs_root).unwrap(), "workspace://repo");
+            assert_eq!(resource_uri(path, &runtime).unwrap(), "workspace://host");
+        }
+    }
+    for traversal in [
+        "workspace://host//app/file",
+        "workspace://host/app/../etc/passwd",
+        "workspace://host/tmp/../app/file",
+        "workspace://host/task-scratch/../etc/passwd",
+    ] {
+        assert!(resource_uri(traversal, &runtime).is_err(), "{traversal}");
     }
     #[cfg(unix)]
     assert_eq!(
@@ -421,6 +461,54 @@ async fn resource_paths_preserve_literal_native_filenames() {
     );
     #[cfg(windows)]
     assert!(resource_uri("..\\secret", &runtime).is_err());
+    client.shutdown().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_directory_aliases_keep_read_versions_for_workspace_and_scratch_edits() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let client = process_fixture_exit(0, None, None, false, String::new(), None, true).await;
+    let runtime = RuntimeConfig {
+        client: client.clone(),
+        workspace: root.join("repo"),
+        writable: true,
+        command_scope: None,
+        command_scratch: Some(root.join("scratch")),
+    };
+    let mut handles = Handles::default();
+    for namespace in ["repo", "scratch"] {
+        let directory = root.join(namespace);
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("note.txt"), namespace).unwrap();
+        let alias = root.join(format!("{namespace}-alias"));
+        symlink(directory, &alias).unwrap();
+        let path = alias.join("note.txt");
+        let hash = format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()));
+
+        let mut read = json!({"path":path});
+        handles.resolve("read_file", &mut read, &runtime).unwrap();
+        let mut result = json!({"sha256":hash});
+        handles.expose("read_file", &read, &mut result, &runtime);
+        let mut edit = json!({"path":path,"patches":[{"oldText":namespace,"newText":"updated"}]});
+        handles
+            .resolve("fs_apply_patches", &mut edit, &runtime)
+            .unwrap();
+        assert_eq!(read["path"], format!("workspace://{namespace}/note.txt"));
+        assert_eq!(result["path"], read["path"]);
+        assert_eq!(edit["path"], read["path"]);
+        assert_eq!(edit["expectedSha256"], hash);
+
+        let explicit_host = format!("workspace://host{}", path.display());
+        assert_eq!(
+            resource_uri(&explicit_host, &runtime).unwrap(),
+            explicit_host
+        );
+    }
     client.shutdown().await.unwrap();
 }
 
@@ -486,7 +574,7 @@ async fn process_fixture_output(
     loss: bool,
     output: String,
 ) -> Arc<Client> {
-    process_fixture_exit(finish_ms, output_ms, stop_reason, loss, output, None).await
+    process_fixture_exit(finish_ms, output_ms, stop_reason, loss, output, None, false).await
 }
 
 async fn process_fixture_exit(
@@ -496,6 +584,7 @@ async fn process_fixture_exit(
     loss: bool,
     output: String,
     exit_facts: Option<Value>,
+    full_access: bool,
 ) -> Arc<Client> {
     let (pipe, peer) = tokio::io::duplex(64 * 1024);
     let (read, write) = tokio::io::split(pipe);
@@ -509,7 +598,7 @@ async fn process_fixture_exit(
             let method = req["method"].as_str().unwrap();
             let result = match method {
                 "connection.open" => {
-                    json!({"protocolVersion":rt::VERSION,"runtimeEpoch":"epoch","connectionId":"fixture","rootScopeId":"scope","capabilities":{"methods":["scope.check","fs.execute"]}})
+                    json!({"protocolVersion":rt::VERSION,"runtimeEpoch":"epoch","connectionId":"fixture","rootScopeId":"scope","capabilities":{"methods":["scope.check","fs.execute"],"fullAccess":full_access}})
                 }
                 "scope.check" => json!({"available":true}),
                 "fs.execute"
@@ -619,7 +708,7 @@ async fn command_with_policy(
         "scope",
         "operation",
         policy,
-        None,
+        false,
     )
     .await
     .unwrap()
@@ -833,6 +922,7 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
                 false,
                 "getcwd: Operation not permitted".into(),
                 Some(facts.clone()),
+                false,
             )
             .await;
             let (mut success, mut result) = command(&client, yield_ms, false).await;
@@ -849,7 +939,7 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
                         wait_ms: 1000,
                     },
                     0,
-                    None,
+                    false,
                     8192,
                 )
                 .await
@@ -892,6 +982,9 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
 
 #[test]
 fn permission_guidance_requires_a_matching_failure_and_extensible_turn() {
+    let mut failure = json!({"processComplete":true,"exitCode":1,"stderr":"Permission denied","guidance":"specific Runtime guidance"});
+    permission_guidance("run_command", &mut failure, true);
+    assert_eq!(failure["guidance"], "specific Runtime guidance");
     for (complete, exit, stderr, permitted, expected) in [
         (false, None, "Permission denied", true, false),
         (true, Some(0), "Permission denied", true, false),
@@ -955,7 +1048,7 @@ async fn silent_command_waits_past_old_poll_limit_in_one_tool_call() {
                 wait_ms: 30_000,
             },
             100,
-            None,
+            false,
             8192,
         )
         .await
@@ -1014,7 +1107,7 @@ async fn explicit_quiet_policy_preserves_legacy_return_and_cursor() {
             wait_ms: 120_000,
         },
         100,
-        None,
+        false,
         8192,
     )
     .await
@@ -1050,7 +1143,7 @@ async fn timeout_and_output_loss_are_returned_without_waiting_again() {
             wait_ms: 0,
         },
         100,
-        None,
+        false,
         8192,
     )
     .await
@@ -1260,6 +1353,46 @@ async fn aliases_reject_cross_process_cursor_and_cross_file_version() {
         .resolve("fs_write", &mut next_edit, &runtime)
         .unwrap();
     assert_eq!(next_edit["expectedSha256"], "b".repeat(64));
+    let mut failed_write = json!({"sha256":"c".repeat(64)});
+    handles.expose_causal(
+        "fs_write",
+        &json!({"path":"code.py"}),
+        &mut failed_write,
+        &runtime,
+        handles.version_seq,
+        false,
+    );
+    assert!(failed_write.get("fileVersion").is_none());
+    let mut implicit_after_failure = json!({"path":"code.py","text":"still-b"});
+    handles
+        .resolve("fs_write", &mut implicit_after_failure, &runtime)
+        .unwrap();
+    assert_eq!(implicit_after_failure["expectedSha256"], "b".repeat(64));
+    // 256 路径容量淘汰推进水位后，更早启动的迟到读取不得在缺项上重新建立自动推导。
+    let stale_start = handles.version_seq;
+    for idx in 0..260 {
+        let mut v = json!({"sha256":format!("{:064x}", idx + 100)});
+        handles.expose(
+            "fs_read",
+            &json!({"path":format!("cap-{idx}.py")}),
+            &mut v,
+            &runtime,
+        );
+    }
+    let mut late_evicted = json!({"sha256":"d".repeat(64)});
+    handles.expose_causal(
+        "fs_read",
+        &json!({"path":"cap-0.py"}),
+        &mut late_evicted,
+        &runtime,
+        stale_start,
+        true,
+    );
+    let mut blocked_evicted = json!({"path":"cap-0.py","text":"must-conflict"});
+    let err = handles
+        .resolve("fs_write", &mut blocked_evicted, &runtime)
+        .unwrap_err();
+    assert!(err.is::<CausalVersionConflict>());
     assert!(
         Handles::default()
             .resolve("read_process", &mut result, &runtime)
@@ -1426,7 +1559,7 @@ async fn default_wait_coalesces_early_output_and_resume_preserves_the_cursor() {
                 wait_ms: 10_000,
             },
             0,
-            None,
+            false,
             8192,
         )
         .await
@@ -1488,7 +1621,7 @@ async fn compressed_pages_can_be_replayed_raw_without_rerunning_command() {
             view: OutputView::Auto,
         },
         0,
-        Some(&argv),
+        false,
         8192,
     )
     .await
@@ -1503,7 +1636,7 @@ async fn compressed_pages_can_be_replayed_raw_without_rerunning_command() {
             view: OutputView::Raw,
         },
         0,
-        Some(&argv),
+        false,
         8192,
     )
     .await
@@ -1979,6 +2112,7 @@ async fn inherited_inspection_takes_writer_lease_only_when_needed_and_releases_a
 async fn inherited_writer_wait_can_cancel_without_the_other_writer_releasing() {
     let (_dir, engine, _parent, child, host) = inherited_lease_fixture(false).await;
     let writer = engine.workspace_gate.clone().write_owned().await;
+    let mut events = engine.subscribe(&child.id).await.unwrap();
     let cancel = child
         .state
         .lock()
@@ -2002,20 +2136,43 @@ async fn inherited_writer_wait_can_cancel_without_the_other_writer_releasing() {
                 .await
         }
     });
-    tokio::task::yield_now().await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "item/started"
+                && event["params"]["item"]["callId"] == "waiting-child"
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
     let turn = child.state.lock().await.active.as_ref().unwrap().id.clone();
     engine.interrupt(&child.id, &turn).await.unwrap();
     tokio::time::timeout(Duration::from_secs(3), engine.wait(&child.id))
         .await
         .unwrap()
         .unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_secs(3), pending)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_err()
-    );
+    tokio::time::timeout(Duration::from_secs(3), pending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    // 此时另一作者仍持有 W；等待者只能以未派发回执结束。
+    let done = engine.read(&child.id, true).await.unwrap();
+    let item = done.turns.last().unwrap().items.iter().find(|item| matches!(item, Item::DynamicToolCall {call_id, ..} if call_id == "waiting-child")).unwrap();
+    let Item::DynamicToolCall {
+        execution,
+        content_items: Some(content),
+        ..
+    } = item
+    else {
+        panic!("missing cancelled receipt")
+    };
+    assert_eq!(execution.outcome, ToolOutcome::Cancelled);
+    let receipt: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(receipt["error"]["details"]["dispatch"], "not_sent");
     assert_eq!(host.calls.load(Ordering::SeqCst), 0);
     drop(writer);
     engine.shutdown().await;
@@ -2393,7 +2550,7 @@ async fn process_input_preserves_primary_operation_identity_and_orders_eof() {
             "scope",
             "persisted-input-operation",
             &ToolPolicy::default(),
-            None,
+            false,
         )
         .await
         .unwrap();
@@ -2512,7 +2669,7 @@ async fn collection_drains_many_display_pages_and_keeps_exit_failure() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2548,7 +2705,7 @@ async fn collection_cap_does_not_confuse_process_exit_with_drained_output() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2566,7 +2723,7 @@ async fn collection_cap_does_not_confuse_process_exit_with_drained_output() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2594,6 +2751,7 @@ async fn unknown_process_keeps_collected_bytes_and_cursor() {
         false,
         "before unknown".into(),
         Some(json!({"state":"unknown"})),
+        false,
     )
     .await;
     let error = process_output(
@@ -2606,7 +2764,7 @@ async fn unknown_process_keeps_collected_bytes_and_cursor() {
             view: OutputView::Auto,
         },
         0,
-        None,
+        false,
         8192,
     )
     .await
@@ -2615,6 +2773,116 @@ async fn unknown_process_keeps_collected_bytes_and_cursor() {
     assert_eq!(error.details.as_ref().unwrap()["stdout"], "before unknown");
     assert_eq!(error.details.as_ref().unwrap()["state"], "unknown");
     client.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn full_post_hook_journal_does_not_overwrite_a_confirmed_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(workspace.join(".codex")).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        workspace.join(".codex/hooks.json"),
+        r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+    )
+    .unwrap();
+    let engine = Engine::open(
+        &dir.path().join("data"),
+        Arc::new(PendingExecutionGuard),
+        Limits::default(),
+    )
+    .unwrap();
+    let store = areal_plugins::Store::open(home.join("plugins"), workspace.clone(), None).unwrap();
+    engine.install_plugin_store(Arc::new(store)).unwrap();
+    engine.install_hook_configuration(home, None).unwrap();
+    let hooks = engine.plugin_hooks_list().await.unwrap();
+    let hook = hooks["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["pluginId"] == "__hooks_project__")
+        .unwrap();
+    engine.plugin_hooks_configure(serde_json::from_value(json!({"requestId":"trust-post","id":hook["pluginId"],"expectedDigest":hook["installedDigest"],"definitionDigest":hook["definitionDigest"],"enabled":true,"trusted":true})).unwrap()).await.unwrap();
+    let host = Arc::new(InheritedLeaseHost {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let thread = engine
+        .create_with_tools(
+            workspace.display().to_string(),
+            vec![areal_protocol::ToolDefinition {
+                name: "external_effect".into(),
+                description: "records this invocation".into(),
+                input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+                output_schema: None,
+            }],
+            host.clone(),
+        )
+        .await
+        .unwrap();
+    let turn = engine
+        .start(&thread.id, vec![Input::text("hold")])
+        .await
+        .unwrap();
+    let cell = engine.cell(&thread.id).await.unwrap();
+    {
+        let mut state = cell.state.lock().await;
+        assert!(!state.active.as_ref().unwrap().hooks.is_empty());
+        let records = &mut state
+            .thread
+            .desktop
+            .get_or_insert_with(Default::default)
+            .hook_runs;
+        for i in 0..1024 {
+            records.push(areal_protocol::desktop::HookRun {
+                id: format!("old-{i}"),
+                plugin_id: "old".into(),
+                package_digest: "old".into(),
+                definition_digest: "old".into(),
+                event: "PostToolUse".into(),
+                turn_id: None,
+                tool_use_id: None,
+                operation_id: None,
+                outcome: "running".into(),
+                asynchronous: false,
+                delivered: false,
+                output: Value::Null,
+                inspection: None,
+            });
+        }
+    }
+    let call = ToolCall {
+        id: "original-effect".into(),
+        name: "external_effect".into(),
+        arguments: "{}".into(),
+    };
+    let stop = engine
+        .tool(&cell, &CancellationToken::new(), call, usize::MAX)
+        .await
+        .unwrap_err();
+    assert_eq!(host.calls.load(Ordering::SeqCst), 1, "{stop:#}");
+    let observed = engine.read(&thread.id, true).await.unwrap();
+    let receipt = observed
+        .turns
+        .last()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                call_id, execution, ..
+            } if call_id == "original-effect" => Some(&execution.outcome),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        receipt,
+        &ToolOutcome::Succeeded,
+        "the original backend already returned success; only hook admission failed"
+    );
+    assert!(stop.to_string().contains("hook receipt capacity exhausted"));
+    engine.interrupt(&thread.id, &turn.id).await.unwrap();
+    engine.shutdown().await;
 }
 
 #[cfg(all(unix, feature = "native-tests"))]

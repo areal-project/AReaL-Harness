@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { spawnNative } from "../../scripts/native-child.mjs";
 import { connect } from "./client.mjs";
 import { fixture } from "./fixture.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 const root = await trackedMkdtemp("/tmp/areal-schedule-host-"),
   state = join(root, "state"),
   ready = join(root, "ready.json");
@@ -24,6 +24,7 @@ let child,
   anchor,
   mode = "normal",
   pendingPrepare,
+  createProbe,
   releasePrepare,
   holdStarts = 0;
 const heldResponses = new Set();
@@ -68,6 +69,17 @@ async function until(read, predicate, label, timeout = 20000) {
   throw Error(`${label}: ${JSON.stringify(value)}; ${logs}`);
 }
 async function host(params) {
+  if (params.intent === "create") {
+    assert.equal(params.requestId, createProbe.requestId);
+    const status = await c.call("areal/server/status");
+    const preparing = status.resources.filter((resource) => resource.kind === "taskPreparation");
+    assert.equal(preparing.length, 1);
+    assert.equal(preparing[0].preparationId, params.preparationId);
+    assert.equal(preparing[0].count, 1);
+    assert.equal(status.lifecycle.ifIdle.allowed, false);
+    createProbe.calls++;
+    return {};
+  }
   if (mode === "fail") throw Error("fixture prepare rejected");
   if (mode === "hold") {
     pendingPrepare = params;
@@ -147,16 +159,32 @@ async function stop() {
   }
 }
 const task = (id) => c.call("areal/task/read", { taskId: id });
-async function control(id, action) {
+// 只读本次夹具的已发布任务正文；目录索引本身不是 Task。
+async function persistedTask(id) {
+  const directory = join(state, "desktop");
+  const catalog = JSON.parse(await readFile(join(directory, "task-mode.json"), "utf8"));
+  const digest = (value) => createHash("sha256").update(value).digest("hex");
+  const head = catalog.tasks[digest(id)];
+  assert.equal(head.archived_count, 0);
+  const bytes = await readFile(join(directory, "task-ledger", head.body));
+  assert.equal(digest(bytes), head.body);
+  const task = JSON.parse(bytes);
+  assert.equal(task.id, id);
+  return task;
+}
+async function control(id, action, accepted) {
   for (let i = 0; i < 20; i++) {
     const t = await task(id);
     try {
-      return await c.call(`areal/task/${action}`, {
+      const request = {
         requestId: randomUUID(),
         taskId: id,
         expectedRevision: t.revision,
         ...(["stopRun", "resumeRun"].includes(action) ? { expectedRunId: t.runs.at(-1).id } : {}),
-      });
+      };
+      const receipt = await c.call(`areal/task/${action}`, request);
+      accepted?.(request);
+      return receipt;
     } catch (e) {
       if (e.code !== -32009) throw e;
     }
@@ -337,22 +365,22 @@ try {
     (t) => t.runs[0]?.status === "running",
     "stop crash fixture admitted",
   );
-  const acceptedStop = await control(interruptedStop.id, "stopRun");
+  let stopRequest;
+  const acceptedStop = await control(interruptedStop.id, "stopRun", (request) => {
+    stopRequest = request;
+  });
   assert.equal(acceptedStop.runs[0].reason, "stopRequested");
   const exited = once(child, "exit");
   child.kill("SIGKILL");
   await exited;
   await stop();
-  const stopPath = join(state, "desktop/task-mode.json");
-  const stopSnapshot = JSON.parse(await readFile(stopPath, "utf8"));
-  // 重现已持久接受、尚未结算的崩溃切面；保留真实 stopRun receipt。
-  stopSnapshot.tasks[interruptedStop.id] = {
-    ...stopSnapshot.tasks[interruptedStop.id],
-    ...acceptedStop,
-  };
-  delete stopSnapshot.tasks[interruptedStop.id].pendingQuestions;
-  await writeFile(stopPath, JSON.stringify(stopSnapshot));
+  // SIGKILL 后保留原账本和停止回执，不把 API 任务投影写回目录索引。
+  const cut = await persistedTask(interruptedStop.id);
+  assert.equal(cut.runs[0].id, acceptedStop.runs[0].id);
+  assert.ok(cut.runs[0].reason === "stopRequested" || cut.runs[0].status === "cancelled");
   await start();
+  const originalStop = await c.call("areal/task/stopRun", stopRequest);
+  assert.deepEqual(originalStop, acceptedStop);
   await c.call("areal/task/host/ready", {});
   const recoveredStop = await until(
     () => task(interruptedStop.id),
@@ -373,7 +401,7 @@ try {
   );
   await control(interruptedStop.id, "pause");
   checks.push(
-    "persisted accepted stop before settlement survives restart, cancels Run, rejects resume and preserves recurrence",
+    "restart replays the original stop receipt, settles the same Run and preserves recurrence",
   );
   const legacy = await create(null, "legacy-hold");
   const admitted = await until(
@@ -383,10 +411,9 @@ try {
   );
   await stop();
   const path = join(state, "desktop/task-mode.json");
-  const saved = JSON.parse(await readFile(path, "utf8"));
-  saved.version = 2;
-  delete saved.preparations;
-  const old = saved.tasks[legacy.id];
+  // v2 夹具存内联任务与回执数组，不把新版的内容寻址目录改个版本号冒充旧格式。
+  const old = await persistedTask(legacy.id);
+  const saved = { version: 2, tasks: { [old.id]: old }, receipts: [] };
   delete old.runs[0].startedAt;
   old.paused = false;
   old.schedule.intervalSeconds = 1;
@@ -412,6 +439,23 @@ try {
   assert.equal(legacyStopped.cancelled, false);
   checks.push(
     "version-2 started Run retains original Thread/recovery, consumes busy triggers, and stopRun settles without cancelling recurrence",
+  );
+  // 严格协议客户端在创建回调内读原 Core：回调和唯一准备必须是同一代际。
+  await c.call("areal/task/host/ready", { prepareCreate: true });
+  createProbe = { requestId: randomUUID(), calls: 0 };
+  const request = {
+    requestId: createProbe.requestId,
+    mode: "scheduled",
+    threadId: anchor,
+    objective: "observe this preparation",
+    schedule: { at: Math.floor(Date.now() / 1000) + 3600 },
+  };
+  const prepared = await c.call("areal/task/create", request);
+  assert.equal((await c.call("areal/task/create", request)).id, prepared.id);
+  assert.equal(createProbe.calls, 1);
+  await control(prepared.id, "cancel");
+  checks.push(
+    "strict client matches the sole Core preparation during create; replay reuses its receipt",
   );
   assert.deepEqual(model.failures, []);
   console.log(JSON.stringify({ passed: true, root, checks }));

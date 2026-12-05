@@ -21,7 +21,11 @@ async fn scratch_children_keep_distinct_authors_and_original_receipts() {
     rpc.threads.get_mut("anchor").unwrap()["cwd"] = json!(first);
     rpc.threads.get_mut("coordinator").unwrap()["cwd"] = json!(second);
     rpc.empty_catalog = true;
-    let first_request = json!({"intent":"create","requestId":"first","requestDigest":"a".repeat(64),"threadId":"anchor"});
+    let first_request = create_params("first", "anchor", "a");
+    rpc.status.insert(
+        project.registration.project_id.clone(),
+        preparing_status(&first_request),
+    );
     prepare(&project, &[], &first_request, &rpc).await.unwrap();
     prepare(&project, &[], &first_request, &rpc).await.unwrap();
     let mut conflict = first_request.clone();
@@ -40,25 +44,35 @@ async fn scratch_children_keep_distinct_authors_and_original_receipts() {
     );
     rpc.task["sourceThreadId"] = Value::Null;
     rpc.empty_catalog = false;
-    rpc.status = Some(
-        json!({"acceptingWork":true,"activeTurns":[],"resources":[],"unresolvedTools":[],"activeGoals":[],"compactions":[],"workgroups":[],"activeTasks":1,"pendingQueueItems":0}),
-    );
+    let second_request = create_params("second", "coordinator", "b");
+    let mut status = preparing_status(&second_request);
+    status["activeTasks"] = json!(1);
+    rpc.status
+        .insert(project.registration.project_id.clone(), status);
     rpc.overview = Some(
         json!({"complete":true,"nextCursor":null,"data":[{"kind":"taskRun","taskId":"task","threadId":"anchor","execution":{"state":"running"},"queue":{"pendingCount":0}}]}),
     );
     rpc.overview.as_mut().unwrap()["complete"] = json!(false);
-    assert!(prepare(&project, &[], &json!({"intent":"create","requestId":"second","requestDigest":"b".repeat(64),"threadId":"coordinator"}), &rpc).await.is_err());
+    assert!(prepare(&project, &[], &second_request, &rpc).await.is_err());
     rpc.overview.as_mut().unwrap()["complete"] = json!(true);
-    prepare(&project, &[], &json!({"intent":"create","requestId":"second","requestDigest":"b".repeat(64),"threadId":"coordinator"}), &rpc).await.unwrap();
-    assert!(prepare(&project, &[], &json!({"intent":"create","requestId":"root","requestDigest":"c".repeat(64),"threadId":"source"}), &rpc).await.is_err());
+    prepare(&project, &[], &second_request, &rpc).await.unwrap();
+    assert!(
+        prepare(&project, &[], &create_params("root", "source", "c"), &rpc)
+            .await
+            .is_err()
+    );
     #[cfg(unix)]
     {
         let link = root.join("link");
         std::os::unix::fs::symlink(&first, &link).unwrap();
         rpc.threads.get_mut("source").unwrap()["cwd"] = json!(link);
-        assert!(prepare(&project, &[], &json!({"intent":"create","requestId":"link","requestDigest":"c".repeat(64),"threadId":"source"}), &rpc).await.is_err());
+        assert!(
+            prepare(&project, &[], &create_params("link", "source", "c"), &rpc)
+                .await
+                .is_err()
+        );
     }
-    rpc.status = None;
+    rpc.status.clear();
     let task: Task = serde_json::from_value(rpc.task.clone()).unwrap();
     assert!(task_workspace(&rpc, &project, &[], &task).await.is_err());
     let good = json!({"method":"areal/task/create","requestId":"first","digest":"a".repeat(64),"status":"completed","result":{"id":"task","threadId":"anchor"}});

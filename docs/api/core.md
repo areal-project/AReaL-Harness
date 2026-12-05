@@ -65,11 +65,13 @@ Core 拥有 Thread/Turn/Item 的稳定 ID 与历史。read 不订阅，resume �
 
 分页使用不可变排序键推进，不提供跨页一致快照：并发新建或分类变化仍可能影响后续页。名称、归档、配置和权限读取当前会话状态；查询会等待实际检查的会话锁，但不先复制全部历史或收集重排整个目录。
 
+配置创建、Fork、Side 创建和浏览器附件以身份、方法与 `requestId` 核对原请求。同键并发只提交一次；不同请求只等待相关来源或目标会话。Side 准备期间允许来源状态变化；若归档、授权或容量在提交前失效，拒绝新 Side。排空后的 GC 不会删除尚在提交中的派生快照。
+
 `areal/thread/fork` 的 `anchor:{turnId,boundary}` 必须明确选择 `before` 或 `after`，并使用 `workspaceMode:"sharedCurrent"`。`before` 排除所选轮次及之后的全部历史，包括活动轮次；`after` 只接受已终结轮次。纳入前缀中的失败、中断状态按原样保留；未结算工具或 hook、未经来源核查的工具、hook 或插件 UNKNOWN 返回 `HISTORY_UNRESOLVED`。核查只记录事实，历史 UNKNOWN 不改写为成功。锚点不存在返回 `ANCHOR_NOT_FOUND`，委派 Worker 或 Side 来源返回 `SOURCE_KIND_UNSUPPORTED`，活动轮次的 `after` 返回 `TURN_NOT_TERMINAL`；错误的 `data.reason` 可用于呈现恢复路径。分支只继承对话历史，项目文件仍是当前共享工作区。完整请求与来源元数据见[桌面 API](desktop.md)。
 
 Fork 的模型兼容检查同时接受旧版 Responses 单项上下文与 `areal_response_output` 完整输出封装，按原顺序保留供应商字段。它们只允许 Responses 适配器回放；切换到无法保留该上下文的协议仍返回 `MODEL_CONTEXT_INCOMPATIBLE`，不通过丢弃不透明历史放行。
 
-`features.taskPrepareCreate` 表示 Host 可在 `areal/task/host/ready` 中发送 `prepareCreate: true`。该能力绑定登记的 Host 连接及主体；Host 为 GUI 来源启用目录预约，CLI 来源继续使用原准入。省略时保留原行为。启用后，Core 在定时任务校验之后、持久化与发布之前发送 `areal/task/prepare {intent:"create",requestId,requestDigest,threadId,sourceThreadId?}`。`requestDigest` 为完整规范化创建参数的摘要；Host 以原请求和执行锚点预约目录，冲突或断连会阻止本次创建。已完成原请求直接返回保存的回执，不重复预约。`start` 与 `resume` 回调合同不变。`areal/task/create` 与 `areal/task/draft` 使用现有有界并发槽处理，等待回调时同一连接仍可读取状态并响应回调；已受理写入在连接断开后仍结算原记录。
+`features.taskPrepareCreate` 表示 Host 可在 `areal/task/host/ready` 中发送 `prepareCreate: true`。该能力绑定登记的 Host 连接及主体；Host 为 GUI 来源启用目录预约，CLI 来源继续使用原准入。省略时保留原行为。启用后，Core 在定时任务校验之后、持久化与发布之前发送 `areal/task/prepare {intent:"create",preparationId,requestId,requestDigest,threadId,sourceThreadId?}`。`requestDigest` 为完整规范化创建参数的摘要；Host 以原请求和执行锚点预约目录，冲突或断连会阻止本次创建。相同主体和请求 ID 的并发创建共用一次准备；其它请求可以并行。准备占用一个 Task 名额并阻止空闲排空，回调返回后须重新核对原 Host 连接、会话权限和准入状态。`preparationId` 是本次回调独有的 UUID。同一 Core 在状态盘点期间只有这一项稳定的准备时，才在 `resources` 的 `taskPreparation` 行返回该标识。检查独占目录时，Host 只排除原项目中与本回调匹配的这一个准备；无法归属、并发或来自其他项目的活动仍阻止预约。首次取得独占目录前，Host 在目录锁内复核本项目和同目录项目的定时任务。若只写成了目录作者记录，只有请求 ID、摘要和锚点均相符的原创建可以恢复。已完成原请求直接返回保存的回执，不重复预约。`start` 与 `resume` 回调合同不变。`areal/task/create` 与 `areal/task/draft` 使用现有有界并发槽处理，等待回调时同一连接仍可读取状态并响应回调；已受理写入在连接断开后仍结算原记录。
 
 `features.taskDirectoryPreparation` 表示 `areal/thread/start` 支持可选 `prepareTaskDirectory: true`。Host 仅为已核对固定无项目任务工作区归属的任务创建设置它；Core 要求 `cwd` 为工作区的直接子目录（名称最多 128 个 UTF-16 单元，不以点开头，不含路径分隔符），拒绝符号链接和越界。目录在原请求准入后以私有权限创建；查询相同已完成请求不重复创建。省略或 `false` 不改变原请求摘要，也不自动准备目录。
 
@@ -131,7 +133,7 @@ Core 在请求前持久化领取标记。失败、取消、UNKNOWN 或重启均�
 | Core 正在关闭；关联父轮的取消信号已触发；原因未记录；停止操作未能持久化后停止执行 | `core_shutdown_observed`、`parent_cancellation_observed`、`cancellation_origin_unknown`、`stop_persistence_failed` |
 | 重新打开 Store 时上一轮仍为 `inProgress`，没有终态且没有更具体的失败 | `unfinished_turn_on_recovery`（只证明缺少终态） |
 
-Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。已接受的最终答案不因随后回收子任务而变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
+Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。子会话已接受最终答案后，即使父轮停止并取消正在运行的 `SubagentStop`，其 Hook 回执仍记录取消，已接受的子回答不会因此变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
 
 `initiator=unknown`：知道是哪个操作停止了执行，不代表知道是哪位用户或哪个外部组件发起的。`coreShutdownObserved` 单独记录结算时是否已观察到 Core 关闭。保留本轮的部分输出和执行记录；继续会创建新 Turn，不会自动重放副作用。
 
@@ -164,7 +166,7 @@ Rust 模型适配器的完整 `ToolCallLimits` 结构体字面量需包含 `requ
 | Responses `response.reasoning_summary_text.delta` | `item/reasoning/summaryTextDelta`，`summary[summaryIndex]` |
 | Responses `response.reasoning_text.delta` | `item/reasoning/textDelta`，`content[contentIndex]` |
 
-Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`*.done`、`reasoning_summary_part.added/done`、`output_item.done` 及 `response.completed.output` 中的全文只补尚未透传的后缀；重复快照不重复追加，不一致快照判为协议错误。第 65 个推理 Item 或分段不会仅因序号被拒绝。Responses 按结构预算（4 MiB）限制项、段和稀疏索引引起的内存分配；普通消息与工具调用不计作推理 Item。Chat 和 Responses 每次回复的可展示思考文本仍限 1 MiB，同时受回复和 Turn 的输出字节上限约束。
+Responses 按供应商 item ID 在每次请求内映射为稳定的 Core Item ID，保留多个 Item 和各自的 summary/content 索引，不拼成一个无边界字符串。`output_item.added` 和 `reasoning_summary_part.added` 可以在增量之间重复报告同一段的初始前缀。后续文本可以续写或从头重流；`part.done` 或 `text.done` 提供的全文必须与此前增量一致；只有身份没有正文的 `output_item.done` 不裁决歧义。若两种拼接仍可能，等待 `response.completed` 的实际正文；最终仍无正文时只保留与已确认项相容的最短文本。已确认的快照只补未发出的后缀，重开后也只回放一份。互相矛盾的文本或密文是协议错误。密集重复的快照若超出对齐计算预算，返回单独的 `reasoning_alignment_limit`，不派发待定工具。第 65 个推理 Item 或分段不会仅因序号被拒绝。Responses 按结构预算（4 MiB）限制项、段和稀疏索引引起的内存分配；普通消息与工具调用不计作推理 Item。Chat 和 Responses 每次回复的可展示思考文本仍限 1 MiB，同时受回复和 Turn 的输出字节上限约束。
 
 ```json
 {"method":"item/reasoning/summaryTextDelta","params":{"threadId":"THREAD_ID","turnId":"TURN_ID","itemId":"REASONING_ITEM_ID","summaryIndex":0,"delta":"检查依赖关系"}}
@@ -192,7 +194,7 @@ Responses 摘要通过可选 `reasoning_summary` / `reasoningSummary` 显式开�
 
 参数/schema 确定错误可返回模型修正；持久化失败或 UNKNOWN 停止自动执行。`areal/tool/acknowledge {threadId,itemId,inspection}` 只在空闲时记录 1–1024 字节检查说明，历史仍为 unknown，不重放、不扩权。
 
-`execution.backend` 为 runtime/command/client/mcp/plugin/agent/coordination/core。可选 `modelArguments` 保存 hooks 之后、Runtime ID 展开之前的模型回放参数；`effectiveArguments` 保留真实 ID 供审计，旧记录回退使用后者。回放按 completion 保留一个 assistant 文本/工具调用批次，再接有序工具结果；不合并不同 completion。工具图像在结果批次后作为关联 callId 的 user 图像。Chat 与 Responses 的历史 reasoning 遵循同一 `model.history_thinking` 策略，保留的 Responses 不透明上下文保持顺序。
+`execution.backend` 为 runtime/command/client/mcp/plugin/agent/coordination/core。可选 `modelArguments` 保存 hooks 之后、Runtime ID 展开之前的模型回放参数；`effectiveArguments` 保留真实 ID 供审计，旧记录回退使用后者。回放按 completion 保留一个 assistant 文本/工具调用批次，再接有序工具结果；不合并不同 completion。工具图像在结果批次后作为关联 callId 的 user 图像。Chat 与 Responses 的历史 reasoning 遵循同一 `model.history_thinking` 策略，保留的 Responses 不透明上下文保持顺序。非空初始推理快照后的增量可从头重流或仅续写；Core 按同一 item ID 和 part 序号核对终态后回放。终态未给正文时保留已确认项的一致摘要。未确认的 Responses 思考可以展示，但不作为 Chat 思考回放；即使流失败、未完成或成功返回空 `output`，重开后也遵循这一规则。
 
 `Limits.watchdog_disable` 默认 false，Core 对已分类的网络故障无限次重试当前模型请求，包含传输错误、HTTP 408/429/5xx、提前断流、请求/流空闲超时与明确的 SSE 限流/不可用；不把长度、空回复、鉴权、额度或参数错误当成网络故障。启动配置与关闭方式见[配置指南](../guides/configuration.md)。主 Agent、子 Agent 与独立 Workgroup Engine 继承宿主开关；嵌入式调用方显式传入 Limits，Engine 不读取进程环境。Rust `Limits`、`NativeFactory` 和 `NativeExecutor` 新增 `watchdog_disable` 字段，显式结构体初始化需同步更新；`Limits::default()` 与 `NativeExecutor::new()` 默认启用。
 
@@ -203,7 +205,7 @@ Responses 摘要通过可选 `reasoning_summary` / `reasoningSummary` 显式开�
 
 watchdog 保留同一请求的 messages、tools、采样参数与模型轮次，不消耗 `max_completion_retries`；重试不会再次预留 Agent 逻辑请求额度，Workgroup 仍计入每次实际请求及部署预算。250 ms 指数退避封顶 30 秒，释放失败流持有的共享模型许可后等待；取消与显式任务预算仍能结束等待，求解请求还响应 steer。Core 审计并丢弃失败响应的文本、上下文与未执行工具调用，恢复该响应占用的输出字节额度，保留此前已执行工具和已观测 usage。发布 `areal/model/completionDiscarded`（新增 `retryKind=network|completion|goalReport`）及 `areal/model/watchdogRetry {threadId,turnId,purpose:solve|summary,retry,delayMs}`。这里的丢弃不回滚已执行工具，也不重启整个 Turn。 这两个事件也包含在 `areal/capabilities.notifications` 与公开 JSON Schema 中；摘要重试的 `turnId` 可为 null。
 
-SSE 错误 `server_is_overloaded` 和 `service_unavailable_error` 保留为可重试的过载/暂不可用分类；鉴权、额度等明确永久错误仍优先禁止重试。分类只决定网络 watchdog 的候选范围，不绕过 Goal 的未知消费检查。
+HTTP 拒绝、WebSocket 握手拒绝与 SSE 错误使用同一套结构化标签：鉴权、额度等永久类别，以及未识别的错误码，都优先阻止重试。HTTP 408/429/5xx 没有结构化错误码或只有已知暂态类别时，仍可恢复。带用量的流式错误独立记录已观察消费，不放行该响应的工具候选。分类只决定网络 watchdog 的候选范围，不绕过 Goal 的未知消费检查。
 
 Goal 请求先检查共享预算与用量是否已知，再决定是否重试。请求失败或超时留下未知消费时，保留预留并将 Goal 置为 blocked（usageUnknown）；不进入 watchdog 退避或有限响应重试。Turn 错误同时保留 `GOAL_USAGE_UNKNOWN` 与原始请求失败原因，避免用量检查覆盖接口、鉴权或超时诊断。摘要请求同样受此约束，保留旧 checkpoint，不写入降级摘要。已计量的 HTTP 请求禁用传输层内部重试，避免同一预留隐含多次消费。
 
@@ -403,6 +405,8 @@ list/read/wait/artifact 需要 observe，delegate/cancel/apply 需要 interact�
 <a id="workgroups"></a>
 ## Workgroup 与嵌入式接口
 
+同一 owner、请求键和参数的 Workgroup 重试读取原记录。即使服务在持久化 intent 后、发布到内存前中断，重试也不会删除原目录或重新派发 worker；无法证明完成的执行保持 `unknown`。
+
 服务提供 `areal/workgroup/policy/start/list/read/wait/cancel/revise/artifact`。start 使用 `{requestId,plan,workers?,admission?}`；wait 使用 `{id,afterRevision,timeoutMs}`；revise 使用 `{id,requestId,expectedRevision,plan}`；artifact 使用 `{id,path?,offset?}`。字段见 [schema](../../schemas/areal-core-v1.json)，策略与产物见[指南](../guides/workgroups.md)。
 
 状态 revision 与计划 planRevision 分开。修改只影响未启动任务或追加节点，保留原检查与授权。owner/requestId 相同参数返回原组，不同参数冲突。模型只能控制本 Turn 的组。等待上限 60 秒，不阻塞同连接取消；16 在途中保留 4 个控制额度。仅已通过且清理确认的制品可读取。
@@ -596,10 +600,14 @@ Rust `Limits` 与 `ResolvedCoreConfig` 增加上述实验控制字段及 `comman
 
 `areal/server/status` 返回 `idleForMs`，表示当前执行实例连续无工作的毫秒数。Core 重启、活动工作、持久 thread/turn 的最新变更都会收紧此值；只读观察和连接心跳不延长空闲时间。该字段不作为执行完成的独立凭据。
 
-`areal/server/drain` 新增可选 `idleTimeoutMs`（1–604800000），仅用于 `strategy:"ifIdle"`。Core 在同一准入锁中检查空闲时长和全部生命周期阻塞条件；不满足时拒绝且保持准入开放。满足时关闭新工作准入并执行既有安全排空。控制面必须继续验证排空响应和 writer 隔离凭据，再销毁沙箱。旧客户端省略此字段时行为保持不变；不支持该字段的旧 Core 不能用于自动空闲回收。
+`areal/server/drain` 新增可选 `idleTimeoutMs`（1–604800000），仅用于 `strategy:"ifIdle"`。Core 在准入门外盘点空闲时长、Runtime 与其它资源，随后在门内核对准入代际；盘点期间即使一个新 Turn 已经结束，这份旧证据也不能用于关闭服务；不满足时拒绝且保持准入开放。满足时关闭新工作准入并执行既有安全排空。控制面必须继续验证排空响应和 writer 隔离凭据，再销毁沙箱。旧客户端省略此字段时行为保持不变；不支持该字段的旧 Core 不能用于自动空闲回收。
 ## 工具并发与执行进度
 
-工具执行按注册后端分类，`ToolPolicy.parallelReadCalls` 范围 1–4，默认 1 保留串行；并发性能候选须通过部署显式开启。连续的可信内置 `read_file/fs_read/fs_list/fs_stat/search_files` 可并行；写入、进程输入与游标、协调状态及外部同名工具形成顺序屏障。连续安全区段内按空闲槽滚动补位，遇到屏障必须先排空。匹配调用的全局 hook（精确工具名或 `*`）会使该调用串行；不匹配的全局 hooks 不阻塞读取。本 Turn 插件 hooks 或重复失败门禁仍使整段串行。有限输出额度对可信读取逐调用预留有界收据与参数转义空间，并保留最终交接额度；空闲槽只使用尚未预留的容量，结算后回收未使用部分。余额不足以容纳并行收据时退回串行；不足以执行下一调用时返回未执行交接。收据违反预留约束时停止补位，保留已结算结果。每个调用独立准入、持久化意图和结算，部分失败先收齐在途结果；取消与 UNKNOWN 不自动重放。
+工具执行按注册后端分类，`ToolPolicy.parallelReadCalls` 范围 1–4，默认 1 保留串行；并发性能候选须通过部署显式开启。连续的可信内置 `read_file/fs_read/fs_list/fs_stat/search_files` 可并行；写入、进程输入与游标、协调状态及外部同名工具形成顺序屏障。连续安全区段内按空闲槽滚动补位，遇到屏障必须先排空。匹配调用的全局 hook（精确工具名或 `*`）会使该调用串行；不匹配的全局 hooks 不阻塞读取。本 Turn 有冻结的插件 hooks 时仍保守串行。启用重复失败门禁时，不同工具或参数的独立可信读取仍可重叠；同工具、同 JSON 参数须先等前次结算，已触及门禁的调用单独结算后才可继续。有限输出额度对可信读取逐调用预留有界收据与参数转义空间，并保留最终交接额度；空闲槽只使用尚未预留的容量，结算后回收未使用部分。余额不足以容纳并行收据时退回串行；不足以执行下一调用时返回未执行交接。收据违反预留约束时停止补位，保留已结算结果。每个调用独立准入、持久化意图和结算，部分失败先收齐在途结果；取消与 UNKNOWN 不自动重放。
+
+普通工具的待审批意图与执行资源分开；批准后重新核对原操作再进入执行，等待批准不占叶子执行名额。嵌套程序只取消它拥有的命令；读取已有进程输出时，到期只结束本次观察。收据已确认或能证明尚未提交的取消与已提交、效果未决的 UNKNOWN 分开；不重放原操作。程序内的显式 `readBatch` 与模型顶层读取共用调度窗口、持久化准入顺序和输出预留规则。同一路径的重叠读取若观察到不同文件摘要，隐式自动版本会标记为歧义并要求重新读取或显式传入 `fileVersion`。
+
+对可写委派，若工作区版本无法完整验证（例如 linked worktree），且会话能直接重读原生文件，等模型时不预占整轮独占。首次需写时先取得独占租约、拒绝当前请求及同一回复的尾部。必须在租约内取得新的直接读取回执，并由后续模型请求实际观察到，再基于新证据决定是否写。存储滚动和上下文压缩会保留待确认的冲突回执，随后保留一条合格的新读回执。只有实际携带该 Core 条目工具回执的求解请求返回且响应被接纳，才确认该阶段；旧调用 ID、摘要或被打断的请求都不能解锁。初始就没有独立重读入口，或有已冻结的插件 hooks 时，保留保守隔离。原本可验证的工作区在模型等待期间失去可验证性时，同样丢弃旧版本句柄并要求重读；此时若没有直接读取入口，应交回任务。可改工作区的子任务 hooks 随其原 Turn 结算；未确认交接时不报告资源释放。
 
 隔离 worker 继承父部署的纯 `ToolPolicy`，不复制外部工具、hooks、插件或凭据；父部署存在全局 hooks 时读取宽度保守为 1。订阅适配器保留 Core 的 `parallel_tool_calls` 布尔值，实际执行仍受 Core 屏障约束。
 

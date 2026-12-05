@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::{Message, Model, ModelStream};
 use async_trait::async_trait;
+mod concurrent_creation;
 
 struct Idle;
 #[async_trait]
@@ -38,6 +39,59 @@ fn request(binding: &CreationAdmission) -> ThreadStart {
 }
 
 #[tokio::test]
+async fn thread_creation_after_snapshot_rename_preserves_one_poisoned_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = open(root.path());
+    let binding = engine.creation_admission("owner").await;
+    engine
+        .store
+        .set_fork_fault(crate::store::ForkFault::AfterPersistError);
+    assert!(matches!(
+        engine
+            .create_configured("owner".into(), request(&binding), Arc::new(Host))
+            .await,
+        Err(Error::OperationOutcome(_))
+    ));
+    let threads = engine.list(None, 100, None).await.unwrap().0;
+    assert_eq!(threads.len(), 1, "rename 后不能从运行中目录丢弃原 UUID");
+    let id = &threads[0].id;
+    assert!(
+        engine
+            .raw_cell(id)
+            .await
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .poisoned
+    );
+    let original = engine
+        .find_request("owner", "original-create")
+        .await
+        .unwrap();
+    assert!(
+        original["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["result"]["threadId"] == *id),
+        "{original}"
+    );
+    assert!(
+        engine
+            .create_configured("owner".into(), request(&binding), Arc::new(Host))
+            .await
+            .is_err()
+    );
+    assert_eq!(engine.list(None, 100, None).await.unwrap().0.len(), 1);
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = open(root.path());
+    assert_eq!(&reopened.list(None, 100, None).await.unwrap().0[0].id, id);
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_error_after_durable_admission_never_becomes_a_rejection() {
     let root = tempfile::tempdir().unwrap();
     let engine = open(root.path());
@@ -63,6 +117,55 @@ async fn an_error_after_durable_admission_never_becomes_a_rejection() {
     assert_eq!(result["data"][0]["state"], "unknown");
     assert!(engine.list(None, 100, None).await.unwrap().0.is_empty());
     engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn stopped_creation_reports_original_receipts_before_rejecting_new_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = open(root.path());
+    let binding = engine.creation_admission("owner").await;
+    let original = request(&binding);
+    let thread = engine
+        .create_configured("owner".into(), original.clone(), Arc::new(Host))
+        .await
+        .unwrap();
+    let mut uncertain = request(&binding);
+    uncertain.request_id = "uncertain".into();
+    uncertain.cwd = Some("relative".into());
+    assert!(matches!(
+        engine
+            .create_configured("owner".into(), uncertain.clone(), Arc::new(Host))
+            .await,
+        Err(Error::OperationOutcome(_))
+    ));
+    engine.shutdown().await;
+    let retry = engine
+        .create_configured("owner".into(), original, Arc::new(Host))
+        .await
+        .unwrap();
+    assert_eq!(retry.id, thread.id);
+    let error = engine
+        .create_configured("owner".into(), uncertain, Arc::new(Host))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::OperationOutcome(ref outcome) if json!(outcome)["outcome"]["kind"] == "admitted"),
+        "{error}"
+    );
+    let mut new = request(&binding);
+    new.request_id = "never-admitted".into();
+    let error = engine
+        .create_configured("owner".into(), new, Arc::new(Host))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Rejected(inner) if matches!(*inner, Error::Closed)));
+    assert_eq!(
+        engine
+            .find_request("owner", "never-admitted")
+            .await
+            .unwrap()["data"],
+        json!([])
+    );
 }
 
 #[tokio::test]

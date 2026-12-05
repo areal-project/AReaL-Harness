@@ -21,7 +21,9 @@ pub(super) async fn attach(client: &Client, scope: &str, receipt: &str, result: 
         Ok(reply) => {
             let parsed = reply["dataBase64"]
                 .as_str()
+                .filter(|s| s.len() <= rt::MAX_FILE_CHUNK.div_ceil(3) * 4)
                 .and_then(|s| STANDARD.decode(s).ok())
+                .filter(|bytes| bytes.len() <= rt::MAX_FILE_CHUNK)
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
             if let Some(mut value) =
                 parsed.filter(|v| v["schema"] == "areal.verification.v1" && reply["eof"] == true)

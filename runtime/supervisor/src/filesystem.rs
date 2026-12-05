@@ -92,28 +92,28 @@ impl Supervisor {
                 state
                     .operations
                     .insert(request.operation_id.clone(), operation);
+                // 在公开回执可见前登记对应进程；Scope 收尾必须看见已受理但尚未开跑的写。
+                let writes = request.command.writes();
+                let start = self.admit_process(
+                    &mut state,
+                    &process,
+                    Some(&FileHelper {
+                        operation_id: request.operation_id.clone(),
+                        executable: helper,
+                        path,
+                        writes,
+                        read_for_history: matches!(
+                            request.command,
+                            FileCommand::ReadForHistory { .. }
+                        ),
+                    }),
+                    true,
+                );
                 let runtime = self.clone();
                 self.tasks.spawn(async move {
-                    runtime
-                        .registry
-                        .lock()
-                        .unwrap()
-                        .operations
-                        .get_mut(&request.operation_id)
-                        .unwrap()
-                        .info
-                        .state = OperationState::Running;
                     let result = std::panic::AssertUnwindSafe(runtime.file_run(
-                        process,
-                        FileHelper {
-                            executable: helper,
-                            path,
-                            writes: request.command.writes(),
-                            read_for_history: matches!(
-                                &request.command,
-                                FileCommand::ReadForHistory { .. }
-                            ),
-                        },
+                        start,
+                        writes,
                         matches!(request.command, FileCommand::ReadImage { .. }),
                     ))
                     .catch_unwind()
@@ -162,17 +162,16 @@ impl Supervisor {
 
     async fn file_run(
         self: &Arc<Self>,
-        process: StartProcess,
-        helper: FileHelper,
+        start: Result<CompletionReceiver>,
+        writes: bool,
         image_view: bool,
     ) -> Result<Value> {
-        let writes = helper.writes;
         let response_limit = if image_view {
             MAX_IMAGE_RESPONSE_BYTES
         } else {
             MAX_HELPER_RESPONSE_BYTES
         };
-        let process = self.start_inner(process, Some(helper), true).await?;
+        let process = process_result(start?).await?;
         let mut cursor = None;
         let mut bytes = Vec::new();
         let mut stderr = Vec::new();

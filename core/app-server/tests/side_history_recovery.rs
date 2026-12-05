@@ -218,6 +218,31 @@ fn side_params(source: &str, key: &str) -> Value {
 }
 
 #[tokio::test]
+async fn stopping_service_releases_the_store_even_with_an_open_websocket() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Fixture::open(directory.path(), Limits::default()).await;
+    let owner = Arc::downgrade(&fixture.engine);
+    let mut socket = fixture.socket().await;
+    fixture.close().await;
+    // 客户端尚未主动退出；服务返回时，连接清理和旧 Core 目录所有权均须结束。
+    assert!(
+        owner.upgrade().is_none(),
+        "stopped WebSocket service still owns Core"
+    );
+    let replacement = Fixture::open(directory.path(), Limits::default()).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(Ok(frame)) = socket.next().await {
+            if frame.is_close() {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("server did not close WebSocket");
+    replacement.close().await;
+}
+
+#[tokio::test]
 async fn side_creation_replay_survives_archive_restart_and_legacy_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = Fixture::open(dir.path(), Limits::default()).await;

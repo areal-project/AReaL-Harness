@@ -17,6 +17,9 @@ pub(super) struct Invocation<'a> {
     pub host: Option<Arc<dyn DynamicToolHost>>,
     pub entry: Arc<RegisteredTool>,
     pub remaining_output: usize,
+    pub nested: bool,
+    pub program_budget: Option<program::CallBudget>,
+    pub nested_halt: &'a std::sync::atomic::AtomicBool,
     pub nested_output_bytes: &'a std::sync::atomic::AtomicUsize,
 }
 
@@ -50,7 +53,10 @@ fn uncertain(error: &rt::Error) -> bool {
 }
 
 impl Invocation<'_> {
-    pub async fn run(mut self, post_hook_failed: &mut bool) -> rt::Result<(bool, Value)> {
+    pub async fn run(
+        mut self,
+        post_hook_failure: &mut Option<rt::Error>,
+    ) -> rt::Result<(bool, Value)> {
         let mut arguments: Value = serde_json::from_str(&self.call.arguments).map_err(invalid)?;
         self.validate(&arguments)?;
         {
@@ -128,9 +134,36 @@ impl Invocation<'_> {
                 ));
             }
         }
+        let container_hooks = matches!(self.entry.backend, Backend::Core)
+            && matches!(
+                self.call.name.as_str(),
+                "tool_search" | "edit_files" | "tool_program"
+            )
+            && self.matching_hooks().next().is_some();
+        // 容器被部署策略明确禁止时，不能为它运行有副作用的命令 hook。
+        if container_hooks
+            && self
+                .engine
+                .permission_action(self.cell, &self.call.name, &arguments)
+                .await
+                == "deny"
+        {
+            return Err(rt::Error::new(
+                rt::ErrorCode::PermissionDenied,
+                "tool denied by permissions.deny",
+            ));
+        }
         let (hook_name, hook_input) = crate::plugin_hooks::tool_input(&self.call.name, &arguments);
-        let effects=self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PreToolUse,
-            json!({"tool_name":hook_name,"tool_input":hook_input,"tool_use_id":self.call.id,"__areal_caller_admitted":!matches!(self.entry.backend,Backend::Agent|Backend::Coordination|Backend::Core)}),self.cancel).await.map_err(unknown)?;
+        let effects = self
+            .engine
+            .plugin_hook_event(
+                self.cell,
+                areal_plugins::hooks::HookEvent::PreToolUse,
+                json!({"tool_name":hook_name,"tool_input":hook_input,"tool_use_id":self.call.id}),
+                self.cancel,
+            )
+            .await
+            .map_err(unknown)?;
         if let Some(reason) = effects.block {
             return Ok((false, json!({"blockedByHook":true,"reason":reason})));
         }
@@ -141,7 +174,7 @@ impl Invocation<'_> {
             self.edit(|execution, _| execution.effective_arguments = Some(arguments.clone()))
                 .await?;
         }
-        if matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
+        if !container_hooks && matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
             self.engine
                 .approval(
                     self.cell,
@@ -150,16 +183,23 @@ impl Invocation<'_> {
                     &arguments,
                     self.cancel,
                 )
-                .await?;
+                .await
+                .map_err(|error| {
+                    if error.code == rt::ErrorCode::ScopeClosed {
+                        admission::not_sent("tool cancelled before approval completed")
+                    } else {
+                        error
+                    }
+                })?;
             if self.cancel.is_cancelled() {
-                return Err(rt::Error::new(
-                    rt::ErrorCode::ScopeClosed,
-                    "cancelled before dispatch",
-                ));
+                return Err(admission::not_sent("cancelled before dispatch"));
             }
             // Core 编排负责收齐已准入叶子；取消不能在外层丢弃解释器与结算 future。
+            let _owner = self.admit_execution(admission::Stage::Tool).await?;
             let (success, value) = self.invoke(&arguments, None).await?;
-            return self.codex_post(&arguments, success, value).await;
+            return self
+                .codex_post(&arguments, success, value, post_hook_failure)
+                .await;
         }
         for hook in self.hooks(HookEvent::PreToolUse) {
             let response = self.hook(hook, &arguments, None).await?;
@@ -190,7 +230,10 @@ impl Invocation<'_> {
                 .unwrap()
                 .handles
                 .resolve(&self.call.name, &mut arguments, runtime)
-                .map_err(invalid)?;
+                .map_err(|e| match e.downcast::<CausalVersionConflict>() {
+                    Ok(conflict) => rt::Error::new(rt::ErrorCode::Conflict, conflict.0),
+                    Err(other) => invalid(other),
+                })?;
             if arguments != model_arguments {
                 self.edit(|execution, _| {
                     execution.model_arguments = Some(model_arguments.clone());
@@ -254,6 +297,7 @@ impl Invocation<'_> {
                 .host
                 .as_ref()
                 .ok_or_else(|| invalid("browser host unavailable"))?;
+            let _plan_resources = self.admit_execution(admission::Stage::BrowserPlan).await?;
             let prepared = host.prepare_browser(json!({"threadId":self.thread_id,"turnId":self.turn_id,"itemId":self.item_id,
                 "callId":self.call.id,"tool":"browser_v1","arguments":arguments,"hostGeneration":host.id()}),
                 self.cancel.clone()).await.map_err(invalid)?
@@ -318,17 +362,33 @@ impl Invocation<'_> {
                 browser_plan.as_ref().map(|plan| (plan, self.item_id)),
                 self.cancel,
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if error.code == rt::ErrorCode::ScopeClosed {
+                    admission::not_sent("tool cancelled before approval completed")
+                } else {
+                    error
+                }
+            })?;
         if self.cancel.is_cancelled() {
-            return Err(rt::Error::new(
-                rt::ErrorCode::ScopeClosed,
-                "cancelled after approval",
-            ));
+            return Err(admission::not_sent("cancelled after approval"));
         }
+        let pooled_command = self.nested
+            && matches!(self.entry.backend, Backend::Builtin)
+            && matches!(self.call.name.as_str(), "run_command" | "verify_command")
+            && requested_permissions.is_none();
+        // 只对实际派发持有叶子许可；此前的人审和已完成的 pre-hook 不占用它。
+        let resources = self.admit_execution(admission::Stage::Tool).await?;
         if let Some(permissions) = requested_permissions {
             self.granted_scope = Some(
                 self.engine
                     .approved_operation_scope(self.cell, &self.call.id, permissions)
+                    .await?,
+            );
+        } else if pooled_command {
+            self.granted_scope = Some(
+                self.engine
+                    .checkout_command_scope(self.cell, &self.call.id, self.scope)
                     .await?,
             );
         } else if matches!(
@@ -367,13 +427,13 @@ impl Invocation<'_> {
             }
         }
         if self.cancel.is_cancelled() {
-            return Err(rt::Error::new(
-                rt::ErrorCode::ScopeClosed,
-                "cancelled before dispatch",
-            ));
+            return Err(admission::not_sent("cancelled before dispatch"));
         }
-        let result = if matches!(self.entry.backend, Backend::Mcp(_) | Backend::Plugin(_)) {
-            // These backends own cancellation and cleanup; do not drop their futures first.
+        let trusted_observation = admission::observation(&self.entry);
+        let result = if container_hooks
+            || matches!(self.entry.backend, Backend::Mcp(_) | Backend::Plugin(_))
+        {
+            // 编排容器和外部后端负责结算已派发调用；不能先丢弃执行 future。
             self.invoke(&arguments, browser_plan.as_ref()).await
         } else if matches!(self.entry.backend, Backend::Builtin)
             && matches!(
@@ -383,10 +443,7 @@ impl Invocation<'_> {
         {
             self.invoke(&arguments, browser_plan.as_ref()).await
         } else if matches!(self.entry.backend, Backend::Builtin)
-            && matches!(
-                self.call.name.as_str(),
-                "run_command" | "read_process" | "verify_command"
-            )
+            && matches!(self.call.name.as_str(), "run_command" | "verify_command")
         {
             let runtime = self
                 .engine
@@ -398,10 +455,16 @@ impl Invocation<'_> {
                 biased;
                 result = &mut invocation => result,
                 _ = self.cancel.cancelled() => {
+                    // 嵌套预算不属于 Turn。只撤销该调用借用的私有域；整轮取消才可关闭共享域。
+                    let turn_cancelled = self.cell.state.lock().await.active.as_ref().is_some_and(|a| a.id==self.turn_id && a.cancel.is_cancelled());
+                    if self.execution_scope()==self.scope && !turn_cancelled {
+                        return Err(unknown("command cancellation has no confirmed private scope; inspect the original operation"));
+                    }
                     let cleanup = runtime.client.close_scope(self.execution_scope()).await;
                     let result = invocation.await;
                     match cleanup {
-                        Ok(_) => result,
+                        Ok(scope) if scope.scope_id==self.execution_scope() && scope.state==rt::ScopeState::Closed && scope.active_processes==0 && scope.cleanup_error.is_none() => result,
+                        Ok(_) => Err(unknown("Runtime did not confirm cleanup of the original command scope")) ,
                         Err(error) => {
                             let mut failure = unknown("Runtime scope cleanup failed; tool outcome is UNKNOWN");
                             failure.details = Some(json!({"cleanupError":error,"invocationResult":result}));
@@ -413,19 +476,41 @@ impl Invocation<'_> {
         } else {
             tokio::select! {
                 biased;
-                _ = self.cancel.cancelled() => Err(unknown("interrupted tool invocation; outcome is UNKNOWN")),
                 result = self.invoke(&arguments, browser_plan.as_ref()) => result,
+                _ = self.cancel.cancelled() => {
+                    if trusted_observation || matches!(self.entry.backend, Backend::Builtin) && self.call.name=="read_process" {
+                        let mut error=rt::Error::new(rt::ErrorCode::ScopeClosed,"observation cancelled; no result was collected; no process was terminated");
+                        error.details=Some(json!({"processId":arguments.get("processId"),"observationCancelled":true}));
+                        Err(error)
+                    } else {
+                        Err(unknown("interrupted tool invocation; outcome is UNKNOWN"))
+                    }
+                },
             }
         };
+        drop(resources);
+        if pooled_command
+            && !self.cancel.is_cancelled()
+            && let Ok((_, value)) = &result
+            && self.execution_scope() != self.scope
+        {
+            self.engine
+                .return_command_scope(self.cell, self.scope, self.execution_scope(), value)
+                .await;
+        } else if self.call.name == "read_process"
+            && let Ok((_, value)) = &result
+        {
+            self.engine.collect_command_scope(self.cell, value).await;
+        }
         // Known capture failures still run ordinary failure hooks. A cancelled
         // capture never submitted the write and must not start effectful hooks.
         if result.as_ref().is_err_and(|error| {
             uncertain(error)
                 || self.cancel.is_cancelled()
-                    && error
-                        .details
-                        .as_ref()
-                        .is_some_and(|details| details["reason"] == "FILE_BEFORE_CAPTURE_FAILED")
+                    && (error.code == rt::ErrorCode::ScopeClosed
+                        || error.details.as_ref().is_some_and(|details| {
+                            details["reason"] == "FILE_BEFORE_CAPTURE_FAILED"
+                        }))
         }) {
             return result;
         }
@@ -471,17 +556,14 @@ impl Invocation<'_> {
             .await?;
         }
         for hook in hooks {
-            if self
-                .hook(hook, &hook_arguments, Some(&value))
-                .await
-                .is_err()
-            {
-                *post_hook_failed = true;
+            if let Err(failure) = self.hook(hook, &hook_arguments, Some(&value)).await {
+                *post_hook_failure = Some(failure);
                 break;
             }
         }
 
-        self.codex_post(&hook_arguments, success, value).await
+        self.codex_post(&hook_arguments, success, value, post_hook_failure)
+            .await
     }
 
     async fn codex_post(
@@ -489,6 +571,7 @@ impl Invocation<'_> {
         args: &Value,
         success: bool,
         value: Value,
+        post_hook_failure: &mut Option<rt::Error>,
     ) -> rt::Result<(bool, Value)> {
         // Persist actual outcome before effectful post handlers; feedback cannot roll back
         // a write or make it replayable. The model projection may be replaced separately.
@@ -511,8 +594,15 @@ impl Invocation<'_> {
         .await?;
 
         let (name, input) = crate::plugin_hooks::tool_input(&self.call.name, args);
-        let effects=self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PostToolUse,
-            json!({"tool_name":name,"tool_input":input,"tool_response":value,"tool_use_id":self.call.id,"__areal_caller_admitted":!matches!(self.entry.backend,Backend::Agent|Backend::Coordination|Backend::Core)}),self.cancel).await.map_err(unknown)?;
+        let effects = match self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PostToolUse,
+            json!({"tool_name":name,"tool_input":input,"tool_response":value,"tool_use_id":self.call.id}),self.cancel).await {
+            Ok(effects) => effects,
+            Err(error) => {
+                // 迟到的是 hook 故障；原操作已经结算，不得把实际写入覆盖成 UNKNOWN。
+                *post_hook_failure = Some(unknown(error));
+                return Ok((success, value));
+            }
+        };
         if let Some(reason) = effects.block.or(effects.stop) {
             return Ok((
                 success,
@@ -523,15 +613,11 @@ impl Invocation<'_> {
     }
 
     fn failure(&self, arguments: &Value, error: rt::Error) -> Value {
-        let create_conflict = matches!(self.entry.backend, Backend::Builtin)
-            && self.call.name == "fs_write"
-            && arguments.get("expectedSha256") == Some(&Value::Null)
-            && error.code == rt::ErrorCode::Conflict;
         let mut value = json!({"error":error});
-        if create_conflict {
-            value["hint"] = json!(
-                "expectedSha256=null creates a new file. Read the existing file with fs_read, then use its full-file sha256 for fs_write or fs_apply_patches. Do not retry creation or overwrite without a fresh hash."
-            );
+        if let Some(hint) =
+            creation_conflict_hint(&self.entry.backend, &self.call.name, arguments, &error)
+        {
+            value["hint"] = json!(hint);
         }
         value
     }
@@ -543,16 +629,15 @@ impl Invocation<'_> {
 
         self.entry.validate_input(args).map_err(invalid)
     }
-    fn hooks(&self, event: HookEvent) -> Vec<&HookDefinition> {
-        if self.cell.research {
-            return Vec::new();
-        }
+    fn matching_hooks(&self) -> impl Iterator<Item = &HookDefinition> {
         self.engine
             .extensions
             .hooks
             .iter()
-            .filter(|h| h.event == event && (h.matcher == "*" || h.matcher == self.call.name))
-            .collect()
+            .filter(|h| !self.cell.research && (h.matcher == "*" || h.matcher == self.call.name))
+    }
+    fn hooks(&self, event: HookEvent) -> Vec<&HookDefinition> {
+        self.matching_hooks().filter(|h| h.event == event).collect()
     }
     fn execution_scope(&self) -> &str {
         self.granted_scope.as_deref().unwrap_or(self.scope)
@@ -718,6 +803,7 @@ impl Invocation<'_> {
                     file_before::prepare(self, &runtime.client, command).await?;
                 }
                 let mut verification_receipt = None;
+                let mut restricted_command_scope = false;
                 if let Request::Command(command) = &mut request {
                     if effective.get("stdinOpen").is_none() && call.name == "run_command" {
                         command.stdin_open = !self.engine.limits.command_stdin_closed;
@@ -734,6 +820,11 @@ impl Invocation<'_> {
                         .client
                         .call("scope.get", json!({"scopeId":self.execution_scope()}))
                         .await?;
+                    restricted_command_scope = !scope
+                        .write_roots
+                        .iter()
+                        .any(|root| root == "workspace://host")
+                        || scope.network == rt::NetworkRequest::Deny;
                     command.timeout_ms = command.timeout_ms.min(scope.limits.wall_time_ms);
                     if call.name == "verify_command" {
                         let scratch = self.engine.command_scratch(self.cell).ok_or_else(|| {
@@ -778,25 +869,12 @@ impl Invocation<'_> {
                         .environment
                         .insert("PYTHONDONTWRITEBYTECODE".into(), "1".into());
                 }
-                let command_argv =
-                    if matches!(self.call.name.as_str(), "run_command" | "read_process") {
-                        match &request {
-                            Request::Command(command) => Some(command.argv.clone()),
-                            Request::ReadProcess(read) => {
-                                let state = self.cell.state.lock().await;
-                                state
-                                    .active
-                                    .as_ref()
-                                    .and_then(|active| {
-                                        active.handles.process_commands.get(&read.process_id)
-                                    })
-                                    .cloned()
-                            }
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
+                let command_argv = match &request {
+                    Request::Command(command) if self.call.name == "run_command" => {
+                        Some(command.argv.clone())
+                    }
+                    _ => None,
+                };
                 let file_write = matches!(&request, Request::File(command) if command.writes());
                 if file_write {
                     file_before::check_cancel(self.cancel).map_err(file_before::not_sent)?;
@@ -818,7 +896,7 @@ impl Invocation<'_> {
                         .unwrap_or(self.execution_scope()),
                     self.operation,
                     &self.engine.extensions.policy,
-                    command_argv.as_deref(),
+                    self.nested,
                 );
                 let (success, mut result) = if file_write {
                     tokio::select! {
@@ -867,11 +945,15 @@ impl Invocation<'_> {
                         .await;
                     }
                 }
+                if !success && self.call.name == "run_command" {
+                    add_command_sandbox_guidance(&mut result, restricted_command_scope);
+                }
                 return Ok((success, result));
             }
             Backend::Command(tool) => {
                 let value = self
                     .command(
+                        self.scope,
                         &tool.argv,
                         tool.timeout_ms,
                         self.operation,
@@ -1071,36 +1153,61 @@ impl Invocation<'_> {
         args: &Value,
         result: Option<&Value>,
     ) -> rt::Result<HookResponse> {
-        self.engine.approval(self.cell, &self.call.id, &format!("hook:{}",hook.name), &json!({"argv":hook.argv,"event":hook.event,"tool":self.call.name,"arguments":args}),self.cancel).await?;
-        let agent_control = matches!(self.entry.backend, Backend::Agent);
-        let exclusive = self
-            .cell
-            .state
-            .lock()
+        let pre_without_prior_hook = hook.event == HookEvent::PreToolUse
+            && self
+                .cell
+                .state
+                .lock()
+                .await
+                .thread
+                .turns
+                .last()
+                .is_some_and(|turn| {
+                    turn.items.iter().any(|item| {
+                        matches!(
+                            item,
+                            Item::DynamicToolCall { id, execution, .. }
+                                if id == self.item_id && execution.hooks.is_empty()
+                        )
+                    })
+                });
+        self.engine
+            .approval(
+                self.cell,
+                &self.call.id,
+                &format!("hook:{}", hook.name),
+                &json!({"argv":hook.argv,"event":hook.event,"tool":self.call.name,"arguments":args}),
+                self.cancel,
+            )
             .await
-            .active
-            .as_ref()
-            .is_some_and(|active| active.workspace_exclusive);
-        // Agent 主体仅协调子任务；hook 可能写源码，必须单独参与工作区互斥。
-        let _workspace = if agent_control && !exclusive {
-            Some(tokio::select! {biased;
-                _ = self.cancel.cancelled() => return Err(rt::Error::new(rt::ErrorCode::ScopeClosed, "cancelled before hook workspace admission")),
-                guard = self.engine.workspace_gate.clone().read_owned() => guard,
-            })
-        } else {
-            None
-        };
-        let _permit = if agent_control {
-            Some(tokio::select! {biased;
-                _ = self.cancel.cancelled() => return Err(rt::Error::new(rt::ErrorCode::ScopeClosed, "cancelled before hook execution admission")),
-                permit = self.engine.tool_permits.acquire() => permit.map_err(unknown)?,
-            })
-        } else {
-            None
-        };
+            .map_err(|error| {
+                if pre_without_prior_hook && error.code == rt::ErrorCode::ScopeClosed {
+                    admission::not_sent("tool cancelled before hook approval completed")
+                } else {
+                    error
+                }
+            })?;
         let runtime = self.engine.runtime.as_ref().expect("hooks require Runtime");
+        // Core 容器没有 Runtime 操作句柄。仅在 hook 获批后绑定原 Turn 的基础 Scope，
+        // 不能借部署根、权限父 Scope 或某个叶子的单次授权来执行 hook。
+        let base_scope;
+        let scope = if self.scope.is_empty() {
+            base_scope = Box::pin(
+                self.engine
+                    .ensure_turn_scope(self.cell, Some(&self.call.id)),
+            )
+            .await?;
+            base_scope.as_str()
+        } else {
+            self.scope
+        };
+        let _resources = self.admit_execution(admission::Stage::Hook).await?;
         let operation = runtime.client.operation_id();
         self.edit(|execution, _| {
+            if self.scope.is_empty() {
+                execution.runtime_epoch = runtime.client.info().runtime_epoch.clone();
+                execution.scope_id = scope.to_owned();
+            }
             execution.hooks.push(HookExecution {
                 name: hook.name.clone(),
                 event: hook.event.as_str().into(),
@@ -1114,7 +1221,7 @@ impl Invocation<'_> {
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => Err(unknown("interrupted hook; outcome is UNKNOWN")),
-            result = self.command(&hook.argv, hook.timeout_ms, &operation, &payload, MAX_RESULT) => result,
+            result = self.command(scope, &hook.argv, hook.timeout_ms, &operation, &payload, MAX_RESULT) => result,
         };
         let parsed = result.and_then(|value| {
             let response: HookResponse = serde_json::from_value(value.clone()).map_err(unknown)?;
@@ -1197,6 +1304,7 @@ impl Invocation<'_> {
     /// A JSON line in, one JSON document out. Runtime owns timeouts, pipes and cleanup.
     async fn command(
         &self,
+        scope_id: &str,
         argv: &[String],
         timeout_ms: u64,
         operation: &str,
@@ -1210,13 +1318,13 @@ impl Invocation<'_> {
             .expect("command requires Runtime")
             .client;
         let scope: rt::ScopeInfo = client
-            .call("scope.get", json!({"scopeId":self.scope}))
+            .call("scope.get", json!({"scopeId":scope_id}))
             .await?;
         let started = client
             .start(rt::StartProcess {
                 required_read_path: None,
                 operation_id: operation.into(),
-                scope_id: self.scope.into(),
+                scope_id: scope_id.into(),
                 argv: argv.to_vec(),
                 cwd: "workspace://repo".into(),
                 env: BTreeMap::new(),
@@ -1311,4 +1419,118 @@ pub(super) fn content_items(value: &Value) -> Vec<Value> {
         items.push(json!({"type":"inputText","text":structured.to_string()}));
     }
     items
+}
+
+fn creation_conflict_hint(
+    backend: &Backend,
+    tool: &str,
+    arguments: &Value,
+    error: &rt::Error,
+) -> Option<&'static str> {
+    if !matches!(backend, Backend::Builtin) || error.code != rt::ErrorCode::Conflict {
+        return None;
+    }
+    if tool == "fs_create" {
+        return Some(
+            "fs_create only creates absent files and never overwrites. Read the existing file with read_file or fs_read, then update it with fs_apply_patches or fs_write.",
+        );
+    }
+    if tool == "fs_write" && arguments.get("expectedSha256") == Some(&Value::Null) {
+        return Some(
+            "expectedSha256=null creates a new file. Read the existing file with fs_read, then use its full-file sha256 for fs_write or fs_apply_patches. Do not retry creation or overwrite without a fresh hash.",
+        );
+    }
+    None
+}
+
+// 保留 Runtime 的 sandboxDenied 退出事实不变；仅在受限作用域出现典型沙箱报错时补充排障指引。
+fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool) {
+    if !restricted_scope {
+        return;
+    }
+    let stdout = result["stdout"].as_str().unwrap_or("");
+    let stderr = result["stderr"].as_str().unwrap_or("");
+    let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
+    if has("xcode-select: error:") || has("xcrun: error:") {
+        result["guidance"] = json!(
+            "If a macOS developer shim reported this error, use the Runtime PATH to select python3, git, or cc. The diagnostic alone does not establish why the tool failed."
+        );
+    } else if has("Operation not permitted") || has("Permission denied") {
+        result["guidance"] = json!(
+            "This diagnostic alone does not identify the cause. Use $TMPDIR for temporary files needed by later calls; /tmp may be private to one command or unwritable. If the task needs access outside this call's scope and additional access is allowed, use permissionRequest for the specific existing directory. Inspect any partial effects before deciding on another call."
+        );
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    use super::*;
+
+    #[test]
+    fn creation_conflict_hint_covers_fs_create_and_null_sha_fs_write_only() {
+        let conflict = rt::Error::new(rt::ErrorCode::Conflict, "file already exists");
+        assert!(
+            creation_conflict_hint(
+                &Backend::Builtin,
+                "fs_create",
+                &json!({"path":"a"}),
+                &conflict
+            )
+            .is_some_and(|h| h.contains("fs_create only creates absent files"))
+        );
+        assert!(
+            creation_conflict_hint(
+                &Backend::Builtin,
+                "fs_write",
+                &json!({"path":"a","expectedSha256":null}),
+                &conflict
+            )
+            .is_some_and(|h| h.contains("expectedSha256=null"))
+        );
+        assert!(
+            creation_conflict_hint(
+                &Backend::Builtin,
+                "fs_write",
+                &json!({"path":"a","expectedSha256":"a".repeat(64)}),
+                &conflict
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn command_sandbox_guidance_preserves_exit_facts_and_scopes_to_restricted_runs() {
+        let mut xcrun = json!({"sandboxDenied":false,"stdout":"","stderr":"xcode-select: error: unable to read data link at '/var/select/developer_dir'"});
+        add_command_sandbox_guidance(&mut xcrun, true);
+        assert_eq!(xcrun["sandboxDenied"], false);
+        assert!(xcrun["guidance"].as_str().unwrap().contains("PATH"));
+
+        let mut eperm = json!({"sandboxDenied":false,"stdout":"","stderr":"PermissionError: [Errno 1] Operation not permitted: '/tmp/pkgset.json'"});
+        add_command_sandbox_guidance(&mut eperm, true);
+        assert_eq!(eperm["sandboxDenied"], false);
+        assert!(
+            eperm["guidance"].as_str().unwrap().contains("$TMPDIR")
+                && eperm["guidance"]
+                    .as_str()
+                    .unwrap()
+                    .contains("permissionRequest")
+        );
+
+        let mut eacces = json!({"sandboxDenied":true,"exitCode":1,"stderr":"Permission denied"});
+        let facts = eacces.clone();
+        add_command_sandbox_guidance(&mut eacces, true);
+        assert!(eacces.as_object_mut().unwrap().remove("guidance").is_some());
+        assert_eq!(eacces, facts);
+
+        let mut missing =
+            json!({"sandboxDenied":false,"exitCode":1,"stderr":"No such file or directory"});
+        let facts = missing.clone();
+        add_command_sandbox_guidance(&mut missing, true);
+        assert_eq!(missing, facts);
+
+        let mut unrestricted = eperm.clone();
+        unrestricted.as_object_mut().unwrap().remove("guidance");
+        add_command_sandbox_guidance(&mut unrestricted, false);
+        assert!(unrestricted.get("guidance").is_none());
+    }
 }

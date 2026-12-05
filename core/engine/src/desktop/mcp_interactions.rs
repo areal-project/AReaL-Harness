@@ -423,8 +423,7 @@ impl Engine {
         )?;
         // 已持久化扩展调用沿原命名空间与摘要查询，不能因移除页面而重放。
         let method = "areal/mcp/app/tool";
-        let _gate = self.desktop.lifecycle.gate.lock().await;
-        let mut state = cell.state.lock().await;
+        let (_gate, mut state) = self.turn_admission(&cell).await;
         let data = desktop(&state.thread);
         let turn_id = if let Some(previous) = receipt(&data, &identity, &request_id, method, &hash)?
         {

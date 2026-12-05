@@ -85,10 +85,15 @@ pub(super) struct ConnectionStop {
 }
 
 impl ConnectionStop {
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_parent(CancellationToken::new())
+    }
+
+    pub fn with_parent(parent: CancellationToken) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
-            token: CancellationToken::new(),
+            token: parent.child_token(),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             first: Arc::default(),
         }

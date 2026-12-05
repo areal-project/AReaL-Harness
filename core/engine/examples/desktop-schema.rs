@@ -550,7 +550,7 @@ fn desktop_schema() -> Value {
     output["serverRequests"]["item/tool/call"]["properties"]["browserApproval"] = json!({"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":false});
     output["serverRequests"]["areal/task/prepare"] = json!({"oneOf":[
         object(json!({"taskId":string,"runId":string,"threadId":string,"scheduledAt":integer,"intent":{"enum":["start","resume"]}}), vec!["taskId", "runId", "threadId", "scheduledAt", "intent"]),
-        object(json!({"intent":{"const":"create"},"requestId":string,"requestDigest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"threadId":string,"sourceThreadId":string}), vec!["intent","requestId","requestDigest","threadId"])
+        object(json!({"intent":{"const":"create"},"requestId":string,"preparationId":{"type":"string","format":"uuid"},"requestDigest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"threadId":string,"sourceThreadId":string}), vec!["intent","preparationId","requestId","requestDigest","threadId"])
     ]});
     output["serverRequests"]["areal/host/status"] = empty.clone();
     output["serverResponses"] = json!({"item/tool/call":schemars::schema_for!(areal_protocol::DynamicToolResponse),"areal/browser/prepare":{"type":"object"},"areal/task/prepare":{"type":"object"},"areal/host/status":{"anyOf":[schemars::schema_for!(HostUpdateStatus),{"type":"null"}]}});

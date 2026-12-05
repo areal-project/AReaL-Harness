@@ -747,7 +747,9 @@ async fn file_helpers_wait_for_shared_process_capacity_without_replay() {
     for n in 1..=8 {
         bounded(executor.entered()).await;
         assert_eq!(executor.starts.load(Ordering::SeqCst), n + 1);
-        assert_eq!(runtime.scope(&root).unwrap().active_processes, 1);
+        assert_eq!(runtime.status()["executingProcesses"], 1);
+        assert_eq!(runtime.status()["queuedProcesses"], 8 - n);
+        assert_eq!(runtime.scope(&root).unwrap().active_processes, 9 - n);
         let id = executor.executions.lock().unwrap()[n].process_id.clone();
         executor.finish(&id, &envelope).await;
     }
@@ -996,6 +998,49 @@ fn child(runtime: &Supervisor, parent: &str) -> CreateScope {
 }
 
 #[tokio::test]
+async fn scope_check_and_create_identify_the_same_missing_permission_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = Config::read_only(directory.path().into());
+    config.writable = true;
+    let runtime = Supervisor::new(config, Executor::new(false)).unwrap();
+    let parent = runtime.connection_info().root_scope_id;
+    for field in ["readRoots", "writeRoots"] {
+        let base = vec!["workspace://repo".to_owned()];
+        let mut request = child(&runtime, &parent);
+        request.permissions.read_roots = Some(base.clone());
+        request.permissions.write_roots = Some(base);
+        let roots = if field == "readRoots" {
+            &mut request.permissions.read_roots
+        } else {
+            &mut request.permissions.write_roots
+        };
+        roots
+            .as_mut()
+            .unwrap()
+            .push("workspace://repo/private-missing".into());
+        let check_error = runtime
+            .check_scope(CheckScope {
+                parent_scope_id: parent.clone(),
+                permissions: request.permissions.clone(),
+            })
+            .unwrap_err();
+        let create_error = runtime.create_scope(request).unwrap_err();
+        assert_eq!(check_error, create_error);
+        assert_eq!(check_error.code, ErrorCode::NotFound);
+        assert_eq!(
+            check_error.details.as_ref().unwrap()["permissionRoot"],
+            serde_json::json!({"field":field,"index":1})
+        );
+        assert!(
+            !serde_json::to_string(&check_error)
+                .unwrap()
+                .contains("private-missing")
+        );
+    }
+    bounded(runtime.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
 async fn unavailable_restricted_scope_is_side_effect_free_and_does_not_disable_full_access_parent()
 {
     let directory = tempfile::tempdir().unwrap();
@@ -1165,6 +1210,95 @@ async fn file_writes_overlap_on_disjoint_paths_but_aliases_and_shell_roots_wait(
     bounded(second).await.unwrap().unwrap();
     let shell = bounded(shell).await.unwrap().unwrap();
     executor.finish(&shell.process_id, b"").await;
+    bounded(runtime.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
+async fn path_waiters_leave_execution_capacity_for_independent_work() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join("a")).unwrap();
+    std::fs::create_dir(repo.path().join("b")).unwrap();
+    let executor = Executor::new(false);
+    let mut config = Config::read_only(repo.path().into());
+    config.writable = true;
+    config.limits.max_processes = 2;
+    config.file_helper = Some(std::env::current_exe().unwrap());
+    let runtime = Supervisor::new(config, executor.clone()).unwrap();
+    let root = runtime.connection_info().root_scope_id;
+    let narrow = |path: &str| {
+        let mut request = child(&runtime, &root);
+        request.permissions.write_roots = Some(vec![format!("workspace://repo/{path}")]);
+        runtime.create_scope(request).unwrap().scope_id
+    };
+    let a = narrow("a");
+    let b = narrow("b");
+    let running = runtime.start(process(&runtime, &a)).await.unwrap();
+    let blocked_scope = narrow("a");
+    let blocked = process(&runtime, &blocked_scope);
+    let blocked_id = blocked.operation_id.clone();
+    let waiter = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.start(blocked).await }
+    });
+    bounded(async {
+        while runtime.operation(&blocked_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(
+        runtime.operation(&blocked_id).unwrap().state,
+        OperationState::Accepted
+    );
+    // 排队的作者仍归原 Scope 收尾；不因它尚未执行就错误地报告工作区空闲。
+    assert_eq!(runtime.scope(&blocked_scope).unwrap().active_processes, 1);
+    let read = FileRequest {
+        scope_id: b.clone(),
+        operation_id: op(&runtime),
+        command: FileCommand::Stat {
+            path: "workspace://repo/b/input".into(),
+        },
+    };
+    let reader = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.filesystem(read).await }
+    });
+    bounded(async {
+        while executor.starts.load(Ordering::SeqCst) != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let id = executor.executions.lock().unwrap()[1].process_id.clone();
+    assert_eq!(runtime.process(&id).unwrap().scope_id, b);
+    assert_eq!(runtime.status()["executingProcesses"], 2);
+    assert_eq!(runtime.status()["queuedProcesses"], 1);
+    assert!(!waiter.is_finished());
+    assert_eq!(
+        runtime.process(&running.process_id).unwrap().state,
+        ProcessState::Running
+    );
+    runtime.revoke(&blocked_scope).unwrap();
+    assert_eq!(
+        bounded(waiter).await.unwrap().unwrap_err().code,
+        ErrorCode::ScopeClosed
+    );
+    assert_eq!(
+        runtime.operation(&blocked_id).unwrap().state,
+        OperationState::Cancelled
+    );
+    assert_eq!(
+        runtime
+            .wait_closed(&blocked_scope)
+            .await
+            .unwrap()
+            .active_processes,
+        0
+    );
+    executor.finish(&id, br#"{"result":{}}"#).await;
+    bounded(reader).await.unwrap().unwrap();
+    executor.finish(&running.process_id, b"").await;
+    assert_eq!(executor.starts.load(Ordering::SeqCst), 2);
     bounded(runtime.shutdown()).await.unwrap();
 }
 
