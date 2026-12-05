@@ -1051,6 +1051,190 @@ test("native media retains generic binary MIME and accepts an empty Core blob", 
   assert.equal(empty.bytes.length, 0);
 });
 
+const uploadUri = `areal://blob/${"a".repeat(64)}`;
+function uploadReply(params) {
+  const receivedBytes = params.offset + Buffer.from(params.base64, "base64").length;
+  return {
+    uploadId: params.uploadId,
+    receivedBytes,
+    ...(receivedBytes === params.sizeBytes && {
+      attachment: { uri: uploadUri, mimeType: "text/plain", sizeBytes: receivedBytes },
+    }),
+  };
+}
+
+async function uploadWire(t, onWrite) {
+  let connection = 0;
+  const wire = { generation: "core-1", calls: [] };
+  const client = new HostClient({
+    origin,
+    bootstrap: async () => assert.fail("unused bootstrap"),
+    transport: async () => {
+      const identity = {
+        hostId,
+        hostGeneration: generation,
+        connectionId: String(++connection),
+        gatewayGeneration: generation,
+        writeMethods: ["attachment.upload"],
+        writeLimits: { uploadChunkBytes: 4 },
+      };
+      return {
+        identity,
+        transport: {
+          close() {},
+          async request(method) {
+            return method === "shell.subscribe"
+              ? {
+                  connectionId: identity.connectionId,
+                  gatewayGeneration: generation,
+                  subscriptionId: "shell",
+                  sequence: 0,
+                  snapshot: {
+                    projects: [{ ...project, serviceGeneration: wire.generation }],
+                    navigation: [],
+                  },
+                }
+              : { closed: true };
+          },
+          async write(method, params, context) {
+            assert.equal(method, "attachment.upload");
+            wire.calls.push({ params, context, connection: identity.connectionId });
+            return onWrite(params, wire, client);
+          },
+        },
+      };
+    },
+  });
+  t.after(() => client.close());
+  await client.retry();
+  return {
+    wire,
+    upload: (text, id) =>
+      client.upload(project.projectId, "thread", new TextEncoder().encode(text), "text/plain", id),
+  };
+}
+
+test("attachment upload retries the identical block only on its original connection", async (t) => {
+  const { wire, upload } = await uploadWire(t, (p, state) => {
+    if (state.calls.length === 2)
+      throw Object.assign(new Error("lost final reply"), { clientCode: "TIMEOUT" });
+    return uploadReply(p);
+  });
+  assert.equal((await upload("abcdef")).uri, uploadUri);
+  assert.equal(wire.calls.length, 3);
+  assert.deepEqual(wire.calls[1], wire.calls[2]);
+  assert.equal(wire.calls[0].params.uploadId, wire.calls[1].params.uploadId);
+});
+
+test("attachment upload preserves the caller's UUID in the canonical Host spelling", async (t) => {
+  const { wire, upload } = await uploadWire(t, (p) => ({
+    ...uploadReply(p),
+    uploadId: p.uploadId.toLowerCase(),
+  }));
+  const id = "2ABC0000-0000-4000-8000-AABBCCDDEEFF";
+  assert.equal((await upload("abcdef", id)).uri, uploadUri);
+  assert.ok(wire.calls.every((call) => call.params.uploadId === id.toLowerCase()));
+});
+
+test("attachment upload recovers a committed receipt only with the same id after temporary Core unavailability", async (t) => {
+  const { wire, upload } = await uploadWire(t, (p, state) => {
+    if (state.calls.length === 1)
+      throw Object.assign(new Error("cannot deliver yet"), { code: "CORE_UNAVAILABLE" });
+    return uploadReply(p);
+  });
+  assert.equal((await upload("abc")).uri, uploadUri);
+  assert.deepEqual(wire.calls[0], wire.calls[1]);
+});
+
+test("attachment upload keeps the original identity and separates prefix failure from unknown submission", async (t) => {
+  for (const scenario of [
+    "prefix reconnect",
+    "final reconnect",
+    "late final generation",
+    "prefix timeout",
+    "two final timeouts",
+    "timeout then rejection",
+    "explicit unknown",
+    "prefix explicit unknown",
+    "wrong final receipt",
+    "explicit rejection",
+    "unavailable final",
+    "resync final",
+    "grant revoked",
+    "prefix grant revoked",
+    "definite unavailable",
+    "not sent",
+  ]) {
+    await t.test(scenario, async (t) => {
+      const { wire, upload } = await uploadWire(t, async (p, state, client) => {
+        const first = state.calls.length === 1;
+        if (first && scenario.endsWith("reconnect")) {
+          await client.retry();
+          throw new Error("old connection closed");
+        }
+        if (first && scenario === "late final generation") {
+          state.generation = "core-2";
+          await client.refreshShell();
+          return uploadReply(p);
+        }
+        if (scenario === "wrong final receipt")
+          return { ...uploadReply(p), uploadId: crypto.randomUUID() };
+        if (scenario === "unavailable final")
+          throw Object.assign(new Error("Core unavailable"), { code: "CORE_UNAVAILABLE" });
+        if (scenario === "definite unavailable")
+          throw Object.assign(new Error("not admitted"), {
+            code: "CORE_UNAVAILABLE",
+            submissionUnknown: false,
+          });
+        if (scenario === "resync final")
+          throw Object.assign(new Error("target changed"), { code: "RESYNC_REQUIRED" });
+        if (scenario.endsWith("grant revoked"))
+          throw Object.assign(new Error("grant revoked"), { code: "GRANT_CHANGED" });
+        if (scenario === "explicit rejection" || (scenario === "timeout then rejection" && !first))
+          throw Object.assign(new Error("rejected"), { code: "INVALID_PARAMS" });
+        if (scenario === "not sent")
+          throw Object.assign(new Error("local"), { code: "LOCAL_NOT_SENT" });
+        if (scenario.endsWith("explicit unknown"))
+          throw Object.assign(new Error("original outcome unknown"), {
+            code: "SUBMISSION_UNKNOWN",
+          });
+        if (scenario === "prefix timeout")
+          throw Object.assign(new Error("paired timeout"), {
+            code: "REQUEST_TIMEOUT",
+            submissionUnknown: true,
+          });
+        throw Object.assign(new Error("lost reply"), { clientCode: "TIMEOUT" });
+      });
+      const unknown = ![
+        "prefix reconnect",
+        "prefix timeout",
+        "explicit rejection",
+        "not sent",
+        "prefix grant revoked",
+        "definite unavailable",
+      ].includes(scenario);
+      await assert.rejects(
+        upload(scenario.startsWith("prefix") ? "abcdef" : "abc"),
+        (e) => (e.submissionUnknown === true) === unknown,
+      );
+      assert.equal(
+        wire.calls.length,
+        [
+          "prefix timeout",
+          "two final timeouts",
+          "timeout then rejection",
+          "unavailable final",
+        ].includes(scenario)
+          ? 2
+          : 1,
+      );
+      assert.ok(
+        wire.calls.every((c) => c.connection === "1" && c.context.serviceGeneration === "core-1"),
+      );
+    });
+  }
+});
+
 test("desktop writes negotiate gui-write-v1, carry the Gateway context and never resend after a lost reply", async (t) => {
   const frames = [];
   const { websocketUrl } = await server(t, (socket, frame) => {
@@ -1097,7 +1281,7 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
         uploadId: frame.params.uploadId,
         receivedBytes: received,
         ...(received === frame.params.sizeBytes && {
-          attachment: { uri: "areal://blob/abc", mimeType: "text/plain", sizeBytes: received },
+          attachment: { uri: uploadUri, mimeType: "text/plain", sizeBytes: received },
         }),
       });
     }
@@ -1173,7 +1357,7 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
     new TextEncoder().encode("0123456789"),
     "text/plain",
   );
-  assert.deepEqual(uploaded, { uri: "areal://blob/abc", mimeType: "text/plain", sizeBytes: 10 });
+  assert.deepEqual(uploaded, { uri: uploadUri, mimeType: "text/plain", sizeBytes: 10 });
   const chunks = frames.filter((frame) => frame.method === "attachment.upload");
   assert.deepEqual(
     chunks.map((frame) => [

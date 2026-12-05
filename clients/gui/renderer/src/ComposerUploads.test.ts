@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { HostClient } from "@areal/client";
 import type { Action } from "./services.js";
 import { uploadComposerFiles } from "./ComposerUploads.js";
 import {
@@ -9,6 +10,98 @@ import {
 
 const receipt = (id: string) => ({ uri: `core-media:${id}`, mimeType: "text/plain" });
 describe("composer attachment preparation", () => {
+  it.each(["timeout", "unknown", "rejected"] as const)(
+    "another Send respects the Host upload outcome after %s",
+    async (outcome) => {
+      const owner = crypto.randomUUID();
+      const files = [new File(["abc"], "note.txt", { type: "text/plain" })];
+      const uploadIds: string[] = [];
+      const identity = {
+        hostId: "host",
+        hostGeneration: "host-gen",
+        gatewayGeneration: "gateway",
+        connectionId: "connection",
+        writeMethods: ["attachment.upload"],
+      };
+      let accept = false;
+      const client = new HostClient({
+        origin: "areal-ui://app",
+        writes: true,
+        bootstrap: async () => undefined,
+        transport: async () => ({
+          identity,
+          transport: {
+            close() {},
+            async request() {
+              return {
+                ...identity,
+                subscriptionId: "shell",
+                sequence: 0,
+                snapshot: {
+                  projects: [
+                    {
+                      projectId: "project",
+                      workspace: "/project",
+                      projectless: false,
+                      state: "ready",
+                      serviceGeneration: "core",
+                      summaries: { state: "fresh", items: [] },
+                      attention: { state: "unknown" },
+                    },
+                  ],
+                  navigation: [],
+                },
+              };
+            },
+            async write(_method, params) {
+              uploadIds.push(String(params.uploadId));
+              if (!accept) {
+                if (outcome === "timeout")
+                  throw Object.assign(new Error("lost reply"), { clientCode: "TIMEOUT" });
+                throw Object.assign(new Error("Host response"), {
+                  code: outcome === "unknown" ? "SUBMISSION_UNKNOWN" : "INVALID_PARAMS",
+                });
+              }
+              return {
+                uploadId: params.uploadId,
+                receivedBytes: 3,
+                attachment: {
+                  uri: `areal://blob/${"a".repeat(64)}`,
+                  mimeType: "text/plain",
+                  sizeBytes: 3,
+                },
+              };
+            },
+          },
+        }),
+      });
+      const action = (async (
+        _method: "media",
+        params: { projectId: string; threadId: string; bytes: Uint8Array; mime: string },
+      ) => client.upload(params.projectId, params.threadId, params.bytes, params.mime)) as Action;
+      const send = () => uploadComposerFiles(action, "project", "thread", files, undefined, owner);
+      try {
+        await client.retry();
+        await expect(send()).rejects.toThrow();
+        const sent = [...uploadIds];
+        expect(sent).toHaveLength(outcome === "timeout" ? 2 : 1);
+        expect(new Set(sent).size).toBe(1);
+        accept = true;
+        if (outcome !== "rejected") {
+          expect(composerUploads(owner).states.get(files[0])?.state).toBe("unknown");
+          await expect(send()).rejects.toMatchObject({ submissionUnknown: true });
+          expect(uploadIds).toEqual(sent);
+        } else {
+          expect(composerUploads(owner).states.get(files[0])?.state).toBe("failed");
+          expect(await send()).toHaveLength(1);
+          expect(new Set(uploadIds).size).toBe(2);
+        }
+      } finally {
+        client.close();
+        forgetComposerUploads(owner, files);
+      }
+    },
+  );
   it("keeps successful receipts when another file fails and retries only the failed file", async () => {
     const owner = crypto.randomUUID();
     const files = [new File(["first"], "first.txt"), new File(["second"], "second.txt")];
