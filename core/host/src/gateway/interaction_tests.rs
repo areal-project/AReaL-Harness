@@ -7,6 +7,9 @@ mod creation_recovery_tests;
 #[path = "artifact_tests.rs"]
 mod artifact_tests;
 
+#[path = "upload_settlement_tests.rs"]
+mod upload_settlement_tests;
+
 use super::*;
 use areal_local_service::storage;
 use areal_protocol::service::{Service, State};
@@ -2331,8 +2334,38 @@ async fn gui_write_uploads_attachments_in_chunks_and_replays_the_final_receipt()
             assert_eq!(done["attachment"]["uri"], uri);
             assert_eq!(done["attachment"]["sizeBytes"], bytes.len());
             // 末块回复丢失后重发：直接拿回同一份回执，不再访问 Core。
-            let (_, replay) = Fixture::dispatch(session, chunk(10, &bytes[10..])).await.unwrap();
+            let (mut session, replay) = Fixture::dispatch(session, chunk(10, &bytes[10..])).await.unwrap();
             assert_eq!(replay.unwrap(), done);
+            // 即使调用方从首块重传，也要核完整体内容，不能只凭相同的末块返回旧附件。
+            let first = session.request(&chunk(0, b"0123456789")).await.unwrap();
+            assert!(first.get("attachment").is_none());
+            // 冲突回复也可能丢失；同一末块不能跳过刚刚失败的整文件校验。
+            for _ in 0..2 {
+                assert_eq!(session.request(&chunk(10, &bytes[10..])).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
+            }
+            let checks = async {
+                assert_eq!(session.request(&chunk(0, &bytes[..7])).await.unwrap()["receivedBytes"], 7);
+                assert_eq!(session.request(&chunk(7, &bytes[7..])).await.unwrap(), done);
+                // 改变分块边界的整文件通过后，最新和最初的两种末块都可独立取回回复。
+                for offset in [7, 10] {
+                    assert_eq!(session.request(&chunk(offset, &bytes[offset..])).await.unwrap(), done);
+                }
+                let mut changed = bytes[7..].to_vec();
+                changed[0] ^= 1;
+                assert_eq!(session.request(&chunk(7, &changed)).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
+                assert_eq!(session.request(&chunk(8, &bytes[8..])).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
+                assert_eq!(session.request(&chunk(0, &bytes[..5])).await.unwrap()["receivedBytes"], 5);
+                assert_eq!(session.request(&chunk(5, &bytes[5..])).await.unwrap(), done);
+                assert_eq!(session.request(&chunk(7, &bytes[7..])).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
+                assert_eq!(session.request(&chunk(5, &bytes[5..])).await.unwrap(), done);
+                assert_eq!(session.request(&chunk(10, &bytes[10..])).await.unwrap(), done);
+            };
+            tokio::select! {
+                () = checks => {},
+                _ = listener.accept() => panic!("confirmed upload reissued its POST"),
+            }
+            let mut foreign = Session::local(f.host.clone(), "other-connection".into()).unwrap();
+            assert_eq!(foreign.request(&chunk(10, &bytes[10..])).await.unwrap_err().to_string(), "TARGET_CHANGED");
         })
         .await;
 }

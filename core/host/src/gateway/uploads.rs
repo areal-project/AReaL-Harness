@@ -2,7 +2,8 @@ use super::*;
 use crate::server::conversation_media;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
-use std::collections::{HashMap, VecDeque};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(super) const METHODS: &[&str] = &["attachment.upload", "attachment.read"];
 
@@ -10,19 +11,177 @@ pub(super) const METHODS: &[&str] = &["attachment.upload", "attachment.read"];
 pub(crate) const CHUNK_BYTES: usize = 256 * 1024;
 const ACTIVE: usize = 4;
 const RECEIPTS: usize = 64;
+const UPLOAD_IDS: usize = 4096;
 
 #[derive(Default)]
 pub(super) struct Uploads {
     active: HashMap<String, Upload>,
-    done: VecDeque<(String, String, String, Value)>,
+    done: VecDeque<UploadReceipt>,
+    // 即使回执过期或旧代缓冲回收，原 ID 也不能再被当作新提交。
+    admitted: HashSet<String>,
+    unconfirmed: HashMap<String, UploadTarget>,
+}
+
+#[derive(PartialEq, Eq)]
+struct UploadTarget {
+    project: String,
+    service: UploadService,
+    thread: String,
+    mime: String,
+    size: usize,
+}
+
+#[derive(PartialEq, Eq)]
+struct UploadService {
+    generation: String,
+    cloud_lease: Option<String>,
+}
+
+impl UploadService {
+    fn ready(host: &Host, project: &str) -> Option<Self> {
+        if crate::server::cloud_sessions::CloudSessions::is_virtual(project) {
+            let scope = host
+                .gateway
+                .workbench
+                .cloud
+                .sessions
+                .scope(host, project)
+                .ok()?;
+            return Some(Self {
+                generation: scope.identity.1,
+                cloud_lease: Some(scope.lease),
+            });
+        }
+        let slots = host.slots.borrow();
+        let slot = slots.get(project)?;
+        let service = slot.service.as_ref()?;
+        (slot.state == "ready"
+            && !slot.uncertain_start
+            && slot.writer.is_some()
+            && service.state == areal_protocol::service::State::Ready
+            && service.owner.as_ref() == Some(&host.owner()))
+        .then(|| Self {
+            generation: service.identity.generation.clone(),
+            cloud_lease: None,
+        })
+    }
 }
 
 struct Upload {
-    project: String,
-    thread_id: String,
-    mime: String,
-    size: usize,
+    target: UploadTarget,
     bytes: Vec<u8>,
+}
+
+impl Uploads {
+    fn retire_superseded(
+        &mut self,
+        target: &UploadTarget,
+        ready: impl Fn(&str) -> Option<UploadService>,
+    ) {
+        let full = self.active.len() == ACTIVE;
+        self.active.retain(|_, upload| {
+            let original = &upload.target;
+            if original.project == target.project {
+                if original.service == target.service {
+                    return true;
+                }
+            } else if !full {
+                return true;
+            }
+            // 仅由已经就绪的继任者证明旧缓冲不可继续；缺少观察或暂时离线不证明换代。
+            ready(&original.project).is_none_or(|service| service == original.service)
+        });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn upload_buffers_require_a_verified_cloud_lease_even_when_generation_is_unchanged() {
+    let service = |lease: &str| UploadService {
+        generation: "unchanged".into(),
+        cloud_lease: Some(lease.into()),
+    };
+    let target = |lease: &str| UploadTarget {
+        project: "cloud-session:original".into(),
+        service: service(lease),
+        thread: "thread".into(),
+        mime: "text/plain".into(),
+        size: 2,
+    };
+    let mut uploads = Uploads::default();
+    for index in 0..ACTIVE {
+        let id = index.to_string();
+        uploads.admitted.insert(id.clone());
+        uploads.active.insert(
+            id,
+            Upload {
+                target: target("old"),
+                bytes: vec![1],
+            },
+        );
+    }
+    uploads.retire_superseded(&target("new"), |_| None);
+    assert_eq!(uploads.active.len(), ACTIVE);
+    uploads.retire_superseded(&target("new"), |_| Some(service("old")));
+    assert_eq!(uploads.active.len(), ACTIVE);
+    uploads.retire_superseded(&target("new"), |_| Some(service("new")));
+    assert!(uploads.active.is_empty());
+    assert!((0..ACTIVE).all(|index| uploads.admitted.contains(&index.to_string())));
+}
+
+struct UploadReceipt {
+    id: String,
+    target: UploadTarget,
+    original_final: (usize, String),
+    verified_final: Option<(usize, String)>,
+    result: Value,
+    replay: Option<UploadReplay>,
+}
+
+#[derive(Default)]
+struct UploadReplay {
+    digest: Sha256,
+    next: usize,
+    last: Option<(usize, String)>,
+}
+
+impl UploadReceipt {
+    fn replay(&mut self, chunk: &Chunk, bytes: &[u8]) -> Result<Value> {
+        let fingerprint = (chunk.offset, areal_local_service::storage::digest(bytes));
+        if self.replay.is_none()
+            && chunk.offset + bytes.len() == self.target.size
+            && (fingerprint == self.original_final
+                || self.verified_final.as_ref() == Some(&fingerprint))
+        {
+            return Ok(self.result.clone());
+        }
+        // 客户端也可以用原 ID 从首块重新发送。只累计摘要，完整内容匹配后才交付旧回执。
+        if chunk.offset == 0 {
+            self.replay = Some(UploadReplay::default());
+        }
+        let replay = self.replay.as_mut().context("COMMAND_CONFLICT")?;
+        if replay.next == chunk.offset {
+            replay.digest.update(bytes);
+            replay.next += bytes.len();
+            replay.last = Some(fingerprint);
+        } else {
+            ensure!(
+                replay.last.as_ref() == Some(&fingerprint),
+                "COMMAND_CONFLICT"
+            );
+        }
+        if replay.next < self.target.size {
+            return Ok(json!({"uploadId":self.id,"receivedBytes":replay.next}));
+        }
+        // 完整摘要不符时保留失败的重传：重试同一末块仍冲突，直到调用方从首块重新开始。
+        ensure!(
+            self.result["attachment"]["uri"]
+                == format!("areal://blob/{:x}", replay.digest.clone().finalize()),
+            "COMMAND_CONFLICT"
+        );
+        self.verified_final = self.replay.take().unwrap().last;
+        Ok(self.result.clone())
+    }
 }
 
 pub(super) struct Download {
@@ -216,44 +375,74 @@ impl Session {
                 && chunk.offset.saturating_add(bytes.len()) <= chunk.size_bytes,
             "INVALID_PARAMS"
         );
-        let same = |p: &str, t: &str, m: &str| {
-            p == project && t == chunk.thread_id && m == chunk.mime_type
-        };
-        if let Some((_, p, t, receipt)) = self.uploads.done.iter().find(|(id, ..)| *id == upload_id)
-        {
-            ensure!(
-                same(p, t, &chunk.mime_type) && receipt["receivedBytes"] == chunk.size_bytes,
-                "COMMAND_CONFLICT"
-            );
-            return Ok(receipt.clone());
-        }
         ensure!(
             request["context"]["gatewayGeneration"] == self.generation
                 && request["context"]["grantRevision"] == self.grant["revision"],
             "RESYNC_REQUIRED"
         );
+        let id = self.project_id(project)?;
+        let cloud_scope = crate::server::cloud_sessions::CloudSessions::is_virtual(&id)
+            .then(|| {
+                self.host
+                    .gateway
+                    .workbench
+                    .cloud
+                    .sessions
+                    .scope(&self.host, &id)
+            })
+            .transpose()?;
+        let target = UploadTarget {
+            project: id.clone(),
+            service: UploadService {
+                generation: generation.into(),
+                cloud_lease: cloud_scope.as_ref().map(|scope| scope.lease.clone()),
+            },
+            thread: chunk.thread_id.clone(),
+            mime: chunk.mime_type.clone(),
+            size: chunk.size_bytes,
+        };
+        if let Some(index) = self
+            .uploads
+            .done
+            .iter()
+            .position(|receipt| receipt.id == upload_id)
+        {
+            ensure!(
+                self.uploads.done[index].target == target,
+                "COMMAND_CONFLICT"
+            );
+            self.confirm_upload_receipt(project, &target).await?;
+            return self.uploads.done[index].replay(&chunk, &bytes);
+        }
         let (_, current) = self.project(project)?;
         ensure!(current == generation, "RESYNC_REQUIRED");
+        if let Some(original) = self.uploads.unconfirmed.get(&upload_id) {
+            ensure!(*original == target, "COMMAND_CONFLICT");
+            return Err(fail("SUBMISSION_UNKNOWN"));
+        }
+        self.uploads
+            .retire_superseded(&target, |project| UploadService::ready(&self.host, project));
         let upload = match self.uploads.active.get_mut(&upload_id) {
             Some(upload) => {
-                ensure!(
-                    same(&upload.project, &upload.thread_id, &upload.mime)
-                        && upload.size == chunk.size_bytes,
-                    "COMMAND_CONFLICT"
-                );
+                ensure!(upload.target == target, "COMMAND_CONFLICT");
                 upload
             }
             None => {
+                ensure!(
+                    !self.uploads.admitted.contains(&upload_id),
+                    "COMMAND_CONFLICT"
+                );
                 ensure!(chunk.offset == 0, "TARGET_CHANGED");
-                ensure!(self.uploads.active.len() < ACTIVE, "CAPACITY_EXCEEDED");
+                ensure!(
+                    self.uploads.active.len() < ACTIVE && self.uploads.admitted.len() < UPLOAD_IDS,
+                    "CAPACITY_EXCEEDED"
+                );
+                self.uploads.admitted.insert(upload_id.clone());
                 self.uploads
                     .active
                     .entry(upload_id.clone())
                     .or_insert(Upload {
-                        project: project.into(),
-                        thread_id: chunk.thread_id.clone(),
-                        mime: chunk.mime_type.clone(),
-                        size: chunk.size_bytes,
+                        target,
                         bytes: Vec::with_capacity(chunk.size_bytes),
                     })
             }
@@ -268,23 +457,19 @@ impl Session {
             ensure!(chunk.offset == upload.bytes.len(), "TARGET_CHANGED");
             upload.bytes.extend_from_slice(&bytes);
         }
-        let received = upload.bytes.len();
-        if received < upload.size {
+        let received = chunk.offset + bytes.len();
+        if received < upload.target.size {
             return Ok(json!({"uploadId":upload_id,"receivedBytes":received}));
         }
-        // 未知结果保留缓冲供原末块核对；明确拒收则释放容量。
-        let body = upload.bytes.clone();
-        let (id, _) = self.project(project)?;
-        let uploaded =
-            if crate::server::cloud_sessions::CloudSessions::is_virtual(&id) {
+        let Upload {
+            target,
+            bytes: body,
+        } = self.uploads.active.remove(&upload_id).unwrap();
+        // 派发前记下原身份，即使在等待 HTTP 时取消也不能重新 POST 已被别处释放的附件。
+        self.uploads.unconfirmed.insert(upload_id.clone(), target);
+        let uploaded = async {
+            if let Some(scope) = cloud_scope {
                 use base64::Engine;
-                let scope = self
-                    .host
-                    .gateway
-                    .workbench
-                    .cloud
-                    .sessions
-                    .scope(&self.host, &id)?;
                 self.host.schedules.connections.workbench_blob(&self.host, &id, &scope.lease,
                 &json!({"operation":"upload","threadId":chunk.thread_id,"mime":chunk.mime_type,
                     "base64":base64::engine::general_purpose::STANDARD.encode(body)})).await
@@ -297,29 +482,87 @@ impl Session {
                     .and_then(|slot| slot.service.clone())
                     .context("CORE_UNAVAILABLE")?;
                 conversation_media::upload(&service, &chunk.thread_id, &chunk.mime_type, body).await
-            };
-        self.authorize(Some(project), "submit")?;
-        ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
+            }
+        }
+        .await;
         let media = match uploaded {
             Ok(media) => media,
             Err(error) => {
-                if matches!(
-                    error.to_string().as_str(),
-                    "ATTACHMENT_UNSUPPORTED" | "LIMIT_EXCEEDED"
-                ) {
-                    self.uploads.active.remove(&upload_id);
+                if error.to_string() != "SUBMISSION_UNKNOWN" {
+                    self.uploads.unconfirmed.remove(&upload_id);
                 }
+                self.authorize(Some(project), "submit")?;
+                ensure!(
+                    self.project(project)? == (id, generation.into()),
+                    "RESYNC_REQUIRED"
+                );
                 return Err(error);
             }
         };
-        self.uploads.active.remove(&upload_id);
+        let target = self.uploads.unconfirmed.remove(&upload_id).unwrap();
         let receipt = json!({"uploadId":upload_id,"receivedBytes":received,"attachment":media});
         if self.uploads.done.len() == RECEIPTS {
             self.uploads.done.pop_front();
         }
-        self.uploads
-            .done
-            .push_back((upload_id, project.into(), chunk.thread_id, receipt.clone()));
+        // Core 已核实内容和归属。先保存原回执，再检查能否向调用方交付，避免重试又上传。
+        self.uploads.done.push_back(UploadReceipt {
+            id: upload_id,
+            original_final: (chunk.offset, areal_local_service::storage::digest(&bytes)),
+            verified_final: None,
+            target,
+            result: receipt.clone(),
+            replay: None,
+        });
+        self.confirm_upload_receipt(project, &self.uploads.done.back().unwrap().target)
+            .await?;
         Ok(receipt)
+    }
+
+    async fn confirm_upload_receipt(&self, project: &str, target: &UploadTarget) -> Result<()> {
+        self.authorize(Some(project), "submit")?;
+        ensure!(
+            self.project_id(project)? == target.project,
+            "RESYNC_REQUIRED"
+        );
+        let retry_observation = self
+            .host
+            .slots
+            .borrow()
+            .get(&target.project)
+            .is_some_and(|slot| {
+                slot.state == "unavailable"
+                    && slot.probe_failures > 0
+                    && !slot.uncertain_start
+                    && slot.writer.is_some()
+                    && slot.service.as_ref().is_some_and(|service| {
+                        service.state == areal_protocol::service::State::Ready
+                            && service.owner.as_ref() == Some(&self.host.owner())
+                            && service.identity.generation == target.service.generation
+                    })
+            });
+        if retry_observation {
+            // 只读复核同一项目的存活身份，不唤醒服务，也不把已落盘回执当作 ready 的依据。
+            Box::pin(self.host.project_status(&target.project)).await;
+            self.authorize(Some(project), "submit")?;
+        }
+        let (id, generation) = self.project(project)?;
+        ensure!(
+            id == target.project && generation == target.service.generation,
+            "RESYNC_REQUIRED"
+        );
+        if let Some(lease) = &target.service.cloud_lease {
+            ensure!(
+                self.host
+                    .gateway
+                    .workbench
+                    .cloud
+                    .sessions
+                    .scope(&self.host, &id)?
+                    .lease
+                    == *lease,
+                "RESYNC_REQUIRED"
+            );
+        }
+        Ok(())
     }
 }

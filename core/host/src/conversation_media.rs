@@ -333,28 +333,32 @@ async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> 
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
-    let status = response.status();
+    let status = response.status().as_u16();
+    match status {
+        200 | 201 | 400 => {}
+        401 | 403 | 404 => anyhow::bail!("RESOURCE_UNAVAILABLE"),
+        413 => anyhow::bail!("LIMIT_EXCEEDED"),
+        _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
+    }
     let body: Value = response
         .json()
         .await
         .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
-    match status.as_u16() {
-        200 | 201 => {}
-        400 => match body["error"]["code"].as_i64() {
+    if status == 400 {
+        match body["error"]["code"].as_i64() {
             Some(-32001) => anyhow::bail!("LIMIT_EXCEEDED"),
             Some(-32004 | -32009) => anyhow::bail!("RESOURCE_UNAVAILABLE"),
             Some(-32000) => anyhow::bail!("CORE_UNAVAILABLE"),
-            // 请求形状已由 Host 校验；Core 的其余 400 都是拒收这份内容（类型、签名或编码）。
-            _ => anyhow::bail!("ATTACHMENT_UNSUPPORTED"),
-        },
-        401 | 403 | 404 => anyhow::bail!("RESOURCE_UNAVAILABLE"),
-        _ => anyhow::bail!("CORE_UNAVAILABLE"),
+            Some(-32602) => anyhow::bail!("ATTACHMENT_UNSUPPORTED"),
+            // 内部持久化错误未证明原操作被拒绝；不把它归为内容不支持。
+            _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
+        }
     }
     ensure!(
         body["uri"] == expected.as_str()
             && body["sizeBytes"] == size
             && body["mimeType"].as_str().is_some_and(|m| !m.is_empty()),
-        "CORE_UNAVAILABLE"
+        "SUBMISSION_UNKNOWN"
     );
     Ok(json!({"uri":body["uri"],"mimeType":body["mimeType"],"sizeBytes":size}))
 }
@@ -774,7 +778,7 @@ pub(crate) async fn remote_blob(
         bytes,
     )
     .await?;
-    guard()?;
+    guard().map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
     Ok(result)
 }
 
@@ -905,10 +909,39 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn upload_reports_core_content_rejection_as_unsupported_attachment() {
-        for (core, expected) in [
-            (-32602, "ATTACHMENT_UNSUPPORTED"),
-            (-32001, "LIMIT_EXCEEDED"),
+    async fn upload_distinguishes_explicit_rejection_from_unconfirmed_http_results() {
+        for (status, body, expected) in [
+            (
+                "400 Bad Request",
+                json!({"error":{"code":-32602}}),
+                "ATTACHMENT_UNSUPPORTED",
+            ),
+            (
+                "400 Bad Request",
+                json!({"error":{"code":-32001}}),
+                "LIMIT_EXCEEDED",
+            ),
+            (
+                "400 Bad Request",
+                json!({"error":{"code":-32000}}),
+                "CORE_UNAVAILABLE",
+            ),
+            (
+                "400 Bad Request",
+                json!({"error":{"code":-32004}}),
+                "RESOURCE_UNAVAILABLE",
+            ),
+            (
+                "400 Bad Request",
+                json!({"error":{"code":-32603}}),
+                "SUBMISSION_UNKNOWN",
+            ),
+            ("503 Service Unavailable", json!({}), "SUBMISSION_UNKNOWN"),
+            (
+                "201 Created",
+                json!({"uri":"unexpected","mimeType":"text/plain","sizeBytes":2}),
+                "SUBMISSION_UNKNOWN",
+            ),
         ] {
             let root = tempfile::tempdir().unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -929,11 +962,11 @@ mod tests {
                     request.push(byte[0]);
                     assert!(request.len() < 8192);
                 }
-                let body = json!({"error":{"code":core,"message":"private detail"}}).to_string();
+                let body = body.to_string();
                 socket
                     .write_all(
                         format!(
-                            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n{body}",
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
                             body.len()
                         )
                         .as_bytes(),
