@@ -134,25 +134,19 @@ impl Invocation<'_> {
                 ));
             }
         }
-        let container_hooks = matches!(self.entry.backend, Backend::Core)
+        let core_container = matches!(self.entry.backend, Backend::Core)
             && matches!(
                 self.call.name.as_str(),
                 "tool_search" | "edit_files" | "tool_program"
-            )
-            && self.matching_hooks().next().is_some();
-        // 容器被部署策略明确禁止时，不能为它运行有副作用的命令 hook。
-        if container_hooks
-            && self
-                .engine
-                .permission_action(self.cell, &self.call.name, &arguments)
-                .await
-                == "deny"
-        {
+            );
+        // 部署策略硬拒绝容器时，插件和 tools.hooks 都不能先收到这次调用。
+        if core_container && self.engine.explicitly_denies_tool(&self.call.name) {
             return Err(rt::Error::new(
                 rt::ErrorCode::PermissionDenied,
                 "tool denied by permissions.deny",
             ));
         }
+        let container_hooks = core_container && self.matching_hooks().next().is_some();
         let (hook_name, hook_input) = crate::plugin_hooks::tool_input(&self.call.name, &arguments);
         let effects = self
             .engine
