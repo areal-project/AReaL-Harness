@@ -1163,6 +1163,8 @@ try {
           endpoint,
           "--auth-file",
           authFile,
+          "--model",
+          "default:fixture",
           "--output-format",
           "json",
           "hello",

@@ -312,8 +312,8 @@ const mainComposer = () =>
     .filter({ has: page.getByTestId("chat-input") })
     .first();
 const sidePane = () => page.getByTestId("side-chat-pane").filter({ visible: true });
-const sideInput = () =>
-  sidePane().getByRole("textbox", { name: "描述要做的事，@ 引用文件，/ 查看命令", exact: true });
+// 运行中侧边输入框的 aria-label 会切换为排队提示，使用稳定的 side-chat-input 标识定位。
+const sideInput = () => sidePane().getByTestId("side-chat-input");
 const sideTabs = () => page.locator('[data-side-pane-tab-id^="side:"]');
 const mainMessages = () => page.getByTestId("chat-view").locator(".messages").first();
 const referenceTrigger = (pane) => pane.locator("[data-conversation-selection-reference-count]");

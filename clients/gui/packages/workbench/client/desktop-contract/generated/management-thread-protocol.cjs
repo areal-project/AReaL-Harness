@@ -471,25 +471,65 @@ function isServerResponseLifecycle(value) { return modelRecord(value) && ((value
 /** @param {unknown} value @returns {value is ServerResponseQueuesItem} */
 function isServerResponseQueuesItem(value) { return modelRecord(value) && (typeof value["paused"] === "boolean") && (typeof value["pending"] === "number" && Number.isSafeInteger(value["pending"]) && value["pending"] >= 0) && (typeof value["running"] === "number" && Number.isSafeInteger(value["running"]) && value["running"] >= 0) && (typeof value["threadId"] === "string"); }
 
-/** @typedef {{"epoch":string,"id":string,"state":string,"threadId":string}} ServerResponseResourcesItemVariant1 */
+/** @typedef {{"count":number,"kind":"taskPreparation","preparationId"?:string,"state":"running"}} ServerResponseResourcesItemVariant1 */
 /** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant1} */
-function isServerResponseResourcesItemVariant1(value) { return modelRecord(value) && (typeof value["epoch"] === "string") && (typeof value["id"] === "string") && (typeof value["state"] === "string") && (typeof value["threadId"] === "string"); }
+function isServerResponseResourcesItemVariant1(value) { return (modelRecord(value) && (typeof value["count"] === "number" && Number.isSafeInteger(value["count"]) && value["count"] >= 1) && (value["kind"] === "taskPreparation") && (value["preparationId"] === undefined || (typeof value["preparationId"] === "string")) && (value["state"] === "running")) && ((modelRecord(value) && Object.hasOwn(value,"preparationId")) ? (modelRecord(value) && (value["count"] === undefined || (value["count"] === 1))) : (true)); }
 
-/** @typedef {{"epoch":string,"kind":"runtime","state":string}} ServerResponseResourcesItemVariant2 */
+/** @typedef {{"count":number,"kind":"turnAdmission"|"threadCreation","state":"preparing"}} ServerResponseResourcesItemVariant2 */
 /** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant2} */
-function isServerResponseResourcesItemVariant2(value) { return modelRecord(value) && (typeof value["epoch"] === "string") && (value["kind"] === "runtime") && (typeof value["state"] === "string"); }
+function isServerResponseResourcesItemVariant2(value) { return modelRecord(value) && (typeof value["count"] === "number" && Number.isSafeInteger(value["count"]) && value["count"] >= 1) && ((value["kind"] === "turnAdmission" || value["kind"] === "threadCreation")) && (value["state"] === "preparing"); }
 
-/** @typedef {{"kind":"hookTaskScope","operationId":InspectResponseActiveTurnId,"scopeId":InspectResponseActiveTurnId,"state":"cleanupUnknown","threadId":string}} ServerResponseResourcesItemVariant3 */
+/** @typedef {{"count":number,"kind":"pluginPreparation","state":"running"}} ServerResponseResourcesItemVariant3 */
 /** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant3} */
-function isServerResponseResourcesItemVariant3(value) { return modelRecord(value) && (value["kind"] === "hookTaskScope") && (isInspectResponseActiveTurnId(value["operationId"])) && (isInspectResponseActiveTurnId(value["scopeId"])) && (value["state"] === "cleanupUnknown") && (typeof value["threadId"] === "string"); }
+function isServerResponseResourcesItemVariant3(value) { return modelRecord(value) && (typeof value["count"] === "number" && Number.isSafeInteger(value["count"]) && value["count"] >= 1) && (value["kind"] === "pluginPreparation") && (value["state"] === "running"); }
 
-/** @typedef {(ServerResponseResourcesItemVariant1|ServerResponseResourcesItemVariant2|ServerResponseResourcesItemVariant3)} ServerResponseResourcesItem */
+/** @typedef {{"automatic":boolean,"count":number,"kind":"workgroupPreparation","state":"preparing"}} ServerResponseResourcesItemVariant4 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant4} */
+function isServerResponseResourcesItemVariant4(value) { return modelRecord(value) && (typeof value["automatic"] === "boolean") && (typeof value["count"] === "number" && Number.isSafeInteger(value["count"]) && value["count"] >= 1) && (value["kind"] === "workgroupPreparation") && (value["state"] === "preparing"); }
+
+/** @typedef {{"kind":"archive"|"hookSession","state":"closing","threadId":string}} ServerResponseResourcesItemVariant5 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant5} */
+function isServerResponseResourcesItemVariant5(value) { return modelRecord(value) && ((value["kind"] === "archive" || value["kind"] === "hookSession")) && (value["state"] === "closing") && (typeof value["threadId"] === "string"); }
+
+/** @typedef {{"kind":"hookWorkspace","state":"cleanupUnknown","threadId":string,"turnId":string}} ServerResponseResourcesItemVariant6 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant6} */
+function isServerResponseResourcesItemVariant6(value) { return modelRecord(value) && (value["kind"] === "hookWorkspace") && (value["state"] === "cleanupUnknown") && (typeof value["threadId"] === "string") && (typeof value["turnId"] === "string"); }
+
+/** @typedef {{"id":string,"kind":"hook","state":"running","threadId":string}} ServerResponseResourcesItemVariant7 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant7} */
+function isServerResponseResourcesItemVariant7(value) { return modelRecord(value) && (typeof value["id"] === "string") && (value["kind"] === "hook") && (value["state"] === "running") && (typeof value["threadId"] === "string"); }
+
+/** @typedef {{"epoch":string,"id":string,"state":string,"threadId":string}} ServerResponseResourcesItemVariant8 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant8} */
+function isServerResponseResourcesItemVariant8(value) { return modelRecord(value) && (typeof value["epoch"] === "string") && (typeof value["id"] === "string") && (typeof value["state"] === "string") && (typeof value["threadId"] === "string"); }
+
+/** @typedef {{"epoch":string,"kind":"runtime","state":string}} ServerResponseResourcesItemVariant9 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant9} */
+function isServerResponseResourcesItemVariant9(value) { return modelRecord(value) && (typeof value["epoch"] === "string") && (value["kind"] === "runtime") && (typeof value["state"] === "string"); }
+
+/** @typedef {{"kind":"hookTaskScope","operationId":InspectResponseActiveTurnId,"scopeId":InspectResponseActiveTurnId,"state":"cleanupUnknown","threadId":string}} ServerResponseResourcesItemVariant10 */
+/** @param {unknown} value @returns {value is ServerResponseResourcesItemVariant10} */
+function isServerResponseResourcesItemVariant10(value) { return modelRecord(value) && (value["kind"] === "hookTaskScope") && (isInspectResponseActiveTurnId(value["operationId"])) && (isInspectResponseActiveTurnId(value["scopeId"])) && (value["state"] === "cleanupUnknown") && (typeof value["threadId"] === "string"); }
+
+/** @typedef {(ServerResponseResourcesItemVariant1|ServerResponseResourcesItemVariant2|ServerResponseResourcesItemVariant3|ServerResponseResourcesItemVariant4|ServerResponseResourcesItemVariant5|ServerResponseResourcesItemVariant6|ServerResponseResourcesItemVariant7|ServerResponseResourcesItemVariant8|ServerResponseResourcesItemVariant9|ServerResponseResourcesItemVariant10)} ServerResponseResourcesItem */
 /** @param {unknown} value @returns {value is ServerResponseResourcesItem} */
-function isServerResponseResourcesItem(value) { return ((isServerResponseResourcesItemVariant1(value)) || (isServerResponseResourcesItemVariant2(value)) || (isServerResponseResourcesItemVariant3(value))); }
+function isServerResponseResourcesItem(value) { return ((isServerResponseResourcesItemVariant1(value)) || (isServerResponseResourcesItemVariant2(value)) || (isServerResponseResourcesItemVariant3(value)) || (isServerResponseResourcesItemVariant4(value)) || (isServerResponseResourcesItemVariant5(value)) || (isServerResponseResourcesItemVariant6(value)) || (isServerResponseResourcesItemVariant7(value)) || (isServerResponseResourcesItemVariant8(value)) || (isServerResponseResourcesItemVariant9(value)) || (isServerResponseResourcesItemVariant10(value))); }
 
-/** @typedef {{"itemId":string,"threadId":string}} ServerResponseUnresolvedToolsItem */
+/** @typedef {{"itemId":string,"threadId":string}} ServerResponseUnresolvedToolsItemVariant1 */
+/** @param {unknown} value @returns {value is ServerResponseUnresolvedToolsItemVariant1} */
+function isServerResponseUnresolvedToolsItemVariant1(value) { return modelRecord(value) && (typeof value["itemId"] === "string") && (typeof value["threadId"] === "string"); }
+
+/** @typedef {{"invocationId":string,"kind":"hook","threadId":string}} ServerResponseUnresolvedToolsItemVariant2 */
+/** @param {unknown} value @returns {value is ServerResponseUnresolvedToolsItemVariant2} */
+function isServerResponseUnresolvedToolsItemVariant2(value) { return modelRecord(value) && (typeof value["invocationId"] === "string") && (value["kind"] === "hook") && (typeof value["threadId"] === "string"); }
+
+/** @typedef {{"kind":"hookTaskScope","operationId":InspectResponseActiveTurnId,"scopeId":InspectResponseActiveTurnId,"threadId":string}} ServerResponseUnresolvedToolsItemVariant3 */
+/** @param {unknown} value @returns {value is ServerResponseUnresolvedToolsItemVariant3} */
+function isServerResponseUnresolvedToolsItemVariant3(value) { return modelRecord(value) && (value["kind"] === "hookTaskScope") && (isInspectResponseActiveTurnId(value["operationId"])) && (isInspectResponseActiveTurnId(value["scopeId"])) && (typeof value["threadId"] === "string"); }
+
+/** @typedef {(ServerResponseUnresolvedToolsItemVariant1|ServerResponseUnresolvedToolsItemVariant2|ServerResponseUnresolvedToolsItemVariant3)} ServerResponseUnresolvedToolsItem */
 /** @param {unknown} value @returns {value is ServerResponseUnresolvedToolsItem} */
-function isServerResponseUnresolvedToolsItem(value) { return modelRecord(value) && (typeof value["itemId"] === "string") && (typeof value["threadId"] === "string"); }
+function isServerResponseUnresolvedToolsItem(value) { return ((isServerResponseUnresolvedToolsItemVariant1(value)) || (isServerResponseUnresolvedToolsItemVariant2(value)) || (isServerResponseUnresolvedToolsItemVariant3(value))); }
 
 /** @typedef {(boolean|null)} ServerResponseWorkgroupsItemCleanupConfirmed */
 /** @param {unknown} value @returns {value is ServerResponseWorkgroupsItemCleanupConfirmed} */

@@ -743,7 +743,10 @@ export function Composer({
         submissionUnknown?: boolean;
         requestId?: string;
       };
-      const resolvedRequestId = error.requestId ?? preDispatchPendingId;
+      // 附件上传在真正派发 send 之前发生；此时 sendRequestId 尚未派发，不能当作 send 的未决身份锁定输入框。
+      const dispatchedPendingId =
+        preDispatchKeyKind === "send" && !sendStarted ? undefined : preDispatchPendingId;
+      const resolvedRequestId = error.requestId ?? dispatchedPendingId;
       if (!sendStarted || !error.submissionUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       if (creatingGoal) setGoalError(goalControlError(error));

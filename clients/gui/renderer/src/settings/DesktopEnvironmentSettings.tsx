@@ -169,7 +169,7 @@ function SavedSetting({
 export function DesktopEnvironmentSettings(props: SettingsProps) {
   const { t } = useI18n();
   const [retryingPolicy, setRetryingPolicy] = useState(false);
-  const [retryFeedback, setRetryFeedback] = useState("");
+  const [retryFeedback, setRetryFeedback] = useState<MessageId | "">("");
   const retryPolicy = async () => {
     if (!props.retryNetworkPolicy || retryingPolicy) return;
     setRetryingPolicy(true);
@@ -177,20 +177,20 @@ export function DesktopEnvironmentSettings(props: SettingsProps) {
     try {
       const result = (await props.retryNetworkPolicy()) as { ok?: boolean } | undefined;
       if (result && result.ok === false) {
-        setRetryFeedback("校验仍未通过，外连保持拦截。");
+        setRetryFeedback("settings.desktop.networkRetryStillBlocked");
       }
     } catch {
-      setRetryFeedback("重试网络策略失败，外连保持拦截。");
+      setRetryFeedback("settings.desktop.networkRetryFailed");
     } finally {
       setRetryingPolicy(false);
     }
   };
-  const degradedReason =
+  const degradedReason: MessageId =
     props.networkPolicy?.code === "ca_cert_invalid"
-      ? "CA 证书不可读或无效，已拦截外部连接；修复文件后点击重试。"
+      ? "settings.desktop.networkBlockedCaCertInvalid"
       : props.networkPolicy?.code === "config_unreadable"
-        ? "桌面配置文件损坏，已拦截外部连接；修复配置后点击重试。"
-        : "桌面网络策略未生效，已拦截外部连接；请检查代理或证书后重试。";
+        ? "settings.desktop.networkBlockedConfigUnreadable"
+        : "settings.desktop.networkBlockedDefault";
   return (
     <>
       <SettingsSection title={t("settings.desktop.terminal")}>
@@ -215,8 +215,8 @@ export function DesktopEnvironmentSettings(props: SettingsProps) {
         <SettingsGroupCard>
           {props.networkPolicy?.blocked && (
             <SettingsRow
-              label="外连已保护性拦截"
-              description={degradedReason}
+              label={t("settings.desktop.networkBlockedLabel")}
+              description={t(degradedReason)}
               control={
                 props.retryNetworkPolicy ? (
                   <ActionButton
@@ -226,14 +226,16 @@ export function DesktopEnvironmentSettings(props: SettingsProps) {
                     disabled={retryingPolicy}
                     onClick={() => void retryPolicy()}
                   >
-                    {retryingPolicy ? "正在校验…" : "重新应用策略"}
+                    {retryingPolicy
+                      ? t("settings.desktop.networkRetrying")
+                      : t("settings.desktop.networkRetryAction")}
                   </ActionButton>
                 ) : null
               }
               detail={
                 retryFeedback ? (
                   <p role="alert" className="ui-feedback">
-                    {retryFeedback}
+                    {t(retryFeedback)}
                   </p>
                 ) : undefined
               }

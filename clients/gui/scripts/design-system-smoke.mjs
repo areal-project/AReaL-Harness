@@ -857,7 +857,7 @@ try {
         ["multiple", "正在运行命令…"],
         ["single", "正在运行命令…"],
         ["reasoning", "阅读思考过程时"],
-        ["empty", "Thinking"],
+        ["empty", "正在思考…"],
       ]) {
         await reading.getByLabel("活动形状", { exact: true }).selectOption(shape);
         const status = liveTurn.getByTestId("turn-activity");

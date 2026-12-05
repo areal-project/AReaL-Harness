@@ -77,7 +77,7 @@
     "test:context-usage": "node scripts/context-usage-smoke.mjs",
     "test:desktop-upgrade": "node scripts/desktop-upgrade-smoke.mjs",
     "test:signed-package-handoff": "vp run client-node-build && node scripts/signed-package-handoff.mjs",
-    "test:desktop-upgrade-unit": "vp run client-node-build && node --test scripts/desktop-upgrade.test.cjs scripts/signed-handoff.test.cjs",
+    "test:desktop-upgrade-unit": "vp run client-node-build && node --test scripts/desktop-upgrade.test.cjs scripts/signed-handoff.test.cjs scripts/host-handoff-contract.test.cjs",
     "test:host-idle": "vp run client-node-build && node scripts/host-idle-smoke.mjs",
     "test:model-selection": "node scripts/model-selection-smoke.mjs",
     "test:model-selection-core": "node scripts/model-selection-smoke.mjs --core-only",

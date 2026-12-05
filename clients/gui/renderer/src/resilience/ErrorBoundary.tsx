@@ -1,4 +1,5 @@
 import React from "react";
+import { Button } from "../components/ui/button.js";
 import { navigateToSafeMode, recordRootRenderCrash } from "./crashBreaker.js";
 import { buildPrefilledGithubIssueUrl, openFeedbackUrl } from "./feedbackLinks.js";
 import {
@@ -118,30 +119,28 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         <div
           role="alert"
           data-error-boundary={this.props.scope}
-          className="rounded-md border border-border/80 bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+          className="rounded-md border border-border/80 bg-muted/40 px-3 py-2 text-ui-xs text-muted-foreground"
         >
           <span>该条内容渲染失败（诊断 ID: {record.id.slice(0, 8)}），其余消息不受影响。</span>
-          <button
-            type="button"
-            onClick={this.retry}
-            className="ml-2 underline hover:text-foreground"
-          >
+          <Button type="button" variant="inline-link" onClick={this.retry} className="ml-2">
             重试
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="inline-link"
             onClick={this.copyDiagnostic}
-            className="ml-2 underline hover:text-foreground"
+            className="ml-2"
           >
             {copied ? "已复制诊断" : "复制诊断"}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="inline-link"
             onClick={this.openGithubFeedback}
-            className="ml-2 underline hover:text-foreground"
+            className="ml-2"
           >
             反馈问题
-          </button>
+          </Button>
         </div>
       );
     }
@@ -151,31 +150,19 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         <div
           role="alert"
           data-error-boundary={this.props.scope}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-ui-xs text-foreground"
         >
           <span>输入框渲染异常，已保留原草稿内容。</span>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={this.retry}
-              className="rounded border border-border px-2 py-1 hover:bg-muted"
-            >
+            <Button type="button" variant="outline" size="xs" onClick={this.retry}>
               重置输入框
-            </button>
-            <button
-              type="button"
-              onClick={this.copyDiagnostic}
-              className="rounded border border-border px-2 py-1 hover:bg-muted"
-            >
+            </Button>
+            <Button type="button" variant="outline" size="xs" onClick={this.copyDiagnostic}>
               {copied ? "已复制诊断" : "复制诊断"}
-            </button>
-            <button
-              type="button"
-              onClick={this.openGithubFeedback}
-              className="rounded border border-border px-2 py-1 hover:bg-muted"
-            >
+            </Button>
+            <Button type="button" variant="outline" size="xs" onClick={this.openGithubFeedback}>
               反馈问题
-            </button>
+            </Button>
           </div>
         </div>
       );
@@ -199,51 +186,35 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         }
       >
         <div
-          className="max-w-md rounded-lg border border-border bg-background p-4 text-sm text-foreground shadow-sm"
+          className="max-w-md rounded-lg border border-border bg-background p-4 text-ui-sm text-foreground shadow-sm"
           style={{ width: "100%" }}
         >
           <div className="font-medium">
             {isRoot ? "界面遇到异常，已自动隔离" : "当前面板渲染异常"}
           </div>
-          <p className="mt-1.5 text-xs text-muted-foreground">
+          <p className="mt-1.5 text-ui-xs text-muted-foreground">
             {isRoot
               ? "可重试或以安全模式打开，跳过上次会话并保留历史与草稿。"
               : "其他区域与侧栏仍可正常操作。"}
           </p>
-          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+          <p className="mt-1 font-mono text-ui-xs text-muted-foreground">
             诊断 ID: {record.id.slice(0, 8)} · {record.errorName}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={this.retry}
-              className="rounded border border-border bg-primary px-3 py-1.5 text-xs text-primary-foreground"
-            >
+            <Button type="button" variant="default" size="sm" onClick={this.retry}>
               重试当前视图
-            </button>
+            </Button>
             {isRoot && (
-              <button
-                type="button"
-                onClick={this.enterSafeMode}
-                className="rounded border border-border px-3 py-1.5 text-xs hover:bg-muted"
-              >
+              <Button type="button" variant="outline" size="sm" onClick={this.enterSafeMode}>
                 安全模式打开
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
-              onClick={this.copyDiagnostic}
-              className="rounded border border-border px-3 py-1.5 text-xs hover:bg-muted"
-            >
+            <Button type="button" variant="outline" size="sm" onClick={this.copyDiagnostic}>
               {copied ? "已复制脱敏诊断" : "复制脱敏诊断"}
-            </button>
-            <button
-              type="button"
-              onClick={this.openGithubFeedback}
-              className="rounded border border-border px-3 py-1.5 text-xs hover:bg-muted"
-            >
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={this.openGithubFeedback}>
               反馈问题
-            </button>
+            </Button>
           </div>
         </div>
       </div>
