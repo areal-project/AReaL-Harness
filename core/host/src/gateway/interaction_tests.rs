@@ -2086,6 +2086,15 @@ async fn project_model_metadata_publishes_only_the_current_revision_without_read
                 reloading["features"]["permissionPresets"], true,
                 "同一代 Core 目录重读期间必须保留当前代能力"
             );
+            assert_eq!(
+                reloading["models"][0]["modelId"], "current",
+                "同一代 Core 目录重读期间必须保留上一版已发布的实时模型目录"
+            );
+            assert_eq!(
+                reloading["profiles"],
+                json!([{"id":"current","revision":"2"}]),
+                "同一代 Core 目录重读期间必须保留上一版已发布的 Profile 列表"
+            );
             let third = f.call("areal/model/list").await;
             let pending = f
                 .host

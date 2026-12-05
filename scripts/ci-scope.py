@@ -69,11 +69,12 @@ SCOPES = {
 WORKFLOW_GROUPS = {
     "gui": {
         "gui-health",
+        "gui-portable-build",
         "gui-portable",
         "gui-browser",
         "gui-web-core-build",
         "gui-web-core",
-        "relay-build",
+        "linux-core-contracts",
         "relay",
         "gui-build",
         "core-contracts",
@@ -95,11 +96,13 @@ JOB_GROUPS = {
     "gui": {
         "scope": None,
         "gui-health": {"gui-health"},
+        "gui-linux-build": {"gui-portable-build"},
         "gui-portable": {"gui-portable"},
         "gui-browser": {"gui-browser"},
         "gui-linux-core-build": {"gui-web-core-build"},
         "gui-web-core": {"gui-web-core"},
-        "relay-contracts": {"relay-build", "relay"},
+        "linux-core-contracts": {"linux-core-contracts"},
+        "relay-contracts": {"relay"},
         "gui": {"gui-build"},
         "core-contracts": {"core-contracts", "gui-native-checks"},
         "smoke": {"smoke"},
@@ -170,17 +173,23 @@ RUST_TEST_SHARDS = [
     },
 ]
 
-# 跨平台 Harness / Desktop API / Workgroup 集成拆为两片在 Linux 原生 bwrap 环境并行执行。
+# 跨平台 Harness / Desktop API / Workgroup / Replay 集成拆为三片在 Linux 原生 bwrap 环境并行执行。
 LINUX_INTEGRATION_SHARDS = [
     {
         "shard": "core",
         "id": "linux-integration:core",
         "command": ["make", "-k", "-j2", "harness-smoke-core", "workgroup-smoke"],
+        "items": ["launcher", "core-smoke", "linux-integration:core"],
     },
     {
         "shard": "extended",
         "id": "linux-integration:extended",
         "command": ["make", "-k", "-j2", "harness-smoke-extended", "examples-desktop-api"],
+        "items": ["linux-integration:extended"],
+    },
+    {
+        "shard": "native-replay",
+        "items": ["native-replay", "legacy-native-access"],
     },
 ]
 
@@ -196,29 +205,29 @@ BROWSER_SHARDS = [
     },
 ]
 
-# 参考 CI 实测（run 45552994328）用于 LPT 装桶，让剩余原生 macOS Electron smoke 与 max-parallel=3 对齐、避免排队与冷启浪费。
+# 参考 PR #194 CI 实测（run 47509718070）用于 LPT 装桶，将剩余 6 项原生 macOS Electron smoke 装入 2 片均衡执行，
+# 消除 macOS 5 并发配额争用与冷启动浪费。
 SMOKE_DURATION_ESTIMATES_S = {
-    "smoke:test:model-selection-core": 255,
-    "smoke:test:model-selection-defaults": 235,
-    "smoke:test:composer-files": 218,
-    "smoke:test:side-chat-parity": 216,
-    "smoke:test:composer": 147,
-    "smoke:test:e2e": 130,
-    "smoke:test:web-journeys": 125,
+    "smoke:test:model-selection-core": 144,
+    "smoke:test:model-selection-defaults": 102,
+    "smoke:test:composer-files": 145,
+    "smoke:test:side-chat-parity": 106,
+    "smoke:test:composer": 94,
+    "smoke:test:e2e": 108,
+    "smoke:test:web-journeys": 132,
     "smoke:test:connection-recovery": 114,
-    "smoke:test:ux-journeys": 112,
-    "smoke:test:conversation-derivation": 107,
+    "smoke:test:ux-journeys": 84,
+    "smoke:test:conversation-derivation": 84,
     "smoke:test:service-reopen": 89,
     "smoke:test:stop-reopen": 85,
-    "smoke:test:browser-navigation": 77,
-    "smoke:test:queue": 56,
-    "smoke:test:history-compat": 54,
+    "smoke:test:browser-navigation": 41,
+    "smoke:test:queue": 102,
+    "smoke:test:history-compat": 29,
 }
 
-# 短原生检查复用第二个合同分片的准备；结果仍按原检查 ID 独立收集。
+# 跨平台 Core 合同已迁入 Linux Core contracts；macOS 仅保留单条原生工具链合同 lane。
 CORE_LANES = [
-    {"lane": "contracts-1", "group": "core-contracts", "item": "core-contracts", "native": False},
-    {"lane": "contracts-2", "group": "core-contracts", "item": "core-contracts:2", "native": True},
+    {"lane": "native", "group": "core-contracts", "item": "core-contracts", "native": True},
 ]
 
 
@@ -593,12 +602,12 @@ def build_plan(paths, source, manifest):
             "gui-portable",
             phase="commit",
         )
-        desktop, ui, renderer = gui_builds("portable:", "gui-portable", phase="commit")
+        desktop, ui, renderer = gui_builds("portable:", "gui-portable-build", phase="commit")
         portable_design = "portable:design-build"
         add(
             portable_design,
             ["pnpm", "--dir", "clients/gui", "design:build"],
-            "gui-portable",
+            "gui-portable-build",
             (desktop, ui),
             ("node-24.22.1",),
             phase="full",
@@ -640,7 +649,6 @@ def build_plan(paths, source, manifest):
         # clients/gui 的锁文件漏洞扫描由统一的 Dependency advisories（scripts/dependency-audit.py）承担，
         # 所有代码改动都会触发 audit 组，这里不再重复请求实时 npm 审计端点。
     if affected["relay"]:
-        _, _, renderer = gui_builds("relay:", "relay-build")
         add(
             "relay-install",
             ["npm", "ci", "--prefix", "services/remote-relay"],
@@ -651,7 +659,7 @@ def build_plan(paths, source, manifest):
             "relay-contracts",
             ["pnpm", "--dir", "clients/gui", "test:remote-relay"],
             "relay",
-            ("relay-install", renderer),
+            ("relay-install", "portable:renderer", "gui-linux-core-build"),
             ("node-24.2.0", "openssl"),
         )
     if affected["verify"]:
@@ -673,7 +681,13 @@ def build_plan(paths, source, manifest):
             ("launcher", "launcher-test"),
             ("core-smoke", "smoke"),
         ):
-            add(name, ["make", target], "verify-build", ("verify-core-build",))
+            add(
+                name,
+                ["make", target],
+                "verify-integration",
+                ("verify-core-build",),
+                platforms=("linux",),
+            )
         for shard in RUST_TEST_SHARDS:
             package_args = [arg for package in shard["packages"] for arg in ("-p", package)]
             add(
@@ -683,15 +697,15 @@ def build_plan(paths, source, manifest):
                 ("verify-core-build",),
             )
         for shard in LINUX_INTEGRATION_SHARDS:
-            add(
-                shard["id"],
-                shard["command"],
-                "verify-integration",
-                ("verify-core-build",),
-                ("native-runtime",),
-                platforms=("linux",),
-            )
-        add("native-core-build", ["make", "build"], "native", platforms=("darwin",))
+            if "command" in shard:
+                add(
+                    shard["id"],
+                    shard["command"],
+                    "verify-integration",
+                    ("verify-core-build",),
+                    ("native-runtime",),
+                    platforms=("linux",),
+                )
         for name, command in (
             (
                 "native-replay",
@@ -721,6 +735,17 @@ def build_plan(paths, source, manifest):
                     "--ignored",
                 ],
             ),
+        ):
+            add(
+                name,
+                command,
+                "verify-integration",
+                ("verify-core-build",),
+                ("native-runtime",),
+                platforms=("linux",),
+            )
+        add("native-core-build", ["make", "build"], "native", platforms=("darwin",))
+        for name, command in (
             ("native-backend", ["cargo", "test", "--locked", "-p", "areal-runtime-exec-native"]),
             (
                 "native-transport",
@@ -870,17 +895,14 @@ def build_plan(paths, source, manifest):
                     tuple(sorted(set(entry["requires"]) - {"gui-build"})),
                     platforms=("darwin",),
                 )
-        for name, command in (
-            ("macos-process", ["pnpm", "--dir", "clients/gui", "test:core-process"]),
-            ("macos-browser", ["pnpm", "--dir", "clients/gui", "test:browser-contracts"]),
-        ):
-            add(
-                name,
-                command,
-                "gui-native-checks",
-                ("gui-core-build", renderer, desktop),
-                platforms=("darwin",),
-            )
+        # test:browser-contracts 已在 Linux GUI portable contracts 全量执行；macOS 仅保留含 darwin 专用握手分支的 test:core-process。
+        add(
+            "macos-process",
+            ["pnpm", "--dir", "clients/gui", "test:core-process"],
+            "gui-native-checks",
+            ("gui-core-build", renderer, desktop),
+            platforms=("darwin",),
+        )
         for name, command in (
             (
                 "design-conversation",
@@ -899,27 +921,47 @@ def build_plan(paths, source, manifest):
                 ("browser", "node-24.22.1"),
                 platforms=("darwin", "linux"),
             )
-        core_tests = {
-            platform: [
-                entry["script"]
-                for entry in manifest
-                if platform in entry["platforms"]
-                and entry["layer"] != "e2e"
-                and "core-binary" in entry["requires"]
-            ]
-            for platform in ("darwin", "linux")
-        }
-        for shard in range(2):
+        add(
+            "gui-linux-core-build",
+            ["make", "build"],
+            "gui-web-core-build",
+            platforms=("linux",),
+        )
+        linux_core_tests = [
+            entry["script"]
+            for entry in manifest
+            if "linux" in entry["platforms"]
+            and entry["layer"] != "e2e"
+            and "core-binary" in entry["requires"]
+        ]
+        darwin_only_core_tests = [
+            entry["script"]
+            for entry in manifest
+            if "darwin" in entry["platforms"]
+            and "linux" not in entry["platforms"]
+            and entry["layer"] != "e2e"
+            and "core-binary" in entry["requires"]
+        ]
+        if linux_core_tests:
             add(
-                "core-contracts" if shard == 0 else "core-contracts:2",
+                "linux-core-contracts",
+                ["node", "clients/gui/scripts/run-portable-tests.mjs", "--core-contracts"],
+                "linux-core-contracts",
+                ("gui-linux-core-build", "portable:renderer", "portable:desktop"),
+                ("node-24.22.1", "native-runtime"),
+                platforms=("linux",),
+                expected={"linux": linux_core_tests},
+            )
+        if darwin_only_core_tests:
+            add(
+                "core-contracts",
                 ["node", "clients/gui/scripts/run-portable-tests.mjs", "--core-contracts"],
                 "core-contracts",
                 ("gui-core-build", renderer, desktop),
                 ("node-24.22.1", "native-runtime"),
                 platforms=("darwin",),
-                expected={platform: scripts[shard::2] for platform, scripts in core_tests.items()},
+                expected={"darwin": darwin_only_core_tests},
             )
-        has_linux_web_core = False
         for entry in manifest:
             if entry.get("ciSmoke") or "smoke:" + entry["script"] in required_journey_checks:
                 reqs = set(entry["requires"])
@@ -943,7 +985,6 @@ def build_plan(paths, source, manifest):
                         platforms=tuple(p for p in entry["platforms"] if p in ("darwin", "linux")),
                     )
                 elif linux_web_core:
-                    has_linux_web_core = True
                     add(
                         "smoke:" + entry["script"],
                         ["pnpm", "--dir", "clients/gui", "run", entry["script"]],
@@ -962,13 +1003,6 @@ def build_plan(paths, source, manifest):
                         tuple(sorted(reqs - {"core-binary", "gui-build"})) + ("node-24.22.1",),
                         platforms=tuple(p for p in entry["platforms"] if p == "darwin"),
                     )
-        if has_linux_web_core:
-            add(
-                "gui-linux-core-build",
-                ["make", "build"],
-                "gui-web-core-build",
-                platforms=("linux",),
-            )
     journey_registry.validate_checks(registry, items, affected_journeys)
     for contract in journey_evidence.values():
         item = next(item for item in items if item["id"] == contract["check"])
@@ -1021,7 +1055,7 @@ def smoke_matrix(plan, manifest):
     }
 
 
-def smoke_shards(plan, manifest, buckets=3):
+def smoke_shards(plan, manifest, buckets=2):
     """按实测时长 LPT 装桶，将剩余原生 macOS Electron smoke 合并成均衡 shard，消除冷启动与队列等待。"""
     entries = {entry["script"]: entry for entry in manifest}
     smoke_items = [item for item in plan["items"] if item["group"] == "smoke"]
@@ -1164,23 +1198,60 @@ if __name__ == "__main__":
             if any(item["id"] == shard["id"] for item in plan["items"])
         ]
     }
+    planned_ids = {item["id"] for item in plan["items"]}
     linux_integration_matrix = {
         "include": [
-            {"shard": shard["shard"], "item": shard["id"]}
+            {
+                "shard": shard["shard"],
+                "items": ",".join(item_id for item_id in shard["items"] if item_id in planned_ids),
+            }
             for shard in LINUX_INTEGRATION_SHARDS
-            if any(item["id"] == shard["id"] for item in plan["items"])
+            if any(item_id in planned_ids for item_id in shard["items"])
         ]
     }
-    host = [
-        {
-            "os": "ubuntu-24.04",
-            "name": "Linux static and lint",
-            "target": "early,verify" if "verify" in groups else "early",
-            "setup": "setup",
-            "log": "verify",
-            "rust_cache": "verify" in groups,
-        }
-    ]
+    if "verify" in groups:
+        lint_items = [
+            item["id"]
+            for item in plan["items"]
+            if item["group"] == "early" or item["id"] in {"rust-lint", "cordis"}
+        ]
+        script_items = [
+            item["id"]
+            for item in plan["items"]
+            if item["group"] == "verify" and item["id"] not in {"rust-lint", "cordis"}
+        ]
+        host = [
+            {
+                "os": "ubuntu-24.04",
+                "name": "Linux static and lint",
+                "target": "early,verify",
+                "items": ",".join(lint_items),
+                "setup": "setup",
+                "log": "lint",
+                "rust_cache": True,
+            },
+            {
+                "os": "ubuntu-24.04",
+                "name": "Linux schema and scripts",
+                "target": "verify",
+                "items": ",".join(script_items),
+                "setup": "setup",
+                "log": "scripts",
+                "rust_cache": True,
+            },
+        ]
+    else:
+        host = [
+            {
+                "os": "ubuntu-24.04",
+                "name": "Linux static and lint",
+                "target": "early",
+                "items": "",
+                "setup": "setup",
+                "log": "verify",
+                "rust_cache": False,
+            }
+        ]
     container_full = full_container_required(
         plan["paths"],
         os.environ.get("GITHUB_EVENT_NAME"),

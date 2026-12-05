@@ -170,7 +170,7 @@ try {
   await writeFile(join(explicitRoot, "large.png"), Buffer.alloc(3 * 1024 * 1024, 0x89));
   await writeFile(
     config,
-    `schema_version = 1\n[model]\nname = "fixture"\nprovider = "local"\n[model.providers.local]\nendpoint = "${model.endpoint}"\nprotocol = "chat-completions"\n`,
+    `schema_version = 1\n[model]\ncatalog_version = 1\nname = "fixture"\nprovider = "local"\n[model.providers.local]\nendpoint = "${model.endpoint}"\nprotocol = "chat-completions"\nmodels = [{ id = "fixture", enabled = true }]\n`,
   );
   await writeFile(
     deployment,

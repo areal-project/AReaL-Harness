@@ -18,7 +18,7 @@ endif
 .PHONY: help fetch build release release-local check fmt fmt-check lint test test-core \
 	test-protocol test-concurrency verify smoke server tui schemas docs clean \
 	capacity capacity-primitives capacity-core perf runtime test-runtime runtime-smoke verify-runtime git-auth-smoke \
-	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke verify-harness \
+	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke native-macos-tools-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
 	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-fault-isolation-gates lazy-mcp-compare release-acceptance-summary \
@@ -110,7 +110,10 @@ runtime: ## 启动私有 stdio Runtime；ARGS 指定 --workspace
 	cargo build --locked -p areal-runtime-exec-native --bin areal-runtime-reaper
 	cargo run --locked -p areal-runtime -- $(ARGS)
 
-runtime-smoke: cordis-pin build ## 构建 Runtime 并验证原生执行后端
+# CI 已校验并还原同提交 Linux Core 产物时设置 AREAL_PREBUILT_CORE=1，避免下游集成 job 重复编译 workspace。
+CORE_BUILD_DEP := $(if $(AREAL_PREBUILT_CORE),,build)
+
+runtime-smoke: cordis-pin $(CORE_BUILD_DEP) ## 构建 Runtime 并验证原生执行后端
 	python3 scripts/runtime-smoke.py $(ARGS)
 	python3 scripts/runtime-fs-smoke.py $(ARGS)
 
@@ -161,7 +164,7 @@ check-changed: check-refs check-transitional check-rust-size check-public-hygien
 
 ci-gui-static: ## 共享计划的 GUI 提交前静态、类型、生产构建与预算检查
 	@test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }
-	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups gui-portable --phase commit
+	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups gui-portable-build,gui-portable --phase commit
 
 ci-gui-health: ## GUI 健康合同与基线检查（使用已安装的固定格式化器）
 	@set -eu; \
@@ -182,11 +185,11 @@ ci-gui-health: ## GUI 健康合同与基线检查（使用已安装的固定格�
 
 ci-gui-portable: ## 共享计划的 portable 全集；缺能力明确阻塞
 	@test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }
-	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups gui-portable
+	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups gui-portable-build,gui-portable
 
 ci-core-contracts: ## 构建匹配输入并执行全部 Core 合同；固定 Core 必须哈希匹配
 	@test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }
-	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups core-contracts --with-dependencies
+	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups linux-core-contracts,core-contracts --with-dependencies
 
 ci-preflight: ## 按需完整本机验收与逐阶段报告；显式 CI_BASE，不替代完整 CI
 	@test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }
@@ -203,7 +206,7 @@ sdk-test: ## 编译两套 SDK 并验证 Runtime 与插件行为
 integration-boundaries: ## 检查独立构建、发行与产品代码不依赖可选平台适配器
 	python3 scripts/check-integration-boundaries.py
 
-launcher-test: build ## 构建后验证真实 Rust launcher；缺二进制必须失败
+launcher-test: $(CORE_BUILD_DEP) ## 构建后验证真实 Rust launcher；缺二进制必须失败
 	python3 -m unittest discover -s scripts/launcher-tests
 
 script-test: integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
@@ -231,9 +234,6 @@ harness-smoke: build sdk-build ## 原生 SDK 与完整读改测试/强杀恢复
 	$(MAKE) harness-smoke-extended
 	python3 scripts/native-rust-smoke.py --bin-dir target/debug
 
-# CI 已校验并还原同提交 Linux Core 产物时设置 AREAL_PREBUILT_CORE=1，避免下游集成 job 重复编译 workspace。
-CORE_BUILD_DEP := $(if $(AREAL_PREBUILT_CORE),,build)
-
 harness-smoke-core: $(CORE_BUILD_DEP) sdk-build ## 原生工具、SDK、权限与统一委派分片（CI 并行用）
 	python3 scripts/native-tools-smoke.py --bin-dir target/debug
 	python3 scripts/navigation-read-scope-smoke.py --bin-dir target/debug
@@ -254,10 +254,12 @@ harness-smoke-extended: $(CORE_BUILD_DEP) sdk-build ## 插件、权限模式、G
 	node scripts/local-service-smoke.mjs
 	node scripts/runtime-rotation-smoke.mjs
 
-macos-native-smoke: build ## macOS 原生差异验证（Seatbelt、Apple 工具链编译、私有 Bash、共享服务与 Git 认证）
-	$(MAKE) -k -j2 runtime-smoke git-auth-smoke local-service-smoke
+native-macos-tools-smoke: $(CORE_BUILD_DEP) ## macOS 原生工具与 Apple 工具链编译验证
 	python3 scripts/native-tools-smoke.py --bin-dir target/debug
 	python3 scripts/native-rust-smoke.py --bin-dir target/debug
+
+macos-native-smoke: build ## macOS 原生差异验证（Seatbelt、私有 Bash 与 Apple 工具链编译；通用共享服务与 Git 认证由 Linux 集成门禁覆盖）
+	$(MAKE) -k -j2 AREAL_PREBUILT_CORE=1 runtime-smoke native-macos-tools-smoke
 
 unified-execution-smoke: build ## 真实 Runtime 的统一委派、组合交付、取消和恢复回归
 	node scripts/unified-execution-smoke.mjs
@@ -295,7 +297,7 @@ verify-native: build ## macOS 原生后端与 Harness 集成验收（通用回�
 	cargo test --locked -p areal-runtime --features native-tests --test native_transport
 	$(MAKE) -j4 launcher-test runtime-smoke harness-smoke examples-desktop-api workgroup-smoke
 
-smoke: build ## 构建后验证 TUI、HTTP/SSE、持久化、强杀恢复和异步轨迹补传
+smoke: $(CORE_BUILD_DEP) ## 构建后验证 TUI、HTTP/SSE、持久化、强杀恢复和异步轨迹补传
 	node scripts/smoke.mjs
 	node scripts/trajectory-smoke.mjs
 	node scripts/trajectory-semantics-smoke.mjs

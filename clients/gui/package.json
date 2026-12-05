@@ -131,7 +131,6 @@
     "test:remote-network": "node --test scripts/remote-network-settings.test.mjs",
     "export:remote": "node scripts/export-remote-assets.mjs renderer/dist",
     "test:remote-relay": "node --test scripts/remote-relay-system-ca.test.mjs scripts/remote-relay-host.test.mjs scripts/remote-relay-export.test.mjs scripts/remote-relay-wire.test.mjs scripts/remote-client-kind-host.test.mjs scripts/remote-device-management-host.test.mjs",
-    "test:remote-relay-contracts": "node --test scripts/remote-relay-host.test.mjs scripts/remote-relay-export.test.mjs scripts/remote-relay-wire.test.mjs scripts/remote-client-kind-host.test.mjs scripts/remote-device-management-host.test.mjs",
     "design:dev": "pnpm --filter @areal/ui build && pnpm --filter @areal/gui-renderer design:dev",
     "design:build": "vp run design-build",
     "test:design": "node scripts/design-system-smoke.mjs",

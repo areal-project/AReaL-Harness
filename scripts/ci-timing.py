@@ -95,8 +95,15 @@ def predecessors(job, jobs):
         shards = [entry for entry in jobs if entry["name"].startswith("macOS Core contracts (")]
         if shards:
             return shards
-    if name.startswith("Linux GUI browser ("):
-        return [entry for entry in jobs if entry["name"] == "Linux GUI portable contracts"]
+    if name == "Linux GUI portable contracts" or name.startswith("Linux GUI browser ("):
+        build = [entry for entry in jobs if entry["name"] == "Linux GUI build"]
+        return build or [entry for entry in jobs if entry["name"] == "Linux GUI portable contracts"]
+    if name in ("Linux Core contracts", "Linux Relay transport contracts") or name.startswith(
+        "Linux Web+Core ("
+    ):
+        return [
+            entry for entry in jobs if entry["name"] in ("Linux GUI build", "Linux Web+Core build")
+        ]
     if name.startswith("macOS GUI smoke (") or name.startswith("macOS Core contracts"):
         return [entry for entry in jobs if entry["name"] == "macOS GUI build and contracts"]
     if name.startswith("Linux Rust tests (") or name.startswith("Linux Harness integration ("):
