@@ -386,7 +386,15 @@ async function readServer(t, handler = () => false, options = {}) {
   const listener = await server(t, (connection, frame) => {
     socket = connection;
     frames.push(frame);
-    if (handler({ frame, reply: (result) => envelope(frame, result), sessionIdentity, frames }))
+    if (
+      handler({
+        frame,
+        reply: (result) => envelope(frame, result),
+        reject: (error) => connection.send(JSON.stringify({ version: 1, id: frame.id, error })),
+        sessionIdentity,
+        frames,
+      })
+    )
       return;
     switch (frame.method) {
       case "hello":
@@ -1062,6 +1070,67 @@ function uploadReply(params) {
     }),
   };
 }
+
+test("loopback upload distinguishes a CLOSING socket before any send from an unsent retry of a dispatched final block", async (t) => {
+  const RealSocket = globalThis.WebSocket;
+  const closing = new WeakSet();
+  const sends = [];
+  let browser;
+  const readyState = Object.getOwnPropertyDescriptor(RealSocket.prototype, "readyState").get;
+  t.mock.getter(RealSocket.prototype, "readyState", function () {
+    return closing.has(this) ? RealSocket.CLOSING : readyState.call(this);
+  });
+  const send = RealSocket.prototype.send;
+  t.mock.method(RealSocket.prototype, "send", function (data) {
+    const frame = JSON.parse(data);
+    if (frame.method === "hello") browser = this;
+    if (frame.method === "attachment.upload") sends.push(frame.params);
+    return send.call(this, data);
+  });
+  let deliveryUnavailable = false;
+  const { client, frames } = await readServer(
+    t,
+    ({ frame, reply, reject }) => {
+      if (frame.method === "hello") {
+        reply({
+          version: 1,
+          hostId,
+          generation,
+          negotiatedCapabilities: ["gui-read-v1", "gui-write-v1"],
+          gatewayGeneration: generation,
+          connectionId: "read-connection",
+          writeMethods: ["attachment.upload"],
+          writeLimits: { uploadChunkBytes: 4 },
+        });
+        return true;
+      }
+      if (frame.method !== "attachment.upload") return false;
+      if (deliveryUnavailable) {
+        closing.add(browser);
+        reject({ code: "CORE_UNAVAILABLE", message: "receipt temporarily unavailable" });
+      } else reply(uploadReply(frame.params));
+      return true;
+    },
+    { writes: true },
+  );
+  const upload = () =>
+    client.upload(project.projectId, "thread", new TextEncoder().encode("abc"), "text/plain");
+  closing.add(browser);
+  await assert.rejects(upload(), { clientCode: "DISCONNECTED", submissionUnknown: false });
+  assert.equal(sends.length, 0);
+  await client.retry();
+  assert.equal((await upload()).uri, uploadUri);
+  assert.equal(sends.length, 1);
+  deliveryUnavailable = true;
+  await assert.rejects(upload(), (error) => {
+    assert.equal(error.submissionUnknown, true);
+    assert.equal(error.cause.clientCode, "DISCONNECTED");
+    assert.equal(error.cause.submissionUnknown, false);
+    return true;
+  });
+  assert.equal(sends.length, 2);
+  assert.equal(frames.filter((frame) => frame.method === "attachment.upload").length, 2);
+});
 
 async function uploadWire(t, onWrite) {
   let connection = 0;

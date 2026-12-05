@@ -140,8 +140,15 @@ export async function connectWebSocket(
     commandId?: string,
   ) =>
     new Promise<unknown>((resolve, reject) => {
-      if (!current() || socket.readyState !== WebSocket.OPEN)
-        return reject(clientError("DISCONNECTED", "Connection unavailable"));
+      if (!current() || socket.readyState !== WebSocket.OPEN) {
+        const error = clientError("DISCONNECTED", "Connection unavailable");
+        // 只证明本次附件分块未发送；更早已发出的末块仍须由上传方核对。
+        return reject(
+          method === "attachment.upload"
+            ? Object.assign(error, { submissionUnknown: false })
+            : error,
+        );
+      }
       const id = String(++sequence);
       // Cloud 沙箱首次启动或休眠唤醒耗时较长，project.activate 与 cloudSession 共用 150s 预算。
       const isCloudWrite =
