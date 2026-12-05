@@ -2215,7 +2215,7 @@ test("offline interrupted preparation connects only Host and reconciles the orig
   f.setHandler(async (_request, socket) => {
     socket.destroy();
   });
-  const { HostClient } = require("../packages/client/node/host-client.cjs");
+  const { HostClient } = require("@areal/client/node");
   let connections = 0;
   t.mock.method(HostClient.prototype, "connectOrStart", async function (home, executable) {
     assert.equal(home, reference.home);
@@ -2396,8 +2396,8 @@ test("manual update confirmation delegates to handoff and preserves the current 
 });
 
 test("Rust admission binds a busy published source and reconciles an external stop or update reservation", async (t) => {
-  const { HostClient } = require("../packages/client/node/host-client.cjs");
-  const { ensureDesktopHost } = require("../packages/client/node/desktop-upgrade.cjs");
+  const { HostClient } = require("@areal/client/node");
+  const { ensureDesktopHost } = require("@areal/client/desktop-upgrade");
   const f = await fixture(t, ["stopStateV1"]);
   const client = new HostClient();
   t.after(() => client.close());
@@ -2558,7 +2558,7 @@ async function writeSettledRefusal(f, requestId) {
 }
 test("offline unconfirmed handoff binds confirmation identity, blocks unconfirmed resource recovery, and refuses rebinding A to B", async (t) => {
   const f = await fixture(t);
-  const desktopUpgrade = require("../packages/client/node/desktop-upgrade.cjs");
+  const desktopUpgrade = require("@areal/client/desktop-upgrade");
   const requestIdA = randomUUID();
   const requestIdB = randomUUID();
   const handoffPath = join(f.hostHome, "host/desktop-upgrade.json");
@@ -2696,7 +2696,7 @@ test("offline unconfirmed handoff binds confirmation identity, blocks unconfirme
 
 test("unified recovery state clears offline handoff even with settled stopHost while blocking unconfirmed stopHost", async (t) => {
   const f = await fixture(t);
-  const desktopUpgrade = require("../packages/client/node/desktop-upgrade.cjs");
+  const desktopUpgrade = require("@areal/client/desktop-upgrade");
   const handoffRequestId = randomUUID();
   const stopHostRequestId = randomUUID();
   const handoffPath = join(f.hostHome, "host/desktop-upgrade.json");

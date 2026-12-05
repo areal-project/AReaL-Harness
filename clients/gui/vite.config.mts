@@ -169,6 +169,19 @@ export default defineConfig({
           output: [{ pattern: "packages/browser-data/dist/**", base: "workspace" }],
         },
       },
+      "client-node-build": {
+        command: "pnpm run build",
+        cwd: "packages/client",
+        cache: {
+          input: [
+            { pattern: "packages/client/src/node/*.ts", base: "workspace" },
+            { pattern: "packages/client/scripts/build.mts", base: "workspace" },
+            { pattern: "packages/client/package.json", base: "workspace" },
+            { pattern: "pnpm-lock.yaml", base: "workspace" },
+          ],
+          output: [{ pattern: "packages/client/dist/node/**", base: "workspace" }],
+        },
+      },
       "workbench-build": {
         command: "pnpm run build",
         cwd: "packages/workbench",
@@ -184,6 +197,7 @@ export default defineConfig({
       "desktop-build": {
         command: 'node -e ""',
         dependsOn: [
+          "client-node-build",
           "workbench-build",
           "browser-automation-build",
           "browser-data-build",

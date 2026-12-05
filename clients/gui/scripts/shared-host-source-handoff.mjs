@@ -1767,8 +1767,8 @@ check("after-load");
       legacySourceManifest: join(legacyApp, "..", "source-manifest.json"),
       executionSources: {
         hostBinary: { path: binary, sha256: sha(await readFile(binary)) },
-        hostClient: sha(await readFile(join(gui, "packages/client/node/host-client.cjs"))),
-        guiSource: sha(await readFile(join(gui, "packages/client/node/gui-source.cjs"))),
+        hostClient: sha(await readFile(require.resolve("@areal/client/node"))),
+        guiSource: sha(await readFile(require.resolve("@areal/client/gui-source"))),
         coreClient: sha(await readFile(join(gui, "packages/runtime-client/core.js"))),
         handoffScript: sha(await readFile(fileURLToPath(import.meta.url))),
         legacySendHelper: sha(

@@ -7,13 +7,13 @@ const { createHash, randomUUID } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
-const { HostClient } = require("../packages/client/node/host-client.cjs");
+const { HostClient } = require("@areal/client/node");
 const {
   ensureDesktopHost,
   desktopBuildIdentity,
   inspectOfflineDesktopHandoff,
   clearOfflineDesktopHandoff,
-} = require("../packages/client/node/desktop-upgrade.cjs");
+} = require("@areal/client/desktop-upgrade");
 const binary = resolve(
   process.env.AREAL_CORE_BIN || join(__dirname, "../../../target/debug/areal"),
 );
@@ -141,7 +141,7 @@ test("old stop is dispatched once and a reopened desktop completes the authentic
   const resumed = await ensureDesktopHost(f.client, f.options);
   assert.equal(resumed.generation, first.generation);
   assert.equal((await ledger(f)).active.requestId, prepared.active.requestId);
-  const { GuiSourceSession } = require("../packages/client/node/gui-source.cjs");
+  const { GuiSourceSession } = require("@areal/client/gui-source");
   const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
   const profile = join(f.home, "profile");
   const core = join(f.home, "core");
@@ -387,7 +387,7 @@ test("desktop refusal settlement matches the Host lifecycle vectors", () => {
 
 test("fresh profiles retain separate sources and project bindings across Host restart", async (t) => {
   const f = await fixture(t);
-  const { GuiSourceSession, requestIdFor } = require("../packages/client/node/gui-source.cjs");
+  const { GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
   const sessions = ["first", "second"].map(
     (name) =>
       new GuiSourceSession({

@@ -1,22 +1,18 @@
-// @ts-check
-"use strict";
-const { createHash } = require("node:crypto");
-const { createReadStream } = require("node:fs");
-const { realpath, readdir, readFile } = require("node:fs/promises");
-const { dirname, join } = require("node:path");
-const { executeHost } = require("./host-client.cjs");
-const { executables } = require("@areal/workbench/node/bundle");
-/** @param {unknown} error @param {string} code */
-const hasCode = (error, code) => error instanceof Error && "code" in error && error.code === code;
-/** @param {string} binary */
-async function digest(binary) {
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { realpath, readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { executeHost, type HostClient } from "@areal/client/node";
+import { executables } from "@areal/workbench/node/bundle";
+const hasCode = (error: unknown, code: string) =>
+  error instanceof Error && "code" in error && error.code === code;
+async function digest(binary: string) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(binary)) hash.update(chunk);
   return hash.digest("hex");
 }
 
-/** @param {string} path */
-async function optionalDigest(path) {
+async function optionalDigest(path: string) {
   try {
     return await digest(path);
   } catch (error) {
@@ -25,8 +21,7 @@ async function optionalDigest(path) {
   }
 }
 
-/** @param {string} binary @param {string[]} roots @param {string} [manifest] */
-async function desktopBuildIdentity(binary, roots, manifest) {
+export async function desktopBuildIdentity(binary: string, roots: string[], manifest?: string) {
   const hash = createHash("sha256").update("areal-native-desktop-v1");
   const directory = dirname(binary);
   for (const name of executables) {
@@ -46,12 +41,9 @@ async function desktopBuildIdentity(binary, roots, manifest) {
       throw new Error("应用构建清单无效");
     return hash.update(value.identity).digest("hex");
   }
-  /** @type {string[]} */
-  const files = [];
-  /** @type {(string | { name: string, fileIndex: number })[]} */
-  const tokens = [];
-  /** @param {string} directory */
-  async function collect(directory) {
+  const files: string[] = [];
+  const tokens: (string | { name: string; fileIndex: number })[] = [];
+  async function collect(directory: string) {
     const entries = await readdir(directory, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, "en"))) {
       tokens.push(entry.name);
@@ -65,8 +57,7 @@ async function desktopBuildIdentity(binary, roots, manifest) {
     }
   }
   for (const root of roots) await collect(root);
-  /** @type {Buffer[]} */
-  const contents = [];
+  const contents: Buffer[] = [];
   const concurrency = 32;
   let cursor = 0;
   await Promise.all(
@@ -84,8 +75,7 @@ async function desktopBuildIdentity(binary, roots, manifest) {
   return hash.digest("hex");
 }
 
-/** @param {string} home */
-function hostCommandEnv(home) {
+function hostCommandEnv(home: string) {
   return {
     ...Object.fromEntries(
       ["HOME", "PATH", "TMPDIR", "LANG"].flatMap((key) =>
@@ -96,12 +86,50 @@ function hostCommandEnv(home) {
     AREAL_HARNESS_SERVICE_HOME: home,
   };
 }
-/** @typedef {{hostId:string,generation:string}} Target */
-/** @typedef {Target & {requestId:string}} StopOperation */
-/** @typedef {{status:'readyToAttach',hostId:string,generation:string,runningBinary?:string,handoffId:string,targetDigest:string,targetIdentity:string,settledHandoff?:StopOperation|null} | {status:'deferredAttach',hostId:string,generation:string,targetDigest:string,kind:'busy'|'unresolved',reason:string,hostManaged?:boolean,runningBinary?:string} | {status:'decision',reason:'activeTasks',expectedTarget:Target} | {status:'decision',reason:'offlineUnconfirmed',handoff:StopOperation} | {status:'reconcile',reason:string,operation:StopOperation|null,projects:unknown[],updateRequestId?:string,stopRequestId?:string}} AdvanceResult */
-/** @typedef {(() => Promise<void>) & {deferred?:boolean,hostManaged?:boolean,runningBinary?:string,kind?:'busy'|'unresolved',reason?:string,hostId:string,generation:string,targetDigest:string}} UpgradeCompletion */
-/** @param {string} home @param {string} binary @param {string} action @param {object} input */
-async function handoff(home, binary, action, input) {
+type Target = { hostId: string; generation: string };
+type StopOperation = Target & { requestId: string };
+type AdvanceResult =
+  | {
+      status: "readyToAttach";
+      hostId: string;
+      generation: string;
+      runningBinary?: string;
+      handoffId: string;
+      targetDigest: string;
+      targetIdentity: string;
+      settledHandoff?: StopOperation | null;
+    }
+  | {
+      status: "deferredAttach";
+      hostId: string;
+      generation: string;
+      targetDigest: string;
+      kind: "busy" | "unresolved";
+      reason: string;
+      hostManaged?: boolean;
+      runningBinary?: string;
+    }
+  | { status: "decision"; reason: "activeTasks"; expectedTarget: Target }
+  | { status: "decision"; reason: "offlineUnconfirmed"; handoff: StopOperation }
+  | {
+      status: "reconcile";
+      reason: string;
+      operation: StopOperation | null;
+      projects: unknown[];
+      updateRequestId?: string;
+      stopRequestId?: string;
+    };
+type UpgradeCompletion = (() => Promise<void>) & {
+  deferred?: boolean;
+  hostManaged?: boolean;
+  runningBinary?: string;
+  kind?: "busy" | "unresolved";
+  reason?: string;
+  hostId: string;
+  generation: string;
+  targetDigest: string;
+};
+async function handoff(home: string, binary: string, action: string, input: object) {
   const deadline = action === "publish-snapshot" ? 120000 : 30000;
   const { stdout } = await executeHost(
     await realpath(binary),
@@ -122,14 +150,13 @@ async function handoff(home, binary, action, input) {
     throw Object.assign(new Error(result.message), { code: result.code });
   return result;
 }
-/** @param {InstanceType<typeof import('./host-client.cjs').HostClient>} client @param {string} [binary] */
-async function requireDesktopHostAttachable(client, binary) {
+export async function requireDesktopHostAttachable(client: HostClient, binary?: string) {
   const { hostId, generation, socket } = client;
   if (!client.capabilities.includes("stopStateV1") && !binary)
     throw new Error("缺少核对旧后台状态所需的程序路径");
   const reply = client.capabilities.includes("stopStateV1")
     ? await client.stopState()
-    : await handoff(client.home, /** @type {string} */ (binary), "inspect-attach", {
+    : await handoff(client.home, binary!, "inspect-attach", {
         hostId,
         generation,
       });
@@ -145,17 +172,28 @@ async function requireDesktopHostAttachable(client, binary) {
       code: reply.state === "stopping" ? "HOST_STOP_IN_PROGRESS" : "HOST_STOP_UNSETTLED",
     });
 }
-/** @param {InstanceType<typeof import('./host-client.cjs').HostClient>} client
- * @param {{home:string,binary:string,buildIdentity:string,closed?:()=>boolean,confirmActiveTasks?:()=>Promise<boolean>,allowDeferred?:boolean,reconcileOnly?:boolean,strategy?:'ifIdle'|'cancel',expectedTarget?:Target,stoppedGeneration?:Target,source?:import('@areal/client/protocol').Source}} options
- * @returns {Promise<UpgradeCompletion>} */
-async function ensureDesktopHost(client, options) {
+export async function ensureDesktopHost(
+  client: HostClient,
+  options: {
+    home: string;
+    binary: string;
+    buildIdentity: string;
+    closed?: () => boolean;
+    confirmActiveTasks?: () => Promise<boolean>;
+    allowDeferred?: boolean;
+    reconcileOnly?: boolean;
+    strategy?: "ifIdle" | "cancel";
+    expectedTarget?: Target;
+    stoppedGeneration?: Target;
+    source?: import("@areal/client/protocol").Source;
+  },
+): Promise<UpgradeCompletion> {
   const { home, binary, closed, confirmActiveTasks, ...input } = options;
   const checkOpen = () => {
     if (closed?.()) throw new Error("应用连接已关闭，交接将在下次启动继续");
   };
   checkOpen();
-  /** @type {AdvanceResult} */
-  let result = await handoff(home, binary, "advance", input);
+  let result: AdvanceResult = await handoff(home, binary, "advance", input);
   if (result.status === "decision" && result.reason === "activeTasks" && confirmActiveTasks) {
     if (!(await confirmActiveTasks()))
       throw Object.assign(new Error("已取消后台更新"), { code: "DESKTOP_HANDOFF_CANCELED" });
@@ -241,31 +279,27 @@ async function ensureDesktopHost(client, options) {
     },
   );
 }
-/** @param {string} home @param {{binary?:string}} options */
-async function inspectOfflineDesktopHandoff(home, options) {
+export async function inspectOfflineDesktopHandoff(home: string, options: { binary?: string }) {
   if (!options.binary) throw new Error("缺少后台程序路径");
   const r = await handoff(home, options.binary, "inspect-offline", {});
   return r.status === "decision" && r.reason === "offlineUnconfirmed" ? r.handoff : null;
 }
-/** @param {string} home @param {Target & {requestId:string}} expected @param {{binary:string}} options */
-async function clearOfflineDesktopHandoff(home, expected, options) {
+export async function clearOfflineDesktopHandoff(
+  home: string,
+  expected: Target & { requestId: string },
+  options: { binary: string },
+) {
   const r = await handoff(home, options.binary, "clear-offline", expected);
   if (r.status !== "cleared")
     throw Object.assign(new Error("后台恢复记录已变化"), { code: "DESKTOP_HANDOFF_CHANGED" });
   return { cleared: true };
 }
-/** @param {string} home @param {string} binary @returns {Promise<{binary:string,buildIdentity:string}>} */
-async function publishDesktopSnapshot(home, binary) {
+export async function publishDesktopSnapshot(
+  home: string,
+  binary: string,
+): Promise<{ binary: string; buildIdentity: string }> {
   const result = await handoff(home, binary, "publish-snapshot", {});
   if (typeof result.binary !== "string" || !/^[a-f0-9]{64}$/.test(result.buildIdentity))
     throw new Error("后台快照发布回执无效");
   return { binary: result.binary, buildIdentity: result.buildIdentity };
 }
-module.exports = {
-  publishDesktopSnapshot,
-  desktopBuildIdentity,
-  ensureDesktopHost,
-  requireDesktopHostAttachable,
-  inspectOfflineDesktopHandoff,
-  clearOfflineDesktopHandoff,
-};

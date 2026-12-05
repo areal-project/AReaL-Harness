@@ -1,20 +1,26 @@
-// @ts-check
-"use strict";
-const { randomUUID, createHash, createHmac } = require("node:crypto");
-const { constants } = require("node:fs");
-const { open, lstat, realpath } = require("node:fs/promises");
-const { connect } = require("node:net");
-const { spawn } = require("node:child_process");
-const { mkdir } = require("node:fs/promises");
-const { join, isAbsolute, relative, sep } = require("node:path");
+import { randomUUID, createHash, createHmac } from "node:crypto";
+import type {
+  LocalMethodMap,
+  LocalHostActivityResult,
+  LocalGuiSourceResult,
+  LocalHelloResult,
+  ProjectRegistration,
+  Source,
+} from "@areal/client/protocol";
+import { constants } from "node:fs";
+import { open, lstat, realpath, mkdir } from "node:fs/promises";
+import { connect } from "node:net";
+import { spawn, execFile } from "node:child_process";
+import { join, isAbsolute, relative, sep } from "node:path";
 const MAX_FRAME = 1024 * 1024;
 
-/** @typedef {{kind:"providerCredential",sourceId:string,reference:string}|{kind:"subscriptionAccount",sourceId:string,providerId:string}|{kind:"subscriptionTransport",sourceId:string}} VaultSlot */
-/** @typedef {{projectId:string,state:"observed",activeTasks:number,activeTurns:number,activeGoals:number,pendingQueueItems:number,idleAllowed:boolean}|{projectId:string,state:"unavailable"}} ProjectActivity */
-/** @typedef {{complete:boolean,projects:ProjectActivity[],totalActiveTasks:number}} HostActivity */
+type VaultSlot =
+  | { kind: "providerCredential"; sourceId: string; reference: string }
+  | { kind: "subscriptionAccount"; sourceId: string; providerId: string }
+  | { kind: "subscriptionTransport"; sourceId: string };
+export type HostActivity = LocalHostActivityResult;
 
-/** @param {string} path */
-async function privateJson(path) {
+async function privateJson(path: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
@@ -26,8 +32,7 @@ async function privateJson(path) {
   }
 }
 
-/** @param {string} home */
-async function prepareHostHome(home) {
+async function prepareHostHome(home: string) {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const directory = await open(
     home,
@@ -60,34 +65,36 @@ async function prepareHostHome(home) {
 }
 
 // 断连不重放写入。调用者必须凭原 requestId 查询持久回执。
-class HostClient {
+export class HostClient {
   #intentKey = "";
-  /** @type {{id:string,generation:string,sequence:number,onState:(state:unknown)=>void}|null} */
-  #gatewaySubscription = null;
-  /** @param {{desktopCore?:boolean}} [options] */
-  constructor(options = {}) {
+  #gatewaySubscription: {
+    id: string;
+    generation: string;
+    sequence: number;
+    onState: (state: unknown) => void;
+  } | null = null;
+  readonly desktopCore: boolean;
+  readonly maxFrame: number;
+  pending = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  socket?: import("node:net").Socket;
+  bytes = Buffer.alloc(0);
+  generation = "";
+  hostId = "";
+  capabilities: string[] = [];
+  home = "";
+  identity?: { pid: number };
+  hello?: LocalHelloResult;
+  desktopCoreEvent: ((event: unknown) => void) | null = null;
+  desktopCoreClosed: (() => void) | null = null;
+  journals = new Map<string, HostJournal>();
+  constructor(options: { desktopCore?: boolean } = {}) {
     this.desktopCore = options.desktopCore === true;
     this.maxFrame = this.desktopCore ? 64 * 1024 * 1024 : MAX_FRAME;
-    /** @type {Map<string,{resolve:(value:any)=>void,reject:(error:Error)=>void}>} */
-    this.pending = new Map();
-    /** @type {import('node:net').Socket|undefined} */
-    this.socket = undefined;
-    this.bytes = Buffer.alloc(0);
-    this.generation = "";
-    this.hostId = "";
-    /** @type {string[]} */
-    this.capabilities = [];
-    this.home = "";
-    /** @type {{pid:number}|undefined} */ this.identity = undefined;
-    /** @type {{executableVersion:string,executableDigest?:string}|undefined} */ this.hello =
-      undefined;
-    /** @type {((event:unknown)=>void)|null} */ this.desktopCoreEvent = null;
-    /** @type {(()=>void)|null} */ this.desktopCoreClosed = null;
-    /** @type {Map<string,HostJournal>} */
-    this.journals = new Map();
   }
-  /** @param {string} home */
-  async connect(home) {
+  async connect(home: string) {
     if (this.socket) throw new Error("Host client already connected");
     const homeStat = await lstat(home);
     if (
@@ -152,8 +159,11 @@ class HostClient {
     this.#intentKey = token;
     return hello;
   }
-  /** @param {string} home @param {string} binary @param {{waitForLock?:boolean}} [options] */
-  async connectOrStart(home, binary, { waitForLock = false } = {}) {
+  async connectOrStart(
+    home: string,
+    binary: string,
+    { waitForLock = false }: { waitForLock?: boolean } = {},
+  ) {
     await prepareHostHome(home);
     try {
       return await this.connect(home);
@@ -210,13 +220,11 @@ class HostClient {
   status() {
     return this.request("host.status", {});
   }
-  /** @returns {Promise<import("@areal/client/protocol").LocalHostStopStateResult>} */
-  stopState() {
+  stopState(): Promise<import("@areal/client/protocol").LocalHostStopStateResult> {
     this.requireCapability("stopStateV1");
     return this.request("host.stopState", {});
   }
-  /** @returns {Promise<HostActivity>} */
-  activity() {
+  activity(): Promise<HostActivity> {
     this.requireCapability("activity");
     return this.request("host.activity", {});
   }
@@ -228,18 +236,21 @@ class HostClient {
     this.requireCapability("diagnosticsV1");
     return this.request("diagnostics.healthSummary", {});
   }
-  /** @param {string} requestId */
-  releaseWhenUnused(requestId) {
+  releaseWhenUnused(requestId: string) {
     this.requireCapability("idleReleaseV1");
     return this.request("host.release", { requestId, expectedGeneration: this.generation });
   }
-  /** @param {string} requestId @param {string} generation @param {'ifIdle'|'cancel'} strategy */
-  stop(requestId, generation, strategy) {
+  stop(requestId: string, generation: string, strategy: "ifIdle" | "cancel") {
     this.requireCapability("stopOperations");
     return this.request("host.stop", { requestId, expectedGeneration: generation, strategy });
   }
-  /** @param {string} requestId @param {string} projectId @param {unknown} launchInputs @param {Record<string,string>} [credentials] @param {boolean} [resumeScheduling] */
-  ensureProject(requestId, projectId, launchInputs, credentials, resumeScheduling = false) {
+  ensureProject(
+    requestId: string,
+    projectId: string,
+    launchInputs: unknown,
+    credentials?: Record<string, string>,
+    resumeScheduling: boolean = false,
+  ) {
     this.requireCapability("scheduledActivation");
     return this.request("project.ensure", {
       requestId,
@@ -251,8 +262,13 @@ class HostClient {
       noAutoRestart: true,
     });
   }
-  /** @param {string} requestId @param {string} projectId @param {string} serviceGeneration @param {'ifIdle'|'cancel'} strategy @param {boolean} [suppressScheduling] */
-  stopProject(requestId, projectId, serviceGeneration, strategy, suppressScheduling = true) {
+  stopProject(
+    requestId: string,
+    projectId: string,
+    serviceGeneration: string,
+    strategy: "ifIdle" | "cancel",
+    suppressScheduling: boolean = true,
+  ) {
     return this.request("project.stop", {
       requestId,
       expectedGeneration: this.generation,
@@ -262,8 +278,7 @@ class HostClient {
       ...(suppressScheduling ? {} : { suppressScheduling: false }),
     });
   }
-  /** @param {Buffer} bytes */
-  receive(bytes) {
+  receive(bytes: Buffer) {
     this.bytes = Buffer.concat([this.bytes, bytes]);
     for (;;) {
       const newline = this.bytes.indexOf(10);
@@ -302,8 +317,7 @@ class HostClient {
       }
     }
   }
-  /** @param {Error} error */
-  fail(error) {
+  fail(error: Error) {
     this.#intentKey = "";
     this.#gatewaySubscription = null;
     this.desktopCoreClosed?.();
@@ -313,8 +327,10 @@ class HostClient {
     this.pending.clear();
     this.socket?.destroy();
   }
-  /** @param {string} method @param {unknown} params */
-  request(method, params) {
+  request<M extends keyof LocalMethodMap>(
+    method: M,
+    params: unknown,
+  ): Promise<LocalMethodMap[M]["result"]> {
     const socket = this.socket;
     if (!socket || socket.destroyed) return Promise.reject(new Error("Host is disconnected"));
     const id = randomUUID();
@@ -327,7 +343,8 @@ class HostClient {
         method === "desktop.command" &&
         params &&
         typeof params === "object" &&
-        /** @type {{ command?: unknown }} */ (params).command === "cloudSession"
+        "command" in params &&
+        params.command === "cloudSession"
           ? 150000
           : 30000;
       const timeout = setTimeout(
@@ -348,7 +365,7 @@ class HostClient {
               return;
             }
           }
-          resolve(value);
+          resolve(value as LocalMethodMap[M]["result"]);
         },
         reject: (error) => {
           clearTimeout(timeout);
@@ -360,13 +377,11 @@ class HostClient {
       });
     });
   }
-  /** @param {string} capability */
-  requireCapability(capability) {
+  requireCapability(capability: string) {
     if (!this.capabilities.includes(capability))
       throw new Error(`Host does not support ${capability}`);
   }
-  /** @param {string} sourceId @param {(state:unknown)=>void} onState */
-  async subscribeGateway(sourceId, onState) {
+  async subscribeGateway(sourceId: string, onState: (state: unknown) => void) {
     this.requireCapability("remoteGatewayV1");
     if (this.#gatewaySubscription) throw new Error("Gateway subscription already exists");
     const subscription = {
@@ -383,8 +398,7 @@ class HostClient {
       throw error;
     }
   }
-  /** @param {unknown} value @param {boolean} initial */
-  gatewayState(value, initial) {
+  gatewayState(value: unknown, initial: boolean) {
     const subscription = this.#gatewaySubscription;
     if (
       !subscription ||
@@ -408,8 +422,7 @@ class HostClient {
     subscription.id = value.subscriptionId;
     subscription.sequence = value.sequence;
   }
-  /** @param {string} method @param {string} sourceId @param {string} requestId @param {string} canonicalJson */
-  intentDigest(method, sourceId, requestId, canonicalJson) {
+  intentDigest(method: string, sourceId: string, requestId: string, canonicalJson: string) {
     if (!this.#intentKey || !this.socket || this.socket.destroyed)
       throw new Error("Host is disconnected");
     return createHmac("sha256", this.#intentKey)
@@ -418,21 +431,18 @@ class HostClient {
       .update(canonicalJson)
       .digest("hex");
   }
-  /** @param {unknown} source */
-  attachSource(source) {
+  attachSource(source: unknown) {
     this.requireCapability("guiImport");
     return this.request("gui.attachSource", { source });
   }
-  /** @param {import('../src/protocol.js').Source} source */
-  sourceState(source) {
+  sourceState(source: Source): Promise<LocalGuiSourceResult | null> {
     return this.request("gui.source", { source });
   }
   listProjects() {
     this.requireCapability("projects");
     return this.request("projects.list", {});
   }
-  /** @param {string} requestId @param {{projectId:string,workspace:string,dataDir:string,source:{kind:'gui',profile:string,legacyProjectId:string}|{kind:'cli'},defaultBinding:boolean}} registration */
-  registerProject(requestId, registration) {
+  registerProject(requestId: string, registration: ProjectRegistration) {
     this.requireCapability("projects");
     return this.request("projects.register", {
       requestId,
@@ -440,28 +450,24 @@ class HostClient {
       registration,
     });
   }
-  /** @param {string} requestId @param {unknown} source */
-  importSource(requestId, source) {
+  importSource(requestId: string, source: unknown) {
     return this.request("gui.import", {
       requestId,
       expectedGeneration: this.generation,
       source,
     });
   }
-  /** @param {string} migrationId */
-  importStatus(migrationId) {
+  importStatus(migrationId: string) {
     return this.request("gui.importStatus", { migrationId });
   }
-  /** @param {string} requestId @param {string} migrationId */
-  retirementPrepare(requestId, migrationId) {
+  retirementPrepare(requestId: string, migrationId: string) {
     return this.request("gui.retirementPrepare", {
       requestId,
       migrationId,
       expectedGeneration: this.generation,
     });
   }
-  /** @param {string} requestId @param {string} migrationId @param {string} planId */
-  retirementConfirm(requestId, migrationId, planId) {
+  retirementConfirm(requestId: string, migrationId: string, planId: string) {
     return this.request("gui.retirementConfirm", {
       requestId,
       migrationId,
@@ -469,12 +475,14 @@ class HostClient {
       expectedGeneration: this.generation,
     });
   }
-  /** @param {string} migrationId */
-  retirementStatus(migrationId) {
+  retirementStatus(migrationId: string) {
     return this.request("gui.retirementStatus", { migrationId });
   }
-  /** @param {string} migrationId @param {{slot:unknown,sourceDigest:string,requestId?:string}} secret @param {unknown} value */
-  importSecret(migrationId, secret, value) {
+  importSecret(
+    migrationId: string,
+    secret: { slot: unknown; sourceDigest: string; requestId?: string },
+    value: unknown,
+  ) {
     return this.request("gui.importSecret", {
       requestId: secret.requestId ?? randomUUID(),
       expectedGeneration: this.generation,
@@ -484,12 +492,10 @@ class HostClient {
       value,
     });
   }
-  /** @param {string} requestId */
-  operation(requestId) {
+  operation(requestId: string) {
     return this.request("host.operation", { requestId });
   }
-  /** @param {VaultSlot} slot @param {{interactionAllowed?:boolean}} [options] */
-  vaultRead(slot, options = {}) {
+  vaultRead(slot: VaultSlot, options: { interactionAllowed?: boolean } = {}) {
     this.requireCapability("credentialVault");
     if (options.interactionAllowed === false) {
       try {
@@ -504,8 +510,7 @@ class HostClient {
     }
     return this.request("vault.read", { slot, ...options });
   }
-  /** @param {string} requestId @param {VaultSlot} slot @param {number} expectedRevision @param {unknown} value */
-  async vaultReplace(requestId, slot, expectedRevision, value) {
+  async vaultReplace(requestId: string, slot: VaultSlot, expectedRevision: number, value: unknown) {
     this.requireCapability("credentialVault");
     try {
       return await this.request("vault.replace", {
@@ -522,8 +527,7 @@ class HostClient {
       });
     }
   }
-  /** @param {string} projectId */
-  journal(projectId) {
+  journal(projectId: string) {
     this.requireCapability("submissionJournal");
     let journal = this.journals.get(projectId);
     if (!journal) {
@@ -532,8 +536,7 @@ class HostClient {
     }
     return journal;
   }
-  /** @param {string} path @param {number} flags */
-  async journalFile(path, flags) {
+  async journalFile(path: string, flags: number) {
     const actual = await realpath(path);
     const within = relative(join(this.home, "host"), actual);
     if (!within || within === ".." || within.startsWith(".." + sep) || isAbsolute(within))
@@ -553,13 +556,14 @@ class HostClient {
   }
 }
 
-/** @typedef {{version:1,pending:unknown[],outcomes:Record<string,unknown>}} JournalSnapshot */
+type JournalSnapshot = { version: 1; pending: unknown[]; outcomes: Record<string, unknown> };
 class HostJournal {
-  /** @param {HostClient} client @param {string} projectId */
-  constructor(client, projectId) {
+  client: HostClient;
+  projectId: string;
+  chain: Promise<unknown>;
+  constructor(client: HostClient, projectId: string) {
     this.client = client;
     this.projectId = projectId;
-    /** @type {Promise<unknown>} */
     this.chain = Promise.resolve();
   }
   async read() {
@@ -576,8 +580,7 @@ class HostJournal {
       createHash("sha256").update(bytes).digest("hex") !== result.sha256
     )
       throw new Error("Host journal snapshot digest mismatch");
-    /** @type {JournalSnapshot} */
-    const snapshot = JSON.parse(bytes.toString("utf8"));
+    const snapshot: JournalSnapshot = JSON.parse(bytes.toString("utf8"));
     if (
       snapshot.version !== 1 ||
       !Array.isArray(snapshot.pending) ||
@@ -588,8 +591,7 @@ class HostJournal {
       throw new Error("Invalid Host journal snapshot");
     return { revision: result.revision, snapshot };
   }
-  /** @param {(snapshot:JournalSnapshot)=>JournalSnapshot|Promise<JournalSnapshot>} mutate */
-  change(mutate) {
+  change(mutate: (snapshot: JournalSnapshot) => JournalSnapshot | Promise<JournalSnapshot>) {
     const result = this.chain.then(async () => {
       for (;;) {
         const current = await this.read();
@@ -606,7 +608,7 @@ class HostJournal {
             byteLength: bytes.length,
           });
           if (prepared.state === "blocked" && prepared.error?.code === "revisionConflict") continue;
-          if (prepared.state !== "prepared")
+          if (prepared.state !== "prepared" || typeof prepared.writePath !== "string")
             throw new Error("Host journal prepare is not complete");
           const file = await this.client.journalFile(prepared.writePath, constants.O_WRONLY);
           try {
@@ -636,11 +638,13 @@ class HostJournal {
     return result;
   }
 }
-module.exports = { HostClient, executeHost };
 
-/** 原生外壳只可读取版本及运行 Host 安装/离线回执命令，不能借此启动 Core。
- * @param {string} binary @param {string[]} args @param {{env:NodeJS.ProcessEnv,timeout?:number,maxBuffer?:number}} options @returns {Promise<{stdout:string,stderr:string}>} */
-function executeHost(binary, args, options) {
+/** 原生外壳只可读取版本及运行 Host 安装/离线回执命令，不能借此启动 Core。 */
+export function executeHost(
+  binary: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number },
+): Promise<{ stdout: string; stderr: string }> {
   if (
     !(
       (args.length === 1 && args[0] === "--version") ||
@@ -651,7 +655,7 @@ function executeHost(binary, args, options) {
   )
     return Promise.reject(new Error("Unsupported native Host command"));
   return new Promise((resolve, reject) =>
-    require("node:child_process").execFile(
+    execFile(
       binary,
       args,
       { ...options, encoding: "utf8", maxBuffer: options.maxBuffer ?? 1024 * 1024 },

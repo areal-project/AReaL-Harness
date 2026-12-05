@@ -158,14 +158,10 @@ test("a prerequisite failure is visible while the concurrent identity check is s
   const identityStarted = Promise.withResolvers();
   const identity = Promise.withResolvers();
   const prerequisite = Promise.withResolvers();
-  t.mock.method(
-    require("../packages/client/node/desktop-upgrade.cjs"),
-    "desktopBuildIdentity",
-    () => {
-      identityStarted.resolve();
-      return identity.promise;
-    },
-  );
+  t.mock.method(require("@areal/client/desktop-upgrade"), "desktopBuildIdentity", () => {
+    identityStarted.resolve();
+    return identity.promise;
+  });
   const unavailable = Object.assign(new Error("missing tools"), {
     code: "HOST_PREREQUISITE_UNAVAILABLE",
   });

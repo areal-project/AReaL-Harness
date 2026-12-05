@@ -27,7 +27,7 @@ Advanced diagnostics shows the Host generation, target build digest when availab
 
 ## Persisted state and invariants map
 
-Before editing `clients/gui/packages/client/node/desktop-upgrade.cjs`, `clients/gui/app/src/core/service-client.cjs`, `clients/gui/app/src/core/service-control.cjs`, or `core/host/src/service_run.rs`, check ownership, lock order, and cross-language anchors below:
+Before editing `clients/gui/packages/client/src/node/desktop-upgrade.ts`, `clients/gui/app/src/core/service-client.cjs`, `clients/gui/app/src/core/service-control.cjs`, or `core/host/src/service_run.rs`, check ownership, lock order, and cross-language anchors below:
 
 | Persisted file | Write owner | Purpose and core invariants |
 | --- | --- | --- |

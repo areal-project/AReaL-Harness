@@ -8,9 +8,9 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { connect } from "../../../examples/desktop-api/client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
-import { publishDesktopSnapshot } from "../packages/client/node/desktop-upgrade.cjs";
-import { GuiSourceSession } from "../packages/client/node/gui-source.cjs";
-import { HostClient } from "../packages/client/node/host-client.cjs";
+import { publishDesktopSnapshot } from "@areal/client/desktop-upgrade";
+import { GuiSourceSession } from "@areal/client/gui-source";
+import { HostClient } from "@areal/client/node";
 import { until } from "./support/desktop-fixture.mjs";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 

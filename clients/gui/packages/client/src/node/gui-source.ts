@@ -1,8 +1,6 @@
-// @ts-check
-"use strict";
-const { createHash, randomUUID } = require("node:crypto");
-const { constants } = require("node:fs");
-const {
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import {
   open,
   readFile,
   writeFile,
@@ -11,14 +9,22 @@ const {
   rename,
   unlink,
   mkdir,
-} = require("node:fs/promises");
-const { isAbsolute, join, relative, sep, dirname } = require("node:path");
-const { HostClient } = require("@areal/client/node");
+} from "node:fs/promises";
+import { isAbsolute, join, relative, sep, dirname } from "node:path";
+import { HostClient } from "@areal/client/node";
 
-/** @typedef {import("@areal/client/protocol").Source} GuiSource */
-/** @typedef {{slot:{kind:string,reference?:string,providerId?:string},sourceDigest:string,relativeName:string,readPath:string}} PendingSecret */
-/** @typedef {{site:'source'|'backup',relativeName:string,backupId:string,beforeDigest:string,afterDigest:string,byteLength:number}} RetirementTarget */
-/** @typedef {{requestId:string,migrationId:string,planId:string,state:'applying'|'completed',next:RetirementTarget|null}} RetirementProgress */
+import type {
+  Source as GuiSource,
+  RetirementProgress,
+  LocalGuiSourceResult,
+} from "@areal/client/protocol";
+import type { SafeStorage } from "electron";
+type PendingSecret = {
+  slot: { kind: string; reference?: string; providerId?: string };
+  sourceDigest: string;
+  relativeName: string;
+  readPath: string;
+};
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const RETIREMENT_FILES = new Set([
@@ -28,10 +34,9 @@ const RETIREMENT_FILES = new Set([
   "subscription-transport.json",
   "remote.json",
 ]);
-/** @param {unknown} value @returns {value is Record<string,unknown>} */
-const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-/** @param {unknown} value @param {string} migrationId @returns {RetirementProgress} */
-function retirementProgress(value, migrationId) {
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+function retirementProgress(value: unknown, migrationId: string): RetirementProgress {
   if (
     !record(value) ||
     value.migrationId !== migrationId ||
@@ -62,10 +67,9 @@ function retirementProgress(value, migrationId) {
       value.state === "completed")
   )
     throw new Error("Invalid Host retirement target");
-  return /** @type {RetirementProgress} */ (value);
+  return value as RetirementProgress;
 }
-/** @param {string} path */
-async function retirementFile(path) {
+async function retirementFile(path: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
@@ -77,8 +81,7 @@ async function retirementFile(path) {
     throw error;
   }
 }
-/** @param {import('node:fs/promises').FileHandle} file */
-async function retirementDigest(file) {
+async function retirementDigest(file: import("node:fs/promises").FileHandle) {
   const hash = createHash("sha256");
   const buffer = Buffer.alloc(64 * 1024);
   for (let position = 0; ;) {
@@ -88,8 +91,7 @@ async function retirementDigest(file) {
     position += bytesRead;
   }
 }
-/** @param {string} root @param {string} path */
-async function retirementDirectory(root, path) {
+async function retirementDirectory(root: string, path: string) {
   if ((await realpath(root)) !== root) throw new Error("Retirement home changed");
   const parts = relative(root, path).split(sep).filter(Boolean);
   let directory = root;
@@ -100,8 +102,7 @@ async function retirementDirectory(root, path) {
       throw new Error("Retirement directory must be owned by this user without symlinks");
   }
 }
-/** @param {unknown} source @returns {Promise<GuiSource>} */
-async function canonicalSource(source) {
+export async function canonicalSource(source: unknown): Promise<GuiSource> {
   if (!record(source)) throw new Error("GUI migration source is required");
   const paths = [source.profile, source.coreHome, source.legacyServiceHome].map((path) => {
     if (typeof path !== "string" || !isAbsolute(path))
@@ -117,16 +118,23 @@ async function canonicalSource(source) {
 }
 
 // 仅在原 Desktop singleton 已取得、业务对象尚未初始化时使用。
-class GuiSourceAdapter {
-  /** @param {{source:GuiSource,hostHome:string,encryption?:import('electron').SafeStorage,singletonHeld:boolean}} options */
-  constructor(options) {
+export class GuiSourceAdapter {
+  source: GuiSource;
+  hostHome: string;
+  encryption?: SafeStorage;
+
+  constructor(options: {
+    source: GuiSource;
+    hostHome: string;
+    encryption?: SafeStorage;
+    singletonHeld: boolean;
+  }) {
     if (!options.singletonHeld) throw new Error("Original Desktop singleton is required");
     this.source = options.source;
     this.hostHome = options.hostHome;
     this.encryption = options.encryption;
   }
-  /** @param {PendingSecret} secret */
-  async extract(secret) {
+  async extract(secret: PendingSecret) {
     if (
       !record(secret) ||
       !record(secret.slot) ||
@@ -216,16 +224,14 @@ class GuiSourceAdapter {
       );
     }
   }
-  /** @param {string} requestId @param {{publishOnly?:boolean}} [options] */
-  async import(requestId, { publishOnly = false } = {}) {
+  async import(requestId: string, { publishOnly = false }: { publishOnly?: boolean } = {}) {
     const client = new HostClient();
     try {
       await client.connect(this.hostHome);
       await client.attachSource(this.source);
       let result = await client.importSource(requestId, this.source);
       if (!publishOnly && Array.isArray(result.pendingSecrets) && result.pendingSecrets.length) {
-        /** @type {Map<string, typeof result.pendingSecrets>} */
-        const slots = new Map();
+        const slots: Map<string, typeof result.pendingSecrets> = new Map();
         for (const secret of result.pendingSecrets) {
           const key = JSON.stringify(secret.slot);
           const group = slots.get(key) ?? [];
@@ -242,7 +248,7 @@ class GuiSourceAdapter {
                   throw new Error("Host did not confirm durable secret storage");
               } catch (error) {
                 // 同槽未确认时保留原顺序，独立槽继续，不重放未决写入。
-                if (result.sourcePublished !== true) throw error;
+                if (!("sourcePublished" in result) || result.sourcePublished !== true) throw error;
                 break;
               }
             }
@@ -255,8 +261,7 @@ class GuiSourceAdapter {
       client.close();
     }
   }
-  /** @param {RetirementProgress} progress */
-  async replaceRetirementTarget(progress) {
+  async replaceRetirementTarget(progress: RetirementProgress) {
     const target = progress.next;
     if (!target) throw new Error("Host retirement prepare lacks a pending target");
     const importRoot = join(this.hostHome, "host", "imports", progress.migrationId);
@@ -362,8 +367,7 @@ class GuiSourceAdapter {
       await current.file.close();
     }
   }
-  /** @param {string} migrationId @param {string} [requestId] */
-  async retire(migrationId, requestId) {
+  async retire(migrationId: string, requestId?: string) {
     if (!UUID.test(migrationId) || (requestId !== undefined && !UUID.test(requestId)))
       throw new Error("Retirement IDs must be UUIDs");
     const client = new HostClient();
@@ -416,8 +420,7 @@ class GuiSourceAdapter {
   }
 }
 
-/** @param {string} coreHome */
-async function assertLegacySourceWritable(coreHome) {
+export async function assertLegacySourceWritable(coreHome: string) {
   let bytes;
   try {
     bytes = await readFile(join(coreHome, "provider-credentials.json"));
@@ -433,8 +436,13 @@ async function assertLegacySourceWritable(coreHome) {
     );
 }
 
-/** @param {{app:import('electron').App,guiUserData:string,coreHome:string,legacyServiceHome:string,encryption:import('electron').SafeStorage}} options */
-async function prepareGuiSource(options) {
+export async function prepareGuiSource(options: {
+  app: import("electron").App;
+  guiUserData: string;
+  coreHome: string;
+  legacyServiceHome: string;
+  encryption: SafeStorage;
+}) {
   const importArgument = process.argv.find((value) =>
     value.startsWith("--areal-host-import-source="),
   );
@@ -470,35 +478,41 @@ async function prepareGuiSource(options) {
   return result;
 }
 
-/** @param {string} value */
-const digest = (value) => createHash("sha256").update(value).digest("hex");
-/** @param {string} value */
-const requestIdFor = (value) => {
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+export const requestIdFor = (value: string) => {
   const hash = digest(value);
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 };
 
 // 来源登记与原凭据交接；项目投影和执行由Host持有。
-class GuiSourceSession {
-  /** @param {{binary:string,home:string,source:GuiSource,encryption?:import('electron').SafeStorage,singletonHeld:boolean}} options */
-  constructor(options) {
+type SessionOptions = {
+  binary: string;
+  home: string;
+  source: GuiSource;
+  encryption?: SafeStorage;
+  singletonHeld: boolean;
+};
+
+export class GuiSourceSession {
+  options: SessionOptions;
+  client = new HostClient();
+  home: string;
+  source: GuiSource;
+  sourceId = "";
+  migrationId = "";
+  environmentCredentials: Record<string, string> | undefined;
+  state: LocalGuiSourceResult | null = null;
+  migrating: Promise<void> | undefined;
+  credentialHandoffError: string | undefined;
+  constructor(options: SessionOptions) {
     this.options = options;
-    this.client = new HostClient();
     this.home = options.home;
     this.source = options.source;
-    this.sourceId = "";
-    this.migrationId = "";
-    /** @type {Record<string,string>|undefined} */
-    this.environmentCredentials = undefined;
-    /** @type {Awaited<ReturnType<InstanceType<typeof HostClient>['sourceState']>>} */
-    this.state = null;
-    /** @type {Promise<void>|undefined} */
-    this.migrating = undefined;
-    /** @type {string|undefined} */
-    this.credentialHandoffError = undefined;
   }
-  /** @param {Record<string,unknown> & {guiProfile?:string}} options @param {NodeJS.ProcessEnv} environment */
-  async prepareNative(options, environment) {
+  async prepareNative(
+    options: Record<string, unknown> & { guiProfile?: string },
+    environment: NodeJS.ProcessEnv,
+  ) {
     const backendOptions = { ...options, applicationOwner: undefined };
     const params = { profile: options.guiProfile, options: backendOptions };
     const result = await this.client.request("backend.credentialNames", params);
@@ -506,12 +520,12 @@ class GuiSourceSession {
       !result ||
       typeof result !== "object" ||
       !Array.isArray(result.names) ||
-      result.names.some((/** @type {unknown} */ name) => typeof name !== "string" || !name) ||
+      result.names.some((name: unknown) => typeof name !== "string" || !name) ||
       (result.configurationError !== undefined && typeof result.configurationError !== "boolean")
     )
       throw new Error("环境凭据引用无效");
     const credentials = Object.fromEntries(
-      result.names.flatMap((/** @type {string} */ name) =>
+      result.names.flatMap((name: string) =>
         typeof environment[name] === "string" ? [[name, environment[name]]] : [],
       ),
     );
@@ -541,11 +555,8 @@ class GuiSourceSession {
     this.sourceId = state.sourceId;
     this.migrationId = state.migrationId ?? "";
   }
-  /**
-   * 延后接入既有旧代 Host 的只读路径：核对精确代际并复用已发布来源，不触发 connectOrStart、迁移或凭据写入。
-   * @param {{hostId:string,generation:string}} expected
-   */
-  async attachExisting(expected) {
+  /** 延后接入既有旧代 Host 的只读路径：核对精确代际并复用已发布来源，不触发 connectOrStart、迁移或凭据写入。 */
+  async attachExisting(expected: { hostId: string; generation: string }) {
     this.source = await canonicalSource(this.source);
     if (!this.client.socket) await this.client.connect(this.home);
     if (this.client.hostId !== expected.hostId || this.client.generation !== expected.generation)
@@ -559,8 +570,7 @@ class GuiSourceSession {
     this.sourceId = state.sourceId;
     this.migrationId = state.migrationId ?? "";
   }
-  /** @param {{deferCredentials?:boolean}} [options] */
-  async init(options = {}) {
+  async init(options: { deferCredentials?: boolean } = {}) {
     await this.publish();
     if (!this.options.singletonHeld || !this.migrationId) return;
     const adapter = new GuiSourceAdapter({
@@ -583,12 +593,3 @@ class GuiSourceSession {
     this.client.close();
   }
 }
-
-module.exports = {
-  GuiSourceSession,
-  requestIdFor,
-  GuiSourceAdapter,
-  canonicalSource,
-  assertLegacySourceWritable,
-  prepareGuiSource,
-};

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connect } from "../../../examples/desktop-api/client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
-import { HostClient } from "../packages/client/node/host-client.cjs";
+import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 
 const binary = resolve(process.env.AREAL_CORE_BIN || "../../target/debug/areal");

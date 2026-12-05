@@ -8,12 +8,9 @@ const run = promisify(execFile);
 const fs = require("node:fs/promises");
 const { createServer } = require("node:http");
 const { join, dirname, resolve } = require("node:path");
-const { HostClient } = require("../packages/client/node/host-client.cjs");
-const {
-  ensureDesktopHost,
-  publishDesktopSnapshot,
-} = require("../packages/client/node/desktop-upgrade.cjs");
-const { GuiSourceSession } = require("../packages/client/node/gui-source.cjs");
+const { HostClient } = require("@areal/client/node");
+const { ensureDesktopHost, publishDesktopSnapshot } = require("@areal/client/desktop-upgrade");
+const { GuiSourceSession } = require("@areal/client/gui-source");
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const coreBin = "Contents/Resources/areal-core/bin/areal";

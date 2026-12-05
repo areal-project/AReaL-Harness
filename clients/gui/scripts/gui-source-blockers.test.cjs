@@ -105,7 +105,7 @@ test("published source startup does not wait for credential handoff and close le
 });
 
 test("source adapter retains a locked credential while confirming its independent sibling", async (t) => {
-  const { HostClient } = require("../packages/client/node/host-client.cjs");
+  const { HostClient } = require("@areal/client/node");
   const migrationId = "00000000-0000-4000-a000-000000000005";
   const locked = {
     slot: { kind: "providerCredential", reference: "locked" },
@@ -156,7 +156,7 @@ test("source adapter retains a locked credential while confirming its independen
 });
 
 test("source adapter runs independent slots concurrently and preserves same-slot digest order", async (t) => {
-  const { HostClient } = require("../packages/client/node/host-client.cjs");
+  const { HostClient } = require("@areal/client/node");
   const source = { profile: "/unused", coreHome: "/unused", legacyServiceHome: "/unused" };
   const migrationId = "00000000-0000-4000-a000-000000000008";
   const secret = (reference, digest) => ({

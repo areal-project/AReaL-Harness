@@ -171,6 +171,7 @@ try {
   const guiOutputs = [
     "renderer/dist",
     "packages/ui/dist",
+    "packages/client/dist/node",
     "packages/workbench/dist",
     "packages/browser-automation/dist",
     "packages/browser-data/dist",

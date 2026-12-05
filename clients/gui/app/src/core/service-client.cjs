@@ -228,7 +228,7 @@ class SharedCoreBackend {
       executionProjectId: scope.projectId,
     };
   }
-  /** @param {string} method @param {Record<string,unknown>} params */
+  /** @param {string} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
   async nativeBrowserCall(method, params) {
     const epoch = this.nativeBrowserEpoch;
     const transport = this.nativeBrowser ?? (await this.nativeBrowserConnecting);
@@ -750,7 +750,8 @@ class SharedCoreBackend {
           [
             join(__dirname, ".."),
             join(__dirname, "../../../renderer/dist"),
-            join(__dirname, "../../../packages/client/node"),
+            join(__dirname, "../../../packages/client/src/node"),
+            join(__dirname, "../../../packages/client/dist/node"),
             join(__dirname, "../../../packages/workbench/node"),
           ],
           this.app.isPackaged ? join(process.resourcesPath, "desktop-build.json") : undefined,
