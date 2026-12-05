@@ -5,6 +5,7 @@ export type RetryProgress = {
   attempts: number;
   state: "waiting" | "retrying" | "recovered" | "exhausted" | "stopped";
   delayMs?: number;
+  error?: string;
   afterItemId?: string | null;
 };
 
@@ -73,12 +74,17 @@ export function retryProgress(turn: Data): RetryProgress[] {
       (entry) => typeof entry.afterItemId === "string" && entry.afterItemId,
     );
     const hasAfterField = entries.some((entry) => Object.hasOwn(entry, "afterItemId"));
+    const lastError = [...entries]
+      .reverse()
+      .find((entry) => typeof entry.error === "string" && entry.error.trim())
+      ?.error?.trim();
     return [
       {
         id,
         attempts: models.length,
         state,
         delayMs: last.retryDelayMs,
+        ...(lastError ? { error: lastError } : {}),
         ...(anchored
           ? { afterItemId: anchored.afterItemId }
           : hasAfterField

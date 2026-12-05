@@ -262,4 +262,29 @@ describe("TurnExecution failures", () => {
     );
     expect(markup).toContain("row:f");
   });
+
+  it("marks attention tone, highlights failure count, and hides snake_case dev service names", () => {
+    const startService = { ...read("d1"), tool: "development_service_start", arguments: {} };
+    const inspectService = { ...read("d2"), tool: "development_service_inspect", arguments: {} };
+    const failedCmd = {
+      ...command("f1"),
+      success: false,
+      execution: { exitCode: 1 },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [startService, inspectService, failedCmd],
+        turn: { id: "turn", status: "inProgress" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, `row:${item.id}`),
+      }),
+    );
+    expect(markup).toContain('data-tone="attention"');
+    expect(markup).toContain('class="areal-activity-failure"');
+    expect(markup).toContain("已启动预览服务，已检查预览服务，已运行命令");
+    expect(markup).toContain("· 1 个失败");
+    expect(markup).not.toContain("development_service_start");
+    expect(markup).not.toContain("development_service_inspect");
+  });
 });

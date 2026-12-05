@@ -46,6 +46,10 @@
   font-size: var(--text-ui-caption);
   letter-spacing: var(--tracking-ui-subtle);
 }
+.areal-activity-failure {
+  flex: none;
+  color: var(--color-status-error);
+}
 @keyframes areal-activity-active-pulse {
   0%,
   100% {
@@ -84,6 +88,10 @@
 .areal-activity-group
   > .areal-disclosure
   > .areal-disclosure-trigger:is(:hover, :focus-visible, [aria-expanded="true"])
+  > .areal-disclosure-indicator,
+.areal-activity-group[data-tone="attention"]
+  > .areal-disclosure
+  > .areal-disclosure-trigger
   > .areal-disclosure-indicator {
   opacity: 1;
 }

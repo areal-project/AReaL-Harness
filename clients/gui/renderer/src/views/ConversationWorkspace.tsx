@@ -3,7 +3,7 @@ import {
   useConversationSubmitReadOnly,
   useConversationCreateReadOnly,
 } from "../PlatformReadContext.js";
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { DelayedVisible } from "@areal/ui";
 import { ThreadFindBar, ThreadSummaryItem, ThreadSummaryPanel } from "@areal/ui/compositions";
 import { Check, Cloud } from "lucide-react";
@@ -287,6 +287,7 @@ function ActiveConversation() {
     setError,
   } = useConversationContext();
   const { project, thread, threadId, library, snapshot, resourceAction } = session;
+  const continueHandlerRef = useRef<(() => void) | null>(null);
   const platformReadOnly = useReadOnly();
   const readOnly = platformReadOnly || session.readOnly;
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -487,6 +488,11 @@ function ActiveConversation() {
           readOnly={readOnly && !dormantWritable}
           decisionShown
           onFork={(readOnly && !dormantWritable) || thread.cloud ? undefined : forkFromTurn}
+          onContinue={
+            (readOnly && !dormantWritable) || thread.cloud
+              ? undefined
+              : () => continueHandlerRef.current?.()
+          }
           onAddSelection={
             (!readOnly || dormantWritable) && !thread.cloud && canStageSelection
               ? addSelectionToChat
@@ -572,6 +578,7 @@ function ActiveConversation() {
                 surfaceLayout={workspaceView === "panel" ? "compact" : "default"}
                 surfacePlacement={empty ? "home" : "thread"}
                 onAnnotate={openImageAnnotation}
+                continueRef={continueHandlerRef}
                 key={`${project.id}:${thread.id}`}
                 conversationReferences={conversationReferences}
                 project={project}

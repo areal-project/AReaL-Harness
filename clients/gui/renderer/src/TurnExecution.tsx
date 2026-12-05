@@ -10,7 +10,7 @@ import { ReasoningGroup } from "./ReasoningGroup.js";
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
 import {
   activityLabel,
-  activityRunLabel,
+  activityRunHeading,
   activityRunStages,
   activityStageIcon,
   activityRuns,
@@ -221,18 +221,24 @@ export function TurnExecution({
         const toolCount = activities.items.filter((item) => item.type === "dynamicToolCall").length;
         const grouped = run.key !== null && toolCount > 1;
         const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
+        const heading =
+          run.key !== null
+            ? activityRunHeading(activities, t, turn.status)
+            : {
+                label:
+                  run.items[0].type === "reasoningGroup"
+                    ? t("common.turn.reasoning")
+                    : t("common.turn.activity"),
+              };
+        const hasAttention = grouped && !!heading.failureSummary;
         return (
           <ReadingActivityGroup
             key={run.id}
             readingKey={readingKey && JSON.stringify([readingKey, run.id, "activity"])}
             presentation={grouped ? "collapsible" : "inline"}
-            label={
-              run.key !== null
-                ? activityRunLabel(activities, t, turn.status)
-                : run.items[0].type === "reasoningGroup"
-                  ? t("common.turn.reasoning")
-                  : t("common.turn.activity")
-            }
+            label={heading.label}
+            failureSummary={grouped ? heading.failureSummary : undefined}
+            tone={hasAttention ? "attention" : undefined}
             icon={grouped ? <ActivityIcon kind={icon} /> : undefined}
             status={last ? status : undefined}
           >

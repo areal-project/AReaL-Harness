@@ -58,6 +58,8 @@ const specificActions: Readonly<Record<string, string>> = {
   agent_wait_any: "等待子智能体",
   tool_program: "批量执行操作",
   tool_search: "查找工具",
+  development_service_start: "启动预览服务",
+  development_service_inspect: "检查预览服务",
 };
 function hasToolImage(item: Data): boolean {
   return (
@@ -99,6 +101,8 @@ const specificVerbs: Readonly<Record<string, string>> = {
   agent_wait_any: "agentWait",
   tool_program: "program",
   tool_search: "toolSearch",
+  development_service_start: "devServiceStart",
+  development_service_inspect: "devServiceInspect",
 };
 export function toolVerb(item: Data): string {
   if (hasToolImage(item)) return "image";
@@ -134,6 +138,8 @@ export function activityStage(item: Data): string {
   if (exploreTools.has(item.tool)) return "探索";
   if (item.tool === "browser_v1") return "使用浏览器";
   if (item.tool === "tool_program") return "批量执行操作";
+  if (item.tool === "development_service_start") return "启动预览服务";
+  if (item.tool === "development_service_inspect") return "检查预览服务";
   if (Object.hasOwn(specificActions, item.tool) && item.tool.startsWith("agent_"))
     return specificActions[item.tool];
   const { kind } = toolPresentation(item);
@@ -231,17 +237,13 @@ export function activityRunStages(run: { items: Data[] }): string[] {
   return stages.sort((a, b) => stageRank(a) - stageRank(b));
 }
 
-/**
- * 组标题是过去式短语串，例如“已修改 2 个文件，已探索，已运行命令”。只有修改文件带去重后的
- * 已完成文件数；其余阶段不计数。失败数单独写在末尾。进行中的状态只由回合末尾一行表达
- * （CONV-STATUS-01），标题不随子项运行而切换时态。
- */
-export function activityRunLabel(
+/** 拆出组主摘要与独立失败摘要，便于 UI 对失败计数着状态色并常显展开箭头，同时保持完整无障碍标签一致。 */
+export function activityRunHeading(
   run: { key: string | null; items: Data[] },
   t: Translate,
   turnStatus?: string,
-): string {
-  if (run.key === null) return t("chat.activity.run.generic", { tense: "done" });
+): { label: string; failureSummary?: string } {
+  if (run.key === null) return { label: t("chat.activity.run.generic", { tense: "done" }) };
   const tools = run.items.filter(
     (item) => item.type !== "reasoningGroup" && item.type !== "historyPageGap",
   );
@@ -249,6 +251,9 @@ export function activityRunLabel(
   const failures = views.filter(
     ({ item, view }) => view.failed && !missingFileProbe(item, turnStatus),
   ).length;
+  const failureSummary = failures
+    ? t("chat.activity.part.failures", { count: failures })
+    : undefined;
   // 等待审批、用户拒绝或参数/权限拦截均未进入实际执行，不纳入过去式阶段短语，避免误报“已修改文件”或“已运行命令”。
   const executedItems = views
     .filter(({ view }) => view.state !== "awaiting" && view.state !== "denied" && !view.failureKind)
@@ -257,15 +262,15 @@ export function activityRunLabel(
     const hasDenied = views.some(({ view }) => view.state === "denied");
     const hasAwaiting = views.some(({ view }) => view.state === "awaiting");
     if (failures === 0) {
-      return hasDenied && !hasAwaiting
-        ? t("chat.activity.status", { state: "denied" })
-        : t("chat.progress.awaiting");
+      return {
+        label:
+          hasDenied && !hasAwaiting
+            ? t("chat.activity.status", { state: "denied" })
+            : t("chat.progress.awaiting"),
+      };
     }
     if (hasDenied) {
-      return t("chat.activity.run.withDetails", {
-        action: t("chat.activity.status", { state: "denied" }),
-        parts: t("chat.activity.part.failures", { count: failures }),
-      });
+      return { label: t("chat.activity.status", { state: "denied" }), failureSummary };
     }
     const failureKinds = [
       ...new Set(
@@ -275,12 +280,9 @@ export function activityRunLabel(
       ),
     ];
     if (failureKinds.length === 1) {
-      return t("chat.activity.run.withDetails", {
-        action: t("chat.activity.status", { state: failureKinds[0] }),
-        parts: t("chat.activity.part.failures", { count: failures }),
-      });
+      return { label: t("chat.activity.status", { state: failureKinds[0] }), failureSummary };
     }
-    return t("chat.activity.part.failures", { count: failures });
+    return { label: failureSummary! };
   }
   const phrases = activityRunStages({ items: executedItems }).map((stage) => {
     if (stageRank(stage) === 0) {
@@ -308,11 +310,22 @@ export function activityRunLabel(
   const label = [...new Set(phrases)]
     .map((phrase, index) => (index ? phrase.charAt(0).toLowerCase() + phrase.slice(1) : phrase))
     .join(t("chat.activity.part.separator"));
-  return failures
-    ? t("chat.activity.run.withDetails", {
-        action: label,
-        parts: t("chat.activity.part.failures", { count: failures }),
-      })
+  return { label, failureSummary };
+}
+
+/**
+ * 组标题是过去式短语串，例如“已修改 2 个文件，已探索，已运行命令”。只有修改文件带去重后的
+ * 已完成文件数；其余阶段不计数。失败数单独写在末尾。进行中的状态只由回合末尾一行表达
+ * （CONV-STATUS-01），标题不随子项运行而切换时态。
+ */
+export function activityRunLabel(
+  run: { key: string | null; items: Data[] },
+  t: Translate,
+  turnStatus?: string,
+): string {
+  const { label, failureSummary } = activityRunHeading(run, t, turnStatus);
+  return failureSummary
+    ? t("chat.activity.run.withDetails", { action: label, parts: failureSummary })
     : label;
 }
 

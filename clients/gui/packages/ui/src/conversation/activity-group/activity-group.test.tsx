@@ -34,4 +34,20 @@ describe("controlled activity reading", () => {
     expect(html).toContain("4.2s");
     expect(html).toContain('aria-expanded="false"');
   });
+
+  it("marks attention tone and highlights failure summary while preserving full accessible label", () => {
+    const html = renderToStaticMarkup(
+      createElement(ActivityGroup, {
+        label: "已运行命令",
+        failureSummary: "2 个失败",
+        tone: "attention",
+        open: false,
+        children: "Details",
+      }),
+    );
+    expect(html).toContain('data-tone="attention"');
+    expect(html).toContain('aria-label="已运行命令 · 2 个失败"');
+    expect(html).toContain('class="areal-activity-failure"');
+    expect(html).toContain("· 2 个失败");
+  });
 });

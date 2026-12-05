@@ -1,12 +1,13 @@
+import { useId, useState, type ComponentProps } from "react";
 import { Button } from "@areal/ui";
 import { ActivityRow, ActivityRowStatus, ActivityRowText } from "@areal/ui/compositions";
 import { Check, CircleAlert, CircleMinus } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
+import { presentError } from "./errors/errorCopy.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Data } from "./services.js";
 import type { TurnTimelineNotice } from "./conversationEvents.js";
-import type { ComponentProps } from "react";
 
 export function TimelineNotice({ children, className = "", ...props }: ComponentProps<"div">) {
   return (
@@ -16,8 +17,18 @@ export function TimelineNotice({ children, className = "", ...props }: Component
   );
 }
 
-export function TurnTimelineNoticeItem({ notice }: { notice: TurnTimelineNotice }) {
+export function TurnTimelineNoticeItem({
+  notice,
+  onContinue,
+  continueDisabled = false,
+}: {
+  notice: TurnTimelineNotice;
+  onContinue?: () => void;
+  continueDisabled?: boolean;
+}) {
   const { t } = useI18n();
+  const [detailOpen, setDetailOpen] = useState(false);
+  const detailId = useId();
   if (notice.noticeKind === "compaction") {
     const { activity } = notice;
     return (
@@ -35,21 +46,56 @@ export function TurnTimelineNoticeItem({ notice }: { notice: TurnTimelineNotice 
     );
   }
   const { retry } = notice;
+  const stoppedOrExhausted = retry.state === "exhausted" || retry.state === "stopped";
+  const presented =
+    stoppedOrExhausted && retry.error ? presentError(t, { message: retry.error }) : undefined;
   return (
-    <TimelineNotice className="turn-retry-notice" data-retry-state={retry.state} role="status">
-      {retry.state === "recovered" ? (
-        <Check size={14} aria-hidden="true" />
-      ) : retry.state === "exhausted" ? (
-        <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
-      ) : (
-        <CircleMinus size={14} aria-hidden="true" />
+    <div className="turn-retry-block" data-retry-state={retry.state}>
+      <TimelineNotice className="turn-retry-notice" data-retry-state={retry.state} role="status">
+        {retry.state === "recovered" ? (
+          <Check size={14} aria-hidden="true" />
+        ) : retry.state === "exhausted" ? (
+          <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
+        ) : (
+          <CircleMinus size={14} aria-hidden="true" />
+        )}
+        <span>
+          {t(`chat.timeline.retry.${retry.state}.label`)}
+          {" · "}
+          {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
+        </span>
+        {stoppedOrExhausted && onContinue && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            disabled={continueDisabled}
+            data-testid="timeline-continue-button"
+            onClick={onContinue}
+          >
+            {t("chat.timeline.continue")}
+          </Button>
+        )}
+        {presented?.detail && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-expanded={detailOpen}
+            aria-controls={detailId}
+            onClick={() => setDetailOpen((open) => !open)}
+          >
+            {t(detailOpen ? "chat.timeline.retry.hideDetail" : "chat.timeline.retry.showDetail")}
+          </Button>
+        )}
+      </TimelineNotice>
+      {presented?.detail && detailOpen && (
+        <div id={detailId} className="turn-retry-detail" role="region">
+          <p className="turn-retry-detail-summary">{presented.message}</p>
+          <p className="turn-retry-detail-raw">{presented.detail}</p>
+        </div>
       )}
-      <span>
-        {t(`chat.timeline.retry.${retry.state}.label`)}
-        {" · "}
-        {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
-      </span>
-    </TimelineNotice>
+    </div>
   );
 }
 

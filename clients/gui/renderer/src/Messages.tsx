@@ -68,7 +68,7 @@ import {
 import { progressAutoCollapse, TurnProgress } from "./TurnProgress.js";
 import { TurnElapsed } from "./TurnElapsed.js";
 import { ForkIcon } from "./interfaceIcons.js";
-import { isOrdinaryConversation } from "./ordinaryConversation.js";
+import { interruptedConversationTurn, isOrdinaryConversation } from "./ordinaryConversation.js";
 import { MessageActions } from "./MessageActions.js";
 import { UserFeedback } from "./UserFeedback.js";
 import { TurnHookStats } from "./TurnHookStats.js";
@@ -126,6 +126,7 @@ export function Messages({
   beforeTurns,
   onAgent,
   onFork,
+  onContinue,
   onSideSelection,
   onAddSelection,
   responseActions,
@@ -146,6 +147,8 @@ export function Messages({
   beforeTurns?: ReactNode;
   onAgent?: (id: string) => void;
   onFork?: (turnId: string, anchor?: HTMLElement) => Promise<void>;
+  /** 复用当前会话 Composer 的唯一继续执行所有者，在最新停止分隔线处就地续跑。 */
+  onContinue?: () => void;
   responseActions?: (message: Data) => ReactNode;
   onSideSelection?: (
     selection: Data,
@@ -186,6 +189,10 @@ export function Messages({
   const creationAnchor =
     localThread.displayHistory?.complete === false ? undefined : localThread.turns?.[0]?.id;
   const ordinary = isOrdinaryConversation(localThread, project.configurations?.[localThread.id]);
+  const continuableTurnId =
+    !readOnly && !!onContinue && ordinary && project.core?.features?.ordinaryTurnSubmit === true
+      ? interruptedConversationTurn(localThread)?.id
+      : undefined;
   const editable =
     ordinary && !readOnly
       ? (localThread.turns ?? [])
@@ -877,6 +884,7 @@ export function Messages({
     renderAgentMessage,
     loadHistory: history.load,
     onFork,
+    onContinue,
     onFile,
     onAgent,
     readTurnReview,
@@ -887,7 +895,18 @@ export function Messages({
   const turnStamp = turnContextStamp(
     project,
     localThread,
-    [owner, dark, readOnly, decisionShown, embedded, canFork, forking, ordinary, editable],
+    [
+      owner,
+      dark,
+      readOnly,
+      decisionShown,
+      embedded,
+      canFork,
+      forking,
+      ordinary,
+      editable,
+      continuableTurnId,
+    ],
     live,
   ).concat(
     JSON.stringify([
@@ -1247,9 +1266,32 @@ export function Messages({
                       : null;
                   const settlementMessage = turnSettlementMessage(turn);
                   const hasInterruption = !!settlementMessage;
+                  const canContinueHere = !isInherited && turn.id === continuableTurnId;
+                  const inlineContinueRetryId =
+                    canContinueHere && !hasInterruption
+                      ? [...allSegments]
+                          .reverse()
+                          .find(
+                            (item) =>
+                              isTurnTimelineNotice(item) &&
+                              item.noticeKind === "retry" &&
+                              (item.retry.state === "exhausted" || item.retry.state === "stopped"),
+                          )?.id
+                      : undefined;
                   const stopHeading = (
                     <TimelineNotice className="turn-stop-heading" role="status">
-                      {settlementMessage && t(settlementMessage)}
+                      <span>{settlementMessage && t(settlementMessage)}</span>
+                      {canContinueHere && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          data-testid="timeline-continue-button"
+                          onClick={() => live.onContinue?.()}
+                        >
+                          {t("chat.timeline.continue")}
+                        </Button>
+                      )}
                     </TimelineNotice>
                   );
                   return (
@@ -1277,7 +1319,17 @@ export function Messages({
                         const contents = group.entries.map(({ item }) => {
                           if (item.historyOmitted) return null;
                           if (isTurnTimelineNotice(item))
-                            return <TurnTimelineNoticeItem key={item.id} notice={item} />;
+                            return (
+                              <TurnTimelineNoticeItem
+                                key={item.id}
+                                notice={item}
+                                onContinue={
+                                  item.id === inlineContinueRetryId
+                                    ? () => live.onContinue?.()
+                                    : undefined
+                                }
+                              />
+                            );
                           if (item.type === "historyPageGap")
                             return (
                               <div key={item.id} className="notice" data-history-page-id={item.id}>
@@ -1654,7 +1706,15 @@ export function Messages({
                         </TimelineNotice>
                       ))}
                       {trailingNotices.map((notice) => (
-                        <TurnTimelineNoticeItem key={notice.id} notice={notice} />
+                        <TurnTimelineNoticeItem
+                          key={notice.id}
+                          notice={notice}
+                          onContinue={
+                            notice.id === inlineContinueRetryId
+                              ? () => live.onContinue?.()
+                              : undefined
+                          }
+                        />
                       ))}
                       {forkPreTurnCompaction && (
                         <TimelineNotice data-compaction="fork-checkpoint" role="status">
