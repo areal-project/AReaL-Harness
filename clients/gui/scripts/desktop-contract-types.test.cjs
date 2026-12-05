@@ -475,14 +475,15 @@ test("the shared preload bridge leaves unvalidated invoke and event responses un
       fixture,
       `import type {DesktopBridge} from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.js"))};
 declare const bridge: DesktopBridge;
-const opaque: unknown = await bridge.command('send', {});
-const unsafe: string = await bridge.command('send', {});
+const opaque: unknown = await bridge.nativeState();
+const unsafe: string = await bridge.nativeState();
 bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = value; });
 await bridge.bugReport({operation:"read"});
 await bridge.pluginArchive({operation:"pluginArchiveImport", projectId:"p", path:"raw",expectedRevision:1});
 await bridge.revealProviderKey({operation:"revealKey",id:"p",expectedRevision:"rev"});
 await bridge.nativeState();
 await bridge.snapshot();
+await bridge.command("send", {});
 `,
     );
     writeFileSync(
@@ -512,7 +513,8 @@ await bridge.snapshot();
         return Number(match[1]);
       });
     assert.match(result.stdout, /fixture\.mts\(10,\d+\): error TS2339/);
-    assert.deepEqual(lines, [4, 5, 6, 7, 10], result.stdout);
+    assert.match(result.stdout, /fixture\.mts\(11,\d+\): error TS2339/);
+    assert.deepEqual(lines, [4, 5, 6, 7, 10, 11], result.stdout);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

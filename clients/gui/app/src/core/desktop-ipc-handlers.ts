@@ -15,7 +15,7 @@ import { realpath, stat } from "node:fs/promises";
 import type { createQuitCoordinator } from "./quit-coordinator.js";
 import type { createWindowController } from "./window-controller.js";
 
-const { readCommandInvocation, desktopError } =
+const { desktopError } =
   require("@areal/workbench/desktop-contract") as typeof import("@areal/workbench/desktop-contract");
 const validatePreview: typeof import("@areal/workbench/desktop-contract").validatePreview = (
   require("@areal/workbench/desktop-contract") as typeof import("@areal/workbench/desktop-contract")
@@ -461,42 +461,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       }
     }),
   );
-
-  // 旧烟测仍直接调用 preload.command；生产 Renderer 只使用 Host 和具名原生入口。
-  handleDesktopIpc("areal-core:command", async (event, rawName, rawParams) => {
-    trusted(event);
-    const started = performance.now();
-    let succeeded = true;
-    try {
-      if (typeof rawName !== "string") throw new Error("Invalid command name");
-      const { name, request: params } = readCommandInvocation(rawName, rawParams, {
-        serviceOnly: false,
-      });
-      // 非原生资料库写入只允许 Host 的带回执入口，不能从 IPC 绕过准入。
-      if (name === "library")
-        throw Object.assign(new Error("资料库操作请通过 Host 提交"), {
-          code: "CAPABILITY_UNAVAILABLE",
-          outcome: { kind: "noMutation" },
-        });
-      if (name === "manage" && params.operation.startsWith("process"))
-        throw Object.assign(new Error("请通过 Host 或原窗口终端操作进程"), {
-          code: "CAPABILITY_UNAVAILABLE",
-        });
-      trusted(event);
-      const value = await serviceBackend.command(name, params);
-      return { ok: true, value };
-    } catch (error) {
-      succeeded = false;
-      return { ok: false, error: desktopError(error) };
-    } finally {
-      diagnostics.record({
-        type: "command-complete",
-        command: rawName,
-        outcome: succeeded ? "ok" : "failed",
-        durationMs: Math.round(performance.now() - started),
-      });
-    }
-  });
 
   handleDesktopIpc("areal-core:update-state", (event) => {
     trusted(event);

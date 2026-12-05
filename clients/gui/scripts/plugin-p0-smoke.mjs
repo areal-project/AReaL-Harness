@@ -476,7 +476,7 @@ try {
         readyPath: join(scratch, "manual-ready.json"),
         task,
         pluginId: "hello@gui-p0",
-        mainHandlerRestored: true,
+        hostTransportRestored: true,
       });
       await page.screenshot({ path: join(scratch, "manual-ready.png"), animations: "disabled" });
       await writeFile(

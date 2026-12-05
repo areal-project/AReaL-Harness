@@ -1,6 +1,5 @@
 import type { DesktopBridge } from "../src/desktop-services";
 import type { Snapshot } from "../src/services";
-import { readFields } from "../src/desktop-response";
 
 const threadId = "synthetic-history";
 const project: Snapshot["projects"][number] = {
@@ -64,8 +63,8 @@ const history = (id: string) => ({
     },
   ],
 });
-const fixture = Object.assign(window, {
-  calls: [] as { name: unknown; params: Record<string, unknown> }[],
+Object.assign(window, {
+  historyThread: history,
   fixture: () => structuredClone(snapshot),
   creationPending(method: string, requestId: string) {
     project.pending.push({
@@ -116,31 +115,14 @@ const bridge: DesktopBridge = {
   installCommandLineTools: async () => ({}),
   presentReady: async () => {},
   preview: async () => ({}),
-  command: async (name, raw) => {
-    const params = readFields(raw);
-    fixture.calls.push({ name, params });
-    if (name === "workspace") return { ok: true, value: { git: true, branch: "main" } };
-    if (name === "trajectory")
-      return { ok: true, value: { enabled: false, state: "disabled", queue: {}, records: [] } };
-    if (name !== "connect" && name !== "open" && name !== "reconcile" && name !== "queue")
-      return { ok: true, value: { data: [] } };
-    const owner = snapshot.projects.find((item) => item.id === params.projectId);
-    if (!owner) throw new Error("Unknown fixture project");
-    if (name === "connect") {
-      owner.state.connected = true;
-      owner.core = { connectionGeneration: 1 };
-      publish();
-      return { ok: true, value: { data: [] } };
-    }
-    if (name === "reconcile")
-      return { ok: true, value: { outcomes: structuredClone(owner.outcomes) } };
-    if (typeof params.threadId !== "string") throw new Error("Missing fixture thread");
-    if (name === "open") {
-      owner.state.threads[params.threadId] = history(params.threadId);
-      publish();
-      return { ok: true, value: { data: [] } };
-    }
-    return { ok: true, value: owner.state.queues[params.threadId] };
-  },
+  getHostTicket: async () => ({
+    version: 1,
+    hostId: "history-host",
+    generation: "history-generation",
+    origin: "areal-ui://app",
+    websocketUrl: `ws://${location.host}/host/socket`,
+    ticket: "fixture",
+    expiresAt: Date.now() + 60000,
+  }),
 };
 Object.assign(window, { arealDesktop: bridge });

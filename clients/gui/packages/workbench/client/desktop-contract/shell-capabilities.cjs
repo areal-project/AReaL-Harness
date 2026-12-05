@@ -40,7 +40,6 @@ add("shell", "用系统浏览器打开授权页等外部链接", "openExternal")
 add("shell", "窗口外观主题", "theme onTheme");
 add("shell", "系统通知点击", "onNotificationOpen");
 
-add("transitional", "业务命令；网页走 Host desktop.command 与 session.*", "command");
 add("shell", "读取和订阅窗口、菜单栏与资源恢复状态", "nativeState onNativeState");
 add("shell", "重试应用桌面代理与 CA 证书网络策略", "retryNetworkPolicy");
 add("shell", "将渲染进程结构化脱敏故障写入本机诊断环", "reportRendererDiagnostic");
@@ -59,6 +58,6 @@ const mainCommands = {};
 const desktopOperations = {};
 
 /** 业务仍走 IPC 的上限：迁走一项就把对应数字减一，不允许加回去。 */
-const transitionalLimit = { bridge: 1, mainCommands: 0 };
+const transitionalLimit = { bridge: 0, mainCommands: 0 };
 
 module.exports = { bridge, mainCommands, desktopOperations, transitionalLimit };

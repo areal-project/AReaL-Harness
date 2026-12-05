@@ -27,8 +27,8 @@
 
 | 清单 / 操作 | R/M/T | 当前所有者 → 公开方法或缺口 | 解码与结算 |
 | --- | --- | --- | --- |
-| 已退役 bridge `snapshot`（Step 2E） | 0/1/62 | `areal-core:snapshot` 已移除，过渡 bridge 仅余 `command`。`desktop-services.ts::snapshot` 读取 `nativeState`、订阅 `onNativeState`，Main 仍在 `nativeState()` 内读取 `desktopSnapshot()`。原测试按所查字段迁到 Host `shell.subscribe`、`session.open/history` 或原生状态。 | `desktop-response.ts` 的 `readSnapshot` 和 Host 读模型；校验连接/快照代际。局部失败保留旧读视图。 |
-| transitional bridge `command` | 1/1/74 | Step 2C 后仅旧烟测经 preload `areal-core:command` → Main → serviceBackend；将旧 `arealDesktop.command()` 测试分别改走领域方法、真实 UI 动作或具名原生接口。 | `readCommandInvocation`、`readCommandResult`、`validateCommandResponse` 与下列领域 decoder。每个写操作切换时须验证同一权威回执。 |
+| 已退役 bridge `snapshot`（Step 2E） | 0/1/62 | `areal-core:snapshot` 已移除，当时过渡 bridge 仅余 `command`。`desktop-services.ts::snapshot` 读取 `nativeState`、订阅 `onNativeState`，Main 仍在 `nativeState()` 内读取 `desktopSnapshot()`。原测试按所查字段迁到 Host `shell.subscribe`、`session.open/history` 或原生状态。 | `desktop-response.ts` 的 `readSnapshot` 和 Host 读模型；校验连接/快照代际。局部失败保留旧读视图。 |
+| 已退役 bridge `command`（Step 2F） | 1/1/74 | Step 2C 后仅旧烟测经 preload `areal-core:command` → Main → serviceBackend；Step 2D–2F 将旧 `arealDesktop.command()` 探针迁到领域方法、真实 UI 动作或具名原生接口。 | `readCommandInvocation`、`readCommandResult`、`validateCommandResponse` 与下列领域 decoder。每个写操作切换时须验证同一权威回执。 |
 | transitional bridge `chooseProject` | 1/1/21 | Main 选目录、realpath、再验 trusted、`addProject` 调本机 `worktree.project.add` 子调用；网页 `chooseHostProject` 已走 remote `worktree.project.add`。仅保留原生选目录，登记交给同一 Host。 | `readProject`、projectId 与原 epoch 校验；取消返回 null。登记响应丢失时先查原目录对应的项目，再刷新 shell。 |
 | transitional Main `serviceStatus` | 1/1/9 | `serviceBackend.serviceStatus()` 走原生 resource 状态读取；local `backend.status`/`host.status` 提供相关读数。迁前对齐 canStop、starting、busy、providerUpdating 及项目范围。 | DC `serviceStatus`；只读，连接未就绪保留不可用状态。 |
 | transitional Main `recoverResources` | 2/0/0 | `recoverBackend({allowOfflineHandoffClear:false})`；local `lifecycle.read`、`host.operation` 提供原操作证据；尚缺一对一公开恢复命令。 | DC `recoveryResult`；按原引用核对，离线未决不能隐式清除。 |
@@ -57,7 +57,7 @@
 | `projectless` | 8/1/16 | catalog 可重读；directory/prepare/scratch 各派发一次。prepare 保留原 requestId。校验 projectId/cwd 后才预热，预热失败仍返回原项目，连接变更时跳过激活。 |
 | `prepareCreator` | 1/0/1 | Host `resources.prepare_creator` 按原项目及请求配置检查官方技能的确切版本与执行身份。客户端核对项目、profile、技能及来源摘要，坏响应或丢回复保持 UNKNOWN。 |
 
-`preload.command` 和 `areal-core:command` 仍供 `desktop-exit-smoke`、`resource-smoke` 等旧探针使用。`serviceBackend.command()` 也承接具名的目录选择和插件导入；projectless/resources/prepareCreator 复用现有 attachment 上的 Host 命令转发。启动参数 `AREAL_CORE_WORKSPACE` 仍由 Main 调用 `serviceBackend.addProject()`，原生目录选择后的交互式登记已走 `chooseHostProject`。`service-feedback-smoke` 的首次准备故障注入依赖已移除的 Main 路径，后续烟测迁移须在 Host 请求上注入。
+**Step 2F 已移除最后一个过渡 IPC**。`transitionalLimit = { bridge: 0, mainCommands: 0 }`。插件资源烟测在 Renderer 的 Host WebSocket 上阻塞目录读取、注入 MCP/Hook 读取错误，并在配置写入成功后拦截回执。现有验收仍要求按原提交核对；`usePluginSubmission` 对 `pluginConfigure` 采用重读登记，丢回执场景会在“查看插件提交”处失败。`serviceBackend.command()` 继续服务于 Main 内部的原生目录选择与插件包导入。启动参数 `AREAL_CORE_WORKSPACE` 仍由 Main 调用 `serviceBackend.addProject()`，交互式目录登记走 `chooseHostProject`。
 
 ## management 投影的逐域交接
 

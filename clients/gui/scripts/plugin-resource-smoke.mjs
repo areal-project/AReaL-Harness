@@ -1,3 +1,4 @@
+import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -66,69 +67,93 @@ export async function verifyPluginResourceSlice({
         remaining: viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight,
       };
     });
-  await app.evaluate(({ ipcMain }) => {
-    const original = ipcMain._invokeHandlers.get("areal-core:command");
-    const control = (globalThis.pluginResourceControl = {
-      original,
-      rules: [],
-      events: [],
-      releases: [],
-    });
-    ipcMain.removeHandler("areal-core:command");
-    ipcMain.handle("areal-core:command", async (event, name, params) => {
-      if (name !== "manage") return original(event, name, params);
+  await page.evaluate(installHostTransportBarrier);
+  await page.evaluate((projectId) => {
+    const rules = [];
+    const events = [];
+    const barrier = globalThis.createHostTransportBarrier((frame) => {
+      const { method, params } = frame;
+      const request =
+        method === "desktop.command" && params?.command === "manage"
+          ? params.request
+          : method === "manage.read" || method === "plugins.command"
+            ? params
+            : null;
+      if (request?.projectId !== projectId || !request.operation.startsWith("plugin")) return null;
+      const { operation, id, enabled, expectedRevision } = request;
+      const requestId = request.requestId ?? frame.commandId;
       const entry = {
-        operation: params.operation,
-        requestId: params.requestId,
-        id: params.id,
-        scope: params.scope,
-        enabled: params.enabled,
-        expectedRevision: params.expectedRevision,
+        method,
+        operation,
+        requestId,
+        id,
+        scope: method === "plugins.command" ? "project" : request.scope,
+        enabled,
+        expectedRevision,
         at: Date.now(),
       };
-      control.events.push(entry);
-      const rule = control.rules.find(
-        (candidate) => candidate.operation === params.operation && !candidate.used,
-      );
-      if (!rule) return original(event, name, params);
-      rule.used = true;
+      events.push(entry);
+      const rule = rules.find((candidate) => candidate.operation === operation && !candidate.hit);
+      if (!rule) return null;
+      rule.hit = true;
       entry.injection = rule.kind;
-      if (rule.kind === "read-failure")
-        return { ok: false, error: { message: `RESOURCE_OPTIONAL_${params.operation}_FAILED` } };
-      if (rule.kind === "read-block")
-        await new Promise((resolve) => control.releases.push(resolve));
-      const result = await original(
-        event,
-        name,
-        rule.kind === "stale" ? { ...params, expectedRevision: Number.MAX_SAFE_INTEGER } : params,
-      );
-      entry.completed = Date.now();
-      entry.ok = result.ok;
-      entry.error = result.error;
-      if (rule.kind === "mutation-block")
-        await new Promise((resolve) => control.releases.push(resolve));
-      if (rule.kind === "response-loss" && result.ok)
-        return {
-          ok: false,
-          error: {
+      const gate = (rule.gate = {
+        onResponse(reply) {
+          entry.completed = Date.now();
+          entry.ok = !reply.error;
+          entry.error = reply.error;
+        },
+      });
+      switch (rule.kind) {
+        case "read-failure":
+          gate.reject = {
+            code: "TIMEOUT",
+            message: `RESOURCE_OPTIONAL_${operation}_FAILED`,
+          };
+          break;
+        case "read-block":
+          gate.holdRequest = true;
+          break;
+        case "mutation-block":
+          gate.response = "hold";
+          break;
+        case "response-loss":
+          gate.response = "replace";
+          gate.error = {
+            code: "DISCONNECTED",
             message: "RESOURCE_CONFIGURE_RESPONSE_LOST",
             submissionUnknown: true,
-            requestId: params.requestId,
-          },
-        };
-      return result;
+            requestId,
+          };
+          break;
+        case "stale": {
+          const stale = { ...request, expectedRevision: Number.MAX_SAFE_INTEGER };
+          gate.data = JSON.stringify({
+            ...frame,
+            params: method === "desktop.command" ? { ...params, request: stale } : stale,
+          });
+          break;
+        }
+      }
+      return gate;
     });
-  });
+    globalThis.pluginResourceControl = { barrier, rules, events };
+  }, projectId);
   const arm = (operation, kind) =>
-    app.evaluate((_electron, rule) => globalThis.pluginResourceControl.rules.push(rule), {
-      operation,
-      kind,
-    });
+    page.evaluate(
+      (rule) => {
+        globalThis.pluginResourceControl.rules.push(rule);
+      },
+      { operation, kind },
+    );
   const release = () =>
-    app.evaluate(() => {
-      for (const resolve of globalThis.pluginResourceControl.releases.splice(0)) resolve();
+    page.evaluate(() => {
+      for (const { gate } of globalThis.pluginResourceControl.rules) {
+        gate?.releaseRequest?.();
+        gate?.releaseResponse?.();
+      }
     });
-  const boundaryEvents = () => app.evaluate(() => globalThis.pluginResourceControl.events);
+  const boundaryEvents = () => page.evaluate(() => globalThis.pluginResourceControl.events);
   const refreshReady = () =>
     page.waitForFunction(
       () => document.querySelector('button[aria-label="刷新市场"]')?.disabled === false,
@@ -220,11 +245,16 @@ export async function verifyPluginResourceSlice({
     checks.push(
       "personal plugin search, empty results, keyboard clear, visible blocked loading and query-preserving refresh",
     );
-    for (const operation of ["pluginMcp", "pluginHooks"]) {
+    for (const [operation, label] of [
+      ["pluginMcp", "插件 MCP 连接暂不可用。"],
+      ["pluginHooks", "插件 hooks 暂不可用。"],
+    ]) {
+      const errorNotice = page.getByText(`${label}等了太久没有回应，请重试。`, { exact: true });
       await refreshReady();
       await arm(operation, "read-failure");
       await button("刷新市场").click();
-      await page.getByText(`RESOURCE_OPTIONAL_${operation}_FAILED`, { exact: false }).waitFor();
+      await waitBoundary(operation, "read-failure");
+      await errorNotice.waitFor();
       assert.equal(
         await row().isVisible(),
         true,
@@ -237,9 +267,7 @@ export async function verifyPluginResourceSlice({
       );
       await shot(`resource-plugin-${operation}-failure`);
       await button("刷新市场").click();
-      await page
-        .getByText(`RESOURCE_OPTIONAL_${operation}_FAILED`, { exact: false })
-        .waitFor({ state: "hidden" });
+      await errorNotice.waitFor({ state: "hidden" });
       await refreshReady();
       await row().waitFor();
     }
@@ -274,7 +302,7 @@ export async function verifyPluginResourceSlice({
     await shot("resource-plugin-list-return");
     await row().press("Enter");
     await button("管理启用范围").click();
-    await button("资源范围").click();
+    await button("资源范围 用户").click();
     await page.getByRole("menuitemradio", { name: "当前项目", exact: true }).click();
     await arm("pluginConfigure", "mutation-block");
     await button("在项目范围停用").click();
@@ -306,6 +334,8 @@ export async function verifyPluginResourceSlice({
     await arm("pluginConfigure", "response-loss");
     await button("在项目范围启用").click();
     const lost = await waitBoundary("pluginConfigure", "response-loss", true);
+    assert.equal(lost.ok, true, "response loss follows the real configure success");
+    assert.ok(lost.requestId, "the original Host write has a recovery identity");
     await button("查看插件提交").waitFor();
     await shot("resource-plugin-configure-unknown");
     await button("查看插件提交").focus();
@@ -369,7 +399,7 @@ export async function verifyPluginResourceSlice({
     await pluginState((plugin) => plugin?.enabled === true, "stale disable has no effect");
     await shot("resource-plugin-stale-revision");
     checks.push(
-      "project disable and enable cross real Main/Core; blocked response prevents duplicates; lost response reconciles original receipt; real stale revision retains plugin identity",
+      "project disable and enable cross the real Host; blocked response prevents duplicates; lost response reconciles original receipt; real stale revision retains plugin identity",
     );
     await button("返回原任务").focus();
     await page.keyboard.press("Enter");
@@ -485,18 +515,15 @@ export async function verifyPluginResourceSlice({
       "keyboard task return preserves original project, task, numbered paragraph and unsent Chinese draft at light wide 14 and dark narrow 18 production preferences",
     );
   } finally {
-    await release();
-    const boundary = await boundaryEvents();
-    await app.evaluate(({ ipcMain }) => {
-      const control = globalThis.pluginResourceControl;
-      control.rules.length = 0;
-      ipcMain.removeHandler("areal-core:command");
-      ipcMain.handle("areal-core:command", control.original);
+    const boundary = await page.evaluate(() => {
+      const { barrier, events } = globalThis.pluginResourceControl;
+      barrier.restore();
       delete globalThis.pluginResourceControl;
+      return events;
     });
     await writeFile(
       join(scratch, "resource-plugin-events.json"),
-      JSON.stringify({ events, boundary, mainHandlerRestored: true }, null, 2),
+      JSON.stringify({ events, boundary, hostTransportRestored: true }, null, 2),
     );
   }
 }
