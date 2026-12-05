@@ -1,6 +1,5 @@
 //! 仅 localhost SSE 夹具：端到端验证 decoder、持久历史和下一次 HTTP 请求，不调用外部模型。
-#[path = "support/solve_only_http.rs"]
-mod solve_only_http;
+use crate::solve_only_http;
 use areal_engine::{
     Engine, Limits,
     model::{HttpModel, ModelProtocol},

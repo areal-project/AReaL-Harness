@@ -24,12 +24,22 @@ export interface ErrorBoundaryProps {
 }
 
 interface ErrorBoundaryState {
+  resetKey: ErrorBoundaryProps["resetKey"];
   record: RendererErrorRecord | null;
   copied: boolean;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { record: null, copied: false };
+  state: ErrorBoundaryState = { resetKey: this.props.resetKey, record: null, copied: false };
+
+  static getDerivedStateFromProps(
+    props: ErrorBoundaryProps,
+    state: ErrorBoundaryState,
+  ): ErrorBoundaryState | null {
+    return props.resetKey === state.resetKey
+      ? null
+      : { resetKey: props.resetKey, record: null, copied: false };
+  }
 
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return {
@@ -56,12 +66,6 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
     this.setState({ record, copied: false });
     this.props.onError?.(record);
-  }
-
-  componentDidUpdate(prevProps: ErrorBoundaryProps): void {
-    if (this.state.record && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ record: null, copied: false });
-    }
   }
 
   private readonly retry = () => {
