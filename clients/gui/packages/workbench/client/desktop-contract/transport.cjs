@@ -269,7 +269,7 @@ function desktopError(error) {
   return {
     message: typeof value.message === "string" ? value.message.slice(0, 4096) : "桌面操作失败",
     ...(typeof code === "string" || typeof code === "number" ? { code } : {}),
-    ...(unknown ? { submissionUnknown: true } : {}),
+    ...(unknown || code === "SUBMISSION_UNKNOWN" ? { submissionUnknown: unknown } : {}),
     ...(typeof originalId === "string" && identifier(originalId) ? { requestId: originalId } : {}),
     ...(reason ? { reason: reason.slice(0, 128) } : {}),
     ...(("delivery" in value ? value.delivery : data.delivery) === "resultUnavailable"

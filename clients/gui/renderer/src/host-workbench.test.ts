@@ -9,7 +9,7 @@ import {
   outcomeUnknown,
   routeDesktopCommand,
 } from "./host-workbench.js";
-import { hostCommandError } from "./desktop-response.js";
+import { hostCommandError, readCommandResult } from "./desktop-response.js";
 import type { PlatformServices } from "./services.js";
 import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
 
@@ -835,6 +835,7 @@ describe("local web desktop commands", () => {
       if (result.ok) throw new Error("unexpected drain receipt");
       expect(result.error.code).toBe("SUBMISSION_UNKNOWN");
       expect(result.error.submissionUnknown === true).toBe(unknown);
+      expect(readCommandResult(result)).toEqual(result);
     }
     expect(workbench).toHaveBeenCalledTimes(3);
   });
