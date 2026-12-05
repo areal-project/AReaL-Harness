@@ -59,6 +59,7 @@ type View = {
   canInterrupt: boolean;
   canReview: boolean;
   blocked: boolean;
+  configuring?: boolean;
   sendDisabled: boolean;
   stopDisabled: boolean;
   notice: string;
@@ -251,11 +252,19 @@ function Session({ view, api }: { view: View; api: API }) {
   const [goalMode, setGoalMode] = useState(false);
   const [localError, setLocalError] = useState("");
   const [editing, setEditing] = useState<Data | null>(null);
+  const [pendingConfig, setPendingConfig] = useState<{ threadId: string; revision: number } | null>(
+    null,
+  );
   useEffect(() => {
     if (apiRef.current && apiRef.current.getMarkdown() !== view.draft)
       apiRef.current.setText(view.draft);
   }, [view.draft]);
   const s = view.detail?.snapshot;
+  useEffect(() => {
+    if (!pendingConfig) return;
+    if (!s || s.threadId !== pendingConfig.threadId || s.configRevision > pendingConfig.revision)
+      setPendingConfig(null);
+  }, [pendingConfig, s?.threadId, s?.configRevision]);
   if (!s) return <div role="status">{view.error || "正在读取会话…"}</div>;
   const project: Data = {
     id: view.detail!.projectId,
@@ -281,6 +290,11 @@ function Session({ view, api }: { view: View; api: API }) {
   const config = s.configuration;
   const disabled =
     !view.connected || !view.canSubmit || s.ownership.kind !== "ordinary" || view.blocked;
+  const configuring =
+    !!view.configuring ||
+    (pendingConfig !== null &&
+      pendingConfig.threadId === s.threadId &&
+      s.configRevision <= pendingConfig.revision);
   const control = async (operation: string, values: Data, revision: number) => {
     const result = await api.control(operation, values, revision);
     if (result?.admissionState !== "accepted") {
@@ -292,6 +306,26 @@ function Session({ view, api }: { view: View; api: API }) {
       throw cause;
     }
     return result;
+  };
+  const configureSession = async (values: Data) => {
+    if (disabled || configuring || running || !!editing || !config) return;
+    const targetThreadId = s.threadId;
+    const baseRevision = s.configRevision;
+    setPendingConfig({ threadId: targetThreadId, revision: baseRevision });
+    try {
+      await control("configure", values, baseRevision);
+    } catch (error) {
+      if (live.current) {
+        setPendingConfig((current) =>
+          current !== null &&
+          current.threadId === targetThreadId &&
+          current.revision === baseRevision
+            ? null
+            : current,
+        );
+        setLocalError(currentErrorText(error));
+      }
+    }
   };
   // Remote 仅处理 manage 与 queueEdit；其余 Action 重载保持明确拒绝。
   const action = (async (name: CommandName, params?: Data) => {
@@ -311,7 +345,7 @@ function Session({ view, api }: { view: View; api: API }) {
     throw new Error("此操作请在桌面处理");
   }) as Action;
   async function submit(value: string, invert = false) {
-    if (!value.trim() || disabled) return false;
+    if (!value.trim() || disabled || configuring) return false;
     setLocalError("");
     try {
       if (editing) {
@@ -419,11 +453,8 @@ function Session({ view, api }: { view: View; api: API }) {
           project={project}
           modelConfig={config}
           modelDisabled={disabled || running || !!editing || !config}
-          onConfigureModel={(values) => {
-            void control("configure", values, s.configRevision).catch((error) =>
-              setLocalError(currentErrorText(error)),
-            );
-          }}
+          modelPending={configuring}
+          onConfigureModel={configureSession}
           workspacePath=""
           taskId={s.threadId}
           inputApiRef={apiRef}
@@ -432,6 +463,7 @@ function Session({ view, api }: { view: View; api: API }) {
           initialValue={view.draft}
           placeholder={goalMode ? "描述目标，明确可衡量的结果" : "随心输入"}
           disabled={disabled}
+          submitPending={configuring}
           submitDisabled={
             disabled ||
             !view.draft.trim() ||
@@ -474,14 +506,13 @@ function Session({ view, api }: { view: View; api: API }) {
                 permissionsSupported={s.permissionCapabilities?.supported === true}
                 fullAccessAvailable={s.permissionCapabilities?.fullAccessAvailable === true}
                 disabled={disabled || running || !!editing || !config}
+                pending={configuring}
                 lockedReadOnly={
                   config?.profile?.readOnly || permissionMode(config ?? {}) === "readOnly"
                 }
                 onChange={(mode) => {
                   const options = permissionOptions(mode, config?.options);
-                  void control("configure", { options }, s.configRevision).catch((error) =>
-                    setLocalError(currentErrorText(error)),
-                  );
+                  void configureSession({ options });
                 }}
                 onClose={() => apiRef.current?.focus()}
               />

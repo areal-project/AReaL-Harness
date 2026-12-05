@@ -249,7 +249,10 @@ export function Composer({
     if (admissionError) attachmentErrors.set(key, admissionError);
     else attachmentErrors.delete(key);
   }, [key, admissionError]);
-  const [unknown, setUnknown] = useState<string | null>(() => safeReadString(`${key}:pending`));
+  const [storedUnknown, setUnknown] = useState<string | null>(() =>
+    safeReadString(`${key}:pending`),
+  );
+  const unknown = storedUnknown ?? configuration.unknownId ?? null;
   // 核对不出结果的那次发送；提示用原编号做键，和全局提示合并成一条。
   const [unresolved, setUnresolved] = useState<string | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<Pick<
@@ -521,6 +524,7 @@ export function Composer({
     safeRemoveItem(`${key}:pending-operation`);
     window.dispatchEvent(new Event("areal-snapshot-drain"));
     setUnknown(null);
+    configuration.clear(unknown);
     setUnresolved(null);
     reconcileReviewSubmission(reviewKey, unknown, outcome.accepted !== false);
     const wasGoal = safeReadString(`${key}:pending-goal`) === unknown;
@@ -815,17 +819,21 @@ export function Composer({
         ...values,
       });
     } catch (cause) {
-      configuration.clear();
       const failure = cause as Error & { submissionUnknown?: boolean; requestId?: string };
       if (failure.submissionUnknown) {
         const originalId = failure.requestId ?? requestId;
-        setUnknown(originalId);
         writeSubmissionIdentity(`${key}:pending`, originalId);
         safeWritePreference(`${key}:pending-configure`, originalId);
         const outcome = (failure as RecoveryFailure).outcome;
         if (outcome && "operation" in outcome)
           safeWritePreference(`${key}:pending-operation`, JSON.stringify(outcome.operation));
-      } else setAdmissionError(recoveryMessage(failure, "operation", t));
+        // 先持久化再原地转为 UNKNOWN，确保切走再切回的重挂载实例立即收到未确认屏障。
+        configuration.markUnknown(originalId);
+        setUnknown(originalId);
+      } else {
+        configuration.clear(requestId);
+        setAdmissionError(recoveryMessage(failure, "operation", t));
+      }
     } finally {
       markSending(key, false);
     }

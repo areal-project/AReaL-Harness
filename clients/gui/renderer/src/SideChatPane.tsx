@@ -14,7 +14,7 @@ import { useComposerPrediction } from "./useComposerPrediction.js";
 import { ContextMeter } from "./ContextMeter.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import "./SideChat.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Messages } from "./Messages.js";
 import {
   useComposerPlugins,
@@ -22,6 +22,8 @@ import {
   composerPluginIntent,
 } from "./ComposerPlugins.js";
 import { ConversationComposer } from "./ConversationComposer.js";
+import { composerPending } from "./composerPending.js";
+import { recoveredOutcome, type RecoveryOperation } from "./recoveryPresentation.js";
 import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";
 import { SideChatIcon, MoreOptionsIcon, CloseIcon, StopIcon } from "./interfaceIcons.js";
@@ -183,6 +185,27 @@ export function SideChatPane({
   );
 }
 
+type SideConfigureFlight = {
+  requestId: string;
+  revision?: number;
+  status: "inFlight" | "awaitingProjection" | "unknown";
+  operation?: RecoveryOperation;
+};
+
+const sideConfigureFlights = new Map<string, SideConfigureFlight>();
+const sideConfigureListeners = new Set<() => void>();
+
+function emitSideConfigureFlights() {
+  for (const listener of sideConfigureListeners) listener();
+}
+
+function subscribeSideConfigureFlights(listener: () => void) {
+  sideConfigureListeners.add(listener);
+  return () => {
+    sideConfigureListeners.delete(listener);
+  };
+}
+
 function SideChatEditor({
   project,
   source,
@@ -301,9 +324,85 @@ function SideChatEditor({
     side.conversation.policy?.kind === "sideReadOnlyV1" &&
     side.conversation.origin?.sourceThreadId === source.id;
   const active = validSide && side.turns?.some((turn: Data) => turn.status === "inProgress");
-  const unsettled =
-    !!sideId && project.pending?.some((request: Data) => request.params?.threadId === sideId);
+  // 按讨论身份跨连接代际共享在途与 UNKNOWN 状态，避免重连重挂载后漏掉旧请求的未确认屏障。
+  const configureFlightKey = sideId ? `${project.id}:${sideId}` : "";
+  const configureFlight = useSyncExternalStore(subscribeSideConfigureFlights, () =>
+    configureFlightKey ? sideConfigureFlights.get(configureFlightKey) : undefined,
+  );
+  const unknownConfigureKey = `${owner}:pending-configure`;
+  const unknownConfigureOpKey = `${owner}:pending-configure-op`;
+  const [unknownConfigureId, setUnknownConfigureId] = useState(() =>
+    sideId ? (localStorage.getItem(unknownConfigureKey) ?? "") : "",
+  );
+  const { configuring, pending: pendingUnsettled } = sideId
+    ? composerPending(
+        Array.isArray(project.pending) ? project.pending : [],
+        sideId,
+        configureFlight && configureFlight.status !== "unknown" ? configureFlight.requestId : null,
+      )
+    : { configuring: false, pending: false };
+  const activeUnknownConfigureId =
+    configureFlight?.status === "unknown" ? configureFlight.requestId : unknownConfigureId;
+  const configureBusy = configuring || (!!configureFlight && configureFlight.status !== "unknown");
+  const unsettled = pendingUnsettled || !!activeUnknownConfigureId;
   const config = validSide ? project.configurations?.[sideId] : (draftConfig ?? {});
+  useEffect(() => {
+    if (!configureFlightKey || !configureFlight || configureFlight.status !== "awaitingProjection")
+      return;
+    const pendingEntries = Array.isArray(project.pending) ? project.pending : [];
+    const confirmed =
+      configureFlight.revision === undefined ||
+      (typeof config?.revision === "number" && config.revision > configureFlight.revision);
+    if (
+      confirmed &&
+      !pendingEntries.some((entry: Data) => entry.params?.requestId === configureFlight.requestId)
+    ) {
+      if (sideConfigureFlights.get(configureFlightKey)?.requestId === configureFlight.requestId) {
+        sideConfigureFlights.delete(configureFlightKey);
+        emitSideConfigureFlights();
+      }
+    }
+  }, [configureFlightKey, configureFlight, config?.revision, project.pending]);
+  useEffect(() => {
+    if (!activeUnknownConfigureId || !sideId || pendingUnsettled) return;
+    let operation: RecoveryOperation | undefined =
+      configureFlight?.status === "unknown" ? configureFlight.operation : undefined;
+    if (!operation) {
+      try {
+        operation = JSON.parse(localStorage.getItem(unknownConfigureOpKey) ?? "null") ?? undefined;
+      } catch {}
+    }
+    operation ??= project.outcomes?.[activeUnknownConfigureId]?.operation;
+    const outcome = recoveredOutcome(project, activeUnknownConfigureId, sideId, operation);
+    if (!outcome) return;
+    try {
+      localStorage.removeItem(unknownConfigureKey);
+      localStorage.removeItem(unknownConfigureOpKey);
+    } catch {}
+    if (
+      configureFlightKey &&
+      sideConfigureFlights.get(configureFlightKey)?.requestId === activeUnknownConfigureId
+    ) {
+      sideConfigureFlights.delete(configureFlightKey);
+      emitSideConfigureFlights();
+    }
+    setUnknownConfigureId("");
+    if (outcome.status === "failed" || outcome.accepted === false) {
+      setError(errorText(t, outcome));
+    } else {
+      setError("");
+    }
+  }, [
+    activeUnknownConfigureId,
+    configureFlight,
+    configureFlightKey,
+    sideId,
+    pendingUnsettled,
+    project,
+    unknownConfigureKey,
+    unknownConfigureOpKey,
+    t,
+  ]);
   const sourceStatus =
     !project.state?.connected || !validSide
       ? "来源当前状态未知"
@@ -534,6 +633,7 @@ function SideChatEditor({
       executionBlocked ||
       !question ||
       busy ||
+      configureBusy ||
       pendingId ||
       unsettled ||
       active ||
@@ -613,6 +713,7 @@ function SideChatEditor({
   const configure = async (values: Data) => {
     if (
       busy ||
+      configureBusy ||
       pendingId ||
       unsettled ||
       active ||
@@ -634,22 +735,68 @@ function SideChatEditor({
       setDraftConfig(next);
       return;
     }
-    if (executionBlocked) return;
+    if (executionBlocked || !config || !configureFlightKey) return;
+    if (sideConfigureFlights.has(configureFlightKey)) return;
     const token = workspace.capture(generation);
-    setBusy(true);
+    const activeSideId = sideId;
+    const requestId = crypto.randomUUID();
+    const flightKey = configureFlightKey;
+    sideConfigureFlights.set(flightKey, {
+      requestId,
+      revision: config.revision,
+      status: "inFlight",
+    });
+    emitSideConfigureFlights();
     setError("");
     try {
       await action("configure", {
         projectId: project.id,
-        threadId: sideId,
+        threadId: activeSideId,
+        requestId,
         expectedRevision: config?.revision,
         ...values,
       });
+      const current = sideConfigureFlights.get(flightKey);
+      if (current?.requestId === requestId) {
+        sideConfigureFlights.set(flightKey, { ...current, status: "awaitingProjection" });
+        emitSideConfigureFlights();
+      }
     } catch (cause) {
-      if (mounted.current && workspace.isCurrent(token, generation))
-        setError((cause as Error).message);
-    } finally {
-      if (mounted.current && workspace.isCurrent(token, generation)) setBusy(false);
+      const failure = cause as Error & {
+        submissionUnknown?: boolean;
+        requestId?: string;
+        outcome?: Data;
+      };
+      if (failure.submissionUnknown) {
+        const originalId = failure.requestId ?? requestId;
+        const operation = failure.outcome?.operation as RecoveryOperation | undefined;
+        try {
+          localStorage.setItem(unknownConfigureKey, originalId);
+          if (operation) {
+            localStorage.setItem(unknownConfigureOpKey, JSON.stringify(operation));
+          }
+        } catch {
+          // 存储配额不足时仍必须经共享 store 转为 UNKNOWN，避免永久停留在 inFlight。
+        }
+        // 在途直接转为 UNKNOWN 并通过共享 store 通知已重挂载的同讨论编辑器，避免切走再切回后提前解锁。
+        sideConfigureFlights.set(flightKey, {
+          requestId: originalId,
+          status: "unknown",
+          operation,
+        });
+        emitSideConfigureFlights();
+        if (mounted.current && workspace.isCurrent(token, generation)) {
+          setUnknownConfigureId(originalId);
+        }
+      } else {
+        if (sideConfigureFlights.get(flightKey)?.requestId === requestId) {
+          sideConfigureFlights.delete(flightKey);
+          emitSideConfigureFlights();
+        }
+        if (mounted.current && workspace.isCurrent(token, generation)) {
+          setError(errorText(t, failure));
+        }
+      }
     }
   };
   useEffect(() => {
@@ -950,9 +1097,10 @@ function SideChatEditor({
               data-slot={undefined}
               type="button"
               onClick={() => {
-                void action("reconcile", { projectId: project.id }).catch((cause: Error) =>
-                  setError(errorText(t, cause)),
-                );
+                void action("reconcile", {
+                  projectId: project.id,
+                  ...(activeUnknownConfigureId ? { requestId: activeUnknownConfigureId } : {}),
+                }).catch((cause: Error) => setError(errorText(t, cause)));
               }}
             >
               核对受理状态
@@ -990,9 +1138,8 @@ function SideChatEditor({
             modelDisabled={
               editorDisabled || !!active || (!!sideId && (executionBlocked || !config))
             }
-            onConfigureModel={(values) => {
-              void configure(values);
-            }}
+            modelPending={configureBusy}
+            onConfigureModel={(values) => configure(values)}
             workspacePath={project.root}
             taskId={sideId || null}
             triggerPanelContainer={menuAnchor}
@@ -1044,6 +1191,7 @@ function SideChatEditor({
             composerCatalog={{ entries: [], refresh: () => {} }}
             placeholder={t("chat.composer.placeholder")}
             disabled={editorDisabled}
+            submitPending={configureBusy}
             submitDisabled={disabled || !!active || (!text.trim() && !selection)}
             hasDraftContent={!!selection && !sideId}
             allowSubmitWhenEmpty={!!selection && !sideId}

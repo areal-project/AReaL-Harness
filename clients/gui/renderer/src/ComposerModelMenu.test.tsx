@@ -5,6 +5,8 @@ import { OpenSettingsContext } from "./settings/openSettingsContext.js";
 import {
   ComposerModelMenu,
   composerModelOption,
+  resolveEffortSliderIndex,
+  shouldClearCommittedEffort,
   shouldRestoreComposerFocus,
 } from "./ComposerModelMenu.js";
 
@@ -371,5 +373,139 @@ describe("unavailable model guidance", () => {
     expect(shouldRestoreComposerFocus(trigger, content, triggerChild)).toBe(true);
     expect(shouldRestoreComposerFocus(trigger, content, contentChild)).toBe(true);
     expect(shouldRestoreComposerFocus(trigger, content, externalButton)).toBe(false);
+  });
+
+  it("holds committed effort by value across RPC resolution and option list refreshes", () => {
+    const committed = { model: "p/m1", effort: "high" };
+    const efforts = ["none", "low", "medium", "high", "xhigh"];
+    // RPC 已返回 (committing=false) 但确认投影尚未到达 (pending=true, selectedEffort="xhigh")：必须维持在 high(3)，不弹回 xhigh(4)。
+    expect(
+      shouldClearCommittedEffort({
+        committedEffort: committed,
+        modelValue: "p/m1",
+        selectedEffort: "xhigh",
+        efforts,
+        committing: false,
+        pending: true,
+      }),
+    ).toBe(false);
+    expect(
+      resolveEffortSliderIndex({
+        pointerIndex: null,
+        committedEffort: committed,
+        modelValue: "p/m1",
+        efforts,
+        confirmedIndex: 4,
+      }),
+    ).toBe(3);
+    // 另一窗口在投影到达前将 [low, high] 刷新为 [low, medium, high]：仍解析到 high(2)，不会误显 medium(1)。
+    expect(
+      resolveEffortSliderIndex({
+        pointerIndex: null,
+        committedEffort: committed,
+        modelValue: "p/m1",
+        efforts: ["low", "medium", "high"],
+        confirmedIndex: 0,
+      }),
+    ).toBe(2);
+    // 档位列表不再包含该强度时退回权威索引并清理。
+    expect(
+      resolveEffortSliderIndex({
+        pointerIndex: null,
+        committedEffort: committed,
+        modelValue: "p/m1",
+        efforts: ["low", "medium"],
+        confirmedIndex: 0,
+      }),
+    ).toBe(0);
+    expect(
+      shouldClearCommittedEffort({
+        committedEffort: committed,
+        modelValue: "p/m1",
+        selectedEffort: "low",
+        efforts: ["low", "medium"],
+        committing: true,
+        pending: true,
+      }),
+    ).toBe(true);
+    // 投影到达后清理。
+    expect(
+      shouldClearCommittedEffort({
+        committedEffort: committed,
+        modelValue: "p/m1",
+        selectedEffort: "high",
+        efforts,
+        committing: false,
+        pending: true,
+      }),
+    ).toBe(true);
+    // 保存失败/结束且未变更为目标档位时退回权威索引。
+    expect(
+      shouldClearCommittedEffort({
+        committedEffort: committed,
+        modelValue: "p/m1",
+        selectedEffort: "xhigh",
+        efforts,
+        committing: false,
+        pending: false,
+      }),
+    ).toBe(true);
+    // 切换模型时立即失效。
+    expect(
+      resolveEffortSliderIndex({
+        pointerIndex: null,
+        committedEffort: committed,
+        modelValue: "p/m2",
+        efforts,
+        confirmedIndex: 1,
+      }),
+    ).toBe(1);
+    expect(
+      shouldClearCommittedEffort({
+        committedEffort: committed,
+        modelValue: "p/m2",
+        selectedEffort: "low",
+        efforts,
+        committing: true,
+        pending: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("reserves stable desktop width on effort trigger in normal and Fast modes", () => {
+    const option = composerModelOption({
+      providerId: "terra",
+      modelId: "qwen38-individual-rl-multiview107-r5-s49-mtp",
+      capabilities: {
+        reasoning: true,
+        reasoningEffortOptions: ["none", "low", "medium", "high", "xhigh"],
+      },
+    });
+    const normalMarkup = renderToStaticMarkup(
+      createElement(ComposerModelMenu, {
+        options: [option],
+        value: option.value,
+        effort: "low",
+        onEffortChange: vi.fn(),
+        onChange: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(normalMarkup).toContain("@md/composer:min-w-23");
+    expect(normalMarkup).toContain("@xl/composer:max-w-68 @2xl/composer:max-w-85");
+
+    const fastMarkup = renderToStaticMarkup(
+      createElement(ComposerModelMenu, {
+        options: [option],
+        value: option.value,
+        effort: "low",
+        serviceTier: "fast",
+        onEffortChange: vi.fn(),
+        onChange: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(fastMarkup).toContain("@md/composer:min-w-37");
+    expect(fastMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
   });
 });

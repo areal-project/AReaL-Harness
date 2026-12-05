@@ -1,7 +1,7 @@
 import { TitleTooltip } from "@areal/ui";
 import { Input } from "@areal/ui";
 import { ChevronDown, Zap } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
 import { MenuSelectedIcon } from "./interfaceIcons.js";
@@ -53,6 +53,51 @@ export function shouldRestoreComposerFocus(
   return false;
 }
 
+export function resolveEffortSliderIndex({
+  pointerIndex,
+  committedEffort,
+  modelValue,
+  efforts,
+  confirmedIndex,
+}: {
+  pointerIndex: number | null;
+  committedEffort: { model: string; effort: string } | null;
+  modelValue: string;
+  efforts: readonly string[];
+  confirmedIndex: number;
+}): number {
+  if (pointerIndex !== null) return pointerIndex;
+  if (committedEffort && committedEffort.model === modelValue) {
+    const resolved = efforts.indexOf(committedEffort.effort);
+    if (resolved >= 0) return resolved;
+  }
+  return confirmedIndex;
+}
+
+export function shouldClearCommittedEffort({
+  committedEffort,
+  modelValue,
+  selectedEffort,
+  efforts,
+  committing,
+  pending,
+}: {
+  committedEffort: { model: string; effort: string } | null;
+  modelValue: string;
+  selectedEffort: string | undefined;
+  efforts: readonly string[];
+  committing: boolean;
+  pending: boolean;
+}): boolean {
+  if (!committedEffort) return false;
+  return (
+    committedEffort.model !== modelValue ||
+    selectedEffort === committedEffort.effort ||
+    !efforts.includes(committedEffort.effort) ||
+    (!committing && !pending)
+  );
+}
+
 export function ComposerModelMenu({
   options,
   value,
@@ -86,6 +131,11 @@ export function ComposerModelMenu({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [sliderFocused, setSliderFocused] = useState(false);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
+  const [committedEffort, setCommittedEffort] = useState<{
+    model: string;
+    effort: string;
+  } | null>(null);
+  const [committing, setCommitting] = useState(false);
   const pointerActive = useRef(false);
   const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
@@ -126,7 +176,27 @@ export function ComposerModelMenu({
         : defaultReasoningEfforts;
   const selectedEffort = effort && effort !== "default" ? effort : undefined;
   const index = efforts.findIndex((item) => item === selectedEffort);
-  const sliderIndex = pointerIndex ?? index;
+  const busy = pending || committing;
+  const sliderIndex = resolveEffortSliderIndex({
+    pointerIndex,
+    committedEffort,
+    modelValue: value,
+    efforts,
+    confirmedIndex: index,
+  });
+  useEffect(() => {
+    if (
+      shouldClearCommittedEffort({
+        committedEffort,
+        modelValue: value,
+        selectedEffort,
+        efforts,
+        committing,
+        pending,
+      })
+    )
+      setCommittedEffort(null);
+  }, [committedEffort, value, selectedEffort, efforts, committing, pending]);
   const effortName = (item: string) => {
     return Object.hasOwn(effortMessages, item)
       ? t(effortMessages[item as keyof typeof effortMessages])
@@ -134,13 +204,31 @@ export function ComposerModelMenu({
   };
   const activeProvider = providers.has(provider) ? provider : (providers.keys().next().value ?? "");
   const commitEffort = async (next: number) => {
-    if (disabled || pending || !onEffortChange) return;
-    // 保存期间保持预览位置，不能先退回旧配置再跳到新配置。
-    setPointerIndex(next);
+    const nextEffort = efforts[next];
+    if (disabled || busy || !onEffortChange || !nextEffort) return;
+    // 在 RPC 回执与配置投影到达之间按强度值保留目标位置，避免回弹旧档或档位列表刷新错位。
+    setCommittedEffort({ model: value, effort: nextEffort });
+    setPointerIndex(null);
+    setCommitting(true);
     try {
-      await onEffortChange(efforts[next]);
+      await onEffortChange(nextEffort);
+    } catch {
+      setCommittedEffort(null);
     } finally {
-      setPointerIndex(null);
+      setCommitting(false);
+    }
+  };
+  const commitServiceDefault = async () => {
+    if (disabled || busy || !onEffortChange) return;
+    setCommittedEffort(null);
+    setPointerIndex(null);
+    setCommitting(true);
+    try {
+      await onEffortChange("default");
+    } catch {
+      // 错误由宿主配置回调展示；此处仅结束本地提交态。
+    } finally {
+      setCommitting(false);
     }
   };
   const feedbackIndex = Math.min(
@@ -172,7 +260,7 @@ export function ComposerModelMenu({
               name={radioName}
               value={option.value}
               checked={value === option.value}
-              disabled={disabled || pending}
+              disabled={disabled || busy}
               onClick={() => {
                 if (option.value === value) {
                   onChange(option.value);
@@ -223,7 +311,7 @@ export function ComposerModelMenu({
       <Popover
         open={modelOpen}
         onOpenChange={(next) => {
-          if (next && pending) return;
+          if (next && busy) return;
           setModelOpen(next);
           if (next) {
             setEffortOpen(false);
@@ -244,9 +332,13 @@ export function ComposerModelMenu({
               aria-label={modelTriggerAriaLabel}
               title={modelLabel}
               disabled={disabled}
-              aria-disabled={pending || undefined}
-              aria-busy={pending || undefined}
-              className="min-w-0 max-w-36 @md/composer:max-w-55 @xl/composer:max-w-85 gap-1"
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
+              className={
+                fast
+                  ? "min-w-0 max-w-36 @md/composer:max-w-55 @2xl/composer:max-w-85 gap-1"
+                  : "min-w-0 max-w-36 @md/composer:max-w-55 @xl/composer:max-w-68 @2xl/composer:max-w-85 gap-1"
+              }
               data-testid="composer-model-trigger"
             />
           }
@@ -288,7 +380,7 @@ export function ComposerModelMenu({
                       <TabsTrigger
                         key={providerId}
                         value={providerId}
-                        disabled={disabled || pending}
+                        disabled={disabled || busy}
                         className="min-h-control-lg flex-none"
                       >
                         <span className="whitespace-normal wrap-anywhere text-left">
@@ -352,7 +444,7 @@ export function ComposerModelMenu({
         <Popover
           open={effortOpen}
           onOpenChange={(next) => {
-            if (next && pending) return;
+            if (next && busy) return;
             setEffortOpen(next);
             setHoveredIndex(null);
             setSliderFocused(false);
@@ -370,17 +462,27 @@ export function ComposerModelMenu({
                 aria-label={effortTriggerAriaLabel}
                 title={effortDisplayLabel}
                 disabled={disabled}
-                aria-disabled={pending || undefined}
-                aria-busy={pending || undefined}
-                className="min-w-16 max-w-55 shrink-0 gap-1"
+                aria-disabled={busy || undefined}
+                aria-busy={busy || undefined}
+                className={
+                  fast
+                    ? "min-w-16 @md/composer:min-w-37 max-w-55 shrink-0 gap-1"
+                    : "min-w-16 @md/composer:min-w-23 max-w-55 shrink-0 gap-1"
+                }
               />
             }
           >
-            {fast && <Zap size={14} className="composer-fast-indicator" aria-hidden="true" />}
-            <span className="truncate font-normal text-foreground-subtle">
-              {effortDisplayLabel}
+            <span className="inline-flex min-w-0 flex-1 items-center justify-end gap-1">
+              {fast && <Zap size={14} className="composer-fast-indicator" aria-hidden="true" />}
+              <span className="truncate font-normal text-foreground-subtle">
+                {effortDisplayLabel}
+              </span>
+              <ChevronDown
+                size={14}
+                className="shrink-0 text-foreground-subtle"
+                aria-hidden="true"
+              />
             </span>
-            <ChevronDown size={14} className="shrink-0 text-foreground-subtle" aria-hidden="true" />
           </PopoverTrigger>
           <PopoverContent
             aria-label={t("chat.composer.chooseEffort")}
@@ -410,10 +512,10 @@ export function ComposerModelMenu({
                         className="absolute top-(--spacing-inline) left-(--spacing-inline)"
                         aria-label={fastAction}
                         aria-pressed={fast}
-                        aria-disabled={pending || undefined}
+                        aria-disabled={busy || undefined}
                         disabled={disabled}
                         onClick={() => {
-                          if (!pending) void onServiceTierChange(fast ? "default" : "fast");
+                          if (!busy) void onServiceTierChange(fast ? "default" : "fast");
                         }}
                       />
                     }
@@ -461,10 +563,10 @@ export function ComposerModelMenu({
                             data-slot={undefined}
                             type="range"
                             disabled={disabled}
-                            aria-disabled={pending || undefined}
+                            aria-disabled={busy || undefined}
                             onKeyDown={(event) => {
                               if (
-                                pending &&
+                                busy &&
                                 [
                                   "ArrowLeft",
                                   "ArrowRight",
@@ -492,12 +594,12 @@ export function ComposerModelMenu({
                               pointerActive.current = false;
                             }}
                             onPointerDown={(event) => {
-                              if (pending) {
+                              if (busy) {
                                 event.preventDefault();
                                 return;
                               }
                               pointerActive.current = true;
-                              setPointerIndex(index);
+                              setPointerIndex(sliderIndex >= 0 ? sliderIndex : index);
                               event.currentTarget.setPointerCapture(event.pointerId);
                             }}
                             onPointerUp={(event) => {
@@ -530,11 +632,16 @@ export function ComposerModelMenu({
                             }}
                             onPointerLeave={() => setHoveredIndex(null)}
                             onChange={(event) => {
-                              if (pending) return;
+                              if (busy) return;
                               const next = Number(event.target.value);
-                              setHoveredIndex(next);
-                              if (pointerActive.current) setPointerIndex(next);
-                              else void commitEffort(next);
+                              if (pointerActive.current) {
+                                setHoveredIndex(next);
+                                setPointerIndex(next);
+                              } else {
+                                // 键盘变更不写入静态悬停索引，让提示始终跟随按值解析的 sliderIndex。
+                                setHoveredIndex(null);
+                                void commitEffort(next);
+                              }
                             }}
                           />
                         }
@@ -556,7 +663,7 @@ export function ComposerModelMenu({
                               <Button
                                 type="button"
                                 disabled={disabled}
-                                aria-disabled={pending || undefined}
+                                aria-disabled={busy || undefined}
                                 variant="ghost"
                                 size="icon"
                                 shape="pill"
@@ -581,10 +688,10 @@ export function ComposerModelMenu({
                 type="button"
                 variant="ghost"
                 disabled={disabled}
-                aria-disabled={pending || undefined}
+                aria-disabled={busy || undefined}
                 aria-pressed={effort === "default"}
                 onClick={() => {
-                  if (!pending) void onEffortChange("default");
+                  void commitServiceDefault();
                 }}
               >
                 {t("chat.composer.serviceDefault")}

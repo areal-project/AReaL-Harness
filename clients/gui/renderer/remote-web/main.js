@@ -1218,7 +1218,11 @@ function renderGUI() {
   if (!remoteUI) return;
   const state = detail?.snapshot,
     command = state && commandState.commands.get(commandKey(state.threadId)),
-    stop = lastStop();
+    stop = lastStop(),
+    configuring =
+      command?.method === "session.control" &&
+      command?.params?.operation === "configure" &&
+      command?.admissionState === "pending";
   remoteUI.render({
     sessionOpen: !!detailTarget,
     connected: document.body.dataset.connection === "connected",
@@ -1233,7 +1237,9 @@ function renderGUI() {
     canSubmit: !!request && !!connectionIdentity?.capabilities?.includes("submit"),
     canInterrupt: !!connectionIdentity?.capabilities?.includes("interrupt"),
     canReview: !!connectionIdentity?.capabilities?.includes("review"),
-    blocked: !!commandState.unresolved(command) || !!commandState.unresolved(stop),
+    blocked:
+      (!!commandState.unresolved(command) && !configuring) || !!commandState.unresolved(stop),
+    configuring,
     sendDisabled: sendButton.disabled,
     stopDisabled: stopButton.disabled,
     notice: state
