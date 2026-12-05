@@ -21,7 +21,7 @@ export interface WindowControllerOptions {
   preloadPath?: string;
   /** 仅非打包开发态允许接入本机回环 HMR 服务，默认固定为 areal-ui://app/。 */
   rendererUrl?: string;
-  /** 启动兜底超时毫秒数，默认 5000ms（测试可注入更短值验证提交后未 present-ready 的兜底行为）。 */
+  /** 启动兜底超时毫秒数，默认 15000ms（测试可注入更短值验证提交后未 present-ready 的兜底行为）。 */
   startupFallbackMs?: number;
   isQuitting: () => boolean;
   isExitReady: () => boolean;
@@ -42,7 +42,7 @@ export interface WindowControllerOptions {
 export function createWindowController(options: WindowControllerOptions) {
   const preloadPath = options.preloadPath ?? join(__dirname, "..", "preload.cjs");
   const rendererUrl = options.rendererUrl ?? "areal-ui://app/";
-  const startupFallbackMs = options.startupFallbackMs ?? 5_000;
+  const startupFallbackMs = options.startupFallbackMs ?? 15_000;
   const trustedRendererUrl = (url: string | undefined) =>
     Boolean(url && url.startsWith(rendererUrl));
   let window: BrowserWindow | undefined;
@@ -192,12 +192,14 @@ export function createWindowController(options: WindowControllerOptions) {
       return Promise.resolve(false);
     }
     clearStartupFallbackTimer();
-    options.diagnostics.record({
-      type: "operation",
-      name: "startup-fallback",
-      outcome: "failed",
-      code: reason,
-    });
+    if (reason !== "DID_FAIL_LOAD" && reason !== "PRELOAD_ERROR") {
+      options.diagnostics.record({
+        type: "operation",
+        name: "startup-degraded",
+        outcome: "failed",
+        code: reason,
+      });
+    }
     // 只有收到明确的 present-ready（应用首帧或 main.tsx 恢复页已挂载）才展示主文档；
     // 任何未发出 present-ready 的超时一律切入 Main 离线恢复页，避免把空白未挂载壳展示给用户。
     const recoveryUrl = buildOfflineRecoveryDataUrl(reason, expectedGeneration);
@@ -443,7 +445,7 @@ export function createWindowController(options: WindowControllerOptions) {
         resetRendererState(owner);
         if (url !== pendingRecoveryUrl && url !== committedRecoveryUrl) {
           committedRecoveryUrl = null;
-          // 首次可信主文档提交（尚未 present-ready）期间必须保留 5s 启动兜底定时器，
+          // 首次可信主文档提交（尚未 present-ready）期间必须保留启动兜底定时器，
           // 防止主文档绘制后脚本卡死导致窗口永远隐藏。
           if (!trustedRendererUrl(url) || startupPresentation === "presented") {
             invalidatePendingNavigation();

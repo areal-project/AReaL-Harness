@@ -56,28 +56,30 @@ export function useStartupPresentation(
   useEffect(() => {
     if (!themeReady || presented.current) return;
     let active = true,
-      frame = 0;
-    // 避免系统字体加载异常拖慢首帧展示，最多等待 150ms。
+      frame = 0,
+      fallback = 0;
+    const finish = () => {
+      if (!active || presented.current) return;
+      presented.current = true;
+      window.clearTimeout(fallback);
+      cancelAnimationFrame(frame);
+      markRendererStartup("present_ready");
+      setShellReady(true);
+      void services.presentReady?.().catch(() => {});
+    };
+    // 隐藏桌面窗口（show: false）在首轮绘制后可能暂停 rAF，用 50ms 兜底防死锁。
     void Promise.race([
       document.fonts.ready,
-      new Promise<void>((resolve) => {
-        window.setTimeout(resolve, 150);
-      }),
+      new Promise<void>((r) => window.setTimeout(r, 150)),
     ]).then(() => {
       if (!active) return;
       markRendererStartup("fonts_ready");
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => {
-          if (!active) return;
-          presented.current = true;
-          markRendererStartup("present_ready");
-          setShellReady(true);
-          void services.presentReady?.().catch(() => {});
-        });
-      });
+      fallback = window.setTimeout(finish, 50);
+      frame = requestAnimationFrame(() => (frame = requestAnimationFrame(finish)));
     });
     return () => {
       active = false;
+      window.clearTimeout(fallback);
       cancelAnimationFrame(frame);
     };
   }, [themeReady, services]);

@@ -77,3 +77,42 @@ it("isolates the workbench and pauses startup until approval, including after ex
   expect(approved).not.toContain("inert");
   expect(approved).not.toContain("browser-host-auth-status");
 });
+
+it("signals presentReady via bounded timer when hidden-window rAF is paused", async () => {
+  vi.useFakeTimers();
+  const rafCallbacks: FrameRequestCallback[] = [];
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("document", { fonts: { ready: Promise.resolve() } });
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    rafCallbacks.push(cb);
+    return rafCallbacks.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const presentReady = vi.fn().mockResolvedValue(undefined);
+  function ReadyProbe() {
+    useStartupPresentation(
+      { presentReady } as unknown as PlatformServices,
+      {
+        themeReady: true,
+        startupReady: true,
+        restorationFailed: false,
+        projectFailureReady: false,
+      },
+      undefined,
+      { projectId: "", threadId: "", connectionGeneration: 0 },
+    );
+    return <output>Ready</output>;
+  }
+  renderToStaticMarkup(<ReadyProbe />);
+  const cleanup = effects.splice(0).map((effect) => effect());
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(presentReady).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(55);
+  expect(presentReady).toHaveBeenCalledTimes(1);
+  // 后续窗口可见后迟到的 rAF 不得重复派发 presentReady。
+  for (const cb of rafCallbacks.splice(0)) cb(16);
+  for (const cb of rafCallbacks.splice(0)) cb(32);
+  expect(presentReady).toHaveBeenCalledTimes(1);
+  for (const dispose of cleanup) dispose?.();
+});

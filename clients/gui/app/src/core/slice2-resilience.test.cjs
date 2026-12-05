@@ -540,9 +540,16 @@ test("window-controller keeps startup fallback timer alive across initial truste
   }
   HangingWindow.getAllWindows = () => [];
 
+  /** @type {Array<Record<string, unknown>>} */
+  const recordedDiagnostics = [];
   const controller = createWindowController({
     BrowserWindow: /** @type {any} */ (HangingWindow),
-    diagnostics: /** @type {any} */ ({ record() {} }),
+    diagnostics: /** @type {any} */ ({
+      /** @param {Record<string, unknown>} event */
+      record(event) {
+        recordedDiagnostics.push(event);
+      },
+    }),
     sendDesktopEvent() {},
     rendererUrl: "areal-ui://app/",
     startupFallbackMs: 40,
@@ -558,6 +565,15 @@ test("window-controller keeps startup fallback timer alive across initial truste
   assert.equal(shownCount, 1);
   assert.equal(controller.isStartupPresented(), true);
   assert.ok(loadedUrls.some((u) => u.startsWith("data:text/html")));
+  assert.ok(
+    recordedDiagnostics.some(
+      (event) =>
+        event.type === "operation" &&
+        event.name === "startup-degraded" &&
+        event.outcome === "failed" &&
+        event.code === "STARTUP_PRESENT_TIMEOUT",
+    ),
+  );
 
   // 可信主文档也可通过 areal-recovery://safe-mode 触发安全模式重载（不依赖 localStorage 写入）。
   await win.loadURL("areal-ui://app/");
