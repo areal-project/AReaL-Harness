@@ -18,7 +18,7 @@ import {
   readFixtureHost,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
-import { respondToSessionName } from "./model-fixture.mjs";
+import { respondToPromptPrediction, respondToSessionName } from "./model-fixture.mjs";
 import {
   captureSmokeFailure,
   resizeConversation,
@@ -177,20 +177,8 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw);
   if (respondToSessionName(body, res)) return;
-  if (
-    body.messages?.some(
-      (message) =>
-        message.role === "system" &&
-        typeof message.content === "string" &&
-        message.content.startsWith("Predict the next user prompt from the conversation data."),
-    )
-  ) {
-    assert.ok(!body.tools?.length, "prompt prediction must not receive conversation tools");
+  if (respondToPromptPrediction(body, res)) {
     predictionRequests++;
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
-    res.end(
-      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-    );
     return;
   }
   received.push(body);
