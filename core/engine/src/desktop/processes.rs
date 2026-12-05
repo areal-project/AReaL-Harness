@@ -436,7 +436,7 @@ impl Engine {
             // 交互式 TTY 的击键与窗口尺寸变化属于瞬时流 I/O，不复制并落盘整份 Thread JSON，也不受 256 条非交互日志上限约束。
             if matches!(action.as_str(), "write" | "resize") && engine.desktop.is_tty_process(&id) {
                 if process.state == "closed" || process.cleanup_confirmed {
-                    return Err(Error::Conflict);
+                    return Err(Error::Rejected(Box::new(Error::Conflict)));
                 }
                 let result = match action.as_str() {
                     "write" => {
@@ -471,7 +471,17 @@ impl Engine {
                 };
                 return result
                     .map(|_| json!({"accepted":true,"operationId":operation_id}))
-                    .map_err(invalid);
+                    .map_err(|error| match error.code {
+                        rt::ErrorCode::InvalidArgument
+                        | rt::ErrorCode::Unsupported
+                        | rt::ErrorCode::NotFound
+                        | rt::ErrorCode::ScopeClosed
+                        | rt::ErrorCode::StaleHandle
+                        | rt::ErrorCode::ResourceExhausted => {
+                            Error::Rejected(Box::new(invalid(error)))
+                        }
+                        _ => invalid(error),
+                    });
             }
             let hash = digest(&json!({"id":id,"action":action,"arguments":args}))?;
             {

@@ -26110,6 +26110,19 @@
             "models"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "storageReset": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "storageReset"
+          ],
+          "additionalProperties": false
         }
       ]
     },

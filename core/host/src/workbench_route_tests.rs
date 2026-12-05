@@ -1709,6 +1709,20 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         let request = json!({"method":"providers.command","commandId":reset_cmd,"params":{
             "sourceId":source,"operation":"resetStorage","expectedRevision":revision}});
         let scope = format!("workbench-{}",storage::digest(b"web:fixture"));
+        let plan_directory = host.home.join("host/vault-resets").join(&scope);
+        storage::private_dir(&plan_directory).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&plan_directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut preflight = request.clone();
+        let preflight_id = uuid::Uuid::new_v4().to_string();
+        preflight["commandId"] = json!(preflight_id);
+        for result in [backend_command(&host,"web:fixture",&preflight).await,
+            backend_receipt(&host,"web:fixture",&preflight_id).map(Option::unwrap)] {
+            assert_eq!(result.unwrap_err().downcast_ref::<crate::wire::Error>().unwrap().code, "PROVIDER_CREDENTIAL_UNAVAILABLE");
+        }
+        assert!(!plan_directory.join(format!("{preflight_id}.json")).exists());
+        assert!(entry.is_file());
+        std::fs::set_permissions(&plan_directory, std::fs::Permissions::from_mode(0o700)).unwrap();
         let blocked = host.home.join("host/vault-archived").join(scope).join(&reset_cmd).join(entry.file_name().unwrap());
         storage::private_dir(&blocked).unwrap();
         let partial = backend_command(&host,"web:fixture",&request).await.unwrap();
@@ -1722,11 +1736,26 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
             assert_eq!(response.unwrap_err().downcast_ref::<crate::wire::Error>().unwrap().code, "RESOURCE_BUSY");
         }
         assert!(entry.is_file());
+        // 让归档后的目录投影读取失败，检验原凭据重置仍能独立结算。
+        let projects = super::super::library_store::source_home(&host, &source).unwrap().join("projects.json");
+        let original_projects = storage::read_bytes(&projects).unwrap();
+        storage::write_bytes(&projects, b"{").unwrap();
+        assert!(backend_read(&host,"web:fixture",&list).await.is_err());
         let reset = backend_command(&host,"web:fixture",&request).await.unwrap();
         assert_eq!(reset["submissionUnknown"],false);
         assert!(blocked.is_file());
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reset);
-        assert_eq!(reset["receipt"]["data"][0]["id"], provider_id);
+        assert_eq!(reset["receipt"], json!({"storageReset":true}));
+        let recorded = backend_receipt(&host,"web:fixture",&reset_cmd).unwrap().unwrap();
+        assert_eq!(recorded["submissionUnknown"], false);
+        assert_eq!(recorded["receipt"], reset["receipt"]);
+        if let Some(bytes) = original_projects {
+            storage::write_bytes(&projects, &bytes).unwrap();
+        } else {
+            std::fs::remove_file(&projects).unwrap();
+        }
+        assert_eq!(backend_read(&host,"web:fixture",&list).await.unwrap()["data"][0]["id"], provider_id);
+        assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reset);
         assert!(host.migration.vault.provider_references(&source).unwrap().is_empty());
     }).await;
 }
@@ -3012,6 +3041,19 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
                         process_receipt=json!({"requestId":q["params"]["requestId"],"method":"areal/process/start","threadId":"terminal-thread","identity":"terminal-store","digest":storage::digest(&serde_json::to_vec(&params).unwrap()),"status":"completed","operation":{"requestId":q["params"]["requestId"],"method":"areal/process/start","target":{"kind":"thread","threadId":"terminal-thread"}},"result":result});
                         result
                     },
+                    "areal/process/resize"=>{
+                        if q["params"]["cols"] == 0 {
+                            let error=json!({"code":-32602,"message":"invalid size","data":{"outcome":{"kind":"rejected"}}});
+                            socket.send(Message::Text(json!({"jsonrpc":"2.0","id":q["id"],"error":error}).to_string().into())).await.unwrap();
+                            continue;
+                        }
+                        assert_eq!(q["params"]["cols"],80);
+                        json!({"accepted":true,"operationId":"resize-original"})
+                    },
+                    "areal/process/write"=>{
+                        assert_eq!(q["params"]["dataBase64"],"YQ==");
+                        break;
+                    },
                     "areal/process/list"=>json!({"data":[{"id":"native-process","processId":41,"argv":["/bin/sh"],"inputs":[],"cleanupConfirmed":false}]}),
                     "areal/process/get"=>json!({"id":"native-process","processId":41,"argv":["/bin/sh"],"cleanupConfirmed":false}),
                     "areal/request/read"=>{assert_eq!(q["params"]["threadId"],"terminal-thread");json!({"data":if process_receipt["requestId"]==q["params"]["requestId"] {vec![process_receipt.clone()]}else{vec![]}})},
@@ -3029,6 +3071,12 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
         assert_eq!(original["confirmed"],true);assert_eq!(original["result"]["id"],"native-process");
         assert_eq!(command(json!({"operation":"process","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true})).await.unwrap()["id"],"native-process");
         assert_eq!(calls.borrow().iter().filter(|call|call["method"]=="areal/process/start").count(),1);
+        assert_eq!(command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":80,"rows":24})).await.unwrap()["accepted"],true);
+        let rejected = command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":0,"rows":24})).await.unwrap_err();
+        assert_eq!(rejected.downcast_ref::<crate::wire::Error>().unwrap().code, "COMMAND_FAILED");
+        let lost = command(json!({"operation":"processWrite","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"dataBase64":"YQ=="})).await.unwrap_err();
+        assert_eq!(lost.to_string(), "SUBMISSION_UNKNOWN");
+        assert_eq!(calls.borrow().iter().filter(|call|call["method"]=="areal/process/write").count(),1);
         host.schedules.connections.frontend_disconnect("terminal-main");
         assert!(command(json!({"operation":"process","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true})).await.is_err());
         core.await.unwrap();

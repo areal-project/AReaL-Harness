@@ -152,7 +152,9 @@ export function ModelSettings({
         setPendingReset(readPendingReset());
       };
       try {
-        state.accept(await api({ operation: "resetStorage", ...identity }));
+        const result = await api({ operation: "resetStorage", ...identity });
+        // 仅归档已确认时先清除旧目录，随后独立刷新凭据状态。
+        state.accept("storageReset" in result ? undefined : result);
       } catch (cause) {
         // 续跑未送达时，原命令的结果仍然未知。
         const resumeUnavailable = original && RESET_CONNECTION_ERRORS.has(errorCode(cause) ?? "");

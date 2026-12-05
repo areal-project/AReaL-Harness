@@ -961,6 +961,34 @@ async fn workbench_forwards_toolset_replacements_and_denies_observer_and_termina
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn terminal_input_returns_only_its_original_ack_after_a_generation_change() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let original = service(&host, format!("ws://{}", listener.local_addr().unwrap()));
+        let replacing = host.clone();
+        let endpoint = tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_hdr_async(stream, ScheduleHeaders).await.unwrap();
+            let initialize = receive(&mut socket).await;
+            send(&mut socket, json!({"id":initialize["id"],"result":{}})).await;
+            let input = receive(&mut socket).await;
+            assert_eq!(input["method"], "areal/process/write");
+            replacing.slots.borrow_mut().get_mut("project").unwrap().service.as_mut().unwrap().identity.generation = "second".into();
+            send(&mut socket, json!({"id":input["id"],"result":{"accepted":true,"operationId":"original-input","projection":"old"}})).await;
+        });
+        let connection = connect(host.clone(), "project", original).await.unwrap();
+        let connections = &host.schedules.connections;
+        connections.sessions.borrow_mut().insert("project".into(), connection);
+        let reply = connections.terminal_input(&host,"project",None,"areal/process/write",json!({"dataBase64":"YQ=="})).await.unwrap();
+        assert_eq!(reply, json!({"accepted":true,"operationId":"original-input"}));
+        assert!(connections.terminal_input(&host,"project",None,"areal/process/write",json!({"dataBase64":"Yg=="})).await.is_err());
+        endpoint.await.unwrap();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn terminal_detach_closes_only_its_original_core_socket() {
     tokio::task::LocalSet::new()
         .run_until(async {

@@ -360,9 +360,9 @@ impl Vault {
                     if plan.slots.is_empty() && plan.entries.is_empty() {
                         return Ok(0);
                     }
-                    durable_directory(&worker.home.join("host"), path.parent().unwrap())
-                        .map_err(|_| unknown())?;
-                    storage::write(&path, &plan).map_err(|_| unknown())?;
+                    // 归档在清单写入之后才开始。调用方按清单是否落盘区分确定失败与待续跑。
+                    durable_directory(&worker.home.join("host"), path.parent().unwrap())?;
+                    storage::write(&path, &plan)?;
                     plan
                 }
             };

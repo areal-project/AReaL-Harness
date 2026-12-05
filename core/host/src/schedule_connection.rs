@@ -628,6 +628,10 @@ impl Connections {
         })?
     }
 }
+fn terminal_input_unconfirmed() -> anyhow::Error {
+    anyhow::anyhow!("SUBMISSION_UNKNOWN")
+}
+
 fn unavailable() -> anyhow::Error {
     error(
         "scheduleHostUnavailable",
@@ -1166,10 +1170,10 @@ impl CoreSession {
             session: self,
             id: id.clone(),
         };
-        tokio::time::timeout(Duration::from_secs(62), async {
-            self.outgoing
-                .try_send(json!({"id":id,"method":method,"params":params}))
-                .map_err(|_| unavailable())?;
+        self.outgoing
+            .try_send(json!({"id":id,"method":method,"params":params}))
+            .map_err(|_| unavailable())?;
+        let result = tokio::time::timeout(Duration::from_secs(62), async {
             receiver.await.map_err(|_| unavailable())?
         })
         .await
@@ -1185,7 +1189,18 @@ impl CoreSession {
             } else {
                 unavailable()
             }
-        })?
+        })
+        .and_then(|result| result);
+        // 击键和调整窗口没有持久回执；入队后只有原 Core 响应能证明结果。
+        result.map_err(|error| {
+            if matches!(method, "areal/process/write" | "areal/process/resize")
+                && !error.is::<RpcFailure>()
+            {
+                terminal_input_unconfirmed()
+            } else {
+                error
+            }
+        })
     }
 }
 struct Pending<'a> {

@@ -1261,7 +1261,7 @@ fn command_admission_guard_cancels_pre_dispatch_and_marks_post_dispatch_unknown(
     assert!(ledger.lock().unwrap().admit("cmd-pre").unwrap().is_none());
     ledger.lock().unwrap().cancel_before_side_effect("cmd-pre");
 
-    // 已进入派发阶段后 drop：必须落定 submissionUnknown，防止重试盲目重放。
+    // 派发后任务被取消，重试只能收到原回执。
     assert!(ledger.lock().unwrap().admit("cmd-post").unwrap().is_none());
     {
         let guard = super::CommandAdmissionGuard::new(ledger.clone(), "cmd-post".into());
@@ -1314,7 +1314,7 @@ async fn pre_dispatch_auth_config_failure_allows_same_command_id_retry() {
         "username": "alice",
         "password": "secret123"
     });
-    // 网关未配置：在发送任何 HTTP 请求前失败，绝不可把 cmd-login-retry 落成 submissionUnknown。
+    // 网关未配置时请求尚未发送，修正配置后可继续使用同一命令 ID。
     let first_err = service
         .execute_command_with_id("cmd-login-retry", &params)
         .await
@@ -1334,6 +1334,26 @@ async fn pre_dispatch_auth_config_failure_allows_same_command_id_retry() {
     assert_eq!(retried["commandId"], "cmd-login-retry");
     assert_eq!(retried["receipt"]["ok"], true);
     server_task.abort();
+}
+
+#[tokio::test]
+async fn incomplete_login_response_returns_the_original_unknown_receipt_immediately() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = MockGatewayState::new(None);
+    gateway.valid_session_token.lock().unwrap().clear();
+    let (url, server) = start_mock_gateway(gateway).await;
+    let store = GatewayConfigStore::with_gateway_urls(root.path(), Some(url), None);
+    let service = BotGatewayService::load(store).unwrap();
+    let params = json!({"operation":"login","username":"alice","password":"secret123"});
+    let id = "cmd-incomplete-login";
+    let first = service.execute_command_with_id(id, &params).await.unwrap();
+    assert_eq!(first["admissionState"], "unknown");
+    assert_eq!(service.settled_command(id), Some(first.clone()));
+    server.abort();
+    assert_eq!(
+        service.execute_command_with_id(id, &params).await.unwrap(),
+        first
+    );
 }
 
 #[tokio::test]

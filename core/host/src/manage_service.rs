@@ -2724,7 +2724,11 @@ impl ManageService {
 
         // 交互式终端击键与窗口尺寸变化无需落盘 Host journal，也不需要触发全客户端 host.changed 广播。
         if matches!(operation, "processWrite" | "processResize") {
-            return shared_rpc(host, &scope.canonical_id, method, wire).await;
+            return host
+                .schedules
+                .connections
+                .terminal_input(host, &scope.canonical_id, None, method, wire)
+                .await;
         }
 
         let remember_outcome =
@@ -3055,29 +3059,11 @@ impl ManageService {
         }
         // 交互式终端击键与窗口尺寸变化直接经连接租约转发给 Core，跳过两次 Host journal 落盘与广播。
         if matches!(operation, "processWrite" | "processResize") {
-            let response = host
+            return host
                 .schedules
                 .connections
-                .workbench_request(host, &scope.canonical_id, lease, method, params)
-                .await?;
-            if let Some(error) = response.get("error") {
-                if matches!(
-                    error["data"]["outcome"]["kind"].as_str(),
-                    Some("rejected" | "noMutation")
-                ) {
-                    return Err(crate::wire::error(
-                        "COMMAND_FAILED",
-                        error["message"]
-                            .as_str()
-                            .unwrap_or("Core rejected terminal operation")
-                            .chars()
-                            .take(512)
-                            .collect::<String>(),
-                    ));
-                }
-                anyhow::bail!("SUBMISSION_UNKNOWN");
-            }
-            return response.get("result").cloned().context("INVALID_RESPONSE");
+                .terminal_input(host, &scope.canonical_id, Some(lease), method, params)
+                .await;
         }
         let response = workbench_submissions::submit(
             host,

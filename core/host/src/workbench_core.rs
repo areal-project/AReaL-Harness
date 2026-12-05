@@ -446,6 +446,73 @@ impl Connections {
         )
     }
 
+    pub(crate) async fn terminal_input(
+        &self,
+        host: &Host,
+        project: &str,
+        lease: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        ensure!(
+            matches!(method, "areal/process/write" | "areal/process/resize"),
+            "INVALID_PARAMS"
+        );
+        let session = if let Some(lease) = lease {
+            self.workbench_validate(host, project, lease, method, &params)?;
+            self.workbench_session(host, project, lease)?
+        } else {
+            let session = self
+                .sessions
+                .borrow()
+                .get(project)
+                .cloned()
+                .ok_or_else(unavailable)?;
+            ensure!(session.shared_current(host), unavailable());
+            session
+        };
+        // 原连接上的 RPC ID 唯一绑定这次输入；即使随后断开，也只返回这次确认，不更新投影。
+        match session.request_owned(method, params, lease.is_some()).await {
+            Ok(reply) => {
+                let receipt: areal_protocol::host::WorkbenchManagedProcessWriteReceipt =
+                    serde_json::from_value(reply.value)
+                        .map_err(|_| terminal_input_unconfirmed())?;
+                ensure!(
+                    receipt.accepted && !receipt.operation_id.is_empty(),
+                    terminal_input_unconfirmed()
+                );
+                Ok(json!({"accepted":true,"operationId":receipt.operation_id}))
+            }
+            Err(cause) => {
+                let Some(reply) = cause.downcast_ref::<RpcFailure>() else {
+                    return Err(cause);
+                };
+                let error: areal_protocol::RpcError = serde_json::from_value(reply.0.clone())
+                    .map_err(|_| terminal_input_unconfirmed())?;
+                let outcome = error.data.and_then(|data| {
+                    serde_json::from_value::<areal_protocol::desktop::FailureOutcome>(
+                        data["outcome"].clone(),
+                    )
+                    .ok()
+                });
+                if matches!(
+                    outcome,
+                    Some(
+                        areal_protocol::desktop::FailureOutcome::Rejected
+                            | areal_protocol::desktop::FailureOutcome::NoMutation
+                    )
+                ) {
+                    Err(crate::wire::error(
+                        "COMMAND_FAILED",
+                        error.message.chars().take(512).collect::<String>(),
+                    ))
+                } else {
+                    Err(terminal_input_unconfirmed())
+                }
+            }
+        }
+    }
+
     pub(crate) async fn workbench_request(
         &self,
         host: &Host,

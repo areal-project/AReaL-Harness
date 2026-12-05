@@ -9,6 +9,7 @@ const credential = vi.hoisted(() => ({
   application: "applied",
   revision: "revision-A",
   refresh: vi.fn(),
+  accept: vi.fn(),
   probe: undefined as (() => void) | undefined,
   recheck: undefined as (() => void) | undefined,
   reset: undefined as (() => void) | undefined,
@@ -107,7 +108,7 @@ vi.mock("./common.js", async (importOriginal) => {
       loading: false,
       refresh: credential.refresh,
       refreshWith: (loader: () => Promise<unknown>) => loader(),
-      accept: vi.fn(),
+      accept: credential.accept,
     }),
   };
 });
@@ -170,7 +171,7 @@ describe("locked provider credential", () => {
     );
   });
 
-  it.each(["success", "rejection", "success after reconnect"])(
+  it.each(["success", "success without catalog", "rejection", "success after reconnect"])(
     "resumes the stored reset after remount until %s",
     async (outcome) => {
       credential.error = "storageMissing";
@@ -198,7 +199,10 @@ describe("locked provider credential", () => {
         action.mockRejectedValueOnce(
           Object.assign(new Error("changed"), { code: "TARGET_CHANGED" }),
         );
-      else action.mockResolvedValueOnce({ data: [] });
+      else
+        action.mockResolvedValueOnce(
+          outcome === "success without catalog" ? { storageReset: true } : { data: [] },
+        );
       const render = () => {
         credential.booleanHook = 0;
         credential.selected = false;
@@ -234,6 +238,8 @@ describe("locked provider credential", () => {
       await vi.waitFor(() => expect(storage.has(key)).toBe(false));
       expect(action.mock.calls[1]).toEqual(action.mock.calls[0]);
       expect(render()).not.toContain("settings.modelSettings.resumeResetStorage");
+      if (outcome === "success without catalog")
+        expect(credential.accept).toHaveBeenCalledWith(undefined);
     },
   );
 

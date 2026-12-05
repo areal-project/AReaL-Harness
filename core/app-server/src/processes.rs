@@ -117,8 +117,9 @@ pub(crate) async fn dispatch(
                 _ => p.data_base64.is_none() && p.cols.is_none() && p.rows.is_none(),
             };
             if !valid {
-                return Err(RpcError::invalid(
-                    "process control fields do not match operation",
+                return Err(rejected(
+                    RpcError::invalid("process control fields do not match operation"),
+                    "INVALID_REQUEST",
                 ));
             }
             engine

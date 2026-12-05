@@ -452,6 +452,11 @@ test("only resetStorage accepts a caller-supplied provider command ID", () => {
   const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
   const reset = { operation: "resetStorage", expectedRevision: "revision-A" };
   const commandId = "df150392-1a00-46eb-98db-646ed7b704ad";
+  assert.doesNotThrow(() => validateCommandResponse("providers", reset, { storageReset: true }));
+  assert.throws(() => validateCommandResponse("providers", reset, { storageReset: false }));
+  assert.throws(() =>
+    validateCommandResponse("providers", { operation: "list" }, { storageReset: true }),
+  );
   assert.doesNotThrow(() => readCommandInvocation("providers", reset));
   assert.doesNotThrow(() => readCommandInvocation("providers", { ...reset, commandId }));
   for (const invalid of [

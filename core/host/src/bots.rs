@@ -154,26 +154,11 @@ impl CommandAdmissionGuard {
             .settle(&self.command_id, envelope);
     }
 
-    fn finish_error(mut self) {
-        self.settled = true;
-        if self.dispatched.load(Ordering::Acquire) {
-            let envelope = command_envelope(
-                &self.command_id,
-                unknown_transport_receipt(
-                    "命令等待远端响应期间发生异常，结果未知，请核对当前状态".into(),
-                    Some("command_interrupted"),
-                ),
-            );
-            self.ledger
-                .lock()
-                .unwrap()
-                .settle(&self.command_id, envelope);
-        } else {
-            self.ledger
-                .lock()
-                .unwrap()
-                .cancel_before_side_effect(&self.command_id);
-        }
+    fn interrupted_receipt(&self) -> Value {
+        unknown_transport_receipt(
+            "命令已开始执行，未取得完整回执，请核对当前状态".into(),
+            Some("command_interrupted"),
+        )
     }
 }
 
@@ -184,13 +169,7 @@ impl Drop for CommandAdmissionGuard {
         }
         if let Ok(mut ledger) = self.ledger.lock() {
             if self.dispatched.load(Ordering::Acquire) {
-                let envelope = command_envelope(
-                    &self.command_id,
-                    unknown_transport_receipt(
-                        "命令在等待远端响应前被中断，结果未知，请核对当前状态".into(),
-                        Some("command_interrupted"),
-                    ),
-                );
+                let envelope = command_envelope(&self.command_id, self.interrupted_receipt());
                 ledger.settle(&self.command_id, envelope);
             } else {
                 ledger.cancel_before_side_effect(&self.command_id);
@@ -583,8 +562,7 @@ impl BotGatewayService {
             "/api/v1/auth/login"
         };
 
-        // 先在本地完成 URL/Header/请求体构造，确认无本地构造错误后再标记已派发，
-        // 避免磁盘损坏 token（如含换行符）导致本地 header 构造失败却误落为 submissionUnknown。
+        // 请求头构造可能因凭据含换行而失败；在真正开始发送前，同一命令仍可安全重试。
         let built = self.http.build_request(
             Method::POST,
             &base_url,
@@ -950,17 +928,15 @@ impl BotGatewayService {
         let admission =
             CommandAdmissionGuard::new(self.command_ledger.clone(), command_id.to_owned());
         let dispatched = admission.dispatched.clone();
-        match dispatch_tracked(self, "bots.command", params, Some(&dispatched)).await {
-            Ok(receipt) => {
-                let envelope = command_envelope(command_id, receipt);
-                admission.settle(envelope.clone());
-                Ok(envelope)
-            }
-            Err(err) => {
-                admission.finish_error();
-                Err(err)
-            }
-        }
+        let receipt = match dispatch_tracked(self, "bots.command", params, Some(&dispatched)).await
+        {
+            Ok(receipt) => receipt,
+            Err(_) if dispatched.load(Ordering::Acquire) => admission.interrupted_receipt(),
+            Err(error) => return Err(error),
+        };
+        let envelope = command_envelope(command_id, receipt);
+        admission.settle(envelope.clone());
+        Ok(envelope)
     }
 }
 

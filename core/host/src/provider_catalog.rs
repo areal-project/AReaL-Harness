@@ -394,8 +394,10 @@ impl Providers {
             })?;
         *self.checked.borrow_mut() = None;
         host.changed();
-        self.read(host, source)
-            .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))
+        // Vault 已完成归档；目录读取独立失败时仍为原命令保留已完成回执。
+        Ok(self
+            .read(host, source)
+            .unwrap_or_else(|_| json!({"storageReset":true})))
     }
     pub(super) fn revision(&self, host: &Host, source: &str) -> Result<String> {
         let options = host.gateway.workbench.utility_options(source)?;

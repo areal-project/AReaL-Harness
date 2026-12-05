@@ -265,7 +265,10 @@ impl Connections {
                     && frontend.leases.get(&lease) == Some(project)),
             "RESYNC_REQUIRED"
         );
-        self.workbench_identity(host, project, &lease)?;
+        // 输入结果仅归原请求，已经确认当前附件仍是该租约的所有者。
+        if !matches!(operation, "processWrite" | "processResize") {
+            self.workbench_identity(host, project, &lease)?;
+        }
         result
     }
 
