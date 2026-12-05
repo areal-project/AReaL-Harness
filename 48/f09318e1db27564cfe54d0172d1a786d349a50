@@ -1,0 +1,28 @@
+core/engine/src/plugin_hooks/review_tests.rs
+  s_dfa214738b8d9f::t_3af75597bda541 217-219,223-227,234-235,246,257,267-273,278-279,292-297,303-304,318-319,324-329
+  s_dfa214738b8d9f::t_969e6ebe619224 220-222,228-233,236-245,247-256,258-266,274-277,280-291,298-302,305-317,320-323
+core/engine/src/permissions.rs
+  s_dfa214738b8d9f::t_931d47b729fc2f 44-58,281-287,295-296
+core/engine/src/tools/extensions.rs
+  s_dfa214738b8d9f::t_57605d0addc1d3 137,141-143,149
+docs/guides/programmatic-tools.en.md
+  s_dfa214738b8d9f::t_6221b8cb4c603d 17-18
+docs/guides/programmatic-tools.md
+  s_dfa214738b8d9f::t_4ca77d396d7c05 17-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "48f09318e1db27564cfe54d0172d1a786d349a50",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
