@@ -1,50 +1,36 @@
-// @ts-check
-"use strict";
-const {
+import type {
+  HostUpdateReceipt,
+  RemoteRequest,
+  Requests,
+  Name,
+  Canceled,
+  LifecycleResult,
+  RecoveryResult,
+  ServiceStatus,
+  BrowserImportResult,
+  NetworkInspection,
+  RelayRoomsListResult,
+  RelayRoomRevokeResult,
+  RemoteStatus,
+  Response,
+} from "./types/desktop-control.js";
+export type * from "./types/desktop-control.js";
+import {
   modelRecord,
   count,
   isLifecycleReceipt,
   lifecycleViewOperation,
   isLifecycleProjection,
-} = require("./shared.cjs");
-const bugReport = require("@areal/workbench/desktop-contract/bug-report");
-const {
-  resourceInspection,
-} = require("@areal/workbench/desktop-contract/desktop-control-resources");
-/** @typedef {{version:1,requestId:string,hostId:string,generation:string,action:'prepare'|'apply',targetVersion:string,state:'acceptedPending'|'prepared'|'blocked'|'partial'|'settlementIncomplete'|'admissionUnknown'|'completed',message?:string}} HostUpdateReceipt */
-/** @typedef {{restartPending:boolean,targetVersion:string|null,prepareRequestId:string|null,operation:HostUpdateReceipt|null}} HostUpdateStatus */
-/** @typedef {{operation:'status'|'install'|'uninstall'}} HostInstallationRequest */
-/** @typedef {{operation:'status'|'check'}|{operation:'prepare'|'apply',requestId:string,targetVersion:string}} HostUpdateRequest */
-/** @typedef {{installed:boolean,label?:string}} HostInstallation */
-/** @typedef {{operation:'relayServiceStartLocal'|'relayServiceStopLocal'|'relayServiceUpgrade'|'relayServiceInspect'}|{operation:'relayRoomsList'}|{operation:'relayRoomRevoke',room:string}|{operation:'relayUse',origin:string}|{operation:'relayServiceDeploy',target:string,port:number,address:string}|{operation:'relayServiceRemove',removeData:boolean}|{operation:'status'|'networkInspect'|'disable'|'enableDirect'|'disableDirect'|'cancelPair'|'forgetRevoked'}|{operation:'reject'|'revoke',id:string}|{operation:'renameDevice',id:string,name:string}|{operation:'approve'|'updateGrant',id:string,projects:string[],preset:'Observer'|'Operator',manage?:boolean}|{operation:'pair',transport?:'direct'|'relay'}|{operation:'networkPropose',httpsPort?:number}|{operation:'networkProposeScope',scope:'private'|'public'}|{operation:'networkApply',proposalId:string,confirmed:true}|{operation:'networkChangeScope',proposalId:string,confirmed:true,publicConfirmed?:boolean}|{operation:'networkRecover'|'networkRemove',confirmed:true}|{operation:'networkConfigureOrganization',publicOrigin:string,visibility:'private'|'public',confirmed:true,publicConfirmed?:boolean}|{operation:'enable',relay?:string,code?:string,authMode?:'code'|'bot',label?:string,confirmed:true}} RemoteRequest */
-/** @typedef {{bugReport:import("@areal/workbench/desktop-contract/bug-report").Request,serviceLifecycle:{operation:'check'}|{operation:'update'}|{operation:'stop'}|{operation:'recover',requestId?:string}|{operation:'quitInterface'}|{operation:'stopAndQuit'}|{operation:'forceQuit'},hostInstallation:HostInstallationRequest,hostUpdate:HostUpdateRequest,serviceStatus:Record<string,never>,stopService:Record<string,never>,recoverResources:Record<string,never>,browserData:{operation:'status'}|{operation:'importChrome'}|{operation:'clearCache'}|{operation:'clearAll'},exportDiagnostics:Record<string,never>,connectService:Record<string,never>,remoteControl:RemoteRequest}} Requests */
-/** @typedef {keyof Requests} Name */
-/** @template {Name} N @typedef {Requests[N]} Request */
-/** @typedef {{canceled:true,kind?:string}} Canceled */
-/** @typedef {{stopped:boolean,operation:import('./shared.cjs').LifecycleReceipt|import('./shared.cjs').LifecycleViewOperation,kind?:string}} LifecycleResult */
-/** @typedef {{recovered:boolean,canceled?:boolean,lifecycle?:import('./shared.cjs').LifecycleProjection}|Canceled} RecoveryResult */
-/** @typedef {LifecycleResult|Canceled|{stopped:boolean,quitting:true}} QuitResult */
-/** @typedef {{canStop:boolean,connected:boolean,busy:boolean,starting:number,providerUpdating:boolean,projects:Array<Omit<import('@areal/workbench/desktop-contract/desktop-control-resources').ResourceInspection,'serviceId'|'generation'|'lifecycle'> & {root:string,started:boolean}>}} ServiceStatus */
-/** @typedef {{success:boolean,cookies:{imported:number,skipped:number,failed:number},localStorage:{originsImported:number,entriesImported:number,originsSkipped:number,originsFailed:number,error?:string},issues?:string[],error?:string}} BrowserImportResult */
-/** @typedef {{available?:boolean,diagnostic?:string,version?:string,persistentServe?:boolean,funnelPorts?:number[]|null,login?:string,https?:string,policy?:string}} NetworkInspection */
-/** @typedef {{local:{phase:'stopped'|'starting'|'running'|'failed',address:string,error:string,version:string,suggestedOrigin?:string},deployment:{target:string,port:number,address:string,phase:'pending'|'ready'|'failed'|'removed',version:string,active:boolean,canReconfigure?:boolean}|null,job:{operation:string,phase:'running'|'done'|'failed'|'unknown',error:string}|null,botGateway?:{available:boolean,relayBase:string,configured?:boolean,signedIn?:boolean,source?:'saved'|'env'|'default'|'unconfigured',migratedFromLocal?:boolean},profiles:Array<{origin:string,kind:'local'|'ssh'|'external'|'bot',active:boolean}>}} RelayServiceStatus */
-/** @typedef {{room:string,ownerUserId?:string,label?:string,status:string,maxChannels?:number,createdAtMs?:number,revokedAtMs?:number,lastConnectedAtMs?:number,online?:boolean}} RelayManagedRoom */
-/** @typedef {{rooms:RelayManagedRoom[],pushSupported:boolean}} RelayRoomsListResult */
-/** @typedef {{revoked:true,room:string}} RelayRoomRevokeResult */
-/** @typedef {{requestId:string,method?:string|null,operation?:string|null,expectedRevision?:number|null}} PendingRemoteOperation */
-/** @typedef {{relayService?:RelayServiceStatus,pendingOperation?:PendingRemoteOperation,enabled:boolean,connected:boolean,relay:string,relayError:string,relayUrl:string,directEnabled:boolean,directUrl:string,network:{kind:'tailscale'|'organization'|null,scope:'private'|'public'|null,reconciliation:string|null,publicOrigin:string,diagnostic:string,policy:'unknown',phoneAccess:'unknown',inspection:NetworkInspection|null},directHostId:string,directError:string,migrationError:string,pushSupported?:boolean,deviceGrants:Array<{pushRegistered?:boolean,devicePeerId:string,displayName:string,clientKind?:'web'|'ios'|'android',projectIds:string[],capabilities:string[],revision:number,status:'active'|'revoked'|'reviewRequired',pairedAt?:number,revokedAt?:number,online?:boolean,lastSeenAt?:number|null}>,devices:[],pending:Array<{id:string,name:string,clientKind?:'web'|'ios'|'android',fingerprint:string,expiresAt:number}>}} RemoteStatus */
-/** @typedef {{proposalId:string,publicOrigin:string,confirmation:string}} NetworkProposal */
-/** @template {Name} N @template [P=Requests[N]] @typedef {N extends 'bugReport' ? import('@areal/workbench/desktop-contract/bug-report').Response : N extends 'connectService' ? null : N extends 'exportDiagnostics' ? Canceled|{path:string} : N extends 'hostInstallation' ? HostInstallation : N extends 'hostUpdate' ? HostUpdateStatus & {supported:boolean} : N extends 'serviceStatus' ? ServiceStatus : N extends 'stopService' ? LifecycleResult|Canceled : N extends 'recoverResources' ? RecoveryResult : N extends 'browserData' ? P extends {operation:'status'} ? {persistent:true,shared:true,busy:boolean} : P extends {operation:'importChrome'} ? BrowserImportResult : {success:true} : N extends 'remoteControl' ? P extends {operation:'pair'} ? {payload:string,qr:string,expiresAt:number} : P extends {operation:'networkPropose'} ? NetworkProposal : P extends {operation:'networkProposeScope'} ? NetworkProposal & {sourceScope?:'private'|'public',scope:'private'|'public'} : P extends {operation:'relayRoomsList'} ? RelayRoomsListResult : P extends {operation:'relayRoomRevoke'} ? RelayRoomRevokeResult|RemoteStatus : RemoteStatus : N extends 'serviceLifecycle' ? P extends {operation:'check'} ? import('./shared.cjs').LifecycleProjection : P extends {operation:'recover'} ? RecoveryResult : P extends {operation:'quitInterface'|'stopAndQuit'|'forceQuit'} ? QuitResult : P extends {operation:'update'} ? LifecycleResult|Canceled|RecoveryResult : LifecycleResult|Canceled : never} Response */
-/** @param {unknown} value @returns {value is string[]} */
-function strings(value) {
+} from "@areal/workbench/desktop-contract/shared";
+import * as bugReport from "@areal/workbench/desktop-contract/bug-report";
+import { resourceInspection } from "@areal/workbench/desktop-contract/desktop-control-resources";
+function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
-/** @param {Record<string,unknown>} value @param {string[]} keys */
-function only(value, keys) {
+function only(value: Record<string, unknown>, keys: string[]) {
   return Object.keys(value).every((key) => keys.includes(key));
 }
-/** @template {Name} N @param {N} name @param {unknown} value @returns {value is Requests[N]} */
-function isRequest(name, value) {
+function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N] {
   if (!modelRecord(value)) return false;
   if (name === "bugReport") return bugReport.isRequest(value);
   if (
@@ -95,8 +81,7 @@ function isRequest(name, value) {
     );
   return name === "remoteControl" && isRemoteRequest(value);
 }
-/** @param {unknown} value @returns {value is RemoteRequest} */
-function isRemoteRequest(value) {
+function isRemoteRequest(value: unknown): value is RemoteRequest {
   if (!modelRecord(value)) return false;
   switch (value.operation) {
     case "relayServiceStartLocal":
@@ -219,8 +204,7 @@ function isRemoteRequest(value) {
   }
   return false;
 }
-/** @param {unknown} value @returns {value is BrowserImportResult} */
-function browserImport(value) {
+function browserImport(value: unknown): value is BrowserImportResult {
   return (
     modelRecord(value) &&
     typeof value.success === "boolean" &&
@@ -237,8 +221,7 @@ function browserImport(value) {
     (value.issues === undefined || strings(value.issues))
   );
 }
-/** @param {unknown} value @returns {value is NetworkInspection} */
-function networkInspection(value) {
+function networkInspection(value: unknown): value is NetworkInspection {
   return (
     modelRecord(value) &&
     ["available", "persistentServe"].every(
@@ -251,9 +234,7 @@ function networkInspection(value) {
       (Array.isArray(value.funnelPorts) && value.funnelPorts.every(count)))
   );
 }
-/** @param {unknown} value @returns {value is RemoteStatus} */
-/** @param {unknown} value */
-function relayServiceStatus(value) {
+function relayServiceStatus(value: unknown): value is RemoteStatus {
   return (
     modelRecord(value) &&
     only(value, ["local", "deployment", "job", "profiles", "botGateway"]) &&
@@ -321,8 +302,7 @@ function relayServiceStatus(value) {
     )
   );
 }
-/** @param {unknown} value */
-function pendingRemoteOperation(value) {
+function pendingRemoteOperation(value: unknown) {
   return (
     modelRecord(value) &&
     typeof value.requestId === "string" &&
@@ -335,8 +315,7 @@ function pendingRemoteOperation(value) {
       count(value.expectedRevision))
   );
 }
-/** @param {unknown} value @returns {value is RelayRoomsListResult} */
-function isRelayRoomsList(value) {
+function isRelayRoomsList(value: unknown): value is RelayRoomsListResult {
   return (
     modelRecord(value) &&
     only(value, ["rooms", "pushSupported"]) &&
@@ -368,8 +347,7 @@ function isRelayRoomsList(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is RelayRoomRevokeResult} */
-function isRelayRoomRevoke(value) {
+function isRelayRoomRevoke(value: unknown): value is RelayRoomRevokeResult {
   return (
     modelRecord(value) &&
     only(value, ["revoked", "room"]) &&
@@ -377,8 +355,7 @@ function isRelayRoomRevoke(value) {
     typeof value.room === "string"
   );
 }
-/** @param {unknown} value @returns {value is RemoteStatus} */
-function isRemoteStatus(value) {
+function isRemoteStatus(value: unknown): value is RemoteStatus {
   return (
     modelRecord(value) &&
     (value.relayService === undefined || relayServiceStatus(value.relayService)) &&
@@ -437,8 +414,7 @@ function isRemoteStatus(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is ServiceStatus} */
-function serviceStatus(value) {
+function serviceStatus(value: unknown): value is ServiceStatus {
   return (
     modelRecord(value) &&
     ["canStop", "connected", "busy", "providerUpdating"].every(
@@ -455,8 +431,7 @@ function serviceStatus(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is LifecycleResult} */
-function lifecycleResult(value) {
+function lifecycleResult(value: unknown): value is LifecycleResult {
   return (
     modelRecord(value) &&
     typeof value.stopped === "boolean" &&
@@ -467,16 +442,14 @@ function lifecycleResult(value) {
     (value.kind === undefined || typeof value.kind === "string")
   );
 }
-/** @param {unknown} value @returns {value is Canceled} */
-function canceled(value) {
+function canceled(value: unknown): value is Canceled {
   return (
     modelRecord(value) &&
     value.canceled === true &&
     (value.kind === undefined || typeof value.kind === "string")
   );
 }
-/** @param {unknown} value @returns {value is RecoveryResult} */
-function recoveryResult(value) {
+function recoveryResult(value: unknown): value is RecoveryResult {
   return (
     canceled(value) ||
     (modelRecord(value) &&
@@ -485,8 +458,7 @@ function recoveryResult(value) {
       (value.lifecycle === undefined || isLifecycleProjection(value.lifecycle)))
   );
 }
-/** @param {unknown} value @returns {value is HostUpdateReceipt} */
-function hostUpdateReceipt(value) {
+function hostUpdateReceipt(value: unknown): value is HostUpdateReceipt {
   return (
     modelRecord(value) &&
     value.version === 1 &&
@@ -506,8 +478,7 @@ function hostUpdateReceipt(value) {
     (value.message === undefined || typeof value.message === "string")
   );
 }
-/** @param {Name} name @param {Record<string,unknown>} request @param {unknown} value */
-function response(name, request, value) {
+function response(name: Name, request: Record<string, unknown>, value: unknown) {
   if (name === "bugReport") return bugReport.isResponse(request, value);
   if (name === "hostInstallation")
     return (
@@ -579,8 +550,11 @@ function response(name, request, value) {
   }
   return false;
 }
-/** @template {Name} N @template {Requests[N]} P @param {N} name @param {P} request @param {unknown} value @returns {asserts value is Response<N,P>} */
-function validateResponse(name, request, value) {
+function validateResponse<N extends Name, P extends Requests[N]>(
+  name: N,
+  request: P,
+  value: unknown,
+): asserts value is Response<N, P> {
   if (!response(name, request, value)) {
     const op =
       modelRecord(request) && typeof request.operation === "string" ? `.${request.operation}` : "";
@@ -589,10 +563,4 @@ function validateResponse(name, request, value) {
     });
   }
 }
-module.exports = {
-  hostUpdateReceipt,
-  isRequest,
-  isRemoteRequest,
-  validateResponse,
-  isRemoteStatus,
-};
+export { hostUpdateReceipt, isRequest, isRemoteRequest, validateResponse, isRemoteStatus };

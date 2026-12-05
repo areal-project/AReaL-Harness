@@ -7,7 +7,7 @@ import {
   isLifecycleReceipt,
   type LifecycleReceipt,
 } from "@areal/workbench/desktop-contract/shared";
-import type { WorktreeSpec } from "../desktop-contract.cjs";
+import type { WorktreeSpec } from "../desktop-contract.js";
 
 export type EnvironmentScript = { default: string; macos?: string; linux?: string };
 export type EnvironmentDefinition = {

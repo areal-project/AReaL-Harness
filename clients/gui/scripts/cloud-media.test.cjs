@@ -20,7 +20,7 @@ new Function("module", "exports", "require", compiled)(
   createRequire(require.resolve("../renderer/package.json")),
 );
 test("Cloud desktop contract admits attachment-only input and rejects local paths", () => {
-  const { validateCommand } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { validateCommand } = require("@areal/workbench/desktop-contract");
   const params = {
     operation: "send",
     projectId: "p",

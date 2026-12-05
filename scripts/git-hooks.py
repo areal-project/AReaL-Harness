@@ -167,6 +167,7 @@ def precommit():
             )
         protocol_touch = any(
             path == "schemas/areal-host-protocol-v1.json"
+            or path == "clients/gui/packages/workbench/client/desktop-contract.ts"
             or path.startswith(
                 (
                     "core/protocol/generated/",

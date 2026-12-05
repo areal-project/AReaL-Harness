@@ -1,51 +1,198 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("../core-model-contract.js");
-const { protocolFor } = require("./generated/management-protocol.cjs");
-const pluginStore = require("@areal/workbench/desktop-contract/plugin-store");
-/** @typedef {'pluginArchiveImport'|'pluginConnection'|'pluginHooksConfigure'|'hookAcknowledge'|'pluginAuthConfigure'|'pluginComponentConfigure'|'pluginSetup'|'pluginUserConfigSave'|'pluginDevelopmentLink'|'pluginDevelopmentUnlink'} PluginMutation */
-/** @typedef {import('@areal/workbench/desktop-contract/plugin-store').PluginStoreOperation} PluginStoreOperation */
-/** @typedef {import('./generated/management-protocol.cjs').RequestMap} ProtocolRequestMap */
-/** @typedef {import('./generated/management-protocol.cjs').ResponseMap} ProtocolResponseMap */
-/** @typedef {{projectId:string,operation:'workgroupArtifactStatus'|'workgroupApplyArtifact',id:string,path:string,head:string}} ArtifactRequest */
-/** @typedef {{kind:'string',value:string}|{kind:'boolean',value:boolean}|{kind:'number',value:number}} PublicPluginConfigValue */
-/** @typedef {{
- * pluginUserConfigSave:{operation:'pluginUserConfigSave',projectId:string,requestId?:string,id:string,expectedRevision:number,expectedDigest:string,values:Record<string,PublicPluginConfigValue>,secrets:Record<string,string>,clearKeys?:string[]},
- * workgroupArtifactStatus:ArtifactRequest&{operation:'workgroupArtifactStatus'},workgroupApplyArtifact:ArtifactRequest&{operation:'workgroupApplyArtifact'},
- * workgroupCapabilities:{projectId:string,operation:'workgroupCapabilities'},pluginCapabilities:{projectId:string,operation:'pluginCapabilities'},
- * workgroupSubmission:{projectId:string,operation:'workgroupSubmission',requestId:string},
- * pluginReadiness:{projectId:string,operation:'pluginReadiness',id:string,expectedDigest:string},
- * pluginSubmission:{projectId:string,operation:'pluginSubmission',requestId:string,mutation:PluginMutation,threadId?:string},
- * processSubmission:{projectId:string,operation:'processSubmission',threadId:string,requestId:string,guiOwned?:boolean},
- * agentSubmission:{projectId:string,operation:'agentSubmission',parentThreadId:string,requestId:string},
- * pluginStoreSnapshot:{operation:'pluginStoreSnapshot',projectId?:string,id?:string},pluginStoreDoctor:{operation:'pluginStoreDoctor',projectId?:string},
- * pluginArchivePick:{projectId:string,operation:'pluginArchivePick'}
- * }} LocalRequestMap */
-/** @typedef {{kind:'user'}|{kind:'project',workspace:string}} PluginReadScope */
-/** @typedef {{revision:number,scope:PluginReadScope,observedAt:number,runtimeObserved:false,list:ProtocolResponseMap['plugins'],detail:ProtocolResponseMap['plugin']|null}} PluginStoreSnapshot */
-/** @typedef {{revision:number,scope:PluginReadScope,observedAt:number,runtimeObserved:false,data:{id:string,installed:boolean,enabled:boolean,installedDigest:string|null,candidateDigest:string,compatibility:unknown,nextAction:string,state:string,availableComponents:string[],candidateAvailable:boolean,developmentStatus:string|null}[],errors:string[]}} PluginDoctorReport */
-/** @template T @typedef {{confirmed:false,state?:string}|{confirmed:true,accepted:true,status:'completed'|'failed',operation?:import('../../../runtime-client/core.js').OperationRef,warning?:string}&({result:T,error?:never,message?:never}|{error:import('../desktop-contract.cjs').DesktopError,message:string,result?:never})} SubmissionRead */
-/** @typedef {{shell:string,fontFamily:string,fontFamilySource:'custom'|'system'|'fallback',fontSize?:number,theme?:Record<string,string>}} TerminalPresentation */
-/** @typedef {{path:string,head:string,state:'matches'|'ready'|'conflict'}} ArtifactState */
-/** @typedef {{pluginId:string,installedDigest:string|null|undefined,requiredTools:string[],missingTools:string[],available:boolean}} PluginReadiness */
-/** @typedef {{
- * workgroupArtifactStatus:ArtifactState,workgroupApplyArtifact:ArtifactState,workgroupCapabilities:{enabled:boolean},pluginCapabilities:{enabled:boolean},
- * workgroupSubmission:{confirmed:false}|({confirmed:true,accepted:true,method:string,workgroupId:string,planRevision:number}&import('./shared.cjs').SubmissionOutcome),
- * pluginReadiness:PluginReadiness,pluginSubmission:SubmissionRead<ProtocolResponseMap[PluginMutation]>,
- * processSubmission:{confirmed:false}|{confirmed:true,result:ProtocolResponseMap['processStart']&TerminalPresentation&{argv:string[],closed:boolean,controls:number}},
- * agentSubmission:{confirmed:false}|({confirmed:true,accepted:true,method:'areal/agent/spawn',parentThreadId:string,threadId:string,turnId:string}&import('./shared.cjs').SubmissionOutcome),
- * pluginUserConfigSave:ProtocolResponseMap['pluginUserConfigSave']&{reloadDeferred?:boolean},
- * pluginStoreSnapshot:PluginStoreSnapshot,pluginStoreDoctor:PluginDoctorReport,
- * pluginArchivePick:{canceled:true}|{selectionToken:string,fileName:string}
- * }} LocalResponseMap */
-/** @typedef {Omit<ProtocolRequestMap,'pluginUserConfigSave'>&LocalRequestMap&import('@areal/workbench/desktop-contract/plugin-store').PluginStoreRequestMap&import('./management-tasks.cjs').LocalTaskRequestMap} ManagementRequestMap */
-/** @typedef {ProtocolResponseMap&LocalResponseMap&import('@areal/workbench/desktop-contract/plugin-store').PluginStoreResponseMap&import('./management-tasks.cjs').LocalTaskResponseMap} ManagementResponseMap */
-/** @typedef {ManagementRequestMap[keyof ManagementRequestMap]} ManagementRequest */
-/** @template {ManagementRequest} P @typedef {P extends {operation:'processStart',terminal:true} ? ProtocolResponseMap['processStart']&TerminalPresentation : P extends {operation:'pluginSubmission',mutation:infer M extends PluginMutation} ? SubmissionRead<ProtocolResponseMap[M]> : ManagementResponseMap[P['operation']]} ManagementResponse */
-/** @param {unknown} value @returns {value is string[]} */
-const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
-/** @type {Readonly<Record<PluginMutation,true>>} */
-const pluginMutations = Object.freeze({
+import { modelRecord } from "@areal/workbench/core-model-contract";
+import { protocolFor } from "@areal/workbench/desktop-contract/generated/management-protocol";
+import * as pluginStore from "@areal/workbench/desktop-contract/plugin-store";
+import * as managementTasks from "@areal/workbench/desktop-contract/management-tasks";
+import * as shared from "@areal/workbench/desktop-contract/shared";
+import managementPluginsProtocol from "@areal/workbench/desktop-contract/generated/management-plugins-protocol";
+export type PluginMutation =
+  | "pluginArchiveImport"
+  | "pluginConnection"
+  | "pluginHooksConfigure"
+  | "hookAcknowledge"
+  | "pluginAuthConfigure"
+  | "pluginComponentConfigure"
+  | "pluginSetup"
+  | "pluginUserConfigSave"
+  | "pluginDevelopmentLink"
+  | "pluginDevelopmentUnlink";
+export type PluginStoreOperation =
+  import("@areal/workbench/desktop-contract/plugin-store").PluginStoreOperation;
+export type ProtocolRequestMap =
+  import("@areal/workbench/desktop-contract/generated/management-protocol").RequestMap;
+export type ProtocolResponseMap =
+  import("@areal/workbench/desktop-contract/generated/management-protocol").ResponseMap;
+export type ArtifactRequest = {
+  projectId: string;
+  operation: "workgroupArtifactStatus" | "workgroupApplyArtifact";
+  id: string;
+  path: string;
+  head: string;
+};
+export type PublicPluginConfigValue =
+  | { kind: "string"; value: string }
+  | { kind: "boolean"; value: boolean }
+  | { kind: "number"; value: number };
+export type LocalRequestMap = {
+  pluginUserConfigSave: {
+    operation: "pluginUserConfigSave";
+    projectId: string;
+    requestId?: string;
+    id: string;
+    expectedRevision: number;
+    expectedDigest: string;
+    values: Record<string, PublicPluginConfigValue>;
+    secrets: Record<string, string>;
+    clearKeys?: string[];
+  };
+  workgroupArtifactStatus: ArtifactRequest & { operation: "workgroupArtifactStatus" };
+  workgroupApplyArtifact: ArtifactRequest & { operation: "workgroupApplyArtifact" };
+  workgroupCapabilities: { projectId: string; operation: "workgroupCapabilities" };
+  pluginCapabilities: { projectId: string; operation: "pluginCapabilities" };
+  workgroupSubmission: { projectId: string; operation: "workgroupSubmission"; requestId: string };
+  pluginReadiness: {
+    projectId: string;
+    operation: "pluginReadiness";
+    id: string;
+    expectedDigest: string;
+  };
+  pluginSubmission: {
+    projectId: string;
+    operation: "pluginSubmission";
+    requestId: string;
+    mutation: PluginMutation;
+    threadId?: string;
+  };
+  processSubmission: {
+    projectId: string;
+    operation: "processSubmission";
+    threadId: string;
+    requestId: string;
+    guiOwned?: boolean;
+  };
+  agentSubmission: {
+    projectId: string;
+    operation: "agentSubmission";
+    parentThreadId: string;
+    requestId: string;
+  };
+  pluginStoreSnapshot: { operation: "pluginStoreSnapshot"; projectId?: string; id?: string };
+  pluginStoreDoctor: { operation: "pluginStoreDoctor"; projectId?: string };
+  pluginArchivePick: { projectId: string; operation: "pluginArchivePick" };
+};
+export type PluginReadScope = { kind: "user" } | { kind: "project"; workspace: string };
+export type PluginStoreSnapshot = {
+  revision: number;
+  scope: PluginReadScope;
+  observedAt: number;
+  runtimeObserved: false;
+  list: ProtocolResponseMap["plugins"];
+  detail: ProtocolResponseMap["plugin"] | null;
+};
+export type PluginDoctorReport = {
+  revision: number;
+  scope: PluginReadScope;
+  observedAt: number;
+  runtimeObserved: false;
+  data: {
+    id: string;
+    installed: boolean;
+    enabled: boolean;
+    installedDigest: string | null;
+    candidateDigest: string;
+    compatibility: unknown;
+    nextAction: string;
+    state: string;
+    availableComponents: string[];
+    candidateAvailable: boolean;
+    developmentStatus: string | null;
+  }[];
+  errors: string[];
+};
+export type SubmissionRead<T> =
+  | { confirmed: false; state?: string }
+  | ({
+      confirmed: true;
+      accepted: true;
+      status: "completed" | "failed";
+      operation?: import("../../../runtime-client/core.js").OperationRef;
+      warning?: string;
+    } & (
+      | { result: T; error?: never; message?: never }
+      | { error: import("../desktop-contract.js").DesktopError; message: string; result?: never }
+    ));
+export type TerminalPresentation = {
+  shell: string;
+  fontFamily: string;
+  fontFamilySource: "custom" | "system" | "fallback";
+  fontSize?: number;
+  theme?: Record<string, string>;
+};
+export type ArtifactState = { path: string; head: string; state: "matches" | "ready" | "conflict" };
+export type PluginReadiness = {
+  pluginId: string;
+  installedDigest: string | null | undefined;
+  requiredTools: string[];
+  missingTools: string[];
+  available: boolean;
+};
+export type LocalResponseMap = {
+  workgroupArtifactStatus: ArtifactState;
+  workgroupApplyArtifact: ArtifactState;
+  workgroupCapabilities: { enabled: boolean };
+  pluginCapabilities: { enabled: boolean };
+  workgroupSubmission:
+    | { confirmed: false }
+    | ({
+        confirmed: true;
+        accepted: true;
+        method: string;
+        workgroupId: string;
+        planRevision: number;
+      } & import("./shared.js").SubmissionOutcome);
+  pluginReadiness: PluginReadiness;
+  pluginSubmission: SubmissionRead<ProtocolResponseMap[PluginMutation]>;
+  processSubmission:
+    | { confirmed: false }
+    | {
+        confirmed: true;
+        result: ProtocolResponseMap["processStart"] &
+          TerminalPresentation & { argv: string[]; closed: boolean; controls: number };
+      };
+  agentSubmission:
+    | { confirmed: false }
+    | ({
+        confirmed: true;
+        accepted: true;
+        method: "areal/agent/spawn";
+        parentThreadId: string;
+        threadId: string;
+        turnId: string;
+      } & import("./shared.js").SubmissionOutcome);
+  pluginUserConfigSave: ProtocolResponseMap["pluginUserConfigSave"] & { reloadDeferred?: boolean };
+  pluginStoreSnapshot: PluginStoreSnapshot;
+  pluginStoreDoctor: PluginDoctorReport;
+  pluginArchivePick: { canceled: true } | { selectionToken: string; fileName: string };
+};
+export type ManagementRequestMap = Omit<ProtocolRequestMap, "pluginUserConfigSave"> &
+  LocalRequestMap &
+  import("@areal/workbench/desktop-contract/plugin-store").PluginStoreRequestMap &
+  import("./management-tasks.js").LocalTaskRequestMap;
+export type ManagementResponseMap = ProtocolResponseMap &
+  LocalResponseMap &
+  import("@areal/workbench/desktop-contract/plugin-store").PluginStoreResponseMap &
+  import("./management-tasks.js").LocalTaskResponseMap;
+export type ManagementRequest = ManagementRequestMap[keyof ManagementRequestMap];
+export type ManagementResponse<P extends ManagementRequest> = P extends {
+  operation: "processStart";
+  terminal: true;
+}
+  ? ProtocolResponseMap["processStart"] & TerminalPresentation
+  : P extends { operation: "pluginSubmission"; mutation: infer M extends PluginMutation }
+    ? SubmissionRead<ProtocolResponseMap[M]>
+    : ManagementResponseMap[P["operation"]];
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+const pluginMutations: Readonly<Record<PluginMutation, true>> = Object.freeze({
   pluginArchiveImport: true,
   pluginConnection: true,
   pluginHooksConfigure: true,
@@ -57,12 +204,10 @@ const pluginMutations = Object.freeze({
   pluginDevelopmentLink: true,
   pluginDevelopmentUnlink: true,
 });
-/** @param {unknown} value @returns {value is PluginMutation} */
-function pluginMutation(value) {
+function pluginMutation(value: unknown): value is PluginMutation {
   return typeof value === "string" && Object.hasOwn(pluginMutations, value);
 }
-/** @param {unknown} value @returns {value is ManagementRequest} */
-function isManagementRequest(value) {
+function isManagementRequest(value: unknown): value is ManagementRequest {
   if (!modelRecord(value) || typeof value.operation !== "string") return false;
   if (pluginStore.pluginStoreOperation(value.operation))
     return pluginStore.isPluginStoreRequest(value);
@@ -125,8 +270,7 @@ function isManagementRequest(value) {
         value,
       ) === true
     );
-  if (value.operation.startsWith("task"))
-    return require("./management-tasks.cjs").localTaskRequest(value);
+  if (value.operation.startsWith("task")) return managementTasks.localTaskRequest(value);
   switch (value.operation) {
     case "workgroupArtifactStatus":
     case "workgroupApplyArtifact":
@@ -162,8 +306,7 @@ function isManagementRequest(value) {
       return false;
   }
 }
-/** @param {unknown} value @returns {ManagementRequest} */
-function readManagementRequest(value) {
+function readManagementRequest(value: unknown): ManagementRequest {
   if (!isManagementRequest(value))
     throw new Error(
       modelRecord(value) && value.operation === "pluginReadiness"
@@ -172,16 +315,14 @@ function readManagementRequest(value) {
     );
   return value;
 }
-/** @param {string} operation @param {unknown} value */
-function protocolResponse(operation, value) {
+function protocolResponse(operation: string, value: unknown) {
   const protocol = protocolFor(operation);
   return (
     !!protocol &&
     Object.entries(protocol.responses).find(([name]) => name === operation)?.[1](value) === true
   );
 }
-/** @param {unknown} value @param {string} operation */
-function submissionRead(value, operation) {
+function submissionRead(value: unknown, operation: string) {
   if (
     !modelRecord(value) ||
     typeof value.confirmed !== "boolean" ||
@@ -192,7 +333,7 @@ function submissionRead(value, operation) {
   if (
     value.accepted !== true ||
     !(typeof value.status === "string" && ["completed", "failed"].includes(value.status)) ||
-    (value.operation !== undefined && !require("./shared.cjs").isOperationRef(value.operation))
+    (value.operation !== undefined && !shared.isOperationRef(value.operation))
   )
     return false;
   if (value.error !== undefined)
@@ -206,8 +347,7 @@ function submissionRead(value, operation) {
     );
   return protocolResponse(operation, value.result);
 }
-/** @param {ManagementRequest} request @param {unknown} value */
-function validateManagementResponse(request, value) {
+function validateManagementResponse(request: ManagementRequest, value: unknown) {
   const operation = request.operation;
   if (pluginStore.pluginStoreOperation(operation)) {
     if (!pluginStore.isPluginStoreResponse(operation, value, protocolResponse))
@@ -225,7 +365,7 @@ function validateManagementResponse(request, value) {
     return;
   }
   if (operation.startsWith("task")) {
-    if (!require("./management-tasks.cjs").localTaskResponse(operation, value))
+    if (!managementTasks.localTaskResponse(operation, value))
       throw new Error("任务管理响应结构无效");
     return;
   }
@@ -318,7 +458,7 @@ function validateManagementResponse(request, value) {
             ["parentThreadId", "threadId", "turnId"].every(
               (key) => typeof value[key] === "string",
             ) &&
-            require("./shared.cjs").isSubmissionOutcomes({ receipt: value }))
+            shared.isSubmissionOutcomes({ receipt: value }))
         );
       case "workgroupSubmission":
         return (
@@ -329,7 +469,7 @@ function validateManagementResponse(request, value) {
             typeof value.workgroupId === "string" &&
             typeof value.planRevision === "number" &&
             Number.isSafeInteger(value.planRevision) &&
-            require("./shared.cjs").isSubmissionOutcomes({ receipt: value }))
+            shared.isSubmissionOutcomes({ receipt: value }))
         );
       default:
         return false;
@@ -337,13 +477,13 @@ function validateManagementResponse(request, value) {
   })();
   if (!valid) throw new Error("管理响应结构无效");
 }
-/** @param {unknown} value @returns {import('./generated/management-plugins-protocol.cjs').ResponseMap['plugin']} */
-function readPluginReadiness(value) {
-  if (!require("./generated/management-plugins-protocol.cjs").responses.plugin(value))
-    throw new Error("插件就绪记录结构无效");
+function readPluginReadiness(
+  value: unknown,
+): import("@areal/workbench/desktop-contract/generated/management-plugins-protocol").ResponseMap["plugin"] {
+  if (!managementPluginsProtocol.responses.plugin(value)) throw new Error("插件就绪记录结构无效");
   return value;
 }
-module.exports = {
+export {
   pluginMutations,
   pluginMutation,
   isManagementRequest,
@@ -353,8 +493,9 @@ module.exports = {
   protocolResponse,
 };
 
-/** @param {unknown} value @returns {value is TerminalPresentation & Record<string,unknown>} */
-function terminalPresentation(value) {
+function terminalPresentation(
+  value: unknown,
+): value is TerminalPresentation & Record<string, unknown> {
   return (
     modelRecord(value) &&
     typeof value.shell === "string" &&
@@ -369,8 +510,7 @@ function terminalPresentation(value) {
   );
 }
 
-/** @param {Record<string,unknown>} value */
-function pluginStoreMetadata(value) {
+function pluginStoreMetadata(value: Record<string, unknown>) {
   return (
     Number.isSafeInteger(value.revision) &&
     Number(value.revision) >= 0 &&

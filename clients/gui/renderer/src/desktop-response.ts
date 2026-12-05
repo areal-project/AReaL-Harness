@@ -7,6 +7,9 @@ import {
 import type { DesktopResult } from "@areal/workbench/desktop-contract";
 import type { FileOpenTargets, Snapshot, UpdateState, WorkspaceImage } from "./services.js";
 
+export { isResponse as isCatalogResponse } from "@areal/workbench/desktop-contract/catalog";
+export { commandResponseError } from "@areal/workbench/desktop-contract/transport";
+
 const fields = z.record(z.string(), z.unknown());
 const target = z.object({
   projectId: z.string(),

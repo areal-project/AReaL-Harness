@@ -6,7 +6,9 @@ const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { execFileSync, spawnSync } = require("node:child_process");
 // 暂存快照只有源码和已安装的依赖，在快照中构建本次待验证的解码器。
+const { createRequire } = require("node:module");
 const gui = resolve(__dirname, "..");
+const workbenchRequire = createRequire(join(gui, "packages/workbench/package.json"));
 execFileSync(
   process.execPath,
   [join(gui, "node_modules/vite-plus/bin/vp"), "run", "workbench-build"],
@@ -14,14 +16,15 @@ execFileSync(
     cwd: gui,
   },
 );
-const {
-  commandDefinitions,
-  validateCommandResponse,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+const { commandDefinitions, validateCommandResponse } = workbenchRequire(
+  "@areal/workbench/desktop-contract",
+);
 
 test("retired shell operations reject generic IPC and validate their named requests", () => {
-  const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
-  const { readShellRequest, validateShellResponse } = require("@areal/workbench/shell-ipc");
+  const { readCommandInvocation } = workbenchRequire("@areal/workbench/desktop-contract");
+  const { readShellRequest, validateShellResponse } = workbenchRequire(
+    "@areal/workbench/shell-ipc",
+  );
   for (const [name, shell, request] of [
     ["serviceLifecycle", "hostLifecycle", { operation: "check" }],
     ["hostInstallation", "hostInstallation", { operation: "status" }],
@@ -344,7 +347,7 @@ test("command response type examples agree with runtime rejection", () => {
   for (const [name, params, valid, invalid] of cases) {
     const validate =
       name === "serviceStatus"
-        ? require("@areal/workbench/desktop-contract/desktop-control").validateResponse
+        ? workbenchRequire("@areal/workbench/desktop-contract/desktop-control").validateResponse
         : validateCommandResponse;
     assert.equal(validate(name, params, valid), undefined, name);
     assert.throws(() => validate(name, params, invalid), undefined, name);
@@ -386,7 +389,7 @@ test("the contract accepts typed examples and rejects invalid requests and respo
     (name) =>
       `const unsupported_${name}: CommandResponse<'${name}'> = ${name === "cloudSession" ? "null" : "{opaque:true}"};`,
   );
-  const source = `import type { CommandName, CommandParams, CommandResponse } from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.cjs"))};\n${rows.join("\n")}\n${invalidRequests.join("\n")}\nconst known: CommandName = 'fork';\n${unsupportedResponses.join("\n")}\n`;
+  const source = `import type { CommandName, CommandParams, CommandResponse } from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.js"))};\n${rows.join("\n")}\n${invalidRequests.join("\n")}\nconst known: CommandName = 'fork';\n${unsupportedResponses.join("\n")}\n`;
   try {
     writeFileSync(filename, source);
     const config = join(directory, "tsconfig.json");
@@ -521,7 +524,7 @@ await bridge.command("send", {});
 });
 
 test("only resetStorage accepts a caller-supplied provider command ID", () => {
-  const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { readCommandInvocation } = workbenchRequire("@areal/workbench/desktop-contract");
   const reset = { operation: "resetStorage", expectedRevision: "revision-A" };
   const commandId = "df150392-1a00-46eb-98db-646ed7b704ad";
   assert.doesNotThrow(() => validateCommandResponse("providers", reset, { storageReset: true }));
@@ -542,10 +545,9 @@ test("only resetStorage accepts a caller-supplied provider command ID", () => {
 });
 
 test("execution trace reads cross the real desktop request validator as read operations", () => {
-  const {
-    readCommandInvocation,
-    commandSemantics,
-  } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { readCommandInvocation, commandSemantics } = workbenchRequire(
+    "@areal/workbench/desktop-contract",
+  );
   for (const request of [
     { operation: "executionTrace", projectId: "project", threadId: "parent" },
     {

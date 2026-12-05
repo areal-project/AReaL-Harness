@@ -1,17 +1,41 @@
-// @ts-check
-"use strict";
-const {
+import type {
+  Configuration,
+  Inspection,
+  Admission,
+  SubmissionOutcome,
+  RemoteAssociation,
+  ReceiptError,
+  Receipt,
+  CreationAdmissionResult,
+  LifecycleKind,
+  LifecycleReceipt,
+  LifecycleViewTarget,
+  LifecycleViewOperation,
+  RecoveryView,
+  LifecycleProjection,
+  AgentProfile,
+  ServiceThread,
+  ProjectCapabilities,
+  DesktopConnection,
+  ServiceProject,
+  DesktopSnapshot,
+  ClientOptions,
+  Queue,
+  SubmissionParams,
+  PendingSubmission,
+} from "./types/shared.js";
+export type * from "./types/shared.js";
+import {
   modelRecord,
   isCoreQueue,
   isCoreThread,
   isCoreTurn,
   isCoreInteractions,
-} = require("../core-model-contract.js");
-/** The consumed part of protocol::desktop::EffectiveConfig; extensions stay unknown. */
-/** @typedef {Record<string,unknown> & {revision?:number,model?:({providerId:string,modelId:string,[key:string]:unknown})|null,options?:ClientOptions & {automaticSessionName?:boolean|null},defaultModelRevision?:string|null,modelName?:string|null,provider?:(Record<string,unknown>&{endpoint?:string})|null,parameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters}} Configuration */
-/** @typedef {Record<string,unknown> & {configuration:Configuration & {revision:number},activeTurnId?:string|null,modelName?:string|null,resolvedParameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters|null}} Inspection */
-/** @param {unknown} value @returns {value is Configuration} */
-function isConfiguration(value) {
+} from "@areal/workbench/core-model-contract";
+import * as provider from "@areal/workbench/desktop-contract/provider";
+import * as capabilities from "../../../runtime-client/capabilities.js";
+import * as libraryMedia from "@areal/workbench/desktop-contract/library-media";
+function isConfiguration(value: unknown): value is Configuration {
   return (
     modelRecord(value) &&
     (value.revision === undefined ||
@@ -26,12 +50,12 @@ function isConfiguration(value) {
     (value.provider == null ||
       (modelRecord(value.provider) &&
         (value.provider.endpoint === undefined || typeof value.provider.endpoint === "string"))) &&
-    (value.parameters === undefined ||
-      require("@areal/workbench/desktop-contract/provider").parameters(value.parameters))
+    (value.parameters === undefined || provider.parameters(value.parameters))
   );
 }
-/** @param {unknown} value @returns {value is ClientOptions & {automaticSessionName?:boolean|null}} */
-function configurationOptions(value) {
+function configurationOptions(
+  value: unknown,
+): value is ClientOptions & { automaticSessionName?: boolean | null } {
   if (!modelRecord(value)) return false;
   const { automaticSessionName, ...options } = value;
   return (
@@ -39,28 +63,24 @@ function configurationOptions(value) {
     clientOptions(options)
   );
 }
-/** @param {unknown} value @returns {Inspection} */
-function readInspection(value) {
+function readInspection(value: unknown): Inspection {
   if (!isInspection(value))
     throw Object.assign(new Error("Core 未返回有效的会话配置，请重新打开任务"), {
       code: "THREAD_CONFIGURATION_INVALID",
     });
   return value;
 }
-/** @param {unknown} value @returns {value is Inspection} */
-function isInspection(value) {
+function isInspection(value: unknown): value is Inspection {
   return (
     modelRecord(value) &&
     isConfiguration(value.configuration) &&
     typeof value.configuration.revision === "number" &&
     (value.activeTurnId == null || typeof value.activeTurnId === "string") &&
     (value.modelName == null || typeof value.modelName === "string") &&
-    (value.resolvedParameters == null ||
-      require("@areal/workbench/desktop-contract/provider").parameters(value.resolvedParameters))
+    (value.resolvedParameters == null || provider.parameters(value.resolvedParameters))
   );
 }
-/** @param {unknown} value @returns {Configuration & {revision:number}} */
-function readConfigured(value) {
+function readConfigured(value: unknown): Configuration & { revision: number } {
   if (!isConfiguration(value) || typeof value.revision !== "number")
     throw Object.assign(new Error("会话配置受理结果无效，请查询原请求"), {
       code: "THREAD_CONFIGURATION_INVALID",
@@ -70,11 +90,10 @@ function readConfigured(value) {
     });
   return { ...value, revision: value.revision };
 }
-
-/** Consumed identities from Core thread/turn admission receipts; payload extensions stay opaque. */
-/** @typedef {Record<string,unknown> & {thread?:import("../core-model-contract.js").CoreThread,turn?:import("../core-model-contract.js").CoreTurn|null,threadId?:string,turnId?:string,requestId?:string,queueItemId?:string|null,queueRevision?:number,configRevision?:number,accepted?:boolean,cleanupConfirmed?:boolean}} Admission */
-/** @param {unknown} value @param {{requestId?:string,threadId?:string}} [expected] @returns {Admission} */
-function readAdmission(value, expected) {
+function readAdmission(
+  value: unknown,
+  expected?: { requestId?: string; threadId?: string },
+): Admission {
   if (
     !admission(value) ||
     (expected?.requestId !== undefined && value.requestId !== expected.requestId) ||
@@ -88,8 +107,9 @@ function readAdmission(value, expected) {
     });
   return value;
 }
-/** @param {unknown} value @returns {Admission & {thread:Record<string,unknown>&{id:string}}} */
-function readThreadAdmission(value) {
+function readThreadAdmission(
+  value: unknown,
+): Admission & { thread: Record<string, unknown> & { id: string } } {
   const result = readAdmission(value);
   if (!result.thread)
     throw Object.assign(new Error("Core 未返回已创建的会话，请查询原请求"), {
@@ -100,8 +120,7 @@ function readThreadAdmission(value) {
     });
   return { ...result, thread: result.thread };
 }
-/** @param {unknown} value @returns {value is Admission} */
-function admission(value) {
+function admission(value: unknown): value is Admission {
   return (
     modelRecord(value) &&
     ["threadId", "turnId", "requestId"].every(
@@ -119,8 +138,7 @@ function admission(value) {
   );
 }
 
-/** @param {unknown} value @returns {Queue} */
-function readQueueAdmission(value) {
+function readQueueAdmission(value: unknown): Queue {
   if (!isQueue(value))
     throw Object.assign(new Error("队列受理结果不完整，请查询原请求"), {
       code: "ADMISSION_RESULT_INVALID",
@@ -131,15 +149,11 @@ function readQueueAdmission(value) {
   return value;
 }
 
-/** @typedef {Record<string,unknown> & {method?:string,status?:string,operationId?:string,operation?:import('../../../runtime-client/core.js').OperationRef,remote?:RemoteAssociation,accepted?:boolean,threadId?:string,turnId?:string,taskId?:string,parentThreadId?:string,sourceThreadId?:string,workgroupId?:string,draftThreadId?:string,taskDraftMessage?:string,taskDraftError?:string,message?:string,cleanupConfirmed?:boolean,admissionState?:string}} SubmissionOutcome */
-
-/** @param {unknown} value @returns {value is Record<string,SubmissionOutcome>} */
-function isSubmissionOutcomes(value) {
+function isSubmissionOutcomes(value: unknown): value is Record<string, SubmissionOutcome> {
   return modelRecord(value) && Object.values(value).every(isSubmissionOutcome);
 }
 
-/** @param {unknown} value @returns {value is SubmissionOutcome} */
-function isSubmissionOutcome(value) {
+function isSubmissionOutcome(value: unknown): value is SubmissionOutcome {
   return (
     modelRecord(value) &&
     [
@@ -168,8 +182,9 @@ function isSubmissionOutcome(value) {
   );
 }
 
-/** @param {unknown} value @returns {value is import('../../../runtime-client/core.js').OperationRef} */
-function isOperationRef(value) {
+function isOperationRef(
+  value: unknown,
+): value is import("../../../runtime-client/core.js").OperationRef {
   if (
     !modelRecord(value) ||
     typeof value.method !== "string" ||
@@ -184,8 +199,7 @@ function isOperationRef(value) {
   );
 }
 
-/** @param {unknown} value @returns {value is RemoteAssociation} */
-function isRemoteAssociation(value) {
+function isRemoteAssociation(value: unknown): value is RemoteAssociation {
   return (
     modelRecord(value) &&
     typeof value.method === "string" &&
@@ -194,18 +208,10 @@ function isRemoteAssociation(value) {
     modelRecord(value.target)
   );
 }
-
-/** @typedef {Record<string,unknown> & {method:string,capability:string,semanticDigest:string,target:Record<string,unknown>}} RemoteAssociation */
-
-/** @typedef {Record<string,unknown> & {message?:string,data?:unknown}} ReceiptError */
-
-/** @typedef {Record<string,unknown> & {result?:unknown,error?:ReceiptError|null}} ReceiptResponse */
-
-/** @typedef {Record<string,unknown> & {requestId?:string,method?:string,threadId?:string|null,taskId?:string|null,status?:string|null,state?:string|null,operation?:import('../../../runtime-client/core.js').OperationRef,response?:ReceiptResponse|null,error?:ReceiptError|null}} Receipt */
-
-/** @typedef {import('../../../runtime-client/capabilities.js').CreationAdmission & {status:'admitted'|'unconfirmed'|'notAdmitted',requestId:string,method:'areal/thread/start'}} CreationAdmissionResult */
-/** @param {unknown} value @returns {{data:Receipt[],creationAdmission?:CreationAdmissionResult}} */
-function readReceipts(value) {
+function readReceipts(value: unknown): {
+  data: Receipt[];
+  creationAdmission?: CreationAdmissionResult;
+} {
   if (!modelRecord(value) || !Array.isArray(value.data) || !value.data.every(isReceipt))
     throw Object.assign(new Error("Core 原始回执结构无效，受理结果仍未确认"), {
       code: "RECEIPT_INVALID",
@@ -221,19 +227,17 @@ function readReceipts(value) {
   };
 }
 
-/** @param {unknown} value @returns {value is CreationAdmissionResult} */
-function isCreationAdmissionResult(value) {
+function isCreationAdmissionResult(value: unknown): value is CreationAdmissionResult {
   return (
     modelRecord(value) &&
     ["admitted", "unconfirmed", "notAdmitted"].includes(String(value.status)) &&
     value.method === "areal/thread/start" &&
     typeof value.requestId === "string" &&
-    require("../../../runtime-client/capabilities.js").isCreationAdmission(value)
+    capabilities.isCreationAdmission(value)
   );
 }
 
-/** @param {unknown} value @returns {value is Receipt} */
-function isReceipt(value) {
+function isReceipt(value: unknown): value is Receipt {
   return (
     modelRecord(value) &&
     ["requestId", "method"].every(
@@ -250,34 +254,28 @@ function isReceipt(value) {
   );
 }
 
-/** @param {unknown} value @returns {value is ReceiptError} */
-function receiptError(value) {
+function receiptError(value: unknown): value is ReceiptError {
   return modelRecord(value) && (value.message === undefined || typeof value.message === "string");
 }
 
-/** @param {unknown} value @returns {value is number} */
-function count(value) {
+function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-/** @param {unknown} value @returns {Record<string,SubmissionOutcome>} */
-function parseSubmissionOutcomes(value) {
+function parseSubmissionOutcomes(value: unknown): Record<string, SubmissionOutcome> {
   if (!isSubmissionOutcomes(value)) throw new Error("Invalid submission outcome journal");
   return value;
 }
-/** @typedef {'stopProject'|'updateProject'|'interruptTurn'} LifecycleKind */
-/** @typedef {'ifIdle'|'cancel'} LifecycleMode */
-/** @typedef {'notAttempted'|'acceptedPending'|'blocked'|'admissionUnconfirmed'|'settlementIncomplete'|'completed'} TargetPhase */
-/** @typedef {{projectId:string,serviceId:string,generation:string}} LifecycleIdentity */
-/** @typedef {LifecycleIdentity & {requestId?:string,phase:TargetPhase,hostReceipt?:unknown,error?:unknown,scheduleActivationSuppressed?:boolean}} LifecycleTarget */
-/** @typedef {{version:1,requestId:string,desktopGeneration:string,kind:LifecycleKind,mode:LifecycleMode,targets:LifecycleTarget[],phase:Exclude<TargetPhase,'notAttempted'>|'partial',desktopExit:'notRequested'|'requested',threadId?:string,turnId?:string,message?:string,logicalProjectId?:string,harnessHome?:string,desktopError?:unknown}} LifecycleReceipt */
-/** @type {readonly LifecycleKind[]} */
-const KINDS = Object.freeze(["stopProject", "updateProject", "interruptTurn"]);
-/** @param {unknown} value @returns {value is LifecycleReceipt} */
-function isLifecycleReceipt(value) {
+const KINDS: readonly LifecycleKind[] = Object.freeze([
+  "stopProject",
+  "updateProject",
+  "interruptTurn",
+]);
+function isLifecycleReceipt(value: unknown): value is LifecycleReceipt {
   return isLifecycleReceiptBody(value) && KINDS.some((kind) => value.kind === kind);
 }
-/** @param {unknown} value @returns {value is Omit<LifecycleReceipt,"kind"> & {kind:string}} */
-function isLifecycleReceiptBody(value) {
+function isLifecycleReceiptBody(
+  value: unknown,
+): value is Omit<LifecycleReceipt, "kind"> & { kind: string } {
   return (
     modelRecord(value) &&
     value.version === 1 &&
@@ -320,8 +318,7 @@ function isLifecycleReceiptBody(value) {
       (typeof value.threadId === "string" && typeof value.turnId === "string"))
   );
 }
-/** @param {unknown} value @returns {LifecycleReceipt} */
-function readLifecycleReceipt(value) {
+function readLifecycleReceipt(value: unknown): LifecycleReceipt {
   if (!isLifecycleReceipt(value))
     throw Object.assign(new Error("后台回执结构无效，请核对原请求"), {
       code: "LIFECYCLE_RECEIPT_INVALID",
@@ -331,12 +328,7 @@ function readLifecycleReceipt(value) {
     });
   return value;
 }
-/** @typedef {{projectId:string,phase:string,message?:string}} LifecycleViewTarget */
-/** @typedef {{requestId:string,kind:LifecycleKind|'stopHost'|'originalRequest',phase:string,targets:LifecycleViewTarget[],threadId?:string,turnId?:string,desktopExit?:'notRequested'|'requested',message?:string}} LifecycleViewOperation */
-/** @typedef {{canRecover:boolean,message:string,requestId?:string,projects:Array<{projectId:string,root:string,state:string,message:string}>}} RecoveryView */
-/** @typedef {{supported:boolean,operations:LifecycleViewOperation[],phase?:string,message?:string,error?:string,requestId?:string,kind?:LifecycleKind|'stopHost'|'originalRequest',desktopExit?:'notRequested'|'requested',targets?:LifecycleViewTarget[],recovery?:RecoveryView}} LifecycleProjection */
-/** @param {unknown} value @returns {value is LifecycleViewTarget} */
-function lifecycleViewTarget(value) {
+function lifecycleViewTarget(value: unknown): value is LifecycleViewTarget {
   return (
     modelRecord(value) &&
     typeof value.projectId === "string" &&
@@ -344,8 +336,7 @@ function lifecycleViewTarget(value) {
     (value.message === undefined || typeof value.message === "string")
   );
 }
-/** @param {unknown} value @returns {value is LifecycleViewOperation} */
-function lifecycleViewOperation(value) {
+function lifecycleViewOperation(value: unknown): value is LifecycleViewOperation {
   return (
     modelRecord(value) &&
     typeof value.requestId === "string" &&
@@ -363,8 +354,7 @@ function lifecycleViewOperation(value) {
     value.targets.every(lifecycleViewTarget)
   );
 }
-/** @param {unknown} value @returns {value is RecoveryView} */
-function isRecoveryView(value) {
+function isRecoveryView(value: unknown): value is RecoveryView {
   return (
     modelRecord(value) &&
     typeof value.canRecover === "boolean" &&
@@ -378,8 +368,7 @@ function isRecoveryView(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is LifecycleProjection} */
-function isLifecycleProjection(value) {
+function isLifecycleProjection(value: unknown): value is LifecycleProjection {
   return (
     modelRecord(value) &&
     typeof value.supported === "boolean" &&
@@ -400,10 +389,7 @@ function isLifecycleProjection(value) {
     (value.recovery === undefined || isRecoveryView(value.recovery))
   );
 }
-/** @typedef {{id:string,revision:string,displayName:string,instructions:string,skills: Array<{id:string,revision:string}>,toolAllowlist:string[]|null,model:import('@areal/workbench/desktop-contract/provider').ModelRef|null,requiredModalities:string[],readOnly:boolean,approvalTools:string[],allowThreadProcesses:boolean,allowConnectionProcesses?:boolean,workflow:{id:string,revision:string}|null,allowPluginSkills?:boolean}} AgentProfile */
-/** @param {unknown} value @returns {value is AgentProfile} */
-function agentProfile(value) {
-  const provider = require("@areal/workbench/desktop-contract/provider");
+function agentProfile(value: unknown): value is AgentProfile {
   return (
     modelRecord(value) &&
     resourceRef(value) &&
@@ -423,13 +409,7 @@ function agentProfile(value) {
     (value.allowPluginSkills === undefined || typeof value.allowPluginSkills === "boolean")
   );
 }
-/** @typedef {import('../core-model-contract.js').CoreThread & {executionCore?:{instanceId:string|null,[key:string]:unknown}|null}} ServiceThread */
-/** @typedef {{binary:string,apiVersion:string|null,runtimeEpoch:string|null,runtimeAvailable:boolean|null,features:Record<string,boolean>|null,instanceId:string|null,serviceGeneration?:string|null,connectionGeneration:number}} ProjectCapabilities */
-/** @typedef {{state:'connecting'|'ready'|'unavailable',message?:string,recovery?:'check'|'reconnect',prerequisite?:{kind:'macos-command-line-tools',reason:'developer-tools-unavailable'|'python-unavailable',title:string,detail:string,installLabel:string,retryLabel:string,requestedMessage:string}}} DesktopConnection */
-/** @typedef {{id:string,root:string,state:null|{threads:Record<string,ServiceThread>,connected?:boolean,error?:string|null,queues?:Record<string,Queue>,interactions?:Record<string,import('../core-model-contract.js').CoreInteractions>,[key:string]:unknown},logicalProjectId?:string,worktreeRequestId?:string,worktreeResources?:string,projectless?:boolean,projectlessRequestId?:string,hasTaskHistory?:boolean,backend?:'areal',core?:ProjectCapabilities,pending?:Array<PendingSubmission & {awaitingResponse:boolean}>,outcomes?:Record<string,SubmissionOutcome>,models?:import('@areal/workbench/desktop-contract/provider').ModelCatalogEntry[],profiles?:AgentProfile[],lastAcceptedModel?:import('@areal/workbench/desktop-contract/provider').AcceptedModel|null,defaultProfile?:{id:string,revision:string}|null,configurations?:Record<string,Configuration|undefined>,summaries?:import('../core-model-contract.js').CoreThread[],summariesLoaded?:boolean,observationErrors?:Record<string,{message:string,retryable:boolean,code:unknown,threadId?:string,projectId?:string,connectionGeneration?:number,[key:string]:unknown}>,refreshErrors?:Record<string,{id:string,projectId:string,message:string,refreshPending:boolean,threadId?:string,[key:string]:unknown}>,error?:string|null,desktopCapabilities?:{currentCommands:boolean},[key:string]:unknown}} ServiceProject */
-/** @typedef {{projects:ServiceProject[],subscription?:import('@areal/workbench/desktop-contract/provider').ChatGPTStatus,library:import('@areal/workbench/desktop-contract/library-media').LibraryState,projectless?:{directory:string},power?:{enabled:boolean,active:boolean,error:string|null}|null,menuBar?:{supported:boolean,active:boolean,error:string|null}|null,revision?:number,desktopCapabilities?:{currentCommands:boolean},verifiedDesktopHost?:{hostId:string,generation:string},serviceSummary?:{state:'running'|'stopped'|'unknown',busy:boolean},connection?:DesktopConnection,backendUpdate?:{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,targetDigest?:string,message?:string},lifecycle?:LifecycleProjection,[key:string]:unknown}} DesktopSnapshot */
-/** @param {unknown} value @returns {value is ServiceThread} */
-function serviceThread(value) {
+function serviceThread(value: unknown): value is ServiceThread {
   return (
     isCoreThread(value) &&
     (value.executionCore == null ||
@@ -438,8 +418,7 @@ function serviceThread(value) {
           typeof value.executionCore.instanceId === "string")))
   );
 }
-/** @param {unknown} value @returns {value is ProjectCapabilities} */
-function projectCapabilities(value) {
+function projectCapabilities(value: unknown): value is ProjectCapabilities {
   return (
     modelRecord(value) &&
     typeof value.binary === "string" &&
@@ -456,8 +435,7 @@ function projectCapabilities(value) {
         Object.values(value.features).every((flag) => typeof flag === "boolean")))
   );
 }
-/** @param {unknown} value @returns {value is ServiceProject} */
-function isServiceProject(value) {
+function isServiceProject(value: unknown): value is ServiceProject {
   if (!modelRecord(value) || typeof value.id !== "string" || typeof value.root !== "string")
     return false;
   const state = value.state;
@@ -475,7 +453,6 @@ function isServiceProject(value) {
           !Object.values(state.interactions).every(isCoreInteractions))))
   )
     return false;
-  const provider = require("@areal/workbench/desktop-contract/provider");
   return (
     ["logicalProjectId", "worktreeRequestId", "worktreeResources", "projectlessRequestId"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
@@ -534,12 +511,12 @@ function isServiceProject(value) {
         typeof value.desktopCapabilities.currentCommands === "boolean"))
   );
 }
-/** @param {unknown} value @returns {value is {id:string,revision:string,[key:string]:unknown}} */
-function resourceRef(value) {
+function resourceRef(
+  value: unknown,
+): value is { id: string; revision: string; [key: string]: unknown } {
   return modelRecord(value) && typeof value.id === "string" && typeof value.revision === "string";
 }
-/** @param {unknown} value @returns {value is DesktopConnection} */
-function desktopConnection(value) {
+function desktopConnection(value: unknown): value is DesktopConnection {
   return (
     modelRecord(value) &&
     ["connecting", "ready", "unavailable"].some((state) => value.state === state) &&
@@ -558,22 +535,17 @@ function desktopConnection(value) {
         )))
   );
 }
-/** @param {unknown} value @returns {value is DesktopSnapshot} */
-function isDesktopSnapshot(value) {
+function isDesktopSnapshot(value: unknown): value is DesktopSnapshot {
   if (
     !modelRecord(value) ||
     !Array.isArray(value.projects) ||
     !value.projects.every(isServiceProject) ||
-    !require("@areal/workbench/desktop-contract/library-media").isLibraryState(value.library)
+    !libraryMedia.isLibraryState(value.library)
   )
     return false;
   return (
     (value.subscription === undefined ||
-      require("@areal/workbench/desktop-contract/provider").isResponse(
-        "chatgpt",
-        { operation: "status" },
-        value.subscription,
-      )) &&
+      provider.isResponse("chatgpt", { operation: "status" }, value.subscription)) &&
     (value.projectless === undefined ||
       (modelRecord(value.projectless) && typeof value.projectless.directory === "string")) &&
     (value.power == null ||
@@ -618,14 +590,11 @@ function isDesktopSnapshot(value) {
     (value.lifecycle === undefined || isLifecycleProjection(value.lifecycle))
   );
 }
-/** @param {unknown} value @returns {DesktopSnapshot} */
-function readDesktopSnapshot(value) {
+function readDesktopSnapshot(value: unknown): DesktopSnapshot {
   if (!isDesktopSnapshot(value)) throw new Error("Invalid Desktop snapshot envelope");
   return value;
 }
-/** @typedef {{permissionPreset?:'ask'|'autoReview'|'fullAccess'|null,interactionMode?:'interactive'|'asynchronous'|'headless',readOnly?:boolean,systemPrompt?:string|null,appendInstructions?:string,toolAllowlist?:string[]|null,approvalTools?:string[],preapprovedTools?:string[],maxModelRounds?:number|null}} ClientOptions */
-/** @param {unknown} value @returns {value is ClientOptions} */
-function clientOptions(value) {
+function clientOptions(value: unknown): value is ClientOptions {
   return (
     modelRecord(value) &&
     Object.keys(value).every((key) =>
@@ -650,20 +619,14 @@ function clientOptions(value) {
       )) &&
     (value.systemPrompt == null || typeof value.systemPrompt === "string") &&
     (value.appendInstructions === undefined || typeof value.appendInstructions === "string") &&
-    (value.toolAllowlist == null ||
-      require("@areal/workbench/desktop-contract/provider").strings(value.toolAllowlist)) &&
+    (value.toolAllowlist == null || provider.strings(value.toolAllowlist)) &&
     ["approvalTools", "preapprovedTools"].every(
-      (key) =>
-        value[key] === undefined ||
-        require("@areal/workbench/desktop-contract/provider").strings(value[key]),
+      (key) => value[key] === undefined || provider.strings(value[key]),
     ) &&
     (value.maxModelRounds == null || count(value.maxModelRounds))
   );
 }
-
-/** @typedef {Omit<import('../core-model-contract.js').CoreQueue,'items'|'revision'> & {revision:number,paused:boolean,pauseReason:string|null,items:Array<{id:string,status:string,input:unknown[],configuration:Configuration,submittedBy:string,turnId:string|null}>}} Queue */
-/** @param {unknown} value @returns {value is Queue} */
-function isQueue(value) {
+function isQueue(value: unknown): value is Queue {
   return (
     isCoreQueue(value) &&
     typeof value.paused === "boolean" &&
@@ -679,10 +642,7 @@ function isQueue(value) {
     )
   );
 }
-/** @typedef {Record<string,unknown> & {creationAdmission?:import('../../../runtime-client/capabilities.js').CreationAdmission,requestId?:string,threadId?:string,taskId?:string,sourceThreadId?:string,parentThreadId?:string,turnId?:string,expectedTurnId?:string,expectedRevision?:number,previousItems?:unknown[],input?:unknown[]}} SubmissionParams */
-/** @typedef {Record<string,unknown> & {method:string,params:SubmissionParams,operation?:import('../../../runtime-client/core.js').OperationRef,operationId?:string,remote?:RemoteAssociation}} PendingSubmission */
-/** @param {unknown} value @returns {value is PendingSubmission} */
-function isPendingSubmission(value) {
+function isPendingSubmission(value: unknown): value is PendingSubmission {
   return (
     modelRecord(value) &&
     typeof value.method === "string" &&
@@ -696,14 +656,11 @@ function isPendingSubmission(value) {
         typeof value.method === "string"))
   );
 }
-/** @param {unknown} value @returns {value is SubmissionParams} */
-function isSubmissionParams(value) {
+function isSubmissionParams(value: unknown): value is SubmissionParams {
   return (
     modelRecord(value) &&
     (value.creationAdmission === undefined ||
-      require("../../../runtime-client/capabilities.js").isCreationAdmission(
-        value.creationAdmission,
-      )) &&
+      capabilities.isCreationAdmission(value.creationAdmission)) &&
     [
       "requestId",
       "threadId",
@@ -719,7 +676,7 @@ function isSubmissionParams(value) {
   );
 }
 
-module.exports = {
+export {
   isQueue,
   isPendingSubmission,
   isSubmissionParams,

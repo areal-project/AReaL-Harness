@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const {
-  validateCommand,
-  commandSemantics,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateCommand, commandSemantics } = require("@areal/workbench/desktop-contract");
 const {
   readObservationResult,
   readThreadMetadata,

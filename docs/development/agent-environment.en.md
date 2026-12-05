@@ -47,7 +47,7 @@ Web and desktop share one UI and one Host protocol, so business journeys that pa
 
 ## Desktop shell capabilities
 
-`clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.cjs` classifies every preload member and every command the main process handles itself:
+`clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts` classifies every preload member and every command the main process handles itself:
 
 - `shell`: system capabilities only the desktop has; the web needs no equivalent.
 - `transitional`: business reads and writes still over IPC while the web already uses Host. Remove the entry and lower the limit once it moves to Host.

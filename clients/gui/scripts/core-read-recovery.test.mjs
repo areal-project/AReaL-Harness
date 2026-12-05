@@ -154,7 +154,7 @@ test("negotiated Core method semantics classify newly advertised reads and prese
       const error = await pending;
       assert.equal(error.submissionUnknown, true);
       assert.deepEqual(error.outcome, { kind: "admitted", operation });
-      const { desktopError } = require("../packages/workbench/client/desktop-contract.cjs");
+      const { desktopError } = require("@areal/workbench/desktop-contract");
       const publicError = desktopError(error);
       assert.deepEqual(publicError.outcome, { kind: "admitted", operation });
       assert.deepEqual(publicError.recovery, { kind: "queryOriginal" });

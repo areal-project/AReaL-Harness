@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const contract = require("../packages/workbench/client/desktop-contract.cjs");
+const contract = require("@areal/workbench/desktop-contract");
 
 test("command declarations distinguish mixed reads, subscriptions and recoverable writes", () => {
   for (const name of Object.keys(contract.commandDefinitions))

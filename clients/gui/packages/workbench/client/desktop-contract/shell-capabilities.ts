@@ -1,16 +1,12 @@
-// @ts-check
-"use strict";
 // 桌面壳能力清单：preload 暴露给界面的每个成员、主进程自己处理的每条命令，都在这里归类。
 // shell：只有桌面能做、网页不需要等价物的系统能力（截图、窗口、系统对话框、自动更新、通知）。
 // transitional：业务读写暂时走 IPC，网页那边已走 Host；目标是迁到 Host 后从这里删掉。
-// shell-capabilities.test.cjs 把清单和 preload.cjs、transport.cjs 绑在一起，transitional 只减不增。
+// shell-capabilities.test.cjs 把清单和 preload.cjs、transport.ts 绑在一起，transitional 只减不增。
 
-/** @typedef {{kind:'shell'|'transitional', reason:string}} Capability */
+export type Capability = { kind: "shell" | "transitional"; reason: string };
 
-/** @type {Record<string, Capability>} */
-const bridge = {};
-/** @param {'shell'|'transitional'} kind @param {string} reason @param {string} names */
-const add = (kind, reason, names) => {
+const bridge: Record<string, Capability> = {};
+const add = (kind: "shell" | "transitional", reason: string, names: string) => {
   for (const name of names.trim().split(/\s+/)) bridge[name] = { kind, reason };
 };
 
@@ -60,4 +56,4 @@ const desktopOperations = {};
 /** 业务仍走 IPC 的上限：迁走一项就把对应数字减一，不允许加回去。 */
 const transitionalLimit = { bridge: 0, mainCommands: 0 };
 
-module.exports = { bridge, mainCommands, desktopOperations, transitionalLimit };
+export { bridge, mainCommands, desktopOperations, transitionalLimit };

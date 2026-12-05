@@ -1,20 +1,20 @@
-// @ts-check
-"use strict";
-const protocol = require("./generated/management-tasks-protocol.cjs");
-const ownerProtocol = require("./generated/management-owner-directory-protocol.cjs");
-const { isCoreThread, modelRecord } = require("../core-model-contract.js");
-
-/** @typedef {Schedule['rule']} ScheduleRule */
-/** @typedef {NonNullable<Task['scheduleV2']>} Schedule */
-/** @typedef {NonNullable<Task['schedule']>} LegacySchedule */
-/** @typedef {NonNullable<TaskRun['workers']>[number]} TaskWorker */
-/** @typedef {import('./generated/management-tasks-protocol.cjs').ResponseMap['taskRun']} TaskRun */
-/** @typedef {import('./generated/management-tasks-protocol.cjs').ResponseMap['task']} Task */
-/** @typedef {import('./generated/management-tasks-protocol.cjs').ResponseMap['taskInbox']['data'][number]} InboxEntry */
-/** @param {unknown} value @returns {value is number} */
-const integer = (value) => typeof value === "number" && Number.isSafeInteger(value);
-/** @param {unknown} value @returns {value is Schedule} */
-function schedule(value) {
+import protocol from "@areal/workbench/desktop-contract/generated/management-tasks-protocol";
+import ownerProtocol from "@areal/workbench/desktop-contract/generated/management-owner-directory-protocol";
+import { isCoreThread, modelRecord } from "@areal/workbench/core-model-contract";
+import * as conversation from "@areal/workbench/desktop-contract/conversation";
+export type ScheduleRule = Schedule["rule"];
+export type Schedule = NonNullable<Task["scheduleV2"]>;
+export type LegacySchedule = NonNullable<Task["schedule"]>;
+export type TaskWorker = NonNullable<TaskRun["workers"]>[number];
+export type TaskRun =
+  import("@areal/workbench/desktop-contract/generated/management-tasks-protocol").ResponseMap["taskRun"];
+export type Task =
+  import("@areal/workbench/desktop-contract/generated/management-tasks-protocol").ResponseMap["task"];
+export type InboxEntry =
+  import("@areal/workbench/desktop-contract/generated/management-tasks-protocol").ResponseMap["taskInbox"]["data"][number];
+const integer = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value);
+function schedule(value: unknown): value is Schedule {
   return protocol.responses.taskSchedulePreview({
     coreNow: 0,
     from: 0,
@@ -25,23 +25,19 @@ function schedule(value) {
   });
 }
 
-/** @param {unknown} value @returns {value is TaskRun} */
-function taskRun(value) {
+function taskRun(value: unknown): value is TaskRun {
   return protocol.responses.taskRun(value);
 }
 
-/** @param {unknown} value @returns {value is Task} */
-function task(value) {
+function task(value: unknown): value is Task {
   return protocol.responses.task(value);
 }
 
-/** @param {unknown} value @returns {Task} */
-function readTask(value) {
+function readTask(value: unknown): Task {
   if (!task(value)) throw new Error("Core 任务结构无效");
   return value;
 }
-/** @param {unknown} value @returns {Task} */
-function readTaskAdmission(value) {
+function readTaskAdmission(value: unknown): Task {
   if (!task(value))
     throw Object.assign(new Error("Core 任务受理结果不完整，请查询原请求"), {
       code: "ADMISSION_RESULT_INVALID",
@@ -51,13 +47,15 @@ function readTaskAdmission(value) {
     });
   return value;
 }
-/** @param {unknown} value @returns {TaskRun} */
-function readTaskRun(value) {
+function readTaskRun(value: unknown): TaskRun {
   if (!taskRun(value)) throw new Error("Core 任务运行结构无效");
   return value;
 }
-/** @param {unknown} value @returns {{data:Task[],nextCursor?:string|null,hasMore?:boolean}} */
-function readTaskPage(value) {
+function readTaskPage(value: unknown): {
+  data: Task[];
+  nextCursor?: string | null;
+  hasMore?: boolean;
+} {
   if (
     !modelRecord(value) ||
     !Array.isArray(value.data) ||
@@ -68,13 +66,11 @@ function readTaskPage(value) {
     throw new Error("Core 任务目录结构无效");
   return { ...value, data: value.data, nextCursor: value.nextCursor, hasMore: value.hasMore };
 }
-/** @param {unknown} value @returns {value is InboxEntry} */
-function inboxEntry(value) {
+function inboxEntry(value: unknown): value is InboxEntry {
   return protocol.responses.taskInbox({ data: [value], nextCursor: null });
 }
 
-/** @param {unknown} value @returns {{data:InboxEntry[],nextCursor?:string|null}} */
-function readInboxPage(value) {
+function readInboxPage(value: unknown): { data: InboxEntry[]; nextCursor?: string | null } {
   if (
     !modelRecord(value) ||
     !Array.isArray(value.data) ||
@@ -84,7 +80,7 @@ function readInboxPage(value) {
     throw new Error("Core 任务收件箱结构无效");
   return { ...value, data: value.data, nextCursor: value.nextCursor };
 }
-module.exports = {
+export {
   taskDirectoryRow,
   readTaskDirectoryRow,
   readDirectoryPage,
@@ -109,14 +105,31 @@ module.exports = {
   draftRead,
 };
 
-/** @typedef {Record<string,unknown> & {operation:string,projectId?:string,requestId?:string,draftId?:string,viewId?:string,threadId?:string,taskId?:string,sourceThreadId?:string,turnId?:string,digest?:string,timeZone?:string,cwd?:string,effort?:string,limit?:number,expectedRevision?:number,model?:{providerId:string,modelId:string}|null,delivery?:'thread'|'newThread',parameters?:Record<string,unknown>}} TaskRequest */
-/** @param {Record<string,unknown>} value @returns {TaskRequest} */
-function readTaskRequest(value) {
+export type TaskRequest = Record<string, unknown> & {
+  operation: string;
+  projectId?: string;
+  requestId?: string;
+  draftId?: string;
+  viewId?: string;
+  threadId?: string;
+  taskId?: string;
+  sourceThreadId?: string;
+  turnId?: string;
+  digest?: string;
+  timeZone?: string;
+  cwd?: string;
+  effort?: string;
+  limit?: number;
+  expectedRevision?: number;
+  model?: { providerId: string; modelId: string } | null;
+  delivery?: "thread" | "newThread";
+  parameters?: Record<string, unknown>;
+};
+function readTaskRequest(value: Record<string, unknown>): TaskRequest {
   if (!taskRequest(value)) throw new Error("任务请求结构无效");
   return value;
 }
-/** @param {Record<string,unknown>} value @returns {value is TaskRequest} */
-function taskRequest(value) {
+function taskRequest(value: Record<string, unknown>): value is TaskRequest {
   return (
     typeof value.operation === "string" &&
     [
@@ -146,35 +159,95 @@ function taskRequest(value) {
   );
 }
 
-/** @typedef {{threadId:string,turnId?:string}} TaskDraftSend */
-/** @param {unknown} value @returns {value is TaskDraftSend} */
-function isTaskDraftSend(value) {
+export type TaskDraftSend = { threadId: string; turnId?: string };
+function isTaskDraftSend(value: unknown): value is TaskDraftSend {
   return (
     modelRecord(value) &&
     typeof value.threadId === "string" &&
     (value.turnId === undefined || typeof value.turnId === "string")
   );
 }
-/** @param {unknown} value @returns {TaskDraftSend} */
-function readTaskDraftSend(value) {
+function readTaskDraftSend(value: unknown): TaskDraftSend {
   if (!isTaskDraftSend(value)) throw new Error("任务草稿受理结构无效");
   return value;
 }
 
-/** @typedef {import('./generated/management-tasks-protocol.cjs').RequestMap['taskSchedulePreview']['schedule']} ScheduleIntent */
-/** @typedef {{id:string,role:'user'|'assistant',text:string}} DraftMessage */
-/** @typedef {{action?:'pause'|'resume'|'cancel',taskId?:string,expectedRevision?:number,objective?:string,mode?:'scheduled',threadId?:string,sourceThreadId?:string,scheduleV2?:ScheduleIntent,interactionMode?:'interactive',tokenBudget?:number,maxTurns?:number,maxActiveSeconds?:number}} DraftProposal */
-/** @typedef {{threadId:string,turnId:string|null,running:boolean,messages:DraftMessage[],proposal:DraftProposal|null,digest:string|null,error:string,timeZone:string,thread:import('../core-model-contract.js').CoreThread&{cwd:string},preview?:import('./generated/management-tasks-protocol.cjs').ResponseMap['taskSchedulePreview'],task?:Task}} DraftRead */
-/** @typedef {{
- * taskDraftStart:{projectId:string,operation:'taskDraftStart',draftId:string,timeZone?:string,cwd?:string,taskId?:string},
- * taskDraftSend:{projectId:string,operation:'taskDraftSend',threadId:string,requestId?:string,timeZone?:string,model?:{providerId:string,modelId:string}|null,effort?:string}&import('./conversation.cjs').Message,
- * taskDraftConfirm:{projectId:string,operation:'taskDraftConfirm',threadId:string,turnId:string,digest:string},
- * taskDraftRead:{projectId:string,operation:'taskDraftRead',threadId:string},taskDraftHistory:{projectId:string,operation:'taskDraftHistory',taskId:string},
- * taskHistoryCapabilities:{projectId:string,operation:'taskHistoryCapabilities'},taskWatch:{projectId:string,operation:'taskWatch',taskId:string,viewId:string},taskUnwatch:{projectId:string,operation:'taskUnwatch',viewId:string}
- * }} LocalTaskRequestMap */
-/** @typedef {{taskDraftStart:{threadId:string,requestId:string,modelNotice?:'effort-unsupported'|'model-unavailable'},taskDraftSend:TaskDraftSend,taskDraftConfirm:Task,taskDraftRead:DraftRead,taskDraftHistory:{messages:DraftMessage[],threadId?:string,timeZone?:string},taskHistoryCapabilities:{enabled:boolean,runNow:boolean},taskWatch:Task,taskUnwatch:{removed:true}}} LocalTaskResponseMap */
-/** @param {unknown} value @returns {value is DraftMessage} */
-function draftMessage(value) {
+export type ScheduleIntent =
+  import("@areal/workbench/desktop-contract/generated/management-tasks-protocol").RequestMap["taskSchedulePreview"]["schedule"];
+export type DraftMessage = { id: string; role: "user" | "assistant"; text: string };
+export type DraftProposal = {
+  action?: "pause" | "resume" | "cancel";
+  taskId?: string;
+  expectedRevision?: number;
+  objective?: string;
+  mode?: "scheduled";
+  threadId?: string;
+  sourceThreadId?: string;
+  scheduleV2?: ScheduleIntent;
+  interactionMode?: "interactive";
+  tokenBudget?: number;
+  maxTurns?: number;
+  maxActiveSeconds?: number;
+};
+export type DraftRead = {
+  threadId: string;
+  turnId: string | null;
+  running: boolean;
+  messages: DraftMessage[];
+  proposal: DraftProposal | null;
+  digest: string | null;
+  error: string;
+  timeZone: string;
+  thread: import("../core-model-contract.js").CoreThread & { cwd: string };
+  preview?: import("@areal/workbench/desktop-contract/generated/management-tasks-protocol").ResponseMap["taskSchedulePreview"];
+  task?: Task;
+};
+export type LocalTaskRequestMap = {
+  taskDraftStart: {
+    projectId: string;
+    operation: "taskDraftStart";
+    draftId: string;
+    timeZone?: string;
+    cwd?: string;
+    taskId?: string;
+  };
+  taskDraftSend: {
+    projectId: string;
+    operation: "taskDraftSend";
+    threadId: string;
+    requestId?: string;
+    timeZone?: string;
+    model?: { providerId: string; modelId: string } | null;
+    effort?: string;
+  } & import("./conversation.js").Message;
+  taskDraftConfirm: {
+    projectId: string;
+    operation: "taskDraftConfirm";
+    threadId: string;
+    turnId: string;
+    digest: string;
+  };
+  taskDraftRead: { projectId: string; operation: "taskDraftRead"; threadId: string };
+  taskDraftHistory: { projectId: string; operation: "taskDraftHistory"; taskId: string };
+  taskHistoryCapabilities: { projectId: string; operation: "taskHistoryCapabilities" };
+  taskWatch: { projectId: string; operation: "taskWatch"; taskId: string; viewId: string };
+  taskUnwatch: { projectId: string; operation: "taskUnwatch"; viewId: string };
+};
+export type LocalTaskResponseMap = {
+  taskDraftStart: {
+    threadId: string;
+    requestId: string;
+    modelNotice?: "effort-unsupported" | "model-unavailable";
+  };
+  taskDraftSend: TaskDraftSend;
+  taskDraftConfirm: Task;
+  taskDraftRead: DraftRead;
+  taskDraftHistory: { messages: DraftMessage[]; threadId?: string; timeZone?: string };
+  taskHistoryCapabilities: { enabled: boolean; runNow: boolean };
+  taskWatch: Task;
+  taskUnwatch: { removed: true };
+};
+function draftMessage(value: unknown): value is DraftMessage {
   return (
     modelRecord(value) &&
     typeof value.id === "string" &&
@@ -182,8 +255,7 @@ function draftMessage(value) {
     typeof value.text === "string"
   );
 }
-/** @param {unknown} value @returns {value is DraftProposal} */
-function draftProposal(value) {
+function draftProposal(value: unknown): value is DraftProposal {
   return (
     modelRecord(value) &&
     ["taskId", "objective", "threadId", "sourceThreadId"].every(
@@ -205,8 +277,7 @@ function draftProposal(value) {
       }))
   );
 }
-/** @param {unknown} value @returns {value is DraftRead} */
-function draftRead(value) {
+function draftRead(value: unknown): value is DraftRead {
   return (
     modelRecord(value) &&
     typeof value.threadId === "string" &&
@@ -225,8 +296,7 @@ function draftRead(value) {
     (value.task === undefined || task(value.task))
   );
 }
-/** @param {unknown} value @returns {value is LocalTaskRequestMap[keyof LocalTaskRequestMap]} */
-function localTaskRequest(value) {
+function localTaskRequest(value: unknown): value is LocalTaskRequestMap[keyof LocalTaskRequestMap] {
   if (!modelRecord(value) || typeof value.projectId !== "string") return false;
   switch (value.operation) {
     case "taskDraftStart":
@@ -246,7 +316,7 @@ function localTaskRequest(value) {
           (modelRecord(value.model) &&
             typeof value.model.providerId === "string" &&
             typeof value.model.modelId === "string")) &&
-        require("./conversation.cjs").message(value)
+        conversation.message(value)
       );
     case "taskDraftConfirm":
       return ["threadId", "turnId", "digest"].every((key) => typeof value[key] === "string");
@@ -264,8 +334,7 @@ function localTaskRequest(value) {
       return false;
   }
 }
-/** @param {string} operation @param {unknown} value */
-function localTaskResponse(operation, value) {
+function localTaskResponse(operation: string, value: unknown) {
   if (operation === "taskDraftSend") return isTaskDraftSend(value);
   if (operation === "taskDraftConfirm" || operation === "taskWatch") return task(value);
   if (operation === "taskDraftRead") return draftRead(value);
@@ -292,17 +361,21 @@ function localTaskResponse(operation, value) {
   return false;
 }
 
-/** @typedef {import('./generated/management-owner-directory-protocol.cjs').RunDirectoryRow} RunDirectoryRow */
-/** @typedef {import('./generated/management-owner-directory-protocol.cjs').TaskDirectoryRow} TaskDirectoryRow */
-/** @typedef {import('./generated/management-owner-directory-protocol.cjs').OwnerAttention} OwnerAttention */
-/** @typedef {import('./generated/management-owner-directory-protocol.cjs').OwnerNoticeFact} OwnerNoticeFact */
-/** @typedef {import('./generated/management-owner-directory-protocol.cjs').OwnerWatch} OwnerBarrier */
-/** @typedef {import('./generated/management-owner-directory-protocol.cjs').OwnerInvalidation} OwnerInvalidation */
-/** @param {string|null|undefined} value @param {number} bytes */
-const boundedPreview = (value, bytes) =>
+export type RunDirectoryRow =
+  import("@areal/workbench/desktop-contract/generated/management-owner-directory-protocol").RunDirectoryRow;
+export type TaskDirectoryRow =
+  import("@areal/workbench/desktop-contract/generated/management-owner-directory-protocol").TaskDirectoryRow;
+export type OwnerAttention =
+  import("@areal/workbench/desktop-contract/generated/management-owner-directory-protocol").OwnerAttention;
+export type OwnerNoticeFact =
+  import("@areal/workbench/desktop-contract/generated/management-owner-directory-protocol").OwnerNoticeFact;
+export type OwnerBarrier =
+  import("@areal/workbench/desktop-contract/generated/management-owner-directory-protocol").OwnerWatch;
+export type OwnerInvalidation =
+  import("@areal/workbench/desktop-contract/generated/management-owner-directory-protocol").OwnerInvalidation;
+const boundedPreview = (value: string | null | undefined, bytes: number) =>
   value == null || new TextEncoder().encode(value).length <= bytes;
-/** @param {unknown} value @returns {value is TaskDirectoryRow} */
-function taskDirectoryRow(value) {
+function taskDirectoryRow(value: unknown): value is TaskDirectoryRow {
   return (
     ownerProtocol.isTaskDirectoryRow(value) &&
     boundedPreview(value.objectivePreview, 512) &&
@@ -310,18 +383,15 @@ function taskDirectoryRow(value) {
     boundedPreview(value.activeRun?.reasonPreview, 256)
   );
 }
-/** @param {unknown} value @returns {TaskDirectoryRow} */
-function readTaskDirectoryRow(value) {
+function readTaskDirectoryRow(value: unknown): TaskDirectoryRow {
   if (!taskDirectoryRow(value)) throw new Error("Core 任务摘要结构无效");
   return value;
 }
-/** @param {unknown} value */
-function readOwnerBarrier(value) {
+function readOwnerBarrier(value: unknown) {
   if (!ownerProtocol.isOwnerWatch(value)) throw new Error("Core owner watch 屏障结构无效");
   return value;
 }
-/** @param {unknown} value */
-function readOwnerInvalidation(value) {
+function readOwnerInvalidation(value: unknown) {
   if (
     !ownerProtocol.isOwnerInvalidation(value) ||
     !value.facts.every((fact) => boundedPreview(fact.objectivePreview, 512))
@@ -329,20 +399,17 @@ function readOwnerInvalidation(value) {
     throw new Error("Core owner 失效通知结构无效");
   return value;
 }
-/** @param {unknown} value */
-function readDirectoryPage(value) {
+function readDirectoryPage(value: unknown) {
   if (!ownerProtocol.isTaskDirectoryPage(value) || !value.data.every(taskDirectoryRow))
     throw new Error("Core 任务摘要分页结构无效");
   return { ...value, nextCursor: value.nextCursor ?? null };
 }
-/** @param {unknown} value */
-function readDirectoryRows(value) {
+function readDirectoryRows(value: unknown) {
   if (!ownerProtocol.isTaskDirectoryRows(value) || !value.data.every(taskDirectoryRow))
     throw new Error("Core 任务摘要定向读取结构无效");
   return value;
 }
-/** @param {unknown} value */
-function readAttentionPage(value) {
+function readAttentionPage(value: unknown) {
   if (
     !ownerProtocol.isOwnerAttentionPage(value) ||
     !value.data.every(

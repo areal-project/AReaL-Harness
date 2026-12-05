@@ -4,7 +4,7 @@
 
 - Main 进程（`app/src`，不含 `vendor`）有 99 个文件、28080 行，全是 `.cjs` / `.js`。没有任何文件开启 `@ts-check`，也没有 `tsconfig` 用 `checkJs` 覆盖它们（仓库内的 tsconfig 只覆盖 `renderer` 和若干 `packages`）。
 - 这部分代码承担的正是风险最高的职责：IPC 来源校验（[main.cjs](../app/src/core/main.cjs) 第 262 行附近的 `senderFrame` 和 `areal-ui://` 校验）、生命周期与换代、`submission-recovery.cjs` 的收据核对、Remote Gateway、插件认证。
-- IPC 契约 [desktop-contract.cjs](../packages/workbench/client/desktop-contract.cjs) 有 1628 行，是手写的校验器（`validateCommand`、`validateCommandResponse` 等）；Renderer 侧只能通过同目录 `.js` 薄壳的 JSDoc typedef 间接引用它的类型。契约变更没有编译期保护。
+- 立项时，IPC 契约有 1628 行，Renderer 通过 `.js` 薄壳的 JSDoc typedef 引用类型。迁移后的 [desktop-contract.ts](../packages/workbench/client/desktop-contract.ts) 通过同一包入口导出类型及 `validateCommand`、`validateCommandResponse` 等校验器。
 
 后果：重命名字段、改返回结构、漏处理错误分支，都只能靠 smoke 测试在运行时发现，而这些 smoke 大多只在 macOS CI 上跑。
 

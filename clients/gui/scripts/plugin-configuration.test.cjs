@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { validateCommand } = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateCommand } = require("@areal/workbench/desktop-contract");
 const requestId = "00000000-0000-4000-a000-000000000111";
 const baseRequest = {
   projectId: "p",

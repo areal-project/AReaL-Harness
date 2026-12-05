@@ -8,9 +8,11 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
 const workbench = "clients/gui/packages/workbench";
-const contract = `${workbench}/client/desktop-contract.cjs`;
 
-function registry(file) {
+function registry(rootDir) {
+  const client = path.join(rootDir, workbench, "client");
+  const old = path.join(client, "desktop-contract.cjs");
+  const file = fs.existsSync(old) ? old : path.join(client, "desktop-contract.ts");
   // 历史提交只有源码。两端都用各自的包导出装载实际桌面命令表。
   const definitions = JSON.parse(
     execFileSync(
@@ -51,7 +53,13 @@ function main() {
   try {
     const archive = execFileSync(
       "git",
-      ["archive", base, `${workbench}/client`, `${workbench}/package.json`],
+      [
+        "archive",
+        base,
+        `${workbench}/client`,
+        `${workbench}/package.json`,
+        "clients/gui/packages/runtime-client",
+      ],
       {
         cwd: root,
         maxBuffer: 32 * 1024 * 1024,
@@ -59,8 +67,8 @@ function main() {
     );
     const extract = spawnSync("tar", ["-xf", "-", "-C", temp], { input: archive });
     if (extract.status !== 0) throw new Error(`Cannot extract base contract: ${extract.stderr}`);
-    const previous = registry(path.join(temp, contract));
-    const current = registry(path.join(root, contract));
+    const previous = registry(temp);
+    const current = registry(root);
     let added = [];
     for (const [name, operations] of current) {
       if (!previous.has(name)) {

@@ -29,7 +29,7 @@ import {
 } from "./browser-task-benchmark.mjs";
 
 const { validateCommand, readCommandInvocation } = createRequire(import.meta.url)(
-  "../packages/workbench/client/desktop-contract.cjs",
+  "@areal/workbench/desktop-contract",
 );
 
 const history = (status, text = "") => ({

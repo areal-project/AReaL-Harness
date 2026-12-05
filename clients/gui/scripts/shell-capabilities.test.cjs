@@ -5,12 +5,8 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const test = require("node:test");
 const gui = join(__dirname, "..");
-const capabilities = require(
-  join(gui, "packages/workbench/client/desktop-contract/shell-capabilities.cjs"),
-);
-const { commandDefinitions } = require(
-  join(gui, "packages/workbench/client/desktop-contract/transport.cjs"),
-);
+const capabilities = require("@areal/workbench/desktop-contract/shell-capabilities");
+const { commandDefinitions } = require("@areal/workbench/desktop-contract/transport");
 
 const count = (record) =>
   Object.values(record).filter((item) => item.kind === "transitional").length;

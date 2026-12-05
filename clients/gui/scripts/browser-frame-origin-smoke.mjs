@@ -821,7 +821,7 @@ try {
     "renderer/src/Messages.tsx",
     "renderer/src/ToolEvent.tsx",
     "app/src/core/browser-network.cjs",
-    "packages/workbench/client/desktop-contract.cjs",
+    "packages/workbench/client/desktop-contract.ts",
     "renderer/src/Preview.tsx",
     "scripts/browser-frame-origin-smoke.mjs",
   ];

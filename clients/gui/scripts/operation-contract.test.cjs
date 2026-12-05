@@ -5,7 +5,7 @@ const {
   commandSemantics,
   validateCommand,
   validateCommandResponse,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+} = require("@areal/workbench/desktop-contract");
 test("Side model modes reject malformed references and ambiguous default selection", () => {
   const start = {
     projectId: "p",

@@ -10,12 +10,8 @@ const { join } = require("node:path");
 const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
 const { readReferences } = require("../app/src/core/service-control.cjs");
 const { readHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
-const {
-  validateResponse,
-} = require("../packages/workbench/client/desktop-contract/desktop-control.cjs");
-const {
-  isLifecycleProjection,
-} = require("../packages/workbench/client/desktop-contract/shared.cjs");
+const { validateResponse } = require("@areal/workbench/desktop-contract/desktop-control");
+const { isLifecycleProjection } = require("@areal/workbench/desktop-contract/shared");
 const handoffBinary = process.env.AREAL_CORE_BIN || join(__dirname, "../../../target/debug/areal");
 async function fixture(t, extraCapabilities = [], helloFields = {}) {
   const root = await realpath(await trackedMkdtemp("/tmp/ah-host-stop-"));

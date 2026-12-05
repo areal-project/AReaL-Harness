@@ -275,7 +275,7 @@ export default defineConfig({
         command: [
           "pnpm --filter @areal/gui-renderer typecheck",
           "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --project ../app/tsconfig.json",
-          "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --allowJs --checkJs --noEmit --skipLibCheck --target ES2022 --module NodeNext ../packages/workbench/client/desktop-contract.cjs",
+          "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --allowJs --checkJs --noEmit --skipLibCheck --target ES2022 --module NodeNext ../packages/workbench/client/desktop-contract.ts",
         ],
         dependsOn: ["ui-build", "snapshots-build"],
         cache: false,

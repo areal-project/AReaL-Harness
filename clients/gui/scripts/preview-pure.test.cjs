@@ -153,7 +153,7 @@ test("sensitive capture script fails closed when a frame cannot be inspected", (
 });
 
 test("device viewport requests accept exact dimensions and reject ambiguous or unbounded modes", () => {
-  const { validatePreview } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { validatePreview } = require("@areal/workbench/desktop-contract");
   const request = {
     operation: "setViewport",
     projectId: "project",
@@ -281,7 +281,7 @@ test("scaled CDP input keeps logical held positions and scales release exactly o
 
 test("trusted navigation policy rejection survives the desktop error boundary", async () => {
   const { HumanBrowserCommands } = require("../app/src/core/preview-native/ui-commands.cjs");
-  const { desktopError } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { desktopError } = require("@areal/workbench/desktop-contract");
   const workspace = {
     profile: { assertAvailable() {} },
     coreIdentity: () => "core",

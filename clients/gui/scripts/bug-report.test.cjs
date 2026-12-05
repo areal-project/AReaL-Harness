@@ -7,7 +7,7 @@ const { randomUUID } = require("node:crypto");
 const { BugReports, exportReport } = require("../app/src/core/bug-reports.cjs");
 const diagnostics = require("@areal/workbench/node/diagnostics");
 const { readShellRequest, validateShellResponse } = require("@areal/workbench/shell-ipc");
-const contract = require("../packages/workbench/client/desktop-contract.cjs");
+const contract = require("@areal/workbench/desktop-contract");
 
 test("local reports freeze reviewed diagnostic context and exclude private automatic data", async () => {
   const root = await mkdtemp(join(tmpdir(), "areal-bug-report-"));

@@ -104,7 +104,7 @@ TUI / CLI ───── Unix socket ─────┤
 
 - Host 封装见 `core/host/src/wire.rs`（`{version,id,method,params}`，单帧 1 MiB）；本机方法见 [Host API](../api/host.md)。
 - Gateway 方法在 `core/host/src/gateway/`，契约见 [Remote API](../api/remote-control.md)；快照上限 192 KiB（`projection.rs`），正文 64 KiB（`controls.rs`），不支持附件、仅普通 ask 会话。
-- 桌面 IPC 合同在 `clients/gui/packages/workbench/client/desktop-contract.cjs`（48 个命令），Renderer 平台接口在 `clients/gui/renderer/src/services.ts`。
+- 桌面 IPC 合同在 `clients/gui/packages/workbench/client/desktop-contract.ts`（48 个命令），Renderer 平台接口在 `clients/gui/renderer/src/services.ts`。
 - 已有 schema：`schemas/areal-core-v1.json`、`schemas/native-host-v2.json`。
 
 ### 要做的
@@ -281,7 +281,7 @@ Main 中其余业务迁入 Host 监督的 Node 工作台服务或 Core，经协�
 
 ## 附录：A0 桌面命令去向
 
-现有方法只提供部分覆盖，均不是直接替换。提案标识操作族，并非已实现方法。保留已发布 Gateway 的语义与限制。Host 路由至 Core，不增加并行 Runtime。仅外壳的原生交互不在冻结范围。依据 `clients/gui/packages/workbench/client/desktop-contract/transport.cjs`、`app/src/core/main.cjs`、`backend.cjs`、`workspace.cjs`、`plugin-archives.cjs` 和 `core/host/src/gateway/session.rs`。
+现有方法只提供部分覆盖，均不是直接替换。提案标识操作族，并非已实现方法。保留已发布 Gateway 的语义与限制。Host 路由至 Core，不增加并行 Runtime。仅外壳的原生交互不在冻结范围。依据 `clients/gui/packages/workbench/client/desktop-contract/transport.ts`、`app/src/core/main.cjs`、`backend.cjs`、`workspace.cjs`、`plugin-archives.cjs` 和 `core/host/src/gateway/session.rs`。
 
 | 命令 | 协议去向：现有部分覆盖 / 提案 | 目标所有者及拆分 |
 | --- | --- | --- |

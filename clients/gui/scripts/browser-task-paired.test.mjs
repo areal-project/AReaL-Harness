@@ -901,9 +901,7 @@ test("serialized Main verifier resolves the actual arm adapter without a global 
 });
 
 test("TodoMVC verification uses the real preview contract and waits for human takeover", async () => {
-  const { validatePreview } = createRequire(import.meta.url)(
-    "../packages/workbench/client/desktop-contract.cjs",
-  );
+  const { validatePreview } = createRequire(import.meta.url)("@areal/workbench/desktop-contract");
   const taskURL = "http://127.0.0.1:123/task";
   const operations = [];
   let takenOver = false;
@@ -1063,9 +1061,7 @@ test("generated HTML is standalone, initially absent, and exposes only its publi
   const config = join(directory, "config.json");
   await atomicJSON(config, { mode: "fixture", taskId: GENERATED_TASK.id });
   const driver = await prepareTaskBenchmark(config, directory);
-  const { validateCommand } = createRequire(import.meta.url)(
-    "../packages/workbench/client/desktop-contract.cjs",
-  );
+  const { validateCommand } = createRequire(import.meta.url)("@areal/workbench/desktop-contract");
   const { validToolInput } = createRequire(import.meta.url)(
     "../packages/browser-automation/dist/host-tool.cjs",
   );

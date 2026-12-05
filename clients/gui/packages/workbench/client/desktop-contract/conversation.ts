@@ -1,6 +1,21 @@
-// @ts-check
-"use strict";
-const {
+import type {
+  MessageContent,
+  PluginCommandRef,
+  Message,
+  ReviewComment,
+  ContextPart,
+  WorktreeSpec,
+  SideSelection,
+  SideAnchor,
+  Requests,
+  Name,
+  TurnAdmission,
+  SubmissionRead,
+  SideContext,
+  Response,
+} from "./types/conversation.js";
+export type * from "./types/conversation.js";
+import {
   modelRecord,
   count,
   resourceRef,
@@ -11,64 +26,24 @@ const {
   isOperationRef,
   clientOptions,
   isQueue,
-} = require("./shared.cjs");
-const { isCoreTurn } = require("../core-model-contract.js");
-const {
+} from "@areal/workbench/desktop-contract/shared";
+import { isCoreTurn } from "@areal/workbench/core-model-contract";
+import {
   historyPage,
   historySummary,
-} = require("@areal/workbench/desktop-contract/conversation-history");
-const { modelRef, parameters, strings } = require("@areal/workbench/desktop-contract/provider");
-/** @typedef {{projectId:string}} ProjectRequest */
-/** @typedef {ProjectRequest & {requestId?:string,executionProjectId?:string}} ReconcileRequest */
-/** @typedef {ProjectRequest & {threadId:string}} ThreadRequest */
-/** @typedef {{id:string,revision:string}} ResourceRef */
-/** @typedef {import("./shared.cjs").ClientOptions} ClientOptions */
-/** @typedef {{type:'image'|'audio'|'file',url:string,name?:string,mimeType?:string,_meta?:Record<string,unknown>}} Attachment */
-/** @typedef {{type:'text',text:string,_meta?:Record<string,unknown>}|{type:'resource_link',uri:string,name:string,mimeType?:string,_meta?:Record<string,unknown>}|{type:'resource',resource:{uri:string,text?:string,blob?:string,mimeType?:string},_meta?:Record<string,unknown>}} MessageContent */
-/** @typedef {{pluginId:string,componentId:string,installedDigest:string,arguments:string}} PluginCommandRef */
-/** @typedef {{command?:PluginCommandRef,text?:string,attachments?:Attachment[],mcpContent?:MessageContent[],conversationQuotes?:Array<{text:string}>,contextParts?:ContextPart[]}} Message */
-/** @typedef {{id:string,path:string,root:string,scope:string,ref:string,token:string,head:string,base:string,side:'additions'|'deletions',start:number,end:number,snippet:string,body:string}} ReviewComment */
-/** @typedef {{type:'reviewComment',comment:ReviewComment}} ContextPart */
-/** @typedef {{sourceRoot?:string,ref?:string,worktreeRoot?:string,branch?:string,branchPrefix?:string,environmentId?:string,environmentRevision?:number,mode?:'source'|'worktree'}} WorktreeSpec */
-/** @typedef {ProjectRequest & {requestId?:string,browserEnabled?:boolean,options?:ClientOptions,model?:import('@areal/workbench/desktop-contract/provider').ModelRef|null,parameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters,profile?:ResourceRef,worktree?:WorktreeSpec}} CreateRequest */
-/** @typedef {ThreadRequest & {requestId?:string,expectedRevision?:number,model?:import('@areal/workbench/desktop-contract/provider').ModelRef|null,profile?:ResourceRef,options?:ClientOptions,parameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters,selectedSkills?:ResourceRef[]}} ConfigureRequest */
-/** @typedef {ProjectRequest & {sourceThreadId:string,requestId?:string,workspaceMode:'sharedCurrent',anchor:{turnId:string,boundary:'before'|'after'},target?:{agentProfile?:ResourceRef|null,model?:import('@areal/workbench/desktop-contract/provider').ModelRef|null,parameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters|null}}} ForkRequest */
-/** @typedef {{kind:'itemRange',turnId:string,itemId:string,startUtf8:number,endUtf8:number,textSha256:string}|{kind:'userQuote',text:string,claimedTurnId?:string|null,claimedItemId?:string|null}} SideSelection */
-/** @typedef {{kind:string,turnId?:string|null,boundary?:string|null}} SideAnchor */
-/** @typedef {ProjectRequest & ({operation:'start',sourceThreadId:string,requestId?:string,text:string,workspaceAccess?:'none'|'readOnly',model?:import('@areal/workbench/desktop-contract/provider').ModelRef,resetModel?:boolean,anchor?:SideAnchor,selection?:SideSelection,parameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters,contextParts?:ContextPart[]}|{operation:'create',sourceThreadId:string,requestId:string,firstInput?:{text:string}}|{operation:'close',threadId:string,requestId:string}|{operation:'recover',requestId:string,sourceThreadId?:string,threadId?:string,method?:'areal/side/start'|'areal/side/create'|'areal/side/close'}|{operation:'send',threadId:string,text:string,requestId?:string,contextParts?:ContextPart[]}|{operation:'context',threadId:string,cursor?:string,evidenceRef?:string,maxBytes?:number}|{operation:'list',sourceThreadId:string,includeArchived?:boolean,cursor?:string})} SideRequest */
-/** @typedef {{turnId:string,itemId:string}} HistoryAnchor */
-/** @typedef {{supported:true,revision:number,viewGeneration:string} & ({kind:'ready'|'missing'|'cancelled'}|{kind:'limited',reason:'scanBudget'|'cacheBudget'|'deferred'|'unavailable'})} AnchorResult */
-/** @typedef {ThreadRequest & {viewId:string} & ({operation:'acquire'}|{operation:'loadOlder',pageId?:string}|{operation:'release'}|{operation:'loadItem',itemId:string}|{operation:'retain',revision:number,anchor:HistoryAnchor|null}|{operation:'ensureAnchor',revision:number,anchor:HistoryAnchor})} HistoryRequest */
-/** @typedef {ThreadRequest & ({requestId?:never,operation?:never}|{requestId:string,operation:'update'|'remove'|'reorder'|'pause'|'resume'|'steer'})} QueueRequest */
-/** @typedef {ThreadRequest & {expectedRevision:number,requestId?:string} & ({operation:'update',queueItemId:string,retainedInput?:Array<Record<string,unknown>>}&Message|{operation:'remove',queueItemId:string}|{operation:'steer',queueItemId:string,expectedTurnId:string}|{operation:'reorder',queueItemIds:string[]}|{operation:'pause'|'resume'})} QueueEditRequest */
-/** @typedef {ThreadRequest & ({requestId:string,decision:'deny'|'allowOnce'|'allowSession'|'allowProject',answers?:never}|{requestId:string,answers:Record<string,string>,decision?:never})} RespondRequest */
-/** @typedef {{connect:ProjectRequest & {resumeScheduling?:boolean,threadId?:string},list:ProjectRequest,open:ThreadRequest,history:HistoryRequest,create:CreateRequest,prepareCreator:ProjectRequest & {profile?:ResourceRef},fork:ForkRequest,side:SideRequest,prediction:ThreadRequest & {sourceTurnId:string,operation:'request'|'cancel'},send:ThreadRequest & Message & {requestId?:string},editMessage:ThreadRequest & Message & {expectedTurnId:string,itemId:string,text:string,expectedConfigRevision:number,requestId:string},"continue":ThreadRequest & {expectedTurnId:string,expectedConfigRevision?:number,requestId?:string},stop:ThreadRequest & {turnId:string,requestId:string},respond:RespondRequest,reconcile:ReconcileRequest,configure:ConfigureRequest,queue:QueueRequest,queueEdit:QueueEditRequest,steer:ThreadRequest & Message & {expectedTurnId:string,requestId?:string},dismissRecovery:ProjectRequest & {requestId:string}}} Requests */
-/** @typedef {keyof Requests} Name */
-/** @template {Name} N @typedef {Requests[N]} Request */
-/** @typedef {{threadId:string,requestId:string}} Created */
-/** @typedef {{turn:import('../core-model-contract.js').CoreTurn & {status:string},requestId?:string,threadId?:string}|{queueRevision:number,configRevision:number,queueItemId:string|null,requestId?:string,threadId?:string}} TurnAdmission */
-/** @typedef {{status:'pending'|'unavailable',sourceTurnId:string,configurationRevision:number}|{status:'ready',sourceTurnId:string,configurationRevision:number,text:string}} Prediction */
-/** @typedef {{confirmed:false,state:string}|{confirmed:true,accepted:true,status:string,operation?:import('../../../runtime-client/core.js').OperationRef,error?:{message:string,code?:string|number,[key:string]:unknown},message?:string,result?:unknown}} SubmissionRead */
-/** @typedef {{queueRevision:number,queueItemId:string,turnId:string,itemId:string}} QueueSteer */
-/** @typedef {{snapshotId:string,evidence:Array<{evidenceRef:string,sourceTurnId:string,sourceItemId:string,sourceTurnStatus:string,text:string,range:{startUtf8:number,endUtf8:number,totalBytes:number}}>,nextCursor:string|null,complete:boolean}} SideContext */
-/** @template P @typedef {P extends {operation:'release'} ? {released:true} : {supported:false,message:string}|(P extends {operation:'acquire'} ? {supported:true,complete:boolean} : P extends {operation:'retain'} ? {supported:true,retained:boolean,revision:number,viewGeneration:string} : P extends {operation:'ensureAnchor'} ? AnchorResult : P extends {operation:'loadItem'} ? {loaded:true,itemId:string} : import('@areal/workbench/desktop-contract/conversation-history').HistoryPage|{data:[],complete:true,nextCursor:null})} HistoryResponse */
-/** @template P @typedef {P extends {operation:'start'} ? Created & {requestId:string,turnId?:string} : P extends {operation:'create'} ? Created & {requestId:string,turnId?:string} : P extends {operation:'close'} ? {threadId:string,requestId:string,accepted:boolean,cleanupConfirmed:boolean} : P extends {operation:'recover'} ? {confirmed:false}|{confirmed:true,requestId:string,threadId?:string,turnId?:string,accepted?:boolean,cleanupConfirmed?:boolean,status?:'failed',message?:string} : P extends {operation:'context'} ? SideContext : P extends {operation:'list'} ? {data:import('@areal/workbench/desktop-contract/conversation-history').HistorySummary[],nextCursor?:string|null} : TurnAdmission} SideResponse */
-/** @typedef {{projectId:string,profile:ResourceRef,skill:ResourceRef&{name:string,description:string},provenance:{upstream:string,revision:string,contentDigest:string}}} PrepareCreatorResponse */
-/** @template {Name} N @template [P=Requests[N]] @typedef {N extends 'connect'|'list'|'open'|'configure'|'respond'|'steer'|'dismissRecovery' ? import('./shared.cjs').DesktopSnapshot : N extends 'history' ? HistoryResponse<P> : N extends 'create' ? Created : N extends 'fork' ? Created & {requestId:string} : N extends 'prepareCreator' ? PrepareCreatorResponse : N extends 'side' ? SideResponse<P> : N extends 'prediction' ? Prediction|null : N extends 'send' ? TurnAdmission|{threadId:string,turnId?:string} : N extends 'continue'|'editMessage' ? TurnAdmission : N extends 'stop' ? import('./desktop-control.cjs').LifecycleResult : N extends 'reconcile' ? {outcomes:Record<string,import('./shared.cjs').SubmissionOutcome>} : N extends 'queue' ? P extends {requestId:string} ? SubmissionRead : import('./shared.cjs').Queue : N extends 'queueEdit' ? P extends {operation:'steer'} ? QueueSteer : import('./shared.cjs').Queue : never} Response */
-/** @param {unknown} value @returns {value is string} */
-function identifier(value) {
+} from "@areal/workbench/desktop-contract/conversation-history";
+import { modelRef, parameters, strings } from "@areal/workbench/desktop-contract/provider";
+import * as managementTasks from "@areal/workbench/desktop-contract/management-tasks";
+function identifier(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && value.length <= 256;
 }
-/** @param {unknown} value @returns {value is string} */
-function uuid(value) {
+function uuid(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
 }
-/** @param {Record<string,unknown>} value @param {string[]} keys */
-function only(value, keys) {
+function only(value: Record<string, unknown>, keys: string[]) {
   return Object.keys(value).every((key) => keys.includes(key));
 }
-/** @param {unknown} value @returns {value is MessageContent} */
-function messageContent(value) {
+function messageContent(value: unknown): value is MessageContent {
   if (!modelRecord(value) || (value._meta !== undefined && !modelRecord(value._meta))) return false;
   if (value.type === "text") return typeof value.text === "string" && !!value.text;
   if (value.type === "resource_link")
@@ -87,8 +62,7 @@ function messageContent(value) {
     (value.resource.mimeType === undefined || typeof value.resource.mimeType === "string")
   );
 }
-/** @param {unknown} value @returns {value is ReviewComment} */
-function reviewComment(value) {
+function reviewComment(value: unknown): value is ReviewComment {
   const start = modelRecord(value) ? Number(value.start) : NaN;
   const end = modelRecord(value) ? Number(value.end) : NaN;
   return (
@@ -119,8 +93,7 @@ function reviewComment(value) {
     end - start <= 999
   );
 }
-/** @param {unknown} value @returns {value is ContextPart} */
-function contextPart(value) {
+function contextPart(value: unknown): value is ContextPart {
   return (
     modelRecord(value) &&
     only(value, ["type", "comment"]) &&
@@ -128,8 +101,7 @@ function contextPart(value) {
     reviewComment(value.comment)
   );
 }
-/** @param {unknown} value @returns {value is Message & Record<string,unknown>} */
-function message(value) {
+function message(value: unknown): value is Message & Record<string, unknown> {
   return (
     modelRecord(value) &&
     (value.text === undefined || typeof value.text === "string") &&
@@ -171,8 +143,7 @@ function message(value) {
         value.contextParts.every(contextPart)))
   );
 }
-/** @param {unknown} value @returns {value is WorktreeSpec} */
-function worktree(value) {
+function worktree(value: unknown): value is WorktreeSpec {
   return (
     modelRecord(value) &&
     only(value, [
@@ -197,8 +168,7 @@ function worktree(value) {
     (value.mode === undefined || value.mode === "source" || value.mode === "worktree")
   );
 }
-/** @param {unknown} value @returns {value is SideSelection} */
-function sideSelection(value) {
+function sideSelection(value: unknown): value is SideSelection {
   if (!modelRecord(value)) return false;
   if (value.kind === "itemRange")
     return (
@@ -218,16 +188,14 @@ function sideSelection(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is SideAnchor} */
-function sideAnchor(value) {
+function sideAnchor(value: unknown): value is SideAnchor {
   return (
     modelRecord(value) &&
     typeof value.kind === "string" &&
     ["turnId", "boundary"].every((key) => value[key] == null || typeof value[key] === "string")
   );
 }
-/** @template {Name} N @param {N} name @param {unknown} value @returns {value is Requests[N]} */
-function isRequest(name, value) {
+function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N] {
   if (!modelRecord(value) || !identifier(value.projectId)) return false;
   if (
     [
@@ -425,8 +393,7 @@ function isRequest(name, value) {
   }
   return false;
 }
-/** @param {Record<string,unknown>} value */
-function sideRequest(value) {
+function sideRequest(value: Record<string, unknown>) {
   if (
     (value.requestId !== undefined && !identifier(value.requestId)) ||
     (value.resetModel !== undefined && typeof value.resetModel !== "boolean") ||
@@ -502,8 +469,7 @@ function sideRequest(value) {
   }
   return false;
 }
-/** @param {unknown} value @returns {value is TurnAdmission} */
-function turnAdmission(value) {
+function turnAdmission(value: unknown): value is TurnAdmission {
   return (
     admission(value) &&
     ((isCoreTurn(value.turn) && typeof value.turn.status === "string") ||
@@ -512,8 +478,7 @@ function turnAdmission(value) {
         (value.queueItemId === null || typeof value.queueItemId === "string")))
   );
 }
-/** @param {unknown} value @returns {value is SideContext} */
-function sideContext(value) {
+function sideContext(value: unknown): value is SideContext {
   return (
     modelRecord(value) &&
     typeof value.snapshotId === "string" &&
@@ -533,8 +498,7 @@ function sideContext(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is SubmissionRead} */
-function submissionRead(value) {
+function submissionRead(value: unknown): value is SubmissionRead {
   return (
     modelRecord(value) &&
     (value.confirmed === false
@@ -552,8 +516,7 @@ function submissionRead(value) {
               typeof value.error.code === "string"))))
   );
 }
-/** @param {Name} name @param {Record<string,unknown>} request @param {unknown} value */
-function response(name, request, value) {
+function response(name: Name, request: Record<string, unknown>, value: unknown) {
   if (
     ["connect", "list", "open", "configure", "respond", "steer", "dismissRecovery"].includes(name)
   )
@@ -578,8 +541,7 @@ function response(name, request, value) {
         (value.status !== "ready" || typeof value.text === "string"))
     );
   if (name === "continue" || name === "editMessage") return turnAdmission(value);
-  if (name === "send")
-    return turnAdmission(value) || require("./management-tasks.cjs").isTaskDraftSend(value);
+  if (name === "send") return turnAdmission(value) || managementTasks.isTaskDraftSend(value);
   if (!modelRecord(value)) return false;
   if (name === "create" || name === "fork")
     return (
@@ -681,14 +643,17 @@ function response(name, request, value) {
     );
   return false;
 }
-/** @template {Name} N @template {Requests[N]} P @param {N} name @param {P} request @param {unknown} value @returns {asserts value is Response<N,P>} */
-function validateResponse(name, request, value) {
+function validateResponse<N extends Name, P extends Requests[N]>(
+  name: N,
+  request: P,
+  value: unknown,
+): asserts value is Response<N, P> {
   if (!response(name, request, value))
     throw Object.assign(new Error("Invalid Desktop conversation response"), {
       code: "DESKTOP_RESPONSE_INVALID",
     });
 }
-module.exports = {
+export {
   sideSelection,
   sideAnchor,
   isRequest,
@@ -701,8 +666,7 @@ module.exports = {
   submissionRead,
 };
 
-/** @param {unknown} value @returns {value is PluginCommandRef} */
-function pluginCommand(value) {
+function pluginCommand(value: unknown): value is PluginCommandRef {
   return (
     modelRecord(value) &&
     ["pluginId", "componentId", "installedDigest"].every(

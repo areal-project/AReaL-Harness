@@ -38,9 +38,12 @@ import {
   readInheritedHistoryPage,
 } from "@areal/workbench/desktop-contract/conversation-history";
 import { pageTopology } from "@areal/workbench/history-projection";
-import { isResponse as isCatalogResponse } from "@areal/workbench/desktop-contract/catalog";
-import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
-import { hostCommandError, isFileOpenTargets } from "./desktop-response.js";
+import {
+  isCatalogResponse,
+  commandResponseError,
+  hostCommandError,
+  isFileOpenTargets,
+} from "./desktop-response.js";
 import {
   backendUnavailable,
   chooseHostProject,

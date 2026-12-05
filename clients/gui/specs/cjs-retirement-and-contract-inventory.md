@@ -1,6 +1,6 @@
 # 桌面 CommonJS 退役与运行时契约盘点
 
-基点 `f1132a505`。本表供 0.2.0 退役和随后的领域迁移使用。`shell-capabilities.cjs` 记录桌面入口的理由，`desktop-contract/transport.cjs` 记录各操作的读写语义，`schemas/areal-host-protocol-v1.json` 的 `x-current` 区分 local、remote 和 loopback。下文的“本机子调用”指 `desktop.core.call` 的 `call` 参数，客户端须持有原生连接的 attachment。
+基点 `f1132a505`。本表供 0.2.0 退役和随后的领域迁移使用。`shell-capabilities.ts` 记录桌面入口的理由，`desktop-contract/transport.ts` 记录各操作的读写语义，`schemas/areal-host-protocol-v1.json` 的 `x-current` 区分 local、remote 和 loopback。下文的“本机子调用”指 `desktop.core.call` 的 `call` 参数，客户端须持有原生连接的 attachment。
 
 ## Step 1 的退役前置条件
 
@@ -23,7 +23,7 @@
 
 下表 R/M/T 为迁移基点的静态调用表达式数。取 Git 跟踪的 GUI JS/TS，排除 `generated/`、`vendor/`、`build/`、`dist/`；R 为 `renderer/src`，M 为 `app/src`，T 为 GUI 内 `.test`/`.spec` 及 `scripts/` 的测试与工具。按 TypeScript AST 计数：一次调用前两个实参中出现同名字符串或对象的字面量 `operation` 即计一次，含校验和测试调用。动态参数、分支比较和变量别名需沿表中分派点追踪，0 表示此口径未命中。bridge 三行另按实际 `.command()` 等成员调用计数，M 单列对应 `handleDesktopIpc` 注册。数字用于定位源码，不能推算运行频率。
 
-`renderer/src/services.ts::executeCall` 依次校验请求、尝试 workbench 领域路由、尝试 writes 路由、再调用平台 command 并校验 envelope/领域结果。`desktop-ipc-handlers.ts` 是以下 Main 命令的分派点。文中 DC 指 `packages/workbench/client/desktop-contract/desktop-control.cjs`。只读失败可重读；持久写必须先准入，核对原主体、目标、代际和操作 ID。已采用 `acceptedCommand` 或领域 accepted envelope 的路由还要验证 `commandId`、`method`、`admissionState=accepted`、`submissionUnknown=false` 和 receipt。保留领域 requestId、expectedRevision 等条件；丢回复时按原 ID 查询回执或权威状态，缺证据保持 UNKNOWN。
+`renderer/src/services.ts::executeCall` 依次校验请求、尝试 workbench 领域路由、尝试 writes 路由、再调用平台 command 并校验 envelope/领域结果。`desktop-ipc-handlers.ts` 是以下 Main 命令的分派点。文中 DC 指 `packages/workbench/client/desktop-contract/desktop-control.ts`。只读失败可重读；持久写必须先准入，核对原主体、目标、代际和操作 ID。已采用 `acceptedCommand` 或领域 accepted envelope 的路由还要验证 `commandId`、`method`、`admissionState=accepted`、`submissionUnknown=false` 和 receipt。保留领域 requestId、expectedRevision 等条件；丢回复时按原 ID 查询回执或权威状态，缺证据保持 UNKNOWN。
 
 | 清单 / 操作 | R/M/T | 当前所有者 → 公开方法或缺口 | 解码与结算 |
 | --- | --- | --- | --- |
@@ -41,9 +41,9 @@
 | shell Main `bugReport` | 1/0/8 | Main 本地草稿、截图、读/删/存、导出对话框；Host diagnostics 只提供诊断材料。 | `bug-report.cjs`；绑定报告 ID、诊断 token，导出取消/写入分开，存储结果可读回。 |
 | shell Main `exportDiagnostics` | 1/0/2 | Main 收集后显示保存框；公开 `diagnostics.collect` 可复用，最终文件归本机。 | DC 校验 canceled/path；仅明确选定路径且写入完成才报导出成功。 |
 | shell operation `providers.revealKey` | 1/0/1 | Main `ipc/provider-key.ts` 经本机身份调用 local `providers.revealKey`；普通 `providers.read/command` 不返回明文。 | `provider.cjs`；只在用户显式操作后读取单个密钥，不缓存到快照。 |
-| shell operation `manage.pluginArchivePick` | 1/0/2 | Main `PluginArchives` 原生选择；无 Host 选择器。 | `management.cjs`；取消或返回限时 selectionToken/fileName，绑定 projectId。 |
-| shell operation `manage.pluginArchiveImport` | 1/1/4 | Main 消费一次 token，将受控路径、expectedRevision、requestId 交给 Host `desktop.command(manage)`；公开 `manage.command` 缺该枚举。 | `management.cjs` + generated plugins；原项目和 revision 核对，未知按原 requestId 查询，不能重新消费 token 来重放。 |
-| shell operation `manage.process*`，普通进程 | 分项见下表 | `desktopKeepsCommand` 在桌面对整个前缀走 Main；无 guiOwned 且 id 不属 `guiTerminals` 时，`service-client.cjs` 去掉 guiOwned 后交原 transport。网页的 4 读/5 写已在 `manage.read/command`。切换普通进程到同一领域方法。 | generated processes + `management.cjs`；start/write/resize/close/terminate 保存原请求；`processSubmission` 为额外手写查询（2/0/1），须保留按 requestId 核对的路径。 |
+| shell operation `manage.pluginArchivePick` | 1/0/2 | Main `PluginArchives` 原生选择；无 Host 选择器。 | `management.ts`；取消或返回限时 selectionToken/fileName，绑定 projectId。 |
+| shell operation `manage.pluginArchiveImport` | 1/1/4 | Main 消费一次 token，将受控路径、expectedRevision、requestId 交给 Host `desktop.command(manage)`；公开 `manage.command` 缺该枚举。 | `management.ts` + generated plugins；原项目和 revision 核对，未知按原 requestId 查询，不能重新消费 token 来重放。 |
+| shell operation `manage.process*`，普通进程 | 分项见下表 | `desktopKeepsCommand` 在桌面对整个前缀走 Main；无 guiOwned 且 id 不属 `guiTerminals` 时，`service-client.cjs` 去掉 guiOwned 后交原 transport。网页的 4 读/5 写已在 `manage.read/command`。切换普通进程到同一领域方法。 | generated processes + `management.ts`；start/write/resize/close/terminate 保存原请求；`processSubmission` 为额外手写查询（2/0/1），须保留按 requestId 核对的路径。 |
 | 同一 `manage.process*`，原生终端 | 同组调用共享分派 | `guiOwned===true` **或** id 命中 Main 的 `guiTerminals` 时，Main 经 `desktop.core.call(call=terminal.command)` 绑定原窗口租约；`desktop.core.terminals.close` 随原生连接释放。 | `readGuiThreadIdentity`、`readGuiProcessResponse` 及 Host frontend 校验；原 start/submission 确认后才登记 id，断连不能换 attachment 续写或重启。 |
 
 ### 工作台未就绪与明确拒绝
@@ -61,7 +61,7 @@
 
 ## management 投影的逐域交接
 
-`clients/gui/scripts/generate-management-contracts.py` 从 `schemas/areal-core-v1.json` 生成请求/响应 guard；`generated/management-protocol.cjs::protocolFor` 把 96 个操作分发到 10 个域文件。加上这个分发器和 `management-owner-directory-protocol.cjs` 共有 12 个文件。后者由 `management-tasks.cjs` 使用，解码目录行、owner attention、watch/invalidation 等结果，没有独立的 operation。以下域文件均位于 `packages/workbench/client/desktop-contract/generated/`，文件名为 `management-<域>-protocol.cjs`。
+`clients/gui/scripts/generate-management-contracts.py` 从 `schemas/areal-core-v1.json` 生成请求/响应 guard；`generated/management-protocol.cjs::protocolFor` 把 96 个操作分发到 10 个域文件。加上这个分发器和 `management-owner-directory-protocol.cjs` 共有 12 个文件。后者由 `management-tasks.ts` 使用，解码目录行、owner attention、watch/invalidation 等结果，没有独立的 operation。以下域文件均位于 `packages/workbench/client/desktop-contract/generated/`，文件名为 `management-<域>-protocol.cjs`。
 
 按 Host schema 的 `WorkbenchManageReadParams.oneOf` 和 `WorkbenchManageCommandParams.oneOf` 逐名求交，分别为 **30 读、28 写、38 项未命中**。每格操作后的括号沿用 R/M/T 调用口径。前两列当前权威为 Rust Host → 对应 Core 或 Host 服务；子操作的运行时解码器就是所在行的生成文件。读保留请求 scope、结果形状及分页；写核对 Host 准入及原领域回执。未命中列当前由 `desktop.command(manage)` 的 `manage_service.rs` 等专门路径承接，拆分时须先按对应域迁出 decoder、保留公开权限与回执语义。投影命中也须核对真实路由，例如 `plugins/plugin` 在界面优先走 `plugins.read`。
 
@@ -82,14 +82,14 @@
 
 | 消费者或所有者 | 迁移后需要保留的行为与删除条件 |
 | --- | --- |
-| `desktop-contract.cjs`、`desktop-contract.js`、`transport.cjs`、`shell-capabilities.cjs` | 可以分批删除旧 IPC 的通用命令表、仅服务于旧 envelope 的请求/结果包装以及退役的 bridge 成员。先将 `services.ts::executeCall` 的每次 `validateCommand`、`validateCommandResponse`、错误归因及 Main 的输入校验迁到新所有者；仍暴露的原生 IPC 继续校验来源、请求、返回值。`shell-capabilities` 对留存原生接口继续执行冻结检查。 |
+| `desktop-contract.ts`、`transport.ts`、`shell-capabilities.ts` | 可以分批删除旧 IPC 的通用命令表、仅服务于旧 envelope 的请求/结果包装以及退役的 bridge 成员。先将 `services.ts::executeCall` 的每次 `validateCommand`、`validateCommandResponse`、错误归因及 Main 的输入校验迁到新所有者；仍暴露的原生 IPC 继续校验来源、请求、返回值。`shell-capabilities` 对留存原生接口继续执行冻结检查。 |
 | `history-projection.cjs/.js`、`core-model.js`、`core-model-contract.js`、`model-selection.cjs/.js` | `mergeHistory`、`historyGaps`、`pageTopology`、Core 消息形状以及新会话模型/effort 选择是共享客户端行为；可迁 TS，保留现有 ESM/CJS 消费者的构建入口。 |
-| `desktop-contract/conversation-history.cjs`、`conversation.cjs` | `host-services.ts` 消费 `readHistoryPage`、`readHistoryFragmentPage`、`readHistoryEntry`、`readInheritedHistoryPage` 等。单会话坏响应返回 `HISTORY_VIEW_UNAVAILABLE`，不得污染同项目其他会话；保留原 project/thread、cursor、fragment/entry 身份校验及坏响应向量。 |
+| `desktop-contract/conversation-history.ts`、`conversation.ts` | `host-services.ts` 消费 `readHistoryPage`、`readHistoryFragmentPage`、`readHistoryEntry`、`readInheritedHistoryPage` 等。单会话坏响应返回 `HISTORY_VIEW_UNAVAILABLE`，不得污染同项目其他会话；保留原 project/thread、cursor、fragment/entry 身份校验及坏响应向量。 |
 | `library-media.cjs`、`plugin-store.cjs` | 资料库/媒体的请求、receipt 和导航状态 decoder 被 Host 路由复用；插件的 `hostPluginStoreParams`、scope/revision 和响应映射仍用于 `plugins.read/command`。先移到共享领域模块，再拆桌面转发。 |
 | `workspace-worktrees.cjs` | `core/host/src/worktree_catalog.rs` 的 Rust 测试调用 Node `require(...workspace-worktrees.cjs).readOperation` 解码 Rust 实际输出。迁 TS 时一并切换测试加载目标，保留跨语言校验。 |
-| 12 个生成文件及 `management.cjs`、`management-*.cjs` | 将命中的 58 项同其领域 decoder 一起交给公开 Host client，逐域覆盖合法和畸形请求/回执。余下 38 项及手写的 submission、owner-directory 模型按上表交接；保留 `core-model-contract.js` 等运行时依赖，到最后一个消费者切换后再停止生成旧文件。 |
+| 12 个生成文件及 `management.ts`、`management-tasks.ts` | 将命中的 58 项同其领域 decoder 一起交给公开 Host client，逐域覆盖合法和畸形请求/回执。余下 38 项及手写的 submission、owner-directory 模型按上表交接；保留 `core-model-contract.js` 等运行时依赖，到最后一个消费者切换后再停止生成旧文件。 |
 
-**门禁须同批切换。** `.github/workflows/ci.yml` 以不可变 base SHA 调用 `scripts/check-desktop-ipc-freeze.cjs`；它解包旧树并 `require` 新旧 `desktop-contract.cjs` 的 `commandDefinitions`，按命令与子操作比较增量。更换为领域注册表后仍须能读取旧 base，保证新增 IPC 报错。`Makefile` 的 `host-protocol-fast` 和 GUI `test:regressions` 执行 `desktop-contract-types.test.cjs`，其中静态类型、有效/无效的运行时回执样本均需指向新模块。`contracts:check` 校验生成物同步；`test:health` 的 `shell-capabilities.test.cjs` 将清单与 preload、transport 对齐。每退役一个操作，同批迁其调用点、测试、运行时 decoder 和对应门禁。
+**门禁须同批切换。** `.github/workflows/ci.yml` 以不可变 base SHA 调用 `scripts/check-desktop-ipc-freeze.cjs`；它解包指定提交，分别从基线和工作树读取 `commandDefinitions`（历史 CommonJS 入口或 TypeScript 源码入口），按命令与子操作比较增量。更换为领域注册表后仍须能读取旧 base，保证新增 IPC 报错。`Makefile` 的 `host-protocol-fast` 和 GUI `test:regressions` 执行 `desktop-contract-types.test.cjs`，其中静态类型、有效/无效的运行时回执样本均需指向新模块。`contracts:check` 校验生成物同步；`test:health` 的 `shell-capabilities.test.cjs` 将清单与 preload、transport 对齐。每退役一个操作，同批迁其调用点、测试、运行时 decoder 和对应门禁。
 
 ## 长期保留与渐进迁移
 
@@ -98,3 +98,5 @@
 - `packages/client/node/{host-client,desktop-upgrade,gui-source}.cjs` 是包导出且能被 Electron Main 直接 `require` 的 Node 入口。`packages/browser-automation/src/host-tool.cjs` 也是实际 `./host-tool` 入口。今后可将实现移到 TS 并构建为 `.cjs`，继续交付可直接加载的 CommonJS 产物；纯类型子路径只导出 types。
 - 本基点 `app/src` 有 63 个受控手写生产 `.cjs`，其中 1 个是另列的 Relay guard；其余 62 个与 `packages/workbench/node` 的 11 个共 **73 个壳模块**。按触达的领域逐个迁 TS，Main 仍构建为 CommonJS；涉及进程租约、升级交接和窗口退出的模块，用原有失联、重启、退出旅程验收。
 - Step 0 完成后，受跟踪手写生产 `.cjs` 为 **104**：`app/src` 63、`packages/workbench` 37、`packages/client` 3、`packages/browser-automation` 1、`schemas` 0。这里包含仍在使用的旧契约，不包含生成物、测试与 acceptance。`gui-health.mjs` 将总数作为阻断指标；`check-test-module-boundary.mts` 独立检查 GUI 新增或更名的非测试模块。`design-rules.mjs::collectDesignRuleMetrics` 只统计 `design/` 和 `clients/gui/design-system/` 的活跃 Markdown，本规格位于 `clients/gui/specs/`。
+
+手写工作台契约已全部迁入 TypeScript。生产 CommonJS 余 73 个，其中 `app/src` 有 62 个，`packages/workbench/node` 有 11 个。12 个 management 协议生成文件由原生成器维护。

@@ -7,12 +7,14 @@
   "exports": {
     "./shell-ipc": "./client/shell-ipc.ts",
     "./desktop-contract": {
-      "import": "./client/desktop-contract.js",
-      "require": "./client/desktop-contract.cjs"
+      "types": "./client/desktop-contract.ts",
+      "browser": "./client/desktop-contract.ts",
+      "default": "./dist/desktop-contract.js"
     },
     "./desktop-contract/transport": {
-      "types": "./client/desktop-contract/transport.cjs",
-      "default": "./client/desktop-contract/transport.cjs"
+      "types": "./client/desktop-contract/transport.ts",
+      "browser": "./client/desktop-contract/transport.ts",
+      "default": "./dist/desktop-contract/transport.js"
     },
     "./desktop-contract/plugin-store": {
       "types": "./client/desktop-contract/plugin-store.ts",
@@ -36,8 +38,9 @@
       "default": "./client/core-model-contract.js"
     },
     "./desktop-contract/shared": {
-      "types": "./client/desktop-contract/shared.cjs",
-      "default": "./client/desktop-contract/shared.cjs"
+      "types": "./client/desktop-contract/shared.ts",
+      "browser": "./client/desktop-contract/shared.ts",
+      "default": "./dist/desktop-contract/shared.js"
     },
     "./desktop-contract/conversation-history": {
       "types": "./client/desktop-contract/conversation-history.ts",
@@ -45,12 +48,14 @@
       "default": "./dist/desktop-contract/conversation-history.js"
     },
     "./desktop-contract/conversation": {
-      "types": "./client/desktop-contract/conversation.cjs",
-      "default": "./client/desktop-contract/conversation.cjs"
+      "types": "./client/desktop-contract/conversation.ts",
+      "browser": "./client/desktop-contract/conversation.ts",
+      "default": "./dist/desktop-contract/conversation.js"
     },
     "./desktop-contract/desktop-control": {
-      "types": "./client/desktop-contract/desktop-control.cjs",
-      "default": "./client/desktop-contract/desktop-control.cjs"
+      "types": "./client/desktop-contract/desktop-control.ts",
+      "browser": "./client/desktop-contract/desktop-control.ts",
+      "default": "./dist/desktop-contract/desktop-control.js"
     },
     "./desktop-contract/provider": {
       "types": "./client/desktop-contract/provider.ts",
@@ -88,8 +93,9 @@
       "default": "./dist/desktop-contract/trajectory.js"
     },
     "./desktop-contract/management-tasks": {
-      "types": "./client/desktop-contract/management-tasks.cjs",
-      "default": "./client/desktop-contract/management-tasks.cjs"
+      "types": "./client/desktop-contract/management-tasks.ts",
+      "browser": "./client/desktop-contract/management-tasks.ts",
+      "default": "./dist/desktop-contract/management-tasks.js"
     },
     "./desktop-contract/workspace-worktrees": {
       "types": "./client/desktop-contract/workspace-worktrees.ts",
@@ -102,8 +108,9 @@
       "default": "./dist/desktop-contract/library-media.js"
     },
     "./desktop-contract/management": {
-      "types": "./client/desktop-contract/management.cjs",
-      "default": "./client/desktop-contract/management.cjs"
+      "types": "./client/desktop-contract/management.ts",
+      "browser": "./client/desktop-contract/management.ts",
+      "default": "./dist/desktop-contract/management.js"
     },
     "./desktop-contract/workspace": {
       "types": "./client/desktop-contract/workspace.ts",
@@ -125,10 +132,6 @@
       "browser": "./client/desktop-contract/management-mcp.ts",
       "default": "./dist/desktop-contract/management-mcp.js"
     },
-    "./desktop-contract/generated/management-processes-protocol": {
-      "types": "./client/desktop-contract/generated/management-processes-protocol.cjs",
-      "default": "./client/desktop-contract/generated/management-processes-protocol.cjs"
-    },
     "./desktop-contract/snapshots": {
       "types": "./client/desktop-contract/snapshots.ts",
       "browser": "./client/desktop-contract/snapshots.ts",
@@ -136,14 +139,20 @@
     },
     "./desktop-profile": "./assets/desktop-profile.json",
     "./builtin-skills/*": "./assets/builtin-skills/*",
-    "./node/*": "./node/*.cjs"
+    "./node/*": "./node/*.cjs",
+    "./desktop-contract/shell-capabilities": {
+      "types": "./client/desktop-contract/shell-capabilities.ts",
+      "browser": "./client/desktop-contract/shell-capabilities.ts",
+      "default": "./dist/desktop-contract/shell-capabilities.js"
+    },
+    "./desktop-contract/generated/*": "./client/desktop-contract/generated/*.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/core": "2.3.0",
     "pkijs": "3.4.1"
   },
   "scripts": {
-    "build": "esbuild client/history-projection.ts client/model-selection.ts client/desktop-contract/*.ts --outdir=dist --format=esm --target=node22"
+    "build": "esbuild client/history-projection.ts client/model-selection.ts client/desktop-contract.ts client/desktop-contract/*.ts --outdir=dist --format=esm --target=node22"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

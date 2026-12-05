@@ -1,22 +1,18 @@
-// @ts-check
-"use strict";
-/** @typedef {import('../desktop-contract.cjs').Requests} Requests */
-/** @typedef {import('../desktop-contract.cjs').DesktopError} DesktopError */
-/** @typedef {keyof typeof commandDefinitions} CommandName */
+export type Requests = import("../desktop-contract.js").Requests;
+export type DesktopError = import("../desktop-contract.js").DesktopError;
+export type CommandName = keyof typeof commandDefinitions;
 
-/** @typedef {{effect:'read'|'subscription'|'mutation',requestId?:'requestId'|'draftId'}} CommandEffect */
-/** @type {CommandEffect} */
-const read = Object.freeze({ effect: "read" });
-/** @type {CommandEffect} */
-const subscription = Object.freeze({ effect: "subscription" });
-/** @type {CommandEffect} */
-const mutation = Object.freeze({ effect: "mutation" });
-/** @type {CommandEffect} */
-const recoverable = Object.freeze({ effect: "mutation", requestId: "requestId" });
-/** @param {CommandEffect} semantics @param {string} names */
-const operations = (semantics, names) =>
+export type CommandEffect = {
+  effect: "read" | "subscription" | "mutation";
+  requestId?: "requestId" | "draftId";
+};
+const read: CommandEffect = Object.freeze({ effect: "read" });
+const subscription: CommandEffect = Object.freeze({ effect: "subscription" });
+const mutation: CommandEffect = Object.freeze({ effect: "mutation" });
+const recoverable: CommandEffect = Object.freeze({ effect: "mutation", requestId: "requestId" });
+const operations = (semantics: CommandEffect, names: string) =>
   Object.fromEntries(names.split(" ").map((name) => [name, semantics]));
-/** @satisfies {Record<Exclude<keyof Requests,Exclude<keyof import('./desktop-control.cjs').Requests,'remoteControl'>>,readonly ['main'|'service','app'|'project'|'thread',CommandEffect|Record<string,CommandEffect>]>} */
+
 const commandDefinitions = Object.freeze({
   recovery: [
     "service",
@@ -153,35 +149,37 @@ const commandDefinitions = Object.freeze({
     },
   ],
   remoteControl: ["service", "app", mutation],
-});
-/** @param {string} name @param {Record<string,unknown>} request @returns {CommandEffect} */
-function commandSemantics(name, request) {
+} satisfies Record<
+  Exclude<keyof Requests, Exclude<keyof import("./desktop-control.js").Requests, "remoteControl">>,
+  readonly [
+    "main" | "service",
+    "app" | "project" | "thread",
+    CommandEffect | Record<string, CommandEffect>,
+  ]
+>);
+function commandSemantics(name: string, request: Record<string, unknown>): CommandEffect {
   // Main 消费原生选择票据后仍借后台提交导入；界面不得通过通用 IPC 提交路径。
   if (name === "manage" && request.operation === "pluginArchiveImport") return recoverable;
-  const definition = commandDefinitions[/** @type {CommandName} */ (name)];
+  const definition = commandDefinitions[name as CommandName];
   if (!definition) invalid();
-  const declared = /** @type {CommandEffect|Record<string,CommandEffect>} */ (definition[2]);
+  const declared = definition[2] as CommandEffect | Record<string, CommandEffect>;
   const selected =
     typeof declared.effect === "string"
-      ? /** @type {CommandEffect} */ (declared)
-      : /** @type {Record<string,CommandEffect>} */ (declared)[String(request.operation)];
+      ? (declared as CommandEffect)
+      : (declared as Record<string, CommandEffect>)[String(request.operation)];
   if (!selected || !["read", "subscription", "mutation"].includes(selected.effect)) invalid();
   return selected;
 }
-/** @param {unknown} value @returns {value is Record<string,unknown>} */
-function record(value) {
+function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-/** @param {unknown} value @returns {value is string} */
-function identifier(value) {
+function identifier(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && value.length <= 256;
 }
-/** @returns {never} */
-function invalid() {
+function invalid(): never {
   throw Object.assign(new Error("无效桌面操作或参数"), { code: "INVALID_DESKTOP_REQUEST" });
 }
-/** @param {unknown} error @returns {DesktopError} */
-function desktopError(error) {
+function desktopError(error: unknown): DesktopError {
   const value = record(error) || error instanceof Error ? error : {};
   const code = "code" in value ? value.code : undefined;
   const requestId = "requestId" in value ? value.requestId : undefined;
@@ -194,8 +192,7 @@ function desktopError(error) {
   const data = "data" in value && record(value.data) ? value.data : {};
   const rawOutcome = "outcome" in value ? value.outcome : data.outcome;
   const rawRecovery = "recovery" in value ? value.recovery : data.recovery;
-  /** @type {DesktopError['outcome']} */
-  let outcome;
+  let outcome: DesktopError["outcome"];
   if (record(rawOutcome) && (rawOutcome.kind === "noMutation" || rawOutcome.kind === "rejected"))
     outcome = { kind: rawOutcome.kind };
   if (
@@ -212,8 +209,7 @@ function desktopError(error) {
       (op.requestId === undefined || identifier(op.requestId)) &&
       record(target)
     ) {
-      /** @type {import('../../../runtime-client/core.js').OperationTarget | undefined} */
-      let safeTarget;
+      let safeTarget: import("../../../runtime-client/core.js").OperationTarget | undefined;
       if (target.kind === "project") safeTarget = { kind: "project" };
       if (target.kind === "thread" && identifier(target.threadId))
         safeTarget = { kind: "thread", threadId: String(target.threadId) };
@@ -230,12 +226,11 @@ function desktopError(error) {
         };
     }
   }
-  /** @type {DesktopError['recovery']} */
-  const recovery =
+  const recovery: DesktopError["recovery"] =
     record(rawRecovery) &&
     ["retryRead", "queryOriginal", "needsUser", "none"].includes(String(rawRecovery.kind))
       ? {
-          kind: /** @type {NonNullable<DesktopError['recovery']>['kind']} */ (rawRecovery.kind),
+          kind: rawRecovery.kind as NonNullable<DesktopError["recovery"]>["kind"],
         }
       : undefined;
   const originalId = outcome && "operation" in outcome ? outcome.operation.requestId : requestId;
@@ -249,24 +244,27 @@ function desktopError(error) {
     ...(typeof originalId === "string" && identifier(originalId) ? { requestId: originalId } : {}),
     ...(reason ? { reason: reason.slice(0, 128) } : {}),
     ...(("delivery" in value ? value.delivery : data.delivery) === "resultUnavailable"
-      ? { delivery: /** @type {const} */ ("resultUnavailable") }
+      ? { delivery: "resultUnavailable" as const }
       : {}),
     ...(outcome ? { outcome } : {}),
     ...(recovery ? { recovery } : {}),
   };
 }
 
-/** 无明确拒绝或结算证据的断连、坏回执仍需核对原操作。
- * @param {unknown} error */
-function outcomeUnknown(error) {
+/** 无明确拒绝或结算证据的断连、坏回执仍需核对原操作。 */
+function outcomeUnknown(error: unknown) {
   if (!record(error)) return true;
   if (typeof error.submissionUnknown === "boolean") return error.submissionUnknown;
   return typeof error.code !== "string" || error.code === "SUBMISSION_UNKNOWN";
 }
 
 /** A malformed response does not establish whether a write was admitted. */
-/** @param {string} name @param {Record<string,unknown>} params @param {unknown} cause @param {CommandEffect} [semantics] */
-function commandResponseError(name, params, cause, semantics = commandSemantics(name, params)) {
+function commandResponseError(
+  name: string,
+  params: Record<string, unknown>,
+  cause: unknown,
+  semantics: CommandEffect = commandSemantics(name, params),
+) {
   const write = semantics.effect === "mutation";
   const requestId = semantics.requestId ? params[semantics.requestId] : undefined;
   return Object.assign(new Error("Invalid Desktop command response", { cause }), {
@@ -282,7 +280,7 @@ function commandResponseError(name, params, cause, semantics = commandSemantics(
   });
 }
 
-module.exports = {
+export {
   commandDefinitions,
   commandSemantics,
   desktopError,

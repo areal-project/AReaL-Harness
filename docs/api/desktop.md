@@ -20,7 +20,7 @@ Thread 快照和 Item 通知支持可选 `agentMessage.phase`，生命周期、�
 
 桌面宿主 `connect` 接受可选 `threadId`，用于优先恢复当前会话的只读观察。服务快照的 `selectedThreadObservation=true` 公布支持；Main 连接未公布该能力的旧 v3 后端时移除此提示，沿用原恢复请求。它不改变项目执行就绪资格，导航摘要在后台更新。Desktop snapshot 可附带 `subscription` 公开状态，沿用 `chatgpt.status` 的账号与模型字段，并增加 `availability: "checking" | "available" | "unavailable"` 和 `refreshing`。模型目录也可携带 `availability`。确认中不表示已失效，缓存不代替 Core 提交校验。新增响应字段可由旧消费者忽略，旧后端继续接受原 v3 请求；不新增 Rust RPC。
 
-本节属于 `clients/gui` 的认证桌面宿主 `command` 合同，不新增 `areal.core.v1` Rust RPC。宿主继续通过现有 Core 方法管理每个执行目录，Core 仍持有线程和执行历史。共享桌面类型与校验位于 `clients/gui/packages/workbench/client/desktop-contract.cjs`。
+本节属于 `clients/gui` 的认证桌面宿主 `command` 合同，不新增 `areal.core.v1` Rust RPC。宿主继续通过现有 Core 方法管理每个执行目录，Core 仍持有线程和执行历史。共享桌面类型与校验位于 `clients/gui/packages/workbench/client/desktop-contract.ts`。
 
 `create` 接受逻辑 `projectId`、稳定 `requestId`、原模型与配置，以及可选 `worktree: {sourceRoot?,ref?,worktreeRoot?,branch?,branchPrefix?,mode?,environmentId?,environmentRevision?}`。`mode` 为 `source` 或 `worktree`，`environmentRevision` 为非负整数，其余字段为字符串。普通创建使用当前项目目录、分支和 Core；只有 `mode: "worktree"` 才创建独立 checkout。省略 `worktree`、省略 `mode` 或明确 `source` 均不自动隔离，已有会话不会触发新目录。成功返回 `{threadId,requestId}`，逻辑项目 ID 不变。隔离创建固定来源 SHA，确认独立 Core/Runtime、空线程绑定及所选 setup 成功后才就绪。
 
