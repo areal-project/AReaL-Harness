@@ -1178,8 +1178,18 @@ export function Composer({
                 : planActive
                   ? t("chat.composer.planPlaceholder")
                   : approvals.length || questions.length
-                    ? t("chat.composer.approvalPlaceholder")
-                    : t("chat.composer.placeholder")
+                    ? t(
+                        running && prefs.followUp === "steer"
+                          ? "chat.composer.runningSteerPlaceholder"
+                          : "chat.composer.approvalPlaceholder",
+                      )
+                    : running
+                      ? t(
+                          prefs.followUp === "steer"
+                            ? "chat.composer.runningSteerPlaceholder"
+                            : "chat.composer.runningPlaceholder",
+                        )
+                      : t("chat.composer.placeholder")
           }
           disabled={draftDisabled}
           submitDisabled={
@@ -1530,36 +1540,58 @@ export function Composer({
                 </ComposerActionButton>
               </ControlHintTooltip>
             ) : running ? (
-              <ControlHintTooltip
-                title={desktopUnsupported ? t("backend.updateRequired") : "发送"}
-                shortcut={prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
-              >
-                <ComposerActionButton
-                  type="button"
-                  size="icon"
-                  aria-label="发送"
-                  data-testid={submitTestId}
-                  aria-describedby={desktopUnsupported ? compatibilityDescription : undefined}
-                  disabled={
-                    disabled ||
-                    sendingMessage ||
-                    awaitingProjection ||
-                    desktopUnsupported ||
-                    taskManagement ||
-                    (readOnly && creatingGoal) ||
-                    (!input.text.trim() &&
-                      !input.files.length &&
-                      !comments.length &&
-                      !skills.selected.length &&
-                      !references.length)
-                  }
-                  onClick={(event) =>
-                    void submit(api.current?.getMarkdown() ?? text, event.metaKey || event.ctrlKey)
-                  }
+              <div className="flex items-center gap-[calc(var(--spacing-inline)/2)]">
+                <ControlHintTooltip title={ordinary ? "暂停执行" : "停止"} shortcut="Esc">
+                  <ComposerActionButton
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    mode="stop"
+                    emphasis="secondary"
+                    aria-label={ordinary ? "暂停执行" : "停止"}
+                    disabled={executionBlocked}
+                    onClick={() => {
+                      stop();
+                      api.current?.focus();
+                    }}
+                  >
+                    <StopIcon className="size-4" />
+                  </ComposerActionButton>
+                </ControlHintTooltip>
+                <ControlHintTooltip
+                  title={desktopUnsupported ? t("backend.updateRequired") : "发送"}
+                  shortcut={prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
                 >
-                  <SendMessageIcon className="size-5" />
-                </ComposerActionButton>
-              </ControlHintTooltip>
+                  <ComposerActionButton
+                    type="button"
+                    size="icon"
+                    aria-label="发送"
+                    data-testid={submitTestId}
+                    aria-describedby={desktopUnsupported ? compatibilityDescription : undefined}
+                    disabled={
+                      disabled ||
+                      sendingMessage ||
+                      awaitingProjection ||
+                      desktopUnsupported ||
+                      taskManagement ||
+                      (readOnly && creatingGoal) ||
+                      (!input.text.trim() &&
+                        !input.files.length &&
+                        !comments.length &&
+                        !skills.selected.length &&
+                        !references.length)
+                    }
+                    onClick={(event) =>
+                      void submit(
+                        api.current?.getMarkdown() ?? text,
+                        event.metaKey || event.ctrlKey,
+                      )
+                    }
+                  >
+                    <SendMessageIcon className="size-5" />
+                  </ComposerActionButton>
+                </ControlHintTooltip>
+              </div>
             ) : canContinue ? (
               <ControlHintTooltip
                 title={desktopUnsupported ? t("backend.updateRequired") : "继续执行"}

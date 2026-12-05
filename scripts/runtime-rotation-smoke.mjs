@@ -164,9 +164,9 @@ async function trial(kind, capacity) {
     const oldRuntimePid = await runtimePid(original.hostPid);
     assert.equal(busy.runtime.rotationRecommended, true, JSON.stringify(busy.runtime));
     assert(busy.runtime[kind].used < busy.runtime[kind].limit, "warning must precede exhaustion");
-    // 跨过两个生产维护周期，确认预警期间不会取消、关闭或替换仍在执行的轮次。
+    // 跨过至少一个完整的生产维护周期（10s），确认预警期间不会取消、关闭或替换仍在执行的轮次。
     for (let n = 0; n < 2; n++) {
-      await delay(1100);
+      await delay(5500);
       const current = await cli(["status", "--instance", service.serviceId]);
       assert.equal(current.corePid, original.corePid);
       assert.equal((await first.call("areal/server/status")).draining, false);
@@ -185,7 +185,7 @@ async function trial(kind, capacity) {
     );
     if (kind === "scopes") {
       for (let n = 0; n < 2; n++) {
-        await delay(1100);
+        await delay(5500);
         assert.equal(
           (await cli(["status", "--instance", original.serviceId])).corePid,
           original.corePid,
@@ -194,10 +194,14 @@ async function trial(kind, capacity) {
       }
       await writeFile(config, originalConfig);
     }
-    service = await until(async () => {
-      const next = await cli(["status", "--instance", original.serviceId]);
-      return next.corePid !== original.corePid ? next : null;
-    }, "safe capacity rotation");
+    service = await until(
+      async () => {
+        const next = await cli(["status", "--instance", original.serviceId]);
+        return next.corePid !== original.corePid ? next : null;
+      },
+      "safe capacity rotation",
+      25000,
+    );
     assert.equal(
       service.generation,
       original.generation,

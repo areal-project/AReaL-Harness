@@ -6,13 +6,24 @@ import test from "node:test";
 
 const require = createRequire(new URL("../renderer/package.json", import.meta.url));
 const ts = require("typescript");
+const eventsSource = await readFile(
+  new URL("../renderer/src/conversationEvents.ts", import.meta.url),
+  "utf8",
+);
+const eventsUrl = `data:text/javascript;base64,${Buffer.from(
+  ts.transpileModule(eventsSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText,
+).toString("base64")}`;
 const source = await readFile(
   new URL("../renderer/src/conversationPresentation.ts", import.meta.url),
   "utf8",
 );
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const compiled = ts
+  .transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  })
+  .outputText.replaceAll("./conversationEvents.js", eventsUrl);
 const { activityRuns, activityRunLabel, toolActionText, toolPresentation } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`
 );
@@ -95,23 +106,40 @@ test("CONV-ACTIVITY-01 行动作跟随界面语言，文件行只给出路径供
   assert.equal(toolPresentation(command).state, "running");
 });
 
-test("reasoning groups and breaker rows stay on their own and split groups", () => {
+test("interleaved reasoning stays inside the tool group while leading/trailing reasoning and breakers split groups", () => {
   const spawn = tool("a1", "agent_spawn");
   const rows = [
+    { id: "g0", type: "reasoningGroup", items: [] },
     tool("c1", "run_command"),
-    tool("r1", "fs_read"),
     { id: "g1", type: "reasoningGroup", items: [] },
+    tool("r1", "fs_read"),
+    { id: "g2", type: "reasoningGroup", items: [] },
     tool("c2", "run_command"),
+    { id: "g3", type: "reasoningGroup", items: [] },
     spawn,
     tool("c3", "run_command"),
   ];
   assert.deepEqual(shape(activityRuns(rows, (item) => item === spawn)), [
-    ["工具", ["c1", "r1"]],
-    [null, ["g1"]],
-    ["工具", ["c2"]],
+    [null, ["g0"]],
+    ["工具", ["c1", "g1", "r1", "g2", "c2"]],
+    [null, ["g3"]],
     [null, ["a1"]],
     ["工具", ["c3"]],
   ]);
+  assert.equal(
+    activityRunLabel(
+      {
+        key: "工具",
+        items: [
+          tool("c1", "run_command"),
+          { id: "g1", type: "reasoningGroup", items: [] },
+          tool("r1", "fs_read"),
+        ],
+      },
+      translators["zh-CN"],
+    ),
+    "已探索，已运行命令",
+  );
 });
 
 test("a child's finish is drawn only from a settled wait receipt", async () => {

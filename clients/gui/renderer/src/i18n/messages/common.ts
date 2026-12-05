@@ -877,6 +877,14 @@ export const commonMessages = {
     "zh-CN": "可以继续输入，消息会排在这一轮之后发送",
     en: "Keep typing; messages are sent after this turn",
   },
+  "chat.composer.runningPlaceholder": {
+    "zh-CN": "任务运行中，输入内容将排队发送",
+    en: "Task running — type to queue a follow-up",
+  },
+  "chat.composer.runningSteerPlaceholder": {
+    "zh-CN": "任务运行中，输入内容将直接引导当前回合",
+    en: "Task running — type to steer this turn",
+  },
   "chat.composer.configureModels": { "zh-CN": "配置模型", en: "Set up a model" },
   "chat.composer.noModelsGuidance": {
     "zh-CN": "暂无可用模型，请前往设置 → 模型设置",

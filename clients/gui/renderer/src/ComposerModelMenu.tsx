@@ -1,6 +1,6 @@
 import { TitleTooltip } from "@areal/ui";
 import { Input } from "@areal/ui";
-import { Zap } from "lucide-react";
+import { ChevronDown, Zap } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
@@ -376,6 +376,7 @@ export function ComposerModelMenu({
             <span className="truncate font-normal text-foreground-subtle">
               {effortDisplayLabel}
             </span>
+            <ChevronDown size={14} className="shrink-0 text-foreground-subtle" aria-hidden="true" />
           </PopoverTrigger>
           <PopoverContent
             aria-label={t("chat.composer.chooseEffort")}

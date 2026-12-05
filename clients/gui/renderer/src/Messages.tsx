@@ -274,6 +274,7 @@ export function Messages({
   const seenTurn = useRef({ owner, id: latestTurnId });
   const reservation = useRef<ResponseSpace | undefined>(readingViews.get(owner)?.responseSpace);
   const [readingHistory, setReadingHistory] = useState(false);
+  const [overflowBelow, setOverflowBelow] = useState(false);
   const rememberReading = () => {
     const element = container.current;
     if (
@@ -385,9 +386,11 @@ export function Messages({
         anchor: readingDom.readingAnchor(element),
       });
     rememberReading();
+    const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+    setOverflowBelow(remainingBelow > 2);
     setReadingHistory(
       (reading.current.kind !== "following" || reading.current.target?.kind === "turnStart") &&
-        element.scrollHeight - element.scrollTop - element.clientHeight >= 120,
+        remainingBelow >= 120,
     );
   };
   const loadOlder = async (pageId?: string) => {
@@ -738,9 +741,11 @@ export function Messages({
         }
       }
       readingViewport.current = { width: element.clientWidth, height: element.clientHeight };
+      const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+      setOverflowBelow(remainingBelow > 2);
       setReadingHistory(
         (reading.current.kind !== "following" || reading.current.target?.kind === "turnStart") &&
-          element.scrollHeight - element.scrollTop - element.clientHeight >= 120,
+          remainingBelow >= 120,
       );
       rememberReading();
     };
@@ -1751,10 +1756,14 @@ export function Messages({
       )}
       {!embedded && (
         <>
-          {/* 时间线在 Composer 上沿渐隐，提示上方还有内容；不拦截指针（CONV-PROCESS-01）。 */}
+          {/* 时间线在下方仍有内容时于 Composer 上沿渐隐，滚到底后消失以避免遮挡末尾实时状态行（CONV-PROCESS-01）。 */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background"
+            className={
+              overflowBelow
+                ? "pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background transition-opacity duration-(--motion-fast)"
+                : "pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background opacity-0 transition-opacity duration-(--motion-fast)"
+            }
           />
           {/* 回看历史时显示“滚动到底部”入口。 */}
           <div className="timeline-float pointer-events-none absolute bottom-3 left-1/2 z-3 flex -translate-x-1/2 items-center gap-(--spacing-inline) *:pointer-events-auto">

@@ -4,6 +4,18 @@ import { conversationUserState } from "./userStates.js";
 import { imageAnnotationTitle } from "../imageAnnotations.js";
 import type { Data } from "../services.js";
 
+/** 将首条用户消息里粘贴/引用的 Markdown 链接 `[名称](<路径>)` 或 `[名称](url)`（含 120 字符截断尾部）还原为可读名称。 */
+export function readableThreadTitle(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\((?:<[^>\n]+>|[^)\s]+)\)/g, "$1")
+    .replace(
+      /\[([^\]]+)\]\((?:<[^>\n]*>?|(?:\/|~\/|\.\.?\/|[A-Za-z]:\\|https?:\/\/)[^\s)]*)(?:…|\.{3})?$/g,
+      "$1",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 // 侧栏只列用户能认出的对话：没有标题、没有用户消息的空对话（创建后没发出第一条）不进列表，
 // 当前打开的除外。判断只用摘要本身，项目未启动时与启动后结果一致。
 export function conversationCatalog(
@@ -15,18 +27,21 @@ export function conversationCatalog(
     library.threads?.[`${owner.id}:${summary.id}`]?.title ||
     owner.state?.threads[summary.id]?.name ||
     summary.name ||
-    imageAnnotationTitle(
-      browserAnnotationTitle(
-        owner.state?.threads[summary.id]?.turns
-          ?.flatMap((t: Data) => t.items ?? [])
-          .find((i: Data) => i.type === "userMessage")
-          ?.content?.find((p: Data) => p.type === "text")?.text ||
-          summary.preview ||
-          // 新建会话首条消息发出但尚未投影前复用待发正文，避免侧栏先闪“新对话”再跳变标题。
-          getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
-          "新对话",
+    readableThreadTitle(
+      imageAnnotationTitle(
+        browserAnnotationTitle(
+          owner.state?.threads[summary.id]?.turns
+            ?.flatMap((t: Data) => t.items ?? [])
+            .find((i: Data) => i.type === "userMessage")
+            ?.content?.find((p: Data) => p.type === "text")?.text ||
+            summary.preview ||
+            // 新建会话首条消息发出但尚未投影前复用待发正文，避免侧栏先闪“新对话”再跳变标题。
+            getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
+            "新对话",
+        ),
       ),
-    );
+    ) ||
+    "新对话";
   return projects.flatMap((owner) => {
     const scheduledThreads = new Set(
       (Object.values(owner.state?.tasks ?? {}) as Data[])

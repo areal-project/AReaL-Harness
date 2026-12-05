@@ -161,7 +161,8 @@ export function activityStageIcon(stage: string | null): string {
 
 /**
  * 两段可见文字之间的工具调用合成一组（CONV-ACTIVITY-01），不论读、改还是运行命令。
- * 思考组、子代理创建与完成等行各自成段并打断分组，保持原有顺序。
+ * 工具序列中间夹杂的思考组留在同一活动组内保持原顺序（避免推理模型每步一思考打碎分组），
+ * 组前/组后的独立思考组以及子代理创建与完成等行仍各自成段并打断分组。
  */
 export function activityRuns(
   rows: Data[],
@@ -169,21 +170,43 @@ export function activityRuns(
 ): { id: string; key: string | null; items: Data[] }[] {
   const runs: { id: string; key: string | null; items: Data[] }[] = [];
   let boundary = "start";
+  let pendingReasoning: Data[] = [];
+  const flushPendingReasoning = () => {
+    for (const entry of pendingReasoning) {
+      runs.push({ id: entry.id, key: null, items: [entry] });
+      if (entry.type !== "historyPageGap") boundary = entry.id;
+    }
+    pendingReasoning = [];
+  };
   for (const item of rows) {
     const last = runs.at(-1);
     if (item.type === "historyPageGap" && item.topologyKnown) {
-      if (last) last.items.push(item);
+      if (pendingReasoning.length) pendingReasoning.push(item);
+      else if (last) last.items.push(item);
       else runs.push({ id: item.id, key: null, items: [item] });
+      continue;
+    }
+    if (item.type === "reasoningGroup" && last?.key != null) {
+      pendingReasoning.push(item);
       continue;
     }
     const key =
       item.type === "dynamicToolCall" && !item.historyActivityBreak && !isBreaker(item)
         ? "工具"
         : null;
-    if (key !== null && last?.key === key) last.items.push(item);
-    else runs.push({ id: key === null ? item.id : `tools:${boundary}`, key, items: [item] });
-    if (key === null) boundary = item.id;
+    if (key !== null && last?.key === key) {
+      if (pendingReasoning.length) {
+        last.items.push(...pendingReasoning);
+        pendingReasoning = [];
+      }
+      last.items.push(item);
+    } else {
+      flushPendingReasoning();
+      runs.push({ id: key === null ? item.id : `tools:${boundary}`, key, items: [item] });
+      if (key === null) boundary = item.id;
+    }
   }
+  flushPendingReasoning();
   return runs;
 }
 
@@ -199,9 +222,12 @@ const STAGE_RUN_KEY: Record<
   等待任务: "chat.activity.run.wait",
 };
 
-/** 组内出现的阶段，按标题顺序排列；同一顺位按首次出现。 */
+/** 组内出现的阶段，按标题顺序排列；同一顺位按首次出现。仅统计工具项，跳过夹在其中的思考组与分页占位。 */
 export function activityRunStages(run: { items: Data[] }): string[] {
-  const stages = [...new Set(run.items.map(activityStage))];
+  const tools = run.items.filter(
+    (item) => item.type !== "reasoningGroup" && item.type !== "historyPageGap",
+  );
+  const stages = [...new Set(tools.map(activityStage))];
   return stages.sort((a, b) => stageRank(a) - stageRank(b));
 }
 
@@ -216,16 +242,45 @@ export function activityRunLabel(
   turnStatus?: string,
 ): string {
   if (run.key === null) return t("chat.activity.run.generic", { tense: "done" });
-  const views = run.items.map((item) => ({ item, view: toolPresentation(item) }));
+  const tools = run.items.filter(
+    (item) => item.type !== "reasoningGroup" && item.type !== "historyPageGap",
+  );
+  const views = tools.map((item) => ({ item, view: toolPresentation(item) }));
   const failures = views.filter(
     ({ item, view }) => view.failed && !missingFileProbe(item, turnStatus),
   ).length;
-  // 等待审批的工具尚未开始执行，不纳入过去式阶段短语，避免批准前误报“已修改文件”或“已运行命令”。
+  // 等待审批、用户拒绝或参数/权限拦截均未进入实际执行，不纳入过去式阶段短语，避免误报“已修改文件”或“已运行命令”。
   const executedItems = views
-    .filter(({ view }) => view.state !== "awaiting")
+    .filter(({ view }) => view.state !== "awaiting" && view.state !== "denied" && !view.failureKind)
     .map(({ item }) => item);
   if (executedItems.length === 0) {
-    return t("chat.progress.awaiting");
+    const hasDenied = views.some(({ view }) => view.state === "denied");
+    const hasAwaiting = views.some(({ view }) => view.state === "awaiting");
+    if (failures === 0) {
+      return hasDenied && !hasAwaiting
+        ? t("chat.activity.status", { state: "denied" })
+        : t("chat.progress.awaiting");
+    }
+    if (hasDenied) {
+      return t("chat.activity.run.withDetails", {
+        action: t("chat.activity.status", { state: "denied" }),
+        parts: t("chat.activity.part.failures", { count: failures }),
+      });
+    }
+    const failureKinds = [
+      ...new Set(
+        views
+          .map(({ view }) => view.failureKind)
+          .filter((kind): kind is NonNullable<typeof kind> => !!kind),
+      ),
+    ];
+    if (failureKinds.length === 1) {
+      return t("chat.activity.run.withDetails", {
+        action: t("chat.activity.status", { state: failureKinds[0] }),
+        parts: t("chat.activity.part.failures", { count: failures }),
+      });
+    }
+    return t("chat.activity.part.failures", { count: failures });
   }
   const phrases = activityRunStages({ items: executedItems }).map((stage) => {
     if (stageRank(stage) === 0) {
@@ -293,18 +348,61 @@ function missingFileProbe(item: Data, turnStatus?: string): boolean {
   }
 }
 
+/** 从思考项提取单行可读预览：优先使用公开摘要，缺失时回退到首条非空思考正文。 */
+export function reasoningPreview(items: Data[]): string | undefined {
+  const cleanLine = (text: string) =>
+    text
+      .split(/\r?\n/)
+      .map((line) =>
+        line
+          .trim()
+          .replace(/^([#>*+-]|\d+\.)\s+/, "")
+          .replace(/\*\*(.+?)\*\*/g, "$1")
+          .replace(/`([^`]+)`/g, "$1")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .find(Boolean);
+  for (const item of items) {
+    if (item.type !== "reasoning") continue;
+    const summaryLine = stringItems(item.summary).map(cleanLine).find(Boolean);
+    if (summaryLine) return summaryLine;
+  }
+  for (const item of items) {
+    if (item.type !== "reasoning") continue;
+    const contentLine = stringItems(item.content).map(cleanLine).find(Boolean);
+    if (contentLine) return contentLine;
+  }
+  return undefined;
+}
+
+function toolError(item: Data): Data | undefined {
+  const [part] = recordItems(item.contentItems);
+  if ((part?.type !== "inputText" && part?.type !== "text") || typeof part.text !== "string")
+    return undefined;
+  try {
+    const err = JSON.parse(part.text)?.error;
+    return err && typeof err === "object" ? err : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 用户在权限审批卡主动点击拒绝产生的回执（tool approval denied），区别于策略拦截与执行失败。 */
 function isApprovalDenied(item: Data): boolean {
   if (item.success !== false && item.status !== "failed") return false;
-  const [part] = recordItems(item.contentItems);
-  if ((part?.type !== "inputText" && part?.type !== "text") || typeof part.text !== "string")
-    return false;
-  try {
-    const err = JSON.parse(part.text)?.error;
-    return err?.code === "PERMISSION_DENIED" && err?.message === "tool approval denied";
-  } catch {
-    return false;
-  }
+  const err = toolError(item);
+  return err?.code === "PERMISSION_DENIED" && err?.message === "tool approval denied";
+}
+
+/** 未进入实际执行就被参数校验或权限策略拦截的失败，不能展示为“已运行”。 */
+function preExecutionFailureKind(item: Data): "invalidArguments" | "permissionDenied" | undefined {
+  if (item.success !== false && item.status !== "failed") return undefined;
+  const err = toolError(item);
+  if (err?.code === "INVALID_ARGUMENT") return "invalidArguments";
+  if (err?.code === "PERMISSION_DENIED" && err?.message !== "tool approval denied")
+    return "permissionDenied";
+  return undefined;
 }
 
 /** Counts projected activities, not output polls or raw invocation records. */
@@ -412,12 +510,14 @@ export function toolPresentation(item: Data) {
       : typeof item.execution?.exitCode === "number"
         ? item.execution.exitCode
         : undefined;
+  const failureKind = failed && exitCode == null ? preExecutionFailureKind(item) : undefined;
   return {
     kind,
     // 图标只辅助识别：浏览器与图片结果有专门图形，其余沿语义类别；未知工具使用通用工具图形，保持行首对齐。
     icon: name === "browser_v1" ? "globe" : hasToolImage(item) ? "image" : kind,
     running,
     failed,
+    failureKind,
     exitCode,
     label:
       specificActions[name] ??

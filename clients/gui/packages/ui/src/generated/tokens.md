@@ -63,7 +63,7 @@
 | `--spacing-section` | `24px` | 分区间距 |
 | `--spacing-panel` | `16px` | 面板内留白 |
 | `--reading-width-compact` | `640px` | 窄窗口或分屏工作区下对话流与 Composer 的紧凑阅读宽度上限 |
-| `--reading-width-expanded` | `672px` | 常规桌面窗口下对话流的推荐收束阅读宽度上限 |
+| `--reading-width-expanded` | `768px` | 常规桌面窗口下对话流的推荐收束阅读宽度上限 |
 
 ## 圆角
 

@@ -1205,7 +1205,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     );
     let mut subscription: Option<(String, u64)> = None;
     let mut changes = host.changes.subscribe();
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = tokio::time::interval(Duration::from_secs(3));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut previous = Value::Null;
     let mut gateway_subscription: Option<(String, String, u64, Value)> = None;
     let mut frontend_events: Option<tokio::sync::mpsc::Receiver<Value>> = None;
@@ -1216,6 +1217,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let (local_results, mut local_responses) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let mut local_in_flight = 0usize;
     loop {
+        // 仅在宿主变更通知或周期对账触发时刷新订阅，避免每条流式事件与常规请求都全量探测所有项目。
+        let mut refresh_subscription = false;
         tokio::select! {
             response=credential_responses.recv(), if credential_requests > 0 => {
                 credential_requests -= 1;
@@ -1324,8 +1327,11 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let event=event.context("desktop attachment closed")?;
                 write_local_frame(&mut writer,&json!({"version":VERSION,"method":"desktop.core.event","params":event}),frame_limit).await?;
             },
-            _=changes.changed(),if subscription.is_some() || gateway_subscription.is_some()=>{},
-            _=tick.tick(),if subscription.is_some() || gateway_subscription.is_some()=>{}
+            _=changes.changed(),if subscription.is_some() || gateway_subscription.is_some()=>{refresh_subscription = true;},
+            _=tick.tick(),if subscription.is_some() || gateway_subscription.is_some()=>{refresh_subscription = true;}
+        }
+        if !refresh_subscription {
+            continue;
         }
         if let Some((id, sequence)) = &mut subscription {
             let status = serde_json::to_value(host.status().await)?;

@@ -17,7 +17,7 @@
 
 /* 模型入口属于共享输入表面，主/Side/草稿不各自定义文字角色。 */
 .composer-model-trigger {
-  max-width: 220px;
+  max-width: 340px;
   min-width: 0;
   min-height: var(--spacing-control);
   height: auto;

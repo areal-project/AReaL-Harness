@@ -160,7 +160,7 @@
   --tracking-ui-tight: -0.01em;
   --tracking-ui-subtle: -0.15px;
   --reading-width-compact: 640px;
-  --reading-width-expanded: 672px;
+  --reading-width-expanded: 768px;
   --color-surface-fog: color-mix(in oklab, var(--color-foreground) 3%, transparent);
   --color-border-hairline: color-mix(in oklab, var(--color-foreground) 8%, transparent);
   --corner-shape: round;

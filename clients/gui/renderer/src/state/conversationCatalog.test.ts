@@ -79,3 +79,53 @@ test("background running and attention summaries stay visible even when another 
   expect(catalog.find((row) => row.summary.id === "bg-ask")?.attention).toBe(true);
   expect(catalog.find((row) => row.summary.id === "other")?.running).toBe(false);
 });
+
+test("strips raw markdown link syntax from workspace file references in sidebar titles", () => {
+  const withLinks = {
+    ...project(true),
+    summaries: [
+      {
+        id: "md-link",
+        preview: "[popup-book-v3-arealharness](</Users/example/Downloads/popup-book-v3/>) 制作绘本",
+      },
+    ],
+  };
+  const catalog = conversationCatalog([withLinks], {});
+  expect(catalog.find((row) => row.summary.id === "md-link")?.title).toBe(
+    "popup-book-v3-arealharness 制作绘本",
+  );
+});
+
+test("strips truncated markdown link targets when cold-start summary.preview is cut at 120 chars", () => {
+  const truncatedPreview =
+    "请先核对 [diagram](</Users/example/Documents/Projects/very-long-workspace-folder-name/sub/assets/architecture/final-overview…";
+  const coldProject = {
+    id: "p",
+    summaries: [{ id: "cold-link", preview: truncatedPreview }],
+    summariesLoaded: true,
+    state: { connected: false, threads: {}, interactions: {} },
+  };
+  const catalog = conversationCatalog([coldProject], {});
+  expect(catalog.find((row) => row.summary.id === "cold-link")?.title).toBe("请先核对 diagram");
+});
+
+test("strips truncated relative paths and angle-bracket links cut before ')' while preserving explicit user titles", () => {
+  const coldProject = {
+    id: "p",
+    summaries: [
+      { id: "rel-link", preview: "检查 [main.ts](./packages/very/long/path/src/index…" },
+      { id: "angle-cut", preview: "查看 [diagram](</Users/example/path/file.md>" },
+      { id: "renamed", preview: "原始消息", name: "Compare [v1](old) and [v2](new)" },
+    ],
+    summariesLoaded: true,
+    state: { connected: false, threads: {}, interactions: {} },
+  };
+  const catalog = conversationCatalog([coldProject], {
+    threads: { "p:renamed": { title: "Compare [v1](old) and [v2](new)" } },
+  });
+  expect(catalog.find((row) => row.summary.id === "rel-link")?.title).toBe("检查 main.ts");
+  expect(catalog.find((row) => row.summary.id === "angle-cut")?.title).toBe("查看 diagram");
+  expect(catalog.find((row) => row.summary.id === "renamed")?.title).toBe(
+    "Compare [v1](old) and [v2](new)",
+  );
+});

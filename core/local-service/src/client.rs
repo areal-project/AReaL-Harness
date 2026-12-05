@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
+    sync::OnceLock,
     time::Duration,
 };
 use tokio::{
@@ -1008,15 +1009,26 @@ fn http_endpoint(service: &Service) -> Result<reqwest::Url> {
     Ok(url)
 }
 
+fn probe_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .tls_built_in_native_certs(false)
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(2))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("failed to build loopback probe client: {error}"))
+}
+
 pub async fn probe(service: &Service) -> Result<()> {
     let mut url = http_endpoint(service)?;
     url.set_path("/areal/service");
-    let identity: Identity = reqwest::Client::builder()
-        .tls_built_in_native_certs(false)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(2))
-        .build()?
+    let identity: Identity = probe_client()?
         .get(url)
         .bearer_auth(token(service)?)
         .send()
@@ -1057,6 +1069,8 @@ pub async fn rpc(service: &Service, method: &str, params: Value) -> Result<Value
             if let Message::Text(text) = message? {
                 let reply: Value = serde_json::from_str(&text)?;
                 if reply["id"] == 2 {
+                    // 主动发送 Close 帧，避免服务端将正常短连接误记为异常 EOF 告警。
+                    let _ = timeout(Duration::from_millis(100), socket.close(None)).await;
                     if let Some(err) = reply.get("error") {
                         return Err(CoreRpcError { raw: err.clone() }.into());
                     }
@@ -1490,6 +1504,83 @@ mod tests {
                 "error":null, "restartRequired":false
             }}))
             .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn rpc_sends_graceful_websocket_close_frame() {
+        use tokio_tungstenite::tungstenite::Message;
+        let directory = tempfile::tempdir().unwrap();
+        let auth = directory.path().join("auth.json");
+        storage::write(
+            &auth,
+            &json!({"version":1,"principals":[{
+                "id":"fixture","token":"fixture-token","permissions":["manage"]
+            }]}),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = Service {
+            identity: Identity {
+                protocol_version: VERSION,
+                service_id: "fixture".into(),
+                generation: "fixture".into(),
+                workspace: directory.path().into(),
+                data_dir: directory.path().into(),
+                config_fingerprint: "fixture".into(),
+            },
+            owner: None,
+            endpoint: format!("ws://{}", listener.local_addr().unwrap()),
+            web_url: String::new(),
+            auth_file: auth,
+            log_file: directory.path().join("host.log"),
+            host_pid: 1,
+            core_pid: 2,
+            state: State::Ready,
+        };
+        let peer = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let mut saw_close = false;
+            while let Some(frame) = ws.next().await {
+                match frame.unwrap() {
+                    Message::Text(text) => {
+                        let req: Value = serde_json::from_str(&text).unwrap();
+                        if req["method"] == "initialize" {
+                            ws.send(Message::Text(
+                                json!({"id":req["id"],"result":{}}).to_string().into(),
+                            ))
+                            .await
+                            .unwrap();
+                        } else if req["method"] == "areal/server/status" {
+                            ws.send(Message::Text(
+                                json!({"id":req["id"],"result":{"ok":true}})
+                                    .to_string()
+                                    .into(),
+                            ))
+                            .await
+                            .unwrap();
+                        }
+                    }
+                    Message::Close(_) => {
+                        saw_close = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            saw_close
+        });
+        let result = rpc(&service, "areal/server/status", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(result, json!({"ok": true}));
+        assert!(
+            timeout(Duration::from_secs(2), peer)
+                .await
+                .unwrap()
+                .unwrap(),
+            "short-lived rpc must close WebSocket cleanly so Core does not log EOF warnings"
         );
     }
 }

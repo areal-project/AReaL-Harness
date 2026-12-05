@@ -300,16 +300,45 @@ async fn serve(
     let service = Arc::new(Mutex::new(service));
     let mut requests = tokio::task::JoinSet::new();
     let mut log_tick = tokio::time::interval(Duration::from_secs(1));
+    log_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut rotation_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + rotation::CHECK_INTERVAL,
+        rotation::CHECK_INTERVAL,
+    );
+    rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut rotation = rotation::Rotation::default();
+    let mut rotation_probe: Option<tokio::task::JoinHandle<Option<(Service, Value)>>> = None;
     let mut last_accept_error: Option<std::time::Instant> = None;
     let outcome = loop {
         tokio::select! {
             _ = log_tick.tick() => {
                 retention::bound_log_async(log_file.clone()).await;
-                let mut service = service.lock().await;
-                let stopping = stopping.lock().await;
-                if !stopping.stopping && !shutdown.is_cancelled()
-                    && let Err(error) = rotation.check(spec, launch, &mut service, child, &shutdown).await {
+            },
+            _ = rotation_tick.tick() => {
+                // 只读探测放到独立任务并发执行，最多保留一个在途探测，避免慢 RPC 阻塞 listener.accept()。
+                if !rotation.is_disabled() && rotation_probe.is_none() && !shutdown.is_cancelled() {
+                    rotation_probe = Some(tokio::spawn(rotation::probe_status(
+                        service.clone(),
+                        stopping.clone(),
+                        shutdown.clone(),
+                    )));
+                }
+            },
+            probe_result = async { rotation_probe.as_mut().unwrap().await }, if rotation_probe.is_some() => {
+                rotation_probe = None;
+                if let Ok(Some((snapshot, status))) = probe_result
+                    && rotation::eligible(&status)
+                    && let Err(error) = rotation.execute_if_eligible(
+                        spec,
+                        launch,
+                        &service,
+                        &stopping,
+                        child,
+                        &shutdown,
+                        &snapshot,
+                        &status,
+                    ).await
+                {
                     break Err(error);
                 }
                 if shutdown.is_cancelled() { break Ok(()); }
@@ -335,6 +364,10 @@ async fn serve(
             _ = requests.join_next(), if !requests.is_empty() => {}
         }
     };
+    if let Some(task) = rotation_probe.take() {
+        task.abort();
+        let _ = task.await;
+    }
     requests.abort_all();
     while requests.join_next().await.is_some() {}
     outcome

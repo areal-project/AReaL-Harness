@@ -1,6 +1,7 @@
-import { ActivityRowButton, ActivityRowChevron } from "@areal/ui/compositions";
+import { ActivityRowButton, ActivityRowChevron, ActivityRowText } from "@areal/ui/compositions";
 import { Fragment, useId, useState, type ReactNode } from "react";
 import type { Data } from "./services.js";
+import { reasoningPreview } from "./conversationPresentation.js";
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
@@ -19,6 +20,7 @@ export function ReasoningGroup({
     () => (readingKey ? readingDisclosure(readingKey) : undefined) ?? false,
   );
   const count = items.filter((item) => item.type === "reasoning").length;
+  const preview = open ? undefined : reasoningPreview(items);
   const sections: ({ type: "gap"; item: Data } | { type: "reasoning"; items: Data[] })[] = [];
   for (const item of items) {
     const last = sections.at(-1);
@@ -40,7 +42,7 @@ export function ReasoningGroup({
           setOpen(!open);
         }}
       >
-        <span>{t("common.turn.reasoningCount", { count })}</span>
+        <ActivityRowText action={t("common.turn.reasoningCount", { count })} detail={preview} />
         <ActivityRowChevron open={open} />
       </ActivityRowButton>
       <div id={id}>

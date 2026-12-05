@@ -449,8 +449,10 @@ export function ToolEvent({
           <ActivityRowText
             action={toolActionText(
               item,
-              view.running
-                ? "running"
+              // 未进入实际执行的参数/权限拦截与运行中工具行均用原形动词：前者不冒充“已运行”，
+              // 后者保持静态，避免与回合末尾的“正在运行命令…”（CONV-STATUS-01）双行重复。
+              view.running || view.failureKind
+                ? "plain"
                 : view.state === "completed" || view.failed
                   ? "done"
                   : "plain",
@@ -458,7 +460,6 @@ export function ToolEvent({
             )}
             detail={view.path ? fileName(view.path) : view.detail}
             detailHint={view.path ?? (view.detail || undefined)}
-            running={view.running}
           />
           <ActivityRowStatus
             tone={view.failed ? "failed" : undefined}
@@ -466,7 +467,7 @@ export function ToolEvent({
           >
             {view.failed && view.exitCode != null
               ? t("chat.activity.failedExit", { code: view.exitCode })
-              : t("chat.activity.status", { state: view.state })}
+              : t("chat.activity.status", { state: view.failureKind ?? view.state })}
           </ActivityRowStatus>
           <ActivityRowChevron open={open} />
         </ActivityRowButton>

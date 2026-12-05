@@ -1816,7 +1816,7 @@
       "title": "两条可见文字消息之间的工具调用合成一组，不论读、改还是运行命令",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "must",
-      "textSha256": "13d5e7a15ce57a345c2df93fc3ac87d9dd638d0f7ca469823031365cebf22703",
+      "textSha256": "4a28e59ba39be52c15abffa728c7e6b2f2281dcc336b8ba9cb72c83fdacf64b7",
       "check": "clients/gui/scripts/activity-runs.test.mjs"
     },
     {
@@ -1831,7 +1831,7 @@
       "title": "一个回合只有一处实时状态，位于回合末尾，是一句话加左向右亮色扫光（ThinkingStatus）",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "f05baf7392eb96cfc8dd91ef2726d6feca469542729d8dca4b3a7e87427c0555"
+      "textSha256": "5df27739565965077316f47175568489de05f683a4a8308e157ffbbf32e70696"
     },
     {
       "id": "CONV-DISCLOSURE-01",

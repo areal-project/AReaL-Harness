@@ -17,6 +17,7 @@ import {
   agentSettlements,
   executionOutcome,
   processItems,
+  reasoningPreview,
   statusTarget,
   timelineItems,
   toolPresentation,
@@ -104,7 +105,7 @@ export function TurnActivity({
     !compacting && last?.type === "reasoning"
       ? stringItems(last.summary)
           .filter((part) => part.trim())
-          .at(-1)
+          .at(-1) || reasoningPreview([last])
       : undefined;
   const retrying =
     retry && (project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected);
@@ -217,7 +218,8 @@ export function TurnExecution({
           ...run,
           items: run.items.filter((item) => item.type !== "historyPageGap"),
         };
-        const grouped = run.key !== null && activities.items.length > 1;
+        const toolCount = activities.items.filter((item) => item.type === "dynamicToolCall").length;
+        const grouped = run.key !== null && toolCount > 1;
         const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
         return (
           <ReadingActivityGroup

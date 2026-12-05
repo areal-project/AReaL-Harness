@@ -14,6 +14,7 @@ import {
   progressGroups,
   splitTurnTrailingNotices,
   activityRuns,
+  reasoningPreview,
   timelineItems,
   statusTarget,
   toolPresentation,
@@ -297,15 +298,88 @@ describe("activityRuns groups", () => {
     ];
     expect(shape(activityRuns(rows))).toEqual([["工具", ["r1", "s1", "c1", "e1", "x1"]]]);
   });
-  it("splits at reasoning groups and breaker rows", () => {
+  it("keeps interleaved reasoning inside a tool burst while splitting at trailing reasoning and breaker rows", () => {
     const spawn = tool("a1", "agent_spawn");
-    const rows = [read("r1"), { id: "g1", type: "reasoningGroup", items: [] }, read("r2"), spawn];
+    const rows = [
+      { id: "g0", type: "reasoningGroup", items: [] },
+      read("r1"),
+      { id: "g1", type: "reasoningGroup", items: [] },
+      read("r2"),
+      { id: "g2", type: "reasoningGroup", items: [] },
+      spawn,
+      read("r3"),
+    ];
     expect(shape(activityRuns(rows, (item) => item === spawn))).toEqual([
-      ["工具", ["r1"]],
-      [null, ["g1"]],
-      ["工具", ["r2"]],
+      [null, ["g0"]],
+      ["工具", ["r1", "g1", "r2"]],
+      [null, ["g2"]],
       [null, ["a1"]],
+      ["工具", ["r3"]],
     ]);
+  });
+  it("extracts a single-line reasoning preview from summary or content fallback", () => {
+    expect(
+      reasoningPreview([
+        { id: "r1", type: "reasoning", summary: [], content: ["\n**先检查目录结构**\n再读取配置"] },
+      ]),
+    ).toBe("先检查目录结构");
+    expect(
+      reasoningPreview([
+        { id: "r2", type: "reasoning", summary: ["读取技能说明"], content: ["详细正文"] },
+      ]),
+    ).toBe("读取技能说明");
+  });
+  it("classifies pre-execution INVALID_ARGUMENT and PERMISSION_DENIED failures distinctly", () => {
+    const invalidArg = tool("t1", "run_command", {
+      status: "failed",
+      success: false,
+      arguments: { command: "git status" },
+      contentItems: [
+        {
+          type: "text",
+          text: JSON.stringify({ error: { code: "INVALID_ARGUMENT", message: "bad" } }),
+        },
+      ],
+    });
+    const permDenied = tool("t2", "read_file", {
+      status: "failed",
+      success: false,
+      arguments: { path: "/etc/hosts" },
+      contentItems: [
+        {
+          type: "text",
+          text: JSON.stringify({ error: { code: "PERMISSION_DENIED", message: "outside" } }),
+        },
+      ],
+    });
+    expect(toolPresentation(invalidArg).failureKind).toBe("invalidArguments");
+    expect(toolPresentation(permDenied).failureKind).toBe("permissionDenied");
+    expect(
+      activityRunLabel({ key: "工具", items: [invalidArg, { ...invalidArg, id: "t3" }] }, t),
+    ).toBe("参数无效 · 2 个失败");
+    expect(
+      activityRunLabel({ key: "工具", items: [permDenied, { ...permDenied, id: "t4" }] }, t),
+    ).toBe("权限受限 · 2 个失败");
+    expect(activityRunLabel({ key: "工具", items: [invalidArg, permDenied] }, t)).toBe("2 个失败");
+    const denied = tool("t5", "run_command", {
+      status: "failed",
+      success: false,
+      arguments: { command: "rm -rf /tmp/x" },
+      contentItems: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            error: { code: "PERMISSION_DENIED", message: "tool approval denied" },
+          }),
+        },
+      ],
+    });
+    expect(activityRunLabel({ key: "工具", items: [denied, invalidArg] }, t)).toBe(
+      "已拒绝 · 1 个失败",
+    );
+    expect(activityRunLabel({ key: "工具", items: [denied, { ...denied, id: "t6" }] }, t)).toBe(
+      "已拒绝",
+    );
   });
 });
 
@@ -884,9 +958,7 @@ describe("Timeline notice anchoring", () => {
       status: "已拒绝",
     });
     expect(executionOutcome([userDenied], "completed").failures).toBe(0);
-    expect(activityRunLabel({ key: "工具", items: [userDenied] }, t, "completed")).toBe(
-      "已运行命令",
-    );
+    expect(activityRunLabel({ key: "工具", items: [userDenied] }, t, "completed")).toBe("已拒绝");
   });
 
   it("keeps an interrupted prose-only turn's partial commentary reply outside TurnProgress and uses settled stop copy", () => {

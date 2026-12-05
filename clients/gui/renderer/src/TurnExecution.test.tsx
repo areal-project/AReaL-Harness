@@ -101,7 +101,7 @@ describe("TurnExecution reading identity", () => {
     expect(after[0].props.children.map((row: { key: string }) => row.key)).toEqual(["b", "c"]);
     expect(groups(full.slice(1))[0].key).toBe(before[0].key);
   });
-  it("keeps omitted breaker identity without rendering its body", () => {
+  it("keeps interleaved omitted reasoning inside the same activity group identity", () => {
     const before = groups([
       read("a"),
       { id: "r", type: "reasoning", summary: ["reason"] },
@@ -114,9 +114,9 @@ describe("TurnExecution reading identity", () => {
       read("b"),
       read("c"),
     ]);
-    expect(after).toHaveLength(2);
-    expect(after[1].key).toBe(before[2].key);
-    expect(after[0].key).not.toBe(after[1].key);
+    expect(before).toHaveLength(1);
+    expect(after).toHaveLength(1);
+    expect(after[0].key).toBe(before[0].key);
   });
   it("does not infer unfinished work from an omitted body", () => {
     const markup = renderToStaticMarkup(
