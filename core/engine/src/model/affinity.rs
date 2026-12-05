@@ -1,6 +1,6 @@
 //! 通用 Responses 请求身份；HTTP 短期路由状态不进入正文、历史或持久日志。
 //! 显式正文缓存键由可信请求所有者派生，不复用服务端响应状态。
-use super::RequestPurpose;
+use super::{ModelProtocol, RequestPurpose};
 use reqwest::{
     StatusCode,
     header::{HeaderMap, HeaderValue},
@@ -47,6 +47,7 @@ pub(super) struct Lease {
 }
 
 pub(super) fn prompt_cache_key(
+    protocol: ModelProtocol,
     model: &str,
     credential: Option<&str>,
     owner: Option<(String, String)>,
@@ -66,7 +67,10 @@ pub(super) fn prompt_cache_key(
     // 不将凭据原文、工作区或业务内容作为传输键，也不改变历史前缀。
     let mut digest = Sha256::new();
     for part in [
-        "areal.responses.prompt-cache.v1",
+        match protocol {
+            ModelProtocol::Responses => "areal.responses.prompt-cache.v1",
+            ModelProtocol::ChatCompletions => "areal.chat.prompt-cache.v1",
+        },
         model,
         credential.unwrap_or_default(),
         &thread,
@@ -175,6 +179,7 @@ mod tests {
     #[test]
     fn summary_shares_only_cache_routing_with_solve() {
         let key = prompt_cache_key(
+            ModelProtocol::Responses,
             "fixture",
             Some("credential"),
             owner("a"),
@@ -183,6 +188,7 @@ mod tests {
         assert_eq!(
             key,
             prompt_cache_key(
+                ModelProtocol::Responses,
                 "fixture",
                 Some("credential"),
                 owner("b"),
@@ -215,7 +221,10 @@ mod tests {
                 RequestPurpose::PermissionReview,
             ),
         ] {
-            assert_ne!(key, prompt_cache_key(model, credential, owner, purpose));
+            assert_ne!(
+                key,
+                prompt_cache_key(ModelProtocol::Responses, model, credential, owner, purpose)
+            );
         }
     }
 

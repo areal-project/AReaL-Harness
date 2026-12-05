@@ -970,9 +970,11 @@ fn configured_models(
     };
     let mut result = areal_engine::desktop::ConfiguredModels {
         responses_websocket: config.model.responses_websocket,
-        websocket_provider: (config.model.responses_websocket && !config.model.provider.is_empty())
-            .then(|| (config.model.provider.clone(), config.model.endpoint.clone())),
+        transport_provider: ((config.model.responses_websocket || config.model.chat_prompt_cache)
+            && !config.model.provider.is_empty())
+        .then(|| (config.model.provider.clone(), config.model.endpoint.clone())),
         responses_prompt_cache: config.model.responses_prompt_cache,
+        chat_prompt_cache: config.model.chat_prompt_cache,
         history_thinking: config.model.history_thinking,
         summary_reasoning_effort: config.model.summary_reasoning_effort.clone(),
         summary_max_output_tokens: config.model.summary_max_output_tokens,

@@ -1991,3 +1991,27 @@ fn soft_context_trigger_requires_a_lower_target_and_input_headroom() {
         }
     }
 }
+
+#[test]
+fn chat_prompt_cache_is_opt_in_and_requires_chat() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut i = inputs(temp.path());
+    let original = load_config(&i).unwrap().model;
+    assert!(!original.chat_prompt_cache);
+    assert!(
+        !serde_json::to_value(&original)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("chat_prompt_cache")
+    );
+    write(
+        &mut i,
+        "schema_version=2\n[model]\nchat_prompt_cache=true\n",
+    );
+    let config = load_config(&i).unwrap();
+    assert!(config.model.chat_prompt_cache && !config.model.responses_prompt_cache);
+    assert_ne!(config.model.fingerprint(), original.fingerprint());
+    i.overrides.model_protocol = Some("responses".into());
+    assert_eq!(failure(&i).field, "model.chat_prompt_cache");
+}

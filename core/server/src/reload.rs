@@ -56,6 +56,7 @@ pub fn model(
             context_window_tokens: config.context_window_tokens,
             responses_websocket: config.responses_websocket,
             responses_prompt_cache: config.responses_prompt_cache,
+            chat_prompt_cache: config.chat_prompt_cache,
             reasoning_effort: config.reasoning_effort.clone(),
             service_tier: config.service_tier.clone(),
             summary_reasoning_effort: config.summary_reasoning_effort.clone(),

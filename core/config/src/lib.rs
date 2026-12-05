@@ -307,6 +307,8 @@ pub struct SelectedModelConfig {
     pub responses_websocket: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub responses_prompt_cache: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chat_prompt_cache: bool,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     pub top_k: Option<i64>,
@@ -499,6 +501,7 @@ impl ResolvedCoreConfig {
                 "max_completion_retries": self.max_completion_retries, "watchdog_disable": self.watchdog_disable },
             "logging": { "filter": self.log_filter },
         });
+        result["model"]["chat_prompt_cache"] = self.model.chat_prompt_cache.into();
         result["permission_review"] = serde_json::json!({"model":self.permission_review_model,"failure_policy":self.permission_review_failure_policy});
         result["network"]["model_request_timeout_seconds"] =
             serde_json::json!(self.model_request_timeout_seconds);

@@ -520,7 +520,7 @@ fn walk(
                 | "goal_recover_unknown_model_usage"
         ] | ["trajectory", "enabled"]
             | ["model", "responses_websocket"]
-            | ["model", "responses_prompt_cache"]
+            | ["model", "responses_prompt_cache" | "chat_prompt_cache"]
             | ["model", "summary_preserve_prefix"]
             | ["model", "summary_quoted_retry"]
     );

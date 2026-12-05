@@ -19,6 +19,11 @@ const ENV: &[(&str, &str, &str)] = &[
         "model.summary_quoted_retry",
     ),
     (
+        "AREAL_HARNESS_CHAT_PROMPT_CACHE",
+        "",
+        "model.chat_prompt_cache",
+    ),
+    (
         "AREAL_HARNESS_RESPONSES_PROMPT_CACHE",
         "",
         "model.responses_prompt_cache",
@@ -519,6 +524,7 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         "watchdog_disable"
         | "context_compaction_enabled"
         | "responses_websocket"
+        | "chat_prompt_cache"
         | "responses_prompt_cache"
         | "summary_preserve_prefix"
         | "summary_quoted_retry"
@@ -823,6 +829,7 @@ pub(crate) fn load_mode(
         ("model.max_request_bytes", "16777216"),
         ("model.responses_websocket", "false"),
         ("model.responses_prompt_cache", "false"),
+        ("model.chat_prompt_cache", "false"),
         ("model.history_thinking", "preserve"),
         ("limits.max_completion_retries", "3"),
         ("limits.max_goal_report_rounds", "0"),
@@ -1206,6 +1213,10 @@ pub(crate) fn load_mode(
                 values["model.responses_websocket"].value.as_str(),
                 "true" | "1"
             ),
+            chat_prompt_cache: matches!(
+                values["model.chat_prompt_cache"].value.as_str(),
+                "true" | "1"
+            ),
             responses_prompt_cache: matches!(
                 values["model.responses_prompt_cache"].value.as_str(),
                 "true" | "1"
@@ -1393,6 +1404,16 @@ pub(crate) fn load_mode(
             "model.responses_websocket",
             &result.sources["model.responses_websocket"],
             "responses_websocket requires responses protocol",
+        ));
+    }
+    if result.model.chat_prompt_cache
+        && result.model.protocol != ModelProtocolConfig::ChatCompletions
+    {
+        return Err(error(
+            ConfigErrorKind::InvalidValue,
+            "model.chat_prompt_cache",
+            &result.sources["model.chat_prompt_cache"],
+            "chat_prompt_cache requires chat-completions protocol",
         ));
     }
     if result.model.responses_prompt_cache

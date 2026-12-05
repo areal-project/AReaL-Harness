@@ -427,6 +427,7 @@ fn audit_http_error(audit: &mut audit::Audit, error: &anyhow::Error) {
 async fn http_failure(
     mut response: reqwest::Response,
     outer_deadline: Option<tokio::time::Instant>,
+    sent_chat_cache_key: bool,
 ) -> anyhow::Error {
     let status = response.status();
     let request_id = correlation_id(response.headers(), "x-request-id");
@@ -446,8 +447,27 @@ async fn http_failure(
                     _ => return None,
                 }
             }
-            let value: Value = serde_json::from_slice(&bytes).ok()?;
-            Some(StreamError::from_envelope(&value, None, "http_error"))
+            let check_cache_key = sent_chat_cache_key && status == reqwest::StatusCode::BAD_REQUEST;
+            let value: Value = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(_) if check_cache_key => {
+                    Value::String(std::str::from_utf8(&bytes).ok()?.into())
+                }
+                Err(_) => return None,
+            };
+            let mut detail = StreamError::from_envelope(&value, None, "http_error");
+            if check_cache_key {
+                let error = value.get("error").unwrap_or(&value);
+                if error["param"] == "prompt_cache_key"
+                    || error["message"]
+                        .as_str()
+                        .or_else(|| error.as_str())
+                        .is_some_and(rejects_prompt_cache_key)
+                {
+                    detail.parameter = Some("prompt_cache_key");
+                }
+            }
+            Some(detail)
         },
     )
     .await
@@ -469,6 +489,9 @@ async fn http_failure(
         .filter(|detail| unsupported_parameter(detail))
         .and_then(|detail| detail.parameter)
     {
+        Some("prompt_cache_key") => {
+            "; endpoint rejected prompt_cache_key: disable model.chat_prompt_cache for this endpoint"
+        }
         Some("reasoning.effort") => {
             "; reasoning effort was rejected: choose a supported effort or service default in the model menu, or edit the provider/model configuration"
         }
@@ -486,12 +509,38 @@ async fn http_failure(
     .into()
 }
 
+fn rejects_prompt_cache_key(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let Some(key) = words.iter().position(|word| *word == "prompt_cache_key") else {
+        return false;
+    };
+    matches!(
+        &words[..key],
+        [
+            ..,
+            "unknown" | "unsupported" | "unrecognized" | "unexpected",
+            "field" | "argument" | "parameter"
+        ] | [.., "unexpected", "keyword", "argument"]
+            | [.., "unrecognized", "request", "argument", "supplied"]
+    ) || matches!(
+        &words[key + 1..],
+        ["is", "not", "supported", ..]
+            | ["is", "unsupported", ..]
+            | ["is", "an", "unknown", "field", ..]
+    )
+}
+
 fn unsupported_parameter(detail: &StreamError) -> bool {
-    matches!(detail.parameter, Some("reasoning.effort" | "service_tier"))
-        && matches!(
-            detail.code.as_deref(),
-            Some("unsupported_parameter" | "unsupported_value")
-        )
+    detail.parameter == Some("prompt_cache_key")
+        || matches!(detail.parameter, Some("reasoning.effort" | "service_tier"))
+            && matches!(
+                detail.code.as_deref(),
+                Some("unsupported_parameter" | "unsupported_value")
+            )
 }
 
 fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOutcome {
@@ -1126,6 +1175,7 @@ pub struct ModelOptions {
     pub reasoning_summary: Option<String>,
     pub responses_websocket: bool,
     pub responses_prompt_cache: bool,
+    pub chat_prompt_cache: bool,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     pub top_k: Option<i64>,
@@ -1153,6 +1203,7 @@ impl Default for ModelOptions {
             reasoning_summary: None,
             responses_websocket: false,
             responses_prompt_cache: false,
+            chat_prompt_cache: false,
             temperature: None,
             top_p: None,
             top_k: None,
@@ -1303,6 +1354,10 @@ impl HttpModel {
         anyhow::ensure!(
             !options.responses_websocket || self.protocol == ModelProtocol::Responses,
             "responses_websocket requires responses protocol"
+        );
+        anyhow::ensure!(
+            !options.chat_prompt_cache || self.protocol == ModelProtocol::ChatCompletions,
+            "chat_prompt_cache requires chat-completions protocol"
         );
         anyhow::ensure!(
             !options.responses_prompt_cache || self.protocol == ModelProtocol::Responses,
@@ -1745,8 +1800,9 @@ impl Model for HttpModel {
             body["tool_choice"] = json!("required");
             body["parallel_tool_calls"] = json!(false);
         }
-        if self.options.responses_prompt_cache
+        if (self.options.responses_prompt_cache || self.options.chat_prompt_cache)
             && let Some(key) = affinity::prompt_cache_key(
+                self.protocol,
                 &self.name,
                 self.key.as_deref(),
                 REQUEST_OWNER.try_with(Clone::clone).ok(),
@@ -1854,7 +1910,12 @@ impl Model for HttpModel {
             // 先用本次请求的完整 HTTP 响应判定拒绝原因，网络退避和审计再共享这一个结论。
             let result: Result<_> = match result {
                 Ok(response) if response.status().is_success() => Ok(response),
-                Ok(response) => Err(http_failure(response, None).await),
+                Ok(response) => Err(http_failure(
+                    response,
+                    None,
+                    self.options.chat_prompt_cache && body.get("prompt_cache_key").is_some(),
+                )
+                .await),
                 Err(error) => Err(error.without_url().into()),
             };
             let transient = result.as_ref().err().is_some_and(|error| {
@@ -2569,7 +2630,7 @@ mod outcome_tests {
                 .send()
                 .await
                 .unwrap();
-            let error = http_failure(response, None).await;
+            let error = http_failure(response, None, false).await;
             let outcome = terminal_outcome(&error).unwrap();
             assert_eq!(outcome.code, code);
             if let Some(reason) = expected_reason {
