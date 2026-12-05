@@ -21,6 +21,7 @@ import {
   type Unit,
 } from "./scheduleText.js";
 import type { Action, Data } from "./services.js";
+import { sortReasoningEfforts } from "./lib/draftModelSelection.js";
 
 const weekdayIds: MessageId[] = [
   "operations.schedules.monday",
@@ -349,7 +350,7 @@ export function ScheduledTaskDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="default">{t("chat.composer.serviceDefault")}</SelectItem>
-                      {selected.reasoningEffortOptions.map((option) => (
+                      {sortReasoningEfforts(selected.reasoningEffortOptions).map((option) => (
                         <SelectItem key={option} value={option}>
                           {effortName(option)}
                         </SelectItem>

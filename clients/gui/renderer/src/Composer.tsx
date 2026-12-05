@@ -315,6 +315,9 @@ export function Composer({
     !!project.observationErrors?.[thread.id];
   // 常规消息发送只阻断提交防重入，不把编辑区、权限与模型按钮整块置灰，避免每次发送短暂闪烁。
   const sendingMessage = busy && !configuring;
+  const sendingMessageRef = useRef(sendingMessage);
+  sendingMessageRef.current = sendingMessage;
+  const messageSendingRef = useRef(false);
   const baseDisabled = archived || !!reviewDraft.error;
   const queueEditor = useComposerQueueEdit({
     project,
@@ -329,6 +332,7 @@ export function Composer({
     setGoalMode,
     annotationBlocked: annotationEditing || invalidAnnotation,
     inFlight: busy,
+    configuring,
     setInFlight: (active) => markSending(key, active),
     uploadFiles: (selected) =>
       uploadComposerFiles(action, project.id, thread.id, selected, undefined, uploadOwner),
@@ -340,7 +344,9 @@ export function Composer({
     (thread.executionLocalReady ?? project.localExecutionReady) === false &&
     !hibernated &&
     !silentWarming;
-  const disabled = editorDisabled || executionBlocked || configuring || localExecutionBlocked;
+  // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
+  const controlsDisabled = editorDisabled || executionBlocked || localExecutionBlocked;
+  const disabled = controlsDisabled || configuring;
   const compatibilityDescription = useId();
   const desktopUnsupported =
     conversationSubmitReadOnly ||
@@ -407,7 +413,7 @@ export function Composer({
     enabled: prefs.nextPromptSuggestions,
     eligible:
       (ordinary || thread.conversation?.policy?.kind === "sideExecutableV2") &&
-      !disabled &&
+      !controlsDisabled &&
       !running &&
       !questions.length &&
       !approvals.length &&
@@ -463,17 +469,22 @@ export function Composer({
     // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
     setUnknown(safeReadString(`${key}:pending`));
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
-    if (!busy) {
+    if (!sendingMessage) {
       const draft = composerDraftStorage.getItem(key) ?? "";
       if (api.current && api.current.getMarkdown() !== draft) api.current.setText(draft);
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
       setAdmissionError(attachmentErrors.get(key) ?? "");
     }
-  }, [key, busy]);
+  }, [key, sendingMessage]);
   useEffect(() => {
     const refreshDraft = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== key || sending.has(key)) return;
+      if (
+        (event as CustomEvent<string>).detail !== key ||
+        messageSendingRef.current ||
+        sendingMessageRef.current
+      )
+        return;
       const draft = composerDraftStorage.getItem(key) ?? "";
       api.current?.setText(draft);
       setText(draft);
@@ -581,6 +592,7 @@ export function Composer({
     if (creatingGoal && (running || thread.parentThreadId || !submittedInput.text.trim())) return;
     if (!running && inspection.request()) return;
     setAdmissionError("");
+    messageSendingRef.current = true;
     markSending(key, true);
     setGoalError("");
     setDeliveryNotice(null);
@@ -762,6 +774,7 @@ export function Composer({
         safeRemoveItem(`${key}:pending-draft-version`);
       }
     } finally {
+      messageSendingRef.current = false;
       markSending(key, false);
     }
   };
@@ -1192,9 +1205,10 @@ export function Composer({
                       : t("chat.composer.placeholder")
           }
           disabled={draftDisabled}
+          submitPending={configuring}
           submitDisabled={
             workspaceReferencePending ||
-            disabled ||
+            controlsDisabled ||
             sendingMessage ||
             awaitingProjection ||
             (desktopUnsupported && !queueEditor.edit && !creatingGoal) ||
@@ -1305,12 +1319,13 @@ export function Composer({
                     size="sm"
                     disabled={
                       workspaceReferencePending ||
-                      disabled ||
+                      controlsDisabled ||
                       queueEditor.saveDisabled ||
                       (!input.text.trim() &&
                         !input.files.length &&
                         !queueEditor.edit.attachments.length)
                     }
+                    aria-disabled={configuring || undefined}
                     onClick={() => void saveQueueEdit()}
                   >
                     保存
@@ -1450,10 +1465,20 @@ export function Composer({
                   configuration={config}
                   permissionsSupported={project.core?.features?.permissionPresets === true}
                   fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
-                  disabled={disabled || !!queueEditor.edit || !!running || !config}
+                  disabled={controlsDisabled || !!queueEditor.edit || !!running || !config}
+                  pending={configuring}
                   lockedReadOnly={taskManagement || executionPermission === "readOnly"}
                   onClose={() => api.current?.focus()}
                   onChange={(mode) => {
+                    if (
+                      readOnly ||
+                      queueEditor.edit ||
+                      disabled ||
+                      running ||
+                      sending.has(key) ||
+                      !config
+                    )
+                      return;
                     setApplicationPreferences({ defaultPermissionPreset: mode });
                     void configure({
                       options: planModeOptions(
@@ -1468,11 +1493,12 @@ export function Composer({
                 <ComposerPlanMode
                   disabled={
                     readOnly ||
-                    disabled ||
+                    controlsDisabled ||
                     !!queueEditor.edit ||
                     !!running ||
                     config?.profile?.readOnly === true
                   }
+                  pending={configuring}
                   onExit={() => {
                     void configure({
                       options: planModeOptions(false, config?.options),
@@ -1482,7 +1508,7 @@ export function Composer({
               )}
               {creatingGoal && (
                 <ComposerGoalMode
-                  disabled={disabled || !!queueEditor.edit}
+                  disabled={controlsDisabled || !!queueEditor.edit}
                   onExit={() => changeGoalMode(false)}
                 />
               )}
@@ -1506,12 +1532,13 @@ export function Composer({
                 data-testid={submitTestId}
                 disabled={
                   workspaceReferencePending ||
-                  disabled ||
+                  controlsDisabled ||
                   queueEditor.saveDisabled ||
                   (!input.text.trim() &&
                     !input.files.length &&
                     !queueEditor.edit.attachments.length)
                 }
+                aria-disabled={configuring || undefined}
                 onClick={() => void saveQueueEdit()}
               >
                 <SendMessageIcon className="size-5" />
@@ -1569,7 +1596,7 @@ export function Composer({
                     data-testid={submitTestId}
                     aria-describedby={desktopUnsupported ? compatibilityDescription : undefined}
                     disabled={
-                      disabled ||
+                      controlsDisabled ||
                       sendingMessage ||
                       awaitingProjection ||
                       desktopUnsupported ||
@@ -1581,6 +1608,7 @@ export function Composer({
                         !skills.selected.length &&
                         !references.length)
                     }
+                    aria-disabled={configuring || undefined}
                     onClick={(event) =>
                       void submit(
                         api.current?.getMarkdown() ?? text,
@@ -1602,7 +1630,8 @@ export function Composer({
                   aria-label="继续执行"
                   data-testid="chat-continue-button"
                   aria-describedby={desktopUnsupported ? compatibilityDescription : undefined}
-                  disabled={disabled || desktopUnsupported}
+                  disabled={controlsDisabled || desktopUnsupported}
+                  aria-disabled={configuring || undefined}
                   onClick={() => void continueExecution()}
                 >
                   <ContinueExecutionIcon className="size-5" />

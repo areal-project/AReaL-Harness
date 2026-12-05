@@ -10,12 +10,14 @@ function ComposerModeChip({
   label,
   exitLabel,
   disabled,
+  pending = false,
   onExit,
 }: {
   icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   label: string;
   exitLabel: string;
   disabled?: boolean;
+  pending?: boolean;
   onExit: () => void;
 }) {
   return (
@@ -29,7 +31,10 @@ function ComposerModeChip({
           shape="pill"
           aria-label={exitLabel}
           disabled={disabled}
-          onClick={onExit}
+          aria-disabled={pending || undefined}
+          onClick={() => {
+            if (!pending) onExit();
+          }}
         >
           <Icon className="size-4" aria-hidden />
           <span>{label}</span>
@@ -39,7 +44,11 @@ function ComposerModeChip({
   );
 }
 
-export function ComposerPlanMode(props: { disabled?: boolean; onExit: () => void }) {
+export function ComposerPlanMode(props: {
+  disabled?: boolean;
+  pending?: boolean;
+  onExit: () => void;
+}) {
   const { t } = useI18n();
   return (
     <ComposerModeChip

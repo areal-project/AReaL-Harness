@@ -6,7 +6,7 @@ import { Switch } from "../components/ui/switch.js";
 import { Feedback } from "../components/ui/feedback.js";
 import { SettingsDialog } from "./common.js";
 import type { Data } from "../services.js";
-import { defaultReasoningEfforts } from "../lib/draftModelSelection.js";
+import { defaultReasoningEfforts, sortReasoningEfforts } from "../lib/draftModelSelection.js";
 import "./ModelEditor.css";
 
 const reasoningEfforts = [
@@ -140,7 +140,7 @@ export function ModelEditor({
                     tools,
                     vision,
                     reasoning,
-                    ...(reasoning ? { reasoningEffortOptions: efforts } : {}),
+                    ...(reasoning ? { reasoningEffortOptions: sortReasoningEfforts(efforts) } : {}),
                   },
                 }
               : {}),

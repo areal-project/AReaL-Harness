@@ -68,6 +68,7 @@ export function ChatPromptEditor({
   disabledReason,
   submitting = false,
   submitDisabled = false,
+  submitPending = false,
   submitDisabledReason,
   allowSubmitWhenEmpty = false,
   enterSubmits = true,
@@ -133,6 +134,8 @@ export function ChatPromptEditor({
   disabledReason?: string;
   submitting?: boolean;
   submitDisabled?: boolean;
+  /** 仅阻止键盘提交并向辅助技术标示忙碌，不给发送按钮套原生 disabled 避免配置保存时闪烁。 */
+  submitPending?: boolean;
   submitDisabledReason?: string;
   allowSubmitWhenEmpty?: boolean;
   enterSubmits?: boolean;
@@ -609,7 +612,7 @@ export function ChatPromptEditor({
             hidePlaceholder={hasDraftContent}
             nextPrompt={nextPrompt}
             disabled={disabled}
-            submitDisabled={submitDisabled || pendingReferences > 0}
+            submitDisabled={submitDisabled || submitPending || pendingReferences > 0}
             allowSubmitWhenEmpty={allowSubmitWhenEmpty}
             enterSubmits={enterSubmits}
             onSubmit={handleEditorSubmit}
@@ -719,6 +722,7 @@ export function ChatPromptEditor({
                         type="submit"
                         size="icon"
                         disabled={submitDisabled || pendingReferences > 0}
+                        aria-disabled={submitPending || undefined}
                         data-testid={submitTestId ?? TID_CHAT_SEND_BUTTON}
                         aria-label={submitLabel}
                         aria-describedby={submitBlockedReason ? submitDescriptionId : undefined}

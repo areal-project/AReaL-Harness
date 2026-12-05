@@ -9,7 +9,7 @@ import { Button } from "./components/ui/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs.js";
-import { defaultReasoningEfforts } from "./lib/draftModelSelection.js";
+import { defaultReasoningEfforts, sortReasoningEfforts } from "./lib/draftModelSelection.js";
 
 const effortMessages = {
   none: "chat.composer.effort.none",
@@ -122,7 +122,7 @@ export function ComposerModelMenu({
     model?.reasoning === false
       ? []
       : model?.effortsKnown || model?.efforts?.length
-        ? (model.efforts ?? [])
+        ? sortReasoningEfforts(model.efforts ?? [])
         : defaultReasoningEfforts;
   const selectedEffort = effort && effort !== "default" ? effort : undefined;
   const index = efforts.findIndex((item) => item === selectedEffort);
@@ -223,6 +223,7 @@ export function ComposerModelMenu({
       <Popover
         open={modelOpen}
         onOpenChange={(next) => {
+          if (next && pending) return;
           setModelOpen(next);
           if (next) {
             setEffortOpen(false);
@@ -242,9 +243,10 @@ export function ComposerModelMenu({
               variant="ghost"
               aria-label={modelTriggerAriaLabel}
               title={modelLabel}
-              disabled={disabled || pending}
+              disabled={disabled}
+              aria-disabled={pending || undefined}
               aria-busy={pending || undefined}
-              className="min-w-0 max-w-55 gap-1"
+              className="min-w-0 max-w-36 @md/composer:max-w-55 @xl/composer:max-w-85 gap-1"
               data-testid="composer-model-trigger"
             />
           }
@@ -350,6 +352,7 @@ export function ComposerModelMenu({
         <Popover
           open={effortOpen}
           onOpenChange={(next) => {
+            if (next && pending) return;
             setEffortOpen(next);
             setHoveredIndex(null);
             setSliderFocused(false);
@@ -366,9 +369,10 @@ export function ComposerModelMenu({
                 variant="ghost-subtle"
                 aria-label={effortTriggerAriaLabel}
                 title={effortDisplayLabel}
-                disabled={disabled || pending}
+                disabled={disabled}
+                aria-disabled={pending || undefined}
                 aria-busy={pending || undefined}
-                className="min-w-0 max-w-55 shrink-0 gap-1"
+                className="min-w-16 max-w-55 shrink-0 gap-1"
               />
             }
           >
@@ -551,7 +555,8 @@ export function ComposerModelMenu({
                             render={
                               <Button
                                 type="button"
-                                disabled={disabled || pending}
+                                disabled={disabled}
+                                aria-disabled={pending || undefined}
                                 variant="ghost"
                                 size="icon"
                                 shape="pill"
@@ -575,9 +580,12 @@ export function ComposerModelMenu({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={disabled || pending}
+                disabled={disabled}
+                aria-disabled={pending || undefined}
                 aria-pressed={effort === "default"}
-                onClick={() => void onEffortChange("default")}
+                onClick={() => {
+                  if (!pending) void onEffortChange("default");
+                }}
               >
                 {t("chat.composer.serviceDefault")}
               </Button>

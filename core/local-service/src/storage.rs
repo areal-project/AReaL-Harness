@@ -226,6 +226,8 @@ fn validate(file: &File) -> Result<()> {
     Ok(())
 }
 
+const MAX_SERVICE_FILE_BYTES: u64 = 256 * 1024;
+
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     // 必须使用 O_NONBLOCK | O_NOFOLLOW 打开：若目录内存在无写端的 FIFO，绝不在 open() 阶段永久阻塞主线程，
     // 紧接着由 validate() 拒绝非普通文件。
@@ -234,11 +236,20 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)?;
     validate(&file)?;
+    let len = file.metadata()?.len();
     ensure!(
-        file.metadata()?.len() <= 256 * 1024,
+        len <= MAX_SERVICE_FILE_BYTES,
         "service file exceeds 256 KiB"
     );
-    Ok(serde_json::from_reader(file)?)
+    // 整块读入有界缓冲再解析，避免 serde_json::from_reader 对裸 File 逐字节 read()。
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_SERVICE_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_SERVICE_FILE_BYTES,
+        "service file exceeds 256 KiB"
+    );
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
@@ -866,6 +877,25 @@ mod tests {
         handle.join().unwrap();
         assert!(read_err);
         assert!(bytes_err);
+    }
+
+    #[test]
+    fn read_handles_multi_kilobyte_json_and_enforces_256_kib_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let ok_path = root.path().join("ok.json");
+        let payload = serde_json::json!({
+            "blob": "a".repeat(32 * 1024),
+            "nested": { "items": [1, 2, 3, 4] }
+        });
+        write(&ok_path, &payload).unwrap();
+        let parsed: serde_json::Value = read(&ok_path).unwrap();
+        assert_eq!(parsed, payload);
+
+        let oversized_path = root.path().join("oversized.json");
+        let oversized = serde_json::json!({ "blob": "x".repeat(260 * 1024) });
+        write(&oversized_path, &oversized).unwrap();
+        let err = read::<serde_json::Value>(&oversized_path).unwrap_err();
+        assert!(err.to_string().contains("256 KiB"), "{err:#}");
     }
 
     #[test]

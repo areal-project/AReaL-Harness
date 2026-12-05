@@ -136,7 +136,21 @@ describe("composer reasoning capabilities", () => {
       reasoning: true,
       options: [],
       known: false,
-      expected: ["none", "medium", "low", "high", "xhigh"],
+      expected: ["none", "low", "medium", "high", "xhigh"],
+    },
+    {
+      name: "unsorted legacy options",
+      reasoning: true,
+      options: ["none", "medium", "low", "high", "xhigh"],
+      known: true,
+      expected: ["none", "low", "medium", "high", "xhigh"],
+    },
+    {
+      name: "full unsorted options with duplicates",
+      reasoning: true,
+      options: ["high", "max", "low", "none", "low", "minimal", "xhigh", "medium"],
+      known: true,
+      expected: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     },
     {
       name: "non-reasoning model",
@@ -214,6 +228,42 @@ describe("composer confirmed Fast status", () => {
       serviceTier === "fast" ? "Fast · chat.composer.effort.max" : "chat.composer.effort.max";
     expect(markup.includes("Fast · chat.composer.effort.max")).toBe(serviceTier === "fast");
     expect(markup).toContain(`aria-label="chat.composer.chooseEffort · ${expectedEffort}"`);
+  });
+
+  it("keeps triggers visually enabled while pending to prevent composer flicker and guards clicks", () => {
+    const onEffortChange = vi.fn();
+    menu.expanded = true;
+    menu.actions.clear();
+    try {
+      const option = composerModelOption({
+        providerId: "terra",
+        modelId: "model",
+        reasoningEffortOptions: ["none", "low", "medium", "high"],
+        capabilities: {
+          reasoning: true,
+          reasoningEffortOptions: ["none", "low", "medium", "high"],
+        },
+      });
+      const markup = renderToStaticMarkup(
+        createElement(ComposerModelMenu, {
+          options: [option],
+          value: option.value,
+          effort: "default",
+          pending: true,
+          onEffortChange,
+          onChange: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      );
+      expect(markup).toContain('aria-busy="true"');
+      expect(markup).toContain('aria-disabled="true"');
+      expect(markup).not.toMatch(/<button\b[^>]*\sdisabled(?=[\s=>])/);
+      menu.actions.get("chat.composer.effort.low")?.();
+      expect(onEffortChange).not.toHaveBeenCalled();
+    } finally {
+      menu.expanded = false;
+      menu.actions.clear();
+    }
   });
 });
 

@@ -12,6 +12,19 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SharedConfigStamp {
+    pub(super) dev: u64,
+    pub(super) ino: u64,
+    pub(super) len: u64,
+    pub(super) mode: u32,
+    pub(super) uid: u32,
+    pub(super) mtime: i64,
+    pub(super) mtime_nsec: i64,
+    pub(super) ctime: i64,
+    pub(super) ctime_nsec: i64,
+}
+
 #[derive(Default)]
 pub(super) struct ReadModels {
     gate: Mutex<()>,
@@ -22,6 +35,8 @@ pub(super) struct ReadModels {
     pub(super) read_started: tokio::sync::Notify,
     cached: RefCell<Option<(Value, ShellView)>>,
     online: RefCell<BTreeMap<String, Online>>,
+    /// 按项目缓存 `inputs.json` 是否使用共享配置，由文件元数据印记保证写/改/删立即失效。
+    pub(super) shared_config_cache: RefCell<BTreeMap<(String, bool), (SharedConfigStamp, bool)>>,
     persisted_capacity: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
     baseline_capacity: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,
 }
@@ -225,6 +240,28 @@ impl ReadModels {
         if before != serde_json::to_value(&status.projects)? {
             host.changed();
         }
+        let epoch = self.epoch.get();
+        // 空闲稳态下所有就绪项目均已命中当前 epoch/revision 时，跳过昂贵的导航快照磁盘读取。
+        let needs_online_refresh = status.projects.iter().any(|project| {
+            if project.state != "ready" {
+                return false;
+            }
+            let Ok(revision) = host
+                .schedules
+                .connections
+                .shell_revision(host, &project.registration.project_id)
+            else {
+                return false;
+            };
+            !self
+                .online
+                .borrow()
+                .get(&project.registration.project_id)
+                .is_some_and(|online| online.revision == revision && online.epoch == epoch)
+        });
+        if !needs_online_refresh {
+            return Ok(());
+        }
         let registrations: Vec<_> = status
             .projects
             .iter()
@@ -232,7 +269,6 @@ impl ReadModels {
             .collect();
         let sources = host.migration.navigation_sources(&registrations)?;
         let view = shell::snapshot(&status.projects, &sources)?;
-        let epoch = self.epoch.get();
         let mut work = FuturesUnordered::new();
         for project in view.projects {
             if project.state != "ready" {

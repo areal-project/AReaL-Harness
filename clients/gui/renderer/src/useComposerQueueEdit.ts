@@ -6,6 +6,7 @@ import { wasReported } from "./errors/reported.js";
 import type { Attachment } from "./services.js";
 import type { QueueEditInput } from "./Queue.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
+import { composerPending } from "./composerPending.js";
 import {
   imageAnnotationText,
   sentImageAnnotations,
@@ -49,6 +50,7 @@ export function useComposerQueueEdit({
   setGoalMode,
   uploadFiles,
   inFlight,
+  configuring = false,
   setInFlight,
   annotationBlocked,
 }: {
@@ -64,6 +66,7 @@ export function useComposerQueueEdit({
   setGoalMode: (enabled: boolean) => void;
   uploadFiles: (files: File[]) => Promise<Attachment[]>;
   inFlight: boolean;
+  configuring?: boolean;
   setInFlight: (active: boolean) => void;
   annotationBlocked: boolean;
 }) {
@@ -95,7 +98,12 @@ export function useComposerQueueEdit({
     return () => window.removeEventListener("areal-draft-change", refresh);
   }, [draftKey, storageKey]);
   const queue = project.state?.queues?.[threadId];
-  const pending = project.pending?.some((entry: Data) => entry.params?.threadId === threadId);
+  const { pending, configuring: pendingConfigure } = composerPending(
+    project.pending ?? [],
+    threadId,
+    null,
+  );
+  const configureInFlight = configuring || pendingConfigure;
   const connected = project.state?.connected === true;
   const item = queue?.items?.find((entry: Data) => entry.id === edit?.id);
   const conflict =
@@ -287,6 +295,7 @@ export function useComposerQueueEdit({
       conflict ||
       busy ||
       pending ||
+      configureInFlight ||
       !connected
     )
       return;
@@ -405,7 +414,8 @@ export function useComposerQueueEdit({
     locked: !!edit && (edit.phase !== "editing" || !!edit.unknown),
     saveDisabled:
       annotationBlocked ||
-      busy ||
+      localBusy ||
+      (inFlight && !configureInFlight) ||
       pending ||
       !connected ||
       conflict ||

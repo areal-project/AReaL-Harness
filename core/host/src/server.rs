@@ -1885,20 +1885,101 @@ impl Host {
             && inputs.options.config.as_deref().is_none_or(|p| p == shared)
     }
     fn project_uses_shared_config(&self, registration: &ProjectRegistration) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        enum StampProbe {
+            Missing,
+            File(shell_subscription::SharedConfigStamp),
+            Uncacheable,
+        }
+        let probe_stamp = |path: &std::path::Path| match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_file() => {
+                StampProbe::File(shell_subscription::SharedConfigStamp {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    len: meta.len(),
+                    mode: meta.mode(),
+                    uid: meta.uid(),
+                    mtime: meta.mtime(),
+                    mtime_nsec: meta.mtime_nsec(),
+                    ctime: meta.ctime(),
+                    ctime_nsec: meta.ctime_nsec(),
+                })
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => StampProbe::Missing,
+            _ => StampProbe::Uncacheable,
+        };
         let path = self
             .home
             .join("host/launch")
             .join(storage::digest(registration.project_id.as_bytes()))
             .join("inputs.json");
-        match storage::read_optional::<LaunchInputs>(&path) {
-            Ok(Some(inputs)) if matches!(registration.source, crate::ProjectSource::Gui { .. }) => {
-                let shared = self.home.join("config.toml");
-                inputs.config_path.as_deref().is_none_or(|p| p == shared)
-                    && inputs.options.config.as_deref().is_none_or(|p| p == shared)
+        let is_gui = matches!(registration.source, crate::ProjectSource::Gui { .. });
+        let key = (registration.project_id.clone(), is_gui);
+        let before = probe_stamp(&path);
+        match before {
+            StampProbe::Missing => {
+                // 缺失路径直接返回默认结果并清除旧缓存，不把后续并发创建的文件内容绑定到缺失状态。
+                if self
+                    .read_models
+                    .shared_config_cache
+                    .borrow()
+                    .contains_key(&key)
+                {
+                    self.read_models
+                        .shared_config_cache
+                        .borrow_mut()
+                        .remove(&key);
+                }
+                return is_gui;
             }
-            Ok(Some(inputs)) => self.uses_shared_host_config(&inputs),
-            Ok(None) => matches!(registration.source, crate::ProjectSource::Gui { .. }),
-            Err(_) => false,
+            StampProbe::File(current_stamp) => {
+                if let Some((cached_stamp, cached_value)) =
+                    self.read_models.shared_config_cache.borrow().get(&key)
+                    && *cached_stamp == current_stamp
+                {
+                    return *cached_value;
+                }
+            }
+            StampProbe::Uncacheable => {}
+        }
+        let resolved = match storage::read_optional::<LaunchInputs>(&path) {
+            Ok(Some(inputs)) if is_gui => {
+                let shared = self.home.join("config.toml");
+                Ok(Some(
+                    inputs.config_path.as_deref().is_none_or(|p| p == shared)
+                        && inputs.options.config.as_deref().is_none_or(|p| p == shared),
+                ))
+            }
+            Ok(Some(inputs)) => Ok(Some(self.uses_shared_host_config(&inputs))),
+            Ok(None) => Ok(None),
+            Err(_) => Err(()),
+        };
+        let mut cache = self.read_models.shared_config_cache.borrow_mut();
+        match (before, resolved) {
+            (StampProbe::File(before_stamp), Ok(Some(value))) => {
+                // 仅在读前后文件印记一致时写入缓存，避免并发改写把新内容记在旧印记下。
+                if matches!(probe_stamp(&path), StampProbe::File(after) if after == before_stamp) {
+                    if cache.len() >= 256 && !cache.contains_key(&key) {
+                        cache.clear();
+                    }
+                    cache.insert(key, (before_stamp, value));
+                } else {
+                    cache.remove(&key);
+                }
+                value
+            }
+            (_, Ok(Some(value))) => {
+                cache.remove(&key);
+                value
+            }
+            (_, Ok(None)) => {
+                cache.remove(&key);
+                is_gui
+            }
+            (_, Err(())) => {
+                cache.remove(&key);
+                false
+            }
         }
     }
     async fn project_status(&self, id: &str) -> ProjectStatus {

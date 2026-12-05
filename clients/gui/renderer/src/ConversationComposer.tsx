@@ -84,6 +84,7 @@ export function ConversationComposer({
   return (
     <ChatPromptEditor
       {...editor}
+      shellClassName={editor.shellClassName ?? "@container/composer"}
       submitDisabled={editor.submitDisabled || !!project.executionError}
       submitDisabledReason={project.executionError ? undefined : editor.submitDisabledReason}
       topContent={

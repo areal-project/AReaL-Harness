@@ -4,7 +4,32 @@ import { resolveNewConversationModel, resolveModelEffort } from "@areal/workbenc
 import type { Data } from "../services.js";
 
 export const modelValue = (item: Data) => `${item.providerId ?? ""}/${item.modelId}`;
-export const defaultReasoningEfforts = ["none", "medium", "low", "high", "xhigh"] as const;
+export const defaultReasoningEfforts = ["none", "low", "medium", "high", "xhigh"] as const;
+
+const reasoningEffortRank: Record<string, number> = {
+  none: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5,
+  max: 6,
+};
+
+/** 按思考强度从弱到强规范排序并去重，兼容历史配置里乱序保存的档位列表。 */
+export function sortReasoningEfforts(efforts: readonly string[]): string[] {
+  const unique = Array.from(new Set(efforts));
+  return unique
+    .map((effort, index) => ({
+      effort,
+      index,
+      rank: Object.hasOwn(reasoningEffortRank, effort)
+        ? reasoningEffortRank[effort]
+        : Number.MAX_SAFE_INTEGER,
+    }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((item) => item.effort);
+}
 export function draftModelSelection(
   project: Data,
   _chosenProfile: Data | undefined,

@@ -428,4 +428,67 @@ describe("Host conversation submit capability", () => {
     readingViews.delete(f.owner);
     setPendingMessage(f.key);
   });
+
+  it("keeps permission and submit controls visually enabled while configuring effort, while still blocking concurrent submit", async () => {
+    const projectId = crypto.randomUUID();
+    const config = {
+      revision: 1,
+      options: planModeOptions(false),
+      permissions: { fullAccessAvailable: true },
+    };
+    const thread = {
+      id: "thread",
+      turns: [
+        {
+          id: "stopped",
+          status: "interrupted",
+          configuration: config,
+          items: [{ id: "answer", type: "agentMessage", text: "Stopped" }],
+        },
+      ],
+    };
+    const action = vi.fn<Action>().mockResolvedValue({ ok: true });
+    const markup = renderToStaticMarkup(
+      createElement(Composer, {
+        project: {
+          id: projectId,
+          root: "/preview",
+          models: [],
+          pending: [
+            {
+              method: "areal/thread/configure",
+              awaitingResponse: true,
+              params: { threadId: "thread", requestId: "cfg-1" },
+            },
+          ],
+          configurations: { thread: config },
+          core: { features: { ordinaryTurnSubmit: true, permissionPresets: true } },
+          state: {
+            connected: true,
+            threads: { thread },
+            interactions: {},
+            queues: {},
+          },
+        },
+        thread,
+        action: action as Action,
+        executionBlocked: false,
+        onPanel: () => {},
+        onNew: () => {},
+      }),
+    );
+    expect(observed.composer?.modelPending).toBe(true);
+    expect(observed.composer?.submitPending).toBe(true);
+    expect(observed.composer?.submitDisabled).toBe(false);
+    expect(markup).not.toMatch(/\sdisabled(?=[\s=>])/);
+    const submitMarkup = renderToStaticMarkup(
+      createElement("div", null, observed.composer?.submitControl),
+    );
+    expect(submitMarkup).toContain('data-testid="chat-continue-button"');
+    expect(submitMarkup).toContain('aria-disabled="true"');
+    expect(submitMarkup).not.toMatch(/\sdisabled(?=[\s=>])/);
+    observed.submit!("blocked while configuring");
+    await Promise.resolve();
+    expect(action).not.toHaveBeenCalled();
+  });
 });

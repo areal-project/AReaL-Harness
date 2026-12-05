@@ -21,6 +21,7 @@ export function ComposerPermissionMenu({
   fullAccessAvailable,
   capabilitiesPending = false,
   disabled,
+  pending = false,
   lockedReadOnly,
   onChange,
   onClose,
@@ -34,6 +35,7 @@ export function ComposerPermissionMenu({
   /** 项目尚未拿到本代能力目录时为 true：保留已选偏好展示，锁定高风险选项，不误报“不支持”。 */
   capabilitiesPending?: boolean;
   disabled?: boolean;
+  pending?: boolean;
   lockedReadOnly?: boolean;
   onChange: (value: PermissionPreset) => void;
   onClose: () => void;
@@ -68,6 +70,7 @@ export function ComposerPermissionMenu({
       option,
       disabled:
         disabled ||
+        pending ||
         lockedReadOnly ||
         (capabilitiesPending
           ? option.id === "fullAccess"
@@ -143,6 +146,7 @@ export function ComposerPermissionMenu({
                 variant="ghost-subtle"
                 size="none"
                 disabled={disabled}
+                aria-disabled={pending || undefined}
                 aria-label={`${t("chat.permissions.change")} · ${permissionLabel}`}
                 className="size-7 @xl/composer:w-auto group-data-[composer-compact=true]/permission:w-7"
               >
@@ -171,6 +175,7 @@ export function ComposerPermissionMenu({
         <DropdownMenuRadioGroup
           value={requested}
           onValueChange={(id) => {
+            if (pending) return;
             const choice = permissionChoices.find((option) => option.id === id);
             if (choice) onChange(choice.id);
           }}

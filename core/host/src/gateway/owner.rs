@@ -338,6 +338,7 @@ async fn run_relay(host: Rc<Host>) {
     let mut observed_revision = None;
     let mut next_snapshot_retry: Option<std::time::Instant> = None;
     let mut last_snapshot_error: Option<String> = None;
+    let mut changes = host.changes.subscribe();
     loop {
         let previous_status = host.gateway.status();
         let reconnect_requested = host.gateway.relay_reconnect.replace(false);
@@ -483,7 +484,8 @@ async fn run_relay(host: Rc<Host>) {
                     RelayEvent::PushDropped=>{*host.gateway.push_diagnostic.borrow_mut()="push-dropped".into();},
                 }
             },
-            _=tokio::time::sleep(Duration::from_millis(250))=>{},
+            _=changes.changed()=>{},
+            _=tokio::time::sleep(Duration::from_secs(1))=>{},
             _=host.gateway.completion_changed.notified()=>{},
         }
         if host.gateway.status() != previous_status {
@@ -599,6 +601,7 @@ async fn run_direct(host: Rc<Host>) {
     let mut attempted = None;
     let mut failure_backoff = Duration::from_secs(1);
     let mut retry_at: Option<std::time::Instant> = None;
+    let mut changes = host.changes.subscribe();
     loop {
         let snapshot = if host.remote.native_owner().ok().flatten().is_some() {
             host.remote.snapshot_async(&host.migration).await.ok()
@@ -682,7 +685,8 @@ async fn run_direct(host: Rc<Host>) {
                 let host=host.clone();let identity=current.identity.clone();
                 current.tasks.spawn_local(async move { let _=session::Session::run(host,stream,identity,admission).await; });
             },
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {},
+            _ = changes.changed() => {},
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
         }
         if let Some(current) = &mut running {
             while current.tasks.try_join_next().is_some() {}
