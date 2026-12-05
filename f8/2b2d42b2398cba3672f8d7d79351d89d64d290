@@ -1,0 +1,38 @@
+clients/gui/renderer/src/Composer.tsx
+  s_dfa214738b8d9f::t_81e8b0a5c76892 6,706-709,738-741
+clients/gui/renderer/src/DraftComposer.tsx
+  s_dfa214738b8d9f::t_81e8b0a5c76892 23,610,657,659,694,704,720,724-725,742,760-766,770-773,777-778
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_dfa214738b8d9f::t_8f15f0bb21330c 255-269,272-323
+  s_dfa214738b8d9f::t_b44db6831c9d19 270-271
+clients/gui/renderer/src/i18n/messages/composerPriority.ts
+  s_dfa214738b8d9f::t_81e8b0a5c76892 18-21
+clients/gui/renderer/src/draftCreationValidation.test.tsx
+  s_dfa214738b8d9f::t_90d0af44fabe30 11-12,14-16,18,21-24,142-233
+  s_dfa214738b8d9f::t_dfa5635f90ff95 1-4,9,20,25,34,140-141
+  s_dfa214738b8d9f::t_a2a929781daeb7 234
+clients/gui/renderer/src/ComposerSubmission.ts
+  s_dfa214738b8d9f::t_81e8b0a5c76892 5-6,40-44,143-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f82b2d42b2398cba3672f8d7d79351d89d64d290",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_81e8b0a5c76892": 1,
+    "t_8f15f0bb21330c": 1,
+    "t_90d0af44fabe30": 1,
+    "t_dfa5635f90ff95": 3
+  }
+}
