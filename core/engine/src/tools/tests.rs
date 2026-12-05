@@ -428,6 +428,24 @@ async fn resource_paths_preserve_literal_native_filenames() {
         resource_uri("workspace://host/task-scratch", &runtime).unwrap(),
         "workspace://scratch"
     );
+    #[cfg(unix)]
+    {
+        let fs_root = RuntimeConfig {
+            client: client.clone(),
+            workspace: PathBuf::from("/"),
+            writable: false,
+            command_scope: None,
+            command_scratch: None,
+        };
+        for path in [
+            "workspace://host",
+            "workspace://host/",
+            "workspace://host/.",
+        ] {
+            assert_eq!(resource_uri(path, &fs_root).unwrap(), "workspace://repo");
+            assert_eq!(resource_uri(path, &runtime).unwrap(), "workspace://host");
+        }
+    }
     for traversal in [
         "workspace://host//app/file",
         "workspace://host/app/../etc/passwd",
@@ -443,6 +461,54 @@ async fn resource_paths_preserve_literal_native_filenames() {
     );
     #[cfg(windows)]
     assert!(resource_uri("..\\secret", &runtime).is_err());
+    client.shutdown().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_directory_aliases_keep_read_versions_for_workspace_and_scratch_edits() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let client = process_fixture_exit(0, None, None, false, String::new(), None, true).await;
+    let runtime = RuntimeConfig {
+        client: client.clone(),
+        workspace: root.join("repo"),
+        writable: true,
+        command_scope: None,
+        command_scratch: Some(root.join("scratch")),
+    };
+    let mut handles = Handles::default();
+    for namespace in ["repo", "scratch"] {
+        let directory = root.join(namespace);
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("note.txt"), namespace).unwrap();
+        let alias = root.join(format!("{namespace}-alias"));
+        symlink(directory, &alias).unwrap();
+        let path = alias.join("note.txt");
+        let hash = format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()));
+
+        let mut read = json!({"path":path});
+        handles.resolve("read_file", &mut read, &runtime).unwrap();
+        let mut result = json!({"sha256":hash});
+        handles.expose("read_file", &read, &mut result, &runtime);
+        let mut edit = json!({"path":path,"patches":[{"oldText":namespace,"newText":"updated"}]});
+        handles
+            .resolve("fs_apply_patches", &mut edit, &runtime)
+            .unwrap();
+        assert_eq!(read["path"], format!("workspace://{namespace}/note.txt"));
+        assert_eq!(result["path"], read["path"]);
+        assert_eq!(edit["path"], read["path"]);
+        assert_eq!(edit["expectedSha256"], hash);
+
+        let explicit_host = format!("workspace://host{}", path.display());
+        assert_eq!(
+            resource_uri(&explicit_host, &runtime).unwrap(),
+            explicit_host
+        );
+    }
     client.shutdown().await.unwrap();
 }
 
@@ -508,7 +574,7 @@ async fn process_fixture_output(
     loss: bool,
     output: String,
 ) -> Arc<Client> {
-    process_fixture_exit(finish_ms, output_ms, stop_reason, loss, output, None).await
+    process_fixture_exit(finish_ms, output_ms, stop_reason, loss, output, None, false).await
 }
 
 async fn process_fixture_exit(
@@ -518,6 +584,7 @@ async fn process_fixture_exit(
     loss: bool,
     output: String,
     exit_facts: Option<Value>,
+    full_access: bool,
 ) -> Arc<Client> {
     let (pipe, peer) = tokio::io::duplex(64 * 1024);
     let (read, write) = tokio::io::split(pipe);
@@ -531,7 +598,7 @@ async fn process_fixture_exit(
             let method = req["method"].as_str().unwrap();
             let result = match method {
                 "connection.open" => {
-                    json!({"protocolVersion":rt::VERSION,"runtimeEpoch":"epoch","connectionId":"fixture","rootScopeId":"scope","capabilities":{"methods":["scope.check","fs.execute"]}})
+                    json!({"protocolVersion":rt::VERSION,"runtimeEpoch":"epoch","connectionId":"fixture","rootScopeId":"scope","capabilities":{"methods":["scope.check","fs.execute"],"fullAccess":full_access}})
                 }
                 "scope.check" => json!({"available":true}),
                 "fs.execute"
@@ -848,9 +915,16 @@ async fn command_and_readback_preserve_exit_signal_without_guessing_its_source()
         json!({"exitCode":137,"signal":null,"sandboxDenied":false}),
     ] {
         for yield_ms in [None, Some(0)] {
-            let client =
-                process_fixture_exit(100, None, None, false, String::new(), Some(facts.clone()))
-                    .await;
+            let client = process_fixture_exit(
+                100,
+                None,
+                None,
+                false,
+                String::new(),
+                Some(facts.clone()),
+                false,
+            )
+            .await;
             let (mut success, mut result) = command(&client, yield_ms, false).await;
             if yield_ms == Some(0) {
                 assert!(success);
@@ -2617,6 +2691,7 @@ async fn unknown_process_keeps_collected_bytes_and_cursor() {
         false,
         "before unknown".into(),
         Some(json!({"state":"unknown"})),
+        false,
     )
     .await;
     let error = process_output(

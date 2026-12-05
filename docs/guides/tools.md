@@ -117,7 +117,7 @@ read_process 省略 after 接续本 Turn 最近返回的游标，显式 null 从
 
 ## Hooks
 
-最多 64 个唯一名称，配置 `{name,event,matcher,argv,timeoutMs}`；matcher 为精确工具名或 `*`。按顺序运行，不递归。
+最多 64 个唯一名称，配置 `{name,event,matcher,argv,timeoutMs}`；matcher 为精确工具名或 `*`。按顺序运行，不递归。`tool_search`、`edit_files`、`tool_program` 可按容器名称匹配。前置 hook 阻止容器时不会派发子调用；改写的参数须重新验证并按最终内容审批。每个实际子调用仍经过自己的门禁。`tool_program` 对改写后的整批文件预留剩余额度；放不下时，该批不会写入任何文件。
 
 | 事件 | 响应 |
 |---|---|

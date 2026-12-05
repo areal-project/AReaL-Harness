@@ -945,9 +945,14 @@ fn creates_child_execution(name: &str, backend: &Backend) -> bool {
     }
 }
 
+pub(super) struct NestedCall {
+    parent_call_id: String,
+    program_budget: Option<program::CallBudget>,
+}
+
 pub(super) enum ToolOrigin<'a> {
     Direct,
-    Nested(String),
+    Nested(NestedCall),
     Model {
         steer: &'a mpsc::Receiver<bool>,
         limit: usize,
@@ -1022,9 +1027,9 @@ impl Engine {
                 };
             }
             let version_baseline = active.handles.snapshot_version_seq();
-            let (parent_call_id, model_response) = match origin {
+            let (nested, model_response) = match origin {
                 ToolOrigin::Direct => (None, None),
-                ToolOrigin::Nested(id) => (Some(id), None),
+                ToolOrigin::Nested(nested) => (Some(nested), None),
                 ToolOrigin::Model {
                     steer,
                     limit,
@@ -1049,7 +1054,7 @@ impl Engine {
                         call,
                         started,
                         remaining,
-                        parent_call_id,
+                        nested,
                         version_baseline,
                     ))
                     .catch_unwind()
@@ -1078,7 +1083,7 @@ impl Engine {
         call: ToolCall,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
-        parent_call_id: Option<String>,
+        nested: Option<NestedCall>,
         version_baseline: u64,
     ) -> anyhow::Result<usize> {
         let (session_id, turn_id, turn_number) = {
@@ -1138,7 +1143,7 @@ impl Engine {
                 call,
                 ready,
                 remaining_output,
-                parent_call_id,
+                nested,
                 version_baseline,
             ))
             .await
@@ -1163,9 +1168,13 @@ impl Engine {
         call: ToolCall,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
         remaining_output: usize,
-        parent_call_id: Option<String>,
+        nested: Option<NestedCall>,
         version_baseline: u64,
     ) -> anyhow::Result<usize> {
+        let (parent_call_id, program_budget) = match nested {
+            Some(n) => (Some(n.parent_call_id), n.program_budget),
+            None => (None, None),
+        };
         let blocked_by_workspace_conflict = cell
             .state
             .lock()
@@ -1436,6 +1445,8 @@ impl Engine {
                 entry: entry.unwrap(),
                 remaining_output,
                 nested: parent_call_id.is_some(),
+                program_budget: program_budget
+                    .or_else(|| (call.name == "tool_program").then(program::CallBudget::default)),
                 nested_output_bytes: &nested_output_bytes,
                 nested_halt: &nested_halt,
             })
@@ -2107,13 +2118,14 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
     // 模型偶发将工作区或私有 scratch 绝对路径拼上 workspace://host 前缀；先校验语法再还原到权威命名空间。
     if path == "workspace://host" || path.starts_with("workspace://host/") {
         let normalized = workspace_uri(path, &runtime.workspace)?;
-        if let Some(abs) = normalized
+        let suffix = normalized
             .strip_prefix("workspace://host")
-            .filter(|s| s.starts_with('/'))
-            && (Path::new(abs).starts_with(&runtime.workspace)
-                || runtime.command_scratch.as_ref().is_some_and(|root| {
-                    !root.starts_with(&runtime.workspace) && Path::new(abs).starts_with(root)
-                }))
+            .context("invalid host URI")?;
+        let abs = if suffix.is_empty() { "/" } else { suffix };
+        if Path::new(abs).starts_with(&runtime.workspace)
+            || runtime.command_scratch.as_ref().is_some_and(|root| {
+                !root.starts_with(&runtime.workspace) && Path::new(abs).starts_with(root)
+            })
         {
             return resource_uri(abs, runtime);
         }
@@ -2147,10 +2159,8 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
             .into_iter()
             .rev()
             .fold(root, |root, part| root.join(part));
-        return workspace_uri(
-            &format!("workspace://host{}", canonical.display()),
-            &runtime.workspace,
-        );
+        // 原生别名也可能指回工作区或 scratch；读回执和后续编辑必须在第一次解析时就得到同一个键。
+        return resource_uri(&format!("workspace://host{}", canonical.display()), runtime);
     }
     workspace_uri(path, &runtime.workspace)
 }

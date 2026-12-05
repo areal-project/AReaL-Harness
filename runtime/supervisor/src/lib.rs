@@ -382,12 +382,16 @@ impl Supervisor {
                 .get(&request.parent_scope_id)
                 .ok_or_else(not_found)?;
             ensure_active(parent)?;
-            let reads = self
-                .workspace
-                .roots(&request.permissions.read_roots, &parent.reads)?;
-            let writes = self
-                .workspace
-                .roots(&request.permissions.write_roots, &parent.writes)?;
+            let reads = self.workspace.roots(
+                "readRoots",
+                &request.permissions.read_roots,
+                &parent.reads,
+            )?;
+            let writes = self.workspace.roots(
+                "writeRoots",
+                &request.permissions.write_roots,
+                &parent.writes,
+            )?;
             if writes.iter().any(|path| !within(path, &reads)) {
                 return Err(denied(
                     "write roots must also be included in child read roots",
@@ -477,12 +481,14 @@ impl Supervisor {
             .get(&request.parent_scope_id)
             .ok_or_else(not_found)?;
         ensure_active(parent)?;
-        let reads = self
-            .workspace
-            .roots(&request.permissions.read_roots, &parent.reads)?;
-        let writes = self
-            .workspace
-            .roots(&request.permissions.write_roots, &parent.writes)?;
+        let reads =
+            self.workspace
+                .roots("readRoots", &request.permissions.read_roots, &parent.reads)?;
+        let writes = self.workspace.roots(
+            "writeRoots",
+            &request.permissions.write_roots,
+            &parent.writes,
+        )?;
         if writes.iter().any(|path| !within(path, &reads)) {
             return Err(denied(
                 "write roots must also be included in child read roots",

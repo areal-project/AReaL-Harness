@@ -60,7 +60,10 @@ impl Engine {
             call,
             reservation,
             ready,
-            ToolOrigin::Nested(invocation.call.id.clone()),
+            ToolOrigin::Nested(NestedCall {
+                parent_call_id: invocation.call.id.clone(),
+                program_budget: invocation.program_budget.clone(),
+            }),
         )
         .await
         .map_err(|e| {

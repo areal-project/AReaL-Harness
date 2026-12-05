@@ -620,8 +620,8 @@ tokio::task_local! {
     pub(crate) static CHAT_RUNTIME_POLICY: ChatRuntimePolicy;
     // 在构造 HTTP/WS 解码器时捕获；流后续不依赖执行它的 Tokio 任务。
     pub(crate) static RESPONSE_BUFFER_LIMIT: usize;
-    // 已计量请求不能在传输内部隐式重试，否则单次预留无法覆盖未知消费。
-    pub(crate) static GOAL_REQUEST: ();
+    // 在途 Goal 请求禁止隐式重试；适配器可单独标记只有中间用量，不改变已确认的正文。
+    pub(crate) static GOAL_REQUEST: Arc<std::sync::atomic::AtomicBool>;
     // 摘要首次尝试已观测到输出截断时，允许第二次重试继承模型配置的更大 max_output_tokens（仍受 Goal cap 约束）。
     pub(crate) static SUMMARY_TRUNCATION_RETRY: ();
 }
@@ -1946,7 +1946,7 @@ impl Model for HttpModel {
         };
         let state = (
             response.bytes_stream(),
-            decoder,
+            decoder.for_purpose(purpose),
             VecDeque::new(),
             false,
             audit,
@@ -1977,6 +1977,10 @@ impl Model for HttpModel {
                     if failed || (decoder.done() && pending_error.is_none()) {
                         if !failed {
                             audit.value["outcome"] = json!("completed");
+                            if matches!(&decoder, Decoder::Chat(chat) if chat.has_partial_review_usage())
+                            {
+                                audit.value["finalUsageConfirmed"] = json!(false);
+                            }
                         }
                         return None;
                     }

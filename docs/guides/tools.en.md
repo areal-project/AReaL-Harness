@@ -114,7 +114,7 @@ Commands run at workspace root, reading one parameter JSON line without waiting 
 
 ## Hooks
 
-At most 64 unique names, configured as `{name,event,matcher,argv,timeoutMs}`. matcher is an exact tool name or `*`. Hooks run in order without recursion.
+At most 64 unique names, configured as `{name,event,matcher,argv,timeoutMs}`. matcher is an exact tool name or `*`. Hooks run in order without recursion. Match `tool_search`, `edit_files` or `tool_program` by container name. Blocking a container prevents all child dispatch. Rewritten arguments are validated and checked for approval before execution. Each child still goes through its own checks. A `tool_program` reserves capacity for the entire rewritten file batch before dispatch. If it does not fit, no file in that batch is written.
 
 | Event | Response |
 |---|---|

@@ -18,6 +18,7 @@ pub(super) struct Invocation<'a> {
     pub entry: Arc<RegisteredTool>,
     pub remaining_output: usize,
     pub nested: bool,
+    pub program_budget: Option<program::CallBudget>,
     pub nested_halt: &'a std::sync::atomic::AtomicBool,
     pub nested_output_bytes: &'a std::sync::atomic::AtomicUsize,
 }
@@ -133,6 +134,25 @@ impl Invocation<'_> {
                 ));
             }
         }
+        let container_hooks = matches!(self.entry.backend, Backend::Core)
+            && matches!(
+                self.call.name.as_str(),
+                "tool_search" | "edit_files" | "tool_program"
+            )
+            && self.matching_hooks().next().is_some();
+        // 容器被部署策略明确禁止时，不能为它运行有副作用的命令 hook。
+        if container_hooks
+            && self
+                .engine
+                .permission_action(self.cell, &self.call.name, &arguments)
+                .await
+                == "deny"
+        {
+            return Err(rt::Error::new(
+                rt::ErrorCode::PermissionDenied,
+                "tool denied by permissions.deny",
+            ));
+        }
         let (hook_name, hook_input) = crate::plugin_hooks::tool_input(&self.call.name, &arguments);
         let effects = self
             .engine
@@ -154,7 +174,7 @@ impl Invocation<'_> {
             self.edit(|execution, _| execution.effective_arguments = Some(arguments.clone()))
                 .await?;
         }
-        if matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
+        if !container_hooks && matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
             self.engine
                 .approval(
                     self.cell,
@@ -396,8 +416,10 @@ impl Invocation<'_> {
             return Err(admission::not_sent("cancelled before dispatch"));
         }
         let trusted_observation = admission::observation(&self.entry);
-        let result = if matches!(self.entry.backend, Backend::Mcp(_) | Backend::Plugin(_)) {
-            // These backends own cancellation and cleanup; do not drop their futures first.
+        let result = if container_hooks
+            || matches!(self.entry.backend, Backend::Mcp(_) | Backend::Plugin(_))
+        {
+            // 编排容器和外部后端负责结算已派发调用；不能先丢弃执行 future。
             self.invoke(&arguments, browser_plan.as_ref()).await
         } else if matches!(self.entry.backend, Backend::Builtin)
             && matches!(
@@ -587,16 +609,15 @@ impl Invocation<'_> {
 
         self.entry.validate_input(args).map_err(invalid)
     }
-    fn hooks(&self, event: HookEvent) -> Vec<&HookDefinition> {
-        if self.cell.research {
-            return Vec::new();
-        }
+    fn matching_hooks(&self) -> impl Iterator<Item = &HookDefinition> {
         self.engine
             .extensions
             .hooks
             .iter()
-            .filter(|h| h.event == event && (h.matcher == "*" || h.matcher == self.call.name))
-            .collect()
+            .filter(|h| !self.cell.research && (h.matcher == "*" || h.matcher == self.call.name))
+    }
+    fn hooks(&self, event: HookEvent) -> Vec<&HookDefinition> {
+        self.matching_hooks().filter(|h| h.event == event).collect()
     }
     fn execution_scope(&self) -> &str {
         self.granted_scope.as_deref().unwrap_or(self.scope)
@@ -897,6 +918,7 @@ impl Invocation<'_> {
             Backend::Command(tool) => {
                 let value = self
                     .command(
+                        self.scope,
                         &tool.argv,
                         tool.timeout_ms,
                         self.operation,
@@ -1130,10 +1152,27 @@ impl Invocation<'_> {
                     error
                 }
             })?;
-        let _resources = self.admit_execution(admission::Stage::Hook).await?;
         let runtime = self.engine.runtime.as_ref().expect("hooks require Runtime");
+        // Core 容器没有 Runtime 操作句柄。仅在 hook 获批后绑定原 Turn 的基础 Scope，
+        // 不能借部署根、权限父 Scope 或某个叶子的单次授权来执行 hook。
+        let base_scope;
+        let scope = if self.scope.is_empty() {
+            base_scope = Box::pin(
+                self.engine
+                    .ensure_turn_scope(self.cell, Some(&self.call.id)),
+            )
+            .await?;
+            base_scope.as_str()
+        } else {
+            self.scope
+        };
+        let _resources = self.admit_execution(admission::Stage::Hook).await?;
         let operation = runtime.client.operation_id();
         self.edit(|execution, _| {
+            if self.scope.is_empty() {
+                execution.runtime_epoch = runtime.client.info().runtime_epoch.clone();
+                execution.scope_id = scope.to_owned();
+            }
             execution.hooks.push(HookExecution {
                 name: hook.name.clone(),
                 event: hook.event.as_str().into(),
@@ -1147,7 +1186,7 @@ impl Invocation<'_> {
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => Err(unknown("interrupted hook; outcome is UNKNOWN")),
-            result = self.command(&hook.argv, hook.timeout_ms, &operation, &payload, MAX_RESULT) => result,
+            result = self.command(scope, &hook.argv, hook.timeout_ms, &operation, &payload, MAX_RESULT) => result,
         };
         let parsed = result.and_then(|value| {
             let response: HookResponse = serde_json::from_value(value.clone()).map_err(unknown)?;
@@ -1230,6 +1269,7 @@ impl Invocation<'_> {
     /// A JSON line in, one JSON document out. Runtime owns timeouts, pipes and cleanup.
     async fn command(
         &self,
+        scope_id: &str,
         argv: &[String],
         timeout_ms: u64,
         operation: &str,
@@ -1243,12 +1283,12 @@ impl Invocation<'_> {
             .expect("command requires Runtime")
             .client;
         let scope: rt::ScopeInfo = client
-            .call("scope.get", json!({"scopeId":self.scope}))
+            .call("scope.get", json!({"scopeId":scope_id}))
             .await?;
         let started = client
             .start(rt::StartProcess {
                 operation_id: operation.into(),
-                scope_id: self.scope.into(),
+                scope_id: scope_id.into(),
                 argv: argv.to_vec(),
                 cwd: "workspace://repo".into(),
                 env: BTreeMap::new(),

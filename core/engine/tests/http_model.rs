@@ -1046,6 +1046,9 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
             (RequestPurpose::Solve, None, "high", 32000),
             (RequestPurpose::Summary, None, "low", 4096),
             (RequestPurpose::Summary, Some(512), "low", 512),
+            (RequestPurpose::PermissionReview, Some(2048), "low", 2048),
+            (RequestPurpose::PermissionReview, Some(97), "low", 97),
+            (RequestPurpose::PromptPrediction, Some(63), "low", 63),
             (RequestPurpose::Solve, None, "high", 32000),
         ] {
             let events = model
@@ -1113,6 +1116,127 @@ async fn summary_overrides_are_isolated_and_never_raise_the_goal_output_cap() {
         }
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn rejected_review_tools_never_dispatch_and_only_terminal_usage_settles() {
+    use areal_engine::model::{Message, Model, ModelEvent, RequestPurpose};
+    use futures_util::StreamExt;
+    for (protocol, variant) in [
+        (ModelProtocol::ChatCompletions, "tool_calls"),
+        (ModelProtocol::ChatCompletions, "function_call"),
+        (ModelProtocol::ChatCompletions, "content_filter"),
+        (ModelProtocol::ChatCompletions, "intermediate_usage"),
+        (ModelProtocol::Responses, "item"),
+        (ModelProtocol::Responses, "partial_image"),
+    ] {
+        for complete in [true, false] {
+            let call = json!({"type":"function_call","id":"item","call_id":"unused","name":"unused","arguments":"{}"});
+            let (first, terminal) = match protocol {
+                ModelProtocol::ChatCompletions if variant == "intermediate_usage" => (
+                    json!({"choices":[{"index":0,"delta":{"content":"x".repeat(4097)}}],
+                        "usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    vec![json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})],
+                ),
+                ModelProtocol::ChatCompletions if variant == "content_filter" => (
+                    json!({"choices":[{"index":0,"delta":{"content":"review text"}}]}),
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}),
+                        json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    ],
+                ),
+                ModelProtocol::ChatCompletions if variant == "function_call" => (
+                    json!({"choices":[{"index":0,"delta":{"function_call":{"name":"unused","arguments":"{}"}}}]}),
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"function_call"}],
+                        "usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    ],
+                ),
+                ModelProtocol::ChatCompletions => (
+                    json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"unused","type":"function","function":{"name":"unused","arguments":"{}"}}]}}]}),
+                    vec![
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+                        json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}),
+                    ],
+                ),
+                ModelProtocol::Responses if variant == "partial_image" => (
+                    json!({"type":"response.image_generation_call.partial_image","partial_image_b64":"AA=="}),
+                    vec![
+                        json!({"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":7,"output_tokens":3}}}),
+                    ],
+                ),
+                ModelProtocol::Responses => (
+                    json!({"type":"response.output_item.done","output_index":0,"item":call}),
+                    vec![
+                        json!({"type":"response.completed","response":{"status":"completed","output":[call],"usage":{"input_tokens":7,"output_tokens":3}}}),
+                    ],
+                ),
+            };
+            let mut wire = format!("data: {first}\n\n");
+            if complete {
+                for event in terminal {
+                    wire.push_str(&format!("data: {event}\n\n"));
+                }
+                wire.push_str("data: [DONE]\n\n");
+            }
+            let app = Router::new().route(
+                "/",
+                post(move |Json(request): Json<Value>| {
+                    let wire = wire.clone();
+                    async move {
+                        assert!(request.get("tools").is_none());
+                        ([("content-type", "text/event-stream")], wire)
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let dir = tempfile::tempdir().unwrap();
+            let model = HttpModel::with_protocol(
+                format!("http://{address}/"),
+                "fixture".into(),
+                None,
+                protocol,
+            )
+            .unwrap()
+            .with_audit_directory(dir.path().into());
+            let events = model
+                .chat_for(
+                    vec![Message::text("user", "review")],
+                    vec![],
+                    RequestPurpose::PermissionReview,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            let complete_text = variant == "intermediate_usage" && complete;
+            assert_eq!(events.iter().all(Result::is_ok), complete_text);
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e, Ok(ModelEvent::ToolCall(_))))
+            );
+            assert_eq!(events.iter().filter(|e| matches!(e, Ok(ModelEvent::Usage(u)) if (u.input_tokens,u.output_tokens)==(7,3))).count(), usize::from(complete || variant == "intermediate_usage"), "{protocol:?}, {variant}, complete={complete}");
+            let audit: Value = serde_json::from_str(
+                std::fs::read_to_string(dir.path().join("requests.jsonl"))
+                    .unwrap()
+                    .trim(),
+            )
+            .unwrap();
+            assert_eq!(
+                audit["outcome"],
+                if complete_text { "completed" } else { "failed" }
+            );
+            assert_eq!(
+                audit["finalUsageConfirmed"],
+                complete && variant != "intermediate_usage"
+            );
+            server.abort();
+            let _ = server.await;
+        }
+    }
 }
 
 #[tokio::test]

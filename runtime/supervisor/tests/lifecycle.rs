@@ -998,6 +998,49 @@ fn child(runtime: &Supervisor, parent: &str) -> CreateScope {
 }
 
 #[tokio::test]
+async fn scope_check_and_create_identify_the_same_missing_permission_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = Config::read_only(directory.path().into());
+    config.writable = true;
+    let runtime = Supervisor::new(config, Executor::new(false)).unwrap();
+    let parent = runtime.connection_info().root_scope_id;
+    for field in ["readRoots", "writeRoots"] {
+        let base = vec!["workspace://repo".to_owned()];
+        let mut request = child(&runtime, &parent);
+        request.permissions.read_roots = Some(base.clone());
+        request.permissions.write_roots = Some(base);
+        let roots = if field == "readRoots" {
+            &mut request.permissions.read_roots
+        } else {
+            &mut request.permissions.write_roots
+        };
+        roots
+            .as_mut()
+            .unwrap()
+            .push("workspace://repo/private-missing".into());
+        let check_error = runtime
+            .check_scope(CheckScope {
+                parent_scope_id: parent.clone(),
+                permissions: request.permissions.clone(),
+            })
+            .unwrap_err();
+        let create_error = runtime.create_scope(request).unwrap_err();
+        assert_eq!(check_error, create_error);
+        assert_eq!(check_error.code, ErrorCode::NotFound);
+        assert_eq!(
+            check_error.details.as_ref().unwrap()["permissionRoot"],
+            serde_json::json!({"field":field,"index":1})
+        );
+        assert!(
+            !serde_json::to_string(&check_error)
+                .unwrap()
+                .contains("private-missing")
+        );
+    }
+    bounded(runtime.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
 async fn unavailable_restricted_scope_is_side_effect_free_and_does_not_disable_full_access_parent()
 {
     let directory = tempfile::tempdir().unwrap();

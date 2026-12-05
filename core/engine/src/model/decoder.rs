@@ -72,7 +72,59 @@ pub(super) enum Decoder {
     Responses(ResponsesDecoder),
 }
 
+#[derive(Default, PartialEq)]
+enum ReviewOutput {
+    #[default]
+    Unrestricted,
+    TextOnly,
+    Rejected,
+    Filtered,
+}
+
+impl ReviewOutput {
+    // 仅权限审查使用：一旦拒绝便丢弃后续正文，不缓存工具参数，保留协议终态和用量。
+    fn discard(&mut self, non_text: impl FnOnce() -> bool) -> bool {
+        if *self == Self::TextOnly && non_text() {
+            *self = Self::Rejected;
+        }
+        matches!(self, Self::Rejected | Self::Filtered)
+    }
+
+    fn chat_terminal(&self, reason: &str) -> bool {
+        matches!(reason, "length" | "stop" | "tool_calls")
+            || (*self != Self::Unrestricted && matches!(reason, "function_call" | "content_filter"))
+    }
+
+    fn require_text(&self) -> Result<()> {
+        let (message, reason) = match self {
+            Self::Filtered => (
+                "permission review was filtered by the provider",
+                "filtered_permission_review",
+            ),
+            Self::Rejected => (
+                "permission review returned non-text output",
+                "unexpected_permission_review_output",
+            ),
+            _ => return Ok(()),
+        };
+        Err(ProviderProtocolError { message, reason }.into())
+    }
+}
+
 impl Decoder {
+    pub(super) fn for_purpose(mut self, purpose: RequestPurpose) -> Self {
+        if purpose == RequestPurpose::PermissionReview {
+            match &mut self {
+                Self::Chat(d) => {
+                    d.review = ReviewOutput::TextOnly;
+                    d.goal_partial_usage = GOAL_REQUEST.try_with(Clone::clone).ok();
+                }
+                Self::Responses(d) => d.review = ReviewOutput::TextOnly,
+            }
+        }
+        self
+    }
+
     pub(super) fn usage_details(&self) -> Value {
         let details = match self {
             Self::Chat(d) => &d.usage_details,
@@ -142,6 +194,8 @@ impl Decoder {
 
 #[derive(Default)]
 pub(super) struct ChatDecoder {
+    review: ReviewOutput,
+    goal_partial_usage: Option<Arc<std::sync::atomic::AtomicBool>>,
     usage_details: UsageDetails,
     pub(super) stop_reason: Option<String>,
     pub(super) truncated: bool,
@@ -161,6 +215,11 @@ pub(super) struct ChatDecoder {
 }
 
 impl ChatDecoder {
+    pub(super) fn has_partial_review_usage(&self) -> bool {
+        self.review != ReviewOutput::Unrestricted
+            && self.cumulative_usage.is_some()
+            && !self.final_usage_observed
+    }
     pub(super) fn new(limits: ToolCallLimits) -> Self {
         Self {
             budget: ToolCallBudget::new(limits),
@@ -182,6 +241,19 @@ impl ChatDecoder {
         if !self.finished {
             return Err(ModelFailure::Incomplete.into());
         }
+        // 干净 EOF 只确认正文结束；早于 finish 的累计快照不能据此成为审查的最终账单。
+        if self.has_partial_review_usage()
+            && let Some(flag) = &self.goal_partial_usage
+        {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.review.require_text().map_err(|error| {
+            if self.final_usage_observed {
+                error.context(FinalUsageError)
+            } else {
+                error
+            }
+        })?;
         let mut output = Vec::new();
         output.extend(
             std::mem::take(&mut self.calls)
@@ -257,10 +329,9 @@ impl ChatDecoder {
                 || event["choices"].as_array().is_some_and(|choices| {
                     choices.iter().any(|choice| {
                         choice["index"] == 0
-                            && matches!(
-                                choice["finish_reason"].as_str(),
-                                Some("length" | "stop" | "tool_calls")
-                            )
+                            && choice["finish_reason"]
+                                .as_str()
+                                .is_some_and(|reason| self.review.chat_terminal(reason))
                     })
                 });
             // Chat 流里的 usage 是本次请求累计值；下游账本接收的是增量。
@@ -293,6 +364,22 @@ impl ChatDecoder {
                 bail!("unexpected model choice index");
             }
             let delta = &choice["delta"];
+            if self.review != ReviewOutput::Unrestricted
+                && choice["finish_reason"] == "content_filter"
+            {
+                self.review = ReviewOutput::Filtered;
+            }
+            let reject = self.review.discard(|| {
+                (!delta["tool_calls"].is_null()
+                    && delta["tool_calls"].as_array().is_none_or(|v| !v.is_empty()))
+                    || !delta["function_call"].is_null()
+                    || !delta["audio"].is_null()
+                    || matches!(
+                        choice["finish_reason"].as_str(),
+                        Some("tool_calls" | "function_call")
+                    )
+            });
+            let delta = if reject { &Value::Null } else { delta };
             if self.finished {
                 for field in ["content", "refusal", "reasoning_content", "reasoning"] {
                     anyhow::ensure!(
@@ -397,11 +484,11 @@ impl ChatDecoder {
                     // Truncated without releasing any buffered tool calls.
                     return Ok(());
                 }
-                if reason != "stop" && reason != "tool_calls" {
+                if !self.review.chat_terminal(reason) {
                     bail!("model stopped with reason: {reason}");
                 }
                 anyhow::ensure!(
-                    (reason == "tool_calls") != self.calls.is_empty(),
+                    reject || (reason == "tool_calls") != self.calls.is_empty(),
                     "tool calls and finish reason disagree"
                 );
                 let mut ids = std::collections::HashSet::new();
@@ -437,6 +524,7 @@ struct ResponsesReasoning {
 
 #[derive(Default)]
 pub(super) struct ResponsesDecoder {
+    review: ReviewOutput,
     usage_details: UsageDetails,
     frames: SseFrames,
     audio: String,
@@ -477,6 +565,17 @@ fn item_has_output(item: &Value) -> bool {
 }
 
 impl ResponsesDecoder {
+    fn non_text_item(item: &Value) -> bool {
+        match item["type"].as_str() {
+            Some("message") => item["content"].as_array().is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|part| !matches!(part["type"].as_str(), Some("output_text" | "refusal")))
+            }),
+            Some("reasoning") => false,
+            _ => true,
+        }
+    }
     #[cfg(test)]
     pub(super) fn new(limits: ToolCallLimits) -> Self {
         Self::with_retain_limit(limits, MAX_SSE_BYTES)
@@ -995,7 +1094,37 @@ impl ResponsesDecoder {
                 error
             });
         }
-        match event_type.unwrap_or_default() {
+        let kind = event_type.unwrap_or_default();
+        if kind != "response.completed"
+            && self.review.discard(|| match kind {
+                "response.output_item.added" | "response.output_item.done" => {
+                    Self::non_text_item(&event["item"])
+                }
+                _ => {
+                    let family = kind
+                        .strip_prefix("response.")
+                        .and_then(|s| s.split('.').next())
+                        .unwrap_or("");
+                    family.ends_with("_call")
+                        || family.contains("_call_")
+                        || matches!(
+                            family,
+                            "audio"
+                                | "output_audio"
+                                | "audio_transcript"
+                                | "output_audio_transcript"
+                        )
+                        || (family == "content_part"
+                            && !matches!(
+                                event["part"]["type"].as_str(),
+                                Some("output_text" | "refusal")
+                            ))
+                }
+            })
+        {
+            return Ok(());
+        }
+        match kind {
             kind @ ("response.reasoning_summary_text.delta"
             | "response.reasoning_summary_text.done"
             | "response.reasoning_text.delta"
@@ -1123,7 +1252,16 @@ impl ResponsesDecoder {
                     self.usage_details.observe(&event["response"]["usage"]);
                     output.push(ModelEvent::Usage(usage.clone()));
                 }
-                if let Err(error) = self.complete_response_output(&event["response"], output) {
+                self.review.discard(|| {
+                    event["response"]["output"]
+                        .as_array()
+                        .is_some_and(|items| items.iter().any(Self::non_text_item))
+                });
+                if let Err(error) = self
+                    .review
+                    .require_text()
+                    .and_then(|()| self.complete_response_output(&event["response"], output))
+                {
                     // 回放冲突、工具额度和推理快照错误也不能覆盖已经接收的末次 usage。
                     return Err(if terminal_usage.is_some() {
                         error.context(FinalUsageError)

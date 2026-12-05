@@ -21,13 +21,24 @@ struct Response {
 // 思考模型常消耗数百推理 token，需留足输出上限；可见正文仍由 4 KiB 字节上限约束。
 const REVIEW_MAX_OUTPUT_TOKENS: u64 = 2048;
 
+fn review_error_reason(error: &anyhow::Error) -> String {
+    // 终态用量标记是给账本的；诊断和人审显示协议错误本身的受控说明。
+    error
+        .downcast_ref::<crate::model::ProviderProtocolError>()
+        .map_or_else(|| error.to_string(), |cause| cause.message.to_owned())
+}
+
 // 仅剥离完整闭合的前置思考块与单层最外侧代码块围栏；夹杂说明或多对象仍按失败回退人审。
 fn parse_review_response(raw: &str) -> anyhow::Result<Response> {
     let mut body = raw.trim();
     while let Some(rest) = body.strip_prefix("<think>") {
-        let Some((_, after)) = rest.split_once("</think>") else {
+        let Some((thought, after)) = rest.split_once("</think>") else {
             anyhow::bail!("unclosed thinking block in permission review response");
         };
+        anyhow::ensure!(
+            !thought.contains("<think>"),
+            "nested thinking block in permission review response"
+        );
         body = after.trim();
     }
     if let Some(fenced) = body.strip_prefix("```") {
@@ -42,11 +53,20 @@ fn parse_review_response(raw: &str) -> anyhow::Result<Response> {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
             "unexpected content on permission review code fence line"
         );
-        let Some(unwrapped) = inner.trim_end().strip_suffix("```") else {
+        let Some((unwrapped, closing)) = inner.trim_end().rsplit_once('\n') else {
             anyhow::bail!("unclosed code fence in permission review response");
         };
+        anyhow::ensure!(
+            closing.trim() == "```",
+            "invalid closing code fence in permission review response"
+        );
         body = unwrapped.trim();
     }
+    // Serde 的结构体也接受按位置排列的数组；保留原文解析才能同时拒绝重复字段。
+    anyhow::ensure!(
+        body.starts_with('{'),
+        "permission review response must be a JSON object"
+    );
     Ok(serde_json::from_str(body)?)
 }
 
@@ -136,7 +156,10 @@ impl Engine {
             "reviewer":model.name(),"purpose":"permissionReview","decision":"pending","digest":digest,
         }))).await?;
         let mut review_trace = None;
+        let mut observed_usage: Option<areal_protocol::ModelUsage> = None;
         let logical_id = id();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let timed_out = || anyhow::anyhow!("permission review timed out");
         let request = async {
             anyhow::ensure!(
                 input.len() <= 48 * 1024,
@@ -178,8 +201,26 @@ impl Engine {
             let mut text = String::new();
             // 本地已拒绝的输出不能再放行；仍在原时限内读取结算，真实断流继续保留未知。
             let mut output_error = None;
-            while let Some(event) = stream.next().await {
+            loop {
+                // 自定义或已缓冲的流可能每次都立即就绪。取下一事件前让出调度预算，
+                // 使同一执行线程上的取消也能生效，并且不在观察到用量后、入账前主动让步。
+                tokio::task::consume_budget().await;
+                if cancel.is_cancelled() {
+                    return Err(crate::outcome::TurnCancelled.into());
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(timed_out());
+                }
+                let Some(event) = stream.next().await else {
+                    break;
+                };
                 let event = event?;
+                // Goal 在 poll 返回前已记下用量；本地必须在任何可取消的 await 之前保存同一份已知增量。
+                if let ModelEvent::Usage(usage) = &event {
+                    observed_usage
+                        .get_or_insert_with(Default::default)
+                        .add_assign(usage);
+                }
                 self.trace_content(cell, &mut review_trace, &event).await?;
                 match event {
                     ModelEvent::TextDelta(delta) if output_error.is_none() => {
@@ -188,18 +229,6 @@ impl Engine {
                         } else {
                             text.push_str(&delta);
                         }
-                    }
-                    ModelEvent::Usage(usage) => {
-                        cell.state
-                            .lock()
-                            .await
-                            .thread
-                            .turns
-                            .last_mut()
-                            .unwrap()
-                            .usage
-                            .get_or_insert_with(Default::default)
-                            .add_assign(&usage);
                     }
                     ModelEvent::ToolCall(_) | ModelEvent::Binary { .. } => {
                         output_error.get_or_insert("permission review returned non-text output");
@@ -221,13 +250,44 @@ impl Engine {
         };
         let result = tokio::select! { biased;
             _ = cancel.cancelled() => None,
-            result = tokio::time::timeout(Duration::from_secs(20), request) => Some(result.map_err(|_| anyhow::anyhow!("permission review timed out")).and_then(|r| r)),
+            _ = tokio::time::sleep_until(deadline) => Some(Err(timed_out())),
+            result = request => (!cancel.is_cancelled()).then(|| {
+                if tokio::time::Instant::now() >= deadline { Err(timed_out()) } else { result }
+            }),
         };
         let trace_error = match &result {
             None => Some("cancelled".to_owned()),
-            Some(Err(error)) => Some(error.to_string()),
+            Some(Err(error)) => Some(review_error_reason(error)),
             _ => None,
         };
+        if let Some(usage) = observed_usage {
+            // 截止或取消可以打断上面的实时 trace 落盘，但不能打断已观测用量的结算。
+            let mut state = cell.state.lock().await;
+            let mut candidate = state.thread.clone();
+            let turn = candidate
+                .turns
+                .iter_mut()
+                .find(|turn| turn.id == turn_id)
+                .ok_or_else(|| {
+                    rt::Error::new(rt::ErrorCode::Unavailable, "permission review turn missing")
+                })?;
+            turn.usage
+                .get_or_insert_with(Default::default)
+                .add_assign(&usage);
+            if let Some(activity) = turn
+                .trace
+                .activities
+                .iter_mut()
+                .rfind(|a| a.kind == "model" && a.logical_id.as_deref() == Some(&logical_id))
+            {
+                // 此请求在流建立前才允许 HTTP 重试；最后一次模型活动对应已观测的这条流。
+                activity.usage = Some(usage);
+            }
+            self.persist(&candidate)
+                .await
+                .map_err(|error| rt::Error::new(rt::ErrorCode::Unavailable, error.to_string()))?;
+            state.thread = candidate;
+        }
         self.trace_finish(cell, &mut review_trace, trace_error.as_deref())
             .await
             .map_err(|error| rt::Error::new(rt::ErrorCode::Unavailable, error.to_string()))?;
@@ -241,7 +301,10 @@ impl Engine {
             decision: ReviewDecision::Ask,
             reason: format!(
                 "Independent review unavailable: {}",
-                error.to_string().chars().take(512).collect::<String>()
+                review_error_reason(&error)
+                    .chars()
+                    .take(512)
+                    .collect::<String>()
             ),
             digest: digest.clone(),
         });
@@ -289,11 +352,99 @@ mod tests {
         assert_eq!(error.code, rt::ErrorCode::InvalidArgument);
     }
 
+    #[test]
+    fn review_requires_one_object_and_complete_wrappers() {
+        let verdict = r#"{"decision":"deny","reason":"Outside intent","digest":"review"}"#;
+        for valid in [
+            verdict.to_owned(),
+            format!("<think>one</think><think>two</think>\n```json\r\n{verdict}\r\n```"),
+        ] {
+            assert!(matches!(
+                parse_review_response(&valid).unwrap().decision,
+                ReviewDecision::Deny
+            ));
+        }
+        for invalid in [
+            r#"["deny","Outside intent","review"]"#.to_owned(),
+            format!("<think>outer<think>inner</think>{verdict}"),
+            format!("```json\n{verdict}```"),
+            format!("```json\n{verdict}\n``` trailing prose"),
+            format!("```json\n```json\n{verdict}\n```\n```"),
+            format!("```{verdict}\n{verdict}\n```"),
+            format!("```json\n{verdict} {verdict}\n```"),
+            verdict.replace(
+                r#""decision":"deny""#,
+                r#""decision":"ask","decision":"deny""#,
+            ),
+        ] {
+            assert!(parse_review_response(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    async fn review_fixture(
+        reviewer: Arc<dyn crate::model::Model>,
+        solve_started: &tokio::sync::Notify,
+        calls: usize,
+    ) -> (
+        tempfile::TempDir,
+        Arc<Engine>,
+        Arc<Cell>,
+        Arc<crate::goals::Budget>,
+    ) {
+        use areal_protocol::desktop::{EffectiveConfig, PermissionPreset};
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), reviewer.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text("Build the popup picture book")],
+            )
+            .await
+            .unwrap();
+        solve_started.notified().await;
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let goal = serde_json::from_value(json!({
+            "id":id(),"threadId":thread.id,"objective":"review","status":"active",
+            "usage":areal_protocol::goals::GoalUsage::default(),"settling":false,
+            "waitingForInput":false,"waitingForCapacity":false,"unreportedTurns":0
+        }))
+        .unwrap();
+        let budget = crate::goals::Budget::open(dir.path(), &goal).unwrap();
+        budget.configure(None, true);
+        {
+            let mut state = cell.state.lock().await;
+            // 基础求解已持有独立模型；此账本只记录被测权限请求。
+            state.active.as_mut().unwrap().model = budget.wrap(reviewer);
+            let mut config = EffectiveConfig::default();
+            config.options.permission_preset = Some(PermissionPreset::AutoReview);
+            let turn = state.thread.turns.last_mut().unwrap();
+            turn.configuration = Some(config);
+            for index in 0..calls {
+                turn.items.push(
+                    serde_json::from_value(json!({
+                        "type":"dynamicToolCall",
+                        "id":format!("item-{index}"),
+                        "callId":format!("call-{index}"),
+                        "tool":"fs_list",
+                        "arguments":{"path":"/external"},
+                        "status":"inProgress",
+                        "success":null,
+                        "contentItems":null,
+                        "execution":{"runtimeEpoch":"epoch","scopeId":"scope","operationId":format!("op-{index}"),"outcome":"running"}
+                    }))
+                    .unwrap(),
+                );
+            }
+        }
+        (dir, engine, cell, budget)
+    }
+
     #[tokio::test]
     async fn reviewer_accepts_fenced_or_thought_prefixed_verdict_with_thinking_headroom_and_fails_closed_on_ambiguity()
      {
         use crate::model::{Model, ModelStream};
-        use areal_protocol::desktop::{EffectiveConfig, PermissionPreset};
         use std::sync::Mutex;
 
         #[derive(Clone)]
@@ -417,51 +568,8 @@ mod tests {
             observed_caps: Mutex::new(Vec::new()),
             solve_started: Default::default(),
         });
-        let dir = tempfile::tempdir().unwrap();
-        let engine = Engine::open(dir.path(), reviewer.clone(), Limits::default()).unwrap();
-        let thread = engine.create("/workspace".into()).await.unwrap();
-        engine
-            .start(
-                &thread.id,
-                vec![Input::text("Build the popup picture book")],
-            )
-            .await
-            .unwrap();
-        reviewer.solve_started.notified().await;
-        let cell = engine.cell(&thread.id).await.unwrap();
-        let goal = serde_json::from_value(json!({
-            "id":id(),"threadId":thread.id,"objective":"review","status":"active",
-            "usage":areal_protocol::goals::GoalUsage::default(),"settling":false,
-            "waitingForInput":false,"waitingForCapacity":false,"unreportedTurns":0
-        }))
-        .unwrap();
-        let budget = crate::goals::Budget::open(dir.path(), &goal).unwrap();
-        budget.configure(None, true);
-        {
-            let mut state = cell.state.lock().await;
-            // 基础求解已持有独立模型；此账本只记录被测权限请求。
-            state.active.as_mut().unwrap().model = budget.wrap(reviewer.clone());
-            let mut config = EffectiveConfig::default();
-            config.options.permission_preset = Some(PermissionPreset::AutoReview);
-            let turn = state.thread.turns.last_mut().unwrap();
-            turn.configuration = Some(config);
-            for index in 0..cases.len() {
-                turn.items.push(
-                    serde_json::from_value(json!({
-                        "type":"dynamicToolCall",
-                        "id":format!("item-{index}"),
-                        "callId":format!("call-{index}"),
-                        "tool":"fs_list",
-                        "arguments":{"path":"/external"},
-                        "status":"inProgress",
-                        "success":null,
-                        "contentItems":null,
-                        "execution":{"runtimeEpoch":"epoch","scopeId":"scope","operationId":format!("op-{index}"),"outcome":"running"}
-                    }))
-                    .unwrap(),
-                );
-            }
-        }
+        let (_dir, engine, cell, budget) =
+            review_fixture(reviewer.clone(), &reviewer.solve_started, cases.len()).await;
         let cancel = CancellationToken::new();
         let mut settled = 0u64;
         for (index, case) in cases.iter().enumerate() {
@@ -528,5 +636,224 @@ mod tests {
             "permission review must reserve thinking headroom: {caps:?}"
         );
         engine.shutdown().await;
+    }
+
+    struct StreamReviewer {
+        solve_started: tokio::sync::Notify,
+        opened: tokio::sync::Notify,
+        stream: std::sync::Mutex<Option<crate::model::ModelStream>>,
+    }
+    impl StreamReviewer {
+        fn new(stream: crate::model::ModelStream) -> Arc<Self> {
+            Arc::new(Self {
+                solve_started: Default::default(),
+                opened: Default::default(),
+                stream: std::sync::Mutex::new(Some(stream)),
+            })
+        }
+    }
+    #[async_trait::async_trait]
+    impl crate::model::Model for StreamReviewer {
+        fn name(&self) -> &str {
+            "stream-review"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<crate::model::ModelStream> {
+            self.solve_started.notify_one();
+            Ok(Box::pin(futures_util::stream::pending()))
+        }
+        async fn chat_with_limits(
+            &self,
+            messages: Vec<Message>,
+            tools: Vec<Value>,
+            purpose: RequestPurpose,
+            _: ToolCallLimits,
+            _: Option<u64>,
+        ) -> anyhow::Result<crate::model::ModelStream> {
+            if purpose != RequestPurpose::PermissionReview {
+                return self.stream(messages).await;
+            }
+            assert!(tools.is_empty());
+            self.opened.notify_one();
+            Ok(self.stream.lock().unwrap().take().unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn always_ready_rejected_review_honors_cancel_and_deadline_without_settling_an_unread_tail()
+     {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::task::Poll;
+        for interrupt in [true, false] {
+            let draining = Arc::new(tokio::sync::Notify::new());
+            let tail_read = Arc::new(AtomicBool::new(false));
+            let model = StreamReviewer::new(Box::pin(futures_util::stream::poll_fn({
+                let draining = draining.clone();
+                let tail_read = tail_read.clone();
+                let mut polled = 0;
+                move |_| {
+                    polled += 1;
+                    // 有限夹具：不让出便直接读到尾包，无需运行无限流。
+                    let event = match polled {
+                        1 => ModelEvent::text("x".repeat(4097)),
+                        2 => {
+                            draining.notify_one();
+                            ModelEvent::Activity
+                        }
+                        3..4096 => ModelEvent::Activity,
+                        4096 => {
+                            tail_read.store(true, Ordering::SeqCst);
+                            ModelEvent::Usage(areal_protocol::ModelUsage {
+                                input_tokens: 7,
+                                output_tokens: 3,
+                                cached_input_tokens: 1,
+                            })
+                        }
+                        _ => return Poll::Ready(None),
+                    };
+                    Poll::Ready(Some(Ok(event)))
+                }
+            })));
+            let (_dir, engine, cell, budget) =
+                review_fixture(model.clone(), &model.solve_started, 1).await;
+            let cancel = CancellationToken::new();
+            let args = json!({"path":"/external"});
+            let review = engine.review_permission(&cell, "call-0", "fs_list", &args, None, &cancel);
+            tokio::pin!(review);
+            tokio::select! { biased;
+                _ = draining.notified() => {},
+                _ = &mut review => panic!("review finished before the ready-stream controller could run"),
+            }
+            if interrupt {
+                cancel.cancel();
+                assert!(
+                    matches!(review.await, Err(error) if error.code == rt::ErrorCode::ScopeClosed)
+                );
+            } else {
+                // 准入与持久化先使用真实时钟；只推进已在途审查的原始总时限。
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(21)).await;
+                assert!(matches!(review.await.unwrap(), ReviewDecision::Ask));
+                tokio::time::resume();
+                let state = cell.state.lock().await;
+                let turn = state.thread.turns.last().unwrap();
+                let item = turn
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::DynamicToolCall {
+                            call_id, execution, ..
+                        } if call_id == "call-0" => execution.permission_review.as_ref(),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(item["reason"].as_str().unwrap().contains("timed out"));
+            }
+            assert!(!tail_read.load(Ordering::SeqCst));
+            let actual = budget.usage();
+            assert_eq!((actual.unknown_requests, actual.tokens_used), (1, 0));
+            assert!(!actual.accounting_complete && actual.reserved_tokens > 0);
+            let turn_usage = cell
+                .state
+                .lock()
+                .await
+                .thread
+                .turns
+                .last()
+                .unwrap()
+                .usage
+                .clone()
+                .unwrap_or_default();
+            assert_eq!(turn_usage, areal_protocol::ModelUsage::default());
+            engine.shutdown().await;
+        }
+    }
+    #[tokio::test]
+    async fn observed_review_usage_survives_cancellation_and_only_updates_its_original_turn() {
+        use areal_protocol::ModelUsage;
+        use tokio::sync::Notify;
+
+        for usage in [
+            ModelUsage::default(),
+            ModelUsage {
+                input_tokens: 7,
+                output_tokens: 3,
+                cached_input_tokens: 1,
+            },
+        ] {
+            let release = Arc::new(Notify::new());
+            let observed = Arc::new(Notify::new());
+            let model = StreamReviewer::new(Box::pin(
+                futures_util::stream::once({
+                    let release = release.clone();
+                    let observed = observed.clone();
+                    let usage = usage.clone();
+                    async move {
+                        release.notified().await;
+                        observed.notify_one();
+                        Ok(ModelEvent::Usage(usage))
+                    }
+                })
+                .chain(futures_util::stream::pending()),
+            ));
+            let (_dir, engine, cell, budget) =
+                review_fixture(model.clone(), &model.solve_started, 1).await;
+            let cancel = CancellationToken::new();
+            let args = json!({"path":"/external"});
+            let review = engine.review_permission(&cell, "call-0", "fs_list", &args, None, &cancel);
+            tokio::pin!(review);
+            tokio::select! { biased;
+                _=model.opened.notified()=>{},
+                _=&mut review=>panic!("review finished before its gated usage event"),
+            }
+            let mut state = cell.state.lock().await;
+            let mut successor = state.thread.turns.last().unwrap().clone();
+            let owner = successor.id.clone();
+            successor.id = id();
+            successor.items.clear();
+            successor.trace.activities.clear();
+            successor.usage = None;
+            state.thread.turns.push(successor);
+            // 此时实时 trace 写入拿不到锁；先让模型和 Goal 观察 Usage，再中断这条尚无终态的流。
+            release.notify_one();
+            tokio::select! { biased;
+                _=observed.notified()=>{},
+                _=&mut review=>panic!("review finished before the cancellation fence"),
+            }
+            cancel.cancel();
+            drop(state);
+            assert!(matches!(review.await,Err(e) if e.code==rt::ErrorCode::ScopeClosed));
+            let saved = engine
+                .store
+                .read_thread_snapshot_sync(&cell.id, 1024 * 1024, true)
+                .unwrap();
+            let original = saved.turns.iter().find(|t| t.id == owner).unwrap();
+            assert_eq!(original.usage.as_ref(), Some(&usage));
+            let activity = original
+                .trace
+                .activities
+                .iter()
+                .find(|a| a.kind == "model" && a.call_id.as_deref() == Some("call-0"))
+                .unwrap();
+            assert_eq!(activity.usage.as_ref(), Some(&usage));
+            assert!(saved.turns.last().unwrap().usage.is_none());
+            let goal = budget.usage();
+            assert_eq!(
+                (
+                    goal.input_tokens,
+                    goal.output_tokens,
+                    goal.cached_input_tokens
+                ),
+                (
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cached_input_tokens
+                )
+            );
+            assert!(
+                !goal.accounting_complete && goal.unknown_requests == 1 && goal.reserved_tokens > 0
+            );
+            cell.state.lock().await.thread.turns.pop();
+            engine.shutdown().await;
+        }
     }
 }

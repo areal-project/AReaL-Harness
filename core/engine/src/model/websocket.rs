@@ -202,7 +202,8 @@ impl HttpModel {
             decoder: Decoder::Responses(ResponsesDecoder::with_retain_limit(
                 limits,
                 response_limit,
-            )),
+            ))
+            .for_purpose(purpose),
             queue: VecDeque::new(),
             complete: false,
             failed: false,
@@ -435,6 +436,13 @@ mod tests {
                     let mut request:Value=serde_json::from_str(&text).unwrap();request["connection"]=json!(connection);request["sessionHeader"]=json!(headers.get("session-id").and_then(|h|h.to_str().ok()));tx.send(request.clone()).unwrap();
                     if request["model"]=="hang" { while socket.recv().await.is_some() {} return; }
                     if request["model"]=="disconnect" { return; }
+                    if request["model"]=="review-fixture" && request["input"].to_string().contains("inspect fixture") {
+                        let item = json!({"type":"function_call","id":"item","call_id":"unused","name":"unused","arguments":"{}"});
+                        for event in [json!({"type":"response.output_item.done","item":item}),json!({"type":"response.completed","response":{"status":"completed","output":[item],"usage":{"input_tokens":7,"output_tokens":3}}})] {
+                            socket.send(axum::extract::ws::Message::Text(event.to_string().into())).await.unwrap();
+                        }
+                        continue;
+                    }
                     if request["model"]=="incomplete" {
                         socket.send(axum::extract::ws::Message::Text(json!({"type":"response.incomplete","response":{"id":"resp_partial","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":9,"output_tokens":2}}}).to_string().into())).await.unwrap();continue;
                     }
@@ -478,6 +486,55 @@ mod tests {
                 ..Default::default()
             })
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn rejected_review_websocket_settles_usage_without_creating_a_solve_continuation() {
+        let (endpoint, mut requests, connections, server) = fixture().await;
+        let model = model(endpoint, "review-fixture");
+        let owner = ("thread", "turn");
+        let events = REQUEST_OWNER
+            .scope((owner.0.into(), owner.1.into()), async {
+                model
+                    .chat_for(
+                        vec![Message::text("user", "inspect fixture")],
+                        vec![],
+                        RequestPurpose::PermissionReview,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(
+            events
+                .last()
+                .unwrap()
+                .as_ref()
+                .unwrap_err()
+                .is::<FinalUsageError>()
+        );
+        assert_eq!(events.iter().filter(|e| matches!(e, Ok(ModelEvent::Usage(u)) if (u.input_tokens, u.output_tokens) == (7, 3))).count(), 1);
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            Ok(ModelEvent::ToolCall(_) | ModelEvent::ProviderContext(_))
+        )));
+        assert!(requests.recv().await.unwrap().get("tools").is_none());
+        assert!(!model.has_cached_response(owner.0, owner.1).await);
+        let solve = run(&model, owner, vec![Message::text("user", "next task")]).await;
+        assert!(solve.iter().all(Result::is_ok));
+        assert!(
+            requests
+                .recv()
+                .await
+                .unwrap()
+                .get("previous_response_id")
+                .is_none()
+        );
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+        server.abort();
+        let _ = server.await;
     }
 
     #[tokio::test]

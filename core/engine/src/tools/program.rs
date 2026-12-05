@@ -13,6 +13,43 @@ const MAX_CODE: usize = 64 * 1024;
 const MAX_TEXT: usize = 1024 * 1024;
 const RECEIPT_RESERVE: usize = 96 * 1024;
 
+#[derive(Clone, Default)]
+pub(super) struct CallBudget(Arc<std::sync::atomic::AtomicUsize>);
+
+impl CallBudget {
+    fn limit_error() -> rt::Error {
+        error(
+            rt::ErrorCode::ResourceExhausted,
+            "program native call limit exhausted",
+        )
+    }
+    pub(super) fn reserve(&self, count: usize) -> rt::Result<()> {
+        self.reserve_with_room(count, count)
+    }
+    fn reserve_with_room(&self, charge: usize, needed: usize) -> rt::Result<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        debug_assert!(charge <= needed);
+        // 整批只有一个准入点；首次超限后不再受理同一程序的后续请求。
+        let previous = self.0.fetch_update(Relaxed, Relaxed, |used| {
+            (used <= MAX_CALLS).then(|| {
+                if needed <= MAX_CALLS - used {
+                    used + charge
+                } else {
+                    MAX_CALLS + 1
+                }
+            })
+        });
+        if previous.is_ok_and(|used| needed <= MAX_CALLS - used) {
+            Ok(())
+        } else {
+            Err(Self::limit_error())
+        }
+    }
+    fn exceeded(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) > MAX_CALLS
+    }
+}
+
 pub(super) fn definition() -> areal_protocol::ToolDefinition {
     areal_protocol::ToolDefinition {
         name: "tool_program".into(),
@@ -388,7 +425,10 @@ impl Engine {
             });
             let mut fatal = None;
             let mut executed = 0;
-            let mut reserved_calls = 0usize;
+            let budget = invocation
+                .program_budget
+                .as_ref()
+                .expect("program owns its call budget");
             let mut output = js::Output::default();
             loop {
                 let request = tokio::select! {
@@ -410,7 +450,7 @@ impl Engine {
                             arguments,
                             &cancel,
                             deadline,
-                            (&mut remaining, &mut reserved_calls),
+                            (&mut remaining, budget),
                         )
                         .await;
                     match value {
@@ -431,13 +471,9 @@ impl Engine {
                     }
                     continue;
                 }
-                // 批量入口的叶子也计入程序上限，不能通过容器扩大执行预算。
-                let work = 1 + if name == "edit_files" {
-                    arguments["files"].as_array().map_or(0, Vec::len)
-                } else {
-                    0
-                };
-                if !allowed.contains(&name) || reserved_calls.saturating_add(work) > MAX_CALLS {
+                // 文件批次至少含一项；连一项都放不下时不启动父 hook。实际叶子数在改写、校验后预留。
+                let minimum = if name == "edit_files" { 2 } else { 1 };
+                if !allowed.contains(&name) || budget.reserve_with_room(1, minimum).is_err() {
                     fatal = Some(error(
                         rt::ErrorCode::ResourceExhausted,
                         "program tool is unavailable or call limit exhausted",
@@ -445,7 +481,6 @@ impl Engine {
                     let _ = reply.send(Err("program dispatch stopped".into()));
                     break;
                 }
-                reserved_calls += work;
                 let call = ToolCall {
                     id: id(),
                     name,
@@ -474,6 +509,10 @@ impl Engine {
                         rt::ErrorCode::ScopeClosed,
                         "program child cancelled; effects retained",
                     ));
+                    break;
+                }
+                if budget.exceeded() {
+                    fatal = Some(CallBudget::limit_error());
                     break;
                 }
                 if reply.send(Ok(value)).is_err() {
@@ -560,6 +599,31 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_batches_cannot_split_the_last_program_reservation() {
+        let budget = CallBudget::default();
+        budget.reserve(MAX_CALLS - 3).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let result = std::thread::scope(|threads| {
+            let acquire = || {
+                start.wait();
+                budget.reserve(2).is_ok()
+            };
+            let a = threads.spawn(acquire);
+            let b = threads.spawn(acquire);
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(result.into_iter().filter(|ok| *ok).count(), 1);
+        assert!(budget.reserve(1).is_err());
+        let no_room_for_edit = CallBudget::default();
+        no_room_for_edit.reserve(MAX_CALLS - 1).unwrap();
+        assert!(no_room_for_edit.reserve_with_room(1, 2).is_err());
+        let independent = CallBudget::default();
+        independent.reserve(MAX_CALLS).unwrap();
+        assert!(!independent.exceeded());
+        assert!(independent.reserve(1).is_err());
+    }
 
     #[test]
     fn empty_arguments_do_not_relax_native_schema_requirements() {

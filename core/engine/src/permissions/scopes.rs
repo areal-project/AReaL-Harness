@@ -21,6 +21,122 @@ struct AdditionalReadPermissions {
     justification: String,
 }
 
+pub(crate) struct RequestedScope {
+    permissions: rt::PermissionRequest,
+    origins: RootOrigins,
+}
+
+type InputRoot = (&'static str, usize);
+
+struct RootOrigins {
+    reads: Vec<Option<InputRoot>>,
+    writes: Vec<Option<InputRoot>>,
+}
+
+impl RequestedScope {
+    fn new(
+        mut permissions: rt::PermissionRequest,
+        requested: &mut AdditionalPermissions,
+        read_only: bool,
+    ) -> Self {
+        if let Some(reads) = permissions.read_roots.as_mut() {
+            reads.extend(
+                requested
+                    .read_roots
+                    .iter()
+                    .chain(&requested.write_roots)
+                    .cloned(),
+            );
+            reads.sort();
+            reads.dedup();
+        }
+        if read_only {
+            permissions.write_roots = Some(Vec::new());
+            permissions.network = rt::NetworkRequest::Deny;
+        } else if let Some(writes) = permissions.write_roots.as_mut() {
+            writes.extend(requested.write_roots.iter().cloned());
+            writes.sort();
+            writes.dedup();
+        }
+        // 写根也会并入读根；在修改申请顺序之前记录来源，同名根优先指向相应字段的首个输入。
+        let write = |root: &String| {
+            requested
+                .write_roots
+                .iter()
+                .position(|r| r == root)
+                .map(|i| ("writeRoots", i))
+        };
+        let origins = RootOrigins {
+            reads: permissions
+                .read_roots
+                .iter()
+                .flatten()
+                .map(|root| {
+                    requested
+                        .read_roots
+                        .iter()
+                        .position(|r| r == root)
+                        .map(|i| ("readRoots", i))
+                        .or_else(|| write(root))
+                })
+                .collect(),
+            writes: permissions
+                .write_roots
+                .iter()
+                .flatten()
+                .map(write)
+                .collect(),
+        };
+        requested
+            .read_roots
+            .extend(requested.write_roots.iter().cloned());
+        requested.read_roots.sort();
+        requested.read_roots.dedup();
+        requested.write_roots.sort();
+        requested.write_roots.dedup();
+        Self {
+            permissions,
+            origins,
+        }
+    }
+}
+
+impl RootOrigins {
+    fn explain(&self, mut error: rt::Error) -> rt::Error {
+        let Some(root) = error
+            .details
+            .as_mut()
+            .and_then(|d| d.get_mut("permissionRoot"))
+        else {
+            return error;
+        };
+        let (field, origins) = match root["field"].as_str() {
+            Some("readRoots") => ("readRoots", &self.reads),
+            Some("writeRoots") => ("writeRoots", &self.writes),
+            _ => {
+                *root = json!({"source":"unknown"});
+                return error;
+            }
+        };
+        match root["index"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| origins.get(i))
+        {
+            Some(Some((field, index))) => {
+                error.message = format!("permissionRequest.{field}[{index}]: {}", error.message);
+                *root = json!({"source":"permissionRequest","field":field,"index":index});
+            }
+            Some(None) => {
+                error.message = format!("inherited {field} directory: {}", error.message);
+                *root = json!({"source":"inherited","field":field});
+            }
+            None => *root = json!({"source":"unknown"}),
+        }
+        error
+    }
+}
+
 pub(crate) fn read_permission_tool(tool: &str) -> bool {
     matches!(
         tool,
@@ -241,7 +357,7 @@ impl Engine {
         cell: &Cell,
         tool: &str,
         arguments: &mut Value,
-    ) -> rt::Result<Option<rt::PermissionRequest>> {
+    ) -> rt::Result<Option<RequestedScope>> {
         let Some(value) = arguments.get("permissionRequest") else {
             return Ok(None);
         };
@@ -301,40 +417,26 @@ impl Engine {
             .runtime
             .as_ref()
             .ok_or_else(|| unknown("Runtime unavailable"))?;
-        for root in requested
-            .read_roots
-            .iter_mut()
-            .chain(requested.write_roots.iter_mut())
-        {
-            if root.is_empty() || root.len() > 4096 || root.contains('\0') {
-                return Err(invalid("invalid requested root"));
-            }
-            *root = crate::tools::resource_uri(root, runtime).map_err(invalid)?;
-            if root == "workspace://host" {
-                return Err(invalid("a permission request must name a bounded root"));
+        for (field, roots) in [
+            ("readRoots", &mut requested.read_roots),
+            ("writeRoots", &mut requested.write_roots),
+        ] {
+            for (index, root) in roots.iter_mut().enumerate() {
+                let invalid_root =
+                    |reason: &str| invalid(format!("permissionRequest.{field}[{index}]: {reason}"));
+                if root.is_empty() || root.len() > 4096 || root.contains('\0') {
+                    return Err(invalid_root("invalid requested root"));
+                }
+                *root = crate::tools::resource_uri(root, runtime)
+                    .map_err(|error| invalid_root(&error.to_string()))?;
+                if root == "workspace://host" {
+                    return Err(invalid_root(
+                        "a permission request must name a bounded root",
+                    ));
+                }
             }
         }
-        requested
-            .read_roots
-            .extend(requested.write_roots.iter().cloned());
-        requested.read_roots.sort();
-        requested.read_roots.dedup();
-        requested.write_roots.sort();
-        requested.write_roots.dedup();
         let mut permissions = self.active_permissions(cell).await.map_err(invalid)?;
-        if let Some(reads) = permissions.read_roots.as_mut() {
-            reads.extend(requested.read_roots.iter().cloned());
-            reads.sort();
-            reads.dedup();
-        }
-        if read_only {
-            permissions.write_roots = Some(Vec::new());
-            permissions.network = rt::NetworkRequest::Deny;
-        } else if let Some(writes) = permissions.write_roots.as_mut() {
-            writes.extend(requested.write_roots.iter().cloned());
-            writes.sort();
-            writes.dedup();
-        }
         if requested.network {
             let parent: rt::ScopeInfo = runtime
                 .client
@@ -348,13 +450,15 @@ impl Engine {
             }
             permissions.network = rt::NetworkRequest::Inherit;
         }
+        let scope = RequestedScope::new(permissions, &mut requested, read_only);
         let check: rt::ScopeCheck = runtime
             .client
             .call(
                 "scope.check",
-                json!({"parentScopeId":authority,"permissions":permissions}),
+                json!({"parentScopeId":authority,"permissions":scope.permissions}),
             )
-            .await?;
+            .await
+            .map_err(|error| scope.origins.explain(error))?;
         if !check.available {
             return Err(rt::Error::new(
                 rt::ErrorCode::Unsupported,
@@ -370,7 +474,7 @@ impl Engine {
         } else {
             serde_json::to_value(requested).map_err(invalid)?
         };
-        Ok(Some(permissions))
+        Ok(Some(scope))
     }
 
     pub(crate) async fn navigation_scope(
@@ -530,7 +634,7 @@ impl Engine {
         &self,
         cell: &Cell,
         call_id: &str,
-        permissions: rt::PermissionRequest,
+        request: RequestedScope,
     ) -> rt::Result<String> {
         let authority = cell
             .state
@@ -545,16 +649,87 @@ impl Engine {
             Some(call_id),
             "operation",
             authority,
-            permissions,
+            request.permissions,
             Default::default(),
         )
         .await
+        .map_err(|error| request.origins.explain(error))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_root_errors_refer_to_original_inputs_or_inherited_roots() {
+        let root = |name: &str| format!("workspace://repo/private-{name}");
+        let inherited = rt::PermissionRequest {
+            read_roots: Some(vec![root("a")]),
+            write_roots: Some(vec![root("a")]),
+            ..Default::default()
+        };
+        let mut requested = AdditionalPermissions {
+            read_roots: vec![root("z"), root("r"), root("r")],
+            write_roots: vec![root("z"), root("b")],
+            network: false,
+            justification: "Inspect selected directories".into(),
+        };
+        let scope = RequestedScope::new(inherited, &mut requested, false);
+        assert_eq!(
+            scope.permissions.read_roots.unwrap(),
+            ["a", "b", "r", "z"].map(root)
+        );
+        assert_eq!(
+            scope.permissions.write_roots.unwrap(),
+            ["a", "b", "z"].map(root)
+        );
+        for (field, index, label, expected) in [
+            (
+                "readRoots",
+                0,
+                "inherited readRoots directory",
+                json!({"field":"readRoots","source":"inherited"}),
+            ),
+            (
+                "readRoots",
+                1,
+                "permissionRequest.writeRoots[1]",
+                json!({"field":"writeRoots","index":1,"source":"permissionRequest"}),
+            ),
+            (
+                "readRoots",
+                2,
+                "permissionRequest.readRoots[1]",
+                json!({"field":"readRoots","index":1,"source":"permissionRequest"}),
+            ),
+            (
+                "readRoots",
+                3,
+                "permissionRequest.readRoots[0]",
+                json!({"field":"readRoots","index":0,"source":"permissionRequest"}),
+            ),
+            (
+                "writeRoots",
+                2,
+                "permissionRequest.writeRoots[0]",
+                json!({"field":"writeRoots","index":0,"source":"permissionRequest"}),
+            ),
+        ] {
+            let error = scope.origins.explain(rt::Error {
+                code: rt::ErrorCode::NotFound,
+                message: "use an existing parent directory".into(),
+                details: Some(json!({"permissionRoot":{"field":field,"index":index}})),
+            });
+            assert_eq!(error.code, rt::ErrorCode::NotFound);
+            assert_eq!(
+                error.message,
+                format!("{label}: use an existing parent directory")
+            );
+            assert_eq!(error.details.as_ref().unwrap()["permissionRoot"], expected);
+            assert!(!serde_json::to_string(&error).unwrap().contains("private-"));
+        }
+    }
 
     #[test]
     fn read_permission_admission_rejects_write_and_network_fields() {

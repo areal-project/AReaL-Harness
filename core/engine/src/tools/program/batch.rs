@@ -15,9 +15,9 @@ impl Engine {
         arguments: Value,
         cancel: &CancellationToken,
         deadline: Instant,
-        budget: (&mut usize, &mut usize),
+        budget: (&mut usize, &CallBudget),
     ) -> rt::Result<Vec<Value>> {
-        let (remaining, reserved_calls) = budget;
+        let (remaining, calls) = budget;
         let reads: Vec<Read> = serde_json::from_value(arguments).map_err(|_| {
             error(
                 rt::ErrorCode::InvalidArgument,
@@ -30,12 +30,7 @@ impl Engine {
                 "readBatch requires at least one read",
             ));
         }
-        if reserved_calls.saturating_add(reads.len()) > MAX_CALLS {
-            return Err(error(
-                rt::ErrorCode::ResourceExhausted,
-                "readBatch exceeds native call budget",
-            ));
-        }
+        calls.reserve(reads.len())?;
         let registry = invocation.cell.bindings.read().await.registry.clone();
         let mut groups: Vec<Vec<ToolCall>> = Vec::new();
         let mut previous_parallel = false;
@@ -65,7 +60,6 @@ impl Engine {
             previous_parallel = parallel;
         }
         let count = groups.iter().map(Vec::len).sum::<usize>();
-        *reserved_calls += count;
         let mut results = Vec::with_capacity(count);
         for calls in groups {
             results.extend(

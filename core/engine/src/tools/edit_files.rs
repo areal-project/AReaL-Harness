@@ -137,6 +137,15 @@ impl Engine {
                 });
             }
             drop(bindings);
+            if let Some(budget) = &invocation.program_budget
+                && let Err(error) = budget.reserve(calls.len())
+            {
+                // 失败 hook 或中途重启也应读到同一批次逐文件的 NOT_RUN 回执。
+                let mut result = json!({"error":error});
+                self.edit_files_failure_receipt(invocation.cell, invocation.call, &mut result)
+                    .await;
+                return Ok((false, result));
+            }
             let cancel = invocation.cancel.child_token();
             let deadline = Instant::now() + Duration::from_secs(600);
             let mut remaining = invocation.remaining_output.saturating_sub(96 * 1024);

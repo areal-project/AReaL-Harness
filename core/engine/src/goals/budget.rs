@@ -421,6 +421,7 @@ impl Budget {
             budget: self.clone(),
             key,
             complete: false,
+            partial_usage: Arc::default(),
         };
         self.save(gate).await?;
         Ok((guard, cap))
@@ -465,6 +466,7 @@ struct Guard {
     budget: Arc<Budget>,
     key: String,
     complete: bool,
+    partial_usage: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Guard {
     fn record_failure(&self, error: &anyhow::Error) {
@@ -488,7 +490,11 @@ impl Drop for Guard {
         let mut d = self.budget.data.lock().unwrap();
         if let Some(r) = d.journal.requests.get_mut(&self.key) {
             r.settled = true;
-            r.unknown = !self.complete || r.usage.is_none();
+            r.unknown = !self.complete
+                || r.usage.is_none()
+                || self
+                    .partial_usage
+                    .load(std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
@@ -626,7 +632,7 @@ impl Model for MeteredModel {
         };
         let inner = model::GOAL_REQUEST
             .scope(
-                (),
+                guard.partial_usage.clone(),
                 self.inner
                     .chat_with_limits(messages, tools, purpose, limits, cap),
             )
@@ -661,6 +667,65 @@ mod tests {
         budget
     }
     struct Known;
+    #[tokio::test]
+    async fn review_text_and_final_usage_are_independent_on_clean_chat_eof() {
+        use axum::{Json, Router, routing::post};
+        let app = Router::new().route(
+            "/",
+            post(|Json(body): Json<Value>| async move {
+                let verdict =
+                    r#"{"decision":"deny","reason":"outside request","digest":"fixture"}"#;
+                let usage = json!({"prompt_tokens":7,"completion_tokens":3});
+                let first =
+                    json!({"choices":[{"index":0,"delta":{"content":verdict}}],"usage":usage});
+                let mut last = json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+                if body["model"] == "final" {
+                    last["usage"] = usage;
+                }
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {first}\n\ndata: {last}\n\ndata: [DONE]\n\n"),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for terminal in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let budget = fixture(dir.path(), 10000);
+            let model = budget.wrap(Arc::new(
+                model::HttpModel::new(
+                    endpoint.clone(),
+                    if terminal { "final" } else { "partial" }.into(),
+                    None,
+                )
+                .unwrap(),
+            ));
+            let stream = model
+                .chat_limited(
+                    vec![Message::text("user", "review")],
+                    vec![],
+                    RequestPurpose::PermissionReview,
+                    Some(128),
+                )
+                .await
+                .unwrap();
+            let events = tokio::spawn(async move { stream.collect::<Vec<_>>().await })
+                .await
+                .unwrap();
+            assert!(events.iter().all(anyhow::Result::is_ok));
+            assert!(events.iter().any(|e| matches!(e, Ok(ModelEvent::TextDelta(text)) if serde_json::from_str::<Value>(text).unwrap()["decision"] == "deny")));
+            let used = budget.usage();
+            assert_eq!((used.input_tokens, used.output_tokens), (7, 3));
+            assert_eq!(used.accounting_complete, terminal);
+            assert_eq!(used.unknown_requests, u64::from(!terminal));
+            assert_eq!(used.reserved_tokens == 0, terminal);
+        }
+        server.abort();
+        let _ = server.await;
+    }
+
     #[tokio::test]
     async fn child_failure_survives_shared_guard_and_journal_reload() {
         let dir = tempfile::tempdir().unwrap();
