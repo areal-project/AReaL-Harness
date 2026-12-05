@@ -1956,3 +1956,38 @@ fn review_configuration_defaults_and_validates_a_catalog_reference() {
         assert_eq!(failure(&i).kind, ConfigErrorKind::InvalidValue);
     }
 }
+
+#[test]
+fn soft_context_trigger_requires_a_lower_target_and_input_headroom() {
+    let root = tempfile::tempdir().unwrap();
+    let mut input = inputs(root.path());
+    let defaults = load_config(&input).unwrap();
+    assert_eq!(
+        (
+            defaults.context_soft_trigger_tokens,
+            defaults.context_soft_target_tokens
+        ),
+        (0, 0)
+    );
+    for (target, trigger, valid) in [
+        (64000, 96000, true),
+        (0, 96000, false),
+        (96000, 96000, false),
+        (64000, 100000, false),
+    ] {
+        write(
+            &mut input,
+            &format!(
+                "schema_version=2\n[model]\nmax_output_tokens=10000\n[limits]\ncontext_window_tokens=110000\ncontext_output_reserve_tokens=10000\n[context]\nsoft_trigger_tokens={trigger}\nsoft_target_tokens={target}"
+            ),
+        );
+        let config = load_config(&input);
+        if valid {
+            let config = config.unwrap();
+            assert_eq!(config.context_soft_target_tokens, target);
+            assert_eq!(config.context_soft_trigger_tokens, trigger);
+        } else {
+            assert_eq!(config.err().unwrap().kind, ConfigErrorKind::InvalidValue);
+        }
+    }
+}

@@ -44,6 +44,8 @@ pub(crate) struct ContextBudget {
     pub reserve: usize,
     pub input_limit: usize,
     pub target: usize,
+    pub soft_trigger: usize,
+    pub soft_target: usize,
 }
 
 impl ContextBudget {
@@ -70,7 +72,19 @@ impl ContextBudget {
             window == 0 || target < input_limit,
             "compaction target must be below the selected model input limit"
         );
+        let soft_trigger = limits.context_soft_trigger_tokens;
+        let soft_target = limits.context_soft_target_tokens;
+        anyhow::ensure!(
+            areal_config::valid_soft_context_budget(
+                soft_trigger,
+                soft_target,
+                (window > 0).then_some(input_limit)
+            ),
+            "soft context budgets require 0 < target < trigger below the selected model input limit"
+        );
         Ok(Self {
+            soft_trigger,
+            soft_target,
             window,
             reserve,
             input_limit,
@@ -1214,11 +1228,38 @@ impl Engine {
             && self.limits.context_auto_compaction
             && serde_json::to_vec(&snapshot.turns)?.len()
                 > budget.window.saturating_mul(8).max(1024 * 1024);
-        self.store.save_audit(json!({"kind":"contextCompactionDecision","threadId":snapshot.id,"rawEstimatedInputTokens":raw_estimate,"calibratedEstimatedInputTokens":estimated_tokens,"outputReserveTokens":budget.reserve,"tokenTrigger":token_trigger,"byteTrigger":byte_trigger,"storageTrigger":storage_trigger,"manual":force,"enabled":self.limits.context_compaction_enabled})).await?;
+        let soft_trigger = budget.soft_trigger > 0
+            && current_request.is_some()
+            && !force
+            && !token_trigger
+            && !byte_trigger
+            && self.limits.context_compaction_enabled
+            && self.limits.context_auto_compaction
+            && estimated_tokens >= budget.soft_trigger;
+        let retry_at = cell.soft_compaction_retry_tokens.load(Ordering::Relaxed);
+        let cooling_down = soft_trigger && estimated_tokens < retry_at;
+        let soft = soft_trigger && !cooling_down;
+        let min_saving =
+            (budget.soft_trigger.saturating_sub(budget.soft_target) / 4).clamp(256, 4096);
+        if soft {
+            budget.target = budget.soft_target;
+            // 无切点和无效摘要同样进入冷却；请求明显增长或回落到触发线下时重新评估。
+            cell.soft_compaction_retry_tokens.store(
+                estimated_tokens.saturating_add(min_saving),
+                Ordering::Relaxed,
+            );
+        } else if retry_at > 0
+            && current_request.is_some()
+            && estimated_tokens < budget.soft_trigger
+        {
+            cell.soft_compaction_retry_tokens
+                .store(0, Ordering::Relaxed);
+        }
+        self.store.save_audit(json!({"kind":"contextCompactionDecision","threadId":snapshot.id,"rawEstimatedInputTokens":raw_estimate,"calibratedEstimatedInputTokens":estimated_tokens,"outputReserveTokens":budget.reserve,"tokenTrigger":token_trigger,"byteTrigger":byte_trigger,"softTrigger":soft_trigger,"softCooldown":cooling_down,"storageTrigger":storage_trigger,"manual":force,"enabled":self.limits.context_compaction_enabled})).await?;
         let effective_ceiling_tokens = ceiling
             .and_then(|c| c.max_input_tokens)
             .map(|_| budget.input_limit);
-        if !force && !byte_trigger && !token_trigger && !storage_trigger {
+        if !force && !byte_trigger && !token_trigger && !storage_trigger && !soft {
             return Ok(effective_ceiling_tokens);
         }
         if !self.limits.context_compaction_enabled {
@@ -1240,7 +1281,7 @@ impl Engine {
         }
 
         // 热记录滚动不是模型压缩。保留上一次语义检查点和当前已发送的模型前缀。
-        if storage_trigger && !force && !token_trigger && !byte_trigger {
+        if storage_trigger && !soft && !force && !token_trigger && !byte_trigger {
             let mut state = cell.state.lock().await;
             let pending = state.active.as_ref().map(|a| &a.pending_skill_loads);
             let workspace_receipt = workspace::pending_workspace_receipt(&state);
@@ -1419,7 +1460,16 @@ impl Engine {
         });
         let mut best_saving = 0;
         let mut planner = ContextPlan {
-            budget,
+            // 软压缩须为求解释放指定空间；可选历史只能使用软目标内的余量。
+            budget: if soft {
+                ContextBudget {
+                    window: budget.window.max(budget.target),
+                    input_limit: budget.target,
+                    ..budget
+                }
+            } else {
+                budget
+            },
             overhead_tokens,
             byte_target,
             store: &self.store,
@@ -1485,7 +1535,8 @@ impl Engine {
         {
             candidates.push(trailing_cut);
         }
-        if ceiling.and_then(|c| c.max_input_tokens).is_some()
+        if !soft
+            && ceiling.and_then(|c| c.max_input_tokens).is_some()
             && let Some(&max_cut) = candidates.last()
         {
             let (_, min_projected, _) =
@@ -1505,9 +1556,15 @@ impl Engine {
             if budget.window > 0 && projected_tokens > budget.input_limit {
                 continue;
             }
+            if soft
+                && (projected_tokens.saturating_add(64) > budget.target
+                    || raw_estimate.saturating_sub(projected_tokens) < min_saving)
+            {
+                continue;
+            }
             let saving = before_bytes.saturating_sub(projected_bytes);
             if saving < 1024 {
-                if storage_trigger && Some(*cut) == deepest.map(|v| v.0) {
+                if storage_trigger && !soft && Some(*cut) == deepest.map(|v| v.0) {
                     selected = Some((*cut, 1024, 1024));
                 }
                 continue;
@@ -1518,7 +1575,12 @@ impl Engine {
             }
             // 预留摘要空间，并要求释放足够余量；达不到目标时选择最大净缩减。
             // 8000 字节是生成建议；空间允许时保留有效长摘要，避免丢失整合接口。
-            let token_headroom_bytes = if budget.window > 0 {
+            let token_headroom_bytes = if soft {
+                budget
+                    .target
+                    .saturating_sub(projected_tokens)
+                    .saturating_mul(3)
+            } else if budget.window > 0 {
                 budget
                     .input_limit
                     .saturating_sub(projected_tokens)
@@ -1633,7 +1695,7 @@ impl Engine {
             let started = tokio::time::Instant::now();
             let mut usage = areal_protocol::ModelUsage::default();
             let mut accepted = None;
-            let storage_only = storage_trigger && !token_trigger && !byte_trigger && !force;
+            let storage_only = storage_trigger && !soft && !token_trigger && !byte_trigger && !force;
             let mut attempt = 0;
             let mut network_retries: usize = 0;
             let mut truncation_retry = false;
@@ -1835,6 +1897,9 @@ impl Engine {
                     let diagnostic = format!("{blocker}: {error}");
                     return Err(error.context(diagnostic));
                 }
+                if soft {
+                    return Err(error.context(CompactionFailure("optional summary request failed")));
+                }
                 let decision = retry_state.decide(self.limits.watchdog_disable, self.limits.network_retry_mode, &error, network_retries, progressed);
                 if let watchdog::RetryDecision::Backoff(delay) = decision {
                     network_retries = network_retries.saturating_add(1);
@@ -1972,6 +2037,9 @@ impl Engine {
             let after_history = crate::history::history_for(pages.apply(&candidate).as_ref(), &self.store, model.as_ref())?;
             let after_bytes = message_bytes(&after_history);
             let after_tokens = estimate_tokens(&after_history) + overhead_tokens;
+            if soft {
+                anyhow::ensure!(after_tokens <= budget.target && raw_estimate.saturating_sub(after_tokens) >= min_saving, CompactionFailure("optional summary missed its saving target"));
+            }
             let steered_during_summary = current_items.len() > items.len() && state.active.is_some();
             if budget.window > 0
                 && after_tokens > budget.input_limit
@@ -1984,7 +2052,7 @@ impl Engine {
                     || (storage_trigger && (budget.window == 0 || after_tokens < budget.input_limit)),
                 CompactionFailure("candidate did not reduce input size")
             );
-            let metrics = json!({"threadId":state.thread.id,"beforeBytes":commit_before_bytes,"summaryInputBytes":before_bytes,"afterBytes":after_bytes,"beforeEstimatedTokens":estimated_tokens,"afterEstimatedTokens":after_tokens,"targetTokens":budget.target,"targetMet":budget.target == 0 || after_tokens <= budget.target,"trigger":if force {"manual"} else if token_trigger {"tokens"} else if byte_trigger {"bytes"} else {"storage"},"wholeLatestRound":cut == items.len(),"summaryBytes":candidate.context_checkpoint.as_ref().map(|c|c.summary.len()),"generatedSummaryBytes":generated_summary_bytes,"summaryBudgetBytes":summary_budget,"degradationReason":degradation_reason,"retainedUserMessages":after_history.iter().filter(|m|m.role == "user").count(),"durationMs":started.elapsed().as_millis() as u64,"usage":usage});
+            let metrics = json!({"threadId":state.thread.id,"beforeBytes":commit_before_bytes,"summaryInputBytes":before_bytes,"afterBytes":after_bytes,"beforeEstimatedTokens":estimated_tokens,"afterEstimatedTokens":after_tokens,"targetTokens":budget.target,"targetMet":budget.target == 0 || after_tokens <= budget.target,"trigger":if force {"manual"} else if token_trigger {"tokens"} else if byte_trigger {"bytes"} else if soft {"soft"} else {"storage"},"wholeLatestRound":cut == items.len(),"summaryBytes":candidate.context_checkpoint.as_ref().map(|c|c.summary.len()),"generatedSummaryBytes":generated_summary_bytes,"summaryBudgetBytes":summary_budget,"degradationReason":degradation_reason,"retainedUserMessages":after_history.iter().filter(|m|m.role == "user").count(),"durationMs":started.elapsed().as_millis() as u64,"usage":usage});
             let mut audit = metrics.clone();
             audit["kind"] = json!("contextCompactionCandidate");
             audit["throughItemId"] = json!(candidate.context_checkpoint.as_ref().map(|c| &c.through_item_id));
@@ -2013,6 +2081,8 @@ impl Engine {
         )
         .await?;
         if result.is_ok() {
+            cell.soft_compaction_retry_tokens
+                .store(0, Ordering::Relaxed);
             let post = self
                 .plugin_hook_event(
                     cell,
@@ -2044,6 +2114,12 @@ impl Engine {
                 "code":"LLM_CONTEXT_COMPACTION_FAILED","reason":error.to_string(),
                 "checkpointPreserved":true,"windowTokens":budget.window,"outputReserveTokens":budget.reserve,
                 "inputLimitTokens":budget.input_limit,"beforeEstimatedTokens":estimated_tokens}));
+        }
+        if soft
+            && !cancel.is_cancelled()
+            && result.as_ref().is_err_and(|e| e.is::<CompactionFailure>())
+        {
+            return Ok(effective_ceiling_tokens);
         }
         result.map(|()| effective_ceiling_tokens)
     }

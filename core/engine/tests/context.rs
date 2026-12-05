@@ -730,6 +730,33 @@ impl Model for ScreenshotContinuityModel {
     }
 }
 
+fn assert_failed_summary_preserved_history(before: Value, mut after: Value) {
+    let last = before["turns"].as_array().unwrap().len() - 1;
+    for field in ["unmeasuredRequests", "missingUsageRequests"] {
+        let previous = &before["turns"][last]["generation"][field];
+        assert_eq!(
+            after["turns"][last]["generation"][field],
+            previous.as_u64().unwrap() + 1
+        );
+        after["turns"][last]["generation"][field] = previous.clone();
+    }
+    // 失败的手动压缩仍须留下两条终态轨迹；其余字段逐项保持原样。
+    let previous = before["turns"][last]["trace"]["activities"]
+        .as_array()
+        .unwrap();
+    let activities = after["turns"][last]["trace"]["activities"]
+        .as_array_mut()
+        .unwrap();
+    let added = activities.split_off(previous.len());
+    assert_eq!(added.len(), 2);
+    for (activity, kind) in added.iter().zip(["compaction", "model"]) {
+        assert_eq!(activity["kind"], kind);
+        assert_eq!(activity["status"], "failed");
+        assert!(activity["error"].is_string());
+    }
+    assert_eq!(before, after);
+}
+
 #[tokio::test]
 async fn screenshot_request_survives_failed_summary_then_successful_archival_and_restart() {
     let data = tempfile::tempdir().unwrap();
@@ -774,31 +801,8 @@ async fn screenshot_request_survives_failed_summary_then_successful_archival_and
         1,
         "HTTP 400 is not a summary validation retry"
     );
-    let mut after = serde_json::to_value(engine.read(&thread.id, true).await.unwrap()).unwrap();
-    let last = after["turns"].as_array().unwrap().len() - 1;
-    assert_eq!(
-        after["turns"][last]["generation"]["unmeasuredRequests"]
-            .as_u64()
-            .unwrap(),
-        before["turns"][last]["generation"]["unmeasuredRequests"]
-            .as_u64()
-            .unwrap()
-            + 1
-    );
-    assert_eq!(
-        after["turns"][last]["generation"]["missingUsageRequests"]
-            .as_u64()
-            .unwrap(),
-        before["turns"][last]["generation"]["missingUsageRequests"]
-            .as_u64()
-            .unwrap()
-            + 1
-    );
-    after["turns"][last]["generation"]["unmeasuredRequests"] =
-        before["turns"][last]["generation"]["unmeasuredRequests"].clone();
-    after["turns"][last]["generation"]["missingUsageRequests"] =
-        before["turns"][last]["generation"]["missingUsageRequests"].clone();
-    assert_eq!(before, after);
+    let after = serde_json::to_value(engine.read(&thread.id, true).await.unwrap()).unwrap();
+    assert_failed_summary_preserved_history(before, after);
     model
         .fail_summary
         .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -866,32 +870,8 @@ async fn screenshot_request_survives_failed_summary_then_successful_archival_and
         model.summaries.load(std::sync::atomic::Ordering::SeqCst),
         attempts + 1
     );
-    let mut after_failure =
-        serde_json::to_value(engine.read(&thread.id, true).await.unwrap()).unwrap();
-    let last = after_failure["turns"].as_array().unwrap().len() - 1;
-    assert_eq!(
-        after_failure["turns"][last]["generation"]["unmeasuredRequests"]
-            .as_u64()
-            .unwrap(),
-        before_failure["turns"][last]["generation"]["unmeasuredRequests"]
-            .as_u64()
-            .unwrap()
-            + 1
-    );
-    assert_eq!(
-        after_failure["turns"][last]["generation"]["missingUsageRequests"]
-            .as_u64()
-            .unwrap(),
-        before_failure["turns"][last]["generation"]["missingUsageRequests"]
-            .as_u64()
-            .unwrap()
-            + 1
-    );
-    after_failure["turns"][last]["generation"]["unmeasuredRequests"] =
-        before_failure["turns"][last]["generation"]["unmeasuredRequests"].clone();
-    after_failure["turns"][last]["generation"]["missingUsageRequests"] =
-        before_failure["turns"][last]["generation"]["missingUsageRequests"].clone();
-    assert_eq!(before_failure, after_failure);
+    let after_failure = serde_json::to_value(engine.read(&thread.id, true).await.unwrap()).unwrap();
+    assert_failed_summary_preserved_history(before_failure, after_failure);
     // 模型投影不改写权威原文及其附件。
     let full = engine.read(&thread.id, true).await.unwrap();
     assert!(full.turns.iter().flat_map(|t| &t.items).any(|item| {

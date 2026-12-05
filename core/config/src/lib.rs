@@ -31,6 +31,15 @@ pub const PROXY_ENV_VARS: [&str; 8] = [
     "no_proxy",
 ];
 
+pub fn valid_soft_context_budget(
+    trigger: usize,
+    target: usize,
+    input_limit: Option<usize>,
+) -> bool {
+    trigger == 0
+        || (target > 0 && target < trigger && input_limit.is_none_or(|limit| trigger < limit))
+}
+
 /// Additional certificate roots for trusted network clients.
 pub const TLS_ENV_VARS: [&str; 6] = [
     "SSL_CERT_FILE",
@@ -421,6 +430,8 @@ pub struct ResolvedCoreConfig {
     pub context_recent_tokens: usize,
     pub context_window_tokens: usize,
     pub context_target_tokens: usize,
+    pub context_soft_trigger_tokens: usize,
+    pub context_soft_target_tokens: usize,
     pub context_output_reserve_tokens: usize,
     pub context_recent_bytes: usize,
     pub context_observation_tokens: usize,
@@ -493,6 +504,10 @@ impl ResolvedCoreConfig {
             serde_json::json!(self.model_request_timeout_seconds);
         result["limits"]["model_request_timeout_seconds"] =
             serde_json::json!(self.model_request_timeout_seconds);
+        result["context"]["soft_trigger_tokens"] = self.context_soft_trigger_tokens.into();
+        result["context"]["soft_target_tokens"] = self.context_soft_target_tokens.into();
+        result["limits"]["context_soft_trigger_tokens"] = self.context_soft_trigger_tokens.into();
+        result["limits"]["context_soft_target_tokens"] = self.context_soft_target_tokens.into();
         result["context"]["reference_tokens"] = serde_json::json!(self.context_reference_tokens);
         result["limits"]["context_reference_tokens"] =
             serde_json::json!(self.context_reference_tokens);

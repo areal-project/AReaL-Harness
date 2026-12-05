@@ -101,6 +101,8 @@ pub struct Limits {
     pub context_recent_tokens: usize,
     pub context_window_tokens: usize,
     pub context_target_tokens: usize,
+    pub context_soft_trigger_tokens: usize,
+    pub context_soft_target_tokens: usize,
     pub context_output_reserve_tokens: usize,
     pub context_recent_bytes: usize,
     /// 实验性旧工具观察预算；默认 0 关闭，原文与最近结果始终保留。
@@ -172,6 +174,8 @@ impl Default for Limits {
             context_recent_tokens: 0,
             context_window_tokens: 128 * 1024,
             context_target_tokens: 0,
+            context_soft_trigger_tokens: 0,
+            context_soft_target_tokens: 0,
             context_output_reserve_tokens: 8 * 1024,
             context_recent_bytes: 0,
             context_observation_tokens: 0,
@@ -329,6 +333,7 @@ struct Cell {
     scratch_path: std::path::PathBuf,
     agent_requests: AtomicUsize,
     agent_tools: AtomicUsize,
+    soft_compaction_retry_tokens: AtomicUsize,
     // 普通接管允许当前请求有界结算；强制取消仍使用短期限。
     cancel_grace_ms: AtomicUsize,
     bindings: RwLock<tools::Bindings>,
@@ -403,6 +408,7 @@ impl Cell {
             created_at: thread.created_at,
             agent_requests: AtomicUsize::new(0),
             agent_tools: AtomicUsize::new(0),
+            soft_compaction_retry_tokens: AtomicUsize::new(0),
             cancel_grace_ms: AtomicUsize::new(1000),
             bindings: RwLock::new(bindings),
             state: dormant::StateSlot::new(thread, activity_at),

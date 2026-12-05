@@ -198,6 +198,16 @@ const ENV: &[(&str, &str, &str)] = &[
         "",
         "model.context_window_tokens",
     ),
+    (
+        "AREAL_HARNESS_CONTEXT_SOFT_TRIGGER_TOKENS",
+        "",
+        "limits.context_soft_trigger_tokens",
+    ),
+    (
+        "AREAL_HARNESS_CONTEXT_SOFT_TARGET_TOKENS",
+        "",
+        "limits.context_soft_target_tokens",
+    ),
     ("AREAL_HARNESS_CONTEXT_MODE", "", "limits.context_mode"),
     (
         "AREAL_HARNESS_CONTEXT_OBSERVATION_TOKENS",
@@ -481,6 +491,8 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         "context_window_tokens"
         | "context_output_reserve_tokens"
         | "context_target_tokens"
+        | "context_soft_target_tokens"
+        | "context_soft_trigger_tokens"
         | "context_recent_tokens"
         | "context_observation_tokens"
         | "context_reference_tokens" => {
@@ -801,6 +813,8 @@ pub(crate) fn load_mode(
         ("limits.context_compaction_enabled", "true"),
         ("limits.context_window_tokens", "131072"),
         ("limits.context_target_tokens", "0"),
+        ("limits.context_soft_trigger_tokens", "0"),
+        ("limits.context_soft_target_tokens", "0"),
         ("limits.context_output_reserve_tokens", "8192"),
         ("limits.context_recent_bytes", "0"),
         ("limits.context_recent_tokens", "0"),
@@ -1297,6 +1311,14 @@ pub(crate) fn load_mode(
                 values["limits.context_compaction_enabled"].value.as_str(),
                 "1" | "true"
             ),
+        context_soft_trigger_tokens: values["limits.context_soft_trigger_tokens"]
+            .value
+            .parse()
+            .unwrap(),
+        context_soft_target_tokens: values["limits.context_soft_target_tokens"]
+            .value
+            .parse()
+            .unwrap(),
         context_target_tokens: values["limits.context_target_tokens"]
             .value
             .parse()
@@ -1423,6 +1445,18 @@ pub(crate) fn load_mode(
     let reserve = result
         .context_output_reserve_tokens
         .max(result.model.max_output_tokens.unwrap_or(0) as usize);
+    if !crate::valid_soft_context_budget(
+        result.context_soft_trigger_tokens,
+        result.context_soft_target_tokens,
+        (window > 0).then(|| window.saturating_sub(reserve)),
+    ) {
+        return Err(error(
+            ConfigErrorKind::InvalidValue,
+            "limits.context_soft_trigger_tokens",
+            &result.sources["limits.context_soft_trigger_tokens"],
+            "soft context budgets require 0 < target < trigger below the model input limit",
+        ));
+    }
     if result.context_target_tokens > 0
         && (window == 0 || result.context_target_tokens >= window.saturating_sub(reserve))
     {

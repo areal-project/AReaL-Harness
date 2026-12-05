@@ -48,6 +48,8 @@ fn engine_limits(config: &ResolvedCoreConfig) -> Limits {
         context_recent_tokens: config.context_recent_tokens,
         context_window_tokens: config.context_window_tokens,
         context_target_tokens: config.context_target_tokens,
+        context_soft_trigger_tokens: config.context_soft_trigger_tokens,
+        context_soft_target_tokens: config.context_soft_target_tokens,
         context_output_reserve_tokens: config.context_output_reserve_tokens,
         context_recent_bytes: config.context_recent_bytes,
         max_completion_retries: config.max_completion_retries,
