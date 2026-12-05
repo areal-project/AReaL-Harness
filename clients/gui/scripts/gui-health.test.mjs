@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -60,6 +60,9 @@ async function fixture(t) {
     "renderer/src/Consumer.tsx",
     'import { Button } from "@areal/ui";\nexport const view = <Button />;\n',
   );
+  const stage = (...paths) => execFileSync("git", ["add", "--", ...paths], { cwd: root });
+  execFileSync("git", ["init", "-q"], { cwd: directory });
+  stage(".");
   const run = (...args) =>
     spawnSync(process.execPath, [cli, "--root", root, ...args], {
       encoding: "utf8",
@@ -67,11 +70,57 @@ async function fixture(t) {
     });
   return {
     root,
+    stage,
     put,
     run,
     baseline: async () => JSON.parse(await readFile(join(root, "health-baseline.json"), "utf8")),
   };
 }
+
+test("tracked production CommonJS covers package node and schema sources and blocks growth", async (t) => {
+  const f = await fixture(t);
+  const files = [
+    "packages/client/node/service.cjs",
+    "../../schemas/provider/config.cjs",
+    "packages/workbench/client/model.cjs",
+    "packages/browser/src/tool.cjs",
+    "app/src/example.spec.cjs",
+    "../../schemas/schema.test.cjs",
+    ...["acceptance", "generated", "dist", "vendor", "node_modules", "build"].map(
+      (dir) => `packages/browser/${dir}/ignored.cjs`,
+    ),
+  ];
+  for (const path of files) await f.put(path, "module.exports = {};\n");
+  f.stage(...files);
+  await f.put("app/src/untracked.cjs", "module.exports = {};\n");
+  const write = f.run("--write");
+  assert.equal(write.status, 0, write.stderr);
+  assert.equal((await f.baseline()).productionCjsFiles.value, 5);
+  for (const path of ["packages/client/node/new.cjs", "../../schemas/new.cjs"]) {
+    await f.put(path, "module.exports = {};\n");
+    f.stage(path);
+    const check = f.run("--check");
+    assert.equal(check.status, 1, check.stderr);
+    assert.match(check.stderr, /productionCjsFiles/);
+    await rm(join(f.root, path));
+    assert.equal(f.run("--check").status, 0);
+  }
+});
+
+test("base comparison counts tracked schema sources even with headroom in the stored cap", async (t) => {
+  const f = await fixture(t);
+  const schema = "../../schemas/retired.cjs";
+  await f.put(schema, "module.exports = {};\n");
+  f.stage(schema);
+  assert.equal(f.run("--write").status, 0);
+  await rm(join(f.root, schema));
+  await commitFixture(f);
+  await f.put(schema, "module.exports = {};\n");
+  f.stage(schema);
+  const result = f.run("--check", "--base=HEAD");
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /production CommonJS count grew against base/);
+});
 
 test("temporary path source audit still counts hardcoded paths", async (t) => {
   const f = await fixture(t);
@@ -166,6 +215,7 @@ test("per-path signals report growth, rename, and source restored after deletion
 test("Main aggregate reports new small files and permits business removal", async (t) => {
   const f = await fixture(t);
   await f.put("app/src/business.cjs", "business();\n".repeat(3));
+  f.stage("app/src/business.cjs");
   assert.equal(f.run("--write").status, 0);
   await f.put("app/src/business.cjs", "business();\n");
   assert.equal(f.run("--write").status, 0);
@@ -182,6 +232,7 @@ test("Main aggregate reports new small files and permits business removal", asyn
 test("Main growth remains visible against base despite unused baseline headroom", async (t) => {
   const f = await fixture(t);
   await f.put("app/src/business.cjs", "business();\n".repeat(3));
+  f.stage("app/src/business.cjs");
   assert.equal(f.run("--write").status, 0);
   await f.put("app/src/business.cjs", "business();\n");
   const git = (...args) => spawnSync("git", args, { cwd: join(f.root, "../.."), encoding: "utf8" });

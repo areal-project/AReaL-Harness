@@ -59,9 +59,13 @@ test("GUI gate grandfathers existing modules and rejects new or renamed business
     join(root, "clients/gui/renderer/src/moved.mjs"),
   );
   await put("scripts/shipped.cjs", "module.exports = {};");
+  await put("packages/browser-automation/src/host-tool.cjs");
   git("add", "-A");
+  await put("scripts/prepare-recording.mjs");
   const rejected = run();
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /renderer\/src\/moved\.mjs: 新增/);
+  assert.match(rejected.stderr, /host-tool\.cjs: 新增/);
+  assert.match(rejected.stderr, /prepare-recording\.mjs: 新增/);
   assert.match(rejected.stderr, /scripts\/shipped\.cjs: 新增/);
 });

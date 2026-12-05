@@ -45,8 +45,8 @@ function validWait(parameters) {
     condition.name.length <= 256
   );
 }
-/** @param {import('./host-tool-types.cjs').WaitParameters} parameters
- * @returns {{kind:'wait',timeoutMs:number,condition?:import('./host-tool-types.cjs').WaitCondition}} */
+/** @param {import('@areal/browser-automation/host-tool-types').WaitParameters} parameters
+ * @returns {{kind:'wait',timeoutMs:number,condition?:import('@areal/browser-automation/host-tool-types').WaitCondition}} */
 function waitAction(parameters) {
   return {
     kind: "wait",
@@ -55,7 +55,7 @@ function waitAction(parameters) {
   };
 }
 
-/** @param {unknown} value @returns {value is import('./host-tool-types.cjs').BrowserToolInput} */
+/** @param {unknown} value @returns {value is import('@areal/browser-automation/host-tool-types').BrowserToolInput} */
 function validToolInput(value) {
   if (
     !record(value) ||

@@ -12,6 +12,11 @@
     ]
   },
   "$revision": "0378a5253cc93b2915a7fa7f620ae836220d31e5",
+  "productionCjsFiles": {
+    "value": 104,
+    "direction": "down",
+    "owner": "app/src packages ../../schemas"
+  },
   "mainSourceLines": {
     "value": 24236,
     "direction": "down",
@@ -277,7 +282,6 @@
     "packages/gen-ui/ports.ts": 0,
     "packages/gen-ui/references.ts": 0,
     "packages/gen-ui/stateStorage.ts": 0,
-    "packages/provider-config/connections.cjs": 0,
     "packages/remote/src/channel.mjs": 220,
     "packages/remote/src/raster.mjs": 135,
     "packages/remote/src/relay-codec.mjs": 108,
