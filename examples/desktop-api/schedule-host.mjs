@@ -439,8 +439,15 @@ try {
     "legacy continuation and busy skips",
   );
   assert.equal(continuing.runs.length, 1);
+  assert.equal(continuing.runs[0].id, admitted.runs[0].id);
   assert.equal(continuing.runs[0].threadId, admitted.runs[0].threadId);
-  assert.ok(continuing.nextRunAt > Math.floor(Date.now() / 1000));
+  // 读取回执时可能已跨过下一个周期；用同一次 Core 决定核对跳过的区间和下一次触发。
+  const decision = continuing.lastTriggerDecision;
+  assert.equal(decision.outcome.kind, "skippedOverlap");
+  assert.ok(decision.dueCount > 0 && decision.dueCount <= continuing.skippedRuns);
+  assert.ok(decision.dueThrough <= decision.decidedAt && decision.decidedAt < decision.nextRunAt);
+  assert.equal(decision.nextRunAt, decision.dueThrough + old.schedule.intervalSeconds);
+  assert.equal(continuing.nextRunAt, decision.nextRunAt);
   await control(legacy.id, "stopRun");
   const legacyStopped = await until(
     () => task(legacy.id),
