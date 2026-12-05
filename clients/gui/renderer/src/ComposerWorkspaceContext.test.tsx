@@ -94,7 +94,6 @@ function renderContext(props: {
   backendReady?: boolean;
   showBranch?: boolean;
   cloud?: boolean;
-  quietConnecting?: boolean;
 }) {
   hooks.mounted = true;
   hooks.stateIdx = 0;
@@ -127,7 +126,9 @@ describe("ComposerWorkspaceContext", () => {
       state: { connected: true, hostState: "ready" },
     };
 
-    renderContext({ project: baseProject, threadId: "t1", action });
+    const pendingInfoHtml = renderContext({ project: baseProject, threadId: "t1", action });
+    expect(pendingInfoHtml).not.toContain("读取工作区");
+    expect(pendingInfoHtml).not.toContain("正在连接");
     await Promise.resolve();
     const connectedHtml = renderContext({ project: baseProject, threadId: "t1", action });
     expect(connectedHtml).toContain("feat/idle-hibernation");
@@ -163,28 +164,37 @@ describe("ComposerWorkspaceContext", () => {
     expect(startingHtml).not.toContain("连接暂不可用");
   });
 
-  it("quietly omits status when a cold project is hibernated or silently waking without cached info", () => {
-    const action = vi.fn(async () => ({})) as unknown as Action;
-    const hibernatedProject: Data = {
-      id: "p2",
-      root: "/tmp/cold",
-      state: { connected: false, hostState: "stopped" },
-    };
+  it("quietly omits routine connecting and reading status across all non-fault transition states", () => {
+    for (const hostState of ["stopped", "stopping", "starting", "ready", undefined] as const) {
+      hooks.reset();
+      const html = renderContext({
+        project: {
+          id: "p-transition",
+          root: "/tmp/cold",
+          state: { connected: false, ...(hostState ? { hostState } : {}) },
+        },
+      });
+      expect(html).not.toContain("正在连接");
+      expect(html).not.toContain("读取工作区");
+      expect(html).not.toContain("连接暂不可用");
+      expect(html).not.toContain("重新连接项目");
+    }
 
-    const hibernatedHtml = renderContext({ project: hibernatedProject, action });
-    expect(hibernatedHtml).not.toContain("连接暂不可用");
-    expect(hibernatedHtml).not.toContain("正在连接");
-    expect(hibernatedHtml).not.toContain("重新连接项目");
-
-    const wakingHtml = renderContext({
-      project: { ...hibernatedProject, state: { connected: false, hostState: "starting" } },
-      action,
+    hooks.reset();
+    const initialStartupHtml = renderContext({
+      project: {
+        id: "p6",
+        root: "/tmp/initial",
+        state: { connected: false, hostState: "starting" },
+      },
+      threadId: "t-empty",
     });
-    expect(wakingHtml).not.toContain("正在连接");
-    expect(wakingHtml).not.toContain("连接暂不可用");
+    expect(initialStartupHtml).not.toContain("正在连接");
+    expect(initialStartupHtml).not.toContain("连接暂不可用");
+    expect(initialStartupHtml).not.toContain("重新连接项目");
   });
 
-  it("shows unavailable reconnect button for explicit stop or genuine faults", () => {
+  it("shows an actionable unavailable reconnect prompt for explicit stop or genuine faults", () => {
     const suppressedHtml = renderContext({
       project: {
         id: "p3",
@@ -195,6 +205,7 @@ describe("ComposerWorkspaceContext", () => {
     });
     expect(suppressedHtml).toContain("连接暂不可用");
     expect(suppressedHtml).toContain("重新连接项目");
+    expect(suppressedHtml).toContain("text-destructive");
 
     hooks.reset();
     const erroredHtml = renderContext({
@@ -207,6 +218,7 @@ describe("ComposerWorkspaceContext", () => {
     });
     expect(erroredHtml).toContain("连接暂不可用");
     expect(erroredHtml).toContain("重新连接项目");
+    expect(erroredHtml).toContain("text-destructive");
 
     hooks.reset();
     const unavailableHtml = renderContext({
@@ -218,6 +230,7 @@ describe("ComposerWorkspaceContext", () => {
     });
     expect(unavailableHtml).toContain("连接暂不可用");
     expect(unavailableHtml).toContain("重新连接项目");
+    expect(unavailableHtml).toContain("text-destructive");
   });
 
   it.each([false, true])(
@@ -236,58 +249,4 @@ describe("ComposerWorkspaceContext", () => {
       expect(html).toContain("重新连接项目");
     },
   );
-
-  it("still shows connecting during normal initial project startup", () => {
-    const startingHtml = renderContext({
-      project: {
-        id: "p6",
-        root: "/tmp/initial",
-        state: { connected: false, hostState: "starting" },
-      },
-    });
-    expect(startingHtml).toContain("正在连接");
-    expect(startingHtml).not.toContain("连接暂不可用");
-  });
-
-  it("quietly omits routine connecting text on local drafts across all cold/transition states while keeping fault recovery", () => {
-    for (const hostState of ["stopped", "stopping", "starting", "ready", undefined] as const) {
-      hooks.reset();
-      const html = renderContext({
-        project: {
-          id: "p-draft",
-          root: "/tmp/LoopMe",
-          state: { connected: false, ...(hostState ? { hostState } : {}) },
-        },
-        quietConnecting: true,
-      });
-      expect(html).not.toContain("正在连接");
-      expect(html).not.toContain("连接暂不可用");
-    }
-
-    hooks.reset();
-    const suppressedHtml = renderContext({
-      project: {
-        id: "p-draft",
-        root: "/tmp/LoopMe",
-        scheduling: { suppressed: true },
-        state: { connected: false, hostState: "stopped" },
-      },
-      quietConnecting: true,
-    });
-    expect(suppressedHtml).toContain("连接暂不可用");
-    expect(suppressedHtml).toContain("重新连接项目");
-
-    hooks.reset();
-    const erroredHtml = renderContext({
-      project: {
-        id: "p-draft",
-        root: "/tmp/LoopMe",
-        error: "Core 启动失败",
-        state: { connected: false, hostState: "unavailable" },
-      },
-      quietConnecting: true,
-    });
-    expect(erroredHtml).toContain("连接暂不可用");
-    expect(erroredHtml).toContain("重新连接项目");
-  });
 });

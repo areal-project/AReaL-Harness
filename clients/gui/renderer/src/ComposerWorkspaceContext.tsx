@@ -2,7 +2,6 @@ import { TitleTooltip } from "@areal/ui";
 import { useEffect, useRef, useState } from "react";
 import { GitBranch, GitFork } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { isProjectHibernated } from "./state/userStates.js";
 import {
   WorkspacePreparationStatus,
   type WorkspacePreparationState,
@@ -16,7 +15,6 @@ export function ComposerWorkspaceContext({
   backendReady = false,
   showBranch = true,
   cloud = false,
-  quietConnecting = false,
 }: {
   project: Data;
   threadId?: string;
@@ -24,8 +22,6 @@ export function ComposerWorkspaceContext({
   backendReady?: boolean;
   showBranch?: boolean;
   cloud?: boolean;
-  /** 本地项目草稿态下隐藏常态“正在连接…”，仅保留真实故障与显式停止恢复入口。 */
-  quietConnecting?: boolean;
 }) {
   const { t } = useI18n();
   const suppressed = project.scheduling?.suppressed === true;
@@ -33,31 +29,14 @@ export function ComposerWorkspaceContext({
   const hostState = project.state?.hostState;
   const unavailable =
     !cloud && backendReady && (suppressed || Boolean(error) || hostState === "unavailable");
-  const hibernated = !cloud && isProjectHibernated(project);
   const connected = !cloud && backendReady && !!project.state?.connected && !suppressed;
   const targetOwner = JSON.stringify([project.id, threadId, project.root, cloud]);
   const fetchOwner = JSON.stringify([project.id, threadId, project.root, connected, cloud]);
   const request = useRef(action);
   request.current = action;
-  const silentWakeOwner = useRef<string | null>(null);
-  if (hibernated) silentWakeOwner.current = targetOwner;
-  else if (
-    connected ||
-    unavailable ||
-    (silentWakeOwner.current !== null && silentWakeOwner.current !== targetOwner)
-  )
-    silentWakeOwner.current = null;
-  const silentWarming =
-    !connected &&
-    !unavailable &&
-    !hibernated &&
-    hostState === "starting" &&
-    silentWakeOwner.current === targetOwner;
   const [result, setResult] = useState<{
     targetOwner: string;
-    fetchOwner: string;
     info?: Data;
-    error?: string;
   }>();
   useEffect(() => {
     if (!connected) return;
@@ -70,15 +49,10 @@ export function ComposerWorkspaceContext({
       })
       .then(
         (info) => {
-          if (active) setResult({ targetOwner, fetchOwner, info });
+          if (active) setResult({ targetOwner, info });
         },
-        (cause) => {
-          if (active)
-            setResult((prev) =>
-              prev?.targetOwner === targetOwner && prev.info
-                ? { ...prev, fetchOwner }
-                : { targetOwner, fetchOwner, error: (cause as Error).message },
-            );
+        () => {
+          // 分支与工作树只是补充信息，读不到时静默跳过，不打断输入。
         },
       );
     return () => {
@@ -86,7 +60,6 @@ export function ComposerWorkspaceContext({
     };
   }, [fetchOwner]);
   const cachedInfo = result?.targetOwner === targetOwner ? result.info : undefined;
-  const currentError = result?.fetchOwner === fetchOwner ? result.error : undefined;
   const preparation: WorkspacePreparationState = unavailable
     ? { kind: "unavailable", detail: error || "" }
     : { kind: "preparing" };
@@ -126,11 +99,7 @@ export function ComposerWorkspaceContext({
             </TitleTooltip>
           )}
         </>
-      ) : quietConnecting || hibernated || silentWarming ? null : !connected ? (
-        <WorkspacePreparationStatus key={fetchOwner} state={preparation} />
-      ) : currentError ? null : ( // 分支与工作树只是补充信息，读不到就不显示，不打断输入。
-        <span>{t("workspace.readingInfo")}</span>
-      )}
+      ) : null}
     </div>
   );
 }

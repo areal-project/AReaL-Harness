@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CircleAlert } from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
@@ -18,36 +19,23 @@ export function WorkspacePreparationStatus({
 }) {
   const { t } = useI18n();
   const [retrying, setRetrying] = useState(false);
-  if (state.kind === "ready") return null;
-  const label =
-    state.kind === "preparing"
-      ? t(scope === "connection" ? "workspace.connecting" : "workspace.preparing")
-      : t(
-          scope === "connection"
-            ? "workspace.connectionUnavailable"
-            : "workspace.preparationUnavailable",
-        );
-  if (state.kind === "preparing")
-    return (
-      <span
-        role="status"
-        data-testid="workspace-preparation-status"
-        className="inline-flex items-center gap-2 text-ui-caption text-foreground-subtle"
-      >
-        {label}
-      </span>
-    );
+  // 常规连接与后台准备保持静默，仅在失败或需要用户手动触发恢复时清晰提示。
+  if (state.kind !== "unavailable") return null;
+  const label = t(
+    scope === "connection" ? "workspace.connectionUnavailable" : "workspace.preparationUnavailable",
+  );
   return (
     <span
       role="status"
       data-testid="workspace-preparation-status"
-      className="inline-flex items-center gap-2 text-ui-caption text-foreground-subtle"
+      className="inline-flex items-center gap-2 text-ui-caption text-foreground"
     >
+      <CircleAlert size={14} aria-hidden="true" className="shrink-0 text-destructive" />
       <span>{label}</span>
       {onRetry && (
         <Button
           type="button"
-          variant="outline"
+          variant="surface"
           size="sm"
           disabled={retrying}
           onClick={() => {

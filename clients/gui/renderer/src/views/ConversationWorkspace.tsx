@@ -863,7 +863,6 @@ function DraftConversation() {
                 project={project}
                 showBranch={false}
                 cloud={inCloud}
-                quietConnecting
                 action={resourceAction}
                 backendReady={snapshot.connection?.state === "ready"}
               />
