@@ -1,0 +1,44 @@
+clients/gui/app/src/core/quit-coordinator.ts
+  h_6273be3493c652 512
+clients/gui/package.json
+  h_6273be3493c652 63
+clients/gui/packages/workbench/node/native-i18n.cjs
+  h_6273be3493c652 49
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 5,158,548
+clients/gui/renderer/src/QuitProgressDialog.test.tsx
+  h_6273be3493c652 1-82
+clients/gui/renderer/src/QuitProgressDialog.tsx
+  h_6273be3493c652 1,7-23,26-44,46-48
+clients/gui/renderer/src/ToastHost.tsx
+  h_6273be3493c652 4,12-14,18-20,23,90-91,94
+clients/gui/renderer/src/app-shell/WorkbenchProviders.tsx
+  h_6273be3493c652 5,79-84
+clients/gui/renderer/src/i18n/messages/general.ts
+  h_6273be3493c652 1614-1617,1626-1629,1638-1641
+clients/gui/renderer/src/settings/ModelSettings.css
+  h_6273be3493c652 219-222,226
+clients/gui/renderer/src/settings/UnsavedChanges.tsx
+  h_6273be3493c652 24,29,39,61-76,123-127,136-145,150-154,193
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  h_6273be3493c652 5,23-24
+clients/gui/scripts/host-quit.test.cjs
+  h_6273be3493c652 916-939
+clients/gui/scripts/lifecycle-cuj-smoke.mjs
+  h_6273be3493c652 1-716
+clients/gui/scripts/quit-draft-smoke.mjs
+  h_6273be3493c652 193,196,206,225
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 235-242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9a0ca2b6f26e6a6852650d0a806a8b6faa62af06",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
