@@ -52,6 +52,8 @@ KEYWORDS = (
         "enum",
         "properties",
         "required",
+        "if",
+        "then",
         "additionalProperties",
         "items",
         "prefixItems",
@@ -138,6 +140,8 @@ def validate_schema(document, root=ROOT):
                 raise ValueError(f"{path}: reference siblings are unsupported")
             return
         if value.get("x-opaque"):
+            if "if" in value or "then" in value:
+                raise ValueError(f"{path}: opaque values cannot declare a conditional refinement")
             if not value.get("description") or not value.get("x-source"):
                 raise ValueError(f"{path}: opaque leaves require rationale and owner")
             return
@@ -170,6 +174,36 @@ def validate_schema(document, root=ROOT):
             raise ValueError(f"{path}: enum must contain distinct values")
         if "const" in value and not isinstance(value["const"], (str, int, float, bool)):
             raise ValueError(f"{path}: unsupported const")
+        if "if" in value or "then" in value:
+            guard, refinement = value.get("if"), value.get("then")
+            properties = value.get("properties", {})
+            if not (
+                kind == "object"
+                and isinstance(guard, dict)
+                and set(guard) == {"required"}
+                and isinstance(guard["required"], list)
+                and len(guard["required"]) == 1
+                and isinstance(guard["required"][0], str)
+                and guard["required"][0] in properties
+                and guard["required"][0] not in value.get("required", [])
+                and isinstance(refinement, dict)
+                and set(refinement) == {"properties"}
+                and isinstance(refinement["properties"], dict)
+                and len(refinement["properties"]) == 1
+            ):
+                raise ValueError(f"{path}: unsupported property presence condition")
+            field, rule = next(iter(refinement["properties"].items()))
+            if not (
+                field in value.get("required", [])
+                and field in properties
+                and properties[field].get("type") == "integer"
+                and isinstance(rule, dict)
+                and set(rule) == {"const"}
+                and type(rule["const"]) is int
+            ):
+                raise ValueError(
+                    f"{path}: conditional refinement must constrain a required integer to a constant"
+                )
         if kind == "object":
             properties = value.get("properties", {})
             if not set(value.get("required", [])).issubset(properties):
@@ -398,6 +432,11 @@ class Emitter:
         }[value["type"]]
 
     def ts_type(self, value):
+        if "if" in value:
+            guard = json.dumps(value["if"]["required"][0])
+            field, rule = next(iter(value["then"]["properties"].items()))
+            base = self.ts_type({k: v for k, v in value.items() if k not in {"if", "then"}})
+            return f"({base} & ({{ {guard}?: never; }} | {{ {guard}: unknown; {json.dumps(field)}: {rule['const']}; }}))"
         if "$ref" in value:
             return value["$ref"][8:]
         if value.get("x-opaque"):

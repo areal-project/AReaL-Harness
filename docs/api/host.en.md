@@ -178,6 +178,8 @@ Start preparation validates the current Task, Run, source thread, legacy exclusi
 
 Local WebSocket business writes, independent queries, and original-command queries/stop requests use separate bounded admission budgets. The Host schema declares lanes for shared Gateway methods in `x-lane`. Pagination that depends on the original observation session, such as `session.body`, keeps its serial session handling. A full business queue does not consume query or recovery capacity. Capacity rejection before admission returns `submissionUnknown:false` and a queue-specific reason; admitted commands with unknown results still reconcile by their original IDs. A project status probe timeout preserves the prior execution identity. Connection closure, authoritative ownership changes, or service receipts establish invalidation separately. Closure diagnostics include project, generation, connection, and reason, without credentials.
 
+Workbench reads project Core status with the `server` operation on `manage.read`. `readReady` and `executionReady` report readiness for reads and execution separately. `resources` and `unresolvedTools` retain the preparations, active resources, and unsettled cleanup reported by Core. Only a single task preparation may carry a `preparationId`; an aggregate count cannot be attributed to one request. The `serverDrain` operation on `manage.command` uses `ifIdle`: a busy Core refuses to drain, and a returned status must show that Core has stopped accepting work. The receipt does not establish that the process has exited or cleanup has finished.
+
 ## Global activity
 
 `host.activity` includes every registered project, including projects started by CLI or TUI that GUI has not connected to. `ProjectActivity` is one of these results:
