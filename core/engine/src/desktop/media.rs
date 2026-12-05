@@ -4,6 +4,8 @@ use crate::model::{Model, ModelProtocol};
 use areal_protocol::{MediaRef, Modality, ToolContent};
 
 pub(crate) const MAX_UPLOAD: usize = 16 * 1024 * 1024;
+const MAX_THREAD_UPLOADS: usize = 128;
+const MAX_THREAD_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
 enum InheritedBlobKind {
     Media,
     ToolResult,
@@ -291,18 +293,52 @@ impl Engine {
                     return Err(Error::Conflict);
                 }
             }
-            let mut candidate = state.thread.clone();
-            let data = candidate.desktop.get_or_insert_with(Default::default);
-            if data.uploads.len() >= 128
-                || data.uploads.iter().map(|m| m.size_bytes).sum::<u64>() + bytes.len() as u64
-                    > 64 * 1024 * 1024
-            {
-                return Err(Error::Exhausted("thread upload quota reached".into()));
-            }
+            let uploads = state
+                .thread
+                .desktop
+                .as_ref()
+                .map_or(&[][..], |data| data.uploads.as_slice());
+            let size_bytes = bytes.len() as u64;
+            let would_exceed = uploads.len() >= MAX_THREAD_UPLOADS
+                || uploads.iter().fold(size_bytes, |total, media| {
+                    total.saturating_add(media.size_bytes)
+                }) > MAX_THREAD_UPLOAD_BYTES;
+            let bytes = if would_exceed {
+                let exhausted = || Error::Exhausted("thread upload quota reached".into());
+                let same_metadata =
+                    |old: &MediaRef| old.size_bytes == size_bytes && old.mime_type == mime;
+                if !uploads.iter().any(same_metadata) {
+                    return Err(exhausted());
+                }
+                // 仅在需要确认旧引用时另算摘要；先拒绝新内容，避免写出没有引用的 blob。
+                let (uri, bytes) = tokio::task::spawn_blocking(move || {
+                    (format!("areal://blob/{:x}", Sha256::digest(&bytes)), bytes)
+                })
+                .await
+                .map_err(|error| Error::Storage(error.to_string()))?;
+                if !uploads
+                    .iter()
+                    .any(|old| old.uri == uri && same_metadata(old))
+                {
+                    return Err(exhausted());
+                }
+                bytes
+            } else {
+                bytes
+            };
             let media = engine.store.save_blob(mime, bytes).await.map_err(invalid)?;
-            if !data.uploads.iter().any(|old| old.uri == media.uri) {
-                data.uploads.push(media.clone());
+            if let Some(old) = uploads.iter().find(|old| old.uri == media.uri) {
+                if old.mime_type != media.mime_type || old.size_bytes != media.size_bytes {
+                    return Err(invalid("stored upload metadata does not match content"));
+                }
+                return Ok(old.clone());
             }
+            let mut candidate = state.thread.clone();
+            candidate
+                .desktop
+                .get_or_insert_with(Default::default)
+                .uploads
+                .push(media.clone());
             engine.persist(&candidate).await?;
             state.thread = candidate;
             Ok(media)
