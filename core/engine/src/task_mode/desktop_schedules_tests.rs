@@ -173,13 +173,19 @@ async fn scheduled_create_prepares_before_publish_and_reuses_original_receipt() 
         engine.task_create("owner".into(), request).await.unwrap(),
         created
     );
-    assert_eq!(
-        *host.calls.lock().unwrap(),
-        vec![
-            json!({"intent":"create","requestId":"create-request","requestDigest":digest,"threadId":anchor.id}),
-            json!({"intent":"create","requestId":"create-request","requestDigest":digest,"threadId":anchor.id}),
-        ]
-    );
+    {
+        let calls = host.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_ne!(calls[0]["preparationId"], calls[1]["preparationId"]);
+        for call in calls.iter() {
+            let attempt = call["preparationId"].as_str().unwrap();
+            assert!(uuid::Uuid::try_parse(attempt).is_ok());
+            assert_eq!(
+                *call,
+                json!({"intent":"create","requestId":"create-request","requestDigest":digest,"threadId":anchor.id,"preparationId":attempt})
+            );
+        }
+    }
     assert_eq!(engine.task_list().await.len(), 1);
     engine.shutdown().await;
 }

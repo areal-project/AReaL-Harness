@@ -79006,6 +79006,184 @@
             "anyOf": [
               {
                 "additionalProperties": true,
+                "if": {
+                  "required": [
+                    "preparationId"
+                  ]
+                },
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "taskPreparation"
+                  },
+                  "preparationId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "state": {
+                    "const": "running"
+                  }
+                },
+                "required": [
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "then": {
+                  "properties": {
+                    "count": {
+                      "const": 1
+                    }
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "enum": [
+                      "turnAdmission",
+                      "threadCreation"
+                    ]
+                  },
+                  "state": {
+                    "const": "preparing"
+                  }
+                },
+                "required": [
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "pluginPreparation"
+                  },
+                  "state": {
+                    "const": "running"
+                  }
+                },
+                "required": [
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "automatic": {
+                    "type": "boolean"
+                  },
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "workgroupPreparation"
+                  },
+                  "state": {
+                    "const": "preparing"
+                  }
+                },
+                "required": [
+                  "automatic",
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "archive",
+                      "hookSession"
+                    ]
+                  },
+                  "state": {
+                    "const": "closing"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "hookWorkspace"
+                  },
+                  "state": {
+                    "const": "cleanupUnknown"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  },
+                  "turnId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "threadId",
+                  "turnId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "hook"
+                  },
+                  "state": {
+                    "const": "running"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "state",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
                 "properties": {
                   "epoch": {
                     "type": "string"
@@ -79113,20 +79291,82 @@
         },
         "unresolvedTools": {
           "items": {
-            "additionalProperties": true,
-            "properties": {
-              "itemId": {
-                "type": "string"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "itemId": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "itemId",
+                  "threadId"
+                ],
+                "type": "object"
               },
-              "threadId": {
-                "type": "string"
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "invocationId": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "hook"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "invocationId",
+                  "kind",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "hookTaskScope"
+                  },
+                  "operationId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scopeId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "operationId",
+                  "scopeId",
+                  "threadId"
+                ],
+                "type": "object"
               }
-            },
-            "required": [
-              "itemId",
-              "threadId"
-            ],
-            "type": "object"
+            ]
           },
           "type": "array"
         },
@@ -79817,6 +80057,184 @@
             "anyOf": [
               {
                 "additionalProperties": true,
+                "if": {
+                  "required": [
+                    "preparationId"
+                  ]
+                },
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "taskPreparation"
+                  },
+                  "preparationId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "state": {
+                    "const": "running"
+                  }
+                },
+                "required": [
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "then": {
+                  "properties": {
+                    "count": {
+                      "const": 1
+                    }
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "enum": [
+                      "turnAdmission",
+                      "threadCreation"
+                    ]
+                  },
+                  "state": {
+                    "const": "preparing"
+                  }
+                },
+                "required": [
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "pluginPreparation"
+                  },
+                  "state": {
+                    "const": "running"
+                  }
+                },
+                "required": [
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "automatic": {
+                    "type": "boolean"
+                  },
+                  "count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "const": "workgroupPreparation"
+                  },
+                  "state": {
+                    "const": "preparing"
+                  }
+                },
+                "required": [
+                  "automatic",
+                  "count",
+                  "kind",
+                  "state"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "archive",
+                      "hookSession"
+                    ]
+                  },
+                  "state": {
+                    "const": "closing"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "hookWorkspace"
+                  },
+                  "state": {
+                    "const": "cleanupUnknown"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  },
+                  "turnId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "threadId",
+                  "turnId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "hook"
+                  },
+                  "state": {
+                    "const": "running"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "state",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
                 "properties": {
                   "epoch": {
                     "type": "string"
@@ -79924,20 +80342,82 @@
         },
         "unresolvedTools": {
           "items": {
-            "additionalProperties": true,
-            "properties": {
-              "itemId": {
-                "type": "string"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "itemId": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "itemId",
+                  "threadId"
+                ],
+                "type": "object"
               },
-              "threadId": {
-                "type": "string"
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "invocationId": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "hook"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "invocationId",
+                  "kind",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "hookTaskScope"
+                  },
+                  "operationId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scopeId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "operationId",
+                  "scopeId",
+                  "threadId"
+                ],
+                "type": "object"
               }
-            },
-            "required": [
-              "itemId",
-              "threadId"
-            ],
-            "type": "object"
+            ]
           },
           "type": "array"
         },
@@ -158532,6 +159012,10 @@
             "intent": {
               "const": "create"
             },
+            "preparationId": {
+              "format": "uuid",
+              "type": "string"
+            },
             "requestDigest": {
               "pattern": "^[0-9a-f]{64}$",
               "type": "string"
@@ -158548,6 +159032,7 @@
           },
           "required": [
             "intent",
+            "preparationId",
             "requestId",
             "requestDigest",
             "threadId"

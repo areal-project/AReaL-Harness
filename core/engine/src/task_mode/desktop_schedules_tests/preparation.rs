@@ -2,7 +2,7 @@ use super::*;
 use tokio::sync::{Semaphore, mpsc};
 
 struct PausedHost {
-    called: mpsc::UnboundedSender<String>,
+    called: mpsc::UnboundedSender<Value>,
     resume: Semaphore,
     closed: AtomicBool,
 }
@@ -22,8 +22,7 @@ impl tools::DynamicToolHost for PausedHost {
         request: Value,
         _: CancellationToken,
     ) -> anyhow::Result<Value> {
-        self.called
-            .send(request["requestId"].as_str().unwrap().to_owned())?;
+        self.called.send(request)?;
         self.resume.acquire().await?.forget();
         Ok(json!({}))
     }
@@ -61,29 +60,42 @@ async fn scheduled_preparation_preserves_request_ownership_without_blocking_unre
         };
         let first = request("one");
         let within = Duration::from_secs(2);
-        assert_eq!(
-            tokio::time::timeout(within, calls.recv())
-                .await
-                .unwrap()
-                .unwrap(),
-            "one"
-        );
-        let other = request("two");
-        let duplicate = (end == "commit").then(|| request("one"));
-        assert_eq!(
-            tokio::time::timeout(within, calls.recv())
-                .await
-                .expect("independent preparation blocked")
-                .unwrap(),
-            "two"
-        );
+        let one = tokio::time::timeout(within, calls.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(one["requestId"], "one");
+        assert!(uuid::Uuid::try_parse(one["preparationId"].as_str().unwrap()).is_ok());
         let status = e.server_status().await;
         assert!(
             status["resources"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|r| r["kind"] == "taskPreparation" && r["count"] == 2)
+                .any(|r| r["kind"] == "taskPreparation"
+                    && r["count"] == 1
+                    && r["state"] == "running"
+                    && r["preparationId"] == one["preparationId"])
+        );
+        assert!(e.drain("ifIdle".into(), 0).await.is_err());
+        let other = request("two");
+        let duplicate = (end == "commit").then(|| request("one"));
+        let two = tokio::time::timeout(within, calls.recv())
+            .await
+            .expect("independent preparation blocked")
+            .unwrap();
+        assert_eq!(two["requestId"], "two");
+        assert!(uuid::Uuid::try_parse(two["preparationId"].as_str().unwrap()).is_ok());
+        assert_ne!(one["preparationId"], two["preparationId"]);
+        let status = e.server_status().await;
+        assert!(
+            status["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["kind"] == "taskPreparation"
+                    && r["count"] == 2
+                    && r.get("preparationId").is_none())
         );
         let turn = tokio::time::timeout(
             within,
@@ -175,7 +187,7 @@ async fn goal_cannot_take_the_last_task_slot_reserved_by_a_host_preparation() {
         tokio::time::timeout(Duration::from_secs(2), calls.recv())
             .await
             .unwrap()
-            .unwrap(),
+            .unwrap()["requestId"],
         "last"
     );
     let goal=serde_json::from_value(json!({"requestId":"cannot-steal","threadId":other.id,"expectedRevision":0,"objective":"test task capacity"})).unwrap();

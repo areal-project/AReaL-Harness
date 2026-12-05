@@ -1,10 +1,12 @@
 //! Task 创建以原请求为单位串行；跨 Host 的准备不占全局准入门。
 use super::*;
+use std::collections::BTreeSet;
+
 type Requests = BTreeMap<(String, String), std::sync::Weak<Mutex<()>>>;
 #[derive(Default)]
 pub(super) struct TaskCreation {
     requests: std::sync::Mutex<Requests>,
-    preparing: watch::Sender<usize>,
+    preparing: watch::Sender<BTreeSet<String>>,
 }
 impl TaskCreation {
     async fn for_request(&self, owner: &str, request: &str) -> tokio::sync::OwnedMutexGuard<()> {
@@ -24,18 +26,48 @@ impl TaskCreation {
         gate.lock_owned().await
     }
 }
-struct Preparation<'a>(&'a watch::Sender<usize>);
+struct Preparation<'a> {
+    preparing: &'a watch::Sender<BTreeSet<String>>,
+    id: String,
+}
 impl<'a> Preparation<'a> {
-    fn new(count: &'a watch::Sender<usize>) -> Self {
-        count.send_modify(|n| *n += 1);
-        Self(count)
+    fn new(preparing: &'a watch::Sender<BTreeSet<String>>) -> Self {
+        let id = id();
+        preparing.send_modify(|pending| {
+            pending.insert(id.clone());
+        });
+        Self { preparing, id }
     }
 }
 impl Drop for Preparation<'_> {
     fn drop(&mut self) {
-        self.0.send_modify(|n| *n -= 1);
+        self.preparing.send_modify(|pending| {
+            pending.remove(&self.id);
+        });
     }
 }
+
+pub(crate) struct PreparationSample {
+    pending: watch::Receiver<BTreeSet<String>>,
+    initial: usize,
+}
+impl PreparationSample {
+    fn new(preparing: &watch::Sender<BTreeSet<String>>) -> Self {
+        let mut pending = preparing.subscribe();
+        let initial = pending.borrow_and_update().len();
+        Self { pending, initial }
+    }
+    pub(crate) fn finish(self) -> (usize, Option<String>) {
+        let pending = self.pending.borrow();
+        // 另一准备可能在扫描中加入又退出，即使两端是同一条也不能声明独占。
+        let sole = pending
+            .first()
+            .filter(|_| pending.len() == 1 && !pending.has_changed())
+            .cloned();
+        (self.initial.max(pending.len()), sole)
+    }
+}
+
 impl Engine {
     pub(super) fn check_task_capacity(
         &self,
@@ -49,7 +81,10 @@ impl Engine {
         Ok(())
     }
     pub(crate) fn pending_task_creations(&self) -> usize {
-        *self.task_modes.creation.preparing.borrow()
+        self.task_modes.creation.preparing.borrow().len()
+    }
+    pub(crate) fn sample_task_preparations(&self) -> PreparationSample {
+        PreparationSample::new(&self.task_modes.creation.preparing)
     }
     pub(crate) async fn wait_task_creations(&self) {
         let _ = self
@@ -57,7 +92,7 @@ impl Engine {
             .creation
             .preparing
             .subscribe()
-            .wait_for(|n| *n == 0)
+            .wait_for(BTreeSet::is_empty)
             .await;
     }
     pub async fn task_create(
@@ -241,12 +276,13 @@ impl Engine {
             };
             // Host 可能向本 Core 回读，甚至持久预约目录。仅保留原请求与容量名额，
             // 让排空看到准备中的资源；回调后重新检查权属、配置、连接与准入。
-            reservation = Some(Preparation::new(&self.task_modes.creation.preparing));
+            let preparation = Preparation::new(&self.task_modes.creation.preparing);
+            let mut params = json!({"intent":"create", "requestId":request.request_id, "requestDigest":hash, "threadId":request.thread_id, "preparationId":preparation.id});
+            reservation = Some(preparation);
             drop(state);
             drop(source_state);
             drop(anchor_state);
             drop(gate);
-            let mut params = json!({"intent":"create", "requestId":request.request_id, "requestDigest":hash, "threadId":request.thread_id});
             if let Some(source) = &request.source_thread_id {
                 params["sourceThreadId"] = json!(source);
             }
@@ -316,5 +352,23 @@ impl Engine {
         self.start_task_scheduler();
         self.wake_tasks();
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_overlap_prevents_claiming_an_unchanged_single_preparation() {
+        let pending = watch::Sender::default();
+        let own = Preparation::new(&pending);
+        let sample = PreparationSample::new(&pending);
+        drop(Preparation::new(&pending));
+        assert_eq!(sample.finish(), (1, None));
+        assert_eq!(
+            PreparationSample::new(&pending).finish(),
+            (1, Some(own.id.clone()))
+        );
     }
 }

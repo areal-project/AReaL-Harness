@@ -124,11 +124,26 @@ struct Author {
 }
 
 const SCRATCH_ID: &str = "00000000-0000-4000-a000-5c4a7c400001";
-#[derive(Clone)]
-struct ScratchClaim {
-    request_id: String,
-    digest: String,
-    anchor: String,
+struct CreationClaim<'a> {
+    request_id: &'a str,
+    digest: &'a str,
+    anchor: &'a str,
+    confirmed_reservation: bool,
+}
+impl CreationClaim<'_> {
+    fn matches(&self, author: &Author) -> bool {
+        match (
+            author.request_id.as_deref(),
+            author.creation_digest.as_deref(),
+            author.anchor_thread_id.as_deref(),
+        ) {
+            (Some(request), Some(digest), Some(anchor)) => {
+                request == self.request_id && digest == self.digest && anchor == self.anchor
+            }
+            (None, None, None) => self.confirmed_reservation,
+            _ => false,
+        }
+    }
 }
 
 fn scratch_root(project: &AdmissionProject) -> Result<Option<PathBuf>> {
@@ -788,6 +803,7 @@ async fn existing_effects<R: AdmissionRpc>(
     rpc: &R,
     project: &AdmissionProject,
     session: &str,
+    mut own_preparation: Option<&str>,
 ) -> Result<()> {
     let status = rpc
         .request(
@@ -947,6 +963,18 @@ async fn existing_effects<R: AdmissionRpc>(
         );
     }
     for resource in status["resources"].as_array().unwrap() {
+        if resource["kind"] == "taskPreparation" {
+            // 只有发起本次回调的 Core 能确认自己的唯一准备，其他准备仍是未知作者。
+            ensure!(
+                resource["state"] == "running"
+                    && resource["count"].as_u64() == Some(1)
+                    && own_preparation
+                        .take()
+                        .is_some_and(|id| resource["preparationId"].as_str() == Some(id)),
+                reject("后台定时任务的创建归属尚未确认")
+            );
+            continue;
+        }
         let id = resource["threadId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -959,6 +987,10 @@ async fn existing_effects<R: AdmissionRpc>(
         );
         ids.insert(id.into());
     }
+    ensure!(
+        own_preparation.is_none(),
+        reject("原定时任务创建准备已不在该项目中")
+    );
     for id in ids {
         let thread = read_thread(rpc, project, &id).await?;
         if scratch.is_some() {
@@ -985,7 +1017,7 @@ async fn directory_admission<R: AdmissionRpc>(
     session: &str,
     exclusive: bool,
 ) -> Result<()> {
-    directory_admission_inner(rpc, project, peers, session, exclusive, None).await
+    directory_admission_inner(rpc, project, peers, session, exclusive, None, None).await
 }
 async fn directory_admission_inner<R: AdmissionRpc>(
     rpc: &R,
@@ -993,14 +1025,18 @@ async fn directory_admission_inner<R: AdmissionRpc>(
     peers: &[AdmissionProject],
     session: &str,
     exclusive: bool,
-    scratch: Option<&ScratchClaim>,
+    creation: Option<&CreationClaim<'_>>,
+    own_preparation: Option<&str>,
 ) -> Result<()> {
     let root = workspace_root(workspace(project)).await?;
     let checkout_peers = checkout_peers(project, peers, &root, exclusive).await?;
-    catalog(rpc, project, session).await?;
-    for peer in &checkout_peers {
-        catalog(rpc, peer, session).await?;
-    }
+    let check_catalogs = async || -> Result<()> {
+        for owner in std::iter::once(project).chain(checkout_peers.iter().copied()) {
+            catalog(rpc, owner, session).await?;
+        }
+        Ok(())
+    };
+    check_catalogs().await?;
     // 迁移后多个 GUI 来源共享 Host，原来源中的独占作者记录仍然有效。
     let other_homes = peers
         .iter()
@@ -1066,10 +1102,12 @@ async fn directory_admission_inner<R: AdmissionRpc>(
         overlapping(&directory, &root, false)?;
         author = read_author(&file, Some(&root))?;
         if author.is_none() {
-            existing_effects(rpc, project, session).await?;
+            existing_effects(rpc, project, session, own_preparation).await?;
             for peer in &checkout_peers {
-                existing_effects(rpc, peer, session).await?;
+                existing_effects(rpc, peer, session, None).await?;
             }
+            // 已获准的来源任务可能在锁外目录扫描之后发布，未来任务不计入 activeTasks。
+            check_catalogs().await?;
             let temporary = directory.join(format!("{}.tmp", uuid::Uuid::new_v4()));
             let mut handle = OpenOptions::new()
                 .create_new(true)
@@ -1077,7 +1115,7 @@ async fn directory_admission_inner<R: AdmissionRpc>(
                 .mode(0o600)
                 .open(&temporary)?;
             let mut value = json!({"version":1,"root":root,"projectId":project.legacy_project_id,"sessionId":session});
-            if let Some(claim) = scratch {
+            if let Some(claim) = creation {
                 value["requestId"] = json!(claim.request_id);
                 value["creationDigest"] = json!(claim.digest);
                 value["anchorThreadId"] = json!(claim.anchor);
@@ -1099,12 +1137,10 @@ async fn directory_admission_inner<R: AdmissionRpc>(
         }
     }
     ensure!(
-        author.is_some_and(|author| author.session_id == session
-            && scratch.is_none_or(
-                |claim| author.request_id.as_deref() == Some(&claim.request_id)
-                    && author.creation_digest.as_deref() == Some(&claim.digest)
-                    && author.anchor_thread_id.as_deref() == Some(&claim.anchor)
-            )),
+        author
+            .is_some_and(|author| author.session_id == session
+                && creation.is_none_or(|claim| author.project_id == project.legacy_project_id
+                    && claim.matches(&author))),
         reject("此执行目录已保留给另一个会话及其后台任务")
     );
     Ok(())
@@ -1200,13 +1236,22 @@ async fn task_workspace_inner<R: AdmissionRpc>(
         ensure!(matching.len() == 1, reject("原任务创建回执尚未唯一确认"));
         let mut scoped = project.clone();
         scoped.scope = Some(child.clone());
-        let claim = ScratchClaim {
-            request_id: request_id.into(),
-            digest: digest.into(),
-            anchor: anchor_id.into(),
+        let claim = CreationClaim {
+            request_id,
+            digest,
+            anchor: anchor_id,
+            confirmed_reservation: false,
         };
-        directory_admission_inner(rpc, &scoped, peers, &anchor.session_id, true, Some(&claim))
-            .await?;
+        directory_admission_inner(
+            rpc,
+            &scoped,
+            peers,
+            &anchor.session_id,
+            true,
+            Some(&claim),
+            None,
+        )
+        .await?;
         return Ok(Workspace::Source {
             cwd: child,
             anchor: anchor_id.into(),
@@ -1709,6 +1754,10 @@ async fn prepare_create<R: AdmissionRpc>(
     params: &Value,
     rpc: &R,
 ) -> Result<()> {
+    let preparation_id = params["preparationId"]
+        .as_str()
+        .filter(|id| id.len() == 36 && uuid::Uuid::try_parse(id).is_ok())
+        .ok_or_else(|| reject("定时创建准备身份无效"))?;
     let request_id = params["requestId"]
         .as_str()
         .filter(|id| identifier(id))
@@ -1762,10 +1811,11 @@ async fn prepare_create<R: AdmissionRpc>(
         let child = scratch_child(&root, &anchor.cwd)?;
         let mut scoped = project.clone();
         scoped.scope = Some(child);
-        let claim = ScratchClaim {
-            request_id: request_id.into(),
-            digest: digest.into(),
-            anchor: anchor_id.into(),
+        let claim = CreationClaim {
+            request_id,
+            digest,
+            anchor: anchor_id,
+            confirmed_reservation: false,
         };
         return directory_admission_inner(
             rpc,
@@ -1774,6 +1824,7 @@ async fn prepare_create<R: AdmissionRpc>(
             &anchor.session_id,
             true,
             Some(&claim),
+            Some(preparation_id),
         )
         .await;
     }
@@ -1818,6 +1869,11 @@ async fn prepare_create<R: AdmissionRpc>(
     storage::private_dir(&directory)?;
     let _lock = claim_lock(&directory).await?;
     let existing = reservation(project)?;
+    // 有完整预约或已绑定任务时可沿用原作者；仅有第一份目录记录时必须核对完整创建身份。
+    let confirmed_reservation = existing.as_ref().is_some_and(|value| {
+        value.task_id.is_some()
+            || value.extra.get("creationDigest").and_then(Value::as_str) == Some(digest)
+    });
     let mut chosen = if let Some(value) = existing {
         ensure!(
             value.root == candidate.root
@@ -1835,7 +1891,22 @@ async fn prepare_create<R: AdmissionRpc>(
     } else {
         candidate
     };
-    directory_admission(rpc, project, peers, &chosen.token, true).await?;
+    let claim = CreationClaim {
+        request_id,
+        digest,
+        anchor: anchor_id,
+        confirmed_reservation,
+    };
+    directory_admission_inner(
+        rpc,
+        project,
+        peers,
+        &chosen.token,
+        true,
+        Some(&claim),
+        Some(preparation_id),
+    )
+    .await?;
     if !chosen.extra.contains_key("creationDigest") {
         chosen.extra.insert("creationDigest".into(), json!(digest));
         storage::write(&reservation_file(project)?, &chosen)?;
@@ -1854,11 +1925,11 @@ mod tests {
         threads: BTreeMap<String, Value>,
         empty_catalog: bool,
         receipt: Value,
-        status: Option<Value>,
+        status: BTreeMap<String, Value>,
         overview: Option<Value>,
     }
     impl AdmissionRpc for Rpc {
-        async fn request(&self, _: &str, method: &str, params: Value) -> Result<Value> {
+        async fn request(&self, project: &str, method: &str, params: Value) -> Result<Value> {
             match method {
                 "areal/task/read" => Ok(self.task.clone()),
                 "areal/task/run/read" => Ok(self.run.clone()),
@@ -1870,10 +1941,25 @@ mod tests {
                 "areal/task/list" => Ok(
                     json!({"data":if self.empty_catalog {vec![]} else {vec![self.task.clone()]},"nextCursor":null,"hasMore":false}),
                 ),
-                "areal/server/status" => Ok(self.status.clone().unwrap_or_else(|| json!({"acceptingWork":true,"activeTurns":[],"resources":[],"unresolvedTools":[],"activeGoals":[],"compactions":[],"workgroups":[],"activeTasks":0,"pendingQueueItems":0}))),
+                "areal/server/status" => Ok(self
+                    .status
+                    .get(project)
+                    .cloned()
+                    .unwrap_or_else(idle_status)),
                 _ => anyhow::bail!("unexpected method {method}"),
             }
         }
+    }
+    fn idle_status() -> Value {
+        json!({"acceptingWork":true,"activeTurns":[],"resources":[],"unresolvedTools":[],"activeGoals":[],"compactions":[],"workgroups":[],"activeTasks":0,"pendingQueueItems":0})
+    }
+    fn create_params(request: &str, anchor: &str, digest: &str) -> Value {
+        json!({"intent":"create","requestId":request,"threadId":anchor,"requestDigest":digest.repeat(64),"preparationId":uuid::Uuid::new_v4().to_string()})
+    }
+    fn preparing_status(params: &Value) -> Value {
+        let mut status = idle_status();
+        status["resources"] = json!([{"kind":"taskPreparation","state":"running","count":1,"preparationId":params["preparationId"]}]);
+        status
     }
     fn fixture(base: &Path) -> (AdmissionProject, Rpc) {
         let workspace = base.join("workspace");
@@ -1914,11 +2000,20 @@ mod tests {
                 threads,
                 empty_catalog: false,
                 receipt: json!({"data":[]}),
-                status: None,
+                status: BTreeMap::new(),
                 overview: None,
             },
         )
     }
+    fn standalone(project: &AdmissionProject) {
+        storage::write(&project.metadata_home.join("projects.json"), &json!([{"id":project.legacy_project_id,"root":project.registration.workspace,"projectless":true,"projectlessRequestId":"allocation"}])).unwrap();
+        storage::write(
+            &project.metadata_home.join("projectless-drafts.json"),
+            &json!({"allocation":{"root":project.registration.workspace}}),
+        )
+        .unwrap();
+    }
+    mod exclusive_creation;
     mod scratch;
 
     #[tokio::test]
@@ -1926,13 +2021,57 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let (project, mut rpc) = fixture(base.path());
         rpc.empty_catalog = true;
-        storage::write(&project.metadata_home.join("projects.json"), &json!([{"id":project.legacy_project_id,"root":project.registration.workspace,"projectless":true,"projectlessRequestId":"allocation"}])).unwrap();
-        storage::write(
-            &project.metadata_home.join("projectless-drafts.json"),
-            &json!({"allocation":{"root":project.registration.workspace}}),
-        )
-        .unwrap();
-        let params = json!({"intent":"create","requestDigest":"a".repeat(64),"requestId":"request","threadId":"anchor"});
+        standalone(&project);
+        let params = create_params("request", "anchor", "a");
+        let attempt = &params["preparationId"];
+        let own =
+            json!({"kind":"taskPreparation","state":"running","count":1,"preparationId":attempt});
+        let mut status = idle_status();
+        let mut missing = params.clone();
+        missing.as_object_mut().unwrap().remove("preparationId");
+        let mut malformed = params.clone();
+        malformed["preparationId"] = json!("invalid");
+        for invalid in [missing, malformed] {
+            assert!(
+                prepare(&project, &[], &invalid, &rpc).await.is_err(),
+                "missing or invalid UUID must fail even in an idle directory"
+            );
+            for directory in ["workspace-authors", "schedule-authors"] {
+                assert!(!project.metadata_home.join(directory).exists());
+            }
+        }
+        for blocked in [
+            json!([]),
+            json!([{"kind":"taskPreparation","state":"running","count":1}]),
+            json!([{"kind":"taskPreparation","state":"running","count":1,"preparationId":uuid::Uuid::new_v4().to_string()}]),
+            json!([{"kind":"taskPreparation","state":"closing","count":1,"preparationId":attempt}]),
+            json!([{"kind":"taskPreparation","state":"running","count":2,"preparationId":attempt}]),
+            json!([{"kind":"taskPreparation","state":"running","count":1,"threadId":"anchor"}]),
+            json!([own,{"kind":"threadCreation","state":"preparing","count":1}]),
+            json!([own, own]),
+        ] {
+            status["resources"] = blocked;
+            rpc.status
+                .insert(project.registration.project_id.clone(), status.clone());
+            assert!(prepare(&project, &[], &params, &rpc).await.is_err());
+            assert!(reservation(&project).unwrap().is_none());
+        }
+        status["resources"] = json!([own]);
+        rpc.status
+            .insert(project.registration.project_id.clone(), status.clone());
+        // 此夹具的两个项目故意报告相同标识，旁系项目的资源也不可被本回调放行。
+        let mut peer = project.clone();
+        peer.registration.project_id = "other-project".into();
+        rpc.status
+            .insert(peer.registration.project_id.clone(), status);
+        assert!(
+            prepare(&project, &[peer], &params, &rpc)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("后台定时任务的创建归属尚未确认")
+        );
+        assert!(reservation(&project).unwrap().is_none());
         prepare(&project, &[], &params, &rpc).await.unwrap();
         let value = reservation(&project).unwrap().unwrap();
         assert_eq!(value.family.kind, "request");
@@ -1945,20 +2084,15 @@ mod tests {
         changed["requestDigest"] = json!("b".repeat(64));
         assert!(prepare(&project, &[], &changed, &rpc).await.is_err());
         assert!(
-            prepare(
-                &project,
-                &[],
-                &json!({"intent":"create","requestDigest":"a".repeat(64),"requestId":"other","threadId":"anchor"}),
-                &rpc
-            )
-            .await
-            .is_err()
+            prepare(&project, &[], &create_params("other", "anchor", "a"), &rpc)
+                .await
+                .is_err()
         );
         assert!(
             prepare(
                 &project,
                 &[],
-                &json!({"intent":"create","requestDigest":"a".repeat(64),"requestId":"request","threadId":"coordinator"}),
+                &create_params("request", "coordinator", "a"),
                 &rpc
             )
             .await
@@ -2014,7 +2148,7 @@ mod tests {
         prepare(
             &project,
             &[],
-            &json!({"intent":"create","requestDigest":"a".repeat(64),"requestId":"request","threadId":"anchor"}),
+            &create_params("request", "anchor", "a"),
             &rpc,
         )
         .await
@@ -2048,23 +2182,24 @@ mod tests {
         storage::write(&project.metadata_home.join("projectless-drafts.json"), &json!({
             "allocation":{"root":project.registration.workspace},"other-allocation":{"root":other.registration.workspace}
         })).unwrap();
-        prepare(
-            &project,
-            &[other.clone()],
-            &json!({"intent":"create","requestDigest":"a".repeat(64),"requestId":"first","threadId":"anchor"}),
-            &rpc,
-        )
-        .await
-        .unwrap();
-        assert!(
-            prepare(
-                &other,
-                std::slice::from_ref(&project),
-                &json!({"intent":"create","requestDigest":"a".repeat(64),"requestId":"second","threadId":"anchor"}),
-                &rpc
-            )
+        let first = create_params("first", "anchor", "a");
+        rpc.status.insert(
+            project.registration.project_id.clone(),
+            preparing_status(&first),
+        );
+        prepare(&project, std::slice::from_ref(&other), &first, &rpc)
             .await
-            .is_err()
+            .unwrap();
+        let second = create_params("second", "anchor", "a");
+        rpc.status.clear();
+        rpc.status.insert(
+            other.registration.project_id.clone(),
+            preparing_status(&second),
+        );
+        assert!(
+            prepare(&other, std::slice::from_ref(&project), &second, &rpc)
+                .await
+                .is_err()
         );
         assert!(reservation(&other).unwrap().is_none());
     }

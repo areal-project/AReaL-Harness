@@ -158,7 +158,7 @@ impl Engine {
         cell_lock_timeout: Option<std::time::Duration>,
     ) -> Option<Value> {
         // 准备可能正在换成已发布记录。先看准备，再扫描目录；只看扫描后的计数会两头落空。
-        let preparing_tasks = self.pending_task_creations();
+        let preparing_tasks = self.sample_task_preparations();
         let preparing_threads = self.pending_thread_creations.load(Ordering::Acquire);
         let active_tasks = self.task_active_count().await;
         let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
@@ -337,10 +337,14 @@ impl Engine {
         if unpublished > 0 {
             resources.push(json!({"kind":"turnAdmission","state":"preparing","count":unpublished}));
         }
-        let pending_tasks = preparing_tasks.max(self.pending_task_creations());
+        let (pending_tasks, sole_preparation) = preparing_tasks.finish();
         if pending_tasks > 0 {
-            resources
-                .push(json!({"kind":"taskPreparation","state":"running","count":pending_tasks}));
+            let mut resource =
+                json!({"kind":"taskPreparation","state":"running","count":pending_tasks});
+            if let Some(id) = sole_preparation {
+                resource["preparationId"] = json!(id);
+            }
+            resources.push(resource);
         }
         let pending_threads =
             preparing_threads.max(self.pending_thread_creations.load(Ordering::Acquire));
