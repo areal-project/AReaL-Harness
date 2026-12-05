@@ -424,6 +424,53 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     shellHandler("pluginArchive", (params, authorize) => pluginArchives.command(params, authorize)),
   );
 
+  handleDesktopIpc(
+    "areal-core:terminal-process",
+    shellHandler("terminalProcess", async (params) =>
+      params.operation === "owns"
+        ? serviceBackend.guiTerminals.has(params.id)
+        : serviceBackend.terminalProcess(params),
+    ),
+  );
+  handleDesktopIpc(
+    "areal-core:host-installation",
+    shellHandler("hostInstallation", (params) =>
+      serviceBackend.hostInstallation(params.operation, requestStopService),
+    ),
+  );
+  handleDesktopIpc(
+    "areal-core:host-update",
+    shellHandler("hostUpdate", (params) => serviceBackend.hostUpdate(params)),
+  );
+  handleDesktopIpc(
+    "areal-core:host-lifecycle",
+    shellHandler("hostLifecycle", async (params) => {
+      switch (params.operation) {
+        case "start":
+          await serviceBackend.init();
+          return null;
+        case "check":
+          return serviceBackend.checkLifecycle();
+        case "update":
+          return serviceBackend.applyUpdate({ notify: showMessageBox });
+        case "stop":
+          return requestStopService();
+        case "recover":
+          return serviceBackend.recoverBackend(
+            params.requestId
+              ? { allowOfflineHandoffClear: true, expectedRequestId: params.requestId }
+              : { allowOfflineHandoffClear: false },
+          );
+        case "quitInterface":
+          return quitCoordinator.requestQuit();
+        case "stopAndQuit":
+          return quitCoordinator.requestStopAndQuit();
+        case "forceQuit":
+          return quitCoordinator.forceQuit();
+      }
+    }),
+  );
+
   handleDesktopIpc("areal-core:command", async (event, rawName, rawParams) => {
     trusted(event);
     const started = performance.now();
@@ -439,50 +486,10 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
           code: "CAPABILITY_UNAVAILABLE",
           outcome: { kind: "noMutation" },
         });
-      if (name === "serviceLifecycle") {
-        if (params.operation === "quitInterface")
-          return { ok: true, value: await quitCoordinator.requestQuit() };
-        if (params.operation === "stopAndQuit")
-          return { ok: true, value: await quitCoordinator.requestStopAndQuit() };
-        if (params.operation === "forceQuit")
-          return { ok: true, value: quitCoordinator.forceQuit() };
-        const value =
-          params.operation === "update"
-            ? await serviceBackend.applyUpdate({
-                notify: (options) => showMessageBox(options),
-              })
-            : params.operation === "stop"
-              ? await requestStopService()
-              : params.operation === "recover"
-                ? await serviceBackend.recoverBackend(
-                    typeof params.requestId === "string"
-                      ? { allowOfflineHandoffClear: true, expectedRequestId: params.requestId }
-                      : { allowOfflineHandoffClear: false },
-                  )
-                : await serviceBackend.checkLifecycle();
-        return { ok: true, value };
-      }
-      if (name === "serviceStatus")
-        return { ok: true, value: await serviceBackend.serviceStatus() };
-      if (name === "hostUpdate")
-        return { ok: true, value: await serviceBackend.hostUpdate(params) };
-      if (name === "hostInstallation") {
-        return {
-          ok: true,
-          value: await serviceBackend.hostInstallation(params.operation, requestStopService),
-        };
-      }
-      if (name === "stopService") return { ok: true, value: await requestStopService() };
-      if (name === "recoverResources") {
-        return {
-          ok: true,
-          value: await serviceBackend.recoverBackend({ allowOfflineHandoffClear: false }),
-        };
-      }
-      if (name === "connectService") {
-        await serviceBackend.init();
-        return { ok: true, value: null };
-      }
+      if (name === "manage" && params.operation.startsWith("process"))
+        throw Object.assign(new Error("请通过 Host 或原窗口终端操作进程"), {
+          code: "CAPABILITY_UNAVAILABLE",
+        });
       trusted(event);
       const value = await serviceBackend.command(name, params);
       return { ok: true, value };

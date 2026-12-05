@@ -475,7 +475,9 @@ try {
     );
   }
   host.close();
-  const reconnect = await page.evaluate(() => window.arealDesktop.command("connectService", {}));
+  const reconnect = await page.evaluate(() =>
+    window.arealDesktop.hostLifecycle({ operation: "start" }),
+  );
   assert.equal(reconnect.ok, true, JSON.stringify(reconnect));
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);

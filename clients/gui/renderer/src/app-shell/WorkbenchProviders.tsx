@@ -1,5 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { PlatformServices, QuitProgress, SnapShotServices } from "../services.js";
+import {
+  call,
+  type PlatformServices,
+  type QuitProgress,
+  type SnapShotServices,
+} from "../services.js";
 import { ProjectChooserProvider } from "../ProjectPathDialog.js";
 import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { QuitProgressDialog, QuitProgressProvider } from "../QuitProgressDialog.js";
@@ -83,7 +88,7 @@ export function AppProviders({
             progress={quitProgress}
             onForceQuit={
               services.capabilities?.native !== false
-                ? () => void services.command("serviceLifecycle", { operation: "forceQuit" })
+                ? () => void call(services, "serviceLifecycle", { operation: "forceQuit" })
                 : undefined
             }
           />

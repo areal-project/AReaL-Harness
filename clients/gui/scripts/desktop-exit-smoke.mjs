@@ -478,12 +478,12 @@ try {
   await launch(stopped);
   await until(async () => {
     const status = await stopped.page.evaluate(() =>
-      window.arealDesktop.command("serviceStatus", {}),
+      globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
     );
-    return status.ok && status.value.canStop;
+    return status.canStop;
   }, "backend is idle before the explicit stop");
   const stopResult = await stopped.page.evaluate(() =>
-    window.arealDesktop.command("serviceLifecycle", { operation: "stop" }),
+    window.arealDesktop.hostLifecycle({ operation: "stop" }),
   );
   assert.equal(stopResult.ok, true, JSON.stringify(stopResult));
   assert.equal(stopResult.value.stopped, true, JSON.stringify(stopResult));

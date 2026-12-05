@@ -48,25 +48,9 @@ test("业务走 IPC 的入口只减不增", () => {
   );
 });
 
-test("只能在桌面窗口执行的后台操作与 desktopKeepsCommand 一致", () => {
-  const source = readFileSync(join(gui, "renderer/src/host-workbench.ts"), "utf8");
-  const body = source.slice(
-    source.indexOf("export function desktopKeepsCommand"),
-    source.indexOf("\n}\n", source.indexOf("export function desktopKeepsCommand")),
-  );
-  const named = new Set(
-    [...body.matchAll(/"([A-Za-z]+)"/g)]
-      .map((match) => match[1])
-      .filter(
-        (name) => !["manage", "string"].includes(name) && !(name in capabilities.mainCommands),
-      ),
-  );
-  const registered = new Set(
-    Object.keys(capabilities.desktopOperations).map((key) =>
-      key.split(/[.:]/).at(-1).replace("*", ""),
-    ),
-  );
-  assert.deepEqual([...named].sort(), [...registered].sort());
-  for (const item of Object.values(capabilities.desktopOperations))
-    assert.equal(item.kind, "shell");
+test("通用 IPC 不再持有桌面操作或本机生命周期", () => {
+  assert.deepEqual(capabilities.desktopOperations, {});
+  assert.deepEqual(capabilities.mainCommands, {});
+  for (const method of ["hostLifecycle", "hostUpdate", "hostInstallation", "terminalProcess"])
+    assert.equal(capabilities.bridge[method].kind, "shell");
 });

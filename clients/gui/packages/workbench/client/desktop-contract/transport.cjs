@@ -16,7 +16,7 @@ const recoverable = Object.freeze({ effect: "mutation", requestId: "requestId" }
 /** @param {CommandEffect} semantics @param {string} names */
 const operations = (semantics, names) =>
   Object.fromEntries(names.split(" ").map((name) => [name, semantics]));
-/** @satisfies {Record<Exclude<keyof Requests,"browserData"|"bugReport"|"exportDiagnostics">,readonly ['main'|'service','app'|'project'|'thread',CommandEffect|Record<string,CommandEffect>]>} */
+/** @satisfies {Record<Exclude<keyof Requests,Exclude<keyof import('./desktop-control.cjs').Requests,'remoteControl'>>,readonly ['main'|'service','app'|'project'|'thread',CommandEffect|Record<string,CommandEffect>]>} */
 const commandDefinitions = Object.freeze({
   recovery: [
     "service",
@@ -152,17 +152,6 @@ const commandDefinitions = Object.freeze({
       ...operations(mutation, "preference prepare draft refine submit close"),
     },
   ],
-  serviceLifecycle: [
-    "main",
-    "app",
-    { check: read, ...operations(mutation, "update stop recover quitInterface stopAndQuit") },
-  ],
-  hostInstallation: ["main", "app", { status: read, install: mutation, uninstall: mutation }],
-  hostUpdate: ["main", "app", { status: read, check: read, prepare: mutation, apply: mutation }],
-  serviceStatus: ["main", "app", read],
-  stopService: ["main", "app", mutation],
-  recoverResources: ["main", "app", mutation],
-  connectService: ["main", "app", subscription],
   remoteControl: ["service", "app", mutation],
 });
 /** @param {string} name @param {Record<string,unknown>} request @returns {CommandEffect} */

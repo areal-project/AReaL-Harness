@@ -420,8 +420,10 @@ try {
   if (rust) {
     await until(
       async () => {
-        const reply = await page.evaluate(() => window.arealDesktop.command("serviceStatus", {}));
-        return reply.ok && reply.value.connected;
+        const reply = await page.evaluate(() =>
+          globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+        );
+        return reply.connected;
       },
       "bootstrap backend ready",
       120000,

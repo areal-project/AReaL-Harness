@@ -146,6 +146,11 @@ try {
     localStorage.setItem("areal-gui:project", project.id);
     localStorage.setItem(`areal-gui:thread:${project.id}`, threadId);
     window.arealDesktop = {
+      hostLifecycle: async (params) => {
+        const start = params.operation === "start";
+        window.calls.push({ name: start ? "connectService" : "serviceLifecycle", params });
+        return { ok: true, value: start ? null : snapshot.lifecycle };
+      },
       snapshot: async () => structuredClone(snapshot),
       nativeState: async () => structuredClone(snapshot),
       onNativeState: (callback) => {
@@ -192,22 +197,6 @@ try {
         if (name === "workspace") return { ok: true, value: { git: true, branch: "main" } };
         if (name === "trajectory")
           return { ok: true, value: { enabled: false, state: "disabled", queue: {}, records: [] } };
-        if (name === "connectService") return { ok: true, value: null };
-        if (name === "serviceLifecycle") return { ok: true, value: snapshot.lifecycle };
-        if (name === "serviceStatus")
-          return {
-            ok: true,
-            value: {
-              connected: true,
-              canStop: true,
-              providerUpdating: false,
-              clients: 1,
-              busy: false,
-              activeCommands: 0,
-              starting: 0,
-              projects: [],
-            },
-          };
         return { ok: true, value: { data: [] } };
       },
     };

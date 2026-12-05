@@ -326,15 +326,6 @@ export function openingAuthorization(run: Run, open: (url: string) => Promise<vo
   };
 }
 
-/** 本机终端会话仍由桌面窗口持有。 */
-export function desktopKeepsCommand(name: string, params: Record<string, unknown>) {
-  return (
-    name === "manage" &&
-    typeof params.operation === "string" &&
-    params.operation.startsWith("process")
-  );
-}
-
 const ACTIVITY_MS = 5000;
 const IDLE_CAP_SECONDS = 24 * 60 * 60;
 /** 服务没起来或方法未开放时退回桌面原路径；其它错误照常报给界面。 */
@@ -492,8 +483,9 @@ export function createWorkbenchRoutes(
     async call(name, params) {
       if (name === "connectService") {
         if (desktop) {
-          const result = await desktop.command("connectService", {});
-          if (!result.ok) throw result.error;
+          if (!desktop.shell) throw backendUnavailable("本机启动入口不可用");
+          const { callShell } = await import("./desktop-services.js");
+          await callShell(desktop.shell, "hostLifecycle", name, { operation: "start" });
         }
         await client.retry();
         if (client.snapshot().connection !== "ready")
@@ -502,9 +494,61 @@ export function createWorkbenchRoutes(
           });
         return { value: null };
       }
-      // 原生进程的连接租约归 Main；其薄适配仍经 Host 访问 Core。
-      if (desktop && name === "manage" && String(params.operation).startsWith("process"))
-        return undefined;
+      if (name === "serviceStatus") {
+        const sourceId = source();
+        if (sourceId && client.writable("desktop.command"))
+          return {
+            value: await client.workbench("desktop.command", {
+              sourceId,
+              command: "resources",
+              request: { operation: "status" },
+            }),
+          };
+        const summary = (await desktop?.snapshot())?.serviceSummary;
+        if (summary?.state !== "stopped") throw backendUnavailable("后台状态尚未确认");
+        return {
+          value: {
+            connected: false,
+            canStop: false,
+            busy: summary.busy,
+            starting: 0,
+            providerUpdating: false,
+            projects: [],
+          },
+        };
+      }
+      if (name === "manage" && String(params.operation).startsWith("process")) {
+        if (desktop && (params.guiOwned === true || typeof params.id === "string")) {
+          if (!desktop.shell) throw backendUnavailable("原窗口终端入口不可用");
+          const { callShell } = await import("./desktop-services.js");
+          if (
+            params.guiOwned === true ||
+            (typeof params.id === "string" &&
+              (await callShell(desktop.shell, "terminalProcess", name, {
+                operation: "owns",
+                id: params.id,
+              })))
+          )
+            return { value: await callShell(desktop.shell, "terminalProcess", name, params) };
+        }
+        const { guiOwned: _owner, ...request } = params;
+        params = request;
+        if (params.operation === "processSubmission") {
+          const sourceId = source();
+          if (!sourceId) throw backendUnavailable("工作台后台尚未就绪");
+          return {
+            value: await client.workbench("desktop.command", {
+              sourceId,
+              command: "manage",
+              request: jsonObject(params),
+            }),
+          };
+        }
+        const method = MANAGE_READS.has(String(params.operation))
+          ? "manage.read"
+          : "manage.command";
+        if (!client.writable(method)) throw backendUnavailable("进程服务尚未就绪");
+      }
       if (name === "manage") {
         const operation = String(params.operation);
         const read = operation === "plugins" || operation === "plugin" || operation === "mcp";
@@ -743,7 +787,6 @@ export function routeDesktopCommand(
   if (!desktop) return hostCommand as Run;
   const native = desktop.command as Run;
   return async (name, params) => {
-    if (desktopKeepsCommand(name, params)) return native(name, params);
     // 这些域只接受各自的 Host 方法，桌面 IPC 不再承接旧别名。
     if (
       [

@@ -393,7 +393,18 @@ async function executeCall<N extends CommandName, P extends CommandParams<N>>(
   await contract.validateCommand(name, params);
   const routed = await services.workbench?.call(name, params as Record<string, unknown>);
   if (routed) {
-    await contract.validateCommandResponse(name, params, routed.value);
+    try {
+      await contract.validateCommandResponse(name, params, routed.value);
+    } catch (error) {
+      // 进程写已由 Host 受理；坏回执时保留原请求，防止进程面板清掉待核查的创建记录。
+      if (
+        name === "manage" &&
+        "operation" in params &&
+        String(params.operation).startsWith("process")
+      )
+        throw contract.commandResponseError(name, params, error);
+      throw error;
+    }
     return routed.value as CommandResponse<N, P>;
   }
   const written = await services.writes?.route(name, params as Record<string, unknown>);

@@ -300,12 +300,14 @@ function AppContent({ services }: { services: PlatformServices }) {
       await pendingRestoration;
       return;
     }
-    if (project) {
-      await restoreConversation(restorationOwner, project.state?.connected ? "open" : "connect", {
-        connectService: true,
-        resumeScheduling: true,
-      });
-    } else await resourceAction("connectService", {});
+    if (!project) {
+      await resourceAction("connectService", {});
+      return;
+    }
+    await restoreConversation(restorationOwner, project.state?.connected ? "open" : "connect", {
+      connectService: true,
+      resumeScheduling: true,
+    });
   };
   const backend = useBackendRecovery(snapshot, resourceAction, reconnectService, () => {
     setSettingsTab("diagnostics");

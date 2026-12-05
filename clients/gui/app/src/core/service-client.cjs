@@ -62,7 +62,7 @@ async function waitForProcessExit(pid) {
 /** @typedef {import('./service-control.cjs').LifecycleReference} Reference */
 /** @typedef {import('./service-control.cjs').LifecycleResponse} Receipt */
 /** @typedef {import('./host-quit.cjs').Notify} Notify */
-/** @typedef {{projectId:string,threadId:string,id:string}} GuiTerminal */
+/** @typedef {{projectId:string,threadId:string,id:string,epoch:object}} GuiTerminal */
 /** @typedef {{stopped:boolean,operation:import('@areal/workbench/desktop-contract/shared').LifecycleViewOperation,receipt?:import('./host-lifecycle.cjs').HostReceipt}} HostLifecycleResult */
 // GUI-local connection/projection only. Control intent lives in GUI userData;
 // shared Core history and execution state remain owned by the service.
@@ -976,6 +976,54 @@ class SharedCoreBackend {
       throw error;
     }
   }
+  /** @param {import('@areal/workbench/shell-ipc').TerminalRequest} request */
+  async terminalProcess(request) {
+    if (this.disposed || !this.status.connected || !this.nativeBrowserEpoch)
+      throw new Error("原终端连接不可用");
+    this.assertLifecycleScope("manage", request);
+    const epoch = this.nativeBrowserEpoch;
+    const owner = "id" in request ? this.guiTerminals.get(request.id) : undefined;
+    if (request.guiOwned !== true && !owner)
+      throw Object.assign(new Error("缺少原窗口终端归属"), { code: "INVALID_DESKTOP_REQUEST" });
+    if (
+      "id" in request &&
+      (!owner ||
+        owner.epoch !== epoch ||
+        owner.projectId !== request.projectId ||
+        owner.threadId !== request.threadId)
+    )
+      throw Object.assign(new Error("原终端连接已改变"), {
+        code: "RESYNC_REQUIRED",
+        submissionUnknown: false,
+      });
+    /** @type {Record<string,unknown>} */
+    const params = { ...request };
+    const semantics = commandSemantics("manage", params);
+    if (semantics.requestId) params[semantics.requestId] ??= randomUUID();
+    const recovery = request.operation === "processSubmission";
+    const starting = request.operation === "processStart" || recovery;
+    const scope = starting ? readGuiThreadIdentity(request) : undefined;
+    const pending = this.nativeGuiTerminalCommand(params).then((value) => {
+      if (epoch !== this.nativeBrowserEpoch)
+        throw Object.assign(new Error("原终端连接已改变"), {
+          code: "RESYNC_REQUIRED",
+          submissionUnknown: semantics.effect === "mutation",
+          requestId: params.requestId,
+        });
+      if (scope) {
+        const response = readGuiProcessResponse(value, params.requestId, request);
+        if (response.confirmed && !this.guiTerminals.has(response.id))
+          this.guiTerminals.set(response.id, { ...scope, id: response.id, epoch });
+      }
+      return value;
+    });
+    if (starting) this.guiTerminalStarts.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.guiTerminalStarts.delete(pending);
+    }
+  }
   /** @param {string} name @param {Record<string,unknown>} request @returns {Promise<unknown>} */
   async command(name, request) {
     if (this.disposed) throw new Error("GUI 连接已关闭");
@@ -1010,31 +1058,6 @@ class SharedCoreBackend {
           code: "RESYNC_REQUIRED",
         });
       return value;
-    }
-    if (
-      name === "manage" &&
-      (request.guiOwned === true ||
-        (typeof request.id === "string" && this.guiTerminals.has(request.id)))
-    ) {
-      const params = { ...request };
-      const semantics = commandSemantics(name, params);
-      if (semantics.requestId) params[semantics.requestId] ??= randomUUID();
-      const recovery = request.operation === "processSubmission";
-      const starting = request.operation === "processStart" || recovery;
-      const scope = starting ? readGuiThreadIdentity(request) : undefined;
-      const pending = this.nativeGuiTerminalCommand(params).then((value) => {
-        if (scope) {
-          const response = readGuiProcessResponse(value, params.requestId, recovery);
-          if (response.confirmed) this.guiTerminals.set(response.id, { ...scope, id: response.id });
-        }
-        return value;
-      });
-      if (starting) this.guiTerminalStarts.add(pending);
-      try {
-        return await pending;
-      } finally {
-        this.guiTerminalStarts.delete(pending);
-      }
     }
     const { guiOwned: _guiOwned, ...params } = request;
     const semantics = commandSemantics(name, params);
@@ -1700,7 +1723,8 @@ class SharedCoreBackend {
           }
           this.backendUpdate = undefined;
           this.onChange();
-          return { stopped: true };
+          // initialize 已核对目标构建并完成接入；同构建可直接附着，只有原停止回执能证明停止。
+          return { recovered: true };
         }
         this.reconnectBlocked = true;
         this.connectionState = { state: "connecting" };
@@ -1744,12 +1768,14 @@ class SharedCoreBackend {
     // Continue checking every owned handle even when one cleanup fails.
     for (const terminal of Array.from(this.guiTerminals.values())) {
       try {
-        if (!this.status.connected)
+        if (!this.status.connected || terminal.epoch !== this.nativeBrowserEpoch)
           throw new Error("后台已断开，GUI 终端清理未确认，请从后台资源入口检查");
         /** @param {string} operation @param {boolean} [mutation] */
         const call = (operation, mutation = false) =>
           this.nativeGuiTerminalCommand({
-            ...terminal,
+            projectId: terminal.projectId,
+            threadId: terminal.threadId,
+            id: terminal.id,
             operation,
             ...(mutation ? { requestId: randomUUID() } : {}),
           });

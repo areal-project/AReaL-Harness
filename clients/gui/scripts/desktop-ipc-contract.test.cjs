@@ -195,6 +195,22 @@ test("native TypeScript rejects wrong invoke arity and keeps raw replies unknown
   }
 });
 
+test("retired lifecycle actions cannot be dispatched by generic IPC", () => {
+  const { readCommandInvocation } = require(contractPath);
+  for (const [name, request] of Object.entries({
+    connectService: {},
+    serviceStatus: {},
+    recoverResources: {},
+    stopService: {},
+    hostInstallation: { operation: "status" },
+    hostUpdate: { operation: "check" },
+    serviceLifecycle: { operation: "check" },
+  }))
+    assert.throws(() => readCommandInvocation(name, request, { serviceOnly: false }), {
+      code: "INVALID_DESKTOP_REQUEST",
+    });
+});
+
 function commandBranches(file) {
   const names = new Set();
   visit(file, (node) => {

@@ -1013,14 +1013,20 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     );
     await dump(page, "reopened-original-history-gui");
     await until(async () => {
-      const status = await call("serviceStatus");
+      const status = await page.evaluate(() =>
+        globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+      );
       return !status.busy && !status.activeCommands && !status.starting && !status.providerUpdating;
     }, "service settled");
     // 仅为正常公开停止对话框提供显式选择，不改变服务实现。
     await app.evaluate(() => {
       globalThis.responses = [1];
     });
-    assert.equal((await call("stopService")).stopped, true);
+    assert.equal(
+      (await page.evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" }))).value
+        .stopped,
+      true,
+    );
     const control = await json(join(env.AREAL_GUI_USER_DATA, "service-control.json"));
     assert.equal(control.version, 3);
     const references = control.references.filter(

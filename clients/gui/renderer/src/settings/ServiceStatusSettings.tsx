@@ -49,7 +49,12 @@ export function ServiceStatusSettings({
     locked = useRef(false),
     inflight = useRef<Promise<void> | null>(null);
   const read = useCallback(() => {
-    if (!connected) return Promise.resolve();
+    if (!connected) {
+      setStatus(null);
+      setReadError("");
+      setReading(false);
+      return Promise.resolve();
+    }
     if (inflight.current) return inflight.current;
     const ticket = generation.current;
     setReading(true);

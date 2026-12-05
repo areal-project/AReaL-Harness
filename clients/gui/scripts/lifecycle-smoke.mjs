@@ -86,7 +86,13 @@ async function until(read, label) {
 }
 const workbench = () => page.getByTestId("areal-workbench");
 const command = (name, params) =>
-  page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), { name, params });
+  page.evaluate(
+    ({ name, params }) =>
+      name === "serviceLifecycle"
+        ? window.arealDesktop.hostLifecycle(params)
+        : window.arealDesktop.command(name, params),
+    { name, params },
+  );
 async function coreState() {
   return withCore({ binary, env, gui, workspace, threadId }, async (client) => {
     const [{ thread }, queue] = await Promise.all([
@@ -231,6 +237,47 @@ try {
 
   const alias = await workbench().getAttribute("data-project-id");
   assert.ok(alias);
+  const observed = await page.evaluate(
+    async ({ projectId, threadId }) => {
+      const workbench = globalThis[Symbol.for("areal.host.read")];
+      const status = await workbench.call("serviceStatus", {});
+      const manage = async (operation, params) => {
+        try {
+          return await workbench.call("manage", { projectId, threadId, operation, ...params });
+        } catch (error) {
+          throw new Error(`${operation} (${error.code}): ${error.message}`);
+        }
+      };
+      const requestId = crypto.randomUUID();
+      const { id } = await manage("processStart", {
+        requestId,
+        argv: ["/bin/echo", "ordinary-process"],
+        cwd: "workspace://repo",
+        lifetime: "thread",
+        tty: false,
+      });
+      const completion = await manage("processWait", { id, timeoutMs: 5000 });
+      const { data } = await manage("processes", {});
+      const submission = await manage("processSubmission", { requestId });
+      return {
+        connected: status.connected,
+        scoped: status.projects.some((project) => project.projectId === projectId),
+        id,
+        completion,
+        process: data.find((process) => process.id === id),
+        submission,
+      };
+    },
+    { projectId: alias, threadId },
+  );
+  assert.equal(observed.connected && observed.scoped, true);
+  assert.equal(observed.completion.runtime.exitCode, 0);
+  assert.equal(observed.process.lifetime, "thread");
+  assert.equal(observed.process.connectionId ?? null, null);
+  assert.equal(observed.submission.result.id, observed.id);
+  checks.push(
+    "Host status includes the active project and an ordinary process settles by its original request ID",
+  );
   for (const [name, params] of [
     ["stop", { projectId: alias, threadId }],
     ["serviceLifecycle", { operation: "stop", expectedTargets: [] }],
@@ -301,6 +348,16 @@ try {
       return { response: 1 };
     };
   });
+  const currentBuild = await page.evaluate(() =>
+    globalThis[Symbol.for("areal.host.read")].call("serviceLifecycle", { operation: "update" }),
+  );
+  assert.equal(currentBuild.recovered, true);
+  assert.equal((await readFixtureHost(env)).generation, successor.generation);
+  assert.equal((await application.evaluate(() => globalThis.lifecycleUpdatePrompts)).length, 0);
+  checks.push("checking the current build confirms attachment without reporting a stop");
+
+  const stopped = await command("serviceLifecycle", { operation: "stop" });
+  assert.equal(stopped.value.stopped, true, JSON.stringify(stopped));
   const updated = await command("serviceLifecycle", { operation: "update" });
   assert.equal(updated.ok, true, JSON.stringify(updated));
   assert.equal(updated.value.stopped, true);
@@ -308,6 +365,7 @@ try {
   assert.ok(afterUpdate && afterUpdate.generation !== successor.generation);
   originalHost = afterUpdate;
   const updateReceipt = await verifyStop(successor, { replacing: true });
+  assert.equal(updateReceipt.requestId, stopped.value.operation.requestId);
   assert.equal(updateReceipt.requestId, updated.value.operation.requestId);
   assert.equal((await application.evaluate(() => globalThis.lifecycleUpdatePrompts)).length, 1);
   for (const pid of [reopened.service.hostPid, reopened.service.corePid]) {

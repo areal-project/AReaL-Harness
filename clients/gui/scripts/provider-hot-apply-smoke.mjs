@@ -188,7 +188,9 @@ async function command(name, params) {
 const cli = (args) =>
   JSON.parse(execFileSync(binary, [...args, "--json"], { env, encoding: "utf8", timeout: 20000 }));
 async function settled() {
-  const status = await command("serviceStatus", {});
+  const status = await page.evaluate(() =>
+    globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+  );
   return (
     status.connected &&
     status.starting === 0 &&

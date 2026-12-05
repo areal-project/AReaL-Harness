@@ -5,10 +5,17 @@ import { identifier, invalid, record } from "@areal/workbench/desktop-contract/t
 
 const validateControl: typeof control.validateResponse = control.validateResponse;
 
+export type TerminalRequest = Extract<
+  management.ManagementRequest,
+  { operation: `process${string}` }
+> & { guiOwned?: boolean };
+
 export type ShellRequests = Pick<
   control.Requests,
-  "bugReport" | "browserData" | "exportDiagnostics"
+  "bugReport" | "browserData" | "exportDiagnostics" | "hostInstallation" | "hostUpdate"
 > & {
+  hostLifecycle: control.Requests["serviceLifecycle"] | { operation: "start" };
+  terminalProcess: TerminalRequest | { operation: "owns"; id: string };
   revealProviderKey: { operation: "revealKey"; id: string; expectedRevision: string };
   pluginArchive:
     | management.ManagementRequestMap["pluginArchivePick"]
@@ -40,6 +47,24 @@ export function readShellRequest<N extends keyof ShellRequests>(
             identifier(raw.selectionToken) &&
             !Object.hasOwn(raw, "path")));
       break;
+    case "terminalProcess":
+      valid =
+        raw.operation === "owns"
+          ? identifier(raw.id) && Object.keys(raw).length === 2
+          : typeof raw.operation === "string" &&
+            raw.operation.startsWith("process") &&
+            identifier(raw.projectId) &&
+            identifier(raw.threadId) &&
+            management.isManagementRequest(raw);
+      break;
+    case "hostLifecycle":
+      valid =
+        raw.operation === "start"
+          ? Object.keys(raw).length === 1
+          : control.isRequest("serviceLifecycle", raw);
+      break;
+    case "hostInstallation":
+    case "hostUpdate":
     case "browserData":
     case "bugReport":
     case "exportDiagnostics":
@@ -61,6 +86,19 @@ export function validateShellResponse(name: keyof ShellRequests, raw: unknown, v
     case "pluginArchive":
       management.validateManagementResponse(readShellRequest(name, raw), value);
       return;
+    case "terminalProcess": {
+      const request = readShellRequest(name, raw);
+      if (request.operation === "owns") {
+        if (typeof value !== "boolean") invalid();
+      } else management.validateManagementResponse(request, value);
+      return;
+    }
+    case "hostLifecycle": {
+      const request = readShellRequest(name, raw);
+      if (request.operation === "start") validateControl("connectService", {}, value);
+      else validateControl("serviceLifecycle", request, value);
+      return;
+    }
     default:
       validateControl(name, readShellRequest(name, raw), value);
   }

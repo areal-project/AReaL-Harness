@@ -4,7 +4,10 @@ import {
   readPendingSnapShot,
   readSnapShotEvent,
 } from "@areal/workbench/desktop-contract/snapshots";
-import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
+import {
+  commandResponseError,
+  commandSemantics,
+} from "@areal/workbench/desktop-contract/transport";
 import type { ShellBridge, ShellRequests } from "@areal/workbench/shell-ipc";
 export type { ShellBridge } from "@areal/workbench/shell-ipc";
 import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
@@ -42,6 +45,12 @@ export type {
 export async function validateCommand(
   ...args: Parameters<typeof import("@areal/workbench/desktop-contract").validateCommand>
 ) {
+  const [name, params] = args;
+  if (name === "serviceStatus" || name === "connectService") {
+    const { isRequest } = await import("@areal/workbench/desktop-contract/desktop-control");
+    if (!isRequest(name, params)) throw new Error("无效生命周期请求");
+    return;
+  }
   const contract: typeof import("@areal/workbench/desktop-contract") =
     await import("@areal/workbench/desktop-contract");
   contract.validateCommand(...args);
@@ -49,6 +58,14 @@ export async function validateCommand(
 export async function validateCommandResponse(
   ...args: Parameters<typeof import("@areal/workbench/desktop-contract").validateCommandResponse>
 ) {
+  const [name, , value] = args;
+  if (name === "serviceStatus" || name === "connectService") {
+    const control: typeof import("@areal/workbench/desktop-contract/desktop-control") =
+      await import("@areal/workbench/desktop-contract/desktop-control");
+    const validate: typeof control.validateResponse = control.validateResponse;
+    validate(name, {}, value);
+    return;
+  }
   const contract: typeof import("@areal/workbench/desktop-contract") =
     await import("@areal/workbench/desktop-contract");
   contract.validateCommandResponse(...args);
@@ -122,6 +139,9 @@ export function shellOperation(
   name: string,
   request: Record<string, unknown>,
 ): keyof ShellRequests | undefined {
+  if (name === "serviceLifecycle" || name === "stopService" || name === "recoverResources")
+    return "hostLifecycle";
+  if (name === "hostUpdate" || name === "hostInstallation") return name;
   if (name === "bugReport" || name === "browserData" || name === "exportDiagnostics") return name;
   if (name === "providers" && request.operation === "revealKey") return "revealProviderKey";
   if (
@@ -138,15 +158,26 @@ export async function callShell<N extends keyof ShellRequests>(
   params: Record<string, unknown>,
 ) {
   const { readShellRequest, validateShellResponse } = await import("@areal/workbench/shell-ipc");
-  const request = readShellRequest(method, params);
+  let raw = params;
+  if (name === "stopService" || name === "recoverResources") {
+    if (Object.keys(params).length) throw new Error("无效生命周期请求");
+    raw = { operation: name === "stopService" ? "stop" : "recover" };
+  }
+  const request = readShellRequest(method, raw);
   const write =
+    (method === "hostLifecycle" && raw.operation !== "check") ||
+    (method === "hostInstallation" && raw.operation !== "status") ||
+    (method === "hostUpdate" && (raw.operation === "prepare" || raw.operation === "apply")) ||
+    (method === "terminalProcess" &&
+      raw.operation !== "owns" &&
+      commandSemantics("manage", raw).effect === "mutation") ||
     method === "pluginArchive" ||
     (method === "browserData" && params.operation !== "status") ||
     (method === "bugReport" && (params.operation === "delete" || params.operation === "save"));
   const malformed = (error: unknown) =>
     commandResponseError(name, params, error, {
       effect: write ? "mutation" : "read",
-      ...(params.operation === "pluginArchiveImport" && { requestId: "requestId" }),
+      ...(write && typeof params.requestId === "string" && { requestId: "requestId" }),
     });
   let result;
   try {
@@ -279,6 +310,10 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     },
     installCommandLineTools: async () => readInstallation(await bridge.installCommandLineTools()),
     shell: {
+      hostLifecycle: bridge.hostLifecycle,
+      hostInstallation: bridge.hostInstallation,
+      hostUpdate: bridge.hostUpdate,
+      terminalProcess: bridge.terminalProcess,
       bugReport: bridge.bugReport,
       browserData: bridge.browserData,
       exportDiagnostics: bridge.exportDiagnostics,

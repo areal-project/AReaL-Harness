@@ -14,6 +14,17 @@ test("retired shell operations reject generic IPC and validate their named reque
   const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
   const { readShellRequest, validateShellResponse } = require("@areal/workbench/shell-ipc");
   for (const [name, shell, request] of [
+    ["serviceLifecycle", "hostLifecycle", { operation: "check" }],
+    ["hostInstallation", "hostInstallation", { operation: "status" }],
+    [
+      "hostUpdate",
+      "hostUpdate",
+      {
+        operation: "apply",
+        requestId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+        targetVersion: "1.0",
+      },
+    ],
     ["bugReport", "bugReport", { operation: "list" }],
     ["browserData", "browserData", { operation: "status" }],
     ["exportDiagnostics", "exportDiagnostics", {}],
@@ -322,8 +333,12 @@ const cases = [
 
 test("command response type examples agree with runtime rejection", () => {
   for (const [name, params, valid, invalid] of cases) {
-    assert.equal(validateCommandResponse(name, params, valid), undefined, name);
-    assert.throws(() => validateCommandResponse(name, params, invalid), undefined, name);
+    const validate =
+      name === "serviceStatus"
+        ? require("@areal/workbench/desktop-contract/desktop-control").validateResponse
+        : validateCommandResponse;
+    assert.equal(validate(name, params, valid), undefined, name);
+    assert.throws(() => validate(name, params, invalid), undefined, name);
   }
 });
 

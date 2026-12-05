@@ -1669,7 +1669,7 @@ try {
         fixtureWorkbench(page, "tasks.read", { operation: "list", projectId: ownerId }),
       ).catch((cause) => ({ error: cause.message }));
       const lifecycle = await withSmokeDeadline("failure lifecycle status", () =>
-        page.evaluate(() => window.arealDesktop.command("serviceStatus", {})),
+        page.evaluate(() => globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {})),
       ).catch((cause) => ({ error: cause.message }));
       await writeFile(
         join(scratch, "failure-owner-observation.json"),

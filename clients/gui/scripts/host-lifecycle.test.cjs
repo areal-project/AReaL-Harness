@@ -1577,6 +1577,13 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     terminal: true,
     tty: true,
   };
+  const started = {
+    id: "native-terminal",
+    runtimeEpoch: "epoch",
+    shell: "sh",
+    fontFamily: "monospace",
+    fontFamilySource: "system",
+  };
   let closed = false;
   const operations = [];
   f.setHandler(async (frame) => {
@@ -1590,8 +1597,10 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     assert.equal(params.guiOwned, true);
     if (params.operation === "processStart") {
       assert.equal(params.requestId, request.requestId);
-      return { id: "native-terminal" };
+      return started;
     }
+    if (params.operation === "processSubmission")
+      return { confirmed: true, result: { id: "wrong-terminal" } };
     if (params.operation === "processes")
       return { data: [{ id: "native-terminal", cleanupConfirmed: closed }] };
     if (params.operation === "processTerminate") {
@@ -1603,10 +1612,34 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
   await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeBrowser());
   f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.command("manage", request), { id: "native-terminal" });
+  await assert.rejects(f.backend.terminalProcess({ ...request, operation: "processSubmission" }), {
+    code: "GUI_RESOURCE_RESPONSE_INVALID",
+    requestId: request.requestId,
+  });
+  assert.equal(f.backend.guiTerminals.size, 0);
+  assert.deepEqual(await f.backend.terminalProcess(request), started);
   assert.equal(f.backend.guiTerminals.has("native-terminal"), true);
+  const epoch = f.backend.nativeBrowserEpoch;
+  f.backend.nativeBrowserEpoch = {};
+  await assert.rejects(
+    f.backend.terminalProcess({
+      operation: "processWrite",
+      projectId: "project",
+      threadId: "thread",
+      id: "native-terminal",
+      dataBase64: "YQ==",
+    }),
+    { code: "RESYNC_REQUIRED" },
+  );
+  f.backend.nativeBrowserEpoch = epoch;
   await f.backend.settleGuiTerminals();
-  assert.deepEqual(operations, ["processStart", "processes", "processTerminate", "processes"]);
+  assert.deepEqual(operations, [
+    "processSubmission",
+    "processStart",
+    "processes",
+    "processTerminate",
+    "processes",
+  ]);
   assert.equal(f.backend.guiTerminals.size, 0);
 });
 

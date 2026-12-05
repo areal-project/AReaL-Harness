@@ -275,11 +275,14 @@ async function command(name, params) {
   return result.value;
 }
 async function readProcesses(params) {
-  const result = await page.evaluate((params) => window.arealDesktop.command("manage", params), {
-    projectId,
-    threadId,
-    ...params,
-  });
+  const result = await page.evaluate(
+    (params) => window.arealDesktop.terminalProcess({ ...params, guiOwned: true }),
+    {
+      projectId,
+      threadId,
+      ...params,
+    },
+  );
   // Terminal creation/resize/write uses the same per-thread journal. Retry only
   // the known rejection of this read, never replay a terminal mutation.
   if (!result.ok && result.error?.code === -32009) return null;

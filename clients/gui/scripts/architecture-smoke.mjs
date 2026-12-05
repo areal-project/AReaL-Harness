@@ -517,9 +517,10 @@ try {
     await recordProcesses().catch((error) =>
       errors.push(`cleanup process discovery: ${error.stack}`),
     );
-    await call("stopService", {}).catch((error) =>
-      errors.push(`cleanup stopService: ${error.stack}`),
-    );
+    await page
+      .evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" }))
+      .then((result) => assert.equal(result.ok, true, JSON.stringify(result)))
+      .catch((error) => errors.push(`cleanup stopService: ${error.stack}`));
     await app.close().catch((error) => errors.push(`cleanup Main close: ${error.stack}`));
   }
   await application

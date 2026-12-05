@@ -24413,7 +24413,8 @@
             "lifetime": {
               "type": "string",
               "enum": [
-                "turn"
+                "turn",
+                "thread"
               ]
             },
             "requestId": {

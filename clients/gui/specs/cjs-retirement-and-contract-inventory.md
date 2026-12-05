@@ -19,6 +19,8 @@
 
 **Step 2A 已迁出**。桌面 `chooseProjectDirectory` 返回系统选择的规范目录，桌面与网页共用 `chooseHostProject` 向 Host 登记。`bugReport`、`browserData`、`exportDiagnostics`、`revealProviderKey` 和 `pluginArchive` 已有具名 IPC，请求与回执由 `packages/workbench/client/shell-ipc.ts` 校验。过渡 bridge 余 `command`、`snapshot`。`pluginArchiveImport` 在 Main 消费选择票据后仍由后台提交原请求，保留按 `requestId` 核对的语义。
 
+**Step 2B 已迁出**。通用命令表的 `mainCommands` 与 `desktopOperations` 已清空。`hostLifecycle` 负责本机显式启动、核对与确认恢复、停止和退出，安装与升级分别走 `hostInstallation`、`hostUpdate`。设置页经公开 `desktop.command(resources, status)` 读取当前来源的资源投影，离线从本机状态判断是否已停止。普通进程走 `manage.read/command`，原请求回执走 `desktop.command(manage, processSubmission)`。`terminalProcess` 持有原窗口终端操作，按 ID 操作时核对原 attachment。过渡 bridge 仍为 `command`、`snapshot`。
+
 下表 R/M/T 为迁移基点的静态调用表达式数。取 Git 跟踪的 GUI JS/TS，排除 `generated/`、`vendor/`、`build/`、`dist/`；R 为 `renderer/src`，M 为 `app/src`，T 为 GUI 内 `.test`/`.spec` 及 `scripts/` 的测试与工具。按 TypeScript AST 计数：一次调用前两个实参中出现同名字符串或对象的字面量 `operation` 即计一次，含校验和测试调用。动态参数、分支比较和变量别名需沿表中分派点追踪，0 表示此口径未命中。bridge 三行另按实际 `.command()` 等成员调用计数，M 单列对应 `handleDesktopIpc` 注册。数字用于定位源码，不能推算运行频率。
 
 `renderer/src/services.ts::executeCall` 依次校验请求、尝试 workbench 领域路由、尝试 writes 路由、再调用平台 command 并校验 envelope/领域结果。`desktop-ipc-handlers.ts` 是以下 Main 命令的分派点。文中 DC 指 `packages/workbench/client/desktop-contract/desktop-control.cjs`。只读失败可重读；持久写必须先准入，核对原主体、目标、代际和操作 ID。已采用 `acceptedCommand` 或领域 accepted envelope 的路由还要验证 `commandId`、`method`、`admissionState=accepted`、`submissionUnknown=false` 和 receipt。保留领域 requestId、expectedRevision 等条件；丢回复时按原 ID 查询回执或权威状态，缺证据保持 UNKNOWN。

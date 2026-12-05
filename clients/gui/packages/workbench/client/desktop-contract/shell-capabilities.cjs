@@ -51,30 +51,15 @@ add("shell", "系统保存诊断文件", "exportDiagnostics");
 add("shell", "显式读取本机供应商密钥", "revealProviderKey");
 add("shell", "选择插件包并消费本机选择票据", "pluginArchive");
 
-/**
- * 主进程直接处理、不转给后台的命令（transport.cjs 里标为 main 的那些）。
- * @type {Record<string, Capability>}
- */
-const mainCommands = {
-  serviceLifecycle: { kind: "shell", reason: "启停与升级桌面带起的后台、退出应用" },
-  hostInstallation: { kind: "shell", reason: "安装或卸载本机 Host" },
-  hostUpdate: { kind: "shell", reason: "升级本机 Host" },
-  stopService: { kind: "shell", reason: "停止桌面带起的后台" },
-  serviceStatus: { kind: "transitional", reason: "后台状态；应由 Host 统一给出" },
-  recoverResources: { kind: "transitional", reason: "后台恢复；应由 Host 统一处理" },
-  connectService: { kind: "transitional", reason: "连接后台；界面全走 Host 后不再需要" },
-};
+add("shell", "原窗口的终端租约与进程控制", "terminalProcess");
+add("shell", "本机后台启停、交接恢复与应用退出", "hostLifecycle");
+add("shell", "安装或卸载本机 Host", "hostInstallation");
+add("shell", "升级本机 Host", "hostUpdate");
 
-/**
- * 走后台命令表、但只能在桌面窗口执行的操作（renderer/src/host-workbench.ts 的 desktopKeepsCommand）。
- * 键为“命令.操作”或“命令.settings:设置项”，`*` 表示同前缀的一组操作。
- * @type {Record<string, Capability>}
- */
-const desktopOperations = {
-  "manage.process*": { kind: "shell", reason: "本机终端进程绑定桌面窗口持有的终端会话" },
-};
+const mainCommands = {};
+const desktopOperations = {};
 
 /** 业务仍走 IPC 的上限：迁走一项就把对应数字减一，不允许加回去。 */
-const transitionalLimit = { bridge: 2, mainCommands: 3 };
+const transitionalLimit = { bridge: 2, mainCommands: 0 };
 
 module.exports = { bridge, mainCommands, desktopOperations, transitionalLimit };

@@ -7,7 +7,7 @@ const {
   hostActivityLabel,
 } = require("../app/src/core/host-quit.cjs");
 const { setNativeLocale } = require("@areal/workbench/node/native-i18n");
-const { validateCommandResponse } = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateShellResponse } = require("@areal/workbench/shell-ipc");
 
 const operation = { requestId: "stop-request", kind: "stopHost", phase: "completed", targets: [] };
 
@@ -290,7 +290,7 @@ test("stop and quit requires a second confirmation before one durable stop", asy
   let stopping = 0;
   const result = await confirmHostQuit(accept.backend, accept.notify, () => stopping++);
   assert.deepEqual(result, { stopped: true, operation });
-  validateCommandResponse("serviceLifecycle", { operation: "stopAndQuit" }, result);
+  validateShellResponse("hostLifecycle", { operation: "stopAndQuit" }, result);
   assert.equal(stopping, 1);
   assert.equal(accept.dialogs[1].defaultId, 0);
   assert.deepEqual(accept.stops, [{ strategy: "cancel" }]);
@@ -317,7 +317,7 @@ test("confirmed menu stop returns a validated public operation", async () => {
   const f = fixture(active, [1]);
   const result = await confirmHostStop(f.backend, f.notify);
   assert.deepEqual(result, { stopped: true, operation });
-  validateCommandResponse("stopService", {}, result);
+  validateShellResponse("hostLifecycle", { operation: "stop" }, result);
 });
 test("menu stop uses the same confirmed operation and incomplete cleanup stays visible", async () => {
   const f = fixture(active, [1]);
@@ -962,5 +962,5 @@ test("forceQuit only exits during an active quit attempt and is rejected when id
   const res = activeFix.coordinator.forceQuit();
   assert.deepEqual(res, { stopped: false, quitting: true });
   assert.deepEqual(activeFix.exited, [0]);
-  validateCommandResponse("serviceLifecycle", { operation: "forceQuit" }, res);
+  validateShellResponse("hostLifecycle", { operation: "forceQuit" }, res);
 });

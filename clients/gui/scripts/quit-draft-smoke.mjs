@@ -172,7 +172,7 @@ try {
 
   await name.fill("Fixture save and quit");
   const stopAndQuit = page.evaluate(() =>
-    window.arealDesktop.command("serviceLifecycle", { operation: "stopAndQuit" }),
+    window.arealDesktop.hostLifecycle({ operation: "stopAndQuit" }),
   );
   await guard().waitFor();
   await guard().getByRole("button", { name: "继续编辑", exact: true }).click();

@@ -35,6 +35,10 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
  * "areal-core:browser-data":[request:unknown],
  * "areal-core:export-diagnostics":[request:unknown],
  * "areal-core:reveal-provider-key":[request:unknown],
+ * "areal-core:terminal-process":[request:import("./shell-ipc.js").ShellRequests["terminalProcess"]],
+ * "areal-core:host-lifecycle":[request:import("./shell-ipc.js").ShellRequests["hostLifecycle"]],
+ * "areal-core:host-installation":[request:import("./shell-ipc.js").ShellRequests["hostInstallation"]],
+ * "areal-core:host-update":[request:import("./shell-ipc.js").ShellRequests["hostUpdate"]],
  * "areal-core:plugin-archive":[request:unknown],
  * "areal-core:choose-projectless-directory":[],
  * "areal-core:choose-task-directory":[],
@@ -300,13 +304,6 @@ function validateCommand(name, params, { serviceOnly = false } = {}) {
     case "dismissRecovery":
       if (!conversation.isRequest(name, params)) invalid();
       return;
-    case "serviceLifecycle":
-    case "hostInstallation":
-    case "hostUpdate":
-    case "serviceStatus":
-    case "stopService":
-    case "recoverResources":
-    case "connectService":
     case "remoteControl":
       if (!desktopControl.isRequest(name, params)) invalid();
       return;
@@ -644,13 +641,6 @@ function validateCommandResponse(name, params, value) {
     case "dismissRecovery":
       validateConversationResponse(invocation.name, invocation.request, value);
       return;
-    case "serviceLifecycle":
-    case "hostInstallation":
-    case "hostUpdate":
-    case "serviceStatus":
-    case "stopService":
-    case "recoverResources":
-    case "connectService":
     case "remoteControl":
       validateDesktopControlResponse(invocation.name, invocation.request, value);
       return;

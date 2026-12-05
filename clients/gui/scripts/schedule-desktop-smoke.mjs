@@ -250,7 +250,15 @@ async function launch() {
 try {
   await launch();
   if (rust) {
-    await until(async () => (await call("serviceStatus", {})).connected, "bootstrap backend ready");
+    await until(
+      async () =>
+        (
+          await page.evaluate(() =>
+            globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+          )
+        ).connected,
+      "bootstrap backend ready",
+    );
     const stop = JSON.parse(
       execFileSync(binary, ["host", "stop", "--cancel", "--json"], {
         env: { ...env, AREAL_HARNESS_HOME: env.AREAL_HARNESS_SERVICE_HOME },
@@ -565,7 +573,9 @@ try {
       }
       await until(
         async () => {
-          const state = await call("serviceStatus", {});
+          const state = await page.evaluate(() =>
+            globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+          );
           return !state.busy && !state.activeCommands;
         },
         "fixture cleanup",
@@ -577,7 +587,11 @@ try {
           dialog.showMessageBox = async (...args) =>
             args.at(-1).message === "停止共享后台服务？" ? { response: 1 } : old(...args);
         });
-        await call("stopService", {});
+        assert.equal(
+          (await page.evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" })))
+            .value.stopped,
+          true,
+        );
       }
     } catch (error) {
       errors.push(`cleanup: ${error.message}`);

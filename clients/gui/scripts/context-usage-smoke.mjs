@@ -510,14 +510,8 @@ async function verifyAccountCapacity() {
       await untilObservation(
         () =>
           page.evaluate(async () => {
-            const reply = await window.arealDesktop.command("serviceStatus", {});
-            return (
-              reply.ok &&
-              !reply.value.busy &&
-              !reply.value.activeCommands &&
-              !reply.value.starting &&
-              !reply.value.providerUpdating
-            );
+            const reply = await globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {});
+            return !reply.busy && !reply.starting && !reply.providerUpdating;
           }),
         "service ready to apply provider catalog",
       );

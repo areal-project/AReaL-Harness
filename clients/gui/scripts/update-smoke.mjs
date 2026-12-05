@@ -66,7 +66,9 @@ async function launch(executable, name, reopen = false) {
   return { app, page };
 }
 async function close({ app, page }) {
-  await page.evaluate(() => window.arealDesktop.command("stopService", {})).catch(() => {});
+  await page
+    .evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" }))
+    .catch(() => {});
   await app.close();
 }
 async function openUpdate(page) {

@@ -1710,7 +1710,10 @@ describe("Host renderer read authority", () => {
       const base = await wire.factory(lifecycle);
       return {
         ...base,
-        identity: { ...base.identity, writeMethods: ["tasks.read", "desktop.command"] },
+        identity: {
+          ...base.identity,
+          writeMethods: ["tasks.read", "manage.read", "desktop.command"],
+        },
         transport: {
           ...base.transport,
           async request(method, params, context) {
@@ -1726,6 +1729,7 @@ describe("Host renderer read authority", () => {
           },
           async write(method, params) {
             reads.push({ method, params });
+            if (method === "manage.read") return { data: [] };
             if (method === "tasks.read")
               return { data: [taskRow], errors: [], owners: [], hasMore: false };
             throw new Error(`Unexpected ${method}`);
@@ -1805,14 +1809,15 @@ describe("Host renderer read authority", () => {
       });
       await vi.waitFor(() => expect(changed).toEqual(["alias"]));
       expect(reads.filter((read) => read.method === "tasks.read")).toHaveLength(2);
-      // 原生终端命令仍走桌面通道。
+      // 普通进程列表和任务目录共用 Host。
       await expect(
-        services.command("manage", {
+        call(services, "manage", {
           projectId: "alias",
           threadId: "thread",
           operation: "processes",
         }),
-      ).rejects.toThrow("Native write invoked");
+      ).resolves.toEqual({ data: [] });
+      expect(reads.at(-1)?.method).toBe("manage.read");
     } finally {
       page.dispatchEvent(new Event("pagehide"));
       vi.unstubAllGlobals();
