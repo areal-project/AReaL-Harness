@@ -15,6 +15,10 @@ export const composerPriorityMessages = {
     "zh-CN": "附件准备失败",
     en: "Attachment preparation failed",
   },
+  "chat.composer.sendIdentityUnavailable": {
+    "zh-CN": "无法在本地保存发送记录。消息未发送，草稿已保留。",
+    en: "Could not save the send record locally. Your message was not sent and your draft is kept.",
+  },
   "chat.composer.attachmentUnknown": {
     "zh-CN": "上传结果待确认，不会再次上传",
     en: "Upload result unknown. This file will not be uploaded again.",

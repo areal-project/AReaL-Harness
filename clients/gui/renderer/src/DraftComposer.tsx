@@ -20,6 +20,7 @@ import { useSnapShotDraft } from "./snapshots/activeDraft.js";
 import { moveSnapShotDraft } from "./snapshots/drafts.js";
 import { requestTurnStart, cancelTurnStart, type TurnStartRequest } from "./readingViews.js";
 import { composerUploadOwner } from "./ComposerUploadState.js";
+import { persistComposerSend } from "./ComposerSubmission.js";
 import type { DraftComposerProps } from "./draftComposerTypes.js";
 import { PendingMessageView } from "./UserMessageBody.js";
 import {
@@ -606,7 +607,7 @@ export function DraftComposer({
     let sendStarted = false;
     let targetKey: string | undefined;
     let opening: Promise<unknown> | undefined;
-    let creationAttempted = false;
+    let inFlightRequestId: string | undefined;
     const creationRequestId = crypto.randomUUID();
     try {
       const owner = prepareProject ? await prepareProject() : project;
@@ -638,7 +639,6 @@ export function DraftComposer({
         ))
       )
         throw new Error("当前任务配置未提供所选 Skill 的确切版本，草稿已保留。");
-      creationAttempted = true;
       const creationRequest = makeCreationRequest(owner, selection, creationRequestId);
       // 派发创建请求前必须持久落盘同一权威记录；存储满时阻断发送，避免刷新后丢失请求身份并重复建会。
       const persistedCreation = writeSubmissionIdentity(
@@ -654,7 +654,9 @@ export function DraftComposer({
         text: value,
         worktree: selection?.mode === "worktree",
       });
+      inFlightRequestId = creationRequestId;
       const result = await readAction("create", creationRequest);
+      inFlightRequestId = undefined;
       if (stoppedCreation.current.has(creationRequestId)) return;
       safeRemoveItem(`${key}:pending-create`);
       safeRemoveItem(`${key}:pending-create-request`);
@@ -689,6 +691,7 @@ export function DraftComposer({
           throw new Error("本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。");
         }
         safeWritePreference(`${targetKey}:pending-goal`, goalRequestId);
+        inFlightRequestId = goalRequestId;
         await action("manage", {
           projectId: owner.id,
           threadId: result.threadId,
@@ -698,6 +701,7 @@ export function DraftComposer({
           expectedRevision: latest.revision ?? 0,
           inferLimits: true,
         });
+        inFlightRequestId = undefined;
         safeRemoveItem(`${targetKey}:pending`);
         safeRemoveItem(`${targetKey}:pending-goal`);
         safeRemoveItem(`${targetKey}:goal`);
@@ -713,16 +717,12 @@ export function DraftComposer({
           : owner;
         if (!attachmentOwner) throw new Error("无法确认附件所属的执行会话，草稿已保留。");
         const firstSendRequestId = crypto.randomUUID();
-        const persistedFirstSend = writeSubmissionIdentity(
-          `${targetKey}:pending`,
-          firstSendRequestId,
-        );
-        if (!persistedFirstSend.ok) {
-          throw new Error("本地存储已满或不可用，无法安全记录首条消息发送身份，已阻止发送。");
-        }
+        const firstSendKey = targetKey;
         await submitMessage(action, owner.id, result.threadId, value, files, {
           requestId: firstSendRequestId,
           onSendStart: () => {
+            persistComposerSend(firstSendKey, firstSendRequestId);
+            inFlightRequestId = firstSendRequestId;
             sendStarted = true;
           },
           uploadOwner: composerUploadOwner(attachmentOwner, result.threadId),
@@ -739,6 +739,7 @@ export function DraftComposer({
             intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
           },
         });
+        inFlightRequestId = undefined;
         safeRemoveItem(`${targetKey}:pending`);
         const remaining = (attachmentDrafts.get(targetKey) ?? []).filter(
           (file) => !files.includes(file),
@@ -756,18 +757,25 @@ export function DraftComposer({
       else if (!goalMode && selection?.mode !== "worktree") api.current?.setText(value);
       const failure = e as RecoveryFailure;
       if (stoppedCreation.current.has(creationRequestId)) return;
-      if (!sendStarted || !failure.submissionUnknown) cancelTurnStart(turnStart);
-      if (!failure.submissionUnknown) {
+      // 建会、首条消息与目标各有自己的回执；附件的未决结果仍留在附件上。
+      const requestId =
+        failure.submissionUnknown && inFlightRequestId
+          ? (failure.requestId ?? inFlightRequestId)
+          : undefined;
+      if (!sendStarted || !requestId) cancelTurnStart(turnStart);
+      if (!requestId) {
         safeRemoveItem(`${key}:pending-create`);
         safeRemoveItem(`${key}:pending-create-request`);
         if (targetKey) {
-          safeRemoveItem(`${targetKey}:pending`);
+          if (inFlightRequestId) {
+            safeRemoveItem(`${targetKey}:pending`);
+            if (goalMode) safeRemoveItem(`${targetKey}:pending-goal`);
+          }
           attachmentErrors.set(targetKey, currentErrorText(failure));
         } else setDraftError(recoveryMessage(failure));
       }
-      const requestId = failure.requestId ?? (!targetKey ? creationRequestId : undefined);
-      if (turnStart && sendStarted && failure.submissionUnknown) turnStart.requestId = requestId;
-      if (creationAttempted && failure.submissionUnknown && requestId) {
+      if (turnStart && sendStarted && requestId) turnStart.requestId = requestId;
+      if (requestId) {
         if (targetKey) {
           writeSubmissionIdentity(`${targetKey}:pending`, requestId);
           if (failure.outcome && "operation" in failure.outcome)

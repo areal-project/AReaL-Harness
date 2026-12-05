@@ -1,16 +1,28 @@
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
+import type { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
+import { attachmentDrafts, sending } from "./composerDraftAttachments.js";
+import type { Action } from "./services.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IntlProvider } from "react-intl";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.hoisted(() => {
+const observed = vi.hoisted(() => {
   vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const entries = new Map<string, string>();
   vi.stubGlobal("localStorage", {
-    getItem: () => null,
-    setItem: () => {},
-    removeItem: () => {},
+    getItem: (k: string) => entries.get(k) ?? null,
+    setItem: (k: string, v: string) => entries.set(k, v),
+    removeItem: (k: string) => entries.delete(k),
   });
+  return { submit: undefined as ComponentProps<typeof ChatPromptEditor>["onSubmit"] | undefined };
 });
+vi.mock("./prompt-editor/ChatPromptEditor.js", () => ({
+  ChatPromptEditor(props: ComponentProps<typeof ChatPromptEditor>) {
+    observed.submit = props.onSubmit;
+    return null;
+  },
+}));
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
@@ -19,7 +31,7 @@ vi.mock("react", async (importOriginal) => ({
 
 import { catalogs } from "./i18n/messages.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
-import { validateDraftCreation } from "./DraftComposer.js";
+import { DraftComposer, validateDraftCreation } from "./DraftComposer.js";
 import { profileKey } from "./ProfileDetails.js";
 
 describe("ComposerPermissionMenu three-state capabilities", () => {
@@ -124,4 +136,99 @@ describe("validateDraftCreation", () => {
       ),
     ).not.toThrow();
   });
+});
+
+describe("first draft dispatch identity", () => {
+  it.each(["create", "upload", "goal", "send"] as const)(
+    "recovers only the original %s operation at its dispatch boundary",
+    async (boundary) => {
+      const pid = crypto.randomUUID(),
+        tid = crypto.randomUUID();
+      const key = `areal-gui:draft:${pid}:new`,
+        target = `areal-gui:draft:${pid}:${tid}`;
+      const text = "original draft";
+      localStorage.setItem(key, text);
+      localStorage.setItem(`${key}:model`, "fixture/model");
+      if (boundary === "goal") localStorage.setItem(`${key}:goal`, "true");
+      if (boundary === "upload") attachmentDrafts.set(key, [new File(["data"], "attachment.txt")]);
+      const project = {
+        id: pid,
+        root: "/workspace",
+        pending: [],
+        state: { connected: true },
+        core: { features: { permissionPresets: true } },
+        profiles: [],
+        models: [{ providerId: "fixture", modelId: "model", enabled: true }],
+      };
+      const readAction = vi.fn<Action>(),
+        action = vi.fn<Action>();
+      const lost = Object.assign(new Error("response lost"), { submissionUnknown: true });
+      if (boundary === "create") readAction.mockRejectedValueOnce(lost);
+      else readAction.mockResolvedValueOnce({ threadId: tid });
+      if (boundary === "upload") readAction.mockResolvedValueOnce({ projects: [project] });
+      if (boundary === "goal") action.mockResolvedValueOnce({ revision: 4 });
+      let duringDispatch: string | null = null;
+      action.mockImplementationOnce(async () => {
+        duringDispatch = localStorage.getItem(`${target}:pending`);
+        throw boundary === "upload"
+          ? Object.assign(new Error("upload lost"), {
+              submissionUnknown: true,
+              requestId: "attachment-request",
+            })
+          : lost;
+      });
+      observed.submit = undefined;
+      renderToStaticMarkup(
+        createElement(
+          IntlProvider,
+          { locale: "zh-CN", messages: catalogs["zh-CN"] },
+          createElement(DraftComposer, {
+            project,
+            backendReady: true,
+            readAction: readAction as Action,
+            action: action as Action,
+            onOpen: async () => {},
+            onPanel: () => {},
+          }),
+        ),
+      );
+      expect(observed.submit).toBeTypeOf("function");
+      observed.submit!(text);
+      await vi.waitFor(() => expect(readAction).toHaveBeenCalled());
+      await vi.waitFor(() => expect(sending.has(key)).toBe(false));
+      const creation = readAction.mock.calls[0];
+      expect(creation[0]).toBe("create");
+      const id = (creation[1] as { requestId: string }).requestId;
+      if (boundary === "create") {
+        expect(action).not.toHaveBeenCalled();
+        expect(JSON.parse(localStorage.getItem(`${key}:pending-create-request`)!)).toMatchObject({
+          requestId: id,
+        });
+        expect(localStorage.getItem(`${key}:pending-create`)).toBe(id);
+      } else {
+        expect(localStorage.getItem(`${key}:pending-create-request`)).toBeNull();
+        expect(localStorage.getItem(`${key}:pending-create`)).toBeNull();
+        if (boundary === "upload") {
+          expect(action.mock.calls.map(([name]) => name)).toEqual(["media"]);
+          expect(duringDispatch).toBeNull();
+          expect(localStorage.getItem(`${target}:pending`)).toBeNull();
+          expect(attachmentDrafts.get(target)).toHaveLength(1);
+          expect(localStorage.getItem(target)).toBe(text);
+        } else {
+          const call = action.mock.calls.at(-1)!;
+          expect(call[0]).toBe(boundary === "goal" ? "manage" : "send");
+          const original = (call[1] as { requestId: string }).requestId;
+          expect(original).toBeTypeOf("string");
+          expect(original).not.toBe(id);
+          expect(duringDispatch).toBe(original);
+          expect(localStorage.getItem(`${target}:pending`)).toBe(original);
+          expect(localStorage.getItem(`${target}:pending-goal`)).toBe(
+            boundary === "goal" ? original : null,
+          );
+        }
+      }
+      attachmentDrafts.delete(key);
+      attachmentDrafts.delete(target);
+    },
+  );
 });
