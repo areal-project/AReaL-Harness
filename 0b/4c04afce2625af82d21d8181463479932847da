@@ -1,0 +1,29 @@
+core/host/src/workbench_route_tests.rs
+  s_dfa214738b8d9f::t_2d59934b1ce027 3050-3054,3068-3083,3092,3094-3096,3098,3103-3104
+core/host/src/manage_service.rs
+  s_dfa214738b8d9f::t_c5540adfe1213b 156-179
+core/host/src/schedule_connection.rs
+  s_dfa214738b8d9f::t_201ce6d4565f30 632
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0b4c04afce2625af82d21d8181463479932847da",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_29d211339c79dc": 1,
+    "t_b5ef551792331d": 1,
+    "t_c5540adfe1213b": 3,
+    "t_fb5f2f9ec1f56e": 3
+  }
+}
