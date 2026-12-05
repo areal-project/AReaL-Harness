@@ -741,11 +741,8 @@ export class HostClient {
       writeLimits: limits,
     } = state.identity;
     const context = this.#commandContext(projectId);
-    const current = () => {
+    const sameConnection = () => {
       const connection = this.#state;
-      const project = previous(this.#reads.shell)?.snapshot.projects.find(
-        (p) => p.projectId === projectId,
-      );
       return (
         epoch === this.#epoch &&
         transport === this.#transport &&
@@ -753,9 +750,22 @@ export class HostClient {
         connection.identity.hostId === hostId &&
         connection.identity.hostGeneration === hostGeneration &&
         connection.identity.connectionId === connectionId &&
-        connection.identity.gatewayGeneration === gatewayGeneration &&
-        project?.state === "ready" &&
-        project.serviceGeneration === context.serviceGeneration
+        connection.identity.gatewayGeneration === gatewayGeneration
+      );
+    };
+    const current = (allowTransientUnavailable = false) => {
+      if (!sameConnection()) return false;
+      const project = previous(this.#reads.shell)?.snapshot.projects.find(
+        (p) => p.projectId === projectId,
+      );
+      if (!project) return false;
+      if (project.state === "ready") return project.serviceGeneration === context.serviceGeneration;
+      // shell 瞬态探测未完成时会暂时发布 unavailable 并隐藏 serviceGeneration；
+      // 已发往原连接末块的重查与成功回执由 Host 按原 context.serviceGeneration 权威核实。
+      return (
+        allowTransientUnavailable &&
+        project.state === "unavailable" &&
+        (!project.serviceGeneration || project.serviceGeneration === context.serviceGeneration)
       );
     };
     const originalUploadId = uploadId.toLowerCase();
@@ -783,7 +793,7 @@ export class HostClient {
       let pendingFinal = false;
       let value: unknown;
       for (let attempt = 0; ; attempt++) {
-        if (!current())
+        if (!current(pendingFinal))
           throw uploadFailure(new Error("Attachment upload identity changed"), pendingFinal);
         try {
           value = await transport.write("attachment.upload", params, context);
@@ -792,7 +802,10 @@ export class HostClient {
           const code = record(error) && typeof error.code === "string" ? error.code : undefined;
           // Host 的未决标记属于原上传；传输超时只涉及当前块，不能把未发末块的前缀当成已提交。
           const chunkTransportError =
-            !code || code === "REQUEST_TIMEOUT" || code === "CONNECTION_CLOSED";
+            !code ||
+            code === "TIMEOUT" ||
+            code === "REQUEST_TIMEOUT" ||
+            code === "CONNECTION_CLOSED";
           const recoverOriginalReceipt = final && code === "CORE_UNAVAILABLE";
           if (
             code === "SUBMISSION_UNKNOWN" ||
@@ -812,7 +825,8 @@ export class HostClient {
           if (attempt === 1) throw uploadFailure(error, pendingFinal);
         }
       }
-      if (!current()) throw uploadFailure(new Error("Attachment upload identity changed"), final);
+      if (!current(final))
+        throw uploadFailure(new Error("Attachment upload identity changed"), final);
       if (!record(value) || value.uploadId !== originalUploadId || value.receivedBytes !== end)
         throw uploadFailure(new Error("Invalid Host upload result"), final);
       const attachment = value.attachment;

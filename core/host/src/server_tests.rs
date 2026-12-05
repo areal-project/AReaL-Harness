@@ -3032,3 +3032,142 @@ fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions
         );
     }
 }
+
+#[tokio::test]
+async fn project_status_preserves_ready_on_transient_unavailable_while_core_session_is_live() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir_in("/tmp").unwrap();
+            let home = root.path().join("home");
+            storage::private_dir(&home.join("host")).unwrap();
+            let registration = ProjectRegistration {
+                project_id: "project".into(),
+                workspace: root.path().join("workspace"),
+                data_dir: root.path().join("data"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            storage::private_dir(&registration.workspace).unwrap();
+            storage::private_dir(&registration.data_dir).unwrap();
+            let owner_lock =
+                storage::open_private(&registration.data_dir.join("service.lock"), true).unwrap();
+            fs2::FileExt::try_lock_exclusive(&owner_lock).unwrap();
+
+            let (changes, _) = watch::channel(0);
+            let mut slots = BTreeMap::new();
+            slots.insert("project".into(), Slot::imported(registration.clone()));
+            let host = Rc::new(Host {
+                home: home.clone(),
+                bin: root.path().into(),
+                identity: HostIdentity {
+                    version: 1,
+                    host_id: uuid::Uuid::new_v4().to_string(),
+                    generation: uuid::Uuid::new_v4().to_string(),
+                    socket_path: home.join("control.sock"),
+                    auth_file: home.join("auth.json"),
+                    pid: std::process::id(),
+                    executable_version: "fixture".into(),
+                    executable_digest: None,
+                },
+                token: "fixture".into(),
+                slots: RefCell::new(slots),
+                stop: RefCell::new(None),
+                host_stop_gate: Mutex::new(()),
+                stop_admission: Default::default(),
+                clients: Default::default(),
+                changes,
+                exit: Notify::new(),
+                migration: crate::migration::Migration::new(&home).unwrap().into(),
+                gateway: gateway_owner::Gateway::default(),
+                subscriptions: subscriptions::Subscriptions::default(),
+                power: power::Power::default(),
+                read_models: Default::default(),
+                loopback: loopback::Loopback::default(),
+                journal: crate::journal::Journal::new(&home).unwrap(),
+                remote: crate::remote_state::RemoteState::new(&home),
+                schedules: schedules::Schedules::load(&home).unwrap(),
+                bots: bots::Bots::load(&home).unwrap(),
+            });
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let service_id = Host::service_id(&registration);
+            let directory = storage::registry(&home, &service_id).unwrap();
+            storage::private_dir(&directory).unwrap();
+            let auth_file = registration.data_dir.join("auth.json");
+            storage::write(
+                &auth_file,
+                &json!({"principals":[{"id":"desktop-owner","token":"fixture"}]}),
+            )
+            .unwrap();
+            let service = Service {
+                owner: Some(host.owner()),
+                identity: areal_protocol::service::Identity {
+                    protocol_version: areal_protocol::service::VERSION,
+                    service_id: service_id.clone(),
+                    generation: "core-gen".into(),
+                    workspace: registration.workspace.clone(),
+                    data_dir: registration.data_dir.clone(),
+                    config_fingerprint: "fixture".into(),
+                },
+                endpoint: format!("ws://{}/", listener.local_addr().unwrap()),
+                web_url: String::new(),
+                auth_file,
+                log_file: directory.join("host.log"),
+                host_pid: std::process::id(),
+                core_pid: std::process::id(),
+                state: State::Ready,
+            };
+            storage::write(&directory.join("service.json"), &service).unwrap();
+            {
+                let (writer, lifetime) = areal_local_service::OwnerLifetime::pair().unwrap();
+                let mut slots = host.slots.borrow_mut();
+                let slot = slots.get_mut("project").unwrap();
+                slot.state = "ready".into();
+                slot.service = Some(service.clone());
+                slot.writer = Some(writer);
+                slot.lifetime = Some(Rc::new(lifetime));
+            }
+            let ws_peer = tokio::task::spawn_local(async move {
+                use futures_util::{SinkExt, StreamExt};
+                use tokio_tungstenite::tungstenite::Message;
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let request: Value = serde_json::from_str(&text).unwrap();
+                    if request.get("id").is_none() {
+                        continue;
+                    }
+                    assert_eq!(request["method"], "initialize");
+                    socket
+                        .send(Message::Text(
+                            json!({"id":request["id"],"result":{"capabilities":{}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+            });
+            let close = host
+                .schedules
+                .connections
+                .connect_test_core(host.clone(), "project", service)
+                .await
+                .unwrap();
+
+            // control.sock 未就绪/瞬态 EOF 使 areal_local_service::status 返回 State::Unavailable，
+            // 但持有同代存活实时连接时不得把 slot 降为 unavailable 断开连接。
+            let live_status = host.project_status("project").await;
+            assert_eq!(live_status.state, "ready");
+            assert!(live_status.service.is_some());
+            assert_eq!(host.slots.borrow()["project"].probe_failures, 1);
+
+            // 一旦原实时连接关闭，再次观察到 State::Unavailable 必须立即收敛为 unavailable。
+            close();
+            let closed_status = host.project_status("project").await;
+            assert_eq!(closed_status.state, "unavailable");
+            assert!(closed_status.service.is_none());
+            ws_peer.abort();
+        })
+        .await;
+}

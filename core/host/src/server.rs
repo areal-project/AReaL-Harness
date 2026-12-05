@@ -1995,64 +1995,78 @@ impl Host {
                 areal_local_service::status(&self.home, &instance),
             )
             .await;
-            if let Ok(Ok(service)) = observed {
-                let mut slots = self.slots.borrow_mut();
-                let slot = slots.get_mut(id).unwrap();
-                slot.probe_failures = 0;
-                slot.state = match service.state {
-                    State::Ready
-                        if service.owner.as_ref() == Some(&self.owner())
-                            && slot.writer.is_some() =>
-                    {
-                        "ready"
-                    }
-                    State::Ready if service.owner.is_none() => "legacyPending",
-                    State::Ready => "unavailable",
-                    State::Stopped => "stopped",
-                    State::Stopping => "stopping",
-                    State::Unavailable => "unavailable",
-                }
-                .into();
-                slot.service = Some(service);
-            } else {
-                // 探测失败只代表本次观察没有完成；执行身份由服务回执与连接自身确认。
-                let reason = if observed.is_err() {
-                    "timeout"
-                } else {
-                    "probe_error"
-                };
-                let connection_observation = if observed.is_err() {
-                    self.schedules.connections.observation_state(self, id)
-                } else {
-                    schedule_connection::ConnectionObservation::Closed
-                };
-                let mut slots = self.slots.borrow_mut();
-                let slot = slots.get_mut(id).unwrap();
-                slot.probe_failures = slot.probe_failures.saturating_add(1);
-                let supervised = slot.writer.is_some()
-                    && slot
-                        .service
-                        .as_ref()
-                        .is_some_and(|service| service.owner.as_ref() == Some(&self.owner()));
-                // 已有存活实时连接时保留 ready；尚未建连前给予有限次瞬态超时宽限（< 3 次）；原连接已关闭则立即撤销 ready。
-                let transient_timeout_protected = observed.is_err()
-                    && supervised
-                    && !slot.uncertain_start
-                    && match connection_observation {
-                        schedule_connection::ConnectionObservation::Live => true,
-                        schedule_connection::ConnectionObservation::NeverConnected => {
-                            slot.probe_failures < 3
+            let connection_observation = self.schedules.connections.observation_state(self, id);
+            match observed {
+                Ok(Ok(service))
+                    if !(service.state == State::Unavailable
+                        && connection_observation
+                            == schedule_connection::ConnectionObservation::Live
+                        && self.slots.borrow().get(id).is_some_and(|slot| {
+                            slot.state == "ready"
+                                && !slot.uncertain_start
+                                && slot.writer.is_some()
+                                && slot.service.as_ref().is_some_and(|previous| {
+                                    previous.identity == service.identity
+                                        && previous.owner == service.owner
+                                        && service.owner.as_ref() == Some(&self.owner())
+                                })
+                        })) =>
+                {
+                    let mut slots = self.slots.borrow_mut();
+                    let slot = slots.get_mut(id).unwrap();
+                    slot.probe_failures = 0;
+                    slot.state = match service.state {
+                        State::Ready
+                            if service.owner.as_ref() == Some(&self.owner())
+                                && slot.writer.is_some() =>
+                        {
+                            "ready"
                         }
-                        schedule_connection::ConnectionObservation::Closed => false,
-                    };
-                if slot.state == "ready" && !transient_timeout_protected {
-                    slot.state = "unavailable".into();
+                        State::Ready if service.owner.is_none() => "legacyPending",
+                        State::Ready => "unavailable",
+                        State::Stopped => "stopped",
+                        State::Stopping => "stopping",
+                        State::Unavailable => "unavailable",
+                    }
+                    .into();
+                    slot.service = Some(service);
                 }
-                if slot.service.is_some() {
-                    eprintln!(
-                        "Host service observation incomplete: project={id} reason={reason} consecutive={}",
-                        slot.probe_failures
-                    );
+                other => {
+                    // 探测超时、错误，或持有存活同代实时连接时的瞬态 Unavailable 只代表本次观察没有完成；
+                    // 执行身份由服务回执与实时连接自身确认，一旦实时连接关闭或落盘停机/换代即立刻收敛。
+                    let reason = match &other {
+                        Err(_) => "timeout",
+                        Ok(Ok(_)) => "transient_unavailable",
+                        Ok(Err(_)) => "probe_error",
+                    };
+                    let mut slots = self.slots.borrow_mut();
+                    let slot = slots.get_mut(id).unwrap();
+                    slot.probe_failures = slot.probe_failures.saturating_add(1);
+                    let supervised = slot.writer.is_some()
+                        && slot
+                            .service
+                            .as_ref()
+                            .is_some_and(|service| service.owner.as_ref() == Some(&self.owner()));
+                    // 已有存活实时连接时保留 ready；尚未建连前给予有限次瞬态超时宽限（< 3 次）；原连接已关闭则立即撤销 ready。
+                    let transient_protected = (other.is_err() || matches!(other, Ok(Ok(_))))
+                        && supervised
+                        && !slot.uncertain_start
+                        && match connection_observation {
+                            schedule_connection::ConnectionObservation::Live => true,
+                            schedule_connection::ConnectionObservation::NeverConnected => {
+                                other.is_err() && slot.probe_failures < 3
+                            }
+                            schedule_connection::ConnectionObservation::Closed => false,
+                        };
+                    if slot.state == "ready" && !transient_protected {
+                        slot.state = "unavailable".into();
+                    }
+                    if slot.service.is_some() {
+                        eprintln!(
+                            "Host service observation incomplete: project={id} reason={reason} consecutive={}",
+                            slot.probe_failures
+                        );
+                    }
                 }
             }
         }

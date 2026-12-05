@@ -347,7 +347,8 @@ async fn serve(
             result = child.wait() => break Err(anyhow::anyhow!("Core/Runtime launcher exited: {:?}", result?)),
             incoming = listener.accept() => match incoming {
                 Ok((socket, _)) => {
-                    if requests.len() >= 32 { drop(socket); continue; }
+                    while requests.try_join_next().is_some() {}
+                    if requests.len() >= 128 { drop(socket); continue; }
                     let service = service.clone();
                     let stopping = stopping.clone();
                     let shutdown = shutdown.clone();

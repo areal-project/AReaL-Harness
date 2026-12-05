@@ -339,4 +339,112 @@ describe("composer attachment preparation", () => {
     forgetComposerUploads(firstOwner, [file]);
     forgetComposerUploads(secondOwner, [file]);
   });
+
+  it("recovers final-chunk upload receipt across transient unavailable shell state but rejects replacement generation", async () => {
+    const identity = {
+      hostId: "host",
+      hostGeneration: "host-gen",
+      gatewayGeneration: "gateway",
+      connectionId: "connection",
+      writeMethods: ["attachment.upload"],
+    };
+    for (const nextShell of ["transient-unavailable", "replacement-generation"] as const) {
+      let subscriptionCount = 0;
+      let shellState: "ready" | "unavailable" = "ready";
+      let shellGeneration: string | undefined = "core";
+      let pushEvent!: (event: unknown) => void;
+      const uploadIds: string[] = [];
+      const client = new HostClient({
+        origin: "areal-ui://app",
+        writes: true,
+        bootstrap: async () => undefined,
+        transport: async ({ onEvent }) => {
+          pushEvent = onEvent;
+          return {
+            identity,
+            transport: {
+              close() {},
+              async request(method) {
+                if (method === "shell.unsubscribe") return { closed: true };
+                return {
+                  ...identity,
+                  subscriptionId: `shell-${++subscriptionCount}`,
+                  sequence: 0,
+                  snapshot: {
+                    projects: [
+                      {
+                        projectId: "project",
+                        workspace: "/project",
+                        projectless: false,
+                        state: shellState,
+                        ...(shellGeneration ? { serviceGeneration: shellGeneration } : {}),
+                        summaries: { state: "fresh", items: [] },
+                        attention: { state: "unknown" },
+                      },
+                    ],
+                    navigation: [],
+                  },
+                };
+              },
+              async write(_method, params, context) {
+                expect(context?.serviceGeneration).toBe("core");
+                uploadIds.push(String(params.uploadId));
+                if (uploadIds.length === 1) {
+                  if (nextShell === "transient-unavailable") {
+                    shellState = "unavailable";
+                    shellGeneration = undefined;
+                  } else {
+                    shellState = "ready";
+                    shellGeneration = "replacement";
+                  }
+                  pushEvent({
+                    ...identity,
+                    event: "shell.invalidated",
+                    subscriptionId: `shell-${subscriptionCount}`,
+                    sequence: 1,
+                  });
+                  await Promise.resolve();
+                  await Promise.resolve();
+                  throw Object.assign(new Error("Core probe incomplete"), {
+                    code: "CORE_UNAVAILABLE",
+                    submissionUnknown: true,
+                  });
+                }
+                return {
+                  uploadId: params.uploadId,
+                  receivedBytes: 3,
+                  attachment: {
+                    uri: `areal://blob/${"b".repeat(64)}`,
+                    mimeType: "text/plain",
+                    sizeBytes: 3,
+                  },
+                };
+              },
+            },
+          };
+        },
+      });
+      try {
+        await client.retry();
+        if (nextShell === "transient-unavailable") {
+          const uploaded = await client.upload(
+            "project",
+            "thread",
+            new Uint8Array([1, 2, 3]),
+            "text/plain",
+          );
+          expect(uploaded.uri).toBe(`areal://blob/${"b".repeat(64)}`);
+          expect(uploadIds).toHaveLength(2);
+          expect(new Set(uploadIds).size).toBe(1);
+        } else {
+          await expect(
+            client.upload("project", "thread", new Uint8Array([1, 2, 3]), "text/plain"),
+          ).rejects.toMatchObject({ submissionUnknown: true });
+          expect(uploadIds).toHaveLength(1);
+        }
+      } finally {
+        client.close();
+      }
+    }
+  });
 });
