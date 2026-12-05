@@ -207,7 +207,7 @@
         "core/host/src/model_application*.rs",
         "core/host/src/subscription/**",
         "core/host/src/library*.rs",
-        "clients/gui/packages/workbench/client/desktop-contract/provider.cjs"
+        "clients/gui/packages/workbench/client/desktop-contract/provider.ts"
       ]
     }
   ]

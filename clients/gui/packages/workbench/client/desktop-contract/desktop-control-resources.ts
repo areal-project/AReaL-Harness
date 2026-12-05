@@ -1,27 +1,110 @@
-// @ts-check
-"use strict";
+export type LifecycleDecision = {
+  allowed: boolean;
+  reasons: Array<{ code: string; count: number }>;
+};
+export type CoreLifecycle = {
+  ifIdle: LifecycleDecision;
+  settled: LifecycleDecision;
+  admission: string;
+  [key: string]: unknown;
+};
+export type RecoveryResource = {
+  projectId: string;
+  threadId: string;
+  id: string;
+  epoch: string;
+  state: string;
+  executable: string;
+  stale: boolean;
+};
+export type RecoveryTask = {
+  id: string;
+  threadId: string;
+  mode: string;
+  objective?: string | null;
+  paused: boolean;
+  nextRunAt?: number | null;
+  running: boolean;
+};
+export type RecoveryGoal = { threadId: string; status: string; objective?: string | null };
+export type ResourceInspection = {
+  projectId: string;
+  root?: string;
+  serviceId?: string | null;
+  generation?: string | null;
+  observation?: "known" | "unavailable";
+  lifecycle?: CoreLifecycle;
+  restartSafe?: boolean;
+  resources?: RecoveryResource[];
+  activeTurns?: number;
+  unresolvedTools?: number;
+  compactions?: number;
+  workgroups?: number;
+  activeThreads?: Array<{ threadId: string; turnId: string }>;
+  goalThreads?: string[];
+  activeTasks?: number;
+  tasks?: RecoveryTask[];
+  goals?: RecoveryGoal[];
+  waitingMessages?: number;
+  queues?: Array<{ threadId: string; paused: boolean; pending: number; running: number }>;
+  pendingRequests?: Array<{
+    threadId?: string;
+    creationRequestId?: string;
+    awaitingResponse: boolean;
+  }>;
+};
+export type RecoveryService = {
+  clients: number;
+  activeCommands: number;
+  starting: number;
+  providerUpdating: boolean;
+  connected?: boolean;
+  busy?: boolean;
+  browserCore?: Record<string, string | null>;
+  browserControlEndpoints?: string[];
+  remote?: { enabled?: boolean; connections?: number };
+  lifecycle?: Record<string, unknown>;
+  targets?: Array<{ projectId: string; serviceId?: string | null; generation?: string | null }>;
+  [key: string]: unknown;
+};
+export type ResourceStatus = Record<string, unknown> & {
+  resources?: Array<Record<string, unknown> & { threadId?: unknown }> | null;
+  activeTurns?: Array<{ threadId: string; turnId: string }> | null;
+  activeGoals?: string[] | null;
+  activeTasks?: number | null;
+  pendingQueueItems?: number | null;
+  unresolvedTools?: unknown[] | null;
+  compactions?: unknown[] | null;
+  workgroups?: Array<{ status?: unknown; cleanupConfirmed?: unknown }> | null;
+  runtime?: { runtimeEpoch?: unknown; epoch?: unknown } | null;
+};
+export type ResourceProcess = {
+  id: string;
+  runtimeEpoch: string;
+  state: string;
+  argv: string[];
+  cleanupConfirmed: boolean;
+  [key: string]: unknown;
+};
+export type ResourceTask = {
+  id: string;
+  threadId: string;
+  mode: string;
+  objective?: string | null;
+  paused: boolean;
+  cancelled?: boolean;
+  nextRunAt?: number | null;
+  runs: Array<{ status: string }>;
+  [key: string]: unknown;
+};
 
-/** @typedef {{allowed:boolean,reasons:Array<{code:string,count:number}>}} LifecycleDecision */
-/** @typedef {{ifIdle:LifecycleDecision,settled:LifecycleDecision,admission:string,[key:string]:unknown}} CoreLifecycle */
-/** @typedef {{projectId:string,threadId:string,id:string,epoch:string,state:string,executable:string,stale:boolean}} RecoveryResource */
-/** @typedef {{id:string,threadId:string,mode:string,objective?:string|null,paused:boolean,nextRunAt?:number|null,running:boolean}} RecoveryTask */
-/** @typedef {{threadId:string,status:string,objective?:string|null}} RecoveryGoal */
-/** @typedef {{projectId:string,root?:string,serviceId?:string|null,generation?:string|null,observation?:'known'|'unavailable',lifecycle?:CoreLifecycle,restartSafe?:boolean,resources?:RecoveryResource[],activeTurns?:number,unresolvedTools?:number,compactions?:number,workgroups?:number,activeThreads?:Array<{threadId:string,turnId:string}>,goalThreads?:string[],activeTasks?:number,tasks?:RecoveryTask[],goals?:RecoveryGoal[],waitingMessages?:number,queues?:Array<{threadId:string,paused:boolean,pending:number,running:number}>,pendingRequests?:Array<{threadId?:string,creationRequestId?:string,awaitingResponse:boolean}>}} ResourceInspection */
-/** @typedef {{clients:number,activeCommands:number,starting:number,providerUpdating:boolean,connected?:boolean,busy?:boolean,browserCore?:Record<string,string|null>,browserControlEndpoints?:string[],remote?:{enabled?:boolean,connections?:number},lifecycle?:Record<string,unknown>,targets?:Array<{projectId:string,serviceId?:string|null,generation?:string|null}>,[key:string]:unknown}} RecoveryService */
-/** @typedef {Record<string,unknown> & {resources?:Array<Record<string,unknown>&{threadId?:unknown}>|null,activeTurns?:Array<{threadId:string,turnId:string}>|null,activeGoals?:string[]|null,activeTasks?:number|null,pendingQueueItems?:number|null,unresolvedTools?:unknown[]|null,compactions?:unknown[]|null,workgroups?:Array<{status?:unknown,cleanupConfirmed?:unknown}>|null,runtime?:{runtimeEpoch?:unknown,epoch?:unknown}|null}} ResourceStatus */
-/** @typedef {{id:string,runtimeEpoch:string,state:string,argv:string[],cleanupConfirmed:boolean,[key:string]:unknown}} ResourceProcess */
-/** @typedef {{id:string,threadId:string,mode:string,objective?:string|null,paused:boolean,cancelled?:boolean,nextRunAt?:number|null,runs:Array<{status:string}>,[key:string]:unknown}} ResourceTask */
-
-/** @param {unknown} value @returns {value is Record<string,unknown>} */
-function record(value) {
+function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-/** @param {unknown} value @returns {value is number} */
-function count(value) {
+function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-/** @param {unknown} value @returns {value is string[]} */
-function strings(value) {
+function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 function invalid() {
@@ -30,13 +113,11 @@ function invalid() {
   });
 }
 
-/** @param {unknown} value @returns {ResourceStatus} */
-function readResourceStatus(value) {
+export function readResourceStatus(value: unknown): ResourceStatus {
   if (!resourceStatus(value)) throw invalid();
   return value;
 }
-/** @param {unknown} value @returns {value is ResourceStatus} */
-function resourceStatus(value) {
+function resourceStatus(value: unknown): value is ResourceStatus {
   return (
     record(value) &&
     (value.resources == null ||
@@ -57,14 +138,12 @@ function resourceStatus(value) {
     (value.runtime == null || record(value.runtime))
   );
 }
-/** @param {unknown} value @returns {{data:ResourceProcess[]}} */
-function readResourceProcesses(value) {
+export function readResourceProcesses(value: unknown): { data: ResourceProcess[] } {
   if (!record(value) || !Array.isArray(value.data) || !value.data.every(resourceProcess))
     throw invalid();
   return { ...value, data: value.data };
 }
-/** @param {unknown} value @returns {value is ResourceProcess} */
-function resourceProcess(value) {
+function resourceProcess(value: unknown): value is ResourceProcess {
   return (
     record(value) &&
     typeof value.id === "string" &&
@@ -74,8 +153,10 @@ function resourceProcess(value) {
     typeof value.cleanupConfirmed === "boolean"
   );
 }
-/** @param {unknown} value @returns {{data:ResourceTask[],nextCursor?:string|null}} */
-function readResourceTasks(value) {
+export function readResourceTasks(value: unknown): {
+  data: ResourceTask[];
+  nextCursor?: string | null;
+} {
   if (
     !record(value) ||
     !Array.isArray(value.data) ||
@@ -89,8 +170,7 @@ function readResourceTasks(value) {
     ...(value.nextCursor === undefined ? {} : { nextCursor: value.nextCursor }),
   };
 }
-/** @param {unknown} value @returns {value is ResourceTask} */
-function resourceTask(value) {
+function resourceTask(value: unknown): value is ResourceTask {
   return (
     record(value) &&
     typeof value.id === "string" &&
@@ -103,8 +183,9 @@ function resourceTask(value) {
     value.runs.every((run) => record(run) && typeof run.status === "string")
   );
 }
-/** @param {unknown} value @returns {{goal:null|{status:string,objective?:string|null}}} */
-function readResourceGoal(value) {
+export function readResourceGoal(value: unknown): {
+  goal: null | { status: string; objective?: string | null };
+} {
   if (!record(value)) throw invalid();
   const goal = value.goal;
   if (goal === null) return { goal };
@@ -123,13 +204,11 @@ function readResourceGoal(value) {
 }
 
 /** Service transport response for the existing resources inspection operation. */
-/** @param {unknown} value @returns {ResourceInspection[]} */
-function readResourceInspections(value) {
+export function readResourceInspections(value: unknown): ResourceInspection[] {
   if (!Array.isArray(value) || !value.every(resourceInspection)) throw invalid();
   return value;
 }
-/** @param {unknown} value @returns {value is ResourceInspection} */
-function resourceInspection(value) {
+export function resourceInspection(value: unknown): value is ResourceInspection {
   if (
     !record(value) ||
     typeof value.projectId !== "string" ||
@@ -237,8 +316,7 @@ function resourceInspection(value) {
       ))
   );
 }
-/** @param {unknown} value @returns {value is LifecycleDecision} */
-function lifecycleDecision(value) {
+export function lifecycleDecision(value: unknown): value is LifecycleDecision {
   return (
     record(value) &&
     typeof value.allowed === "boolean" &&
@@ -248,13 +326,11 @@ function lifecycleDecision(value) {
     )
   );
 }
-/** @param {unknown} value @returns {RecoveryService} */
-function readRecoveryService(value) {
+export function readRecoveryService(value: unknown): RecoveryService {
   if (!recoveryService(value)) throw invalid();
   return value;
 }
-/** @param {unknown} value @returns {value is RecoveryService} */
-function recoveryService(value) {
+function recoveryService(value: unknown): value is RecoveryService {
   return (
     record(value) &&
     count(value.clients) &&
@@ -287,8 +363,7 @@ function recoveryService(value) {
 }
 
 /** The model intentionally leaves queue payload extensions opaque. Count only its observed status field. */
-/** @param {unknown[]} values */
-function readQueueCounts(values) {
+export function readQueueCounts(values: unknown[]) {
   const items = values.map((value) => {
     if (!record(value)) throw invalid();
     return value;
@@ -298,15 +373,3 @@ function readQueueCounts(values) {
     running: items.filter((item) => item.status === "running").length,
   };
 }
-
-module.exports = {
-  resourceInspection,
-  lifecycleDecision,
-  readQueueCounts,
-  readResourceStatus,
-  readResourceProcesses,
-  readResourceTasks,
-  readResourceGoal,
-  readResourceInspections,
-  readRecoveryService,
-};

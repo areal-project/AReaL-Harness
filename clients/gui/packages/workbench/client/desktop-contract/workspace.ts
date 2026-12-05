@@ -1,46 +1,223 @@
-// @ts-check
-"use strict";
-const { modelRecord } = require("../core-model-contract.js");
-const {
+import type {
+  EnvironmentAttempt,
+  EnvironmentDefinition,
+  WorktreeOperation,
+} from "@areal/workbench/desktop-contract/workspace-worktrees";
+import { modelRecord } from "@areal/workbench/core-model-contract";
+import {
   isOperation,
   worktreeSettings,
   environmentDefinition,
   isWorktreeRequest,
   environmentAttempt,
-} = require("@areal/workbench/desktop-contract/workspace-worktrees");
-/** @typedef {{projectId:string} & ({operation:'list',path:string,showAll?:boolean}|{operation:'search',query:string}|{operation:'localDirectoryReference',path:string}|{operation:'read',path:string}|{operation:'save',path:string,text:string,revision:string}|{operation:'review',scope?:'task'|'uncommitted'|'unstaged'|'staged'|'branch'|'commit',ref?:string,summaryOnly?:boolean}|{operation:'reviewCommits'|'reviewBranches'|'status'|'info'|'gitState'}|{operation:'turnReview',threadId:string,turnId:string,itemId?:string}|{operation:'gitStage'|'gitUnstage',token:string}|{operation:'gitCommit',token:string,message:string}|{operation:'gitPush',token:string,remote:string,targetBranch:string})} FileRequest */
-/** @typedef {{operation:'worktreeList',projectId?:string}|{operation:'worktreeSettings',projectId?:string,worktreeRoot:string,branchPrefix:string,fetchBeforeCreate?:boolean,autoCleanup?:boolean,keepCount?:number,expectedRevision?:number}|({projectId:string}&({operation:'worktreeOptions',sourceRoot?:string}|{operation:'worktreeEnvironmentSave',environment:import('@areal/workbench/desktop-contract/workspace-worktrees').EnvironmentDefinition,expectedRevision:number}|{operation:'worktreeEnvironmentDelete',environmentId:string,expectedRevision:number}|{operation:'worktreeRead',requestId:string,snapshotOnly?:boolean}|{operation:'worktreeCancel',requestId:string,worktreeRequestId?:string}|{operation:'worktreeOpen',requestId:string}|{operation:'worktreeAction',requestId:string,worktreeRequestId:string,actionId:string}|{operation:'worktreeDelete',requestId:string,worktreeRequestId:string}|{operation:'worktreeCreate',requestId:string,source?:'head'|'branch',sourceRoot?:string,ref?:string,worktreeRoot?:string,branch?:string,branchPrefix?:string}))} WorktreeCommandRequest */
-/** @typedef {FileRequest|WorktreeCommandRequest} WorkspaceRequest */
-/** @typedef {{kind:'add'|'del'|'context'|'meta',text:string,oldLine:number|null,newLine:number|null}} ReviewLine */
-/** @typedef {{oldStart:number,oldLines:number,newStart:number,newLines:number,lines:ReviewLine[]}} ReviewHunk */
-/** @typedef {{path:string,additions:number,deletions:number,hunks:ReviewHunk[],binary:boolean,beforeText?:string,afterText?:string}} ReviewFile */
-/** @typedef {{root:string,head:string,base:string,diff:string,files:ReviewFile[],scope:string,token:string,reference?:{id:string,label:string}|null,dirty?:boolean,target?:string|null,branch?:string,targetDirty?:boolean,conflicts?:string[],turnId?:string,itemId?:string,notice?:string,unavailableFiles?:Array<{path:string,reason:string}>,git?:boolean,truncated?:boolean,inProgress?:boolean}} Review */
-/** @typedef {{worktreeRoot:string,branchPrefix:string,fetchBeforeCreate:boolean,autoCleanup:boolean,keepCount:number}} Settings */
-/** @typedef {{environments:import('@areal/workbench/desktop-contract/workspace-worktrees').EnvironmentDefinition[],environmentRevision:number}} EnvironmentStore */
-/** @typedef {{root:string,head:string,branch:string,staged:string[],unstaged:string[],remotes:string[],token:string}} GitState */
-/** @typedef {{directory:string,root:string,git:false}|{directory:string,root:string,branch:string,head:string,dirty:boolean,target?:string,base?:string,source?:string,sourceRef?:string|null,createdAt?:string}} WorkspaceInfo */
-/** @typedef {{root:string,head:string|null,branch:string|null,detached?:boolean,bare?:boolean,locked?:boolean,prunable?:boolean}} GitWorktree */
-/** @typedef {{settings:Settings,defaultRoot:string,revision:number,projects:Array<{id:string,root:string,name:string}&EnvironmentStore>,worktrees:Array<import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation&{directory:string,branch:string,deleted:boolean}>}} WorktreeList */
-/** @typedef {{worktrees:GitWorktree[],branches:string[],settings:Settings,defaultRoot:string}&EnvironmentStore} WorktreeOptions */
-/** @typedef {{
- * localDirectoryReference:{path:string,name:string,type:'directory'},
- * list:{path:string,entries:Array<{name:string,dir:boolean,size:number,hidden:boolean}>,truncated:boolean,total:number},
- * search:{entries:Array<{path:string,dir:boolean}>,truncated:boolean},read:{path:string,text:string,revision:string},save:{conflict:true,error:string}|{saved:true,revision:string},
- * review:Review,turnReview:Review,reviewCommits:{head:string,commits:Array<{id:string,subject:string,committedAt:number}>,truncated:boolean},reviewBranches:{branches:Array<{ref:string,name:string,id:string}>},
- * status:{available:boolean,entries:Array<{path:string,status:'U'|'C'|'D'|'R'|'A'|'M'}>},info:WorkspaceInfo,gitState:GitState,
- * gitStage:{applied:true},gitUnstage:{applied:true},gitCommit:{applied:true,head:string},gitPush:{applied:true,head:string,remote:string,targetBranch:string},
- * worktreeList:WorktreeList,worktreeSettings:Settings,worktreeOptions:WorktreeOptions,worktreeEnvironmentSave:EnvironmentStore,worktreeEnvironmentDelete:EnvironmentStore,
- * worktreeRead:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation|{state:'missing'},worktreeCreate:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation,
- * worktreeCancel:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation&{cancelResult?:'tooLate'},worktreeAction:import('@areal/workbench/desktop-contract/workspace-worktrees').EnvironmentAttempt|null,
- * worktreeDelete:import('@areal/workbench/desktop-contract/workspace-worktrees').WorktreeOperation,worktreeOpen:{projectId:string,root:string,threadId?:string,requestId?:string}
- * }} WorkspaceResponseMap */
-/** @template {WorkspaceRequest} P @typedef {WorkspaceResponseMap[P['operation']]} WorkspaceResponse */
-/** @param {unknown} value @returns {value is string[]} */
-const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
-/** @param {unknown} value @returns {value is number} */
-const number = (value) => typeof value === "number" && Number.isFinite(value);
-/** @param {unknown} value @returns {value is EnvironmentStore & Record<string,unknown>} */
-function environmentStore(value) {
+} from "@areal/workbench/desktop-contract/workspace-worktrees";
+export type FileRequest = { projectId: string } & (
+  | { operation: "list"; path: string; showAll?: boolean }
+  | { operation: "search"; query: string }
+  | { operation: "localDirectoryReference"; path: string }
+  | { operation: "read"; path: string }
+  | { operation: "save"; path: string; text: string; revision: string }
+  | {
+      operation: "review";
+      scope?: "task" | "uncommitted" | "unstaged" | "staged" | "branch" | "commit";
+      ref?: string;
+      summaryOnly?: boolean;
+    }
+  | { operation: "reviewCommits" | "reviewBranches" | "status" | "info" | "gitState" }
+  | { operation: "turnReview"; threadId: string; turnId: string; itemId?: string }
+  | { operation: "gitStage" | "gitUnstage"; token: string }
+  | { operation: "gitCommit"; token: string; message: string }
+  | { operation: "gitPush"; token: string; remote: string; targetBranch: string }
+);
+export type WorktreeCommandRequest =
+  | { operation: "worktreeList"; projectId?: string }
+  | {
+      operation: "worktreeSettings";
+      projectId?: string;
+      worktreeRoot: string;
+      branchPrefix: string;
+      fetchBeforeCreate?: boolean;
+      autoCleanup?: boolean;
+      keepCount?: number;
+      expectedRevision?: number;
+    }
+  | ({ projectId: string } & (
+      | { operation: "worktreeOptions"; sourceRoot?: string }
+      | {
+          operation: "worktreeEnvironmentSave";
+          environment: EnvironmentDefinition;
+          expectedRevision: number;
+        }
+      | { operation: "worktreeEnvironmentDelete"; environmentId: string; expectedRevision: number }
+      | { operation: "worktreeRead"; requestId: string; snapshotOnly?: boolean }
+      | { operation: "worktreeCancel"; requestId: string; worktreeRequestId?: string }
+      | { operation: "worktreeOpen"; requestId: string }
+      | {
+          operation: "worktreeAction";
+          requestId: string;
+          worktreeRequestId: string;
+          actionId: string;
+        }
+      | { operation: "worktreeDelete"; requestId: string; worktreeRequestId: string }
+      | {
+          operation: "worktreeCreate";
+          requestId: string;
+          source?: "head" | "branch";
+          sourceRoot?: string;
+          ref?: string;
+          worktreeRoot?: string;
+          branch?: string;
+          branchPrefix?: string;
+        }
+    ));
+export type WorkspaceRequest = FileRequest | WorktreeCommandRequest;
+export type ReviewLine = {
+  kind: "add" | "del" | "context" | "meta";
+  text: string;
+  oldLine: number | null;
+  newLine: number | null;
+};
+export type ReviewHunk = {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: ReviewLine[];
+};
+export type ReviewFile = {
+  path: string;
+  additions: number;
+  deletions: number;
+  hunks: ReviewHunk[];
+  binary: boolean;
+  beforeText?: string;
+  afterText?: string;
+};
+export type Review = {
+  root: string;
+  head: string;
+  base: string;
+  diff: string;
+  files: ReviewFile[];
+  scope: string;
+  token: string;
+  reference?: { id: string; label: string } | null;
+  dirty?: boolean;
+  target?: string | null;
+  branch?: string;
+  targetDirty?: boolean;
+  conflicts?: string[];
+  turnId?: string;
+  itemId?: string;
+  notice?: string;
+  unavailableFiles?: Array<{ path: string; reason: string }>;
+  git?: boolean;
+  truncated?: boolean;
+  inProgress?: boolean;
+};
+export type Settings = {
+  worktreeRoot: string;
+  branchPrefix: string;
+  fetchBeforeCreate: boolean;
+  autoCleanup: boolean;
+  keepCount: number;
+};
+export type EnvironmentStore = {
+  environments: EnvironmentDefinition[];
+  environmentRevision: number;
+};
+export type GitState = {
+  root: string;
+  head: string;
+  branch: string;
+  staged: string[];
+  unstaged: string[];
+  remotes: string[];
+  token: string;
+};
+export type WorkspaceInfo =
+  | { directory: string; root: string; git: false }
+  | {
+      directory: string;
+      root: string;
+      branch: string;
+      head: string;
+      dirty: boolean;
+      target?: string;
+      base?: string;
+      source?: string;
+      sourceRef?: string | null;
+      createdAt?: string;
+    };
+export type GitWorktree = {
+  root: string;
+  head: string | null;
+  branch: string | null;
+  detached?: boolean;
+  bare?: boolean;
+  locked?: boolean;
+  prunable?: boolean;
+};
+export type WorktreeList = {
+  settings: Settings;
+  defaultRoot: string;
+  revision: number;
+  projects: Array<{ id: string; root: string; name: string } & EnvironmentStore>;
+  worktrees: Array<WorktreeOperation & { directory: string; branch: string; deleted: boolean }>;
+};
+export type WorktreeOptions = {
+  worktrees: GitWorktree[];
+  branches: string[];
+  settings: Settings;
+  defaultRoot: string;
+} & EnvironmentStore;
+export type WorkspaceResponseMap = {
+  localDirectoryReference: { path: string; name: string; type: "directory" };
+  list: {
+    path: string;
+    entries: Array<{ name: string; dir: boolean; size: number; hidden: boolean }>;
+    truncated: boolean;
+    total: number;
+  };
+  search: { entries: Array<{ path: string; dir: boolean }>; truncated: boolean };
+  read: { path: string; text: string; revision: string };
+  save: { conflict: true; error: string } | { saved: true; revision: string };
+  review: Review;
+  turnReview: Review;
+  reviewCommits: {
+    head: string;
+    commits: Array<{ id: string; subject: string; committedAt: number }>;
+    truncated: boolean;
+  };
+  reviewBranches: { branches: Array<{ ref: string; name: string; id: string }> };
+  status: {
+    available: boolean;
+    entries: Array<{ path: string; status: "U" | "C" | "D" | "R" | "A" | "M" }>;
+  };
+  info: WorkspaceInfo;
+  gitState: GitState;
+  gitStage: { applied: true };
+  gitUnstage: { applied: true };
+  gitCommit: { applied: true; head: string };
+  gitPush: { applied: true; head: string; remote: string; targetBranch: string };
+  worktreeList: WorktreeList;
+  worktreeSettings: Settings;
+  worktreeOptions: WorktreeOptions;
+  worktreeEnvironmentSave: EnvironmentStore;
+  worktreeEnvironmentDelete: EnvironmentStore;
+  worktreeRead: WorktreeOperation | { state: "missing" };
+  worktreeCreate: WorktreeOperation;
+  worktreeCancel: WorktreeOperation & { cancelResult?: "tooLate" };
+  worktreeAction: EnvironmentAttempt | null;
+  worktreeDelete: WorktreeOperation;
+  worktreeOpen: { projectId: string; root: string; threadId?: string; requestId?: string };
+};
+export type WorkspaceResponse<P extends WorkspaceRequest> = WorkspaceResponseMap[P["operation"]];
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+const number = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+function environmentStore(value: unknown): value is EnvironmentStore & Record<string, unknown> {
   return (
     modelRecord(value) &&
     Array.isArray(value.environments) &&
@@ -48,8 +225,7 @@ function environmentStore(value) {
     number(value.environmentRevision)
   );
 }
-/** @param {unknown} value @returns {value is GitWorktree} */
-function gitWorktree(value) {
+function gitWorktree(value: unknown): value is GitWorktree {
   return (
     modelRecord(value) &&
     typeof value.root === "string" &&
@@ -60,8 +236,7 @@ function gitWorktree(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is Review} */
-function review(value) {
+export function review(value: unknown): value is Review {
   return (
     modelRecord(value) &&
     ["root", "head", "base", "diff", "scope", "token"].every(
@@ -115,8 +290,7 @@ function review(value) {
     (value.conflicts === undefined || strings(value.conflicts))
   );
 }
-/** @param {unknown} value @returns {value is WorkspaceRequest} */
-function isWorkspaceRequest(value) {
+export function isWorkspaceRequest(value: unknown): value is WorkspaceRequest {
   if (!modelRecord(value) || typeof value.operation !== "string") return false;
   if (
     value.operation !== "worktreeList" &&
@@ -235,13 +409,11 @@ function isWorkspaceRequest(value) {
       return false;
   }
 }
-/** @param {unknown} value @returns {WorkspaceRequest} */
-function readWorkspaceRequest(value) {
+export function readWorkspaceRequest(value: unknown): WorkspaceRequest {
   if (!isWorkspaceRequest(value)) throw new Error("工作区请求结构无效");
   return value;
 }
-/** @param {WorkspaceRequest} request @param {unknown} value */
-function validateWorkspaceResponse(request, value) {
+export function validateWorkspaceResponse(request: WorkspaceRequest, value: unknown) {
   if (request.operation === "worktreeAction" && value === null) return;
   if (!modelRecord(value)) throw new Error("工作区响应结构无效");
   const operation = request.operation;
@@ -412,4 +584,3 @@ function validateWorkspaceResponse(request, value) {
   })();
   if (!valid) throw new Error("工作区响应结构无效");
 }
-module.exports = { isWorkspaceRequest, readWorkspaceRequest, validateWorkspaceResponse, review };

@@ -40,8 +40,9 @@
       "default": "./client/desktop-contract/shared.cjs"
     },
     "./desktop-contract/conversation-history": {
-      "types": "./client/desktop-contract/conversation-history.cjs",
-      "default": "./client/desktop-contract/conversation-history.cjs"
+      "types": "./client/desktop-contract/conversation-history.ts",
+      "browser": "./client/desktop-contract/conversation-history.ts",
+      "default": "./dist/desktop-contract/conversation-history.js"
     },
     "./desktop-contract/conversation": {
       "types": "./client/desktop-contract/conversation.cjs",
@@ -52,16 +53,19 @@
       "default": "./client/desktop-contract/desktop-control.cjs"
     },
     "./desktop-contract/provider": {
-      "types": "./client/desktop-contract/provider.cjs",
-      "default": "./client/desktop-contract/provider.cjs"
+      "types": "./client/desktop-contract/provider.ts",
+      "browser": "./client/desktop-contract/provider.ts",
+      "default": "./dist/desktop-contract/provider.js"
     },
     "./desktop-contract/resource": {
-      "types": "./client/desktop-contract/resource.cjs",
-      "default": "./client/desktop-contract/resource.cjs"
+      "types": "./client/desktop-contract/resource.ts",
+      "browser": "./client/desktop-contract/resource.ts",
+      "default": "./dist/desktop-contract/resource.js"
     },
     "./desktop-contract/catalog": {
-      "types": "./client/desktop-contract/catalog.cjs",
-      "default": "./client/desktop-contract/catalog.cjs"
+      "types": "./client/desktop-contract/catalog.ts",
+      "browser": "./client/desktop-contract/catalog.ts",
+      "default": "./dist/desktop-contract/catalog.js"
     },
     "./desktop-contract/feedback": {
       "types": "./client/desktop-contract/feedback.ts",
@@ -102,12 +106,14 @@
       "default": "./client/desktop-contract/management.cjs"
     },
     "./desktop-contract/workspace": {
-      "types": "./client/desktop-contract/workspace.cjs",
-      "default": "./client/desktop-contract/workspace.cjs"
+      "types": "./client/desktop-contract/workspace.ts",
+      "browser": "./client/desktop-contract/workspace.ts",
+      "default": "./dist/desktop-contract/workspace.js"
     },
     "./desktop-contract/desktop-control-resources": {
-      "types": "./client/desktop-contract/desktop-control-resources.cjs",
-      "default": "./client/desktop-contract/desktop-control-resources.cjs"
+      "types": "./client/desktop-contract/desktop-control-resources.ts",
+      "browser": "./client/desktop-contract/desktop-control-resources.ts",
+      "default": "./dist/desktop-contract/desktop-control-resources.js"
     },
     "./desktop-contract/management-context": {
       "types": "./client/desktop-contract/management-context.ts",
@@ -141,5 +147,11 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12"
-  }
+  },
+  "files": [
+    "assets",
+    "client",
+    "dist",
+    "node"
+  ]
 }

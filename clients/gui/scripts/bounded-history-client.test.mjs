@@ -9,7 +9,7 @@ const {
 const {
   readObservationResult,
   readThreadMetadata,
-} = require("../packages/workbench/client/desktop-contract/conversation-history.cjs");
+} = require("@areal/workbench/desktop-contract/conversation-history");
 
 test("CLI naming configuration does not widen desktop create input", () => {
   assert.throws(

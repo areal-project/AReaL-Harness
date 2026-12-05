@@ -1,22 +1,47 @@
-// @ts-check
-"use strict";
-const { resourceRef } = require("./shared.cjs");
-/** @typedef {Record<string,unknown>} Fields */
-/** @typedef {{revision:number,skills:Record<string,Record<string,boolean>>}} ResourceState */
-/** @typedef {{id:string,scope:string,managed:boolean,enabled:boolean,root:string,name:string,description:string,revision:string,error?:undefined}} AvailableSkill */
-/** @typedef {AvailableSkill|{id:string,scope:string,managed:boolean,enabled:false,name:string,root?:string,error:string}} Skill */
-/** @typedef {{id:string,revision:string,root:string,metadata:{name:string,description:string}}} DeployedSkill */
-/** @typedef {Fields & {pluginId:string,installedDigest:string,trusted:boolean,state:string}} PluginConnection */
-/** @param {unknown} value @returns {value is Fields} */
-function record(value) {
+import { resourceRef } from "@areal/workbench/desktop-contract/shared";
+export type Fields = Record<string, unknown>;
+export type ResourceState = { revision: number; skills: Record<string, Record<string, boolean>> };
+export type AvailableSkill = {
+  id: string;
+  scope: string;
+  managed: boolean;
+  enabled: boolean;
+  root: string;
+  name: string;
+  description: string;
+  revision: string;
+  error?: undefined;
+};
+export type Skill =
+  | AvailableSkill
+  | {
+      id: string;
+      scope: string;
+      managed: boolean;
+      enabled: false;
+      name: string;
+      root?: string;
+      error: string;
+    };
+export type DeployedSkill = {
+  id: string;
+  revision: string;
+  root: string;
+  metadata: { name: string; description: string };
+};
+export type PluginConnection = Fields & {
+  pluginId: string;
+  installedDigest: string;
+  trusted: boolean;
+  state: string;
+};
+export function record(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-/** @param {unknown} value @returns {value is string[]} */
-function strings(value) {
+function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
-/** @param {unknown} value @returns {ResourceState} */
-function resources(value) {
+export function resources(value: unknown): ResourceState {
   if (
     !record(value) ||
     typeof value.revision !== "number" ||
@@ -41,8 +66,7 @@ function resources(value) {
   );
   return { revision: value.revision, skills };
 }
-/** @param {unknown} value @returns {DeployedSkill[]} */
-function deployedSkills(value) {
+export function deployedSkills(value: unknown): DeployedSkill[] {
   if (!Array.isArray(value)) throw new Error("技能部署记录无效");
   return value.map((item) => {
     if (
@@ -63,8 +87,7 @@ function deployedSkills(value) {
     };
   });
 }
-/** @param {unknown} value */
-function deployment(value) {
+export function deployment(value: unknown) {
   if (!record(value) || !Array.isArray(value.profiles) || !value.profiles.length)
     throw new Error("桌面资源配置无效");
   const profiles = value.profiles.map((item) => {
@@ -74,8 +97,7 @@ function deployment(value) {
   });
   return { ...value, profiles };
 }
-/** @param {unknown} value @returns {{data:PluginConnection[]}} */
-function pluginConnections(value) {
+export function pluginConnections(value: unknown): { data: PluginConnection[] } {
   if (!record(value) || !Array.isArray(value.data)) throw new Error("Core 插件连接目录无效");
   const data = value.data.map((item) => {
     if (
@@ -96,8 +118,7 @@ function pluginConnections(value) {
   });
   return { data };
 }
-/** @param {unknown} value */
-function availableSkills(value) {
+export function availableSkills(value: unknown) {
   if (!record(value) || !Array.isArray(value.data)) throw new Error("Core 技能目录无效");
   const data = value.data.map((item) => {
     if (
@@ -112,26 +133,73 @@ function availableSkills(value) {
   return { data };
 }
 
-/** @typedef {{scope:'user',projectId?:string}|{scope:'project',projectId:string}} Scope */
-/** @typedef {{name:string,event:'PreToolUse'|'PostToolUse'|'PostToolUseFailure',matcher:string,argv:string[],timeoutMs:number}} Hook */
-/** @typedef {{operation:'hooks'}|{operation:'hooksSave',expectedRevision:string,hooks:Hook[]}|{operation:'builtinSkill',id:'openai-skill-creator'}|{scope:'project',projectId:string,operation:'skills',includeDefaultSelection:boolean}| (Scope & ({operation:'skills'}|{operation:'skillRead',id:string}|{operation:'skillToggle',id:string,enabled:boolean,expectedRevision:number}|{operation:'skillSave',id:string,name?:string|null,description?:string|null,content:string,expectedRevision:number}))} ResourceRequest */
-/** @typedef {{path:string,external:boolean,revision:string,hooks:Hook[],projects:Array<{projectId:string,root:string,connected:boolean,applied:boolean}>}} HooksStatus */
-/** @typedef {{skill:{id:string,revision:string,name:string,description:string},provenance:{upstream:string,revision:string,contentDigest:string}}} BuiltinSkill */
-/** @typedef {{id:string,revision:string,name?:string,description?:string}} DefaultSkill */
-/** @typedef {{revision:number,data:Array<Skill & {overridden:boolean}>,customDeployment:boolean,defaultSelection?:DefaultSkill[]}} SkillsStatus */
-/** @typedef {{revision:number,warning:string|null}} ResourceSaved */
-/** @template {string} N @typedef {N extends 'resources' ? ResourceRequest : never} Request */
-/** @template {string} N @template P @typedef {N extends 'resources' ? P extends {operation:'hooks'|'hooksSave'} ? HooksStatus : P extends {operation:'builtinSkill'} ? BuiltinSkill : P extends {operation:'skills'} ? SkillsStatus : P extends {operation:'skillRead'} ? {content:string,truncated:boolean} : P extends {operation:'skillToggle'|'skillSave'} ? ResourceSaved : never : never} Response */
-/** @param {unknown} value @returns {value is string} */
-function text(value) {
+export type Scope = { scope: "user"; projectId?: string } | { scope: "project"; projectId: string };
+export type Hook = {
+  name: string;
+  event: "PreToolUse" | "PostToolUse" | "PostToolUseFailure";
+  matcher: string;
+  argv: string[];
+  timeoutMs: number;
+};
+export type ResourceRequest =
+  | { operation: "hooks" }
+  | { operation: "hooksSave"; expectedRevision: string; hooks: Hook[] }
+  | { operation: "builtinSkill"; id: "openai-skill-creator" }
+  | { scope: "project"; projectId: string; operation: "skills"; includeDefaultSelection: boolean }
+  | (Scope &
+      (
+        | { operation: "skills" }
+        | { operation: "skillRead"; id: string }
+        | { operation: "skillToggle"; id: string; enabled: boolean; expectedRevision: number }
+        | {
+            operation: "skillSave";
+            id: string;
+            name?: string | null;
+            description?: string | null;
+            content: string;
+            expectedRevision: number;
+          }
+      ));
+export type HooksStatus = {
+  path: string;
+  external: boolean;
+  revision: string;
+  hooks: Hook[];
+  projects: Array<{ projectId: string; root: string; connected: boolean; applied: boolean }>;
+};
+export type BuiltinSkill = {
+  skill: { id: string; revision: string; name: string; description: string };
+  provenance: { upstream: string; revision: string; contentDigest: string };
+};
+export type DefaultSkill = { id: string; revision: string; name?: string; description?: string };
+export type SkillsStatus = {
+  revision: number;
+  data: Array<Skill & { overridden: boolean }>;
+  customDeployment: boolean;
+  defaultSelection?: DefaultSkill[];
+};
+export type ResourceSaved = { revision: number; warning: string | null };
+export type Request<N extends string> = N extends "resources" ? ResourceRequest : never;
+export type Response<N extends string, P> = N extends "resources"
+  ? P extends { operation: "hooks" | "hooksSave" }
+    ? HooksStatus
+    : P extends { operation: "builtinSkill" }
+      ? BuiltinSkill
+      : P extends { operation: "skills" }
+        ? SkillsStatus
+        : P extends { operation: "skillRead" }
+          ? { content: string; truncated: boolean }
+          : P extends { operation: "skillToggle" | "skillSave" }
+            ? ResourceSaved
+            : never
+  : never;
+function text(value: unknown): value is string {
   return typeof value === "string";
 }
-/** @param {unknown} value @returns {value is number} */
-function integer(value) {
+function integer(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-/** @param {unknown} value @returns {value is Hook} */
-function hook(value) {
+export function hook(value: unknown): value is Hook {
   return (
     record(value) &&
     text(value.name) &&
@@ -141,8 +209,7 @@ function hook(value) {
     integer(value.timeoutMs)
   );
 }
-/** @template {string} N @param {N} name @param {unknown} value @returns {value is Request<N>} */
-function isRequest(name, value) {
+export function isRequest<N extends string>(name: N, value: unknown): value is Request<N> {
   if (name !== "resources" || !record(value)) return false;
   if (value.operation === "hooks") return true;
   if (value.operation === "hooksSave")
@@ -174,8 +241,7 @@ function isRequest(name, value) {
     (value.description == null || text(value.description))
   );
 }
-/** @param {unknown} value @returns {value is BuiltinSkill} */
-function builtin(value) {
+export function builtin(value: unknown): value is BuiltinSkill {
   return (
     record(value) &&
     record(value.skill) &&
@@ -188,8 +254,7 @@ function builtin(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is Skill} */
-function skill(value) {
+function skill(value: unknown): value is Skill {
   return (
     record(value) &&
     text(value.id) &&
@@ -204,14 +269,16 @@ function skill(value) {
         (value.root === undefined || text(value.root)))
   );
 }
-/** @param {unknown} value @returns {value is ResourceSaved} */
-function saved(value) {
+function saved(value: unknown): value is ResourceSaved {
   return (
     record(value) && integer(value.revision) && (value.warning === null || text(value.warning))
   );
 }
-/** @template {string} N @template P @param {N} name @param {P} request @param {unknown} value @returns {value is Response<N,P>} */
-function isResponse(name, request, value) {
+export function isResponse<N extends string, P>(
+  name: N,
+  request: P,
+  value: unknown,
+): value is Response<N, P> {
   if (name !== "resources" || !record(request) || !record(value)) return false;
   if (request.operation === "hooks" || request.operation === "hooksSave")
     return (
@@ -259,8 +326,7 @@ function isResponse(name, request, value) {
     value.revision === request.expectedRevision + 1
   );
 }
-/** @param {Hook[]} actual @param {Hook[]} expected */
-function sameHooks(actual, expected) {
+function sameHooks(actual: Hook[], expected: Hook[]) {
   return (
     actual.length === expected.length &&
     actual.every((entry, index) => {
@@ -276,21 +342,7 @@ function sameHooks(actual, expected) {
     })
   );
 }
-/** @param {unknown} value @returns {Hook[]} */
-function readHooks(value) {
+export function readHooks(value: unknown): Hook[] {
   if (!Array.isArray(value) || !value.every(hook)) throw new Error("钩子配置结构无效");
   return value;
 }
-module.exports = {
-  readHooks,
-  record,
-  resources,
-  deployedSkills,
-  deployment,
-  pluginConnections,
-  availableSkills,
-  isRequest,
-  isResponse,
-  hook,
-  builtin,
-};

@@ -1,42 +1,179 @@
-// @ts-check
-"use strict";
-const {
+import type {
+  InboxEntry,
+  TaskDirectoryRow,
+} from "@areal/workbench/desktop-contract/management-tasks";
+import type {
+  AcceptedModel,
+  ModelCapabilities,
+  ModelParameters,
+} from "@areal/workbench/desktop-contract/provider";
+import {
   record,
   integer,
   strings,
   parameters,
   capabilities,
   isAcceptedModel,
-} = require("./provider.cjs");
-const tasks = require("./management-tasks.cjs");
-/** @typedef {import('./provider.cjs').ModelParameters} ModelParameters */
-/** @typedef {import('./provider.cjs').ModelCapabilities} ModelCapabilities */
-/** @typedef {import('./provider.cjs').AcceptedModel} AcceptedModel */
-/** @typedef {{providerId:string|null,providerName?:string,modelId:string,displayName:string,available:boolean,credentialState?:string,isDefault:boolean,parameters:ModelParameters,capabilities?:ModelCapabilities,reasoningEffortOptions:string[]}} ProjectlessModel */
-/** @typedef {{models:ProjectlessModel[],lastAcceptedModel:AcceptedModel|null}} ProjectlessCatalog */
-/** @typedef {{operation:'catalog'}|{operation:'directory',path:string}|{operation:'prepare',requestId:string,directory?:string}|{operation:'scratch'}} ProjectlessRequest */
-/** @typedef {{limit?:number,requestId?:string,viewEpoch?:number} & ({operation:'inbox',projectId?:string,sourceThreadId?:never}|({operation:'list'|'preview'|'observe'} & ({projectId?:string,sourceThreadId?:never}|{projectId:string,sourceThreadId:string})))} TasksRequest */
-/** @typedef {{kind:'empty'|'snapshot'|'complete'|'partial'}|{kind:'requiresCore',reason:'unbound'|'legacyFormat'|'readBudgetExceeded'}} Coverage */
-/** @typedef {{projectId:string,executionProjectId?:string} & ({status:'ready',connectionGeneration:number,source?:'live',coverage?:Coverage,readAt?:number}|{status:'unobserved',source:'published',coverage:Coverage,readAt:number,connectionGeneration?:never}|{status:'error',source?:'live'|'published',coverage?:Coverage,readAt?:number,connectionGeneration?:number})} CatalogOwner */
-/** @typedef {{projectId:string,executionProjectId?:string} & ({status:'ready',connectionGeneration:number,source:'live',coverage:{kind:'complete'},readAt:number}|{status:'unobserved',source:'published',coverage:Coverage,readAt:number,connectionGeneration?:never}|Extract<CatalogOwner,{status:'error'}>)} ObservedCatalogOwner */
-/** @typedef {{projectId:string,executionProjectId?:string,projectName?:string,code:string,message:string,stage?:string}} CatalogError */
-/** @typedef {{projectId:string,executionProjectId?:string,projectName?:string,scope:'independent'|'project'}} CatalogScope */
-/** @typedef {import('./management-tasks.cjs').TaskDirectoryRow & CatalogScope} CatalogTask */
-/** @typedef {import('./management-tasks.cjs').InboxEntry & CatalogScope} CatalogInbox */
-/** @typedef {{data:(CatalogTask|CatalogInbox)[],errors:CatalogError[],hasMore:boolean,owners:CatalogOwner[],projectId?:string,requestId?:string,viewEpoch?:number,source?:'published',executionState?:'unobserved'}} TasksResponse */
-/** @typedef {{since:number,today:string,yesterday:string,days:Record<string,{activeMs:number,tokens:number,skillCalls:number}>,activeMs:number,activeDays:number,streak:number,longestStreak:number,tokens:number,undatedTokens:number,reportedTurns:number,skillCalls:number,undatedSkills:number,skills:Array<{name:string,calls:number}>,syncing:boolean,error:string|null}} AnalyticsSummary */
-/** @template {string} N @typedef {N extends 'projectless' ? ProjectlessRequest : N extends 'tasks' ? TasksRequest : N extends 'analytics' ? {operation:'read'|'sync'} : never} Request */
-/** @template {string} N @template P @typedef {N extends 'projectless' ? P extends {operation:'catalog'} ? ProjectlessCatalog : P extends {operation:'directory'} ? {directory:string} : P extends {operation:'prepare'|'scratch'} ? {projectId:string,cwd:string} : never : N extends 'tasks' ? P extends {operation:'list'|'inbox'|'preview'|'observe'} ? Omit<TasksResponse,'data'|'owners'> & {data:(P extends {operation:'inbox'} ? CatalogInbox : CatalogTask)[],owners:(P extends {operation:'observe'} ? ObservedCatalogOwner : P extends {operation:'preview'} ? Exclude<CatalogOwner,{status:'ready'}> : CatalogOwner)[]} & (P extends {operation:'preview'} ? {source:'published',executionState:'unobserved'} : {}) : never : N extends 'analytics' ? P extends {operation:'read'|'sync'} ? AnalyticsSummary : never : never} Response */
-/** @param {unknown} value @returns {value is string} */
-function text(value) {
+} from "@areal/workbench/desktop-contract/provider";
+import * as tasks from "@areal/workbench/desktop-contract/management-tasks";
+
+export type { ModelParameters, ModelCapabilities, AcceptedModel };
+export type ProjectlessModel = {
+  providerId: string | null;
+  providerName?: string;
+  modelId: string;
+  displayName: string;
+  available: boolean;
+  credentialState?: string;
+  isDefault: boolean;
+  parameters: ModelParameters;
+  capabilities?: ModelCapabilities;
+  reasoningEffortOptions: string[];
+};
+export type ProjectlessCatalog = {
+  models: ProjectlessModel[];
+  lastAcceptedModel: AcceptedModel | null;
+};
+export type ProjectlessRequest =
+  | { operation: "catalog" }
+  | { operation: "directory"; path: string }
+  | { operation: "prepare"; requestId: string; directory?: string }
+  | { operation: "scratch" };
+export type TasksRequest = { limit?: number; requestId?: string; viewEpoch?: number } & (
+  | { operation: "inbox"; projectId?: string; sourceThreadId?: never }
+  | ({ operation: "list" | "preview" | "observe" } & (
+      | { projectId?: string; sourceThreadId?: never }
+      | { projectId: string; sourceThreadId: string }
+    ))
+);
+export type Coverage =
+  | { kind: "empty" | "snapshot" | "complete" | "partial" }
+  | { kind: "requiresCore"; reason: "unbound" | "legacyFormat" | "readBudgetExceeded" };
+export type CatalogOwner = { projectId: string; executionProjectId?: string } & (
+  | {
+      status: "ready";
+      connectionGeneration: number;
+      source?: "live";
+      coverage?: Coverage;
+      readAt?: number;
+    }
+  | {
+      status: "unobserved";
+      source: "published";
+      coverage: Coverage;
+      readAt: number;
+      connectionGeneration?: never;
+    }
+  | {
+      status: "error";
+      source?: "live" | "published";
+      coverage?: Coverage;
+      readAt?: number;
+      connectionGeneration?: number;
+    }
+);
+export type ObservedCatalogOwner = { projectId: string; executionProjectId?: string } & (
+  | {
+      status: "ready";
+      connectionGeneration: number;
+      source: "live";
+      coverage: { kind: "complete" };
+      readAt: number;
+    }
+  | {
+      status: "unobserved";
+      source: "published";
+      coverage: Coverage;
+      readAt: number;
+      connectionGeneration?: never;
+    }
+  | Extract<CatalogOwner, { status: "error" }>
+);
+export type CatalogError = {
+  projectId: string;
+  executionProjectId?: string;
+  projectName?: string;
+  code: string;
+  message: string;
+  stage?: string;
+};
+export type CatalogScope = {
+  projectId: string;
+  executionProjectId?: string;
+  projectName?: string;
+  scope: "independent" | "project";
+};
+export type CatalogTask = TaskDirectoryRow & CatalogScope;
+export type CatalogInbox = InboxEntry & CatalogScope;
+export type TasksResponse = {
+  data: (CatalogTask | CatalogInbox)[];
+  errors: CatalogError[];
+  hasMore: boolean;
+  owners: CatalogOwner[];
+  projectId?: string;
+  requestId?: string;
+  viewEpoch?: number;
+  source?: "published";
+  executionState?: "unobserved";
+};
+export type AnalyticsSummary = {
+  since: number;
+  today: string;
+  yesterday: string;
+  days: Record<string, { activeMs: number; tokens: number; skillCalls: number }>;
+  activeMs: number;
+  activeDays: number;
+  streak: number;
+  longestStreak: number;
+  tokens: number;
+  undatedTokens: number;
+  reportedTurns: number;
+  skillCalls: number;
+  undatedSkills: number;
+  skills: Array<{ name: string; calls: number }>;
+  syncing: boolean;
+  error: string | null;
+};
+export type Request<N extends string> = N extends "projectless"
+  ? ProjectlessRequest
+  : N extends "tasks"
+    ? TasksRequest
+    : N extends "analytics"
+      ? { operation: "read" | "sync" }
+      : never;
+export type Response<N extends string, P> = N extends "projectless"
+  ? P extends { operation: "catalog" }
+    ? ProjectlessCatalog
+    : P extends { operation: "directory" }
+      ? { directory: string }
+      : P extends { operation: "prepare" | "scratch" }
+        ? { projectId: string; cwd: string }
+        : never
+  : N extends "tasks"
+    ? P extends { operation: "list" | "inbox" | "preview" | "observe" }
+      ? Omit<TasksResponse, "data" | "owners"> & {
+          data: (P extends { operation: "inbox" } ? CatalogInbox : CatalogTask)[];
+          owners: (P extends { operation: "observe" }
+            ? ObservedCatalogOwner
+            : P extends { operation: "preview" }
+              ? Exclude<CatalogOwner, { status: "ready" }>
+              : CatalogOwner)[];
+        } & (P extends { operation: "preview" }
+            ? { source: "published"; executionState: "unobserved" }
+            : {})
+      : never
+    : N extends "analytics"
+      ? P extends { operation: "read" | "sync" }
+        ? AnalyticsSummary
+        : never
+      : never;
+function text(value: unknown): value is string {
   return typeof value === "string";
 }
-/** @param {unknown} value @returns {value is string} */
-function identifier(value) {
+function identifier(value: unknown): value is string {
   return text(value) && value.trim().length > 0 && value.length <= 256 && !value.includes("\0");
 }
-/** @template {string} N @param {N} name @param {unknown} value @returns {value is Request<N>} */
-function isRequest(name, value) {
+export function isRequest<N extends string>(name: N, value: unknown): value is Request<N> {
   if (!record(value)) return false;
   if (name === "analytics") return value.operation === "read" || value.operation === "sync";
   if (name === "projectless") {
@@ -70,8 +207,7 @@ function isRequest(name, value) {
     (value.viewEpoch === undefined || integer(value.viewEpoch))
   );
 }
-/** @param {unknown} value @returns {value is ProjectlessModel} */
-function projectlessModel(value) {
+export function projectlessModel(value: unknown): value is ProjectlessModel {
   return (
     record(value) &&
     (value.providerId === null || text(value.providerId)) &&
@@ -86,8 +222,7 @@ function projectlessModel(value) {
     strings(value.reasoningEffortOptions)
   );
 }
-/** @param {unknown} value @returns {value is Coverage} */
-function coverage(value) {
+function coverage(value: unknown): value is Coverage {
   return (
     record(value) &&
     (["empty", "snapshot", "complete", "partial"].some((entry) => entry === value.kind) ||
@@ -95,8 +230,7 @@ function coverage(value) {
         ["unbound", "legacyFormat", "readBudgetExceeded"].some((entry) => entry === value.reason)))
   );
 }
-/** @param {unknown} value @returns {value is CatalogOwner} */
-function owner(value) {
+function owner(value: unknown): value is CatalogOwner {
   return (
     record(value) &&
     identifier(value.projectId) &&
@@ -116,8 +250,7 @@ function owner(value) {
         value.connectionGeneration === undefined))
   );
 }
-/** @param {unknown} value @returns {value is CatalogError} */
-function catalogError(value) {
+function catalogError(value: unknown): value is CatalogError {
   return (
     record(value) &&
     identifier(value.projectId) &&
@@ -128,8 +261,7 @@ function catalogError(value) {
     (value.stage === undefined || text(value.stage))
   );
 }
-/** @param {unknown} value @returns {value is CatalogScope} */
-function rowScope(value) {
+function rowScope(value: unknown): value is CatalogScope {
   return (
     record(value) &&
     identifier(value.projectId) &&
@@ -138,8 +270,7 @@ function rowScope(value) {
     (value.scope === "project" || value.scope === "independent")
   );
 }
-/** @param {unknown} value @returns {value is CatalogTask} */
-function catalogTask(value) {
+function catalogTask(value: unknown): value is CatalogTask {
   if (!rowScope(value)) return false;
   const row = Object.fromEntries(
     Object.entries(value).filter(
@@ -148,8 +279,10 @@ function catalogTask(value) {
   );
   return tasks.taskDirectoryRow(row);
 }
-/** @param {Record<string,unknown>} request @param {unknown} value @returns {value is TasksResponse} */
-function taskCatalog(request, value) {
+export function taskCatalog(
+  request: Record<string, unknown>,
+  value: unknown,
+): value is TasksResponse {
   if (
     !record(value) ||
     (value.source !== undefined && value.source !== "published") ||
@@ -209,8 +342,7 @@ function taskCatalog(request, value) {
     return false;
   return true;
 }
-/** @param {unknown} value @returns {value is AnalyticsSummary} */
-function analytics(value) {
+export function analytics(value: unknown): value is AnalyticsSummary {
   return (
     record(value) &&
     [
@@ -243,8 +375,11 @@ function analytics(value) {
     (value.error === null || text(value.error))
   );
 }
-/** @template {string} N @template P @param {N} name @param {P} request @param {unknown} value @returns {value is Response<N,P>} */
-function isResponse(name, request, value) {
+export function isResponse<N extends string, P>(
+  name: N,
+  request: P,
+  value: unknown,
+): value is Response<N, P> {
   if (!record(request) || !record(value)) return false;
   if (name === "analytics")
     return ["read", "sync"].some((entry) => entry === request.operation) && analytics(value);
@@ -267,4 +402,3 @@ function isResponse(name, request, value) {
     text(value.cwd)
   );
 }
-module.exports = { isRequest, isResponse, projectlessModel, taskCatalog, analytics };

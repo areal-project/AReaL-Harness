@@ -11,7 +11,7 @@
   "clients/gui/packages/client/src/node/host-client.ts": 2,
   "clients/gui/packages/runtime-client/errors.js": 2,
   "clients/gui/packages/ui/src/conversation/markdown-table/table-layout.ts": 4,
-  "clients/gui/packages/workbench/client/desktop-contract/catalog.cjs": 2,
+  "clients/gui/packages/workbench/client/desktop-contract/catalog.ts": 2,
   "clients/gui/packages/workbench/client/desktop-contract/management-tasks.cjs": 1,
   "clients/gui/packages/workbench/node/diagnostics.cjs": 1,
   "clients/gui/packages/workbench/node/startup-timing.cjs": 1,

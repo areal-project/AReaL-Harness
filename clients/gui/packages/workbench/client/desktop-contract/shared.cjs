@@ -8,8 +8,8 @@ const {
   isCoreInteractions,
 } = require("../core-model-contract.js");
 /** The consumed part of protocol::desktop::EffectiveConfig; extensions stay unknown. */
-/** @typedef {Record<string,unknown> & {revision?:number,model?:({providerId:string,modelId:string,[key:string]:unknown})|null,options?:ClientOptions & {automaticSessionName?:boolean|null},defaultModelRevision?:string|null,modelName?:string|null,provider?:(Record<string,unknown>&{endpoint?:string})|null,parameters?:import('./provider.cjs').ModelParameters}} Configuration */
-/** @typedef {Record<string,unknown> & {configuration:Configuration & {revision:number},activeTurnId?:string|null,modelName?:string|null,resolvedParameters?:import('./provider.cjs').ModelParameters|null}} Inspection */
+/** @typedef {Record<string,unknown> & {revision?:number,model?:({providerId:string,modelId:string,[key:string]:unknown})|null,options?:ClientOptions & {automaticSessionName?:boolean|null},defaultModelRevision?:string|null,modelName?:string|null,provider?:(Record<string,unknown>&{endpoint?:string})|null,parameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters}} Configuration */
+/** @typedef {Record<string,unknown> & {configuration:Configuration & {revision:number},activeTurnId?:string|null,modelName?:string|null,resolvedParameters?:import('@areal/workbench/desktop-contract/provider').ModelParameters|null}} Inspection */
 /** @param {unknown} value @returns {value is Configuration} */
 function isConfiguration(value) {
   return (
@@ -26,7 +26,8 @@ function isConfiguration(value) {
     (value.provider == null ||
       (modelRecord(value.provider) &&
         (value.provider.endpoint === undefined || typeof value.provider.endpoint === "string"))) &&
-    (value.parameters === undefined || require("./provider.cjs").parameters(value.parameters))
+    (value.parameters === undefined ||
+      require("@areal/workbench/desktop-contract/provider").parameters(value.parameters))
   );
 }
 /** @param {unknown} value @returns {value is ClientOptions & {automaticSessionName?:boolean|null}} */
@@ -55,7 +56,7 @@ function isInspection(value) {
     (value.activeTurnId == null || typeof value.activeTurnId === "string") &&
     (value.modelName == null || typeof value.modelName === "string") &&
     (value.resolvedParameters == null ||
-      require("./provider.cjs").parameters(value.resolvedParameters))
+      require("@areal/workbench/desktop-contract/provider").parameters(value.resolvedParameters))
   );
 }
 /** @param {unknown} value @returns {Configuration & {revision:number}} */
@@ -399,10 +400,10 @@ function isLifecycleProjection(value) {
     (value.recovery === undefined || isRecoveryView(value.recovery))
   );
 }
-/** @typedef {{id:string,revision:string,displayName:string,instructions:string,skills: Array<{id:string,revision:string}>,toolAllowlist:string[]|null,model:import('./provider.cjs').ModelRef|null,requiredModalities:string[],readOnly:boolean,approvalTools:string[],allowThreadProcesses:boolean,allowConnectionProcesses?:boolean,workflow:{id:string,revision:string}|null,allowPluginSkills?:boolean}} AgentProfile */
+/** @typedef {{id:string,revision:string,displayName:string,instructions:string,skills: Array<{id:string,revision:string}>,toolAllowlist:string[]|null,model:import('@areal/workbench/desktop-contract/provider').ModelRef|null,requiredModalities:string[],readOnly:boolean,approvalTools:string[],allowThreadProcesses:boolean,allowConnectionProcesses?:boolean,workflow:{id:string,revision:string}|null,allowPluginSkills?:boolean}} AgentProfile */
 /** @param {unknown} value @returns {value is AgentProfile} */
 function agentProfile(value) {
-  const provider = require("./provider.cjs");
+  const provider = require("@areal/workbench/desktop-contract/provider");
   return (
     modelRecord(value) &&
     resourceRef(value) &&
@@ -425,8 +426,8 @@ function agentProfile(value) {
 /** @typedef {import('../core-model-contract.js').CoreThread & {executionCore?:{instanceId:string|null,[key:string]:unknown}|null}} ServiceThread */
 /** @typedef {{binary:string,apiVersion:string|null,runtimeEpoch:string|null,runtimeAvailable:boolean|null,features:Record<string,boolean>|null,instanceId:string|null,serviceGeneration?:string|null,connectionGeneration:number}} ProjectCapabilities */
 /** @typedef {{state:'connecting'|'ready'|'unavailable',message?:string,recovery?:'check'|'reconnect',prerequisite?:{kind:'macos-command-line-tools',reason:'developer-tools-unavailable'|'python-unavailable',title:string,detail:string,installLabel:string,retryLabel:string,requestedMessage:string}}} DesktopConnection */
-/** @typedef {{id:string,root:string,state:null|{threads:Record<string,ServiceThread>,connected?:boolean,error?:string|null,queues?:Record<string,Queue>,interactions?:Record<string,import('../core-model-contract.js').CoreInteractions>,[key:string]:unknown},logicalProjectId?:string,worktreeRequestId?:string,worktreeResources?:string,projectless?:boolean,projectlessRequestId?:string,hasTaskHistory?:boolean,backend?:'areal',core?:ProjectCapabilities,pending?:Array<PendingSubmission & {awaitingResponse:boolean}>,outcomes?:Record<string,SubmissionOutcome>,models?:import('./provider.cjs').ModelCatalogEntry[],profiles?:AgentProfile[],lastAcceptedModel?:import('./provider.cjs').AcceptedModel|null,defaultProfile?:{id:string,revision:string}|null,configurations?:Record<string,Configuration|undefined>,summaries?:import('../core-model-contract.js').CoreThread[],summariesLoaded?:boolean,observationErrors?:Record<string,{message:string,retryable:boolean,code:unknown,threadId?:string,projectId?:string,connectionGeneration?:number,[key:string]:unknown}>,refreshErrors?:Record<string,{id:string,projectId:string,message:string,refreshPending:boolean,threadId?:string,[key:string]:unknown}>,error?:string|null,desktopCapabilities?:{currentCommands:boolean},[key:string]:unknown}} ServiceProject */
-/** @typedef {{projects:ServiceProject[],subscription?:import('./provider.cjs').ChatGPTStatus,library:import('@areal/workbench/desktop-contract/library-media').LibraryState,projectless?:{directory:string},power?:{enabled:boolean,active:boolean,error:string|null}|null,menuBar?:{supported:boolean,active:boolean,error:string|null}|null,revision?:number,desktopCapabilities?:{currentCommands:boolean},verifiedDesktopHost?:{hostId:string,generation:string},serviceSummary?:{state:'running'|'stopped'|'unknown',busy:boolean},connection?:DesktopConnection,backendUpdate?:{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,targetDigest?:string,message?:string},lifecycle?:LifecycleProjection,[key:string]:unknown}} DesktopSnapshot */
+/** @typedef {{id:string,root:string,state:null|{threads:Record<string,ServiceThread>,connected?:boolean,error?:string|null,queues?:Record<string,Queue>,interactions?:Record<string,import('../core-model-contract.js').CoreInteractions>,[key:string]:unknown},logicalProjectId?:string,worktreeRequestId?:string,worktreeResources?:string,projectless?:boolean,projectlessRequestId?:string,hasTaskHistory?:boolean,backend?:'areal',core?:ProjectCapabilities,pending?:Array<PendingSubmission & {awaitingResponse:boolean}>,outcomes?:Record<string,SubmissionOutcome>,models?:import('@areal/workbench/desktop-contract/provider').ModelCatalogEntry[],profiles?:AgentProfile[],lastAcceptedModel?:import('@areal/workbench/desktop-contract/provider').AcceptedModel|null,defaultProfile?:{id:string,revision:string}|null,configurations?:Record<string,Configuration|undefined>,summaries?:import('../core-model-contract.js').CoreThread[],summariesLoaded?:boolean,observationErrors?:Record<string,{message:string,retryable:boolean,code:unknown,threadId?:string,projectId?:string,connectionGeneration?:number,[key:string]:unknown}>,refreshErrors?:Record<string,{id:string,projectId:string,message:string,refreshPending:boolean,threadId?:string,[key:string]:unknown}>,error?:string|null,desktopCapabilities?:{currentCommands:boolean},[key:string]:unknown}} ServiceProject */
+/** @typedef {{projects:ServiceProject[],subscription?:import('@areal/workbench/desktop-contract/provider').ChatGPTStatus,library:import('@areal/workbench/desktop-contract/library-media').LibraryState,projectless?:{directory:string},power?:{enabled:boolean,active:boolean,error:string|null}|null,menuBar?:{supported:boolean,active:boolean,error:string|null}|null,revision?:number,desktopCapabilities?:{currentCommands:boolean},verifiedDesktopHost?:{hostId:string,generation:string},serviceSummary?:{state:'running'|'stopped'|'unknown',busy:boolean},connection?:DesktopConnection,backendUpdate?:{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',hostManaged?:boolean,targetDigest?:string,message?:string},lifecycle?:LifecycleProjection,[key:string]:unknown}} DesktopSnapshot */
 /** @param {unknown} value @returns {value is ServiceThread} */
 function serviceThread(value) {
   return (
@@ -474,7 +475,7 @@ function isServiceProject(value) {
           !Object.values(state.interactions).every(isCoreInteractions))))
   )
     return false;
-  const provider = require("./provider.cjs");
+  const provider = require("@areal/workbench/desktop-contract/provider");
   return (
     ["logicalProjectId", "worktreeRequestId", "worktreeResources", "projectlessRequestId"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
@@ -568,7 +569,7 @@ function isDesktopSnapshot(value) {
     return false;
   return (
     (value.subscription === undefined ||
-      require("./provider.cjs").isResponse(
+      require("@areal/workbench/desktop-contract/provider").isResponse(
         "chatgpt",
         { operation: "status" },
         value.subscription,
@@ -649,9 +650,12 @@ function clientOptions(value) {
       )) &&
     (value.systemPrompt == null || typeof value.systemPrompt === "string") &&
     (value.appendInstructions === undefined || typeof value.appendInstructions === "string") &&
-    (value.toolAllowlist == null || require("./provider.cjs").strings(value.toolAllowlist)) &&
+    (value.toolAllowlist == null ||
+      require("@areal/workbench/desktop-contract/provider").strings(value.toolAllowlist)) &&
     ["approvalTools", "preapprovedTools"].every(
-      (key) => value[key] === undefined || require("./provider.cjs").strings(value[key]),
+      (key) =>
+        value[key] === undefined ||
+        require("@areal/workbench/desktop-contract/provider").strings(value[key]),
     ) &&
     (value.maxModelRounds == null || count(value.maxModelRounds))
   );

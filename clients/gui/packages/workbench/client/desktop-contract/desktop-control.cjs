@@ -8,7 +8,9 @@ const {
   isLifecycleProjection,
 } = require("./shared.cjs");
 const bugReport = require("@areal/workbench/desktop-contract/bug-report");
-const { resourceInspection } = require("./desktop-control-resources.cjs");
+const {
+  resourceInspection,
+} = require("@areal/workbench/desktop-contract/desktop-control-resources");
 /** @typedef {{version:1,requestId:string,hostId:string,generation:string,action:'prepare'|'apply',targetVersion:string,state:'acceptedPending'|'prepared'|'blocked'|'partial'|'settlementIncomplete'|'admissionUnknown'|'completed',message?:string}} HostUpdateReceipt */
 /** @typedef {{restartPending:boolean,targetVersion:string|null,prepareRequestId:string|null,operation:HostUpdateReceipt|null}} HostUpdateStatus */
 /** @typedef {{operation:'status'|'install'|'uninstall'}} HostInstallationRequest */
@@ -22,7 +24,7 @@ const { resourceInspection } = require("./desktop-control-resources.cjs");
 /** @typedef {{stopped:boolean,operation:import('./shared.cjs').LifecycleReceipt|import('./shared.cjs').LifecycleViewOperation,kind?:string}} LifecycleResult */
 /** @typedef {{recovered:boolean,canceled?:boolean,lifecycle?:import('./shared.cjs').LifecycleProjection}|Canceled} RecoveryResult */
 /** @typedef {LifecycleResult|Canceled|{stopped:boolean,quitting:true}} QuitResult */
-/** @typedef {{canStop:boolean,connected:boolean,busy:boolean,starting:number,providerUpdating:boolean,projects:Array<Omit<import('./desktop-control-resources.cjs').ResourceInspection,'serviceId'|'generation'|'lifecycle'> & {root:string,started:boolean}>}} ServiceStatus */
+/** @typedef {{canStop:boolean,connected:boolean,busy:boolean,starting:number,providerUpdating:boolean,projects:Array<Omit<import('@areal/workbench/desktop-contract/desktop-control-resources').ResourceInspection,'serviceId'|'generation'|'lifecycle'> & {root:string,started:boolean}>}} ServiceStatus */
 /** @typedef {{success:boolean,cookies:{imported:number,skipped:number,failed:number},localStorage:{originsImported:number,entriesImported:number,originsSkipped:number,originsFailed:number,error?:string},issues?:string[],error?:string}} BrowserImportResult */
 /** @typedef {{available?:boolean,diagnostic?:string,version?:string,persistentServe?:boolean,funnelPorts?:number[]|null,login?:string,https?:string,policy?:string}} NetworkInspection */
 /** @typedef {{local:{phase:'stopped'|'starting'|'running'|'failed',address:string,error:string,version:string,suggestedOrigin?:string},deployment:{target:string,port:number,address:string,phase:'pending'|'ready'|'failed'|'removed',version:string,active:boolean,canReconfigure?:boolean}|null,job:{operation:string,phase:'running'|'done'|'failed'|'unknown',error:string}|null,botGateway?:{available:boolean,relayBase:string,configured?:boolean,signedIn?:boolean,source?:'saved'|'env'|'default'|'unconfigured',migratedFromLocal?:boolean},profiles:Array<{origin:string,kind:'local'|'ssh'|'external'|'bot',active:boolean}>}} RelayServiceStatus */

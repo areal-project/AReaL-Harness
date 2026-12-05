@@ -1,83 +1,134 @@
-// @ts-check
-"use strict";
-const { isConfiguration } = require("./shared.cjs");
-const {
+import type { Configuration } from "@areal/workbench/desktop-contract/shared";
+import type {
+  CoreInteraction,
+  CoreInteractions,
+  CoreItem,
+  CoreQueue,
+  CoreTask,
+  CoreThread,
+  CoreTurn,
+} from "@areal/workbench/core-model-contract";
+import { isConfiguration } from "@areal/workbench/desktop-contract/shared";
+import {
   isCoreThread,
   isCoreTurn,
   isCoreItem,
   isCoreQueue,
+  isCoreInteractions,
   isCoreInteraction,
   isCoreTask,
   modelRecord,
-} = require("../core-model-contract.js");
+} from "@areal/workbench/core-model-contract";
 
-/** @typedef {import('../core-model-contract.js').CoreItem} HistoryItem */
-/** @typedef {HistoryItem & {type:'historyDeferred',cursor:string,version:string,totalBytes:number}} DeferredItem */
-/** @typedef {import('./shared.cjs').Configuration} Configuration */
-/** @typedef {Record<string,unknown> & {configuration?:Configuration,queue?:import('../core-model-contract.js').CoreQueue,interactions?:import('../core-model-contract.js').CoreInteraction[],interactionRevision?:number,archived?:boolean}} HistoryDesktop */
-/** @typedef {import('../core-model-contract.js').CoreThread & {desktop?:HistoryDesktop|null,conversation?:({kind?:string,policy?:{kind?:string},[key:string]:unknown})|null}} HistorySummary */
-/** @typedef {import('../core-model-contract.js').CoreTurn & {items:HistoryItem[]}} HistoryTurn */
-/** @typedef {{id:string,turns:HistoryTurn[],desktop?:HistoryDesktop|null,conversation?:HistorySummary['conversation'],[key:string]:unknown}} HistoryThread */
-/** @typedef {{snapshotId:string,nextCursor:string|null,complete:boolean,[key:string]:unknown}} HistoryCursor */
-/** @typedef {{thread:HistoryThread,history?:HistoryCursor,[key:string]:unknown}} ObservationResult */
-/** @typedef {{sourceThreadId:string,sourceTurnId:string,sourceItemId:string,sourceTurnStatus:string,turn:import('../core-model-contract.js').CoreTurn,item:HistoryItem,fragment?:never,[key:string]:unknown}} HistoryEntry */
-/** @typedef {HistoryCursor & {data:HistoryEntry[]}} HistoryPage */
-/** @typedef {{text:string,offsetUtf8:number,nextOffsetUtf8:number,totalBytes:number,version:string}} HistoryFragment */
-/** @typedef {{sourceThreadId:string,sourceTurnId:string,sourceItemId:string,sourceTurnStatus:string,fragment:HistoryFragment,[key:string]:unknown}} HistoryFragmentEntry */
-/** @typedef {HistoryCursor & {data:HistoryFragmentEntry[]}} HistoryFragmentPage */
+export type HistoryItem = CoreItem;
+export type DeferredItem = HistoryItem & {
+  type: "historyDeferred";
+  cursor: string;
+  version: string;
+  totalBytes: number;
+};
+export type { Configuration };
+export type HistoryDesktop = Record<string, unknown> & {
+  configuration?: Configuration;
+  queue?: CoreQueue;
+  interactions?: CoreInteraction[];
+  interactionRevision?: number;
+  archived?: boolean;
+};
+export type HistorySummary = CoreThread & {
+  desktop?: HistoryDesktop | null;
+  conversation?: { kind?: string; policy?: { kind?: string }; [key: string]: unknown } | null;
+};
+export type HistoryTurn = CoreTurn & { items: HistoryItem[] };
+export type HistoryThread = {
+  id: string;
+  turns: HistoryTurn[];
+  desktop?: HistoryDesktop | null;
+  conversation?: HistorySummary["conversation"];
+  [key: string]: unknown;
+};
+export type HistoryCursor = {
+  snapshotId: string;
+  nextCursor: string | null;
+  complete: boolean;
+  [key: string]: unknown;
+};
+export type ObservationResult = {
+  thread: HistoryThread;
+  history?: HistoryCursor;
+  [key: string]: unknown;
+};
+export type HistoryEntry = {
+  sourceThreadId: string;
+  sourceTurnId: string;
+  sourceItemId: string;
+  sourceTurnStatus: string;
+  turn: CoreTurn;
+  item: HistoryItem;
+  fragment?: never;
+  [key: string]: unknown;
+};
+export type HistoryPage = HistoryCursor & { data: HistoryEntry[] };
+export type HistoryFragment = {
+  text: string;
+  offsetUtf8: number;
+  nextOffsetUtf8: number;
+  totalBytes: number;
+  version: string;
+};
+export type HistoryFragmentEntry = {
+  sourceThreadId: string;
+  sourceTurnId: string;
+  sourceItemId: string;
+  sourceTurnStatus: string;
+  fragment: HistoryFragment;
+  [key: string]: unknown;
+};
+export type HistoryFragmentPage = HistoryCursor & { data: HistoryFragmentEntry[] };
 
-/** @param {unknown} value @returns {ObservationResult} */
-function readObservationResult(value) {
+export function readObservationResult(value: unknown): ObservationResult {
   if (!observationResult(value)) throw historyFailure("历史响应结构无效，请重新打开聊天。");
   return value;
 }
-/** @param {unknown} value @returns {{thread:HistorySummary}} */
-function readThreadMetadata(value) {
+export function readThreadMetadata(value: unknown): { thread: HistorySummary } {
   if (!modelRecord(value) || !historySummary(value.thread))
     throw historyFailure("会话元数据结构无效。");
   return { thread: value.thread };
 }
-/** @param {unknown} value @returns {HistoryPage} */
-function readHistoryPage(value) {
+export function readHistoryPage(value: unknown): HistoryPage {
   if (!historyPage(value)) throw historyFailure("历史页结构无效，请重新打开聊天。");
   return value;
 }
-/** @param {unknown} value @returns {HistoryFragmentPage} */
-function readHistoryFragmentPage(value) {
+export function readHistoryFragmentPage(value: unknown): HistoryFragmentPage {
   if (!historyFragmentPage(value)) throw historyFailure("历史内容分片结构无效，请重新打开聊天。");
   return value;
 }
-/** @param {unknown} value @returns {HistoryEntry} */
-function readHistoryEntry(value) {
+export function readHistoryEntry(value: unknown): HistoryEntry {
   if (!historyEntry(value)) throw historyFailure("完整历史内容结构无效，请重新打开聊天。");
   return value;
 }
-/** @param {string} message */
-function historyFailure(message) {
+export function historyFailure(message: string) {
   return Object.assign(new Error(message), {
     code: "HISTORY_VIEW_UNAVAILABLE",
     outcome: { kind: "noMutation" },
     recovery: { kind: "none" },
   });
 }
-/** @param {unknown} value @returns {value is ObservationResult} */
-function observationResult(value) {
+function observationResult(value: unknown): value is ObservationResult {
   return (
     modelRecord(value) &&
     historyThread(value.thread) &&
     (value.history === undefined || historyCursor(value.history))
   );
 }
-/** @param {unknown} value @returns {value is HistoryThread} */
-function historyThread(value) {
+function historyThread(value: unknown): value is HistoryThread {
   return (
     historySummary(value) &&
     Array.isArray(value.turns) &&
     value.turns.every((turn) => Array.isArray(turn.items) && turn.items.every(historyItem))
   );
 }
-/** @param {unknown} value @returns {value is HistoryCursor} */
-function historyCursor(value) {
+function historyCursor(value: unknown): value is HistoryCursor {
   return (
     modelRecord(value) &&
     typeof value.snapshotId === "string" &&
@@ -85,8 +136,7 @@ function historyCursor(value) {
     (value.nextCursor === null || typeof value.nextCursor === "string")
   );
 }
-/** @param {unknown} value @returns {value is HistoryEntry} */
-function historyEntry(value) {
+function historyEntry(value: unknown): value is HistoryEntry {
   return (
     modelRecord(value) &&
     typeof value.sourceThreadId === "string" &&
@@ -98,8 +148,7 @@ function historyEntry(value) {
     value.fragment === undefined
   );
 }
-/** @param {unknown} value @returns {value is HistoryPage} */
-function historyPage(value) {
+export function historyPage(value: unknown): value is HistoryPage {
   return (
     modelRecord(value) &&
     historyCursor(value) &&
@@ -107,8 +156,7 @@ function historyPage(value) {
     value.data.every(historyEntry)
   );
 }
-/** @param {unknown} value @returns {value is HistoryFragmentEntry} */
-function historyFragmentEntry(value) {
+function historyFragmentEntry(value: unknown): value is HistoryFragmentEntry {
   if (
     !modelRecord(value) ||
     typeof value.sourceThreadId !== "string" ||
@@ -127,8 +175,7 @@ function historyFragmentEntry(value) {
     integer(fragment.totalBytes)
   );
 }
-/** @param {unknown} value @returns {value is HistoryFragmentPage} */
-function historyFragmentPage(value) {
+function historyFragmentPage(value: unknown): value is HistoryFragmentPage {
   return (
     modelRecord(value) &&
     historyCursor(value) &&
@@ -136,13 +183,11 @@ function historyFragmentPage(value) {
     value.data.every(historyFragmentEntry)
   );
 }
-/** @param {unknown} value @returns {value is number} */
-function integer(value) {
+function integer(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** @param {unknown} value @returns {value is HistorySummary} */
-function historySummary(value) {
+export function historySummary(value: unknown): value is HistorySummary {
   return (
     isCoreThread(value) &&
     (value.desktop == null ||
@@ -162,12 +207,10 @@ function historySummary(value) {
           typeof value.conversation.policy.kind === "string")))
   );
 }
-/** @param {unknown} value @returns {value is HistoryItem} */
-function historyItem(value) {
+function historyItem(value: unknown): value is HistoryItem {
   return isCoreItem(value) && (value.type !== "historyDeferred" || isDeferredItem(value));
 }
-/** @param {unknown} value @returns {value is DeferredItem} */
-function isDeferredItem(value) {
+export function isDeferredItem(value: unknown): value is DeferredItem {
   return (
     isCoreItem(value) &&
     value.type === "historyDeferred" &&
@@ -180,8 +223,10 @@ function isDeferredItem(value) {
         value.preview.type === value.originalType))
   );
 }
-/** @param {unknown} value @returns {{data:HistorySummary[],nextCursor?:string|null}} */
-function readThreadList(value) {
+export function readThreadList(value: unknown): {
+  data: HistorySummary[];
+  nextCursor?: string | null;
+} {
   if (
     !modelRecord(value) ||
     !Array.isArray(value.data) ||
@@ -191,9 +236,16 @@ function readThreadList(value) {
     throw historyFailure("会话列表结构无效。");
   return { ...value, data: value.data, nextCursor: value.nextCursor };
 }
-/** @typedef {Record<string,unknown> & {threadId?:string,thread?:HistorySummary,turn?:import('../core-model-contract.js').CoreTurn,turnId?:string,interaction?:import('../core-model-contract.js').CoreInteraction,configuration?:Configuration,task?:import('../core-model-contract.js').CoreTask}} HistoryNotification */
-/** @param {unknown} value @returns {value is HistoryNotification} */
-function isHistoryNotification(value) {
+export type HistoryNotification = Record<string, unknown> & {
+  threadId?: string;
+  thread?: HistorySummary;
+  turn?: CoreTurn;
+  turnId?: string;
+  interaction?: CoreInteraction;
+  configuration?: Configuration;
+  task?: CoreTask;
+};
+export function isHistoryNotification(value: unknown): value is HistoryNotification {
   return (
     modelRecord(value) &&
     (value.threadId === undefined || typeof value.threadId === "string") &&
@@ -206,15 +258,16 @@ function isHistoryNotification(value) {
   );
 }
 
-/** @typedef {import('../core-model-contract.js').CoreTask & {mode?:string,runs:Array<{id:string,status:string,threadId?:string|null,[key:string]:unknown}>}} ObservedTask */
-/** @param {unknown} value @returns {ObservedTask[]} */
-function readObservedTasks(value) {
+export type ObservedTask = CoreTask & {
+  mode?: string;
+  runs: Array<{ id: string; status: string; threadId?: string | null; [key: string]: unknown }>;
+};
+export function readObservedTasks(value: unknown): ObservedTask[] {
   if (!Array.isArray(value) || !value.every(isObservedTask))
     throw historyFailure("任务通知列表结构无效。");
   return value;
 }
-/** @param {unknown} value @returns {value is ObservedTask} */
-function isObservedTask(value) {
+function isObservedTask(value: unknown): value is ObservedTask {
   return (
     isCoreTask(value) &&
     (value.mode === undefined || typeof value.mode === "string") &&
@@ -228,15 +281,14 @@ function isObservedTask(value) {
     )
   );
 }
-/** @param {unknown} value @returns {import('../core-model-contract.js').CoreInteractions} */
-function readHistoryInteractions(value) {
-  const { isCoreInteractions } = require("../core-model-contract.js");
+export function readHistoryInteractions(value: unknown): CoreInteractions {
   if (!isCoreInteractions(value)) throw historyFailure("会话交互结构无效。");
   return value;
 }
 
-/** @param {unknown} value @returns {HistoryCursor & {data:(HistoryEntry|HistoryFragmentEntry)[]}} */
-function readInheritedHistoryPage(value) {
+export function readInheritedHistoryPage(
+  value: unknown,
+): HistoryCursor & { data: (HistoryEntry | HistoryFragmentEntry)[] } {
   if (
     !modelRecord(value) ||
     !historyCursor(value) ||
@@ -246,19 +298,3 @@ function readInheritedHistoryPage(value) {
     throw historyFailure("继承历史页结构无效。");
   return { ...value, data: value.data };
 }
-module.exports = {
-  readInheritedHistoryPage,
-  readObservationResult,
-  readHistoryPage,
-  readHistoryFragmentPage,
-  readHistoryEntry,
-  historyFailure,
-  readThreadList,
-  isDeferredItem,
-  isHistoryNotification,
-  readObservedTasks,
-  readHistoryInteractions,
-  readThreadMetadata,
-  historyPage,
-  historySummary,
-};

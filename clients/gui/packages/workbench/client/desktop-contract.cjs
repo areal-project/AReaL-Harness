@@ -8,14 +8,14 @@ const desktopControl = require("./desktop-contract/desktop-control.cjs");
 const validateConversationResponse = conversation.validateResponse;
 /** @type {typeof import("./desktop-contract/desktop-control.cjs").validateResponse} */
 const validateDesktopControlResponse = desktopControl.validateResponse;
-const provider = require("./desktop-contract/provider.cjs");
-const resourceContract = require("./desktop-contract/resource.cjs");
-const catalog = require("./desktop-contract/catalog.cjs");
+const provider = require("@areal/workbench/desktop-contract/provider");
+const resourceContract = require("@areal/workbench/desktop-contract/resource");
+const catalog = require("@areal/workbench/desktop-contract/catalog");
 const trajectory = require("@areal/workbench/desktop-contract/trajectory");
 const feedback = require("@areal/workbench/desktop-contract/feedback");
 const management = require("./desktop-contract/management.cjs");
 const cloud = require("@areal/workbench/desktop-contract/cloud");
-const workspace = require("./desktop-contract/workspace.cjs");
+const workspace = require("@areal/workbench/desktop-contract/workspace");
 const libraryMedia = require("@areal/workbench/desktop-contract/library-media");
 const {
   commandDefinitions,
@@ -147,15 +147,15 @@ const invalid = require("./desktop-contract/transport.cjs").invalid;
 /** @typedef {keyof typeof commandDefinitions} CommandName */
 /** @typedef {import('./desktop-contract/conversation.cjs').Requests & import('./desktop-contract/desktop-control.cjs').Requests & {
  * recovery:({operation:"importProvider"}&import("../../remote-client/generated/host-protocol").RecoveryProviderImportParams)|{operation:"inspect",spaceId?:string}|{operation:"openWorkspace",spaceId?:string}|({operation:"history"}&import("../../remote-client/generated/host-protocol").RecoveryHistoryParams),
- * providers:import('./desktop-contract/provider.cjs').Request<'providers'>,
- * chatgpt:import('./desktop-contract/provider.cjs').Request<'chatgpt'>,
- * resources:import('./desktop-contract/resource.cjs').Request<'resources'>,
- * analytics:import('./desktop-contract/catalog.cjs').Request<'analytics'>,
- * projectless:import('./desktop-contract/catalog.cjs').Request<'projectless'>,
- * tasks:import('./desktop-contract/catalog.cjs').Request<'tasks'>,
+ * providers:import('@areal/workbench/desktop-contract/provider').Request<'providers'>,
+ * chatgpt:import('@areal/workbench/desktop-contract/provider').Request<'chatgpt'>,
+ * resources:import('@areal/workbench/desktop-contract/resource').Request<'resources'>,
+ * analytics:import('@areal/workbench/desktop-contract/catalog').Request<'analytics'>,
+ * projectless:import('@areal/workbench/desktop-contract/catalog').Request<'projectless'>,
+ * tasks:import('@areal/workbench/desktop-contract/catalog').Request<'tasks'>,
  * trajectory:TrajectoryRequest,feedback:import('@areal/workbench/desktop-contract/feedback').Request<'feedback'>,
  * manage:import('./desktop-contract/management.cjs').ManagementRequest,
- * workspace:import('./desktop-contract/workspace.cjs').WorkspaceRequest,
+ * workspace:import('@areal/workbench/desktop-contract/workspace').WorkspaceRequest,
  * library:import('@areal/workbench/desktop-contract/library-media').LibraryRequest,
  * cloud:import('@areal/workbench/desktop-contract/cloud').SettingsRequest,
  * cloudSession:import('@areal/workbench/desktop-contract/cloud').SessionRequest,
@@ -181,14 +181,14 @@ function isCommandInvocation(invocation, options) {
 /** @template {ActionName} N @template {CommandParams<N>} [P=CommandParams<N>]
  * @typedef {N extends import('./desktop-contract/conversation.cjs').Name ? import('./desktop-contract/conversation.cjs').Response<N,P>
  * : N extends import('./desktop-contract/desktop-control.cjs').Name ? import('./desktop-contract/desktop-control.cjs').Response<N,P>
- * : N extends 'providers'|'chatgpt' ? import('./desktop-contract/provider.cjs').Response<N,P>
+ * : N extends 'providers'|'chatgpt' ? import('@areal/workbench/desktop-contract/provider').Response<N,P>
  * : N extends 'recovery' ? P extends {operation:'importProvider'} ? import('../../remote-client/generated/host-protocol').RecoveryProviderImportResult : P extends {operation:'openWorkspace'} ? {projectId:string} : P extends {operation:'history'} ? import('../../remote-client/generated/host-protocol').RecoveryHistoryResult : import('../../remote-client/generated/host-protocol').RecoveryInspectResult
- * : N extends 'resources' ? import('./desktop-contract/resource.cjs').Response<N,P>
- * : N extends 'analytics'|'projectless'|'tasks' ? import('./desktop-contract/catalog.cjs').Response<N,P>
+ * : N extends 'resources' ? import('@areal/workbench/desktop-contract/resource').Response<N,P>
+ * : N extends 'analytics'|'projectless'|'tasks' ? import('@areal/workbench/desktop-contract/catalog').Response<N,P>
  * : N extends 'trajectory' ? import('@areal/workbench/desktop-contract/trajectory').Response<N,P>
  * : N extends 'feedback' ? import('@areal/workbench/desktop-contract/feedback').Response<N,P>
  * : N extends 'manage' ? import('./desktop-contract/management.cjs').ManagementResponse<Extract<P,Requests['manage']>>
- * : N extends 'workspace' ? import('./desktop-contract/workspace.cjs').WorkspaceResponse<Extract<P,Requests['workspace']>>
+ * : N extends 'workspace' ? import('@areal/workbench/desktop-contract/workspace').WorkspaceResponse<Extract<P,Requests['workspace']>>
  * : N extends 'library' ? import('@areal/workbench/desktop-contract/library-media').LibraryState
  * : N extends 'cloud' ? import('@areal/workbench/desktop-contract/cloud').SettingsResponse
  * : N extends 'cloudSession' ? import('@areal/workbench/desktop-contract/cloud').SessionResponse<Extract<P,Requests['cloudSession']>>

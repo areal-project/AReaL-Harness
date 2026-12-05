@@ -4,7 +4,10 @@ import {
   type CoreThread,
   type CoreTurn,
 } from "@areal/workbench/core-model-contract";
-import type { HistoryEntry, HistoryTurn } from "./desktop-contract/conversation-history.cjs";
+import type {
+  HistoryEntry,
+  HistoryTurn,
+} from "@areal/workbench/desktop-contract/conversation-history";
 
 /**
  * 合并跨页加载的同轮 trace：保留当前实时状态与新增活动，

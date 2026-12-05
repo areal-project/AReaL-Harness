@@ -1,39 +1,47 @@
-// @ts-check
-"use strict";
+import type {
+  Fields,
+  ModelParameters,
+  ModelCapabilities,
+  ModelRef,
+  ModelConfig,
+  ProviderConfig,
+  ModelSnapshot,
+  ModelCatalogEntry,
+  CoreProvider,
+  ConfigurationError,
+  ConfigurationOperation,
+  ConfigurationProof,
+  AcceptedModel,
+  ProviderDraft,
+  DiscoveryConnection,
+  ApplicationState,
+  Discovery,
+  CapabilityDefaults,
+  ConnectionMetadata,
+  ProviderDefinition,
+  ProviderStatus,
+  SubscriptionModel,
+  Login,
+  Diagnostic,
+  AccountStatus,
+  Request,
+  Response,
+} from "./types/provider.js";
+export type * from "./types/provider.js";
 
-/** @typedef {Record<string,unknown>} Fields */
-/** @typedef {{temperature?:number|null,maxOutputTokens?:number|null,contextWindowTokens?:number|null,reasoningEffort?:string|null,reasoningSummary?:string|null,serviceTier?:'fast'|'default'|null}} ModelParameters */
-/** @typedef {{tools:boolean,vision:boolean,reasoning:boolean,reasoningEffortOptions?:string[]}} ModelCapabilities */
-/** @typedef {{providerId:string,modelId:string}} ModelRef */
-/** @typedef {{id:string,enabled:boolean,displayName?:string,parameters:ModelParameters,capabilities?:ModelCapabilities,reportedContextWindowTokens?:number}} ModelConfig */
-/** @typedef {{id:string,name:string,endpoint:string,protocol:string,enabled:boolean,apiKeyEnv?:string,models:ModelConfig[],parameters:ModelParameters}} ProviderConfig */
-/** @typedef {Fields & {path:string,revision:string,data:ProviderConfig[],defaultModel:ModelRef|null,credentialStates:Record<string,string>,credentialSources:Record<string,string>,effective:Fields}} ModelSnapshot */
-/** @typedef {{expectedRevision:string,data:ProviderConfig[],defaultModel:ModelRef|null}} ModelUpdate */
-/** @typedef {Fields & {providerId:string|null,providerName?:string,modelId:string,providerRevision:number|null,displayName?:string,available?:boolean,availability?:'checking'|'available'|'unavailable'}} ModelCatalogEntry */
-/** @typedef {Fields & {id:string,revision:number,endpoint:string,protocol:string,models:string[],modelParameters?:Record<string,ModelParameters>,parameters:ModelParameters}} CoreProvider */
-/** @typedef {{revision:string,sequence:number}} AppliedConfiguration */
-/** @typedef {{code:number,message:string,data?:Fields|null}} ConfigurationError */
-/** @typedef {{requestId:string,state:'applied',result:ConfigurationProof}|{requestId:string,state:'rejected'|'unknown'|'running',error?:ConfigurationError}} ConfigurationOperation */
-/** @typedef {{serviceId:string,generation:string,applied:AppliedConfiguration,modelRevision:string,credentialStates:Record<string,string>,operation?:ConfigurationOperation}} ConfigurationProof */
-/** @typedef {{model:ModelRef|null,modelId:string,reasoningEffort:string|null,acceptedAt:number}} AcceptedModel */
-/** @param {unknown} value @returns {value is Fields} */
-function record(value) {
+export function record(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-/** @param {unknown} value @returns {value is number} */
-function integer(value) {
+export function integer(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-/** @param {unknown} value @returns {value is string[]} */
-function strings(value) {
+export function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
-/** @param {unknown} value @returns {value is Record<string,string>} */
-function stringMap(value) {
+export function stringMap(value: unknown): value is Record<string, string> {
   return record(value) && Object.values(value).every((item) => typeof item === "string");
 }
-/** @param {unknown} value @returns {value is ModelParameters} */
-function parameters(value) {
+export function parameters(value: unknown): value is ModelParameters {
   return (
     record(value) &&
     ["temperature", "maxOutputTokens", "contextWindowTokens"].every(
@@ -46,8 +54,7 @@ function parameters(value) {
     (value.serviceTier == null || value.serviceTier === "fast" || value.serviceTier === "default")
   );
 }
-/** @param {unknown} value @returns {value is ModelCapabilities} */
-function capabilities(value) {
+export function capabilities(value: unknown): value is ModelCapabilities {
   return (
     record(value) &&
     typeof value.tools === "boolean" &&
@@ -56,12 +63,10 @@ function capabilities(value) {
     (value.reasoningEffortOptions === undefined || strings(value.reasoningEffortOptions))
   );
 }
-/** @param {unknown} value @returns {value is ModelRef} */
-function modelRef(value) {
+export function modelRef(value: unknown): value is ModelRef {
   return record(value) && typeof value.providerId === "string" && typeof value.modelId === "string";
 }
-/** @param {unknown} value @returns {value is ModelConfig} */
-function modelConfig(value) {
+export function modelConfig(value: unknown): value is ModelConfig {
   return (
     record(value) &&
     typeof value.id === "string" &&
@@ -73,8 +78,7 @@ function modelConfig(value) {
     (value.capabilities === undefined || capabilities(value.capabilities))
   );
 }
-/** @param {unknown} value @returns {value is ProviderConfig} */
-function providerConfig(value) {
+export function providerConfig(value: unknown): value is ProviderConfig {
   return (
     record(value) &&
     typeof value.id === "string" &&
@@ -88,8 +92,7 @@ function providerConfig(value) {
     parameters(value.parameters)
   );
 }
-/** @param {unknown} value @returns {ModelSnapshot} */
-function modelSnapshot(value) {
+export function modelSnapshot(value: unknown): ModelSnapshot {
   if (
     !record(value) ||
     typeof value.path !== "string" ||
@@ -113,8 +116,7 @@ function modelSnapshot(value) {
     effective: value.effective,
   };
 }
-/** @param {unknown} value @returns {value is CoreProvider} */
-function coreProvider(value) {
+function coreProvider(value: unknown): value is CoreProvider {
   return (
     record(value) &&
     typeof value.id === "string" &&
@@ -127,19 +129,16 @@ function coreProvider(value) {
       (record(value.modelParameters) && Object.values(value.modelParameters).every(parameters)))
   );
 }
-/** @param {unknown} value @returns {CoreProvider} */
-function provider(value) {
+export function provider(value: unknown): CoreProvider {
   if (!coreProvider(value)) throw new Error("Core 供应商记录无效");
   return value;
 }
-/** @param {unknown} value @returns {{data:CoreProvider[]}} */
-function providers(value) {
+export function providers(value: unknown): { data: CoreProvider[] } {
   if (!record(value) || !Array.isArray(value.data) || !value.data.every(coreProvider))
     throw new Error("Core 供应商目录无效");
   return { data: value.data };
 }
-/** @param {unknown} value @returns {value is ModelCatalogEntry} */
-function modelEntry(value) {
+export function modelEntry(value: unknown): value is ModelCatalogEntry {
   return (
     record(value) &&
     (value.providerId === null || typeof value.providerId === "string") &&
@@ -152,8 +151,10 @@ function modelEntry(value) {
       ["checking", "available", "unavailable"].includes(String(value.availability)))
   );
 }
-/** @param {unknown} value @returns {{data:ModelCatalogEntry[],lastAcceptedModel?:AcceptedModel|null}} */
-function models(value) {
+export function models(value: unknown): {
+  data: ModelCatalogEntry[];
+  lastAcceptedModel?: AcceptedModel | null;
+} {
   if (!record(value) || !Array.isArray(value.data) || !value.data.every(modelEntry))
     throw new Error("Core 模型目录无效");
   return {
@@ -166,8 +167,7 @@ function models(value) {
         }),
   };
 }
-/** @param {unknown} value @returns {value is ConfigurationError} */
-function configurationError(value) {
+function configurationError(value: unknown): value is ConfigurationError {
   return (
     record(value) &&
     typeof value.code === "number" &&
@@ -175,8 +175,7 @@ function configurationError(value) {
     (value.data == null || record(value.data))
   );
 }
-/** @param {unknown} value @returns {value is ConfigurationProof} */
-function proofRecord(value) {
+function proofRecord(value: unknown): value is ConfigurationProof {
   return (
     record(value) &&
     typeof value.serviceId === "string" &&
@@ -189,8 +188,7 @@ function proofRecord(value) {
     (value.operation === undefined || operation(value.operation))
   );
 }
-/** @param {unknown} value @returns {value is ConfigurationOperation} */
-function operation(value) {
+function operation(value: unknown): value is ConfigurationOperation {
   return (
     record(value) &&
     typeof value.requestId === "string" &&
@@ -200,13 +198,15 @@ function operation(value) {
         (value.error === undefined || configurationError(value.error)))
   );
 }
-/** @param {unknown} value @returns {ConfigurationProof} */
-function configurationProof(value) {
+export function configurationProof(value: unknown): ConfigurationProof {
   if (!proofRecord(value)) throw new Error("Core 模型配置应用证明无效，请刷新核对。");
   return value;
 }
-/** @param {unknown} value @returns {{restartSafe:boolean,executionReady:boolean,executionError:string|null}} */
-function serverStatus(value) {
+export function serverStatus(value: unknown): {
+  restartSafe: boolean;
+  executionReady: boolean;
+  executionError: string | null;
+} {
   if (!record(value) || typeof value.restartSafe !== "boolean")
     throw new Error("Core 服务状态无效");
   const error = record(value.configuration) ? value.configuration.error : undefined;
@@ -216,8 +216,7 @@ function serverStatus(value) {
     executionError: typeof error === "string" ? error : null,
   };
 }
-/** @param {unknown} value @returns {value is AcceptedModel} */
-function isAcceptedModel(value) {
+export function isAcceptedModel(value: unknown): value is AcceptedModel {
   return (
     record(value) &&
     (value.model === null || modelRef(value.model)) &&
@@ -226,14 +225,12 @@ function isAcceptedModel(value) {
     integer(value.acceptedAt)
   );
 }
-/** @param {unknown} value @returns {AcceptedModel} */
-function acceptedModel(value) {
+export function acceptedModel(value: unknown): AcceptedModel {
   if (!isAcceptedModel(value)) throw new Error("模型选择记录无效");
   return value;
 }
 
-/** @param {unknown} baseUrl @param {unknown} protocol */
-function connection(baseUrl, protocol) {
+export function connection(baseUrl: unknown, protocol: unknown) {
   if (typeof protocol !== "string" || !["chatCompletions", "responses"].includes(protocol))
     throw new Error("请选择 Chat Completions 或 Responses");
   let url;
@@ -259,15 +256,13 @@ function connection(baseUrl, protocol) {
   };
 }
 
-/** @param {unknown} value @returns {value is number} */
-function validContextWindow(value) {
+export function validContextWindow(value: unknown): value is number {
   return (
     typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2_000_000
   );
 }
 
-/** @param {unknown} raw @returns {ModelParameters} */
-function modelParameters(raw = {}) {
+export function modelParameters(raw: unknown = {}): ModelParameters {
   if (!record(raw)) throw new Error("模型参数无效");
   if (
     Object.keys(raw).some(
@@ -311,8 +306,7 @@ function modelParameters(raw = {}) {
   };
 }
 
-/** @param {unknown} raw @returns {ModelCapabilities|undefined} */
-function modelCapabilities(raw) {
+export function modelCapabilities(raw: unknown): ModelCapabilities | undefined {
   if (raw === undefined) return undefined;
   if (
     !capabilities(raw) ||
@@ -336,36 +330,13 @@ function modelCapabilities(raw) {
   };
 }
 
-/** @typedef {'none'|'minimal'|'low'|'medium'|'high'|'xhigh'|'max'} ReasoningEffort */
-/** @typedef {Pick<ModelParameters,'temperature'|'maxOutputTokens'|'contextWindowTokens'|'serviceTier'> & {reasoningEffort?:ReasoningEffort|'default'|null}} ModelInputParameters */
-/** @typedef {Pick<ModelCapabilities,'tools'|'vision'|'reasoning'> & {reasoningEffortOptions?:ReasoningEffort[]}} ModelInputCapabilities */
-/** @typedef {{id?:string,name:string,baseUrl:string,protocol:'chatCompletions'|'responses',enabled?:boolean,models:Array<{id:string,displayName?:string,enabled?:boolean,parameters?:ModelInputParameters,capabilities?:ModelInputCapabilities}>,parameters?:ModelInputParameters}} ProviderDraft */
-/** @typedef {{baseUrl:string,protocol:'chatCompletions'|'responses',credential:{kind:'none'}|{kind:'draft',value:string}|{kind:'saved',providerId:string,expectedRevision:string}}} DiscoveryConnection */
-/** @typedef {{operation:'list',recheck?:boolean}|{operation:'authorizeStorage'}|{operation:'revealKey'|'remove'|'removeAndApply',id:string,expectedRevision:string}|{operation:'apply',expectedRevision:string}|{operation:'resetStorage',expectedRevision:string,commandId?:string}|{operation:'default'|'defaultAndApply',expectedRevision:string,model?:ModelRef|null}|{operation:'save'|'saveAndApply',expectedRevision:string,provider:ProviderDraft,authentication?:'none'|'apiKey',apiKey?:string,discoverModels?:boolean}|{operation:'probe',id:string,model:string}|{operation:'discover',id:string,connection?:never}|{operation:'discover',connection:DiscoveryConnection,id?:never}} ProviderRequest */
-/** @typedef {{provider?:'openai'} & ({operation:'status'|'forget'|'logout'|'cancel'}|{operation:'login',newAccount?:boolean,accountId?:string}|{operation:'selectAccount',accountId:string}|{operation:'probe',model?:string})} ChatGPTRequest */
-/** @typedef {{kind:'saved'|'applied'|'unknown',revision:string}|{kind:'deferred',revision:string,reason:'disconnected'|'busy'}|{kind:'failed',revision:string,message:string}} ApplicationState */
-/** @typedef {{strategy:string,path:string,shape:string}} Discovery */
-/** @typedef {{stream:boolean,tools:boolean|null,usage:boolean|null,store?:boolean,unsupportedParameters?:string[]}} CapabilityDefaults */
-/** @typedef {{definitionId:string,connectionId:string,billing:string,authentication:string,credentialSource:string,region:string|null,discovery:Discovery,capabilityDefaults:CapabilityDefaults}} ConnectionMetadata */
-/** @typedef {{id:string,name:string,kind:string,icon:string|null,baseUrl:string,protocol:string,protocols:string[],authMethods:string[],billing:string,models:Array<{id:string,enabled:boolean}>,configurationSchema:Record<string,string>,discovery:Discovery,capabilityDefaults:CapabilityDefaults,regions:Array<{id:string,name:string,baseUrl:string}>}} ProviderDefinition */
-/** @typedef {Pick<ModelSnapshot,'path'|'revision'|'defaultModel'|'credentialStates'|'credentialSources'|'effective'> & {data:Array<ProviderConfig & {baseUrl:string,connection:ConnectionMetadata}>,projects:Array<{projectId:string,root:string,connected:boolean,applied:boolean,error:string|null,application:ApplicationState}>,pendingApply:boolean,refreshing?:boolean,application:ApplicationState,definitions:ProviderDefinition[]}} ProviderStatus */
-/** @typedef {{id:string,name?:string,source?:string,parameters?:{contextWindowTokens:number},reasoningEffortOptions?:string[]}} SubscriptionModel */
-/** @typedef {{loginId:string,authUrl:string}} Login */
-/** @typedef {{code:string,state:string,phase:string,httpStatus:number|null,requestId:string|null}} Diagnostic */
-/** @typedef {{authenticated:boolean,state:string,email:string|null,planType:string|null,modelError:string|null,models:SubscriptionModel[],diagnostic:Diagnostic|null,login:Login|null,error:string|null,activeAccountId?:string|null,accounts?:Array<{id:string,label:string,email:string|null,active:boolean,state:string,billing:string}>}} AccountStatus */
-/** @typedef {AccountStatus & {availability?:'checking'|'available'|'unavailable',refreshing?:boolean,billing:string,catalog:{source:string,fetchedAt:number|null,fresh:boolean,sessionRevision:number|null,overrides:boolean}|null}} ChatGPTStatus */
-/** @template {string} N @typedef {N extends 'providers' ? ProviderRequest : N extends 'chatgpt' ? ChatGPTRequest : never} Request */
-/** @template {string} N @template P @typedef {N extends 'providers' ? P extends {operation:'revealKey'} ? {apiKey:string} : P extends {operation:'probe'} ? {state:'connected',networkRoute?:'proxy'|'direct'} : P extends {operation:'discover'} ? {models:string[],modelParameters?:Record<string,ModelParameters>} : P extends {operation:'resetStorage'} ? ProviderStatus|{storageReset:true} : P extends {operation:'list'|'apply'|'save'|'saveAndApply'|'removeAndApply'|'defaultAndApply'|'remove'|'default'|'authorizeStorage'} ? ProviderStatus : never : N extends 'chatgpt' ? P extends {operation:'login'} ? Login : P extends {operation:'probe'} ? {state:'connected'} : P extends {operation:'status'|'forget'|'logout'|'selectAccount'|'cancel'} ? ChatGPTStatus : never : never} Response */
-/** @param {unknown} value @returns {value is string} */
-function text(value) {
+function text(value: unknown): value is string {
   return typeof value === "string";
 }
-/** @param {unknown} value @returns {value is string|null} */
-function nullableText(value) {
+function nullableText(value: unknown): value is string | null {
   return value === null || text(value);
 }
-/** @param {unknown} value @returns {value is ProviderDraft} */
-function providerDraft(value) {
+function providerDraft(value: unknown): value is ProviderDraft {
   if (
     !record(value) ||
     !text(value.name) ||
@@ -390,8 +361,7 @@ function providerDraft(value) {
     return true;
   });
 }
-/** @param {unknown} value @returns {value is DiscoveryConnection} */
-function discoveryConnection(value) {
+function discoveryConnection(value: unknown): value is DiscoveryConnection {
   if (
     !record(value) ||
     !text(value.baseUrl) ||
@@ -408,8 +378,7 @@ function discoveryConnection(value) {
       text(credential.expectedRevision))
   );
 }
-/** @template {string} N @param {N} name @param {unknown} value @returns {value is Request<N>} */
-function checkRequest(name, value) {
+function checkRequest<N extends string>(name: N, value: unknown): value is Request<N> {
   if (!record(value)) return false;
   if (name === "chatgpt") {
     if (value.provider !== undefined && value.provider !== "openai") return false;
@@ -465,33 +434,28 @@ function checkRequest(name, value) {
     (value.discoverModels === undefined || typeof value.discoverModels === "boolean")
   );
 }
-/** @template {string} N @param {N} name @param {unknown} value @returns {value is Request<N>} */
-function isRequest(name, value) {
+export function isRequest<N extends string>(name: N, value: unknown): value is Request<N> {
   try {
     return checkRequest(name, value);
   } catch {
     return false;
   }
 }
-/** @template {string} N @param {N} name @param {unknown} value @returns {Request<N>} */
-function readRequest(name, value) {
+export function readRequest<N extends string>(name: N, value: unknown): Request<N> {
   if (!checkRequest(name, value))
     throw new Error(name === "chatgpt" ? "ChatGPT 操作参数无效" : "供应商操作参数无效");
   return value;
 }
-/** @param {unknown} value @returns {value is ApplicationState} */
-function application(value) {
+function application(value: unknown): value is ApplicationState {
   if (!record(value) || !text(value.revision)) return false;
   if (value.kind === "failed") return text(value.message);
   if (value.kind === "deferred") return value.reason === "disconnected" || value.reason === "busy";
   return value.kind === "saved" || value.kind === "applied" || value.kind === "unknown";
 }
-/** @param {unknown} value @returns {value is Discovery} */
-function discovery(value) {
+function discovery(value: unknown): value is Discovery {
   return record(value) && text(value.strategy) && text(value.path) && text(value.shape);
 }
-/** @param {unknown} value @returns {value is CapabilityDefaults} */
-function capabilityDefaults(value) {
+function capabilityDefaults(value: unknown): value is CapabilityDefaults {
   return (
     record(value) &&
     typeof value.stream === "boolean" &&
@@ -501,8 +465,7 @@ function capabilityDefaults(value) {
     (value.unsupportedParameters === undefined || strings(value.unsupportedParameters))
   );
 }
-/** @param {unknown} value @returns {value is ConnectionMetadata} */
-function connectionMetadata(value) {
+export function connectionMetadata(value: unknown): value is ConnectionMetadata {
   return (
     record(value) &&
     ["definitionId", "connectionId", "billing", "authentication", "credentialSource"].every((key) =>
@@ -513,8 +476,7 @@ function connectionMetadata(value) {
     capabilityDefaults(value.capabilityDefaults)
   );
 }
-/** @param {unknown} value @returns {value is ProviderDefinition} */
-function providerDefinition(value) {
+export function providerDefinition(value: unknown): value is ProviderDefinition {
   return (
     record(value) &&
     ["id", "name", "kind", "baseUrl", "protocol", "billing"].every((key) => text(value[key])) &&
@@ -534,8 +496,7 @@ function providerDefinition(value) {
     )
   );
 }
-/** @param {unknown} value @returns {value is ProviderStatus} */
-function providerStatus(value) {
+export function providerStatus(value: unknown): value is ProviderStatus {
   return (
     record(value) &&
     text(value.path) &&
@@ -570,8 +531,7 @@ function providerStatus(value) {
     value.definitions.every(providerDefinition)
   );
 }
-/** @param {unknown} value @returns {value is SubscriptionModel} */
-function subscriptionModel(value) {
+function subscriptionModel(value: unknown): value is SubscriptionModel {
   return (
     record(value) &&
     text(value.id) &&
@@ -584,18 +544,15 @@ function subscriptionModel(value) {
         value.parameters.contextWindowTokens > 0))
   );
 }
-/** @param {unknown} value @returns {SubscriptionModel[]} */
-function subscriptionModels(value) {
+export function subscriptionModels(value: unknown): SubscriptionModel[] {
   if (!Array.isArray(value) || !value.every(subscriptionModel))
     throw new Error("ChatGPT 模型目录无效");
   return value;
 }
-/** @param {unknown} value @returns {value is Login} */
-function login(value) {
+function login(value: unknown): value is Login {
   return record(value) && text(value.loginId) && text(value.authUrl);
 }
-/** @param {unknown} value @returns {value is Diagnostic} */
-function diagnostic(value) {
+function diagnostic(value: unknown): value is Diagnostic {
   return (
     record(value) &&
     text(value.code) &&
@@ -605,8 +562,7 @@ function diagnostic(value) {
     nullableText(value.requestId)
   );
 }
-/** @param {unknown} value @returns {value is AccountStatus} */
-function isAccountStatus(value) {
+export function isAccountStatus(value: unknown): value is AccountStatus {
   return (
     record(value) &&
     typeof value.authenticated === "boolean" &&
@@ -634,13 +590,15 @@ function isAccountStatus(value) {
         )))
   );
 }
-/** @param {unknown} value @returns {AccountStatus} */
-function accountStatus(value) {
+export function accountStatus(value: unknown): AccountStatus {
   if (!isAccountStatus(value)) throw new Error("ChatGPT 账号状态无效");
   return value;
 }
-/** @template {string} N @template P @param {N} name @param {P} request @param {unknown} value @returns {value is Response<N,P>} */
-function isResponse(name, request, value) {
+export function isResponse<N extends string, P>(
+  name: N,
+  request: P,
+  value: unknown,
+): value is Response<N, P> {
   if (!record(request) || !record(value)) return false;
   if (name === "providers") {
     if (request.operation === "resetStorage" && "storageReset" in value)
@@ -701,36 +659,3 @@ function isResponse(name, request, value) {
     isAccountStatus(value)
   );
 }
-module.exports = {
-  connection,
-  validContextWindow,
-  modelParameters,
-  modelCapabilities,
-  record,
-  integer,
-  strings,
-  stringMap,
-  parameters,
-  capabilities,
-  modelRef,
-  modelConfig,
-  providerConfig,
-  modelSnapshot,
-  provider,
-  providers,
-  models,
-  configurationProof,
-  serverStatus,
-  acceptedModel,
-  isAcceptedModel,
-  modelEntry,
-  isRequest,
-  readRequest,
-  isResponse,
-  providerStatus,
-  providerDefinition,
-  connectionMetadata,
-  subscriptionModels,
-  accountStatus,
-  isAccountStatus,
-};
