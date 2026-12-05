@@ -1,0 +1,61 @@
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_68141ec75a6b09::t_c520bceecbc544 474
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_68141ec75a6b09::t_39d9f99835d727 150
+clients/gui/renderer/src/host-services.ts
+  s_68141ec75a6b09::t_b3ae09db752cd5 45,742-743,869
+  s_68141ec75a6b09::t_c520bceecbc544 41-42,826,1395,1397
+  s_68141ec75a6b09::t_45627b77d8e0fc 818-819,827,829-846,852-856,862-868,890-891,1389-1394,1396
+clients/gui/renderer/src/host-workbench.ts
+  s_68141ec75a6b09::t_39d9f99835d727 128,135-141,146
+  s_68141ec75a6b09::t_c520bceecbc544 117,122,126-127,131,157-158
+  s_68141ec75a6b09::t_b3ae09db752cd5 142-145,351,758-759,761-765
+  s_68141ec75a6b09::t_c46cfd59be7e17 3-11,307-309,766-767
+clients/gui/packages/workbench/client/desktop-contract/transport.cjs
+  s_68141ec75a6b09::t_b3ae09db752cd5 259-266,290
+clients/gui/renderer/src/desktop-response.ts
+  s_68141ec75a6b09::t_b3ae09db752cd5 2-6,199
+  s_68141ec75a6b09::t_c520bceecbc544 213-214
+  s_68141ec75a6b09::t_875a6dcc8457c0 198
+clients/gui/renderer/src/host-workbench.test.ts
+  s_68141ec75a6b09::t_39d9f99835d727 1209,1234,1251-1253,1255-1314,1316
+  s_68141ec75a6b09::t_db9593674b1617 11,121-134,1150-1153,1196-1200,1204-1208,1210-1233,1235-1250,1254,1315,1317-1328,1333
+clients/gui/renderer/src/host-services.test.ts
+  s_68141ec75a6b09::t_39d9f99835d727 3201,3208-3263
+  s_68141ec75a6b09::t_25f33ef7df1968 3194-3200,3202-3207,3264-3268,3272,3297,3358-3365
+clients/gui/packages/workbench/client/desktop-contract/conversation.cjs
+  s_68141ec75a6b09::t_39d9f99835d727 663
+clients/gui/app/src/core/service-client.cjs
+  s_68141ec75a6b09::t_0fea900f27c7a7 1042,1045
+clients/gui/packages/workbench/client/desktop-contract/resource.cjs
+  s_68141ec75a6b09::t_bfa4411b23b5f3 223,255-277
+clients/gui/renderer/src/desktop-services.ts
+  s_68141ec75a6b09::t_aa1c7cd24bd4f9 106,122
+clients/gui/renderer/src/services.ts
+  s_68141ec75a6b09::t_b1495f9022b8a9 47-49,239
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_68141ec75a6b09::t_f5621b75be7e9c 1198,1219-1223,1427-1431,1536-1540
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_68141ec75a6b09::t_acce8d33b49f14 31,51,53-58,60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4b5dd91291f9c50b279d7d9758521495bc9251b0",
+  "prompts": {},
+  "sessions": {
+    "s_68141ec75a6b09": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24597-2b3f-7e92-80c5-06a3d54f99b7",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_39d9f99835d727": 1,
+    "t_b3ae09db752cd5": 1,
+    "t_c520bceecbc544": 1
+  }
+}
