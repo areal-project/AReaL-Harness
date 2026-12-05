@@ -652,7 +652,16 @@ await tools.fs_create({path:"tail", text:"x"});"#;
     assert_eq!(rejected["files"].as_array().unwrap().len(), 3);
     let failure_hook: Value =
         serde_json::from_slice(&std::fs::read(workspace.join("failure.json")).unwrap()).unwrap();
-    assert_eq!(failure_hook, rejected);
+    // Turn 的剩余额度由外层在发布结果时附加；失败 hook 看到的是同一份编辑回执。
+    let mut edit_receipt = rejected.clone();
+    assert_eq!(
+        edit_receipt
+            .as_object_mut()
+            .unwrap()
+            .remove("remainingToolCalls"),
+        Some(Value::Null)
+    );
+    assert_eq!(failure_hook, edit_receipt);
     assert!(
         rejected["files"]
             .as_array()
