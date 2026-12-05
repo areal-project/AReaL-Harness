@@ -2,6 +2,7 @@ import { Button } from "../components/ui/button.js";
 import { diagnosticDetail } from "../errors/errorCopy.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { useIsQuitting } from "../QuitProgressDialog.js";
 import { isTechnicalErrorMessage, recoverySettings } from "../recoveryPresentation.js";
 import { useRecoveryNotices } from "../state/useRecoveryNotices.js";
 import { useSessionNavigation } from "../state/useSessionNavigation.js";
@@ -19,6 +20,8 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
   const { setSettingsTab, setSettingsOpen } = surfaces;
   const { resourceAction, retryRestoration } = session;
   const { t } = useI18n();
+  const isQuitting = useIsQuitting();
+  if (isQuitting) return null;
   return (
     <>
       {operationNotices.map((notice) => (

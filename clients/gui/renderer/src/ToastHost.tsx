@@ -1,6 +1,7 @@
 import { isValidElement, useEffect, useRef, useState } from "react";
 import { NotificationToast } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
+import { useIsQuitting } from "./QuitProgressDialog.js";
 import type { ToastMessage } from "./components/ui/toast.js";
 import "@areal/ui/notifications.css";
 
@@ -8,11 +9,18 @@ type ActiveToast = ToastMessage & { id: number };
 
 export function ToastHost() {
   const { t } = useI18n();
+  const isQuitting = useIsQuitting();
+  const isQuittingRef = useRef(isQuitting);
+  isQuittingRef.current = isQuitting;
   const [active, setActive] = useState<ActiveToast | null>(null);
   const sequence = useRef(0);
   const shown = useRef(new Set<string>());
   useEffect(() => {
+    if (isQuitting) setActive(null);
+  }, [isQuitting]);
+  useEffect(() => {
     const show = (event: Event) => {
+      if (isQuittingRef.current) return;
       const detail: unknown = (event as CustomEvent).detail;
       const value =
         typeof detail === "string" ? { message: detail, tone: "info" as const } : detail;
@@ -79,11 +87,11 @@ export function ToastHost() {
   }, []);
   return (
     <div
-      data-testid={active ? "toast" : undefined}
-      data-tone={active?.tone}
+      data-testid={!isQuitting && active ? "toast" : undefined}
+      data-tone={!isQuitting ? active?.tone : undefined}
       className="areal-toast-viewport"
     >
-      {active && (
+      {!isQuitting && active && (
         <NotificationToast
           key={active.id}
           message={active.message}

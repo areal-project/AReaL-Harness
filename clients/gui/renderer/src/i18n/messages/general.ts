@@ -1611,6 +1611,10 @@ export const generalMessages = {
     "zh-CN": "离开前，是否保存本次修改？",
     en: "Save these changes before leaving?",
   },
+  "settings.unsavedChanges.saveTheseChangesBeforeQuitting": {
+    "zh-CN": "退出应用前，是否保存本次修改？",
+    en: "Save these changes before quitting?",
+  },
   "settings.unsavedChanges.keepEditing": {
     "zh-CN": "继续编辑",
     en: "Keep editing",
@@ -1619,6 +1623,10 @@ export const generalMessages = {
     "zh-CN": "放弃修改并继续",
     en: "Discard and continue",
   },
+  "settings.unsavedChanges.discardAndQuit": {
+    "zh-CN": "放弃修改并退出",
+    en: "Discard and quit",
+  },
   "settings.unsavedChanges.saving": {
     "zh-CN": "保存中…",
     en: "Saving…",
@@ -1626,6 +1634,10 @@ export const generalMessages = {
   "settings.unsavedChanges.saveAndContinue": {
     "zh-CN": "保存并继续",
     en: "Save and continue",
+  },
+  "settings.unsavedChanges.saveAndQuit": {
+    "zh-CN": "保存并退出",
+    en: "Save and quit",
   },
   "settings.userFeedbackPreference.responseFeedback": {
     "zh-CN": "回答评价",

@@ -21,11 +21,12 @@ type DraftBlocker = {
   discard: () => void;
 };
 type Navigation = () => void;
+type GuardIntent = "navigate" | "quit";
 type PendingNavigation = { navigate: Navigation; resolve: (allowed: boolean) => void };
 type Guard = {
   busy: boolean;
   register: (blocker: DraftBlocker) => () => void;
-  request: (navigation: Navigation) => Promise<boolean>;
+  request: (navigation: Navigation, options?: { intent?: GuardIntent }) => Promise<boolean>;
 };
 const Context = createContext<Guard | null>(null);
 
@@ -35,6 +36,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
   const blocker = useRef<DraftBlocker | null>(null);
   const pending = useRef<PendingNavigation | null>(null);
   const [open, setOpen] = useState(false);
+  const [intent, setIntent] = useState<GuardIntent>("navigate");
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const savingRef = useRef(false);
@@ -56,18 +58,22 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
-  const request = useCallback(async (navigation: Navigation) => {
-    if (blocker.current?.busy || savingRef.current || pending.current) return false;
-    if (!blocker.current?.dirty) {
-      navigation();
-      return true;
-    }
-    setError("");
-    setOpen(true);
-    return new Promise<boolean>((resolve) => {
-      pending.current = { navigate: navigation, resolve };
-    });
-  }, []);
+  const request = useCallback(
+    async (navigation: Navigation, options?: { intent?: GuardIntent }) => {
+      if (blocker.current?.busy || savingRef.current || pending.current) return false;
+      if (!blocker.current?.dirty) {
+        navigation();
+        return true;
+      }
+      setIntent(options?.intent ?? "navigate");
+      setError("");
+      setOpen(true);
+      return new Promise<boolean>((resolve) => {
+        pending.current = { navigate: navigation, resolve };
+      });
+    },
+    [],
+  );
   const cancel = () => {
     if (!savingRef.current) {
       pending.current?.resolve(false);
@@ -114,7 +120,11 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
             value0:
               formatUiMessage(t, blocker.current?.label) || t("settings.unsavedChanges.settings"),
           })}
-          description={t("settings.unsavedChanges.saveTheseChangesBeforeLeaving")}
+          description={t(
+            intent === "quit"
+              ? "settings.unsavedChanges.saveTheseChangesBeforeQuitting"
+              : "settings.unsavedChanges.saveTheseChangesBeforeLeaving",
+          )}
           onClose={cancel}
           busy={saving}
         >
@@ -123,13 +133,25 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
             <Button variant="outline" disabled={saving} onClick={cancel}>
               {t("settings.unsavedChanges.keepEditing")}
             </Button>
-            <Button variant="outline" disabled={saving} onClick={() => void proceed(false)}>
-              {t("settings.unsavedChanges.discardAndContinue")}
+            <Button
+              variant="destructive-subtle"
+              disabled={saving}
+              onClick={() => void proceed(false)}
+            >
+              {t(
+                intent === "quit"
+                  ? "settings.unsavedChanges.discardAndQuit"
+                  : "settings.unsavedChanges.discardAndContinue",
+              )}
             </Button>
             <Button disabled={saving} onClick={() => void proceed(true)}>
               {saving
                 ? t("settings.unsavedChanges.saving")
-                : t("settings.unsavedChanges.saveAndContinue")}
+                : t(
+                    intent === "quit"
+                      ? "settings.unsavedChanges.saveAndQuit"
+                      : "settings.unsavedChanges.saveAndContinue",
+                  )}
             </Button>
           </div>
         </SettingsDialog>
@@ -168,7 +190,7 @@ export function useGuardedQuit(
 ) {
   const requestNavigation = useGuardedNavigation();
   useEffect(
-    () => services.onQuitRequested?.(() => requestNavigation(() => {})),
+    () => services.onQuitRequested?.(() => requestNavigation(() => {}, { intent: "quit" })),
     [services, requestNavigation],
   );
   return requestNavigation;

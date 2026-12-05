@@ -190,10 +190,10 @@ try {
   await page.getByRole("textbox", { name: "Base URL", exact: true }).fill("invalid-url");
   await quit();
   await guard().waitFor();
-  await guard().getByRole("button", { name: "保存并继续", exact: true }).click();
+  await guard().getByRole("button", { name: "保存并退出", exact: true }).click();
   await guard().getByRole("alert").waitFor();
   await until(
-    async () => await guard().getByRole("button", { name: "保存并继续", exact: true }).isEnabled(),
+    async () => await guard().getByRole("button", { name: "保存并退出", exact: true }).isEnabled(),
     "failed save settles",
   );
   assert.equal(await guard().isVisible(), true);
@@ -203,7 +203,7 @@ try {
   await quit();
   await guard().waitFor();
   await page.screenshot({ path: join(scratch, "quit-confirmation.png") });
-  await guard().getByRole("button", { name: "保存并继续", exact: true }).click();
+  await guard().getByRole("button", { name: "保存并退出", exact: true }).click();
   await exited();
   assert.match(await readFile(config, "utf8"), /Fixture save and quit/);
   checks.push(
@@ -222,7 +222,7 @@ try {
   await until(() => button("保存").isEnabled(), "reopened provider draft is ready for navigation");
   await quit();
   await guard().waitFor();
-  await guard().getByRole("button", { name: "放弃修改并继续", exact: true }).click();
+  await guard().getByRole("button", { name: "放弃修改并退出", exact: true }).click();
   await exited();
   assert.equal(await readFile(config, "utf8"), savedConfig);
   checks.push("discard-and-quit exits the GUI without changing the saved configuration");

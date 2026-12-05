@@ -46,6 +46,7 @@ const nativeMessages = {
   "common.back": { "zh-CN": "返回", en: "Back" },
   "common.quit": { "zh-CN": "退出", en: "Quit" },
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
+  "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
   "host.keepAndQuit": { "zh-CN": "让任务继续运行并退出", en: "Keep tasks running and quit" },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
   "host.stopMenu": { "zh-CN": "停止所有项目的任务…", en: "Stop work in all projects…" },

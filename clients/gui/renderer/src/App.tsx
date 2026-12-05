@@ -2,6 +2,7 @@ import { AppProviders, WorkbenchProviders } from "./app-shell/WorkbenchProviders
 import React, { useEffect, useSyncExternalStore } from "react";
 import { WorkSurface, WorkbenchShell } from "./app-shell/WorkbenchShell.js";
 import { BackendStatusNotice } from "./BackendStatusNotice.js";
+import { useIsQuitting } from "./QuitProgressDialog.js";
 import { BugReportDialog } from "./BugReportDialog.js";
 import { Button } from "./components/ui/button.js";
 import { sending, subscribeSending } from "./Composer.js";
@@ -154,6 +155,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     (message) => setError(message),
   );
   useEffect(() => session.subscribe(), [services]);
+  const isQuitting = useIsQuitting();
   const recovery = useRecoveryNotices(services, snapshot, restorationOwner);
   const { setError, action } = recovery;
   const appearance = useWorkbenchAppearance(services, setError);
@@ -543,7 +545,7 @@ function AppContent({ services }: { services: PlatformServices }) {
           ready={initialReleased && !projectFailureReady}
           onReport={() => setRecallBugReportOpen(true)}
         />
-        {!session.readOnly && (
+        {!session.readOnly && !isQuitting && (
           <BackendStatusNotice
             summary={snapshot.serviceSummary}
             connection={snapshot.connection}

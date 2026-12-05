@@ -233,6 +233,14 @@
     "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
   },
   {
+    "script": "test:lifecycle-cuj",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["lifecycle", "draft", "desktop", "conversation"],
+    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git"],
+    "notes": "Isolated full-lifecycle Electron CUJ regression (cold start -> conversation -> sticky provider save -> quit draft guard -> streaming quit progress without alarm overlap -> delayed startup mid-boot quit)."
+  },
+  {
     "script": "test:host-quit",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

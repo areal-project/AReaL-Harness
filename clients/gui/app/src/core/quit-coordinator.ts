@@ -509,7 +509,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         const message = error instanceof Error ? error.message : String(error);
         void options.dialog.showMessageBox({
           type: "warning",
-          message: nativeText("gui.startupFailed"),
+          message: nativeText("quit.failed"),
           detail: message,
         });
       }

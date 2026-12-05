@@ -913,3 +913,27 @@ test("late preview subscribe from old frame cannot revoke new frame subscription
     "new frame must still receive preview updates after late old-frame rejection",
   );
 });
+
+test("handleBeforeQuit failure with unresponsive renderer shows quit.failed instead of startupFailed", async () => {
+  setNativeLocale("zh-CN");
+  const { coordinator, dialogs } = quitFixture({
+    alive: false,
+    responsive: false,
+    immediateReady: true,
+    assertIdleBeforeDialog: false,
+    confirmHostQuit: async () => {
+      throw new Error("QUIT_BOOM");
+    },
+  });
+  let prevented = false;
+  coordinator.handleBeforeQuit({
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].message, "退出 AReaL Harness 时出错");
+  assert.equal(dialogs[0].detail, "QUIT_BOOM");
+});

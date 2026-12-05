@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { PlatformServices, QuitProgress, SnapShotServices } from "../services.js";
 import { ProjectChooserProvider } from "../ProjectPathDialog.js";
 import { PlatformReadProvider } from "../PlatformReadContext.js";
-import { QuitProgressDialog } from "../QuitProgressDialog.js";
+import { QuitProgressDialog, QuitProgressProvider } from "../QuitProgressDialog.js";
 import { UnsavedChangesProvider } from "../settings/UnsavedChanges.js";
 import { OpenSettingsContext } from "../settings/openSettingsContext.js";
 import { SnapShotProvider } from "../snapshots/SnapShotCoordinator.js";
@@ -76,10 +76,12 @@ export function AppProviders({
       conversationSubmitReadOnly={(flags & 8) !== 0}
       conversationCreateReadOnly={(flags & 16) !== 0}
     >
-      <UnsavedChangesProvider>
-        <ProjectChooserProvider services={services}>{children}</ProjectChooserProvider>
-        <QuitProgressDialog progress={quitProgress} />
-      </UnsavedChangesProvider>
+      <QuitProgressProvider quitting={quitProgress.state === "quitting"}>
+        <UnsavedChangesProvider>
+          <ProjectChooserProvider services={services}>{children}</ProjectChooserProvider>
+          <QuitProgressDialog progress={quitProgress} />
+        </UnsavedChangesProvider>
+      </QuitProgressProvider>
     </PlatformReadProvider>
   );
 }

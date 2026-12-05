@@ -216,10 +216,14 @@
   white-space: normal;
 }
 .model-settings .provider-save-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--color-background);
   justify-content: flex-end;
   flex-wrap: wrap;
   border-top: var(--border-width-default) solid var(--color-border);
-  padding-top: var(--spacing-field);
+  padding-block: var(--spacing-field);
   margin-top: var(--spacing-section);
 }
 .model-settings .provider-save-actions > span {

@@ -60,6 +60,7 @@
     "test:desktop-exit": "node scripts/desktop-exit-smoke.mjs",
     "test:quit-draft": "node scripts/quit-draft-smoke.mjs",
     "test:quit-progress": "node scripts/quit-progress-smoke.mjs",
+    "test:lifecycle-cuj": "node scripts/lifecycle-cuj-smoke.mjs",
     "test:host-quit": "node scripts/gui-host-quit-smoke.mjs",
     "test:stop-reopen": "node scripts/gui-stop-reopen-smoke.mjs desktop && node scripts/gui-stop-reopen-smoke.mjs host",
     "test:crash-recovery": "node scripts/gui-crash-recovery-smoke.mjs",
