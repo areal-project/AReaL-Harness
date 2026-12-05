@@ -1,0 +1,44 @@
+.github/workflows/ci.yml
+  h_6273be3493c652 149-153,157,164-165,341-342
+.github/workflows/gui.yml
+  h_6273be3493c652 61,66,176-177,179,183-242,261-267,269-272,299,328-329,375,481-482,560,584-585,696-792,795-796,798,814-816,818-824,826-834,848,862,911-912,918,920,983-984,1008-1010,1014,1086,1284
+Makefile
+  h_6273be3493c652 21,113-116,167,188,192,209,257,261-263,300
+clients/gui/scripts/web-journeys.mjs
+  h_6273be3493c652 491-496,533-537
+core/engine/src/store.rs
+  h_6273be3493c652 342,355-365,415-419,470-480
+core/host/src/connection_catalog.rs
+  h_6273be3493c652 25-28
+core/host/src/gateway/interaction_tests.rs
+  h_6273be3493c652 2089-2097
+core/host/src/schedule_connection.rs
+  h_6273be3493c652 346
+docs/development/testing.en.md
+  h_6273be3493c652 105,245,247
+docs/development/testing.md
+  h_6273be3493c652 103,261,263
+examples/desktop-api/cli.mjs
+  h_6273be3493c652 27
+examples/desktop-api/skills.mjs
+  h_6273be3493c652 173
+scripts/ci-preflight.py
+  h_6273be3493c652 132-139,141
+scripts/ci-scope.py
+  h_6273be3493c652 72,77,99,104-105,176,182,188-192,208-209,211-217,219-220,223-225,228,230,605,610,662,684-690,700-708,738-748,898-905,924-955,957,963,1058,1201,1204-1207,1209,1212-1254
+scripts/ci-timing.py
+  h_6273be3493c652 98-106
+scripts/tests/test_ci_contracts.py
+  h_6273be3493c652 198-199,572,713-719,757-789,793,822-841,886,891,1110,1112,1114,1119-1128,1132,1140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c925507049ad72e1292796a61283bed19a478ba1",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
