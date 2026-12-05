@@ -1,0 +1,24 @@
+.github/workflows/ci.yml
+  h_6273be3493c652 337-339
+.github/workflows/gui.yml
+  h_6273be3493c652 1086
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  h_6273be3493c652 574-649
+clients/gui/app/src/core/window-controller.ts
+  h_6273be3493c652 164-165,522
+clients/gui/scripts/service-reopen-smoke.mjs
+  h_6273be3493c652 763,765,781-783,785-796,798
+scripts/ci-scope.py
+  h_6273be3493c652 211-221,223,225,1058
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "da56cfba7ec2cc8581aed7dbc3b763630e9717c3",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
