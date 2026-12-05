@@ -204,6 +204,26 @@ describe("Composer reading intent across unknown boundaries", () => {
     expect(suppressed.action).not.toHaveBeenCalled();
     readingViews.delete(suppressed.owner);
   });
+  it("keeps the editable draft after a definitive activation block", async () => {
+    const f = fixture(false, false, false, false, false, true);
+    const text = "continue after unlocking";
+    localStorage.setItem(f.key, text);
+    f.action.mockRejectedValue(
+      Object.assign(Error("activation blocked"), {
+        code: "ACTIVATION_BLOCKED",
+        causeCode: "storageLocked",
+      }),
+    );
+    await observed.submit!(text);
+    await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+    f.render();
+    expect(localStorage.getItem(f.key)).toBe(text);
+    expect(localStorage.getItem(`${f.key}:pending`)).toBeNull();
+    expect(observed.composer?.disabled).toBe(false);
+    expect(observed.composer?.submitDisabled).toBe(false);
+    readingViews.delete(f.owner);
+  });
   it("allows drafting and submitting from persisted history without claiming a live connection", async () => {
     const f = fixture(false, false, false, false, false, true);
     expect(observed.composer?.disabled).toBe(false);

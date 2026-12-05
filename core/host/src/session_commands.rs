@@ -103,6 +103,10 @@ pub(super) async fn ensure_project(host: &Rc<Host>, id: &str) -> Result<()> {
             "CORE_STOPPED",
             "项目已停止，请明确恢复调度",
         )),
+        super::ActivationOutcome::Blocked {
+            error_code: Some(code),
+            ..
+        } => Err(crate::wire::error(code, code)),
         super::ActivationOutcome::Pending { .. } | super::ActivationOutcome::Blocked { .. } => {
             bail!("RESOURCE_UNAVAILABLE")
         }
@@ -528,7 +532,6 @@ pub(super) async fn execute(
     request: &Value,
 ) -> Result<Value> {
     match command {
-        "connect" => connect(host, source, request).await,
         "fork" => fork(host, source, request).await,
         "editMessage" => edit_message(host, source, request).await,
         "continue" => continue_turn(host, source, request).await,
@@ -542,7 +545,12 @@ pub(super) async fn execute(
     }
 }
 
-async fn connect(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
+pub(super) async fn connect(
+    host: &Rc<Host>,
+    source: &str,
+    request: &Value,
+    activation_errors: bool,
+) -> Result<Value> {
     let object = request.as_object().context("INVALID_PARAMS")?;
     ensure_allowed_keys(object, &["projectId", "threadId", "resumeScheduling"])?;
     optional_identifier(request.get("threadId"))?;
@@ -559,50 +567,7 @@ async fn connect(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     if !resume {
         let outcome = host.activate_project_normal(id, deadline).await?;
-        let response = match outcome {
-            super::ActivationOutcome::Ready {
-                service_generation,
-                activation_id,
-            } => {
-                let mut result = json!({
-                    "projectId": id,
-                    "state": "ready",
-                    "serviceGeneration": service_generation,
-                });
-                if let Some(activation) = activation_id {
-                    result["activationId"] = json!(activation);
-                }
-                result
-            }
-            super::ActivationOutcome::Pending {
-                activation_id,
-                reason,
-            } => {
-                let mut result = json!({
-                    "projectId": id,
-                    "state": "pending",
-                    "reason": reason,
-                });
-                if let Some(activation) = activation_id {
-                    result["activationId"] = json!(activation);
-                }
-                result
-            }
-            super::ActivationOutcome::Blocked {
-                activation_id,
-                reason,
-            } => {
-                let mut result = json!({
-                    "projectId": id,
-                    "state": "blocked",
-                    "reason": reason,
-                });
-                if let Some(activation) = activation_id {
-                    result["activationId"] = json!(activation);
-                }
-                result
-            }
-        };
+        let response = outcome.response(id, activation_errors);
         if response["state"] == "blocked" && response["reason"] == "explicitlyStopped" {
             return Err(crate::wire::error(
                 "CORE_STOPPED",
@@ -612,17 +577,23 @@ async fn connect(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
         return Ok(response);
     }
     if let Some((original, finished, admitted)) = host.wait_live_ensure_if_any(id, deadline).await?
-        && !finished
     {
-        let mut response = json!({
-            "projectId": id,
-            "state": "pending",
-            "reason": "activationIncomplete",
-        });
-        if admitted {
-            response["activationId"] = json!(original);
+        if !finished {
+            return Ok(super::ActivationOutcome::Pending {
+                activation_id: admitted.then_some(original),
+                reason: "activationIncomplete",
+            }
+            .response(id, activation_errors));
         }
-        return Ok(response);
+        // 复用刚刚等到的启动回执；只有显式停止仍生效时才需要另行恢复调度。
+        if !host.schedules.suppressed(id)
+            && let Some(record) = host.receipt(&original)?
+        {
+            return Ok(host
+                .finish_activation_receipt(id, &original, &record.receipt, deadline)
+                .await?
+                .response(id, activation_errors));
+        }
     }
     // 未决启动只核对原回执；显式恢复也不能越过原启动另发一次。
     for path in storage::json_records(&host.home.join("host/operations"), false)? {
@@ -636,84 +607,42 @@ async fn connect(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
                 .reconcile(original)
                 .await?
                 .context("RESOURCE_UNAVAILABLE")?;
-            if receipt["state"] == "completed"
-                && !host.schedules.suppressed(id)
-                && let Some(generation) = host.ready_generation(id)
-            {
-                let connected = host
-                    .schedules
-                    .connections
-                    .ready_until(host, id, &generation, deadline)
-                    .await;
-                if connected.is_ok()
-                    && !host.schedules.suppressed(id)
-                    && host.ready_generation(id).as_deref() == Some(generation.as_str())
-                {
-                    return Ok(
-                        json!({"projectId":id,"state":"ready","activationId":original,"serviceGeneration":generation}),
-                    );
+            if !super::ReceiptState::settled(super::ReceiptState::of(&receipt)) {
+                return Ok(super::ActivationOutcome::Pending {
+                    activation_id: Some(original.to_owned()),
+                    reason: "activationIncomplete",
                 }
-                return Ok(json!({
-                    "projectId": id,
-                    "state": if host.schedules.suppressed(id) { "blocked" } else { "pending" },
-                    "activationId": original,
-                    "reason": if host.schedules.suppressed(id) { "explicitlyStopped" } else { "activationIncomplete" },
-                }));
+                .response(id, activation_errors));
             }
-            if matches!(receipt["state"].as_str(), Some("completed" | "blocked")) {
-                return Ok(
-                    json!({"projectId":id,"state":"blocked","activationId":original,"reason":if host.schedules.suppressed(id) { "explicitlyStopped" } else { "activationIncomplete" }}),
-                );
-            }
-            return Ok(
-                json!({"projectId":id,"state":"pending","activationId":original,"reason":"activationIncomplete"}),
-            );
+            return Ok(host
+                .finish_activation_receipt(id, original, &receipt, deadline)
+                .await?
+                .response(id, activation_errors));
         }
     }
     let original = uuid::Uuid::new_v4().to_string();
     let result = host
-        .ensure(Ensure {
-            request_id: original.clone(),
-            expected_generation: host.identity.generation.clone(),
-            project_id: id.clone(),
-            no_auto_restart: false,
-            resume_scheduling: true,
-            launch_inputs: None,
-            credentials: BTreeMap::new(),
-        })
+        .ensure_cause(
+            Ensure {
+                request_id: original.clone(),
+                expected_generation: host.identity.generation.clone(),
+                project_id: id.clone(),
+                no_auto_restart: false,
+                resume_scheduling: true,
+                launch_inputs: None,
+                credentials: BTreeMap::new(),
+            },
+            false,
+        )
         .await;
-    if let Some(record) = host.receipt(&original)?
-        && record.receipt["state"] != "completed"
-    {
-        return Ok(
-            json!({"projectId":id,"state":if record.settled() { "blocked" } else { "pending" },"activationId":original,"reason":"activationIncomplete"}),
-        );
+    if let Some(record) = host.receipt(&original)? {
+        return Ok(host
+            .finish_activation_receipt(id, &original, &record.receipt, deadline)
+            .await?
+            .response(id, activation_errors));
     }
     result?;
-    if let Some(generation) = host.ready_generation(id) {
-        let connected = host
-            .schedules
-            .connections
-            .ready_until(host, id, &generation, deadline)
-            .await;
-        if connected.is_ok()
-            && !host.schedules.suppressed(id)
-            && host.ready_generation(id).as_deref() == Some(generation.as_str())
-        {
-            return Ok(json!({
-                "projectId": id,
-                "state": "ready",
-                "activationId": original,
-                "serviceGeneration": generation,
-            }));
-        }
-    }
-    Ok(json!({
-        "projectId": id,
-        "state": if host.schedules.suppressed(id) { "blocked" } else { "pending" },
-        "activationId": original,
-        "reason": if host.schedules.suppressed(id) { "explicitlyStopped" } else { "activationIncomplete" },
-    }))
+    bail!("RESOURCE_UNAVAILABLE")
 }
 
 async fn fork(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {

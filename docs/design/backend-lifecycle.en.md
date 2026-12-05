@@ -15,6 +15,8 @@ Host is the only client entry and owns project registration, activation, and cro
 3. Allow project hibernation after fifteen continuous idle minutes. Core atomically confirms idleness; Host settles the stop receipt against the original generation. Hibernation preserves user scheduling intent. Future schedules retain only Host, which wakes Core ahead of the published next occurrence; Core retains trigger admission and deduplication. An armed release reclaims idle projects immediately when no other clients or in-flight writes remain. GUI exit must not stop another client's resources or in-flight work. Host may exit without background demand; explicit stop differs from automatic hibernation.
 4. Move workbench methods, consumers, and persistent responsibilities to existing Host/Core owners, deleting each old implementation after its callers switch. Native capabilities stay in Main. Workbench retirement is incomplete while supported domains still depend on it.
 
+While an upgrade is deferred as `busy`, the GUI checks whole-Host activity every 30 seconds. Once every project is confirmed idle, it requests an `ifIdle` handoff bound to the original Host and generation. A busy refusal resumes observation. An unresolved or failed handoff requires explicit review.
+
 ## Persisted state and invariants map
 
 Before editing `clients/gui/packages/client/node/desktop-upgrade.cjs`, `clients/gui/app/src/core/service-client.cjs`, `clients/gui/app/src/core/service-control.cjs`, or `core/host/src/service_run.rs`, check ownership, lock order, and cross-language anchors below:

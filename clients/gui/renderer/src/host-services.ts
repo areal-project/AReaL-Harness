@@ -1,3 +1,4 @@
+import { blockedActivationMessage } from "./recoveryPresentation.js";
 import { refreshTaskDirectory, type TaskDirectoryState } from "./host-task-directory.js";
 import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
 import {
@@ -743,22 +744,34 @@ export function createHostReadServices(
       : await client.query("project.activate", projectId, {});
     if (!object(activation) || activation.projectId !== projectId)
       throw new Error("Invalid project activation response");
-    if (activation.state !== "ready")
+    if (activation.state !== "ready") {
+      const causeCode =
+        activation.state === "blocked" &&
+        activation.reason !== "explicitlyStopped" &&
+        object(activation.error) &&
+        typeof activation.error.code === "string"
+          ? activation.error.code
+          : undefined;
       throw Object.assign(
         new Error(
           activation.reason === "explicitlyStopped"
             ? "项目已停止，请先恢复项目。"
-            : intent === "submit"
-              ? "项目启动尚未完成，消息尚未提交，草稿已保留。"
-              : "项目仍在启动中，请稍后重试。",
+            : activation.state === "blocked"
+              ? blockedActivationMessage(causeCode, intent)
+              : intent === "submit"
+                ? "项目启动尚未完成，消息尚未提交，草稿已保留。"
+                : "项目仍在启动中，请稍后重试。",
         ),
         {
           code: activation.state === "pending" ? "ACTIVATION_PENDING" : "ACTIVATION_BLOCKED",
+          causeCode,
+          activationIntent: intent,
           activationState: activation.state,
           activationReason: activation.reason,
           activationId: activation.activationId,
         },
       );
+    }
     return activation;
   }
   const writes: NonNullable<PlatformServices["writes"]> = {

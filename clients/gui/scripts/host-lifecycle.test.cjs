@@ -2268,6 +2268,111 @@ test("synchronous pre-admission host.stop refusal cleans up only the refused ref
   );
 });
 
+test("busy deferred update waits for confirmed idle and shares the handoff with a manual update", async (t) => {
+  const { backend, hostId, generation } = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  backend.verifiedDesktopHost = { hostId, generation };
+  backend.status.connected = true;
+  const busy = { state: "pending", kind: "busy" };
+  backend.backendUpdate = busy;
+  backend.readControl = async () => null;
+  let activeGoals = 1;
+  backend.readHostActivity = async () => ({
+    complete: true,
+    totalActiveTasks: 0,
+    projects: [
+      {
+        state: "observed",
+        idleAllowed: true,
+        activeTasks: 0,
+        activeTurns: 0,
+        activeGoals,
+        pendingQueueItems: 0,
+      },
+    ],
+  });
+  let attempts = 0;
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  backend.initialize = async ({ upgradeOptions }) => {
+    attempts++;
+    assert.equal(upgradeOptions.strategy, "ifIdle");
+    assert.deepEqual(upgradeOptions.expectedTarget, { hostId, generation });
+    if (attempts === 1) {
+      assert.equal(await upgradeOptions.confirmActiveTasks(), false);
+      throw Object.assign(new Error("busy"), { code: "DESKTOP_HANDOFF_CANCELED" });
+    }
+    entered.resolve();
+    await finish.promise;
+  };
+  const tick = async () => {
+    t.mock.timers.tick(30_000);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  backend.scheduleIdleUpdate();
+  await tick();
+  assert.equal(attempts, 0);
+  activeGoals = 0;
+  await tick();
+  assert.equal(attempts, 1);
+  assert.equal(backend.backendUpdate, busy);
+  await tick();
+  await entered.promise;
+  const manual = backend.applyUpdate();
+  await assert.rejects(backend.requestHostStop({ strategy: "cancel" }), {
+    code: "LIFECYCLE_BLOCKED",
+  });
+  finish.resolve();
+  await manual;
+  assert.equal(attempts, 2);
+  assert.equal(backend.backendUpdate, undefined);
+  assert.equal(backend.idleUpdateTimer, undefined);
+});
+
+test("unresolved handoffs stay passive and an uncertain automatic handoff stops retrying", async (t) => {
+  const { backend, hostId, generation } = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  backend.status.connected = true;
+  backend.verifiedDesktopHost = { hostId, generation };
+  backend.readControl = async () => null;
+  backend.backendUpdate = { state: "pending", kind: "unresolved" };
+  backend.scheduleIdleUpdate();
+  assert.equal(backend.idleUpdateTimer, undefined);
+  let attempts = 0;
+  backend.readHostActivity = async () => ({ complete: true, totalActiveTasks: 0, projects: [] });
+  backend.initialize = async () => {
+    attempts++;
+    throw Object.assign(new Error("check original"), { code: "LIFECYCLE_INCOMPLETE" });
+  };
+  backend.backendUpdate = { state: "pending", kind: "busy" };
+  backend.scheduleIdleUpdate();
+  t.mock.timers.tick(30_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(backend.backendUpdate, { state: "failed", message: "check original" });
+  assert.equal(backend.idleUpdateTimer, undefined);
+  assert.equal(backend.reconnectBlocked, true);
+  t.mock.timers.tick(90_000);
+  assert.equal(attempts, 1);
+});
+
+test("shutdown during the idle probe prevents a late automatic handoff", async (t) => {
+  const { backend, hostId, generation } = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  backend.status.connected = true;
+  backend.verifiedDesktopHost = { hostId, generation };
+  backend.backendUpdate = { state: "pending", kind: "busy" };
+  const probe = Promise.withResolvers();
+  backend.readHostActivity = () => probe.promise;
+  backend.applyUpdate = t.mock.fn();
+  backend.scheduleIdleUpdate();
+  t.mock.timers.tick(30_000);
+  await backend.shutdown();
+  probe.resolve({ complete: true, totalActiveTasks: 0, projects: [] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(backend.applyUpdate.mock.callCount(), 0);
+  assert.equal(backend.idleUpdateTimer, undefined);
+});
+
 test("manual update confirmation delegates to handoff and preserves the current attachment on cancellation", async (t) => {
   const f = await fixture(t);
   f.backend.status.connected = true;
@@ -2427,6 +2532,9 @@ test("deferred startup uses read-only attachExisting without running source init
     { step: "shell" },
     { step: "complete" },
   ]);
+  assert.ok(f.backend.idleUpdateTimer);
+  await f.backend.shutdown();
+  assert.equal(f.backend.idleUpdateTimer, undefined);
   assert.deepEqual(f.backend.backendUpdate, {
     state: "pending",
     kind: "busy",

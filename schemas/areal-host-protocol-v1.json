@@ -12143,7 +12143,8 @@
             "enum": [
               "gui-read-v1",
               "gui-write-v1",
-              "sessionOpenAutoV1"
+              "sessionOpenAutoV1",
+              "activationErrorV1"
             ]
           }
         },
@@ -13654,7 +13655,8 @@
               "gui-read-v1",
               "gui-write-v1",
               "persistedHistoryV1",
-              "sessionOpenAutoV1"
+              "sessionOpenAutoV1",
+              "activationErrorV1"
             ]
           }
         },
@@ -49118,6 +49120,24 @@
             "explicitlyStopped",
             "activationIncomplete"
           ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "credentialHostRestartRequired",
+                "storageLocked",
+                "storageAuthorizationRequired",
+                "migrationBlocked"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

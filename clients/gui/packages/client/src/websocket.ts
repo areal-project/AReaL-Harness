@@ -221,8 +221,14 @@ export async function connectWebSocket(
       void request("hello", {
         protocolVersions: [1],
         capabilities: options.writes
-          ? ["gui-read-v1", "gui-write-v1", "persistedHistoryV1", "sessionOpenAutoV1"]
-          : ["gui-read-v1", "persistedHistoryV1", "sessionOpenAutoV1"],
+          ? [
+              "gui-read-v1",
+              "gui-write-v1",
+              "persistedHistoryV1",
+              "sessionOpenAutoV1",
+              "activationErrorV1",
+            ]
+          : ["gui-read-v1", "persistedHistoryV1", "sessionOpenAutoV1", "activationErrorV1"],
         ticket,
         expectedGeneration: generation,
       } satisfies LoopbackHelloParams)

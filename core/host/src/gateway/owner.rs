@@ -53,6 +53,9 @@ impl LocalSession {
             host, connection, device, token_key,
         )?))
     }
+    pub(crate) fn set_activation_errors(&mut self, enabled: bool) {
+        self.0.activation_errors = enabled;
+    }
     pub(crate) async fn request(&mut self, request: &Value) -> Result<Value> {
         self.0.local_request(request).await
     }

@@ -874,6 +874,11 @@ it("explicitly resumes an empty project without adding an empty thread identity"
 it.each([
   { code: "ACTIVATION_PENDING", expectedError: false },
   { code: "ACTIVATION_BLOCKED", expectedError: false },
+  {
+    code: "ACTIVATION_BLOCKED",
+    failureFields: { causeCode: "credentialHostRestartRequired" },
+    expectedError: false,
+  },
   { code: "ACTIVATION_PENDING", failureFields: { submissionUnknown: true }, expectedError: true },
   {
     code: "ACTIVATION_BLOCKED",

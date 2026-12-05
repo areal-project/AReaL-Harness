@@ -267,6 +267,7 @@ pub(crate) struct Session {
     gui_read: bool,
     gui_write: bool,
     session_open_auto: bool,
+    pub(super) activation_errors: bool,
     local: bool,
     browser_device: Option<String>,
     uploads: uploads::Uploads,
@@ -538,6 +539,11 @@ impl Session {
         slot.pending = false;
         let mut token_key = [0; 32];
         std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut token_key)?;
+        let offered = |name: &str| {
+            hello["capabilities"]
+                .as_array()
+                .is_some_and(|caps| caps.iter().any(|cap| cap == name))
+        };
         let mut session = Self {
             host,
             peer,
@@ -548,30 +554,10 @@ impl Session {
             token_key,
             viewer: None,
             shell: None,
-            gui_read: hello["capabilities"]
-                .as_array()
-                .is_some_and(|capabilities| {
-                    capabilities
-                        .iter()
-                        .any(|capability| capability == "gui-read-v1")
-                }),
-            gui_write: hello["capabilities"]
-                .as_array()
-                .is_some_and(|capabilities| {
-                    capabilities
-                        .iter()
-                        .any(|capability| capability == "gui-write-v1")
-                }),
-            session_open_auto: hello["capabilities"]
-                .as_array()
-                .is_some_and(|capabilities| {
-                    capabilities
-                        .iter()
-                        .any(|capability| capability == "gui-read-v1")
-                        && capabilities
-                            .iter()
-                            .any(|capability| capability == "sessionOpenAutoV1")
-                }),
+            gui_read: offered("gui-read-v1"),
+            gui_write: offered("gui-write-v1"),
+            session_open_auto: offered("gui-read-v1") && offered("sessionOpenAutoV1"),
+            activation_errors: offered("gui-read-v1") && offered("activationErrorV1"),
             local: false,
             browser_device: None,
             uploads: Default::default(),
@@ -1001,6 +987,9 @@ impl Session {
             if self.session_open_auto {
                 negotiated.push("sessionOpenAutoV1");
             }
+            if self.activation_errors {
+                negotiated.push("activationErrorV1");
+            }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
             value["hostGeneration"] = json!(self.host.identity.generation);
@@ -1052,6 +1041,7 @@ impl Session {
             gui_read: true,
             gui_write: true,
             session_open_auto: true,
+            activation_errors: false,
             local: true,
             browser_device: None,
             uploads: Default::default(),
@@ -1591,8 +1581,14 @@ impl Session {
                 if let Some(capability) = workbench_route::desktop_command_capability(params) {
                     self.authorize(None, capability)?;
                 }
-                return workbench_route::desktop_command(host, peer, &self.connection, request)
-                    .await;
+                return workbench_route::desktop_command_negotiated(
+                    host,
+                    peer,
+                    &self.connection,
+                    request,
+                    self.activation_errors,
+                )
+                .await;
             }
             if crate::server::bots::METHODS.contains(&method) {
                 return Box::pin(crate::server::bots::gateway(host, method, request)).await;

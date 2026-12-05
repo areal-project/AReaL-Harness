@@ -612,6 +612,8 @@ describe("Host renderer read authority", () => {
     true,
     "leave",
     "pending",
+    "blocked",
+    "blocked-old",
     "desktop",
     "desktop-leave",
     "desktop-unavailable",
@@ -685,6 +687,15 @@ describe("Host renderer read authority", () => {
               if (method === "project.activate") {
                 events.push(method);
                 expect(params).toEqual({});
+                if (backgroundRefresh === "blocked" || backgroundRefresh === "blocked-old")
+                  return {
+                    projectId: "canonical",
+                    state: "blocked",
+                    reason: "activationIncomplete",
+                    ...(backgroundRefresh === "blocked"
+                      ? { error: { code: "storageLocked" } }
+                      : {}),
+                  };
                 if (backgroundRefresh === "pending")
                   return {
                     projectId: "canonical",
@@ -794,6 +805,18 @@ describe("Host renderer read authority", () => {
             expect(desktopListeners.size).toBe(1);
             return;
           }
+        }
+        if (backgroundRefresh === "blocked" || backgroundRefresh === "blocked-old") {
+          await expect(submitted).rejects.toMatchObject({
+            code: "ACTIVATION_BLOCKED",
+            causeCode: backgroundRefresh === "blocked" ? "storageLocked" : undefined,
+            message:
+              backgroundRefresh === "blocked"
+                ? "本地凭据存储已锁定，请解锁钥匙串后重试。"
+                : "项目暂时无法启动，消息尚未提交，草稿已保留。",
+          });
+          expect(events).toEqual(["project.activate"]);
+          return;
         }
         if (backgroundRefresh === "pending") {
           const error = await submitted.catch((error: unknown) => error);
@@ -3166,6 +3189,7 @@ it("uses the native attachment identity and Host state as the execution authorit
 it.each([false, true])(
   "connects a foreground project through native Host (resume=%s)",
   async (resumeScheduling) => {
+    let blockedAttempts = 2;
     const page = new EventTarget();
     vi.stubGlobal("window", page);
     let phase = "stopped";
@@ -3199,6 +3223,15 @@ it.each([false, true])(
           },
           async write(method, params, context) {
             expect(method).toBe(resumeScheduling ? "desktop.command" : "project.activate");
+            if (blockedAttempts > 0) {
+              blockedAttempts--;
+              return {
+                projectId: "canonical",
+                state: "blocked",
+                reason: "activationIncomplete",
+                ...(blockedAttempts ? { error: { code: "storageLocked" } } : {}),
+              };
+            }
             activated.push({ params, context });
             phase = "ready";
             return { projectId: "canonical", state: "ready", serviceGeneration: "core-gen" };
@@ -3209,6 +3242,19 @@ it.each([false, true])(
     const services = createHostReadServices(undefined, options(factory));
     try {
       await until(services);
+      const connectRequest = {
+        projectId: "alias",
+        ...(resumeScheduling ? { resumeScheduling: true } : {}),
+      };
+      await expect(call(services, "connect", connectRequest)).rejects.toMatchObject({
+        code: "ACTIVATION_BLOCKED",
+        causeCode: "storageLocked",
+        message: "本地凭据存储已锁定，请解锁钥匙串后重试。",
+      });
+      await expect(call(services, "connect", connectRequest)).rejects.toMatchObject({
+        code: "ACTIVATION_BLOCKED",
+        message: "项目暂时无法启动，请重试或查看详情。",
+      });
       const result = await call(services, "connect", {
         projectId: "alias",
         ...(resumeScheduling ? { resumeScheduling: true } : {}),

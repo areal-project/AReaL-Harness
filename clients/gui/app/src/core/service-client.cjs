@@ -103,6 +103,8 @@ class SharedCoreBackend {
     this.lifecycleError = undefined;
     /** @type {{state:'applying'|'pending'|'failed',kind?:'busy'|'unresolved',message?:string}|undefined} */
     this.backendUpdate = undefined;
+    /** @type {NodeJS.Timeout|undefined} */
+    this.idleUpdateTimer = undefined;
     /** @type {Promise<unknown>|undefined} */
     this.updateInFlight = undefined;
     /** @type {Promise<void>|undefined} */
@@ -480,6 +482,7 @@ class SharedCoreBackend {
     return (
       !this.disposed &&
       !this.reconnectBlocked &&
+      !this.updateInFlight &&
       !this.hostReferences.size &&
       !this.status.connected &&
       !this.serviceExited &&
@@ -838,10 +841,11 @@ class SharedCoreBackend {
       this.backendUpdate = completeUpgrade.deferred
         ? {
             state: "pending",
-            kind: completeUpgrade.kind ?? "busy",
+            kind: completeUpgrade.kind ?? "unresolved",
             message: completeUpgrade.reason || "已连接当前后台，新版后台可在空闲或手动更新时生效。",
           }
         : undefined;
+      this.scheduleIdleUpdate();
     } catch (error) {
       if (record(error) && error.code === "DESKTOP_HANDOFF_CANCELED") throw error;
       this.closeNativeBrowser();
@@ -1345,8 +1349,8 @@ class SharedCoreBackend {
   }
   /** @param {{strategy:'ifIdle'|'cancel',requestId?:string,expectedTarget?:{home:string,hostId:string,generation:string}}} options @returns {Promise<HostLifecycleResult>} */
   async requestHostStop({ strategy, requestId, expectedTarget }) {
-    if (this.initializing || this.connecting)
-      throw Object.assign(new Error("后台连接仍在处理中，请完成后停止 Host"), {
+    if (this.initializing || this.connecting || this.updateInFlight)
+      throw Object.assign(new Error("后台连接或更新仍在处理中，请完成后停止 Host"), {
         code: "LIFECYCLE_BLOCKED",
       });
     if (strategy !== "ifIdle" && strategy !== "cancel") throw new Error("Host 停止策略无效");
@@ -1615,8 +1619,38 @@ class SharedCoreBackend {
   assertLifecycleScope(name, request = {}) {
     return lifecycleControl.assertLifecycleScope.call(this, name, request);
   }
-  /** @param {{notify?:Notify}} [options] */
-  async applyUpdate({ notify } = {}) {
+  scheduleIdleUpdate() {
+    clearTimeout(this.idleUpdateTimer);
+    this.idleUpdateTimer = undefined;
+    const pending = this.backendUpdate;
+    const target = this.verifiedDesktopHost;
+    if (!target || this.disposed || pending?.state !== "pending" || pending.kind !== "busy") return;
+    this.idleUpdateTimer = setTimeout(async () => {
+      this.idleUpdateTimer = undefined;
+      const available = () =>
+        !this.disposed &&
+        this.backendUpdate === pending &&
+        this.verifiedDesktopHost === target &&
+        this.status.connected &&
+        !this.stoppedByUser &&
+        !this.updateInFlight &&
+        !this.hostStopInFlight &&
+        !this.connecting;
+      if (available()) {
+        const activity = await this.readHostActivity().catch(() => null);
+        if (available() && isIdleActivity(activity)) {
+          // Host 在原代际再次执行 ifIdle 准入。只有明确拒绝才继续等待空闲。
+          await this.applyUpdate({ idleTarget: target }).catch(() => {});
+          return;
+        }
+      }
+      if (this.backendUpdate === pending && this.verifiedDesktopHost === target)
+        this.scheduleIdleUpdate();
+    }, 30_000);
+    this.idleUpdateTimer.unref?.();
+  }
+  /** @param {{notify?:Notify,idleTarget?:{hostId:string,generation:string}}} [options] */
+  async applyUpdate({ notify, idleTarget } = {}) {
     if (this.updateInFlight) return this.updateInFlight;
     const previousUpdate = this.backendUpdate;
     const run = (async () => {
@@ -1628,6 +1662,18 @@ class SharedCoreBackend {
           });
         this.loadReferences(await this.readControl());
         this.assertDesktopAvailable();
+        if (
+          idleTarget &&
+          (this.disposed ||
+            this.verifiedDesktopHost !== idleTarget ||
+            [...this.hostReferences.keys()].some(
+              (id) => !isSettledHostRefusal(this.hostReceipts.get(id)),
+            ) ||
+            this.lifecycleReferences.size)
+        )
+          throw Object.assign(new Error("后台状态已变化，请核对原操作。"), {
+            code: "LIFECYCLE_INCOMPLETE",
+          });
         let result;
         // 优先核对既有 Host 停止引用，避免在同一代际发起并发停止。
         if (this.hostReferences.size) {
@@ -1659,19 +1705,26 @@ class SharedCoreBackend {
           this.onChange();
           try {
             await this.initialize({
-              upgradeOptions: {
-                allowDeferred: false,
-                confirmActiveTasks: async () => {
-                  if (!notify)
-                    throw Object.assign(new Error("更新后台需要确认"), {
-                      code: "LIFECYCLE_CONFIRMATION_REQUIRED",
-                    });
-                  return require("./host-quit.cjs").askHostStop(notify, {
-                    mode: "update",
-                    activity: await this.readHostActivity().catch(() => null),
-                  });
-                },
-              },
+              upgradeOptions: idleTarget
+                ? {
+                    strategy: "ifIdle",
+                    allowDeferred: false,
+                    expectedTarget: idleTarget,
+                    confirmActiveTasks: async () => false,
+                  }
+                : {
+                    allowDeferred: false,
+                    confirmActiveTasks: async () => {
+                      if (!notify)
+                        throw Object.assign(new Error("更新后台需要确认"), {
+                          code: "LIFECYCLE_CONFIRMATION_REQUIRED",
+                        });
+                      return require("./host-quit.cjs").askHostStop(notify, {
+                        mode: "update",
+                        activity: await this.readHostActivity().catch(() => null),
+                      });
+                    },
+                  },
             });
           } catch (error) {
             if (!record(error) || error.code !== "DESKTOP_HANDOFF_CANCELED") throw error;
@@ -1701,13 +1754,14 @@ class SharedCoreBackend {
         this.onChange();
         return result;
       } catch (error) {
-        this.reconnectBlocked = false;
+        this.reconnectBlocked = !!idleTarget;
         this.backendUpdate = { state: "failed", message: desktopError(error).message };
         this.reportLifecycleError(error);
         throw error;
       }
     })().finally(() => {
       this.updateInFlight = undefined;
+      this.scheduleIdleUpdate();
     });
     this.updateInFlight = run;
     return run;
@@ -1818,6 +1872,8 @@ class SharedCoreBackend {
   async shutdown() {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.disposed = true;
+    clearTimeout(this.idleUpdateTimer);
+    this.idleUpdateTimer = undefined;
     this.clearReconnect();
     return (this.shutdownPromise = (async () => {
       try {
@@ -1828,6 +1884,23 @@ class SharedCoreBackend {
       }
     })());
   }
+}
+/** @param {import('@areal/client/node').HostActivity|null} activity */
+function isIdleActivity(activity) {
+  return (
+    activity?.complete === true &&
+    activity.totalActiveTasks === 0 &&
+    Array.isArray(activity.projects) &&
+    activity.projects.every(
+      (project) =>
+        project.state === "observed" &&
+        project.idleAllowed === true &&
+        project.activeTasks === 0 &&
+        project.activeTurns === 0 &&
+        project.activeGoals === 0 &&
+        project.pendingQueueItems === 0,
+    )
+  );
 }
 /** @param {unknown} value @returns {value is Record<string,unknown>} */
 function record(value) {

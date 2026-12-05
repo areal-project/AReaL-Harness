@@ -566,6 +566,11 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             .capabilities
             .iter()
             .any(|capability| capability == "persistedHistoryV1");
+    let activation_errors = negotiated
+        && hello
+            .capabilities
+            .iter()
+            .any(|cap| cap == "activationErrorV1");
     let session_open_auto = negotiated
         && hello
             .capabilities
@@ -643,6 +648,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value4);
             }
+            if activation_errors {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value5);
+            }
             capabilities
         }),
         write_methods: None,
@@ -699,7 +708,9 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             // 读取分支也会等待共享锁；已进入的业务必须独立被轮询，断连仍取消本连接任务。
             command = Some(AbortOnDropHandle::new(tokio::task::spawn_local(
                 async move {
-                    let response = local_request(&host, &mut local, device.as_deref(), raw).await;
+                    let response =
+                        local_request(&host, &mut local, device.as_deref(), activation_errors, raw)
+                            .await;
                     (local, response)
                 },
             )));
@@ -809,7 +820,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                         ),
                                     };
                                     match local {
-                                        Ok(mut local) => local_request(&host, &mut local, device.as_deref(), raw).await,
+                                        Ok(mut local) => local_request(&host, &mut local, device.as_deref(), activation_errors, raw).await,
                                         Err(error) => json!({"version":VERSION,"id":id,"error":loopback_error_with_host(Some(&host), &raw, &error)}),
                                     }
                                 });
@@ -1141,8 +1152,10 @@ async fn local_request(
     host: &Host,
     local: &mut super::gateway_owner::LocalSession,
     device: Option<&str>,
+    activation_errors: bool,
     raw: Value,
 ) -> Value {
+    local.set_activation_errors(activation_errors);
     let result = async {
         ensure!(host.loopback.current(device), "FORBIDDEN");
         ensure!(

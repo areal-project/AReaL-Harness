@@ -15,6 +15,8 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 3. 空闲连续十五分钟后允许项目休眠。Core 原子确认空闲，Host 使用原项目代际及停止回执结算；休眠不改变用户的调度启停意图。未来定时任务只保留 Host，按 published 的下一次触发时间提前唤醒 Core；到期准入与去重仍由 Core 完成。退出需求登记后，无其他客户端或在途写入时立即回收空闲项目。其他客户端、桌面资源与在途操作不得被 GUI 退出误停。没有后台需求时允许 Host 退出；明确停止与自动休眠是不同意图。
 4. 按方法、消费者、持久职责逐项迁移工作台到现有 Host/Core owner，同一职责的调用方切换后删除旧实现。原生能力留在 Main。剩余领域仍被使用时不能宣称工作台已退役。
 
+GUI 因 `busy` 延后升级期间，每 30 秒核查一次全 Host 活动。所有项目确认空闲后，GUI 以原 Host 身份和代际发起 `ifIdle` 交接。再次忙碌时继续等待，交接未决或失败时转为人工核查。
+
 ## 持久状态与不变量速查
 
 修改 `clients/gui/packages/client/node/desktop-upgrade.cjs`、`clients/gui/app/src/core/service-client.cjs`、`clients/gui/app/src/core/service-control.cjs` 或 `core/host/src/service_run.rs` 前，先核对下表所有权、锁顺序与跨语言锚点：

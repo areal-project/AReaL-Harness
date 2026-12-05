@@ -574,6 +574,39 @@ async fn native_connect_keeps_explicit_stop_and_reconciles_unknown_activation() 
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn activation_routes_project_only_negotiated_blocked_causes_from_original_ensure() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let (host, source, server, close) = setup_archive_fixture(root.path(), |_, _| Some(json!({"result":{}}))).await;
+        let mut local = crate::server::gateway_owner::LocalSession::new(host.clone(), "fixture".into()).unwrap();
+        let original = uuid::Uuid::new_v4().to_string();
+        let live = host.install_live_ensure("project", &original).unwrap();
+        let deadline = tokio::time::Instant::now();
+        let timeout = host.activate_project_normal("project", deadline).await.unwrap().response("project", true);
+        assert_eq!(timeout, json!({"projectId":"project","state":"pending","reason":"activationIncomplete"}));
+        live.entry.done.send_replace(true);
+        let activate = json!({"id":"a","method":"project.activate","context":{"projectId":"project"},"params":{}});
+        let connect = json!({"id":"b","method":"desktop.command","params":{"sourceId":source,"command":"connect","request":{"projectId":TEST_PROJECT_ALIAS}}});
+        let mut resume = connect.clone();
+        resume["params"]["request"]["resumeScheduling"] = json!(true);
+        for code in ["credentialHostRestartRequired", "storageLocked", "storageAuthorizationRequired", "migrationBlocked", "privateFailure"] {
+            let receipt = json!({"requestId":original,"method":"project.ensure","projectId":"project","state":"blocked","error":{"code":code,"message":"/private/details"}});
+            storage::write(&crate::wire::operation_path(&host.home, &original), &json!({"digest":"original","receipt":receipt,"evidence":{}})).unwrap();
+            for negotiated in [false, true] {
+                local.set_activation_errors(negotiated);
+                let mut expected = json!({"projectId":"project","state":"blocked","activationId":original,"reason":"activationIncomplete"});
+                if negotiated && code != "privateFailure" { expected["error"] = json!({"code":code}); }
+                for request in [&activate, &connect, &resume] {
+                    assert_eq!(local.request(request).await.unwrap(), expected);
+                }
+            }
+        }
+        assert_eq!(storage::json_records(&host.home.join("host/operations"), false).unwrap().len(), 1);
+        close(); server.await.unwrap();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn explicit_native_resume_records_intent_and_original_failed_activation() {
     tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();

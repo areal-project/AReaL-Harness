@@ -150,3 +150,28 @@ test("a Host stop blocking an explicit request explains what to wait for", () =>
     "操作结果待确认。",
   );
 });
+
+test.each([
+  "credentialHostRestartRequired",
+  "storageLocked",
+  "storageAuthorizationRequired",
+  "migrationBlocked",
+] as const)("blocked activation presents %s without overriding unknown submission", (causeCode) => {
+  const failure = { code: "ACTIVATION_BLOCKED", causeCode, message: "private detail" };
+  const key =
+    causeCode === "migrationBlocked"
+      ? ("errors.MIGRATION_PENDING" as const)
+      : (`errors.${causeCode}` as const);
+  expect(recoveryMessage(failure, "view")).toBe(catalogs["zh-CN"][key]);
+  expect(recoveryMessage(failure, "operation", (id) => catalogs.en[id])).toBe(catalogs.en[key]);
+  expect(recoveryMessage({ ...failure, recovery: { kind: "queryOriginal" } }, "view")).toBe(
+    "操作结果待确认。",
+  );
+  for (const kind of ["admitted", "unconfirmed"] as const) {
+    expect(recoveryMessage({ ...failure, outcome: { kind, operation } }, "view")).toBe(
+      "操作结果待确认。",
+    );
+  }
+
+  expect(recoveryMessage({ ...failure, submissionUnknown: true })).toBe("操作结果待确认。");
+});

@@ -1,3 +1,4 @@
+import { currentTranslate } from "./errors/currentErrorText.js";
 import type { DesktopError } from "./services.js";
 import type { Data } from "./services.js";
 import { ERROR_CODES, errorCode, errorText, rawText } from "./errors/errorCopy.js";
@@ -7,6 +8,8 @@ export type RecoveryFailure = DesktopError & {
   activationState?: "pending" | "blocked";
   activationReason?: string;
   activationId?: string;
+  causeCode?: string;
+  activationIntent?: "connect" | "submit";
   stage?: string;
   detail?: string;
   diagnosticId?: string;
@@ -120,6 +123,23 @@ function reasonAndCode(failure: RecoveryFailure) {
   const reason = failure.reason ?? rawText(failure)?.match(/^([A-Z][A-Z_]+):/)?.[1] ?? "";
   return `${reason} ${failure.code ?? ""}`;
 }
+export function blockedActivationMessage(
+  causeCode: unknown,
+  intent: "connect" | "submit",
+  t: Translate = currentTranslate,
+) {
+  switch (causeCode) {
+    case "credentialHostRestartRequired":
+    case "storageLocked":
+    case "storageAuthorizationRequired":
+    case "migrationBlocked":
+      return errorText(t, { code: causeCode });
+    default:
+      return t(
+        intent === "submit" ? "errors.activationBlockedSubmit" : "errors.activationBlockedConnect",
+      );
+  }
+}
 /** 传入 t 时，已登记的错误码用错误文案表，未知错误不再原样显示后台文字。 */
 export function recoveryMessage(
   failure: RecoveryFailure,
@@ -127,8 +147,9 @@ export function recoveryMessage(
   t?: Translate,
 ) {
   if (
-    context === "operation" &&
+    (context === "operation" || failure.code === "ACTIVATION_BLOCKED") &&
     (failure.submissionUnknown ||
+      (failure.code === "ACTIVATION_BLOCKED" && failure.recovery?.kind === "queryOriginal") ||
       failure.outcome?.kind === "admitted" ||
       failure.outcome?.kind === "unconfirmed")
   )
@@ -146,6 +167,12 @@ export function recoveryMessage(
     return context === "view"
       ? "项目已手动停止，当前仅显示已保存记录。需要继续执行时请重新连接项目。"
       : "项目已停止，请先恢复项目。";
+  if (failure.code === "ACTIVATION_BLOCKED")
+    return blockedActivationMessage(
+      failure.causeCode,
+      failure.activationIntent ?? (context === "view" ? "connect" : "submit"),
+      t,
+    );
   if (failure.code === "ACTIVATION_PENDING")
     return context === "view"
       ? "项目仍在启动中，请稍后重试加载。"

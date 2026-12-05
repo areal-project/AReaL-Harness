@@ -1,4 +1,5 @@
 import { createIntl } from "react-intl";
+import type { Translate } from "../i18n/uiMessage.js";
 import { catalogs } from "../i18n/messages.js";
 import { presentError, type PresentedError } from "./errorCopy.js";
 
@@ -16,10 +17,12 @@ function currentIntl() {
   return intl;
 }
 
+export const currentTranslate: Translate = (id, values) =>
+  currentIntl().formatMessage({ id }, values);
+
 /** 组件外（服务、回调、没有 useI18n 的地方）按当前界面语言取错误摘要与详情。 */
 export function currentPresentedError(cause: unknown): PresentedError {
-  const current = currentIntl();
-  return presentError((id, values) => current.formatMessage({ id }, values), cause);
+  return presentError(currentTranslate, cause);
 }
 
 /** 组件外（服务、回调、没有 useI18n 的地方）按当前界面语言取错误文案。 */

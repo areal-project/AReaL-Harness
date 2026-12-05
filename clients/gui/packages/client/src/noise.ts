@@ -4,8 +4,8 @@ import type { HostClientOptions, ReadConnection, ReadTransport } from "./index.j
 /** 远程连接上 hello 要声明的能力；手机与远程网页用同一份界面时声明写。 */
 export function remoteCapabilities(writes?: boolean) {
   return writes
-    ? ["gui-read-v1", "gui-write-v1", "sessionOpenAutoV1"]
-    : ["gui-read-v1", "sessionOpenAutoV1"];
+    ? ["gui-read-v1", "gui-write-v1", "sessionOpenAutoV1", "activationErrorV1"]
+    : ["gui-read-v1", "sessionOpenAutoV1", "activationErrorV1"];
 }
 
 /**

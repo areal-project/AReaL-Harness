@@ -351,6 +351,14 @@ export const errorMessages = {
     "zh-CN": "钥匙串缺少解密本地凭据的主密钥，请恢复凭据或重新配置手机连接。",
     en: "The Keychain master key for encrypted credentials is missing. Restore the original key or reconfigure mobile access.",
   },
+  "errors.activationBlockedSubmit": {
+    "zh-CN": "项目暂时无法启动，消息尚未提交，草稿已保留。",
+    en: "The project couldn’t start. Your message hasn’t been submitted and your draft is saved.",
+  },
+  "errors.activationBlockedConnect": {
+    "zh-CN": "项目暂时无法启动，请重试或查看详情。",
+    en: "The project couldn’t start. Try again or view the details.",
+  },
   "errors.storageLocked": {
     "zh-CN": "本地凭据存储已锁定，请解锁钥匙串后重试。",
     en: "Credential storage is locked. Unlock your Keychain and try again.",

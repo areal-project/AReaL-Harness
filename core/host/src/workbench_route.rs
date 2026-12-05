@@ -812,6 +812,16 @@ pub(super) fn desktop_command<'a>(
     connection: &'a str,
     request: &'a Value,
 ) -> futures_util::future::LocalBoxFuture<'a, Result<Value>> {
+    desktop_command_negotiated(host, principal, connection, request, false)
+}
+
+pub(super) fn desktop_command_negotiated<'a>(
+    host: &'a Rc<Host>,
+    principal: &'a str,
+    connection: &'a str,
+    request: &'a Value,
+    activation_errors: bool,
+) -> futures_util::future::LocalBoxFuture<'a, Result<Value>> {
     // 多领域分发的 future 固定在堆上，避免每个调用方内联保存整棵异步状态。
     Box::pin(async move {
         use areal_protocol::host::DesktopCommandParamsFieldCommand as Cmd;
@@ -948,6 +958,10 @@ pub(super) fn desktop_command<'a>(
                     .workbench
                     .workspace_ops
                     .execute(host, &source, &params.request)
+                    .await
+            }
+            "connect" => {
+                super::session_commands::connect(host, &source, &params.request, activation_errors)
                     .await
             }
             _ => super::session_commands::execute(host, &source, command, &params.request).await,

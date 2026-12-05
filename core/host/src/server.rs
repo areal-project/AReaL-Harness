@@ -226,7 +226,42 @@ pub(super) enum ActivationOutcome {
     Blocked {
         activation_id: Option<String>,
         reason: &'static str,
+        error_code: Option<&'static str>,
     },
+}
+
+impl ActivationOutcome {
+    fn response(self, project: &str, activation_errors: bool) -> Value {
+        let (mut result, activation) = match self {
+            Self::Ready {
+                service_generation,
+                activation_id,
+            } => (
+                json!({"state":"ready","serviceGeneration":service_generation}),
+                activation_id,
+            ),
+            Self::Pending {
+                reason,
+                activation_id,
+            } => (json!({"state":"pending","reason":reason}), activation_id),
+            Self::Blocked {
+                reason,
+                activation_id,
+                error_code,
+            } => {
+                let mut result = json!({"state":"blocked","reason":reason});
+                if activation_errors && let Some(code) = error_code {
+                    result["error"] = json!({"code":code});
+                }
+                (result, activation_id)
+            }
+        };
+        result["projectId"] = json!(project);
+        if let Some(id) = activation {
+            result["activationId"] = json!(id);
+        }
+        result
+    }
 }
 
 async fn wait_watch_true(tx: &watch::Sender<bool>, deadline: tokio::time::Instant) -> bool {
@@ -2586,6 +2621,7 @@ impl Host {
         if self.schedules.suppressed(id) {
             return Ok(ActivationOutcome::Blocked {
                 activation_id: Some(activation.to_owned()),
+                error_code: None,
                 reason: "explicitlyStopped",
             });
         }
@@ -2600,6 +2636,7 @@ impl Host {
             if self.schedules.suppressed(id) {
                 return Ok(ActivationOutcome::Blocked {
                     activation_id: Some(activation.to_owned()),
+                    error_code: None,
                     reason: "explicitlyStopped",
                 });
             }
@@ -2616,10 +2653,17 @@ impl Host {
                 reason: "activationIncomplete",
             });
         }
-        let blocked = receipt["state"] == "blocked" || receipt["state"] == "completed";
-        Ok(if blocked {
+        Ok(if receipt["state"] == "blocked" {
             ActivationOutcome::Blocked {
                 activation_id: Some(activation.to_owned()),
+                error_code: [
+                    "credentialHostRestartRequired",
+                    "storageLocked",
+                    "storageAuthorizationRequired",
+                    "migrationBlocked",
+                ]
+                .into_iter()
+                .find(|code| receipt["error"]["code"].as_str() == Some(*code)),
                 reason: "activationIncomplete",
             }
         } else {
@@ -2702,6 +2746,7 @@ impl Host {
             if self.schedules.suppressed(id) {
                 return Ok(ActivationOutcome::Blocked {
                     activation_id: None,
+                    error_code: None,
                     reason: "explicitlyStopped",
                 });
             }
@@ -2729,6 +2774,7 @@ impl Host {
                 if self.schedules.suppressed(id) {
                     return Ok(ActivationOutcome::Blocked {
                         activation_id: None,
+                        error_code: None,
                         reason: "explicitlyStopped",
                     });
                 }
@@ -2755,6 +2801,7 @@ impl Host {
                 if self.schedules.suppressed(id) {
                     return Ok(ActivationOutcome::Blocked {
                         activation_id: admitted.then_some(request_id),
+                        error_code: None,
                         reason: "explicitlyStopped",
                     });
                 }
@@ -2774,6 +2821,7 @@ impl Host {
                 if self.schedules.suppressed(id) {
                     return Ok(ActivationOutcome::Blocked {
                         activation_id: None,
+                        error_code: None,
                         reason: "explicitlyStopped",
                     });
                 }

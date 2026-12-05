@@ -335,6 +335,7 @@ impl Fixture {
             gui_read: false,
             gui_write: false,
             session_open_auto: false,
+            activation_errors: false,
             local: false,
             browser_device: None,
             uploads: Default::default(),

@@ -29,50 +29,7 @@ impl Session {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
         let outcome = self.host.activate_project_normal(&id, deadline).await?;
         self.authorize(Some(project), "submit")?;
-        let mut response = match outcome {
-            crate::server::ActivationOutcome::Ready {
-                service_generation,
-                activation_id,
-            } => {
-                let mut result = json!({
-                    "projectId": project,
-                    "state": "ready",
-                    "serviceGeneration": service_generation,
-                });
-                if let Some(activation) = activation_id {
-                    result["activationId"] = json!(activation);
-                }
-                result
-            }
-            crate::server::ActivationOutcome::Pending {
-                activation_id,
-                reason,
-            } => {
-                let mut result = json!({
-                    "projectId": project,
-                    "state": "pending",
-                    "reason": reason,
-                });
-                if let Some(activation) = activation_id {
-                    result["activationId"] = json!(activation);
-                }
-                result
-            }
-            crate::server::ActivationOutcome::Blocked {
-                activation_id,
-                reason,
-            } => {
-                let mut result = json!({
-                    "projectId": project,
-                    "state": "blocked",
-                    "reason": reason,
-                });
-                if let Some(activation) = activation_id {
-                    result["activationId"] = json!(activation);
-                }
-                result
-            }
-        };
+        let mut response = outcome.response(project, self.activation_errors);
         if response["state"] == "ready"
             && self
                 .project(project)

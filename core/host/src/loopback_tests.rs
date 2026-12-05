@@ -1908,7 +1908,7 @@ async fn loopback_auto_open_returns_persisted_history_without_service_generation
                     "method": "hello",
                     "params": {
                         "protocolVersions": [1],
-                        "capabilities": ["gui-read-v1", "persistedHistoryV1", "sessionOpenAutoV1"],
+                        "capabilities": ["gui-read-v1", "persistedHistoryV1", "sessionOpenAutoV1", "activationErrorV1"],
                         "ticket": ticket.ticket,
                         "expectedGeneration": ticket.generation
                     }
@@ -1919,7 +1919,7 @@ async fn loopback_auto_open_returns_persisted_history_without_service_generation
             assert!(
                 hello_reply["result"]["negotiatedCapabilities"]
                     .as_array()
-                    .is_some_and(|caps| caps.iter().any(|cap| cap == "sessionOpenAutoV1"))
+                    .is_some_and(|caps| ["sessionOpenAutoV1", "activationErrorV1"].iter().all(|name| caps.iter().any(|cap| cap == *name)))
             );
 
             // 无需客户端传入 serviceGeneration，Host 原子返回已保存历史。
