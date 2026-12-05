@@ -1,0 +1,28 @@
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_dfa214738b8d9f::t_1195fcd61cb5a2 223-227
+  s_dfa214738b8d9f::t_017ea01b87e4ff 50,52,56-70,195,214-219
+  s_dfa214738b8d9f::t_7132f3768e85d2 222,232
+clients/gui/scripts/journey-manifest.json
+  s_dfa214738b8d9f::t_59a2e605b15279 138-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1dcd3247ce2be17dd8b8df2a8b7208ba72e196de",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_017ea01b87e4ff": 1,
+    "t_1195fcd61cb5a2": 1,
+    "t_59a2e605b15279": 1
+  }
+}
