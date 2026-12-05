@@ -1,0 +1,49 @@
+core/engine/src/model.rs
+  s_fb084ebaac76a2::t_bbbeaecae5d70e 95-211,228-233,259,261-264,267-293,295-306,308-374,377-380,385,390,395-397,450-451,463,469-476,563-570,619-620
+core/engine/src/model/decoder.rs
+  s_fb084ebaac76a2::t_1692b223e4c48f 5-10,14,20-24,32-39,41,43-46,50-54,109,205,207-215,228-233,238-243,245-254,445-446,520,547-593,602-609,625,634-635,644,655,663-699,734-739,743,747,791-850,865-905,951-952,967-972,980-985,987-1001,1066,1168
+core/engine/src/model/websocket.rs
+  s_fb084ebaac76a2::t_8c9d141842f5ae 312-317
+core/engine/src/tools.rs
+  s_fb084ebaac76a2::t_26508c098ca5d6 555
+core/engine/src/tools/output.rs
+  s_fb084ebaac76a2::t_9b1348e0a02c72 167-168,172,175,190-191,194-199,337-406
+core/engine/src/tools/program.rs
+  s_fb084ebaac76a2::t_b5e4c076a1dd6a 111-116,138-144,500,518,603,628
+core/engine/src/tools/results.rs
+  s_fb084ebaac76a2::t_f800943219388a 105-155,159,169,177,189-213,215,350,353-364,369-382,385-416,435-437,584-585,594,627-632,679-737,742,746-753,759-762,764-780,782-789,791,806-810
+core/engine/tests/http_model.rs
+  s_fb084ebaac76a2::t_9498c519f8a890 2193-2673
+core/engine/tests/responses_fidelity.rs
+  s_fb084ebaac76a2::t_14fd2d2f354637 205-419
+core/engine/tests/tool_scheduling.rs
+  s_fb084ebaac76a2::t_a2c3e8a25ff123 1943-2706
+docs/api/runtime.en.md
+  s_fb084ebaac76a2::t_e7d49a3deaec80 179
+docs/api/runtime.md
+  s_fb084ebaac76a2::t_f7c3dd0897b09c 179
+docs/guides/tools.en.md
+  s_fb084ebaac76a2::t_532d7c2819161a 101
+docs/guides/tools.md
+  s_fb084ebaac76a2::t_0eb4c446b2455e 104
+runtime/fs-helper/src/search.rs
+  s_fb084ebaac76a2::t_2678525e9eca03 117,154-164,174,190,194,197,209,216,318-406
+runtime/sdk-typescript/src/types.ts
+  s_fb084ebaac76a2::t_f170c575d18575 215-222,224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "2305c8a9b953e1bf85b1f43592e608e6a0297118",
+  "prompts": {},
+  "sessions": {
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

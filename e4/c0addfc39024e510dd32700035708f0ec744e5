@@ -1,0 +1,90 @@
+clients/gui/renderer/src/ModelTrajectoryPane.tsx
+  s_ce86bce3c70060::t_0402e18dcd5093 15,464-466
+  s_ce86bce3c70060::t_fa25610768c78a 467-468
+clients/cli/src/run.rs
+  s_ce86bce3c70060::t_fa4197b0c5c97f 238-240
+  s_ce86bce3c70060::t_11bd2695c51a08 232-237,241,549,581
+clients/cli/src/rpc.rs
+  s_ce86bce3c70060::t_fa4197b0c5c97f 216-219
+  s_ce86bce3c70060::t_625a9b328a29b8 149,207-215,220-224
+  s_ce86bce3c70060::t_8765ab567e1d76 21-22,116-118,142-148,150,206
+core/engine/src/tools.rs
+  s_ce86bce3c70060::t_20aa2f50e93a98 825-830,832-838,850,861,877-878,893-894,899-900,902-903
+  s_ce86bce3c70060::t_7ba62ee29f458d 873-874,888-892,895-898
+  s_ce86bce3c70060::t_a12ccd9ad02602 831,879-887,901,925-928
+  s_ce86bce3c70060::t_a0bdf56c396825 854
+  s_ce86bce3c70060::t_e3940739ca8d19 871-872,875
+clients/tui/src/client/transport_tests.rs
+  s_ce86bce3c70060::t_625a9b328a29b8 136-150
+clients/tui/src/headless.rs
+  s_ce86bce3c70060::t_fa4197b0c5c97f 288-290
+  s_ce86bce3c70060::t_625a9b328a29b8 281-283,285-287,291-292,566,595-597,601-603
+  s_ce86bce3c70060::t_6b42c03c81cd8b 13,55,63,284
+clients/gui/renderer/src/conversationPresentation.test.ts
+  s_ce86bce3c70060::t_68460972a297b9 65-74,80,92
+  s_ce86bce3c70060::t_0402e18dcd5093 14,61-64,75-79
+  s_ce86bce3c70060::t_fdc615e666178b 81-91,93-95
+core/engine/src/delegation.rs
+  s_ce86bce3c70060::t_c576d701d44d38 803-806
+clients/tui/src/lib.rs
+  s_ce86bce3c70060::t_b39645531c1b26 144,192,202-214,220,230,243,264,268-269,372
+  s_ce86bce3c70060::t_fa4197b0c5c97f 193-201
+clients/gui/renderer/src/conversationPresentation.ts
+  s_ce86bce3c70060::t_0402e18dcd5093 676-681,692,720-729
+  s_ce86bce3c70060::t_4d51ae0f966b6c 730
+core/engine/src/tools/composition.rs
+  s_ce86bce3c70060::t_20aa2f50e93a98 59
+docs/api/core.md
+  s_ce86bce3c70060::t_483e766ab5bdff 518
+core/engine/src/generation.rs
+  s_ce86bce3c70060::t_3041d88c27a264 1091,1105,1323
+  s_ce86bce3c70060::t_7ba62ee29f458d 1405-1409,1442-1446,1515-1529
+  s_ce86bce3c70060::t_e3940739ca8d19 248,251-252
+  s_ce86bce3c70060::t_20aa2f50e93a98 464,474,1530-1535
+  s_ce86bce3c70060::t_a0bdf56c396825 1161,1173-1176,1301,1303,1321,1413-1417,1420,1440,1459,1484,1536
+core/engine/src/turns.rs
+  s_ce86bce3c70060::t_e3940739ca8d19 340
+core/engine/src/lib.rs
+  s_ce86bce3c70060::t_e3940739ca8d19 234-240,279,281-282
+docs/api/core.en.md
+  s_ce86bce3c70060::t_483e766ab5bdff 509
+core/engine/src/tests.rs
+  s_ce86bce3c70060::t_ba354b7205167e 1218,1245-1247,1302-1313,1316-1333,1335-1336,1338-1342,1345-1352
+  s_ce86bce3c70060::t_e3940739ca8d19 1280
+  s_ce86bce3c70060::t_4b0c87d9a25518 1219,1241-1244,1248-1249,1258-1259,1301,1314-1315,1334,1337,1343-1344,1353-1355
+clients/gui/renderer/src/Messages.tsx
+  s_ce86bce3c70060::t_0402e18dcd5093 54,1565-1567,1569
+clients/tui/src/client.rs
+  s_ce86bce3c70060::t_b39645531c1b26 20,105,120-123,162-168
+  s_ce86bce3c70060::t_70a8b1ba7824c5 169-170
+core/engine/src/trajectory.rs
+  s_ce86bce3c70060::t_4ca9dafe7d069f 204,222,303-304,307,319-330,342-357
+core/engine/src/store.rs
+  s_ce86bce3c70060::t_c576d701d44d38 502-506
+core/engine/src/tools/tests.rs
+  s_ce86bce3c70060::t_7ba62ee29f458d 515-519,641-643,650-653,657-661,667-669,682-688,691-715,719-728,731-738,740-746,748-751,754-771,773-780,783-792,794-797,802-812
+  s_ce86bce3c70060::t_5e905431f83f81 520-521,627-640,644-649,654-656,662-666,670-681,689-690,716-718,729-730,739,747,752-753,772,781-782,793,798-801,813-818
+  s_ce86bce3c70060::t_f9d6744b0ccf70 819
+core/engine/src/tools/scheduling.rs
+  s_ce86bce3c70060::t_a12ccd9ad02602 63
+  s_ce86bce3c70060::t_7ba62ee29f458d 99-110
+  s_ce86bce3c70060::t_a0bdf56c396825 49,69
+  s_ce86bce3c70060::t_20aa2f50e93a98 117-121
+  s_ce86bce3c70060::t_ba354b7205167e 43-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "e4c0addfc39024e510dd32700035708f0ec744e5",
+  "prompts": {},
+  "sessions": {
+    "s_ce86bce3c70060": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23aa6-723b-7792-ba55-1dc012d5e563",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

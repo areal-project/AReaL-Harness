@@ -1,0 +1,57 @@
+services/execution-handoff/tests/test_prepare_recovery.py
+  s_3c65d7e52c635a::t_473bd5b7f5dd44 68-70,97-100,110-112,122-137
+  s_3c65d7e52c635a::t_51a613b0971444 11-15,17
+  s_3c65d7e52c635a::t_5fd407082c0ca0 1-10,16,18-67,71-96,101-109,113-121,138-143
+services/execution-handoff/tests/test_create_preflight.py
+  s_3c65d7e52c635a::t_a4ba84cac1f54a 20-51
+services/execution-handoff/tests/test_workspace.py
+  s_3c65d7e52c635a::t_b023f3d7ef7291 74-76,93-94,149-171
+  s_3c65d7e52c635a::t_b45d2131746509 172
+services/execution-handoff/tests/test_recovery.py
+  s_3c65d7e52c635a::t_d19e8ac236e55a 54-59,64-77,81-103,107-119,123-124,129-149,154-156,167-173
+  s_3c65d7e52c635a::t_b36a85fc9aa2d3 216-219
+  s_3c65d7e52c635a::t_22e1c4a52e9817 175-178,213-215,265-267
+  s_3c65d7e52c635a::t_a458590cd65165 60-63,78-80,104-106,120-122,125-128,150-153,157-166
+  s_3c65d7e52c635a::t_92568c111b0e03 194,196,200,231-235
+  s_3c65d7e52c635a::t_6af6dfa994155c 221,278-295
+  s_3c65d7e52c635a::t_3b1765ae8d30cc 5,8,12,19,27-51,174,179-193,195,197-199,201-212,220,222-230,236-264,268-277,296-303,316-318
+services/execution-handoff/worker.py
+  s_3c65d7e52c635a::t_473bd5b7f5dd44 762,771-772,782,809-811
+  s_3c65d7e52c635a::t_a7035e35935de5 378-380,872
+  s_3c65d7e52c635a::t_62111f3fc6dfa0 641,643-647,673,677
+  s_3c65d7e52c635a::t_22e1c4a52e9817 674-676
+  s_3c65d7e52c635a::t_73272a324e6e97 10,553-567,599-600,642,658-660,662-664,668-672,678-698,703-709,711-715,718,727-731
+  s_3c65d7e52c635a::t_9e8851c142230f 469-472,720-723
+  s_3c65d7e52c635a::t_30e74cf6a10c53 724-726
+  s_3c65d7e52c635a::t_9a41b0468b92bc 369-377,381,386,461-468,473,601-603,610,613,657,661,900-901,914
+  s_3c65d7e52c635a::t_b3227a9f722859 755-757,759,768-770,773-774,776-781,783-808,812,821-828
+  s_3c65d7e52c635a::t_d2a27da834729f 829
+services/execution-handoff/reconcile.py
+  s_3c65d7e52c635a::t_c74f799f5f777c 13-15
+  s_3c65d7e52c635a::t_eba1d9086bcbbd 31,35-36
+services/execution-handoff/workspace.py
+  s_3c65d7e52c635a::t_db971041c3e119 386,388,405-406,440,477,479,481-483,488-491,493-499
+services/execution-handoff/container_unit.py
+  s_3c65d7e52c635a::t_d753078842efdc 30-36,159-160,202,206,209,241,356,369
+services/execution-handoff/coordinator.py
+  s_3c65d7e52c635a::t_93716c17faa7e0 428-429
+services/execution-handoff/tests/test_container_unit.py
+  s_3c65d7e52c635a::t_7f5d5c59c3f01e 201-203,223-225
+  s_3c65d7e52c635a::t_a5645858dd0603 8,191-200,204-222,226-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "df842b0a929fa7c9619dd691845e20fc5df91342",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,31 @@
+core/engine/src/desktop/request_index.rs
+  s_fb084ebaac76a2::t_c55ae2af63f2d9 104,106
+core/engine/src/desktop/submissions/tests/concurrent_creation.rs
+  s_fb084ebaac76a2::t_20bfade86c0fbf 371
+core/engine/src/model/decoder.rs
+  s_fb084ebaac76a2::t_6b4156a8009654 432-440,455,555,557-559,590,600,605,615,664,687,713-714,725,845,848,852,896-897,901,935-936,940,955,963,967
+core/engine/src/model/websocket.rs
+  s_fb084ebaac76a2::t_c566e8bcf1d300 168-169
+core/engine/src/task_mode/delegations.rs
+  s_fb084ebaac76a2::t_2fd2740b92f944 175
+core/engine/src/task_mode/schedule.rs
+  s_fb084ebaac76a2::t_3f4581d9276253 537-538
+core/engine/src/task_mode/workers.rs
+  s_fb084ebaac76a2::t_987c6e8db07781 4-8,218,221-224,227,245-248,254,257,271-273,282-283,286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "5703c124cd423a714b386c7c6a9d30454b8a78c3",
+  "prompts": {},
+  "sessions": {
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

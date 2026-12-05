@@ -1,0 +1,55 @@
+core/engine/src/delegation.rs
+  s_fb084ebaac76a2::t_2ac81623c1298b 610-632,718-729
+core/engine/src/desktop/server.rs
+  s_fb084ebaac76a2::t_229da4a27b50c6 482-484,486,492-494,498-509,525-537,565-622
+core/engine/src/desktop/state.rs
+  s_fb084ebaac76a2::t_d886f34c462a4f 65-67,69-71,277-290
+core/engine/src/desktop/submissions/tests/concurrent_creation.rs
+  s_fb084ebaac76a2::t_718b85c8864eae 333-398
+core/engine/src/goals/mod.rs
+  s_fb084ebaac76a2::t_90739e5d3d724f 392-404
+core/engine/src/lib.rs
+  s_fb084ebaac76a2::t_f9eb85f37a8302 414,785
+core/engine/src/sessions.rs
+  s_fb084ebaac76a2::t_cd3fd674e66753 62-63,65-69,188-195,319-330
+core/engine/src/task_mode/delegations.rs
+  s_fb084ebaac76a2::t_535a0ca70ce762 147-182
+core/engine/src/task_mode/delegations_tests.rs
+  s_fb084ebaac76a2::t_03280af37a0966 598-647
+core/engine/src/task_mode/desktop_schedules.rs
+  s_fb084ebaac76a2::t_e8d033488d3bca 224
+core/engine/src/task_mode/desktop_schedules_tests/resume_admission.rs
+  s_fb084ebaac76a2::t_ba64da7b72efa0 109-267
+core/engine/src/task_mode/mod.rs
+  s_fb084ebaac76a2::t_46f84abac6eeeb 1205-1207
+core/engine/src/task_mode/scheduler.rs
+  s_fb084ebaac76a2::t_f87888827bc4f3 101-102
+core/engine/src/task_mode/workers.rs
+  s_fb084ebaac76a2::t_e7cbf4cf111291 193-195,283-285,375,381-385
+core/engine/src/tools/scheduling.rs
+  s_fb084ebaac76a2::t_9331a5ae322aee 326-336
+core/engine/src/workgroup/service.rs
+  s_fb084ebaac76a2::t_a30face41f109b 343-346,655-663,665,669-672,677-681,691-695,701-702,733-738,747-754,1185-1207
+core/engine/src/workgroup/tools.rs
+  s_fb084ebaac76a2::t_9acc704697b915 213-215,218-219,222-224
+core/engine/tests/delegation.rs
+  s_fb084ebaac76a2::t_172393c973702e 2277-2355
+core/engine/tests/tool_scheduling.rs
+  s_fb084ebaac76a2::t_9b22325412d696 1818-1942
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "e1dd349ba8f148a833a5a06e1c28cfc24dcaffa7",
+  "prompts": {},
+  "sessions": {
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

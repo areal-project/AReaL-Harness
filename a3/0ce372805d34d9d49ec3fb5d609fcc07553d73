@@ -1,0 +1,19 @@
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_ce86bce3c70060::t_52a0ac7fb551da 96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "a30ce372805d34d9d49ec3fb5d609fcc07553d73",
+  "prompts": {},
+  "sessions": {
+    "s_ce86bce3c70060": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23aa6-723b-7792-ba55-1dc012d5e563",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

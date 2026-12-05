@@ -1,0 +1,20 @@
+core/engine/tests/operation_composition.rs
+  s_dfa214738b8d9f::t_e375fdecec373e 655-661
+  s_dfa214738b8d9f::t_d94c88dfd472f8 662-664
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "81a5d689156bee7a7131786e8c96e9d294e05017",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

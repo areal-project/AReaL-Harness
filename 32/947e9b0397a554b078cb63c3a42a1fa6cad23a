@@ -1,0 +1,94 @@
+clients/tui/src/app.rs
+  s_a7e12d28c86c1b::t_de3b135eac935d 2460-2461,2468-2469
+  s_a7e12d28c86c1b::t_527e7fe9c80a7d 3214-3219
+docs/api/claude-cli.en.md
+  s_a7e12d28c86c1b::t_c0059d1d7e9d18 61
+clients/cli/src/run.rs
+  s_a7e12d28c86c1b::t_132d171d9b1121 547
+  s_a7e12d28c86c1b::t_bf1e4bf12a6c60 525
+  s_a7e12d28c86c1b::t_0018cfa00b59ad 273,280,283,606-609,627-629
+  s_a7e12d28c86c1b::t_43ba499e974dbf 488-489,516,522,545,553,557-563,566,568
+  s_a7e12d28c86c1b::t_62c1c6f42a1dd9 269-272,274-279,281-282,284
+clients/gui/scripts/history.test.mjs
+  s_a7e12d28c86c1b::t_de3b135eac935d 2,34-36,48-53
+  s_a7e12d28c86c1b::t_fbc504a0cff135 32-33,37-47,54-56
+clients/cli/src/run/recovery/history_tests.rs
+  s_a7e12d28c86c1b::t_97706d440570f2 1-101,108-196,198,209,211-212
+  s_a7e12d28c86c1b::t_bf1e4bf12a6c60 102-107
+  s_a7e12d28c86c1b::t_da818bae19330b 197,199-208,210
+docs/guides/configuration.md
+  s_a7e12d28c86c1b::t_edab64a465273d 446-448
+docs/api/core.en.md
+  s_a7e12d28c86c1b::t_826f8aa16db7d4 154
+core/engine/tests/goals.rs
+  s_a7e12d28c86c1b::t_8d40e999fbf5df 1243-1246,1250-1251
+  s_a7e12d28c86c1b::t_e04e495bbf8bf0 1219-1222,1247-1249,1307-1324,1330-1339,1344-1350,1353-1356,1360-1363,1366-1369
+  s_a7e12d28c86c1b::t_2cb0a930a0e5ba 1297-1306,1325-1329,1340-1343,1351-1352,1357-1359,1364-1365,1370-1376
+  s_a7e12d28c86c1b::t_174a06b6e0d954 1252
+clients/cli/src/run/recovery.rs
+  s_a7e12d28c86c1b::t_bf1e4bf12a6c60 186-191,196,200-205
+  s_a7e12d28c86c1b::t_97706d440570f2 305-308
+  s_a7e12d28c86c1b::t_43ba499e974dbf 4-5,60-64,72,74-75,84-85,92-105,172,192,210,220,222-223,232,251-253
+  s_a7e12d28c86c1b::t_0018cfa00b59ad 25-26,29,59,73,76-83,86-91,106,166-170,174-181,193-195,197-199,206-209,211-219,221,224-231,233-250
+  s_a7e12d28c86c1b::t_b8d4d0f3380323 65-71
+core/engine/src/model/decoder.rs
+  s_a7e12d28c86c1b::t_49f4bfbc846de9 241-248,307-311,1231-1242,1268-1272,1276-1277
+  s_a7e12d28c86c1b::t_5b28cc414b0de9 1273-1275
+  s_a7e12d28c86c1b::t_3a38f98648cade 1278-1280
+docs/api/core.md
+  s_a7e12d28c86c1b::t_826f8aa16db7d4 149
+core/protocol/src/lib.rs
+  s_a7e12d28c86c1b::t_70a8bc273c83d8 20-21
+  s_a7e12d28c86c1b::t_de3b135eac935d 22-23
+clients/cli/src/run/recovery/history.rs
+  s_a7e12d28c86c1b::t_0018cfa00b59ad 1-406
+core/engine/src/model/response_output.rs
+  s_a7e12d28c86c1b::t_db4023a7cab6d7 40-43
+  s_a7e12d28c86c1b::t_70a8bc273c83d8 16,33
+  s_a7e12d28c86c1b::t_de3b135eac935d 3
+core/engine/src/store/archive/own.rs
+  s_a7e12d28c86c1b::t_a4934b0d84bd30 85-87
+  s_a7e12d28c86c1b::t_809175b6aecde8 4,51,56,69,72-73,81,84,88-91
+  s_a7e12d28c86c1b::t_3363e68b172de6 92
+docs/guides/configuration.en.md
+  s_a7e12d28c86c1b::t_edab64a465273d 444-446
+core/engine/src/generation.rs
+  s_a7e12d28c86c1b::t_2434d7e3887cfc 2032-2043,2048-2051
+  s_a7e12d28c86c1b::t_e04e495bbf8bf0 7,2062-2065,2068-2071
+  s_a7e12d28c86c1b::t_6abb9a4b438614 42-66,76-78,81,581-586
+  s_a7e12d28c86c1b::t_1e6ff007896cd3 5-6,8-21,67-75,79-80,82-86,574-578,587
+  s_a7e12d28c86c1b::t_7570f0306d002b 22-41,627,2029-2031,2044-2047,2052-2053
+  s_a7e12d28c86c1b::t_787d87309b8232 2027-2028,2054-2061,2066-2067,2072-2076
+  s_a7e12d28c86c1b::t_6cb4ab078c59f0 2026
+core/engine/src/store/archive.rs
+  s_a7e12d28c86c1b::t_160f397186b6b4 973-976,996,1007-1013,1018-1019,1030
+  s_a7e12d28c86c1b::t_a4934b0d84bd30 978-986,997-1006,1014-1017,1020-1029
+clients/gui/packages/workbench/client/core-model.js
+  s_a7e12d28c86c1b::t_70a8bc273c83d8 15-16,327,329
+core/engine/src/task_mode/channel.rs
+  s_a7e12d28c86c1b::t_5017dfe155f135 5-8,64-68,70-82,327-329,352
+  s_a7e12d28c86c1b::t_6abb9a4b438614 69
+  s_a7e12d28c86c1b::t_e04e495bbf8bf0 9
+core/engine/examples/schema/mod.rs
+  s_a7e12d28c86c1b::t_70a8bc273c83d8 658,662
+docs/api/claude-cli.md
+  s_a7e12d28c86c1b::t_4394214b006961 61
+schemas/areal-core-v1.json
+  s_a7e12d28c86c1b::t_a14bebb089fa2d 11098,11122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "32947e9b0397a554b078cb63c3a42a1fa6cad23a",
+  "prompts": {},
+  "sessions": {
+    "s_a7e12d28c86c1b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f68-b137-70d2-971d-630fa0eceb76",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

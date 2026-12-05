@@ -1,0 +1,18 @@
+clients/cli/src/run.rs
+  h_247f0d3940ae9c 475,535-537,554-555
+core/engine/src/store/archive.rs
+  h_247f0d3940ae9c 897-984
+core/engine/src/store/archive/own.rs
+  h_247f0d3940ae9c 43-48,56,61-65,68,78-79,89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1b05084dcef650c9fdefddcbe0541ad991a3841c",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

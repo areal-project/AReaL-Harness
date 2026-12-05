@@ -1,0 +1,70 @@
+core/engine/src/context.rs
+  h_247f0d3940ae9c 1182-1194,1201-1206,1283,1518,1539
+core/engine/src/desktop/catalog.rs
+  h_247f0d3940ae9c 64,617-625,627
+core/engine/src/desktop/catalog_request_audit_tests.rs
+  h_247f0d3940ae9c 180-312
+core/engine/src/desktop/model_configuration.rs
+  h_247f0d3940ae9c 36-47,50-53
+core/engine/src/desktop/server.rs
+  h_247f0d3940ae9c 98-105,124-127,303
+core/engine/src/generation.rs
+  h_247f0d3940ae9c 1649-1650,1655
+core/engine/src/lib.rs
+  h_247f0d3940ae9c 258
+core/engine/src/model.rs
+  h_247f0d3940ae9c 303,585-586,612-623,1590-1684,1686,1906-1908,2360-2365
+core/engine/src/model/decoder.rs
+  h_247f0d3940ae9c 106-111,125,296-297,390,777-809,812-814,833,2224-2225,2249-2251,2255-2265,2272,2278-2282,2291-2295
+core/engine/src/model/response_output.rs
+  h_247f0d3940ae9c 215-223
+core/engine/src/model/websocket.rs
+  h_247f0d3940ae9c 240-265,273-277,280,283,469-471,938-1028
+core/engine/src/prompt_prediction.rs
+  h_247f0d3940ae9c 189
+core/engine/src/session_name.rs
+  h_247f0d3940ae9c 144
+core/engine/src/tools.rs
+  h_247f0d3940ae9c 125-128,131-132,146,150,174,230,232-233,325,331-334,354,364,372-378,382,957,993
+core/engine/src/tools/composition.rs
+  h_247f0d3940ae9c 138
+core/engine/src/tools/extensions.rs
+  h_247f0d3940ae9c 213-216
+core/engine/src/tools/results.rs
+  h_247f0d3940ae9c 541,544,546-563,565,567,569-631,634,1027-1062
+core/engine/src/tools/scheduling.rs
+  h_247f0d3940ae9c 250-251,254
+core/engine/src/tools/tests.rs
+  h_247f0d3940ae9c 1015-1039
+core/engine/src/trajectory.rs
+  h_247f0d3940ae9c 248-251,419
+core/engine/src/turns.rs
+  h_247f0d3940ae9c 328
+core/engine/src/workspace.rs
+  h_247f0d3940ae9c 7,10-22,49-57,59,88-97,99,101-122,292-297,427,435-436,446,452-453,470,613,616-617
+core/engine/src/workspace/lease_recheck_test.rs
+  h_247f0d3940ae9c 154-413
+core/engine/tests/model_timeouts.rs
+  h_247f0d3940ae9c 136-175,178-315,317-369
+core/engine/tests/responses_fidelity.rs
+  h_247f0d3940ae9c 109-204
+core/engine/tests/tool_scheduling.rs
+  h_247f0d3940ae9c 1652-1817
+core/server/src/lib.rs
+  h_247f0d3940ae9c 872-873
+docs/guides/configuration.en.md
+  h_247f0d3940ae9c 255
+docs/guides/configuration.md
+  h_247f0d3940ae9c 255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "51c6a55ae098129721943a128672a8e0457413e1",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

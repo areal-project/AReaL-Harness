@@ -1,0 +1,27 @@
+docs/guides/programmatic-tools.en.md
+  s_4063e356dfec40::t_d173f334170208 17-18
+core/engine/src/tools/program/js.rs
+  s_4063e356dfec40::t_d173f334170208 484,491-502,507-516,519-521,532-569,572-589,592-594
+  s_4063e356dfec40::t_6a91a543bf0177 483,485-490,503-506,517-518,522-531,570-571,590-591,595-597
+docs/guides/programmatic-tools.md
+  s_4063e356dfec40::t_d173f334170208 17-18
+core/engine/src/tools/program/bootstrap.js
+  s_4063e356dfec40::t_426175657dc822 31,41-43,52
+  s_4063e356dfec40::t_d173f334170208 13-30,32-40,53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "19f1ae643cf0be515ec6305da3da42d239ebe5fd",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

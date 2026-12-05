@@ -1,0 +1,54 @@
+core/engine/src/delegation.rs
+  s_b48f0808d7b8dc::t_0e33183755edbe 723-726
+  s_fb084ebaac76a2::t_9ff7b2edd7968c 498,595-601,607-610,613-616,618-625,638,640-642
+core/engine/src/task_mode/workers.rs
+  s_b48f0808d7b8dc::t_0e33183755edbe 193-197,201,210-272,277
+  s_fb084ebaac76a2::t_5955a98c52d812 273-276,278-279
+core/engine/src/workgroup/service.rs
+  s_b48f0808d7b8dc::t_0e33183755edbe 747-756
+  s_fb084ebaac76a2::t_6869b1e3519a34 757
+core/engine/src/goals/mod.rs
+  s_b48f0808d7b8dc::t_0e33183755edbe 394-426,430-454
+core/engine/src/desktop/catalog.rs
+  s_b48f0808d7b8dc::t_4f2204d66f25f9 860-883
+core/engine/src/desktop/state.rs
+  s_b48f0808d7b8dc::t_c5dfae20532585 186,207,209-228,230-234,694-702,723,730
+core/engine/src/desktop/submissions/tests/concurrent_creation.rs
+  s_b48f0808d7b8dc::t_c54be8e5951773 399-448
+core/engine/src/model.rs
+  s_fb084ebaac76a2::t_4affd462c18470 304-306
+core/engine/src/model/decoder.rs
+  s_fb084ebaac76a2::t_d8b0f941cb2273 245-248,449,552-554,567,569-603,830,834-837,839,843-844,846,848,851-852,856-864,866-877,881-888
+core/engine/src/model/websocket.rs
+  s_fb084ebaac76a2::t_d9b50735cd874d 341-350
+core/engine/src/sessions.rs
+  s_b48f0808d7b8dc::t_306df80f8882b3 58,183-197,201-209,211
+core/engine/tests/http_model.rs
+  s_b48f0808d7b8dc::t_d612744ce24d35 2440,2445,2466,2472
+core/engine/tests/responses_fidelity.rs
+  s_fb084ebaac76a2::t_0be3c597c36fef 209-216,285-314,351-360,452,467-638
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "d25e49cbcc0f1decc6ec7a3f1691bd15987d2273",
+  "prompts": {},
+  "sessions": {
+    "s_b48f0808d7b8dc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0a-4461-7b20-85c6-5405466de46d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    },
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
